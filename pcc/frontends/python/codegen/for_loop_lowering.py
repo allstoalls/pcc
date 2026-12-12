@@ -11,9 +11,18 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.py_ast import ListExpr
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
+from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
+from pcc.frontends.python.codegen.hoist_boxing import (
+    COMPREHENSION_CELL_PREFIX,
+    _comprehension_parts,
+    _target_names,
+)
+from pcc.frontends.python.codegen.local_bound_lowering import (
+    is_preplanned_owned_local,
+    mark_bound_target,
+)
 
 # AST-bearing fields walked by the cpy-for cross-yield read scan
 # (audited against the full py_ast dataclass field inventory).
@@ -106,7 +115,10 @@ def _for_target_scan_reads(node, ident: str, in_binding_body: bool, state) -> No
     Store positions are not reads.  Only ``Assign`` and ``For`` introduce a
     bare-``Name`` store, so only those two are special-cased; anything else
     holding a ``Name`` is counted, which keeps an unrecognized shape on the
-    conservative side.  Written in the bootstrap-safe dialect (no generators,
+    conservative side.  A comprehension is its own scope (Language Reference
+    6.2.4): when one of its clauses binds ``ident``, every ``ident`` in it
+    names the comprehension's variable, and only its outermost iterable is
+    evaluated here.  Written in the bootstrap-safe dialect (no generators,
     no genexprs, no reflection).
     """
     if node is None:
@@ -127,6 +139,29 @@ def _for_target_scan_reads(node, ident: str, in_binding_body: bool, state) -> No
         ):
             state["outside"] = state["outside"] + 1
         return
+    comprehension = _comprehension_parts(node)
+    if comprehension is not None:
+        clauses = comprehension[1]
+        bound: list = []
+        i = 0
+        while i < len(clauses):
+            _target_names(clauses[i][0], bound)
+            i += 1
+        if ident in bound:
+            # The comprehension's own variable shadows ``ident`` everywhere
+            # inside it.  The outermost iterable runs in this scope; leading
+            # comprehension-cell clauses iterate a constant before it.
+            i = 0
+            while i < len(clauses):
+                _for_target_scan_reads(clauses[i][1], ident, in_binding_body, state)
+                target = clauses[i][0]
+                i += 1
+                if not (
+                    isinstance(target, Name)
+                    and target.ident.startswith(COMPREHENSION_CELL_PREFIX)
+                ):
+                    break
+            return
     if isinstance(node, FuncDef) or isinstance(node, Lambda):
         # A nested function's reads are not ordered by where it is written:
         # it may be called after the loop and still capture the name.  Count
@@ -294,7 +329,7 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
         alloca, declared_ty = global_entry
         if not isinstance(alloca.value_type, ir.PointerType):
             raise L1CodegenError("module loop binding requires object storage: " + target_ident)
-        if (getattr(host, "_cpy_env_flags", {}).get(target_ident, False)
+        if (host._cpy_env_flags.get(target_ident, False)
                 or getattr(host, "_cpy_module_flags", {}).get(target_ident, False)):
             raise L1CodegenError("cannot join a CPython module loop target with a native object binding")
         host.env[target_ident] = (alloca, _CSTR, target_ty)
@@ -309,12 +344,20 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
     if (
         existing is not None
         and isinstance(existing[1], ir.PointerType)
-        and target_ident in getattr(host, "_owned_local_names", set())
+        and (
+            target_ident in getattr(host, "_owned_local_names", set())
+            # The entry-planned slot of a local not yet assigned is already
+            # an owning frame-map slot (null while unbound); copying it into
+            # a second slot only split one variable over two.
+            or (target_ident not in host._cpy_env_flags
+                and is_preplanned_owned_local(host, target_ident, existing[0]))
+        )
         and target_ident
-        not in getattr(host, "_borrowed_gc_rooted_local_names", set())
+        not in host._borrowed_gc_rooted_local_names
     ):
         alloca = existing[0]
         host.env[target_ident] = (alloca, _CSTR, target_ty)
+        host._owned_local_names.add(target_ident)
         host._owned_local_has_value.add(target_ident)
         if not hasattr(host, "_for_target_owned_names"):
             host._for_target_owned_names = set()
@@ -333,7 +376,7 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
     # A flag, not ``existing = None``: rebinding the name to ``None`` makes
     # pcc1 infer it as NoneType and reject the tuple-unpack below.
     dropped_cpy_binding = False
-    if existing is not None and target_ident in getattr(host, "_cpy_env_flags", {}):
+    if existing is not None and target_ident in host._cpy_env_flags:
         # A raw CPython pointer cannot be preserved into a GC-rooted pcc
         # object slot, and one name carries one compile-time domain flag.
         # When nothing can observe the pre-loop value the loop simply drops
@@ -420,6 +463,44 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
     return host.env[target_ident]
 
 
+def _for_begin_dict_watch(host, owned_dict: ir.Value):
+    """Root an owned dict a loop walks a snapshot of, with its item count.
+
+    Returns (owner name, owner slot, count slot) for _for_check_dict_watch
+    and the loop's exits, which release the owner.
+    """
+    name = host._fresh("for.dict.watch")
+    slot = _for_prepare_owned_object_target(host, name, DynType(name="dyn"))
+    _for_store_owned_target(host, name, slot, owned_dict)
+    count_slot = host._alloca_in_entry(_I64, name=host._fresh("for.dict.watch.size"))
+    current = host.builder.call(
+        host.runtime["pcc_gc_load_ptr"],
+        [ir.Constant(_CSTR, None), host._as_gc_ptr(slot[0])],
+        name=host._fresh("for.dict.watch.current"),
+    )
+    host.builder.store(
+        host.builder.call(host.runtime["py_dict_len"], [current], name=host._fresh("for.dict.watch.len")),
+        count_slot,
+    )
+    return name, slot, count_slot
+
+
+def _for_check_dict_watch(host, watch, span) -> None:
+    """One step's check: CPython's RuntimeError once the dict's size changed."""
+    _name, slot, count_slot = watch
+    current = host.builder.call(
+        host.runtime["pcc_gc_load_ptr"],
+        [ir.Constant(_CSTR, None), host._as_gc_ptr(slot[0])],
+        name=host._fresh("for.dict.watch.current"),
+    )
+    host.builder.call(
+        host.runtime["py_dict_watch_check"],
+        [current, host.builder.load(count_slot, name=host._fresh("for.dict.watch.expected"))],
+        name=host._fresh("for.dict.watch.ok"),
+    )
+    host._emit_post_call_err_check(span)
+
+
 def _for_store_owned_target(host, target_ident: str, slot, value: ir.Value) -> None:
     """Transfer one owned runtime object into a replaceable loop target."""
     alloca = slot[0]
@@ -447,7 +528,7 @@ def _for_store_owned_target(host, target_ident: str, slot, value: ir.Value) -> N
             suffix_args=(module_name, host._attr_name_ptr(target_ident)),
             argument_order=(1, 2, 0),
         )
-        retire_live_import_staging(host, target_ident, unpin=False)
+        retire_live_import_staging(host, target_ident)
         return
     owned_flag = host._ensure_owned_local_flag(target_ident, alloca)
     host.builder.store(ir.Constant(_I1, 1), owned_flag)
@@ -456,8 +537,7 @@ def _for_store_owned_target(host, target_ident: str, slot, value: ir.Value) -> N
 class ForLoopLoweringMixin:
     def _clear_cpy_for_target_binding(self, target_ident: str) -> None:
         """Native for-target rebinding must overwrite CPython local state."""
-        if hasattr(self, "_cpy_env_flags"):
-            self._cpy_env_flags.pop(target_ident, None)
+        self._cpy_env_flags.pop(target_ident, None)
 
     def _for_target_pre_value_is_dead(self, target_ident: str) -> bool:
         """True when no read can observe what ``target_ident`` held before a
@@ -529,7 +609,7 @@ class ForLoopLoweringMixin:
         if (
             slot_info is not None
             and target_ident in getattr(self, "_owned_local_names", set())
-            and target_ident not in getattr(self, "_cpy_env_flags", {})
+            and target_ident not in self._cpy_env_flags
         ):
             # Indexed, not unpacked: ``env.get`` is Optional, so pcc1 infers
             # the binding as NoneType and rejects a tuple-unpack of it.
@@ -560,8 +640,7 @@ class ForLoopLoweringMixin:
             self.env_class_hint.pop(target_ident, None)
         if hasattr(self, "env_class_object_hint"):
             self.env_class_object_hint.pop(target_ident, None)
-        if hasattr(self, "_exact_int_env_flags"):
-            self._exact_int_env_flags.pop(target_ident, None)
+        self._exact_int_env_flags.pop(target_ident, None)
         self._clear_cpy_for_target_binding(target_ident)
 
     def _cpy_for_scan_node(self, node, events: list) -> bool:
@@ -723,7 +802,7 @@ class ForLoopLoweringMixin:
                     )
         pre_target = self.env.get(target_name)
         if pre_target is not None:
-            pre_is_cpy = target_name in getattr(self, "_cpy_env_flags", {})
+            pre_is_cpy = target_name in self._cpy_env_flags
             if (
                 not isinstance(pre_target[1], ir.PointerType)
                 or (gen_ctx is None and not pre_is_cpy)
@@ -848,8 +927,6 @@ class ForLoopLoweringMixin:
         else:
             self.builder.store(item, slot[0])
         # Mark target as CPython-backed.
-        if not hasattr(self, "_cpy_env_flags"):
-            self._cpy_env_flags = {}
         self._cpy_env_flags[target_ident] = True
 
         body_stmts = stmt.body
@@ -1128,6 +1205,7 @@ class ForLoopLoweringMixin:
         iter_val: ir.Value,
         iter_ty: Type,
         source_owned: Optional[bool] = None,
+        watched_dict: Optional[ir.Value] = None,
     ) -> None:
         """Lower ``for <name> in <list|tuple>:`` via index + length.
 
@@ -1135,6 +1213,9 @@ class ForLoopLoweringMixin:
         value is a PyObject* tuple/list. Element type flows from
         ``iter_ty.elem`` (list) or ``DynType`` (tuple — element types
         differ per slot, so we fall back to Dyn here).
+
+        ``watched_dict`` is an owned dict whose key snapshot the list is:
+        the loop owns it and fails each step once its size has changed.
         """
         fn = self.current_function
         iter_obj = marshal.marshal_to_object(
@@ -1154,9 +1235,15 @@ class ForLoopLoweringMixin:
         source_name = self._fresh("for.lst.source")
         source_slot = _for_prepare_owned_object_target(self, source_name, iter_ty)
         _for_store_owned_target(self, source_name, source_slot, iter_obj)
+        watch = None
+        if watched_dict is not None:
+            watch = _for_begin_dict_watch(self, watched_dict)
         outer_err = getattr(self, "_try_err_block", None)
         source_err = fn.append_basic_block(name=self._fresh("for.lst.error"))
         self._try_err_block = source_err
+        if watch is not None:
+            # py_dict_keys may have failed: the dict's owner is set up first.
+            self._emit_post_call_err_check(stmt.iter.span)
         if isinstance(iter_ty, ListType):
             len_helper = "py_list_len"
             get_helper = "py_list_get"
@@ -1231,6 +1318,8 @@ class ForLoopLoweringMixin:
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(cond_bb)
+        if watch is not None:
+            _for_check_dict_watch(self, watch, stmt.iter.span)
         cur = self.builder.load(idx_slot, name=self._fresh("for.idx"))
         if isinstance(iter_ty, ListType):
             iter_obj = self.builder.call(
@@ -1374,6 +1463,8 @@ class ForLoopLoweringMixin:
         )
         source_flag = self._ensure_owned_local_flag(source_name, source_slot[0])
         self.builder.store(ir.Constant(_I1, 0), source_flag)
+        if watch is not None:
+            self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
         self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
 
         self.builder.position_at_end(end_bb)
@@ -1382,6 +1473,8 @@ class ForLoopLoweringMixin:
             [self._as_gc_ptr(source_slot[0]), ir.Constant(_CSTR, None)],
         )
         self.builder.store(ir.Constant(_I1, 0), source_flag)
+        if watch is not None:
+            self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
 
     def _ensure_object_for_target(self, target_ident: str):
         return _for_prepare_owned_object_target(
@@ -1411,33 +1504,182 @@ class ForLoopLoweringMixin:
         # The dictionary expression can be temporary or rebound in the body.
         # Keep the same independent owner as indexed list iteration, rather
         # than making a live SSA address depend on the source name's slot.
+        # Its static type proves no exact dict: a dict subclass may override
+        # items(), which the dynamic call below must reach.
+        dyn = DynType(name="dyn")
         source_name = self._fresh("for.dict.items.source")
-        source_slot = _for_prepare_owned_object_target(self, source_name, dict_expr.ty)
+        source_slot = _for_prepare_owned_object_target(self, source_name, dyn)
         _for_store_owned_target(self, source_name, source_slot, dict_val)
         outer_err = getattr(self, "_try_err_block", None)
         source_err = self.current_function.append_basic_block(name=self._fresh("for.dict.items.error"))
         self._try_err_block = source_err
-        n_val = self.builder.call(
-            self.runtime["py_dict_entries_used"],
-            [dict_val],
-            name=self._fresh("for.dict.items.used"),
-        )
+        # Owners of the walked dict, of the items() iterator and of its item.
+        entries_name = self._fresh("for.dict.items.entries")
+        entries_slot = _for_prepare_owned_object_target(self, entries_name, dyn)
+        iter_name = self._fresh("for.dict.items.iter")
+        iter_slot = _for_prepare_owned_object_target(self, iter_name, dyn)
+        item_name = self._fresh("for.dict.items.item")
+        item_slot = _for_prepare_owned_object_target(self, item_name, dyn)
+        self._for_unpack_temporary_names.add(item_name)
         idx_slot = self._alloca_in_entry(_I64, name="for.dict.items.idx.addr")
-        self.builder.store(ir.Constant(_I64, 0), idx_slot)
+        # The iterator path reaches the shared step edge too, so the entry
+        # count lives in a slot rather than an SSA value of the walk block.
+        used_slot = self._alloca_in_entry(_I64, name="for.dict.items.used.addr")
+        # Its item count at the start: each step fails once that changes.
+        size_slot = self._alloca_in_entry(_I64, name="for.dict.items.size.addr")
 
         key_slot = self._ensure_object_for_target(key_name)
         value_slot = self._ensure_object_for_target(value_name)
 
         fn = self.current_function
+        entries_bb = fn.append_basic_block(name=self._fresh("for.dict.items.walk"))
+        call_bb = fn.append_basic_block(name=self._fresh("for.dict.items.call"))
+        next_bb = fn.append_basic_block(name=self._fresh("for.dict.items.next"))
+        unpack_bb = fn.append_basic_block(name=self._fresh("for.dict.items.unpack"))
+        exhausted_bb = fn.append_basic_block(name=self._fresh("for.dict.items.exhausted"))
+        match_bb = fn.append_basic_block(name=self._fresh("for.dict.items.match"))
+        clear_bb = fn.append_basic_block(name=self._fresh("for.dict.items.clear"))
         cond_bb = fn.append_basic_block(name=self._fresh("for.dict.items.cond"))
         load_bb = fn.append_basic_block(name=self._fresh("for.dict.items.load"))
+        bind_bb = fn.append_basic_block(name=self._fresh("for.dict.items.bind"))
         body_bb = fn.append_basic_block(name=self._fresh("for.dict.items.body"))
         step_bb = fn.append_basic_block(name=self._fresh("for.dict.items.step"))
+        advance_bb = fn.append_basic_block(name=self._fresh("for.dict.items.advance"))
         end_bb = fn.append_basic_block(name=self._fresh("for.dict.items.end"))
+
+        # The dict whose entries the loop walks: an exact dict itself, or a
+        # dict subclass instance's item storage while items() is dict's own.
+        # NULL without an exception: call items() and iterate the result,
+        # unpacking each item as the ordinary ``k, v = item`` assignment does.
+        entries = self.builder.call(
+            self.runtime["py_dict_items_loop_source"],
+            [dict_val],
+            name=self._fresh("for.dict.items.walked"),
+        )
+        by_entries = self.builder.icmp_unsigned(
+            "!=",
+            entries,
+            ir.Constant(_CSTR, None),
+            name=self._fresh("for.dict.items.by_entries"),
+        )
+        self.builder.cbranch(by_entries, entries_bb, call_bb)
+
+        self.builder.position_at_end(call_bb)
+        self._emit_post_call_err_check(stmt.span)
+        items_call = Call(
+            span=stmt.span,
+            ty=dyn,
+            func=Attr(span=stmt.span, ty=dyn, obj=Name(span=stmt.span, ty=dyn, ident=source_name), name="items"),
+            args=(),
+        )
+        items_val = self._emit_expr(items_call)
+        iterator = self.builder.call(
+            self.runtime["py_obj_iter"],
+            [items_val],
+            name=self._fresh("for.dict.items.iterator"),
+        )
+        self._gc_release_if_owned(items_val, items_call)
+        self._emit_post_call_err_check(stmt.span)
+        _for_store_owned_target(self, iter_name, iter_slot, iterator)
+        self.builder.branch(next_bb)
+
+        self.builder.position_at_end(next_bb)
+        iterator_current = self.builder.call(
+            self.runtime["pcc_gc_load_ptr"],
+            [ir.Constant(_CSTR, None), self._as_gc_ptr(iter_slot[0])],
+            name=self._fresh("for.dict.items.iterator.current"),
+        )
+        item = self.builder.call(
+            self.runtime["py_obj_iter_next"],
+            [iterator_current],
+            name=self._fresh("for.dict.items.item"),
+        )
+        item_is_null = self.builder.icmp_unsigned(
+            "==",
+            item,
+            ir.Constant(_CSTR, None),
+            name=self._fresh("for.dict.items.item.null"),
+        )
+        self.builder.cbranch(item_is_null, exhausted_bb, unpack_bb)
+
+        # Exhaustion: no exception, or a StopIteration that ends the loop.
+        self.builder.position_at_end(exhausted_bb)
+        current_exc = self.builder.call(
+            self.runtime["py_current_exception"],
+            [],
+            name=self._fresh("for.dict.items.exc"),
+        )
+        self.builder.cbranch(
+            self.builder.icmp_unsigned("==", current_exc, ir.Constant(_CSTR, None)),
+            end_bb,
+            match_bb,
+        )
+        self.builder.position_at_end(match_bb)
+        stop_cls = self.builder.call(
+            self.runtime["py_exc_builtin_class"],
+            [ir.Constant(_I64, _BUILTIN_EXC_TAG["StopIteration"])],
+            name=self._fresh("for.dict.items.stop_cls"),
+        )
+        stop_match = self.builder.call(
+            self.runtime["py_exc_matches"],
+            [current_exc, stop_cls],
+            name=self._fresh("for.dict.items.stop_match"),
+        )
+        is_stop = self.builder.icmp_signed(
+            "!=",
+            stop_match,
+            ir.Constant(_I64, 0),
+            name=self._fresh("for.dict.items.stop"),
+        )
+        self.builder.cbranch(is_stop, clear_bb, source_err)
+        self.builder.position_at_end(clear_bb)
+        self.builder.call(self.runtime["py_clear_exception"], [])
+        self.builder.branch(end_bb)
+
+        self.builder.position_at_end(unpack_bb)
+        _for_store_owned_target(self, item_name, item_slot, item)
+        self._emit_stmts((Assign(
+            span=stmt.target.span,
+            targets=(stmt.target,),
+            value=Name(span=stmt.target.span, ty=dyn, ident=item_name),
+            annotation=None,
+        ),))
+        if not self._builder_block_is_terminated():
+            self.builder.branch(body_bb)
+
+        self.builder.position_at_end(entries_bb)
+        _for_store_owned_target(self, entries_name, entries_slot, entries)
+        n_val = self.builder.call(
+            self.runtime["py_dict_entries_used"],
+            [entries],
+            name=self._fresh("for.dict.items.used"),
+        )
+        self.builder.store(n_val, used_slot)
+        size_val = self.builder.call(
+            self.runtime["py_dict_len"],
+            [entries],
+            name=self._fresh("for.dict.items.size"),
+        )
+        self.builder.store(size_val, size_slot)
+        self.builder.store(ir.Constant(_I64, 0), idx_slot)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(cond_bb)
+        self.builder.call(
+            self.runtime["py_dict_watch_check"],
+            [
+                self.builder.call(
+                    self.runtime["pcc_gc_load_ptr"],
+                    [ir.Constant(_CSTR, None), self._as_gc_ptr(entries_slot[0])],
+                    name=self._fresh("for.dict.items.watched"),
+                ),
+                self.builder.load(size_slot, name=self._fresh("for.dict.items.size.cur")),
+            ],
+            name=self._fresh("for.dict.items.size.ok"),
+        )
+        self._emit_post_call_err_check(stmt.iter.span)
         cur = self.builder.load(idx_slot, name=self._fresh("for.dict.items.idx"))
+        n_val = self.builder.load(used_slot, name=self._fresh("for.dict.items.used.cur"))
         cond = self.builder.icmp_signed(
             "<",
             cur,
@@ -1449,7 +1691,7 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(load_bb)
         dict_current = self.builder.call(
             self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), self._as_gc_ptr(source_slot[0])],
+            [ir.Constant(_CSTR, None), self._as_gc_ptr(entries_slot[0])],
             name=self._fresh("for.dict.items.source.current"),
         )
         key_obj = self.builder.call(
@@ -1463,14 +1705,14 @@ class ForLoopLoweringMixin:
             ir.Constant(_CSTR, None),
             name=self._fresh("for.dict.items.key.null"),
         )
-        self.builder.cbranch(key_is_null, step_bb, body_bb)
+        self.builder.cbranch(key_is_null, step_bb, bind_bb)
 
-        self.builder.position_at_end(body_bb)
+        self.builder.position_at_end(bind_bb)
         _for_store_owned_target(self, key_name, key_slot, key_obj)
         # Replacing the previous key can run a finalizer and relocate source.
         dict_current = self.builder.call(
             self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), self._as_gc_ptr(source_slot[0])],
+            [ir.Constant(_CSTR, None), self._as_gc_ptr(entries_slot[0])],
             name=self._fresh("for.dict.items.source.current"),
         )
         value_obj = self.builder.call(
@@ -1480,6 +1722,9 @@ class ForLoopLoweringMixin:
         )
         self._emit_post_call_err_check(stmt.span)
         _for_store_owned_target(self, value_name, value_slot, value_obj)
+        self.builder.branch(body_bb)
+
+        self.builder.position_at_end(body_bb)
         self.loop_stack.append((step_bb, end_bb, self._loop_finally_base()))
         mark_bound_target(self, stmt.target)
         self._emit_stmts(stmt.body)
@@ -1488,6 +1733,10 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
+        self._emit_application_safepoint()
+        self.builder.cbranch(by_entries, advance_bb, next_bb)
+
+        self.builder.position_at_end(advance_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("for.dict.items.idx2"))
         nxt = self.builder.add(
             cur2,
@@ -1495,15 +1744,20 @@ class ForLoopLoweringMixin:
             name=self._fresh("for.dict.items.next"),
         )
         self.builder.store(nxt, idx_slot)
-        self._emit_application_safepoint()
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
         self.builder.position_at_end(source_err)
+        self._emit_release_owned_local_if_flagged(item_name, item_slot[0])
+        self._emit_release_owned_local_if_flagged(iter_name, iter_slot[0])
+        self._emit_release_owned_local_if_flagged(entries_name, entries_slot[0])
         self._emit_release_owned_local_if_flagged(source_name, source_slot[0])
         self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
 
         self.builder.position_at_end(end_bb)
+        self._emit_release_owned_local_if_flagged(item_name, item_slot[0])
+        self._emit_release_owned_local_if_flagged(iter_name, iter_slot[0])
+        self._emit_release_owned_local_if_flagged(entries_name, entries_slot[0])
         self._emit_release_owned_local_if_flagged(source_name, source_slot[0])
 
     def _emit_for_obj_index(self, stmt: For, iter_val: ir.Value) -> None:
@@ -1625,11 +1879,24 @@ class ForLoopLoweringMixin:
             source_root = self._enter_container_temp_root(
                 iter_val, self._fresh("for.obj.source")
             )
-        iterator = self.builder.call(
-            self.runtime["py_obj_iter"],
-            [iter_val],
-            name=self._fresh("for.obj.iter"),
-        )
+        private_cursor = None
+        if len(self._generator_ctx_stack) == 0:
+            # This activation-local scalar can never escape or cross a
+            # generator resume. The existing iterator owner becomes the
+            # independently retained exact-list root or ordinary iterator.
+            private_cursor = self._alloca_in_entry(
+                _I64, name=self._fresh("for.obj.private.cursor"))
+            iterator = self.builder.call(
+                self.runtime["py_obj_private_for_begin"],
+                [iter_val, self._as_gc_ptr(private_cursor)],
+                name=self._fresh("for.obj.iter"),
+            )
+        else:
+            iterator = self.builder.call(
+                self.runtime["py_obj_iter"],
+                [iter_val],
+                name=self._fresh("for.obj.iter"),
+            )
         iter_slot = None
         owned_iter_name = None
         if len(self._generator_ctx_stack) > 0:
@@ -1701,18 +1968,25 @@ class ForLoopLoweringMixin:
 
         self.builder.branch(header_bb)
         self.builder.position_at_end(header_bb)
-        iterator_cur = iterator
-        if iter_slot is not None:
-            iterator_cur = self.builder.call(
-                self.runtime["pcc_gc_load_ptr"],
-                [ir.Constant(_CSTR, None), iter_slot],
-                name=self._fresh("for.obj.iter.cur"),
+        if private_cursor is not None:
+            item = self.builder.call(
+                self.runtime["py_obj_private_for_next"],
+                [self._as_gc_ptr(iter_slot), self._as_gc_ptr(private_cursor)],
+                name=self._fresh("for.obj.item"),
             )
-        item = self.builder.call(
-            self.runtime["py_obj_iter_next"],
-            [iterator_cur],
-            name=self._fresh("for.obj.item"),
-        )
+        else:
+            iterator_cur = iterator
+            if iter_slot is not None:
+                iterator_cur = self.builder.call(
+                    self.runtime["pcc_gc_load_ptr"],
+                    [ir.Constant(_CSTR, None), iter_slot],
+                    name=self._fresh("for.obj.iter.cur"),
+                )
+            item = self.builder.call(
+                self.runtime["py_obj_iter_next"],
+                [iterator_cur],
+                name=self._fresh("for.obj.item"),
+            )
         is_null = self.builder.icmp_unsigned(
             "==",
             item,
@@ -1769,6 +2043,12 @@ class ForLoopLoweringMixin:
         self.builder.branch(end_bb)
 
         self.builder.position_at_end(propagate_bb)
+        # The iterator's error passes through this frame at the iterable,
+        # where CPython's FOR_ITER is.
+        self._emit_exception_frame(
+            self.builder.call(self.runtime["py_current_exception"], [], name=self._fresh("for.frame.exc")),
+            getattr(stmt.iter, "span", None) or getattr(stmt, "span", None),
+        )
         if owned_iter_name is not None:
             self._emit_release_owned_local_if_flagged(
                 owned_iter_name,
@@ -2269,9 +2549,17 @@ class ForLoopLoweringMixin:
                     if entry is not None:
                         self.env[target.ident] = (entry[0], entry[0].value_type, entry[1])
         self._for_join_stmt_stack.append(stmt)
+        # Getting the iterator and each item fails at the iterable, where
+        # CPython locates GET_ITER and FOR_ITER; the target's stores and
+        # the body's statements carry their own spans.
+        previous_span = self._error_expr_span
+        iter_span = getattr(stmt.iter, "span", None)
+        if iter_span is not None:
+            self._error_expr_span = iter_span
         try:
             self._emit_for_body(stmt)
         finally:
+            self._error_expr_span = previous_span
             self._for_join_stmt_stack.pop()
 
     def _emit_for_body(self, stmt: For) -> None:
@@ -2291,10 +2579,9 @@ class ForLoopLoweringMixin:
             #   if not __forelse_broke__<k>:
             #       <else_body>
             #
-            # Every ``break`` stmt inside ``<body>`` gets rewritten to
-            # ``<broke> = True; break``. We don't descend into nested
-            # For/While because those have their own iteration scope;
-            # a break in a nested loop breaks the inner, not outer.
+            # Every ``break`` that leaves this loop is rewritten to
+            # ``<broke> = True; break`` by ``_tag_loop_breaks``, the one
+            # walk shared with ``while``/``else``.
             from dataclasses import replace as _replace
 
             broke_name = self._fresh("forelse_broke")
@@ -2313,45 +2600,6 @@ class ForLoopLoweringMixin:
                 annotation=BoolType(name="bool"),
             )
 
-            def tag_breaks(stmts):
-                out = []
-                for s in stmts:
-                    if isinstance(s, Break):
-                        out.append(set_broke_true)
-                        out.append(s)
-                        continue
-                    if isinstance(s, If):
-                        out.append(
-                            _replace(
-                                s,
-                                body=tag_breaks(s.body),
-                                else_body=tag_breaks(s.else_body),
-                            )
-                        )
-                        continue
-                    if isinstance(s, Try):
-                        # Avoid generator expression — pcc-py self-host
-                        # mis-hoists ``for h in ...`` here, leaving ``h``
-                        # unbound in the synthesized closure.
-                        new_handlers_list = []
-                        for h in s.handlers:
-                            new_handlers_list.append(
-                                _replace(h, body=tag_breaks(h.body))
-                            )
-                        new_handlers = tuple(new_handlers_list)
-                        out.append(
-                            _replace(
-                                s,
-                                body=tag_breaks(s.body),
-                                else_body=tag_breaks(s.else_body),
-                                finally_body=tag_breaks(s.finally_body),
-                                handlers=new_handlers,
-                            )
-                        )
-                        continue
-                    out.append(s)
-                return tuple(out)
-
             # Initialise the broke flag in the enclosing scope.
             ir_ty = self._map_type(BoolType(name="bool"))
             alloca = self._alloca_in_entry(
@@ -2363,7 +2611,7 @@ class ForLoopLoweringMixin:
 
             new_stmt = _replace(
                 stmt,
-                body=tag_breaks(stmt.body),
+                body=_tag_loop_breaks(stmt.body, set_broke_true),
                 else_body=(),
             )
             self._emit_for(new_stmt)
@@ -2430,12 +2678,16 @@ class ForLoopLoweringMixin:
                 "TupleExpr of Names"
             )
         # ``for <name> in range(...)`` stays on the L1 fast path.
-        is_range_call = _for_loop_is_call_name(stmt.iter, ("range", "xrange"))
+        is_range_call = (
+            _for_loop_is_call_name(stmt.iter, ("range", "xrange"))
+            and not builtin_call_is_rebound(self, stmt.iter)
+            and self._range_call_is_native(stmt.iter)
+        )
         # Inside a generator, range(...) must NOT use the inline induction
         # fast path: that path keeps its loop counter in a raw entry-block
         # alloca which is not part of the persisted generator frame, so after
         # a ``yield`` the resume re-enters with a fresh (reset) counter and the
-        # loop terminates after the first item. Materialise the range as a list
+        # loop terminates after the first item. Make the lazy range object
         # and drive it through the resumable object-iterator path, whose
         # iterator pointer IS stored in the per-loop frame slot and reloaded on
         # each resume (the same mechanism that makes list/tuple iteration work
@@ -2443,8 +2695,8 @@ class ForLoopLoweringMixin:
         # tests/python/test_python_generator_parity.py
         # ::test_generator_range_loop_resumes.
         if is_range_call and len(self._generator_ctx_stack) > 0:
-            range_list = self._emit_range_value_call(stmt.iter)
-            return self._emit_for_obj_iterator(stmt, range_list)
+            range_obj = self._emit_range_object_call(stmt.iter)
+            return self._emit_for_obj_iterator(stmt, range_obj)
         if not is_range_call:
             if (not self._generator_ctx_stack and isinstance(stmt.target, Name)
                     and self._valueclass_indexed_element_type(stmt.iter.ty) is not None
@@ -2452,7 +2704,7 @@ class ForLoopLoweringMixin:
                 return self._emit_rooted_valueclass_indexed_loop(stmt.iter, stmt.target, statement=stmt)
             # CPython iterable? Use PyObject_GetIter + PyIter_Next.
             iter_val = self._emit_expr(stmt.iter)
-            if iter_val in getattr(self, "_cpy_values", ()):
+            if iter_val in self._cpy_values:
                 return self._emit_for_cpython_iter(stmt, iter_val)
             if len(self._generator_ctx_stack) > 0 and isinstance(
                 stmt.iter.ty,
@@ -2472,18 +2724,23 @@ class ForLoopLoweringMixin:
             # ``py_dict_keys(d)`` (returns a list) and reuse the
             # list-index loop with the key type.
             if isinstance(iter_ty, DictType):
+                # The loop keeps the dict too: as CPython's iterator does,
+                # each step checks that its size has not changed.
+                watched = iter_val
+                if not self._owned_release_needed(iter_val, stmt.iter):
+                    watched = self._gc_retain(iter_val, name=self._fresh("for.dict.retain"))
                 keys_val = self.builder.call(
                     self.runtime["py_dict_keys"],
-                    [iter_val],
+                    [watched],
                     name=self._fresh("for.dict.keys"),
                 )
-                self._gc_release_if_owned(iter_val, stmt.iter)
                 synthetic_ty = ListType(name="list", elem=iter_ty.key)
                 return self._emit_for_list_index(
                     stmt,
                     keys_val,
                     synthetic_ty,
                     source_owned=True,
+                    watched_dict=watched,
                 )
             # StrType: ``for ch in s:`` iterates codepoints. Slice each
             # index into a 1-char str — keeps the whole loop libpython-
@@ -2518,16 +2775,16 @@ class ForLoopLoweringMixin:
             raise NotImplementedError("Layer 1 range() has no keyword args")
         if len(call.args) == 1:
             start_val: ir.Value = ir.Constant(_I64, 0)
-            stop_val = self._emit_expr_as_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[0])
             step_val: ir.Value = ir.Constant(_I64, 1)
         elif len(call.args) == 2:
-            start_val = self._emit_expr_as_i64(call.args[0])
-            stop_val = self._emit_expr_as_i64(call.args[1])
+            start_val = self._emit_range_bound_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[1])
             step_val = ir.Constant(_I64, 1)
         elif len(call.args) == 3:
-            start_val = self._emit_expr_as_i64(call.args[0])
-            stop_val = self._emit_expr_as_i64(call.args[1])
-            step_val = self._emit_expr_as_i64(call.args[2])
+            start_val = self._emit_range_bound_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[1])
+            step_val = self._emit_range_step_i64(call.args[2])
         else:
             raise L1CodegenError(f"range() takes 1–3 args; got {len(call.args)}")
 
@@ -2666,16 +2923,16 @@ class ForLoopLoweringMixin:
             )
         if len(call.args) == 1:
             start_val: ir.Value = ir.Constant(_I64, 0)
-            stop_val = self._emit_expr_as_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[0])
             step_val: ir.Value = ir.Constant(_I64, 1)
         elif len(call.args) == 2:
-            start_val = self._emit_expr_as_i64(call.args[0])
-            stop_val = self._emit_expr_as_i64(call.args[1])
+            start_val = self._emit_range_bound_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[1])
             step_val = ir.Constant(_I64, 1)
         elif len(call.args) == 3:
-            start_val = self._emit_expr_as_i64(call.args[0])
-            stop_val = self._emit_expr_as_i64(call.args[1])
-            step_val = self._emit_expr_as_i64(call.args[2])
+            start_val = self._emit_range_bound_i64(call.args[0])
+            stop_val = self._emit_range_bound_i64(call.args[1])
+            step_val = self._emit_range_step_i64(call.args[2])
         else:
             raise L1CodegenError(f"range() takes 1–3 args; got {len(call.args)}")
         target_name = target.ident
@@ -2799,8 +3056,6 @@ class ForLoopLoweringMixin:
                 name=f"{target_name}.addr",
             )
             self.env[target_name] = (alloca, nxt.type, DynType(name="dyn"))
-            if not hasattr(self, "_cpy_env_flags"):
-                self._cpy_env_flags = {}
             self._cpy_env_flags[target_name] = True
         else:
             alloca, _, _ = existing

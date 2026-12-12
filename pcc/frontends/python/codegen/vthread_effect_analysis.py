@@ -20,9 +20,21 @@ from typing import Optional
 
 from pcc.backend.self_backend_value_arena import CompilerIntArena
 
-from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolType, BytesType, Call, ClassDef, ClassType, DictType, FloatType, IntType, ListType, NoneType, SetType, StrType, TupleType, Delete, ExceptHandler, For, FuncDef, Global, Import, ImportFrom, Lambda, ListExpr, Module, Name, Nonlocal, TupleExpr, With
+from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolType, BytesType, Call, ClassDef, ClassType, DictType, FloatType, IntType, ListType, NoneType, SetType, StrType, TupleType, Delete, ExceptHandler, Expr, For, FuncDef, Global, Import, ImportFrom, Lambda, ListExpr, Module, Name, Nonlocal, TupleExpr, With
+from pcc.frontends.python.py_ast import (
+    Arg, BinOp, BoolExpr, BoolLit, Break, ByteArrayType, BytesLit,
+    Compare, ComplexLit, ComplexType, Continue, DictExpr, DynType,
+    ExprStmt, FloatLit, FuncType, If, IfExpr, IntLit, MemoryViewType,
+    NoneLit, Pass, Raise, RawPointerType, Return, Slice, SourceSpan,
+    Stmt, StrLit, Subscript, Try, Type, UnaryOp, ValueArrayType,
+    ValueClassType, While,
+)
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.vthread_effect_summary_wire import read_summary as _read_vthread_effect_summary_wire, write_summary as _write_vthread_effect_summary_wire
+from pcc.frontends.python.vthread_effect_summary_wire import (
+    effect_module_exports as _effect_module_exports,
+    read_summary as _read_vthread_effect_summary_wire,
+    write_summary as _write_vthread_effect_summary_wire,
+)
 
 
 _SUSPENSION_EXPORTS = (
@@ -36,6 +48,7 @@ _SUSPENSION_EXPORTS = (
     "select2",
     "sleep_current",
     "block_current_on_fd",
+    "wait_current_on_fd",
     "readable",
     "writable",
     "tcp_accept",
@@ -75,6 +88,7 @@ _VTHREAD_VALUE_EXPORTS = (
     "yield_now",
     "sleep_current",
     "block_current_on_fd",
+    "wait_current_on_fd",
     "readable",
     "writable",
     "tcp_listen",
@@ -152,7 +166,10 @@ def _module_scope_imports(module: Module) -> list[object]:
             for item in node:
                 work.append(item)
             continue
-        if isinstance(node, (FuncDef, ClassDef)):
+        # Python imports are statements; a typed expression has no
+        # statement children. Do not walk literal/operand/type metadata here.
+        # The lexical binding traversal still visits expressions (walrus).
+        if isinstance(node, (FuncDef, ClassDef, Expr)):
             continue
         if isinstance(node, (Import, ImportFrom)):
             out.append(node)
@@ -176,7 +193,7 @@ def _export_function_target(
 ) -> Optional[tuple[str, str]]:
     if native_exports is None:
         return None
-    info = native_exports.get(module_name, {}).get(export_name)
+    info = _effect_module_exports(native_exports, module_name).get(export_name)
     if not isinstance(info, dict) or info.get("kind") != "function":
         return None
     # A semantic decorator replaces the public binding with an arbitrary
@@ -240,7 +257,7 @@ def _cross_module_class_bindings(
         if not isinstance(stmt, ImportFrom):
             continue
         resolved = _resolve_import_from_module(module, stmt)
-        exports = native_exports.get(resolved, {})
+        exports = _effect_module_exports(native_exports, resolved)
         for imported_name, as_name in stmt.names:
             info = exports.get(imported_name)
             if isinstance(info, dict) and info.get("kind") == "class":
@@ -255,7 +272,7 @@ def _export_target_is_may_park(
     if native_exports is None:
         return False
     module_name, export_name = target
-    info = native_exports.get(module_name, {}).get(export_name)
+    info = _effect_module_exports(native_exports, module_name).get(export_name)
     return isinstance(info, dict) and bool(info.get("may_park", False))
 
 
@@ -326,13 +343,31 @@ def _collect_binding_target_names(target, names: set[str]) -> None:
             _collect_binding_target_names(item, names)
 
 
-def _function_scope_nodes(fd: FuncDef) -> list[object]:
+def _function_scope_nodes(fd: FuncDef, _sharing_guard=None) -> list[object]:
     """Return nodes evaluated in ``fd`` without entering nested scopes."""
-    return _lexical_scope_nodes(fd.body)
+    if _sharing_guard is None:
+        return _lexical_scope_nodes(fd.body)
+    if type(fd) is not FuncDef:
+        _sharing_guard[0] = False
+        return _lexical_scope_nodes(fd.body)
+    if type(fd.args) is not tuple:
+        _sharing_guard[0] = False
+    else:
+        for arg in fd.args:
+            if type(arg) is not Arg:
+                _sharing_guard[0] = False
+                continue
+            if type(arg.name) is not str or type(arg.kind) is not str:
+                _sharing_guard[0] = False
+            if not _generation_plain_annotation(arg.annotation):
+                _sharing_guard[0] = False
+    return _lexical_scope_nodes(fd.body, _sharing_guard)
 
 
-def _lexical_scope_nodes(body) -> list[object]:
+def _lexical_scope_nodes(body, _sharing_guard=None) -> list[object]:
     nodes: list[object] = []
+    if _sharing_guard is not None and type(body) is not tuple:
+        _sharing_guard[0] = False
     work = list(body)
     index = 0
     while index < len(work):
@@ -341,6 +376,8 @@ def _lexical_scope_nodes(body) -> list[object]:
         if node is None:
             continue
         if isinstance(node, tuple):
+            if _sharing_guard is not None and type(node) is not tuple:
+                _sharing_guard[0] = False
             work.extend(node)
             continue
         nodes.append(node)
@@ -351,6 +388,8 @@ def _lexical_scope_nodes(body) -> list[object]:
                 continue
             value = _dataclass_field_value(node, field_name, None)
             if isinstance(value, tuple):
+                if _sharing_guard is not None and type(value) is not tuple:
+                    _sharing_guard[0] = False
                 work.extend(value)
             else:
                 work.append(value)
@@ -391,25 +430,35 @@ def _lexical_binding_kinds(
         _record_binding_kind(bindings, arg.name, _BINDING_DYNAMIC)
 
     for node in nodes:
-        target_names: set[str] = set()
+        # Most lexical nodes cannot bind a target.  Allocate this private
+        # scratch set only in a binding branch, without sharing it between
+        # nodes or changing the order in which real targets are recorded.
+        target_names: Optional[set[str]] = None
         if isinstance(node, Assign):
+            target_names = set()
             for target in node.targets:
                 _collect_binding_target_names(target, target_names)
         elif isinstance(node, AugAssign):
+            target_names = set()
             _collect_binding_target_names(node.target, target_names)
         elif isinstance(node, For):
+            target_names = set()
             _collect_binding_target_names(node.target, target_names)
         elif isinstance(node, With):
+            target_names = set()
             for _context, target in node.items:
                 if target is not None:
                     _collect_binding_target_names(target, target_names)
         elif isinstance(node, ExceptHandler):
+            target_names = set()
             if node.name:
                 target_names.add(node.name)
         elif isinstance(node, Delete):
+            target_names = set()
             for target in node.targets:
                 _collect_binding_target_names(target, target_names)
         elif isinstance(node, (FuncDef, ClassDef)):
+            target_names = set()
             target_names.add(node.name)
         elif (
             isinstance(node, Call)
@@ -417,9 +466,11 @@ def _lexical_binding_kinds(
             and node.func.ident in ("_walrus", "__walrus__")
             and len(node.args) == 2
         ):
+            target_names = set()
             _collect_binding_target_names(node.args[0], target_names)
-        for name in target_names:
-            _record_binding_kind(bindings, name, _BINDING_DYNAMIC)
+        if target_names is not None:
+            for name in target_names:
+                _record_binding_kind(bindings, name, _BINDING_DYNAMIC)
 
         if isinstance(node, Import):
             for module_name, as_name in node.names:
@@ -893,7 +944,7 @@ def _class_method_tables(
 def _receiver_class_name(
     receiver,
     current_class: Optional[str],
-    local_classes: set[str],
+    local_classes: set[str] | dict[str, dict[str, FuncDef]],
     local_hints: Optional[dict[str, str]] = None,
 ) -> Optional[str]:
     if isinstance(receiver, Name):
@@ -920,7 +971,9 @@ def _receiver_class_name(
     return None
 
 
-def _annotation_local_class_name(annotation, local_classes: set[str]) -> str:
+def _annotation_local_class_name(
+    annotation, local_classes: set[str] | dict[str, dict[str, FuncDef]],
+) -> str:
     if isinstance(annotation, ClassType):
         candidate = annotation.name
         if candidate in local_classes:
@@ -934,7 +987,7 @@ def _annotation_local_class_name(annotation, local_classes: set[str]) -> str:
 
 def _function_local_class_hints(
     fd: Optional[FuncDef],
-    local_classes: set[str],
+    local_classes: set[str] | dict[str, dict[str, FuncDef]],
     scope_nodes: Optional[list[object]] = None,
 ) -> dict[str, str]:
     hints: dict[str, str] = {}
@@ -1085,7 +1138,7 @@ def _vthread_proven_export_method_call_target(
                 module_name, class_name = leaf_target
     if not module_name:
         return None
-    class_info = native_exports.get(module_name, {}).get(class_name)
+    class_info = _effect_module_exports(native_exports, module_name).get(class_name)
     if not isinstance(class_info, dict) or class_info.get("kind") != "class":
         return None
     for method_info in class_info.get("methods", ()):
@@ -1129,9 +1182,12 @@ def _local_method_call_keys(
     *,
     attribute_calls: Optional[list[Call]] = None,
     local_hints: Optional[dict[str, str]] = None,
+    borrow_methods: bool = False,
 ) -> list[str]:
     keys: list[str] = []
-    local_classes = set(methods)
+    # Opt in only for plain tables built by this analysis and left unchanged
+    # during the scan. Other callers keep their class-name snapshot.
+    local_classes = methods if borrow_methods else set(methods)
     if local_hints is None:
         local_hints = _function_local_class_hints(fd, local_classes)
     calls = attribute_calls
@@ -1171,6 +1227,8 @@ _BUILTIN_VALUE_RECEIVER_TYPES = (
 
 
 _VTHREAD_EFFECT_SUMMARY_SCHEMA = "pcc.vthread.effect-summary.v1"
+_VTHREAD_EFFECT_PARKS = 1
+_VTHREAD_EFFECT_PUBLISH = 2
 
 
 def _vthread_effect_function_key(
@@ -1178,7 +1236,7 @@ def _vthread_effect_function_key(
     function_name: str,
     native_exports: dict,
 ) -> str:
-    info = native_exports.get(module_name, {}).get(function_name)
+    info = _effect_module_exports(native_exports, module_name).get(function_name)
     if isinstance(info, dict) and info.get("kind") == "function":
         module_name = str(info.get("owning_module", module_name))
         function_name = str(info.get("export_name", function_name))
@@ -1191,7 +1249,7 @@ def _vthread_effect_method_key(
     method_name: str,
     native_exports: dict,
 ) -> str:
-    info = native_exports.get(module_name, {}).get(class_name)
+    info = _effect_module_exports(native_exports, module_name).get(class_name)
     if isinstance(info, dict) and info.get("kind") == "class":
         module_name = str(info.get("owning_module", module_name))
         class_name = str(info.get("export_name", class_name))
@@ -1203,9 +1261,14 @@ def _vthread_summary_append_unique(values: list[str], value: str) -> None:
         values.append(value)
 
 
-def _vthread_summary_add_edge(summary: dict, caller: str, callee: str) -> None:
+def _vthread_summary_add_edge(
+    summary: dict,
+    caller: str,
+    callee: str,
+    caller_edges_start: int = 0,
+) -> None:
     edges = summary["edges"]
-    index = 0
+    index = caller_edges_start
     while index + 1 < len(edges):
         if edges[index] == caller and edges[index + 1] == callee:
             return
@@ -1249,6 +1312,9 @@ def _add_local_callable_effect(
     proof_cache,
     effect_summary: Optional[dict] = None,
     summary_module_name: str = "",
+    fresh_summary: bool = False,
+    summary_only: bool = False,
+    borrow_methods: bool = False,
 ) -> None:
     """Add one function/method node without a self-host closure."""
     scope_nodes, binding_state, attribute_calls, local_class_hints = (
@@ -1266,10 +1332,11 @@ def _add_local_callable_effect(
         binding_state=binding_state,
     )
     edges: list[str] = []
-    for callee in callees:
-        edge = "function:" + callee
-        if edge not in edges:
-            edges.append(edge)
+    if not summary_only:
+        for callee in callees:
+            edge = "function:" + callee
+            if edge not in edges:
+                edges.append(edge)
     method_callees = _local_method_call_keys(
         fd,
         current_class,
@@ -1277,12 +1344,14 @@ def _add_local_callable_effect(
         bases,
         attribute_calls=attribute_calls,
         local_hints=local_class_hints,
+        borrow_methods=borrow_methods,
     )
-    for method_key in method_callees:
-        edge = "method:" + method_key
-        if edge not in edges:
-            edges.append(edge)
-    graph[node_key] = edges
+    if not summary_only:
+        for method_key in method_callees:
+            edge = "method:" + method_key
+            if edge not in edges:
+                edges.append(edge)
+        graph[node_key] = edges
     direct_effect = direct or _function_has_threading_suspension(
         fd,
         module,
@@ -1291,6 +1360,7 @@ def _add_local_callable_effect(
         attribute_calls=attribute_calls,
     )
     summary_caller = ""
+    summary_edges_start = 0
     if effect_summary is not None and native_exports is not None:
         if current_class is None:
             summary_caller = _vthread_effect_function_key(
@@ -1305,8 +1375,24 @@ def _add_local_callable_effect(
                 fd.name,
                 native_exports,
             )
-        _vthread_summary_reset_caller(effect_summary, summary_caller)
-        _vthread_summary_append_unique(effect_summary["publish"], summary_caller)
+        # Only the builder opts in with a new, exclusively owned summary.
+        # An unpublished caller then has no seeds or outgoing edges to reset.
+        # Canonical aliases and redefinitions are already published and still
+        # take the complete last-binding reset path.
+        fresh_caller = (
+            fresh_summary and summary_caller not in effect_summary["publish"]
+        )
+        if not fresh_caller:
+            _vthread_summary_reset_caller(effect_summary, summary_caller)
+        # No previous edge remains for this canonical caller.  Its
+        # new edges are appended contiguously until this callable is done,
+        # so duplicate checks need not rescan unrelated callers' prefixes.
+        summary_edges_start = len(effect_summary["edges"])
+        if fresh_summary:
+            if fresh_caller:
+                effect_summary["publish"].append(summary_caller)
+        else:
+            _vthread_summary_append_unique(effect_summary["publish"], summary_caller)
         for callee in callees:
             _vthread_summary_add_edge(
                 effect_summary,
@@ -1316,6 +1402,7 @@ def _add_local_callable_effect(
                     callee,
                     native_exports,
                 ),
+                summary_edges_start,
             )
         for method_key in method_callees:
             class_name, method_name = method_key.split(".", 1)
@@ -1328,9 +1415,11 @@ def _add_local_callable_effect(
                     method_name,
                     native_exports,
                 ),
+                summary_edges_start,
             )
     if direct_effect:
-        effects.add(node_key)
+        if not summary_only:
+            effects.add(node_key)
         if effect_summary is not None and summary_caller:
             _vthread_summary_append_unique(
                 effect_summary["seeds"],
@@ -1356,9 +1445,11 @@ def _add_local_callable_effect(
                     str(target[3].get("name", "")),
                     native_exports,
                 ),
+                summary_edges_start,
             )
         if bool(target[3].get("may_park", False)):
-            effects.add(node_key)
+            if not summary_only:
+                effects.add(node_key)
             return
     for target in siblings:
         if effect_summary is not None and summary_caller:
@@ -1370,56 +1461,165 @@ def _add_local_callable_effect(
                     target[1],
                     native_exports,
                 ),
+                summary_edges_start,
             )
         if _export_target_is_may_park(native_exports, target):
-            effects.add(node_key)
+            if not summary_only:
+                effects.add(node_key)
             return
 
 
-def _local_vthread_context(module: Module):
+def _generation_plain_annotation(annotation) -> bool:
+    if annotation is None:
+        return True
+    kind = type(annotation)
+    if kind is ClassType or kind is ValueClassType:
+        return type(annotation.name) is str and type(annotation.module) is str
+    return (
+        kind is Type or kind is RawPointerType or kind is IntType
+        or kind is FloatType or kind is ComplexType or kind is BoolType
+        or kind is NoneType or kind is StrType or kind is BytesType
+        or kind is ByteArrayType or kind is MemoryViewType or kind is ListType
+        or kind is SetType or kind is DictType or kind is TupleType
+        or kind is FuncType or kind is DynType or kind is ValueArrayType
+    )
+
+
+def _generation_exact_residual_node(kind) -> bool:
+    # Keep this exact list inside the owned runtime's value-position class
+    # identities. frozenset has no such native identity yet: referring to it
+    # here makes strict lowering replace this reachable helper with a stub.
+    # Unlisted types remain in every scanner view and disable shared rows.
+    return (
+        kind is Lambda or kind is Arg or kind is Break or kind is BytesLit
+        or kind is ComplexLit or kind is Continue or kind is DictExpr
+        or kind is FloatLit or kind is Pass or kind is Raise
+        or kind is SourceSpan or kind is Stmt or kind is Expr
+        or kind is float or kind is complex or kind is bytes
+        or kind is list or kind is dict or kind is set
+    )
+
+
+def _project_effect_scope_nodes(nodes, _sharing_guard=None):
+    """Ordered, conservative scanner views of one complete lexical scope.
+
+    The lexical walk and class-hint reader still observe every original node.
+    For the binding, call and threading-assignment scanners, only exact known
+    syntax classes can be classified here. Unknown objects and subclasses
+    remain in every view, without invoking their custom attribute readers.
+    """
+    binding_nodes = []
+    call_nodes = []
+    assignment_nodes = []
+    for node in nodes:
+        kind = type(node)
+        if (kind is str or kind is Name or kind is int or kind is bool
+                or kind is StrLit or kind is IntLit):
+            continue
+        if kind is Call:
+            call_nodes.append(node)
+            binding_nodes.append(node)
+        elif kind is Assign:
+            assignment_nodes.append(node)
+            binding_nodes.append(node)
+        elif (kind is Import or kind is ImportFrom or kind is Global
+                or kind is Nonlocal or kind is AugAssign or kind is For
+                or kind is With or kind is ExceptHandler or kind is Delete
+                or kind is FuncDef or kind is ClassDef):
+            binding_nodes.append(node)
+        elif (kind is Compare or kind is Attr or kind is If
+                or kind is ExprStmt or kind is BinOp or kind is Return
+                or kind is BoolExpr or kind is Subscript or kind is BoolLit
+                or kind is NoneLit or kind is ListExpr or kind is While
+                or kind is UnaryOp or kind is IfExpr or kind is Try
+                or kind is Slice or kind is TupleExpr):
+            continue
+        else:
+            # These may satisfy several isinstance checks or expose custom
+            # fields. Retain all original scanner observations and ordering.
+            if _sharing_guard is not None and not _generation_exact_residual_node(kind):
+                _sharing_guard[0] = False
+            call_nodes.append(node)
+            assignment_nodes.append(node)
+            binding_nodes.append(node)
+    return binding_nodes, call_nodes, assignment_nodes
+
+
+def _effect_callable_context_row(fd, module_aliases, value_aliases, methods,
+                                 owned_projection: bool, _sharing_guard=None):
+    if _sharing_guard is None:
+        nodes = _function_scope_nodes(fd)
+    else:
+        nodes = _function_scope_nodes(fd, _sharing_guard)
+    if owned_projection:
+        if _sharing_guard is None:
+            binding_nodes, call_nodes, assignment_nodes = _project_effect_scope_nodes(nodes)
+        else:
+            binding_nodes, call_nodes, assignment_nodes = _project_effect_scope_nodes(
+                nodes, _sharing_guard,
+            )
+    else:
+        binding_nodes = nodes
+        call_nodes = nodes
+        assignment_nodes = nodes
+    row = (
+        call_nodes,
+        _function_vthread_bindings(fd, module_aliases, value_aliases, binding_nodes),
+        _function_attr_calls(fd, call_nodes),
+        _function_local_class_hints(fd, methods, nodes),
+    )
+    return row, assignment_nodes
+
+
+def _local_vthread_context(module: Module, *, owned_projection: bool = False,
+                          _sharing_guard=None):
     """Per-module analysis inputs that do not depend on ``native_exports``.
 
     Each callable's lexical nodes, virtual-thread bindings, attribute calls and
-    local class hints, plus the module's threading evidence.  Computing them
+    local class hints, plus the module's threading evidence. Computing them
     once lets every pass over the module share one walk of each body.
+
+    Caller-supplied contexts retain complete lexical scopes. Fresh internally
+    owned contexts need only the call view during graph collection; threading
+    evidence consumes a temporary assignment view before the context escapes.
     """
     module_aliases, value_aliases = _vthread_import_aliases(module)
     functions = _module_function_defs(module)
     methods, bases = _class_method_tables(module)
     method_defs = _class_method_defs(module)
-    local_classes = set(methods)
     callable_context = {}
+    threading_rows = {} if owned_projection else callable_context
     for fd in functions:
-        nodes = _function_scope_nodes(fd)
-        callable_context[id(fd)] = (
-            nodes,
-            _function_vthread_bindings(
-                fd,
-                module_aliases,
-                value_aliases,
-                nodes,
-            ),
-            _function_attr_calls(fd, nodes),
-            _function_local_class_hints(fd, local_classes, nodes),
-        )
+        if _sharing_guard is None:
+            row, assignment_nodes = _effect_callable_context_row(
+                fd, module_aliases, value_aliases, methods, owned_projection,
+            )
+        else:
+            row, assignment_nodes = _effect_callable_context_row(
+                fd, module_aliases, value_aliases, methods, owned_projection,
+                _sharing_guard,
+            )
+        callable_context[id(fd)] = row
+        if owned_projection:
+            threading_rows[id(fd)] = (assignment_nodes,)
     for _class_name, fd in method_defs:
-        nodes = _function_scope_nodes(fd)
-        callable_context[id(fd)] = (
-            nodes,
-            _function_vthread_bindings(
-                fd,
-                module_aliases,
-                value_aliases,
-                nodes,
-            ),
-            _function_attr_calls(fd, nodes),
-            _function_local_class_hints(fd, local_classes, nodes),
-        )
+        if _sharing_guard is None:
+            row, assignment_nodes = _effect_callable_context_row(
+                fd, module_aliases, value_aliases, methods, owned_projection,
+            )
+        else:
+            row, assignment_nodes = _effect_callable_context_row(
+                fd, module_aliases, value_aliases, methods, owned_projection,
+                _sharing_guard,
+            )
+        callable_context[id(fd)] = row
+        if owned_projection:
+            threading_rows[id(fd)] = (assignment_nodes,)
     threading_context = _threading_analysis_context(
         module,
         functions,
         method_defs,
-        callable_context,
+        threading_rows,
     )
     return (
         module_aliases,
@@ -1433,6 +1633,17 @@ def _local_vthread_context(module: Module):
     )
 
 
+# The projection is an internal ownership choice, not a new requirement on
+# caller-replaced builders or caller-supplied contexts.
+_OWNED_LOCAL_VTHREAD_CONTEXT = _local_vthread_context
+
+
+def _fresh_local_vthread_context(module: Module):
+    if _local_vthread_context is _OWNED_LOCAL_VTHREAD_CONTEXT:
+        return _local_vthread_context(module, owned_projection=True)
+    return _local_vthread_context(module)
+
+
 def _compute_local_vthread_effects(
     module: Module,
     native_exports: Optional[dict],
@@ -1440,10 +1651,27 @@ def _compute_local_vthread_effects(
     effect_summary: Optional[dict] = None,
     summary_module_name: str = "",
     local_context=None,
-) -> tuple[set[int], set[str], set[int], set[str]]:
-    """Compute one fixed point spanning functions and proven local methods."""
+    summary_only: bool = False,
+    fresh_summary: bool = False,
+    _shared_owned_context: bool = False,
+) -> Optional[tuple[set[int], set[str], set[int], set[str]]]:
+    """Collect callable effects, then normally solve the local fixed point.
+
+    Summary workers only need the seeds, edges and publish keys collected in
+    ``effect_summary``.  Their parent solves the cross-module fixed point, so
+    ``summary_only`` does not populate the unused local graph/effect set and
+    returns None without deriving unused local result sets.  All callable
+    analyses and their summary-producing early returns are still performed.
+    All ordinary callers, including those collecting a summary as a side
+    output, retain the complete local function/method result.
+
+    ``fresh_summary`` is reserved for the builder's exclusively owned, empty
+    summary.  Supplied summaries retain their original reset/alias behavior.
+    """
+    # Supplied contexts keep their original per-callable snapshot behavior.
+    borrow_methods = local_context is None or _shared_owned_context
     if local_context is None:
-        local_context = _local_vthread_context(module)
+        local_context = _fresh_local_vthread_context(module)
     (
         module_aliases,
         value_aliases,
@@ -1487,6 +1715,9 @@ def _compute_local_vthread_effects(
             proof_cache,
             effect_summary,
             summary_module_name,
+            fresh_summary,
+            summary_only,
+            borrow_methods,
         )
     for class_name, fd in method_defs:
         _add_local_callable_effect(
@@ -1509,7 +1740,29 @@ def _compute_local_vthread_effects(
             proof_cache,
             effect_summary,
             summary_module_name,
+            fresh_summary,
+            summary_only,
+            borrow_methods,
         )
+
+    if summary_only:
+        return None
+
+    if borrow_methods:
+        # Fresh analysis tables are no longer read by the fixed point or
+        # result extraction. Drop both their aggregate and component aliases;
+        # keep the definitions and imported functions needed by the result.
+        # Supplied contexts retain their original lifetime and remain reusable.
+        local_context = None
+        module_aliases = None
+        value_aliases = None
+        methods = None
+        bases = None
+        callable_context = None
+        threading_context = None
+        proof_cache = None
+        function_names = None
+        imported_modules = None
 
     changed = True
     while changed:
@@ -1566,11 +1819,15 @@ def build_closed_world_vthread_effect_summary(
         native_exports,
         effect_summary=summary,
         summary_module_name=module_name,
+        summary_only=True,
+        fresh_summary=True,
     )
     return summary
 
 
-def closed_world_vthread_effect_export_surface(native_exports: dict) -> dict:
+def closed_world_vthread_effect_export_surface(
+    native_exports: dict, *, compact_redundant_names: bool = False,
+) -> dict:
     """Project only metadata read by per-module vthread summary workers."""
     result = {}
     for module_name, exports in native_exports.items():
@@ -1610,6 +1867,26 @@ def closed_world_vthread_effect_export_surface(native_exports: dict) -> dict:
                 "methods": tuple(methods),
             }
         result[module_name] = module_result
+    if compact_redundant_names:
+        # Only the private summary projection may elide default names. Finish
+        # normalization first, preserving user getter/string/error ordering.
+        # Plain-string guards avoid invoking custom equality on caller keys.
+        for projected_module_name, projected_exports in result.items():
+            for projected_export_name, projected_info in projected_exports.items():
+                projected_owner = projected_info["owning_module"]
+                if (
+                    type(projected_module_name) is str
+                    and type(projected_owner) is str
+                    and projected_owner == projected_module_name
+                ):
+                    del projected_info["owning_module"]
+                projected_name = projected_info["export_name"]
+                if (
+                    type(projected_export_name) is str
+                    and type(projected_name) is str
+                    and projected_name == projected_export_name
+                ):
+                    del projected_info["export_name"]
     return result
 
 
@@ -1648,9 +1925,14 @@ def annotate_closed_world_vthread_effect_summaries(
     summary_paths: list[str],
     native_exports: dict,
 ) -> tuple[int, int, int]:
-    """Merge module wires and solve their dense-ID fixed point in the parent."""
+    """Merge module wires and solve their dense-ID fixed point in the parent.
+
+    Each existing effect slot also records whether its key must be published.
+    Keep that flag separate from the parking bit: a published quiet node must
+    not seed propagation, and an unpublished parking node must not rewrite an
+    export.  This needs no second dictionary owning the same canonical keys.
+    """
     node_ids: dict[str, int] = {}
-    publish_keys: dict[str, bool] = {}
     effects = CompilerIntArena()
     edge_pairs = CompilerIntArena()
     try:
@@ -1664,7 +1946,7 @@ def annotate_closed_world_vthread_effect_summaries(
                             module_name, export_name, native_exports
                         )
                         node_id = _vthread_effect_node_id(node_ids, effects, key)
-                        effects.set_unchecked(node_id, 1)
+                        effects.set_unchecked(node_id, _VTHREAD_EFFECT_PARKS)
                     continue
                 if info.get("kind") != "class":
                     continue
@@ -1680,16 +1962,20 @@ def annotate_closed_world_vthread_effect_summaries(
                         native_exports,
                     )
                     node_id = _vthread_effect_node_id(node_ids, effects, key)
-                    effects.set_unchecked(node_id, 1)
+                    effects.set_unchecked(node_id, _VTHREAD_EFFECT_PARKS)
 
         for path in summary_paths:
             summary = read_closed_world_vthread_effect_summary(path)
             for key in summary["seeds"]:
                 node_id = _vthread_effect_node_id(node_ids, effects, key)
-                effects.set_unchecked(node_id, 1)
+                effects.set_unchecked(
+                    node_id, effects.get_unchecked(node_id) | _VTHREAD_EFFECT_PARKS
+                )
             for key in summary["publish"]:
-                publish_keys[key] = True
-                _vthread_effect_node_id(node_ids, effects, key)
+                node_id = _vthread_effect_node_id(node_ids, effects, key)
+                effects.set_unchecked(
+                    node_id, effects.get_unchecked(node_id) | _VTHREAD_EFFECT_PUBLISH
+                )
             edges = summary["edges"]
             index = 0
             while index < len(edges):
@@ -1701,19 +1987,45 @@ def annotate_closed_world_vthread_effect_summaries(
                 )
                 index += 2
 
+            # Needed keys and edge IDs now have their node/arena owners.
+            # Drop only these local aliases, without mutating the wire lists,
+            # before reading the next payload or entering the fixed point.
+            edges = None
+            summary = None
+
+        # Once a pass makes progress, retire visited edges whose callee parks:
+        # their callers are now permanently parked too. Keep the unchanged
+        # prefix and other edges in stable order, so a no-progress pass never
+        # needs compaction writes. The original arena length still reports
+        # input edges; no second buffer or heap adjacency index is needed.
+        active_edge_words = len(edge_pairs)
         changed = True
         while changed:
             changed = False
             index = 0
-            while index < len(edge_pairs):
+            remaining_edge_words = 0
+            while index < active_edge_words:
                 caller = edge_pairs.get_unchecked(index)
                 callee = edge_pairs.get_unchecked(index + 1)
-                if effects.get_unchecked(callee) and not effects.get_unchecked(
-                    caller
-                ):
-                    effects.set_unchecked(caller, 1)
-                    changed = True
+                if effects.get_unchecked(callee) & _VTHREAD_EFFECT_PARKS:
+                    caller_state = effects.get_unchecked(caller)
+                    if not (caller_state & _VTHREAD_EFFECT_PARKS):
+                        effects.set_unchecked(
+                            caller, caller_state | _VTHREAD_EFFECT_PARKS
+                        )
+                        changed = True
+                    if not changed:
+                        remaining_edge_words += 2
+                else:
+                    # The write cursor never passes the read cursor, and
+                    # both source words have already been read. Moving a
+                    # retained pair cannot overwrite an unread edge.
+                    if remaining_edge_words != index:
+                        edge_pairs.set_unchecked(remaining_edge_words, caller)
+                        edge_pairs.set_unchecked(remaining_edge_words + 1, callee)
+                    remaining_edge_words += 2
                 index += 2
+            active_edge_words = remaining_edge_words
 
         for module_name, exports in native_exports.items():
             for export_name, info in exports.items():
@@ -1723,10 +2035,11 @@ def annotate_closed_world_vthread_effect_summaries(
                     key = _vthread_effect_function_key(
                         module_name, export_name, native_exports
                     )
-                    if publish_keys.get(key, False):
-                        info["may_park"] = bool(
-                            effects.get_unchecked(node_ids[key])
-                        )
+                    node_id = node_ids.get(key, -1)
+                    if node_id >= 0:
+                        state = effects.get_unchecked(node_id)
+                        if state & _VTHREAD_EFFECT_PUBLISH:
+                            info["may_park"] = bool(state & _VTHREAD_EFFECT_PARKS)
                     continue
                 if info.get("kind") != "class":
                     continue
@@ -1739,10 +2052,13 @@ def annotate_closed_world_vthread_effect_summaries(
                         str(method_info.get("name", "")),
                         native_exports,
                     )
-                    if publish_keys.get(key, False):
-                        method_info["may_park"] = bool(
-                            effects.get_unchecked(node_ids[key])
-                        )
+                    node_id = node_ids.get(key, -1)
+                    if node_id >= 0:
+                        state = effects.get_unchecked(node_id)
+                        if state & _VTHREAD_EFFECT_PUBLISH:
+                            method_info["may_park"] = bool(
+                                state & _VTHREAD_EFFECT_PARKS
+                            )
         return len(summary_paths), len(effects), len(edge_pairs) // 2
     finally:
         effects.close()
@@ -2071,15 +2387,25 @@ def _threading_analysis_context(
             scope_nodes,
         )
         local_hints_by_id[id(fd)] = local_hints
-        class_hints = field_hints_by_class.setdefault(class_name, {})
-        conflicts = field_conflicts_by_class.setdefault(class_name, set())
+        # The helper returns fresh, independent locals/fields dictionaries.
+        # Give the first fields dictionary to its class instead of copying
+        # it; later methods still use the same sticky-conflict merge below.
+        class_hints = field_hints_by_class.setdefault(class_name, fields)
+        if class_hints is fields:
+            continue
+        conflicts = field_conflicts_by_class.get(class_name)
         for name, kind in fields.items():
-            if name in conflicts:
+            if conflicts is not None and name in conflicts:
                 continue
             prior = class_hints.get(name)
             if prior is None or prior == kind:
                 class_hints[name] = kind
             else:
+                # No conflict set is needed until this class first loses a
+                # field hint.  Keep that one set for every later method.
+                if conflicts is None:
+                    conflicts = set()
+                    field_conflicts_by_class[class_name] = conflicts
                 class_hints.pop(name, None)
                 conflicts.add(name)
 
@@ -2302,6 +2628,8 @@ def classify_vthread_park_boundaries(
     may_park_function_names: set[str],
     native_exports: Optional[dict] = None,
     may_park_method_keys: Optional[set[str]] = None,
+    *,
+    _owned_local_context=None,
 ) -> dict[str, str]:
     """Classify unresolved calls which may cross a parking method boundary.
 
@@ -2310,6 +2638,7 @@ def classify_vthread_park_boundaries(
     an open-world boundary and is rejected explicitly instead of silently
     blocking a carrier or discarding a child continuation.
     """
+    share_requested = _owned_local_context is not None and may_park_method_keys is not None
     top_functions = _module_function_defs(module)
     top_names: set[str] = set()
     for fd in top_functions:
@@ -2328,35 +2657,40 @@ def classify_vthread_park_boundaries(
         )
     method_defs = _class_method_defs(module)
     methods, bases = _class_method_tables(module)
-    local_classes = set(methods)
-    callable_context = {}
     proof_cache = {}
-    for fd in top_functions:
-        nodes = _function_scope_nodes(fd)
-        callable_context[id(fd)] = (
-            nodes,
-            _function_vthread_bindings(
-                fd,
-                vthread_modules,
-                vthread_values,
+    if share_requested and _generation_rows_are_current(
+        _owned_local_context, vthread_modules, vthread_values,
+        top_functions, method_defs, methods,
+    ):
+        callable_context = _owned_local_context[6]
+    else:
+        callable_context = {}
+        for fd in top_functions:
+            nodes = _function_scope_nodes(fd)
+            callable_context[id(fd)] = (
                 nodes,
-            ),
-            _function_attr_calls(fd, nodes),
-            _function_local_class_hints(fd, local_classes, nodes),
-        )
-    for _class_name, fd in method_defs:
-        nodes = _function_scope_nodes(fd)
-        callable_context[id(fd)] = (
-            nodes,
-            _function_vthread_bindings(
-                fd,
-                vthread_modules,
-                vthread_values,
+                _function_vthread_bindings(
+                    fd,
+                    vthread_modules,
+                    vthread_values,
+                    nodes,
+                ),
+                _function_attr_calls(fd, nodes),
+                _function_local_class_hints(fd, methods, nodes),
+            )
+        for _class_name, fd in method_defs:
+            nodes = _function_scope_nodes(fd)
+            callable_context[id(fd)] = (
                 nodes,
-            ),
-            _function_attr_calls(fd, nodes),
-            _function_local_class_hints(fd, local_classes, nodes),
-        )
+                _function_vthread_bindings(
+                    fd,
+                    vthread_modules,
+                    vthread_values,
+                    nodes,
+                ),
+                _function_attr_calls(fd, nodes),
+                _function_local_class_hints(fd, methods, nodes),
+            )
     effect_method_names = _collect_all_method_effect_names(
         module,
         native_exports,
@@ -2476,6 +2810,7 @@ def classify_vthread_park_boundaries(
                 bases,
                 attribute_calls=callable_context[id(fd)][2],
                 local_hints=callable_context[id(fd)][3],
+                borrow_methods=True,
             ):
                 if callee_key in rejected_method_keys:
                     rejected_method_keys.add(key)
@@ -2520,6 +2855,7 @@ def classify_vthread_park_boundaries(
                 bases,
                 attribute_calls=callable_context[id(caller_fd)][2],
                 local_hints=callable_context[id(caller_fd)][3],
+                borrow_methods=True,
             ):
                 if callee_key in rejected_method_keys:
                     rejected[caller] = (
@@ -2530,6 +2866,83 @@ def classify_vthread_park_boundaries(
                     changed = True
                     break
     return rejected
+
+
+_OWNED_GENERATION_COMPUTE = compute_vthread_may_park_callables
+_OWNED_GENERATION_CLASSIFY = classify_vthread_park_boundaries
+_OWNED_GENERATION_COMPUTE_LOCAL = _compute_local_vthread_effects
+_OWNED_GENERATION_FRESH_CONTEXT = _fresh_local_vthread_context
+_OWNED_GENERATION_SCOPE = _function_scope_nodes
+_OWNED_GENERATION_LEXICAL = _lexical_scope_nodes
+_OWNED_GENERATION_PROJECT = _project_effect_scope_nodes
+_OWNED_GENERATION_ROW = _effect_callable_context_row
+
+
+def _generation_local_vthread_context(module, native_exports, compute, classify):
+    """Borrow a generation-owned projection, retaining custom observations."""
+    if (
+        compute is _OWNED_GENERATION_COMPUTE
+        and classify is _OWNED_GENERATION_CLASSIFY
+        and _compute_local_vthread_effects is _OWNED_GENERATION_COMPUTE_LOCAL
+        and _fresh_local_vthread_context is _OWNED_GENERATION_FRESH_CONTEXT
+        and _local_vthread_context is _OWNED_LOCAL_VTHREAD_CONTEXT
+        and _function_scope_nodes is _OWNED_GENERATION_SCOPE
+        and _lexical_scope_nodes is _OWNED_GENERATION_LEXICAL
+        and _project_effect_scope_nodes is _OWNED_GENERATION_PROJECT
+        and _effect_callable_context_row is _OWNED_GENERATION_ROW
+        and type(module) is Module
+        and (native_exports is None or type(native_exports) is dict)
+    ):
+        sharing_guard = [True]
+        context = _local_vthread_context(
+            module, owned_projection=True, _sharing_guard=sharing_guard,
+        )
+        return context, sharing_guard[0]
+    return None
+
+
+def _generation_plain_mapping_matches(first, second) -> bool:
+    if len(first) != len(second):
+        return False
+    for key, value in first.items():
+        if type(key) is not str or type(value) is not str:
+            return False
+    for key, value in second.items():
+        if type(key) is not str or type(value) is not str:
+            return False
+    return first == second
+
+
+def _generation_rows_are_current(context, module_aliases, value_aliases,
+                                 functions, method_defs, methods) -> bool:
+    # The classifier still performs its original module-level observations.
+    # Only the context rows are reused, and only when their inputs match.
+    if not _generation_plain_mapping_matches(context[0], module_aliases):
+        return False
+    if not _generation_plain_mapping_matches(context[1], value_aliases):
+        return False
+    if len(context[2]) != len(functions) or len(context[5]) != len(method_defs):
+        return False
+    for index, fd in enumerate(functions):
+        if fd is not context[2][index]:
+            return False
+    for index, item in enumerate(method_defs):
+        old_name, old_fd = context[5][index]
+        name, fd = item
+        if type(name) is not str or type(old_name) is not str:
+            return False
+        if name != old_name or fd is not old_fd:
+            return False
+    # Local class hints consume only the class-name membership view.
+    if len(context[3]) != len(methods):
+        return False
+    for name in context[3]:
+        if type(name) is not str:
+            return False
+    for name in methods:
+        if type(name) is not str or name not in context[3]:
+            return False
+    return True
 
 
 def annotate_closed_world_vthread_effects(
@@ -2553,7 +2966,7 @@ def annotate_closed_world_vthread_effects(
     local_contexts: list = []
 
     for module, module_name in zip(parsed_modules, module_names):
-        local_context = _local_vthread_context(module)
+        local_context = _fresh_local_vthread_context(module)
         if keep_contexts:
             local_contexts.append(local_context)
         (

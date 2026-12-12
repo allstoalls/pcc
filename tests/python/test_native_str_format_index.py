@@ -47,7 +47,6 @@ def _compile(monkeypatch, src: Path, exe: Path) -> None:
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
 
@@ -217,7 +216,7 @@ def test_str_format_nested_field_spec_matches_cpython(tmp_path, monkeypatch):
     ``None`` whenever the spec contained ``{`` or ``}`` (and the field scanner
     stopped at the first ``}``, mis-parsing the outer field), so any
     ``str.format`` with a runtime width/precision forced the libpython
-    fallback — a hard error under ``--python-libpython=off``. CPython assigns
+    fallback — a hard error under the native pipeline. CPython assigns
     auto field numbers in textual order: the outer field first, then the
     nested spec fields.
     """
@@ -234,6 +233,61 @@ def test_str_format_nested_field_spec_matches_cpython(tmp_path, monkeypatch):
             print("[{:.{}f}]".format(3.14159, p))
             print("[{0:>{1}}]".format("z", 4))
             print("[{:>{}}|{:<{}}]".format("a", 3, "b", 4))
+
+        if __name__ == "__main__":
+            main()
+        """).lstrip()
+    src.write_text(program, encoding="utf-8")
+    _compile(monkeypatch, src, exe)
+    cpython = subprocess.run(
+        [sys.executable, str(src)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
+    result = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == cpython
+
+
+def test_str_format_nested_spec_as_call_argument_matches_cpython(tmp_path, monkeypatch):
+    """A nested-spec ``str.format`` passed straight to another call.
+
+    protobuf's text_format writes ``out.write('{1:{0}}'.format(fmt, value))``.
+    There the format call is a call operand, which must publish an owned
+    result into its output slot; the nested spec had no such lowering and
+    codegen stopped with "slot-call Call lacks an immediate owned-result
+    handoff".
+    """
+    src = tmp_path / "fmt_nested_arg.py"
+    exe = tmp_path / "fmt_nested_arg.out"
+    program = textwrap.dedent("""
+        import io
+
+
+        class Printer:
+            def __init__(self, float_format):
+                self.float_format = float_format
+
+            def write(self, out, value):
+                out.write('{1:{0}}'.format(self.float_format, value))
+
+
+        def main() -> None:
+            out = io.StringIO()
+            Printer(".3f").write(out, 1.5)
+            Printer(">8").write(out, "ab")
+            out.write("[" + "{:{}}".format("ab", 6) + "]")
+            out.write("{0:{1}>{2}}|".format("ab", "*", 6))
+            out.write("{v:>{w}.{p}f}|".format(v=2.0 / 3, w=7, p=2))
+            out.write(str("{:{}}".format("x", 3)))
+            print(out.getvalue())
+            print(len("{0:{1}}-{0}".format(7, "03")))
 
         if __name__ == "__main__":
             main()

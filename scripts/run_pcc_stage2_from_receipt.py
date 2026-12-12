@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -40,13 +41,81 @@ _SWAP_PRESSURE_RECLAIMABLE_MARGIN = 2
 STAGE2_CHECKPOINT_AND_LINK_RESERVE_S = 230.0
 
 
+def _chained_prediction_progress(plan: Path, state: Path, module_bytes: dict,
+                                 frontend_completed: dict) -> tuple[set[str], float]:
+    """Bind successful PCO retirements to exact v2 plan positions."""
+    lines = plan.read_text(encoding="utf-8").splitlines()
+    count = len(module_bytes)
+    if (len(lines) != 12 + count or lines[7] != str(count)
+            or lines[10] != str(count) or lines[11] != "pidx-pco-v1"):
+        raise Stage2ReceiptError("prediction v2 plan inventory mismatch")
+    positions = []
+    assignments = set()
+    names = {}
+    for line in (state / "manifests" / Path(lines[12]).name).read_text(
+            encoding="utf-8").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].isdigit():
+            names[int(parts[0])] = parts[1]
+    for path in lines[12:]:
+        manifest = state / "manifests" / Path(path).name
+        rows = manifest.read_text(encoding="utf-8").splitlines()
+        if (len(rows) < 12 or rows[0] != "pcc.frontends.python.codegen_worker.v4"
+                or rows[-2] != "1" or not rows[-1].isdigit()):
+            raise Stage2ReceiptError("prediction requires singleton v4 manifests")
+        name = names.get(int(rows[-1]))
+        if name is None or name in assignments:
+            raise Stage2ReceiptError("prediction manifest ownership mismatch")
+        assignments.add(name)
+        positions.append(name)
+    trace = state / "manifests" / (Path(lines[12]).name + ".chained-admission.tsv")
+    if not trace.is_file():
+        raise Stage2ReceiptError("prediction v2 requires chained frontend/PCO admission trace")
+    frontend, backend = set(), set()
+    first = last = None
+    started = set()
+    for line in trace.read_text(encoding="utf-8").splitlines():
+        fields = line.split("\t")
+        if len(fields) != 7:
+            raise Stage2ReceiptError("prediction invalid admission trace")
+        try:
+            index, timestamp = int(fields[1]), float(fields[6])
+        except ValueError as exc:
+            raise Stage2ReceiptError("prediction invalid admission trace") from exc
+        if not math.isfinite(timestamp) or (last is not None and timestamp < last):
+            raise Stage2ReceiptError("prediction invalid admission clock")
+        if first is None:
+            first = timestamp
+        last = timestamp
+        attempt = (index, fields[2])
+        if fields[0] in ("start", "calibrate"):
+            started.add(attempt)
+        if fields[0] != "retire":
+            continue
+        if attempt not in started:
+            raise Stage2ReceiptError("prediction retirement without matching admission")
+        if not 0 <= index < 2 * count:
+            raise Stage2ReceiptError("prediction retirement outside plan")
+        name = positions[index % count]
+        if index < count:
+            if name in frontend or name not in frontend_completed:
+                raise Stage2ReceiptError("prediction frontend retirement mismatch")
+            frontend.add(name)
+        else:
+            if name in backend or name not in frontend:
+                raise Stage2ReceiptError("prediction PCO retirement mismatch")
+            backend.add(name)
+    if not backend or first is None or last is None or last <= first:
+        raise Stage2ReceiptError("prediction needs verified PCO retirements")
+    return backend, last - first
+
+
 def predict_stage2_seconds(prior_stage2_dir: Path) -> dict[str, object]:
     """Predict a full Stage2 wall from a retained partial run's plan state.
 
-    The deferred codegen plan schedules largest-first, so scaling the observed
-    lane wall by the completed source-byte fraction is a fit, not a guess: the
-    per-module cost tracks source size and the expensive head is what the
-    partial run already paid for.
+    Source-byte scaling is an indicative extrapolation, not a performance
+    receipt. The current v2 plan has separate frontend and PCO jobs; a
+    frontend result alone is not a completed module.
     """
     prior = Path(prior_stage2_dir).expanduser().resolve(strict=True)
     plans = sorted(prior.glob("**/*.pcc-codegen-plan"))
@@ -75,8 +144,8 @@ def predict_stage2_seconds(prior_stage2_dir: Path) -> dict[str, object]:
         if len(parts) == 3 and parts[0].isdigit():
             try:
                 module_bytes[parts[1]] = os.path.getsize(parts[2])
-            except OSError:
-                module_bytes[parts[1]] = 0
+            except OSError as exc:
+                raise Stage2ReceiptError("prediction source unavailable: " + parts[2]) from exc
     total_bytes = sum(module_bytes.values())
     if not module_bytes or total_bytes <= 0:
         raise Stage2ReceiptError(
@@ -92,22 +161,31 @@ def predict_stage2_seconds(prior_stage2_dir: Path) -> dict[str, object]:
             "prediction needs at least one completed worker result under "
             + str(state)
         )
+    frontend_completed_count = len(completed)
+    observed_lane_s = max(completed.values()) - plan.stat().st_mtime
+    progress_kind = "legacy_frontend_results"
+    if plan.read_text(encoding="utf-8").splitlines()[0] == "pcc.frontend-codegen-plan.v2":
+        completed, observed_lane_s = _chained_prediction_progress(
+            plan, state, module_bytes, completed,
+        )
+        progress_kind = "verified_pco_retirements"
     completed_bytes = sum(module_bytes.get(name, 0) for name in completed)
     fraction = completed_bytes / float(total_bytes)
     if fraction <= 0.0:
         raise Stage2ReceiptError(
             "completed worker results own zero source bytes; cannot predict"
         )
-    observed_lane_s = max(completed.values()) - plan.stat().st_mtime
     if observed_lane_s < 1.0:
         observed_lane_s = 1.0
     predicted_lane_s = observed_lane_s / fraction
     return {
-        "schema": "pcc.stage2-prediction.v1",
+        "schema": "pcc.stage2-prediction.v2",
         "plan": str(plan),
         "state": str(state),
         "total_modules": len(module_bytes),
         "completed_modules": len(completed),
+        "frontend_completed_modules": frontend_completed_count,
+        "progress_kind": progress_kind,
         "total_bytes": total_bytes,
         "completed_bytes": completed_bytes,
         "observed_lane_s": observed_lane_s,
@@ -194,7 +272,10 @@ def _stage1_record(stage1_dir: Path, *, ab, stage1) -> dict[str, str]:
         raise Stage2ReceiptError("Stage1 compiler hash disagrees with its receipt")
     source_snapshot = root / str(receipt.get("source_snapshot", ""))
     stage1._require_immutable_source(source_snapshot, ab)
-    runtime_archive = root / "runtime-bundle" / "libpy_runtime_pcc_py.a"
+    try:
+        runtime_archive = ab.bundled_runtime_archive(root / "runtime-bundle", receipt)
+    except Exception as exc:
+        raise Stage2ReceiptError(str(exc)) from exc
     if not runtime_archive.is_file():
         raise Stage2ReceiptError("Stage1 runtime bundle is missing")
     if ab.sha256_path(runtime_archive) != receipt.get("runtime_archive_sha256"):

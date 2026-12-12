@@ -75,6 +75,23 @@ _ARENA_FIELDS = (
 )
 
 
+@pytest.mark.parametrize("first,second", [("0", "1"), ("1", "0")])
+def test_inline_error_edge_choice_is_bound_per_builder(monkeypatch, first, second):
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", raising=False)
+    monkeypatch.delenv("PCC_TEXT_INDEXED_KERNEL_EMIT", raising=False)
+    module = ir.Module(name="inline-edge-route")
+    fn = ir.Function(module, ir.FunctionType(ir.VoidType(), []), name="f")
+    block = fn.append_basic_block("entry")
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", first)
+    original = ir.IRBuilder(block)
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", second)
+    later = ir.IRBuilder(block)
+    assert ir.IRBuilder_can_inline_error_edge(original) is (first == "1")
+    assert ir.IRBuilder_can_inline_error_edge(later) is (second == "1")
+
+
 def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch):
     def build(*, direct: bool):
         if direct:
@@ -121,7 +138,7 @@ def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch)
             builder.ret(ir.Constant(i64, 1))
         return module
 
-    monkeypatch.setattr(ir, "_DIRECT_INLINE_ERROR_EDGE_CAPTURE_ENABLED", True)
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     direct_source = build(direct=True)
     direct = direct_source.direct_indexed_module()
     kernel = get_indexed_function_kernel(direct.functions[0])
@@ -188,7 +205,7 @@ def test_direct_transport_preserves_deferred_instruction_order(monkeypatch, tmp_
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
-    monkeypatch.setattr(ir, "_DIRECT_INLINE_ERROR_EDGE_CAPTURE_ENABLED", True)
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
 
     def build():
         module = ir.Module(name="instruction-order-" + shape)
@@ -460,7 +477,7 @@ def test_direct_inline_error_edge_trigger_follows_records_inserted_ahead(
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
-    monkeypatch.setattr(ir, "_DIRECT_INLINE_ERROR_EDGE_CAPTURE_ENABLED", True)
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     module = ir.Module(name="inline-error-edge-shift")
     module.triple = "arm64-apple-darwin23.6.0"
     i64 = ir.IntType(64)
@@ -561,35 +578,16 @@ def _generate_frontend_module(monkeypatch, *, direct: bool):
     """Lower the canary source through L1CodeGen in direct or text mode."""
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python import type_infer
-    from pcc.frontends.python.codegen import exception_lowering
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
 
     if direct:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setattr(
-            ir,
-            "_DIRECT_INLINE_ERROR_EDGE_CAPTURE_ENABLED",
-            True,
-        )
-        monkeypatch.setattr(
-            exception_lowering,
-            "_DIRECT_INLINE_ERROR_EDGE_ENABLED",
-            True,
-        )
+        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     else:
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", raising=False)
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", raising=False)
-        monkeypatch.setattr(
-            ir,
-            "_DIRECT_INLINE_ERROR_EDGE_CAPTURE_ENABLED",
-            False,
-        )
-        monkeypatch.setattr(
-            exception_lowering,
-            "_DIRECT_INLINE_ERROR_EDGE_ENABLED",
-            False,
-        )
+        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "0")
     ast_module = parse_and_lift(
         _FRONTEND_INLINE_EDGE_SOURCE, "<inline-edge>", "inline_edge"
     )
@@ -748,6 +746,64 @@ def test_frontend_ir_module_helpers_have_matching_static_exports():
                 + str(len(real_params))
             )
     assert not problems, problems
+
+
+def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
+    """Dynamic call/value-box helpers ``symbol`` runs outside two cold paths.
+
+    A guarded cross-module void method loads the live method and takes its
+    direct native body only for the exact loaded entry; the other branch
+    calls the loaded callable so a rebound method keeps Python semantics.
+    That branch is the code reachable from ``method.<name>.live_void.dynamic``
+    and not from its direct branch. ``raise C(...)`` constructs the exception
+    through the ordinary call protocol (``%raise.construct.*``). Every other
+    ``py_obj_call*``/``py_valuebox_*`` call counts.
+    """
+    body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
+    assert body is not None, symbol
+    blocks: dict = {}
+    label = ""
+    for line in body.group(0).splitlines()[1:]:
+        heading = re.match(r"^([\w.$-]+):", line)
+        if heading:
+            label = heading.group(1)
+            blocks[label] = []
+        else:
+            blocks.setdefault(label, []).append(line)
+    successors = {
+        name: re.findall(r"label %([\w.$-]+)", "\n".join(lines)) for name, lines in blocks.items()
+    }
+
+    def reachable(start: str) -> set:
+        seen: set = set()
+        pending = [start]
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            pending.extend(successors.get(name, ()))
+        return seen
+
+    fallback: set = set()
+    for name in blocks:
+        guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
+        if guard is None:
+            continue
+        direct = [other for other in blocks if other.startswith(guard.group(1) + ".direct.")]
+        assert len(direct) == 1, name
+        assert any(re.search(r"\bcall [^\n]*@user_", line) for line in blocks[direct[0]]), name
+        fallback |= reachable(name) - reachable(direct[0])
+    hot = []
+    for name, lines in blocks.items():
+        if name in fallback:
+            continue
+        for line in lines:
+            call = re.search(r"\bcall [^\n]*?@(py_obj_call\w*|py_valuebox_\w+)\(", line)
+            if call is None or re.match(r"\s*%raise\.construct\.", line):
+                continue
+            hot.append((name, call.group(1)))
+    return hot
 
 
 def _kernel_signature(function) -> dict:
@@ -1239,7 +1295,6 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         mods,
         targets,
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
         emit_ir_dir=str(tmp_path),
     )
     assert counts == {module_name: 0 for module_name in targets}
@@ -1333,7 +1388,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         symbol = "user_pcc_backend_" + module_name + "_" + function_name
         function = IrSummary.parse(ir_text).functions[symbol]
         assert callee in function.calls, symbol
-        assert not any(call.startswith(("py_obj_call", "py_valuebox_")) for call in function.calls), symbol
+        assert _hot_dynamic_calls(ir_text, symbol) == [], symbol
     kernel_ir = (tmp_path / "pcc_backend_self_backend_kernel.ll").read_text(encoding="utf-8")
     for getter in (
         "block_fact", "block_phi_fact", "call_arg", "call_header", "call_span",

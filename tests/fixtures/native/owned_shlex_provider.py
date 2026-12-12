@@ -30,8 +30,27 @@ def check_words():
     assert shell_words.join([]) == ""
 
 
+class LocalJoinReceiver:
+    def join(self, values):
+        return "user:" + values[0]
+
+
+def check_local_join():
+    # A fresh lexical alias is not a module-global binding. Its current
+    # receiver must continue to work after rebinding to a user object or str.
+    import shlex as local_words
+    values = ["a b", "c"]
+    assert local_words.join(values) == "'a b' c"
+    local_words = LocalJoinReceiver()
+    assert local_words.join(values) == "user:a b"
+    local_words = "|"
+    assert local_words.join(values) == "a b|c"
+    assert "|".join(values) == "a b|c"
+
+
 def main():
     check_words()
+    check_local_join()
     if sys.implementation.name == "pcc":
         print("OWNED_SHLEX_OK", observed_backend())
     else:

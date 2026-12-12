@@ -8,8 +8,8 @@ assembled) and emits a pure-data Python module that the bootstrap-safe
 Why this layer of indirection: ``layer1_support.py`` is in the no-libpython
 bootstrap closure for ``pcc1``.  ``inspect.signature`` and friends aren't
 natively lowered by the pcc-Python frontend, so any direct use of them in
-layer1_support.py forces a libpython fallback and aborts the strict
-``--python-libpython=off`` build.  Generating the static data offline keeps
+layer1_support.py forces a CPython fallback and aborts the native
+build.  Generating the static data offline keeps
 the runtime module data-only and bootstrap-safe.
 
 Run when ``host_contract.py::L1_CODEGEN_HOST_METHODS`` changes or the
@@ -34,7 +34,11 @@ def _format_param(
     p: inspect.Parameter,
     kw_only_emitted: list,
 ) -> list[tuple[str, str, bool]]:
-    """Return compact ``(name, kind, has_default)`` parameter specs."""
+    """Return compact ``(name, kind, has_default)`` parameter specs.
+
+    The kinds match ``_export_call_sig``: a keyword-only parameter is
+    ``kw_only`` and follows one bare ``*`` separator with an empty name.
+    """
     kind = p.kind
     if kind is inspect.Parameter.VAR_POSITIONAL:
         return [(p.name, "*args", False)]
@@ -46,7 +50,7 @@ def _format_param(
             specs.append(("", "kw_only", False))
             kw_only_emitted[0] = True
         has_default = p.default is not inspect.Parameter.empty
-        specs.append((p.name, "pos", has_default))
+        specs.append((p.name, "kw_only", has_default))
         return specs
     has_default = p.default is not inspect.Parameter.empty
     return [(p.name, "pos", has_default)]
@@ -136,7 +140,8 @@ def main() -> int:
         "            'default': None,\n"
         "            'has_default': has_default,\n"
         "        })\n"
-        "        if param_kind != 'kw_only':\n"
+        "        if param_name != '':\n"
+        "            # Only the bare * separator has no runtime parameter.\n"
         "            param_types.append(_DYN_TYPE)\n"
         "    out.append({\n"
         "        'name': method_name,\n"

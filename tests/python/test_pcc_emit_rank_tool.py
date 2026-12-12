@@ -68,6 +68,9 @@ pathlib.Path(result_path).write_text(
         [
             sys.executable,
             "scripts/pcc_emit_rank.py",
+            # Tool tests must not take (or race for) the repository-wide
+            # performance lock that real measurement runs hold.
+            "--no-performance-lock",
             "--compiler",
             str(compiler),
             "--input-manifest",
@@ -101,6 +104,9 @@ pathlib.Path(result_path).write_text(
         [
             sys.executable,
             "scripts/pcc_emit_rank.py",
+            # Tool tests must not take (or race for) the repository-wide
+            # performance lock that real measurement runs hold.
+            "--no-performance-lock",
             "--compiler",
             str(compiler),
             "--input-manifest",
@@ -155,7 +161,7 @@ pathlib.Path(output).write_bytes(b"PCCNOBJ\\x01" + pathlib.Path(source).read_byt
     }]}))
     output = tmp_path / "rank"
     result = subprocess.run(
-        [sys.executable, "scripts/pcc_emit_rank.py", "--compiler", str(compiler),
+        [sys.executable, "scripts/pcc_emit_rank.py", "--no-performance-lock", "--compiler", str(compiler),
          "--input-manifest", str(manifest), "--output-dir", str(output),
          "--input-format", "indexed-pco", "--gc-backend", "3", "--lane", "all",
          "--jobs", "1", "--timeout", "5"],

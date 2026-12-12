@@ -1044,7 +1044,9 @@ class InstructionRecord:
         self.text = text
         self.opname = opname
         self.block = block
-        self._metadata: dict[str, _MetadataNode] = {}
+        # The direct-only frontend retains every record until kernel capture.
+        # Most have no attachments: do not allocate a dict per instruction.
+        self._metadata_nodes: Optional[dict[str, _MetadataNode]] = None
         # One compact-plane row ID on the existing record preserves final
         # insertion order without allocating a parallel instruction object.
         # -1 is the explicit text-fallback marker.
@@ -1060,6 +1062,18 @@ class InstructionRecord:
         # explicit cold API on DirectIndexedFunctionBuilder.
         return self.opname
 
+    @property
+    def _metadata(self) -> dict[str, _MetadataNode]:
+        nodes = self._metadata_nodes
+        if nodes is None:
+            nodes = {}
+            self._metadata_nodes = nodes
+        return nodes
+
+    @_metadata.setter
+    def _metadata(self, nodes: dict[str, _MetadataNode]) -> None:
+        self._metadata_nodes = nodes
+
     def set_metadata(self, name: str, node: "_MetadataNode") -> None:
         """Attach instruction metadata using llvmlite's public API shape.
 
@@ -1070,7 +1084,8 @@ class InstructionRecord:
         """
         if not isinstance(node, _MetadataNode):
             raise TypeError("instruction metadata requires a metadata node")
-        prior = self._metadata.get(name)
+        nodes = self._metadata
+        prior = nodes.get(name)
         text = self.text
         if prior is not None:
             old_suffix = ", !" + str(name) + " " + prior.get_reference()
@@ -1079,7 +1094,7 @@ class InstructionRecord:
                     "instruction metadata text is out of sync: " + str(name)
                 )
             text = text[: -len(old_suffix)]
-        self._metadata[name] = node
+        nodes[name] = node
         text += ", !" + str(name) + " " + node.get_reference()
         self.block._replace_record_text(self, text)
 
@@ -1185,6 +1200,8 @@ class Block:
         op = _opname_of(line)
         self._instrs.append(InstructionRecord(line, op, self))
         self._text_lines.append(line)
+        if type(self.parent) is Function:
+            self.parent._has_raw_text_records = True
 
     def insert(self, idx: int, line: str) -> None:
         if line is None or not isinstance(line, str):
@@ -1201,8 +1218,18 @@ class Block:
             InstructionRecord(line, _opname_of(line), self),
         )
         self._text_lines.insert(idx, line)
+        if type(self.parent) is Function:
+            self.parent._has_raw_text_records = True
 
     def _replace_record_text(self, rec: InstructionRecord, text: str) -> None:
+        if type(self.parent) is Function:
+            self.parent._has_raw_text_records = True
+        # Mark the record's actual owner too if a caller supplied a record
+        # from a different block/function. Text mutation precedes lookup.
+        if (type(rec) is InstructionRecord and type(rec.block) is Block
+                and rec.block.parent is not self.parent
+                and type(rec.block.parent) is Function):
+            rec.block.parent._has_raw_text_records = True
         rec.text = text
         i = 0
         while i < len(self._instrs):
@@ -1387,6 +1414,9 @@ class Function(Value):
         self.calling_convention = ""
         self._metadata: dict[str, _MetadataNode] = {}
         self._direct_indexed_builder = None
+        # Monotonic proof for owned direct compact entry placement. Raw
+        # text in any block of this function disables the no-scan path.
+        self._has_raw_text_records = False
         self._direct_indexed_function_cache = None
         self._direct_first_libpython_callee = ""
         # Mark external if no blocks ever appended — subset of llvmlite's
@@ -1776,6 +1806,8 @@ class GlobalVariable(Value):
             init_text = " " + str(self.initializer)
         else:
             init_text = " zeroinitializer" if self.linkage != "external" else ""
+        # LLVM order: `, section "..."` precedes `, align N`.
+        section_text = ', section "' + str(self.section) + '"' if self.section else ""
         align_text = ", align " + str(self.align) if self.align else ""
         return (
             "@"
@@ -1787,6 +1819,7 @@ class GlobalVariable(Value):
             + " "
             + str(self.value_type)
             + init_text
+            + section_text
             + align_text
             + "\n"
         )
@@ -2171,8 +2204,10 @@ class IRBuilder:
         end with the previous suffix.
         """
         loc = self.debug_location
-        if loc is not None and "dbg" not in rec._metadata:
-            rec.set_metadata("dbg", loc)
+        if loc is not None:
+            nodes = rec._metadata_nodes
+            if nodes is None or "dbg" not in nodes:
+                rec.set_metadata("dbg", loc)
         return rec
 
     def _next_name(self, name: str) -> str:
@@ -2337,21 +2372,57 @@ class IRBuilder:
 
     # ------------- memory -------------
 
+    @staticmethod
+    def _require_direct_unit_alloca_count(size) -> None:
+        # A canonical explicit one is exactly one fixed element. Never treat
+        # arbitrary textual lookalikes or a stale mutable constant as proof.
+        if (type(size) is Constant and type(size.type) is IntType
+                and type(size.type.width) is int and size.type.width > 0
+                and type(size.value) is int and size.value == 1 and size._ref == "1"):
+            return
+        raise NotImplementedError("direct indexed IR does not represent counted alloca")
+
     def alloca(self, ty: Type, size: Optional[Value] = None, name: str = "") -> Value:
+        # This four-parameter method is a native scaffold ABI, including its
+        # receiver. Keep the ordinary fixed-slot path free of extra calls.
+        if size is not None:
+            return self._counted_alloca(ty, size, name, False)
         v = self._next(name, PointerType(ty))
         direct_builder = self._direct_builder_plane()
         if self._direct_indexed_no_text and direct_builder is not None:
             rec = self._emit_direct("alloca")
         else:
-            size_text = ""
-            if size is not None:
-                size_text = ", " + str(size.type) + " " + str(size)
-            rec = self._emit(str(v) + " = alloca " + str(ty) + size_text)
+            rec = self._emit(str(v) + " = alloca " + str(ty))
         if direct_builder is not None:
             rec._direct_record_id = DirectIndexedFunctionBuilder.publish_alloca(
-                direct_builder,
-                v,
-                ty,
+                direct_builder, v, ty,
+            )
+        return v
+
+    def alloca_function_lifetime(self, ty: Type, size: Value, name: str) -> Value:
+        """Counted allocation whose caller proved it lives until function exit."""
+        if size is None:
+            raise ValueError("a counted-allocation lifetime needs an element count")
+        return self._counted_alloca(ty, size, name, True)
+
+    def _counted_alloca(self, ty: Type, size: Value, name: str, function_lifetime: bool) -> Value:
+        # The direct producer records a type but has no count field. Retain
+        # its exact-unit admission; the lifetime proof does not relax it.
+        if self._direct_indexed_capture:
+            self._require_direct_unit_alloca_count(size)
+        v = self._next(name, PointerType(ty))
+        direct_builder = self._direct_builder_plane()
+        if self._direct_indexed_no_text and direct_builder is not None:
+            rec = self._emit_direct("alloca")
+        else:
+            size_text = ", " + str(size.type) + " " + str(size)
+            rec = self._emit(str(v) + " = alloca " + str(ty) + size_text)
+            if function_lifetime:
+                proof = self._fn.module.add_metadata(["pcc.alloca.function_lifetime.v1"])
+                rec.set_metadata("pcc.alloca.function_lifetime", proof)
+        if direct_builder is not None:
+            rec._direct_record_id = DirectIndexedFunctionBuilder.publish_alloca(
+                direct_builder, v, ty,
             )
         return v
 
@@ -2410,6 +2481,37 @@ class IRBuilder:
                 value,
                 ptr.type,
                 ptr,
+            )
+        return Value(VoidType(), "")
+
+    def load_volatile(self, ptr: Value, name: str = "", align: Optional[int] = None) -> Value:
+        pointee = ptr.type.pointee if isinstance(ptr.type, PointerType) else ptr.type
+        v = self._next(name, pointee)
+        direct_builder = self._direct_builder_plane()
+        if self._direct_indexed_no_text and direct_builder is not None:
+            rec = self._emit_direct("load")
+        else:
+            align_text = ", align " + str(align) if align else ""
+            rec = self._emit(str(v) + " = load volatile " + str(pointee) + ", "
+                             + str(ptr.type) + " " + str(ptr) + align_text)
+        if direct_builder is not None:
+            rec._direct_record_id = DirectIndexedFunctionBuilder.publish_load(
+                direct_builder, v, pointee, ptr.type, ptr, True,
+            )
+        return v
+
+    def store_volatile(self, value: Value, ptr: Value, align: Optional[int] = None) -> Value:
+        stored_ty = ptr.type.pointee if isinstance(ptr.type, PointerType) else value.type
+        direct_builder = self._direct_builder_plane()
+        if self._direct_indexed_no_text and direct_builder is not None:
+            rec = self._emit_direct("store")
+        else:
+            align_text = ", align " + str(align) if align else ""
+            rec = self._emit("store volatile " + str(stored_ty) + " " + str(value)
+                             + ", " + str(ptr.type) + " " + str(ptr) + align_text)
+        if direct_builder is not None:
+            rec._direct_record_id = DirectIndexedFunctionBuilder.publish_store(
+                direct_builder, stored_ty, value, ptr.type, ptr, True,
             )
         return Value(VoidType(), "")
 
@@ -4017,6 +4119,10 @@ def Function___init___named(module, function_type, name):
     return Function(module, function_type, name=name)
 
 
+def scaffold_Function___init__(module, function_type):
+    return Function(module, function_type)
+
+
 def GlobalVariable___init___named(module, ty, name):
     return GlobalVariable(module, ty, name=name)
 
@@ -4168,6 +4274,15 @@ def LiteralStructType_dyn(elements):
     extern is impossible when the element count is only known at runtime,
     so the caller passes a pre-built list handle."""
     return LiteralStructType(tuple(elements))
+
+
+def LiteralStructType_dyn_packed(elements, packed):
+    """``ir.LiteralStructType(elements, packed=flag)`` for the scaffold.
+
+    The C frontend widens a struct constant over its flexible array tail
+    (c_initializer_lowering) and keeps the original type's packing, so the
+    flag is a runtime value next to a runtime-built element list."""
+    return LiteralStructType(tuple(elements), packed=bool(packed))
 
 
 def IRBuilder_call_dyn(builder, fn, args, name=""):

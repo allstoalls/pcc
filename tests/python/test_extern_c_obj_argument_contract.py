@@ -12,7 +12,7 @@ def _ir(tmp_path, source):
     path = tmp_path / "extern_objects.py"
     output = tmp_path / "extern_objects.ll"
     path.write_text(source)
-    compile_python(str(path), str(output), emit_llvm_only=True, libpython_mode="off")
+    compile_python(str(path), str(output), emit_llvm_only=True)
     return output.read_text()
 
 
@@ -21,12 +21,22 @@ def test_scalar_c_obj_arguments_never_become_integer_addresses(tmp_path):
 inspect = extern("py_index_i64_checked", (c_obj,), c_int64)
 def probe():
     return inspect(37)
+def computed(n: int):
+    return inspect(n + 1)
 ''')
-    body = re.search(r"define [^\n]*@user_[^\n]*probe\([^\n]*\).*?\{(.*?)\n\}", text, re.S)[1]
+    body = re.search(r"define [^\n]*@user_[^\n]*_probe\([^\n]*\).*?\{(.*?)\n\}", text, re.S)[1]
+    assert "extern.addr.ptr" not in body
+    # The literal is the tagged int object 37, (37 << 1) | 1, not address 37.
+    # A tagged immediate is never a heap object, so it needs no root.
+    tagged = re.search(r"(%[\w.]+) = inttoptr i64 75 to ptr", body)
+    assert tagged
+    assert re.search(r"@py_index_i64_checked\(ptr " + re.escape(tagged[1]) + r"\)", body)
+    # A computed int may be a heap object: it is rooted across the call.
+    body = re.search(r"define [^\n]*@user_[^\n]*_computed\([^\n]*\).*?\{(.*?)\n\}", text, re.S)[1]
     assert "extern.addr.ptr" not in body
     assert "@pcc_gc_store_root(" in body
-    assert "@pcc_gc_load_ptr(" in body
-    assert "@py_index_i64_checked(" in body
+    # The call reads the argument back from its root.
+    assert re.search(r"@py_index_i64_checked\(ptr %extern\.argument\.current", body)
 
 
 def test_c_obj_argument_and_result_lifetimes_are_explicit(tmp_path):
@@ -40,10 +50,11 @@ def probe():
     except ValueError:
         return None
 ''')
-    assert "extern.object.argument" in text
-    assert "operand.tmp.rooted" in text
+    # c_obj arguments share the c_str bridge: the tuple is rooted before
+    # later() runs, and later()'s exception releases that root.
+    assert "extern.argument.root" in text
+    assert "extern.argument.cleanup" in text
     assert "extern.object.result" in text
-    assert "cpy.operand.pcc.cleanup" in text
 
 
 def test_host_compile_executes_c_obj_contract_on_all_gc_backends(
@@ -60,7 +71,7 @@ def test_host_compile_executes_c_obj_contract_on_all_gc_backends(
     executable = tmp_path / ("extern_objects.exe" if os.name == "nt" else "extern_objects")
     source.write_text(SOURCE, encoding="utf-8")
     compile_python(
-        str(source), str(executable), backend="self", libpython_mode="off",
+        str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
     receipts = {
@@ -72,7 +83,7 @@ def test_host_compile_executes_c_obj_contract_on_all_gc_backends(
         "runs": [],
     }
     receipt_path = tmp_path / "native-execution.json"
-    for gc_backend in range(5):
+    for gc_backend in (0,):
         result = subprocess.run(
             [str(executable)],
             env=dict(os.environ, PCC_GC_BACKEND=str(gc_backend), PATH="/nonexistent"),

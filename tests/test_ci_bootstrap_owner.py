@@ -8,6 +8,8 @@ import subprocess
 
 import pytest
 
+from tests.ci_validation_support import has_only_validation_plan_dependency
+
 from scripts import ci_bootstrap_partition as partition
 from scripts import ci_pytest_markers as gate
 
@@ -81,20 +83,22 @@ def test_disjoint_partition_retains_exact_original_inventory(suffix):
                             "transferred": moved, "original_expected": original})
 
 
-@pytest.mark.parametrize("bad", ["missing", "duplicate", "extra-owner"])
-def test_original_five_owner_inventory_is_exact(bad):
+@pytest.mark.parametrize("bad", ["missing", "duplicate", "extra-owner", "retired-owner"])
+def test_single_bootstrap_owner_inventory_is_exact(bad):
     nodes = list(partition.BOOTSTRAP_NODES)
     if bad == "missing":
         nodes.pop()
     elif bad == "duplicate":
         nodes.append(nodes[0])
-    else:
+    elif bad == "extra-owner":
         nodes.append("tests/test_other.py::test_other")
+    else:
+        nodes = [nodes[0].replace("gc0", "gc1")]
     with pytest.raises(ValueError):
         partition.partition_inventory(nodes, nodes, "bootstrap")
 
 
-@pytest.mark.parametrize("bad", ["overlap", "missing", "unknown", "transfer"])
+@pytest.mark.parametrize("bad", ["overlap", "missing", "unknown", "transfer", "duplicate-owner"])
 def test_union_rejects_gap_duplicate_unknown_or_wrong_transfer(bad):
     nodes = list(partition.BOOTSTRAP_NODES)
     owner = {"partition": "bootstrap", "selected": nodes}
@@ -104,6 +108,7 @@ def test_union_rejects_gap_duplicate_unknown_or_wrong_transfer(bad):
     if bad == "missing": remainder["selected"] = []
     if bad == "unknown": remainder["selected"].append("unknown")
     if bad == "transfer": remainder["transferred"] = nodes[:-1]
+    if bad == "duplicate-owner": owner["selected"] = nodes + nodes
     with pytest.raises(ValueError):
         partition.verify_union(owner, remainder)
 
@@ -115,8 +120,11 @@ def test_owner_and_remainder_preserve_original_watchdog_caps(tmp_path, platform)
     assert owner[owner.index("--timeout") + 1] == "1800"
     assert remainder[remainder.index("--timeout") + 1] == "123"
     assert owner[owner.index("--") + 1:] == gate.marker_command(tmp_path, "integration", "bootstrap")
-    assert owner[-5:] == list(partition.BOOTSTRAP_NODES)
-    assert remainder[-1] == "tests"
+    assert owner[-len(partition.BOOTSTRAP_NODES):] == list(partition.BOOTSTRAP_NODES)
+    assert remainder[remainder.index("--") + 1:] == gate.execution_command(tmp_path, "integration", "remainder")
+    assert remainder[-2:] == ["--runtime-phases", str(tmp_path)]
+    ordinary = gate.marker_command(tmp_path / "ordinary", "integration", "remainder", "ordinary")
+    assert ordinary[-1] == "tests" and "-x" in ordinary
     for cmd in (owner, remainder):
         assert "-n" not in cmd and "--collect-only" not in cmd and "--no-performance-lock" in cmd
         if platform == "macos-arm64":
@@ -127,7 +135,10 @@ def test_owner_and_remainder_preserve_original_watchdog_caps(tmp_path, platform)
             assert cmd[cmd.index("--max-tree-rss-bytes") + 1] == "17179869184"
 
 
-def test_actual_six_worker_partition_runs_five_bodies_once_then_remainder(tmp_path):
+# A second six-worker pytest tree must not overlap the real allocation probes.
+# Use their existing group without reducing either outer or nested worker count.
+@pytest.mark.xdist_group(name="worker_resource_fixtures")
+def test_actual_six_worker_partition_runs_single_owner_once_then_remainder(tmp_path):
     """Actual harmless pytest bodies, not importing or running the GC fixtures."""
     corpus = tmp_path / "corpus"
     corpus.mkdir()
@@ -149,14 +160,17 @@ def test_actual_six_worker_partition_runs_five_bodies_once_then_remainder(tmp_pa
         out.mkdir()
         env = dict(os.environ, PYTHONPATH=str(gate.ROOT), PCC_MARKER_REPORT_DIR=str(out), PCC_MARKER_PARTITION=scope)
         env.pop("PYTEST_ADDOPTS", None)
-        result = subprocess.run(gate.marker_command(out, "integration", scope), cwd=corpus,
+        # CI basetemp may be inside the repository. Pin this finite corpus
+        # root for every xdist worker; never relax exact bootstrap node IDs.
+        result = subprocess.run(gate.marker_command(out, "integration", scope)
+                                + ["--rootdir", str(corpus)], cwd=corpus,
                                 env=env, capture_output=True, text=True, timeout=45)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "created: 6/6 workers" in result.stdout and "LoadGroupScheduling" in result.stdout
         assert gate.summarize(out, "integration", scope)["status"] == "PASS"
         inventories.append(json.loads((out / "inventory-gw0.json").read_text()))
     partition.verify_union(*inventories)
-    assert len(list(corpus.glob("owner-*"))) == 5
+    assert len(list(corpus.glob("owner-*"))) == 1
     assert (corpus / "remainder-ran").read_text() == "actual body"
 
 
@@ -165,7 +179,7 @@ def test_workflow_keeps_local_owner_exclusive_and_old_postcheck_prerequisites():
     nonmac, following = workflow.split("\n  other-platform-native-wheel:", 1)[1].split("\n  pcc1-package-parity:", 1)
     mac = following.split("\n  pytest-markers:", 1)[0]
     for block in (nonmac, mac):
-        assert "\n    needs:" not in block
+        assert has_only_validation_plan_dependency(block)
         assert block.count("id: bootstrap_owner") == 1
         assert block.index("id: stage1_export") < block.index("id: bootstrap_owner") < block.index("id: native_prior")
         assert "continue-on-error" not in block
@@ -174,15 +188,18 @@ def test_workflow_keeps_local_owner_exclusive_and_old_postcheck_prerequisites():
         assert "bootstrap_owner" not in prior
         expression = re.search(r"if: \$\{\{ (.+) \}\}", prior).group(1)
         prerequisites = re.findall(r"steps\.([a-z0-9_]+)\.outcome", expression)
-        def eligible(failed):
+        def eligible(failed, legacy=True):
             rendered = re.sub(r"steps\.([a-z0-9_]+)\.outcome",
                               lambda match: repr("failure" if match.group(1) == failed else "success"),
                               expression)
+            rendered = rendered.replace("needs.validation-plan.outputs.legacy", repr(str(legacy).lower()))
             rendered = rendered.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
             # Only the source-owned boolean expression above, no external code.
             return eval(rendered, {"__builtins__": {}}, {})
         assert eligible("bootstrap_owner") and eligible("bootstrap_owner_upload")
         assert all(not eligible(name) for name in prerequisites)
+        assert not eligible("bootstrap_owner", legacy=False)
+        assert not eligible("bootstrap_owner_upload", legacy=False)
         wheel = block.split("      - name: " + ("Build, install, and execute the native wheel" if block == mac else "Hand the Stage1 pcc1 to the wheel build"), 1)[1].split("\n      - ", 1)[0]
         assert "steps.native_prior.outcome == 'success'" in wheel
         assert "steps.bound_find.outcome == 'success'" in wheel
@@ -270,14 +287,13 @@ def test_large_remainder_filter_uses_one_set_and_keeps_exact_item_order(tmp_path
              and isinstance(node.left, ast.Attribute) and node.left.attr == "nodeid"]
     assert len(tests) == 2 and all(isinstance(node.comparators[0], ast.Name)
                                   and node.comparators[0].id == "selected_set" for node in tests)
-    registered, deselected, saved = [], [], []
+    registered, deselected = [], []
     config = SimpleNamespace(workerinput={"workerid": "gw0"},
                              getoption=lambda name: "integration",
                              pluginmanager=SimpleNamespace(register=lambda plugin, name: registered.append(plugin)),
                              hook=SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items)))
     monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(tmp_path))
     monkeypatch.setenv("PCC_MARKER_PARTITION", "remainder")
-    monkeypatch.setattr(gate, "save", lambda path, value: saved.append(value))
     class Item:
         def __init__(self, nodeid): self.nodeid = nodeid
         def get_closest_marker(self, marker): return object() if marker == "integration" else None
@@ -289,5 +305,7 @@ def test_large_remainder_filter_uses_one_set_and_keeps_exact_item_order(tmp_path
     next(hook)
     with pytest.raises(StopIteration): next(hook)
     assert items == remaining and deselected == owned
-    assert saved[0]["selected"] == [item.nodeid for item in remaining]
-    assert saved[0]["transferred"] == list(partition.BOOTSTRAP_NODES)
+    inventory = json.loads((tmp_path / "inventory-gw0.json").read_text())
+    assert inventory["selected"] == [item.nodeid for item in remaining]
+    assert inventory["transferred"] == list(partition.BOOTSTRAP_NODES)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["inventory-gw0.json"]

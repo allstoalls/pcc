@@ -22,11 +22,14 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _DOUBLE = ir.DoubleType()
 _CSTR = _I8.as_pointer()
+# The cache line a mutable global table starts on (_align_global_table).
+_GLOBAL_TABLE_LINE = 128
 
 
 UNSAFE_INTRINSICS = frozenset(
     {
         "malloc",
+        "capture_gc_registers",
         "cstr",
         "global_addr",
         "function_addr",
@@ -64,6 +67,7 @@ UNSAFE_INTRINSICS = frozenset(
         "float_to_i64",
         "i64_to_float",
         "f64_div",
+        "f64_sqrt",
         "f64_signbit",
         "f64_bits",
         "call_c_abi",
@@ -105,7 +109,13 @@ UNSAFE_INTRINSICS = frozenset(
         "rename_file",
         "chmod_file",
         "utime_file",
+        "symlink_file",
+        "utimens_file",
         "sync_file",
+        "fstat_fields",
+        "stat_fields",
+        "lstat_fields",
+        "stat_path_basic",
         "socket_open",
         "socket_connect",
         "socket_bind",
@@ -220,6 +230,7 @@ UNSAFE_INTRINSICS = frozenset(
         "linux_set_thread_pointer",
         "page_alloc",
         "page_free",
+        "page_discard",
         "va_arg_i64",
         "va_arg_i32",
         "va_arg_u32",
@@ -269,6 +280,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'float_to_i64',
         'i64_to_float',
         'f64_div',
+        'f64_sqrt',
         'f64_signbit',
         'f64_bits',
         'f64_pair_make',
@@ -278,6 +290,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
     (
         'page_alloc',
         'page_free',
+        'page_discard',
         'syscall6',
         'linux_set_thread_pointer',
         'cstr',
@@ -301,6 +314,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
     (
         'null',
         'frame_address',
+        'capture_gc_registers',
         'ptr_eq',
         'ptr_is_null',
         'is_tagged_int',
@@ -340,7 +354,13 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'rename_file',
         'chmod_file',
         'utime_file',
+        'symlink_file',
+        'utimens_file',
         'sync_file',
+        'fstat_fields',
+        'stat_fields',
+        'lstat_fields',
+        'stat_path_basic',
     ),
     (
         'socket_open',
@@ -462,6 +482,36 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'thread_safepoint',
         'gc_backend_current',
     ),
+)
+
+
+# fstat_fields output slots: (struct stat byte offset, bit width, signed)
+# per target, in the order the intrinsic documents (mode, ino, dev,
+# nlink, uid, gid, size, atime s/ns, mtime s/ns, ctime s/ns, blksize,
+# blocks, rdev; Darwin adds flags, gen and birth time s/ns). Darwin is the
+# arm64 64-bit-inode stat; Linux x86-64 and AArch64 are the kernel's struct
+# stat layouts.
+_FSTAT_FIELDS_DARWIN = (
+    (4, 16, False), (8, 64, False), (0, 32, True), (6, 16, False),
+    (16, 32, False), (20, 32, False), (96, 64, True),
+    (32, 64, True), (40, 64, True), (48, 64, True), (56, 64, True),
+    (64, 64, True), (72, 64, True), (112, 32, True), (104, 64, True),
+    (24, 32, True), (116, 32, False), (120, 32, False), (80, 64, True),
+    (88, 64, True),
+)
+_FSTAT_FIELDS_LINUX_X86_64 = (
+    (24, 32, False), (8, 64, False), (0, 64, False), (16, 64, False),
+    (28, 32, False), (32, 32, False), (48, 64, True),
+    (72, 64, True), (80, 64, True), (88, 64, True), (96, 64, True),
+    (104, 64, True), (112, 64, True), (56, 64, True), (64, 64, True),
+    (40, 64, False),
+)
+_FSTAT_FIELDS_LINUX_AARCH64 = (
+    (16, 32, False), (8, 64, False), (0, 64, False), (20, 32, False),
+    (24, 32, False), (28, 32, False), (48, 64, True),
+    (72, 64, True), (80, 64, True), (88, 64, True), (96, 64, True),
+    (104, 64, True), (112, 64, True), (56, 32, True), (64, 64, True),
+    (32, 64, False),
 )
 
 
@@ -629,7 +679,7 @@ class UnsafeIntrinsicMixin:
         if not (
             self._raw_addresses_are_ints()
             and isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
             and not self._value_is_never_gc_object(value)
         ):
             return self._to_int64(value, expr.ty)
@@ -915,6 +965,21 @@ class UnsafeIntrinsicMixin:
         gv.initializer = initializer
         return gv
 
+    def _align_global_table(self, gv: ir.GlobalVariable, size: int) -> None:
+        """Start a mutable global table of a cache line or more on a line.
+
+        Striped locks and sharded counters index such a table in 128-byte
+        strides, one stride per thread or address class. At an unaligned
+        start every stride straddles two lines, so one stride's later words
+        share a line with the next stride's first ones, and which words share
+        depends on where the linker happened to place the table: an
+        unrelated change moved pcc_gc_metric_shards from line offset 16 to
+        120 and four-worker allocation slowed by 15%. 128 bytes is the line
+        of Apple's cores and two lines of x86-64.
+        """
+        if size >= _GLOBAL_TABLE_LINE:
+            gv.align = max(gv.align or 0, _GLOBAL_TABLE_LINE)
+
     def _get_or_declare_global_for_initializer(
         self,
         name: str,
@@ -981,14 +1046,14 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 1)
             name = self._unsafe_symbol_literal_arg(expr.args[0])
             gv = self._define_global(name, _CSTR, ir.Constant(_CSTR, None))
-            gv.storage_class = "thread_local"
+            gv.storage_class = self._unsafe_tls_storage_class()
             return True
         if intrinsic == "define_thread_local_i32":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             name = self._unsafe_symbol_literal_arg(expr.args[0])
             value = self._unsafe_const_i64_arg(expr.args[1])
             gv = self._define_global(name, _I32, ir.Constant(_I32, value))
-            gv.storage_class = "thread_local"
+            gv.storage_class = self._unsafe_tls_storage_class()
             return True
         if intrinsic == "define_global_ptr_to_global":
             self._unsafe_expect_arity(intrinsic, expr, 2)
@@ -1037,7 +1102,7 @@ class UnsafeIntrinsicMixin:
             init = ir.Constant(
                 arr_ty, [ir.Constant(_CSTR, None) for _ in range(n_items)]
             )
-            self._define_global(name, arr_ty, init)
+            self._align_global_table(self._define_global(name, arr_ty, init), n_items * 8)
             return True
         if intrinsic == "define_global_i32_array":
             if expr.kwargs or len(expr.args) < 1:
@@ -1048,7 +1113,7 @@ class UnsafeIntrinsicMixin:
             values = [self._unsafe_const_i64_arg(arg) for arg in expr.args[1:]]
             arr_ty = ir.ArrayType(_I32, len(values))
             init = ir.Constant(arr_ty, [ir.Constant(_I32, v) for v in values])
-            self._define_global(name, arr_ty, init)
+            self._align_global_table(self._define_global(name, arr_ty, init), len(values) * 4)
             return True
         if intrinsic == "define_global_i64_array":
             if expr.kwargs or len(expr.args) < 1:
@@ -1059,7 +1124,7 @@ class UnsafeIntrinsicMixin:
             values = [self._unsafe_const_i64_arg(arg) for arg in expr.args[1:]]
             arr_ty = ir.ArrayType(_I64, len(values))
             init = ir.Constant(arr_ty, [ir.Constant(_I64, v) for v in values])
-            self._define_global(name, arr_ty, init)
+            self._align_global_table(self._define_global(name, arr_ty, init), len(values) * 8)
             return True
         if intrinsic == "define_global_struct_words":
             # Raw-layout struct global with mixed i64/ptr fields.  The
@@ -1318,6 +1383,17 @@ class UnsafeIntrinsicMixin:
                 )
             return old
         raise NotImplementedError(f"pcc.unsafe.{intrinsic} is not lowered yet")
+
+    def _unsafe_tls_storage_class(self) -> str:
+        # The owned freestanding x86-64 Linux runtime uses initial-exec TLS
+        # (GOTTPOFF / static TLS block), including externally visible own
+        # globals. Make that ABI explicit in reference IR rather than letting
+        # a default PIC target introduce a dynamic __tls_get_addr dependency.
+        if (getattr(self, "_freestanding_module", False)
+                and self._target_sys_platform_text() == "linux"
+                and self._target_machine_text() == "x86_64"):
+            return "thread_local(initialexec)"
+        return "thread_local"
 
     def _target_sys_platform_text(self) -> str:
         triple = getattr(self, "_target_triple", "") or ""
@@ -1946,6 +2022,18 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_f64_arg(expr.args[1]),
                 name=self._fresh("unsafe.f64.div"),
             )
+        if intrinsic == "f64_sqrt":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            sqrt = self.module.globals.get("llvm.sqrt.f64")
+            if not isinstance(sqrt, ir.Function):
+                sqrt = ir.Function(
+                    self.module, ir.FunctionType(_DOUBLE, [_DOUBLE]), name="llvm.sqrt.f64"
+                )
+            return self.builder.call(
+                sqrt,
+                [self._unsafe_f64_arg(expr.args[0])],
+                name=self._fresh("unsafe.f64.sqrt"),
+            )
         if intrinsic in ("f64_signbit", "f64_bits"):
             self._unsafe_expect_arity(intrinsic, expr, 1)
             bits = self.builder.bitcast(
@@ -2000,11 +2088,13 @@ class UnsafeIntrinsicMixin:
             "pcc.unsafe internal intrinsic family mismatch"
         )
 
-    def _emit_unsafe_page_global_alloc(
+    def _emit_unsafe_page_mapping(
         self,
         intrinsic: str,
         expr: Call,
     ) -> ir.Value:
+        """page_alloc, page_free and page_discard: anonymous page mappings
+        through Darwin libSystem or Linux raw syscalls."""
         if intrinsic == "page_alloc":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             size = self._unsafe_i64_arg(expr.args[0])
@@ -2119,6 +2209,92 @@ class UnsafeIntrinsicMixin:
             raise NotImplementedError(
                 "pcc.unsafe.page_free supports Darwin libSystem and Linux x86_64 raw syscalls"
             )
+        if intrinsic == "page_discard":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            ptr = self._unsafe_address_arg(expr.args[0])
+            size = self._unsafe_i64_arg(expr.args[1])
+            platform_name = self._target_sys_platform_text()
+            machine = self._target_machine_text()
+            if platform_name == "darwin":
+                # Map fresh anonymous pages over the range (MAP_FIXED |
+                # MAP_ANON | MAP_PRIVATE). The kernel replaces the old pages
+                # in one step, so the range is never unmapped, and the
+                # resident size falls at once: madvise's MADV_FREE and
+                # MADV_FREE_REUSABLE leave the pages resident until the
+                # system is short of memory.
+                mmap_fn = self._declare_external_function(
+                    "mmap",
+                    _CSTR,
+                    [_CSTR, _I64, _I32, _I32, _I32, _I64],
+                )
+                mapped = self.builder.call(
+                    mmap_fn,
+                    [
+                        ptr,
+                        size,
+                        ir.Constant(_I32, 3),
+                        ir.Constant(_I32, 0x1012),
+                        ir.Constant(_I32, -1),
+                        ir.Constant(_I64, 0),
+                    ],
+                    name=self._fresh("unsafe.page.discard.mmap"),
+                )
+                same = self.builder.icmp_unsigned(
+                    "==",
+                    self.builder.ptrtoint(mapped, _I64, name=self._fresh("unsafe.page.discard.i64")),
+                    self.builder.ptrtoint(ptr, _I64, name=self._fresh("unsafe.page.discard.ptr")),
+                    name=self._fresh("unsafe.page.discard.same"),
+                )
+                return self.builder.select(
+                    same,
+                    ir.Constant(_I64, 0),
+                    ir.Constant(_I64, -1),
+                    name=self._fresh("unsafe.page.discard.status"),
+                )
+            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+                zero = ir.Constant(_I64, 0)
+                ptr_i = self.builder.ptrtoint(
+                    ptr,
+                    _I64,
+                    name=self._fresh("unsafe.page.madvise.ptr"),
+                )
+                # Linux rounds the length upward. AArch64 may use 64 KiB
+                # pages: require the end of a sub-slab range to be aligned
+                # before discarding any part of a neighbouring live cell.
+                if machine in ("aarch64", "arm64"):
+                    aligned = self._unsafe_linux_syscall6(
+                        ir.Constant(_I64, 28), self.builder.add(ptr_i, size),
+                        zero, zero, zero, zero, zero, name=self._fresh("unsafe.page.end.check"),
+                    )
+                    eligible = self.builder.icmp_signed("==", aligned, zero)
+                    size = self.builder.select(eligible, size, zero)
+                discarded = self._unsafe_linux_syscall6(
+                    ir.Constant(_I64, 28),
+                    ptr_i,
+                    size,
+                    ir.Constant(_I64, 4),
+                    zero,
+                    zero,
+                    zero,
+                    name=self._fresh("unsafe.page.madvise.syscall"),
+                )
+                if machine in ("aarch64", "arm64"):
+                    return self.builder.select(eligible, discarded, aligned)
+                return discarded
+            raise NotImplementedError(
+                "pcc.unsafe.page_discard supports Darwin libSystem and Linux raw syscalls"
+            )
+        raise NotImplementedError(
+            f"unknown pcc.unsafe page intrinsic {intrinsic!r}"
+        )
+
+    def _emit_unsafe_page_global_alloc(
+        self,
+        intrinsic: str,
+        expr: Call,
+    ) -> ir.Value:
+        if intrinsic in ("page_alloc", "page_free", "page_discard"):
+            return self._emit_unsafe_page_mapping(intrinsic, expr)
         if intrinsic == "linux_set_thread_pointer":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             pointer = self._unsafe_ptr_arg(expr.args[0])
@@ -2189,7 +2365,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 1)
             symbol = self._unsafe_symbol_literal_arg(expr.args[0])
             gv = self._declare_external_global(symbol, _I8)
-            if gv.storage_class == "thread_local":
+            if gv.storage_class in ("thread_local", "thread_local(initialexec)"):
                 # A TLS address is a value in the calling thread, not a
                 # process-global constant to rematerialize at every use.
                 address_fn = self.module.globals.get("llvm.threadlocal.address.p0")
@@ -2378,6 +2554,18 @@ class UnsafeIntrinsicMixin:
             return self.builder.call(
                 frame_fn, [ir.Constant(ir.IntType(32), 0)],
                 name=self._fresh("unsafe.frame"),
+            )
+        if intrinsic == "capture_gc_registers":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            capture = self.module.globals.get("llvm.pcc.capture.gc.registers")
+            if capture is None:
+                capture = ir.Function(
+                    self.module, ir.FunctionType(_CSTR, [_CSTR]),
+                    name="llvm.pcc.capture.gc.registers",
+                )
+            return self.builder.call(
+                capture, [self._unsafe_ptr_arg(expr.args[0])],
+                name=self._fresh("unsafe.stack"),
             )
         if intrinsic in ("ptr_eq", "ptr_is_null", "is_tagged_int"):
             if intrinsic == "ptr_eq":
@@ -3218,6 +3406,81 @@ class UnsafeIntrinsicMixin:
             raw = self.builder.call(function, [path, times],
                                     name=self._fresh("unsafe.utime_file.i32"))
             return self.builder.sext(raw, _I64, name=self._fresh("unsafe.utime_file"))
+        if intrinsic == "symlink_file":
+            self._unsafe_expect_arity(intrinsic, expr, 3)
+            target = self._unsafe_ptr_arg(expr.args[0])
+            link = self._unsafe_ptr_arg(expr.args[1])
+            # POSIX links have no directory kind; evaluate the operand for
+            # its effects and leave it to Windows.
+            self._unsafe_i64_arg(expr.args[2])
+            platform_name = self._target_sys_platform_text()
+            machine = self._target_machine_text()
+            if platform_name == "darwin":
+                symlink_fn = self._declare_external_function(
+                    "symlink", _I32, [_CSTR, _CSTR]
+                )
+                raw = self.builder.call(
+                    symlink_fn, [target, link],
+                    name=self._fresh("unsafe.symlink_file.i32"),
+                )
+                return self._unsafe_darwin_errno_result(raw, "symlink_file")
+            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+                zero = ir.Constant(_I64, 0)
+                # symlinkat(target, AT_FDCWD, link)
+                return self._unsafe_linux_syscall6(
+                    ir.Constant(_I64, 266),
+                    self.builder.ptrtoint(target, _I64),
+                    ir.Constant(_I64, -100),
+                    self.builder.ptrtoint(link, _I64),
+                    zero, zero, zero,
+                    name=self._fresh("unsafe.symlink_file.syscall"),
+                )
+            raise NotImplementedError(
+                "pcc.unsafe.symlink_file supports Darwin libSystem and Linux raw syscalls"
+            )
+        if intrinsic == "utimens_file":
+            self._unsafe_expect_arity(intrinsic, expr, 3)
+            path = self._unsafe_ptr_arg(expr.args[0])
+            times = self._unsafe_ptr_arg(expr.args[1])
+            nofollow = self._unsafe_i64_arg(expr.args[2])
+            platform_name = self._target_sys_platform_text()
+            machine = self._target_machine_text()
+            enabled = self.builder.icmp_signed(
+                "!=", nofollow, ir.Constant(_I64, 0),
+                name=self._fresh("unsafe.utimens_file.nofollow"),
+            )
+            if platform_name == "darwin":
+                # AT_FDCWD is -2 and AT_SYMLINK_NOFOLLOW 0x20 on Darwin.
+                flags = self.builder.select(
+                    enabled, ir.Constant(_I32, 32), ir.Constant(_I32, 0),
+                    name=self._fresh("unsafe.utimens_file.flags"),
+                )
+                utimensat_fn = self._declare_external_function(
+                    "utimensat", _I32, [_I32, _CSTR, _CSTR, _I32]
+                )
+                raw = self.builder.call(
+                    utimensat_fn, [ir.Constant(_I32, -2), path, times, flags],
+                    name=self._fresh("unsafe.utimens_file.i32"),
+                )
+                return self._unsafe_darwin_errno_result(raw, "utimens_file")
+            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+                zero = ir.Constant(_I64, 0)
+                # utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW=0x100)
+                flags = self.builder.select(
+                    enabled, ir.Constant(_I64, 256), zero,
+                    name=self._fresh("unsafe.utimens_file.flags"),
+                )
+                return self._unsafe_linux_syscall6(
+                    ir.Constant(_I64, 280),
+                    ir.Constant(_I64, -100),
+                    self.builder.ptrtoint(path, _I64),
+                    self.builder.ptrtoint(times, _I64),
+                    flags, zero, zero,
+                    name=self._fresh("unsafe.utimens_file.syscall"),
+                )
+            raise NotImplementedError(
+                "pcc.unsafe.utimens_file supports Darwin libSystem and Linux raw syscalls"
+            )
         if intrinsic == "sync_file":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             fd = self._unsafe_i32_arg(expr.args[0])
@@ -3246,9 +3509,96 @@ class UnsafeIntrinsicMixin:
             raise NotImplementedError(
                 "pcc.unsafe.sync_file supports Darwin libSystem and Linux x86_64 raw syscalls"
             )
+        if intrinsic == "fstat_fields":
+            return self._emit_unsafe_fstat_fields(expr)
+        if intrinsic in ("stat_fields", "lstat_fields"):
+            return self._emit_unsafe_path_stat_fields(intrinsic, expr)
+        if intrinsic == "stat_path_basic":
+            # Windows has a separate owned platform provider.
+            return ir.Constant(_I64, -38)
         raise NotImplementedError(
             "pcc.unsafe internal intrinsic family mismatch"
         )
+
+    def _emit_unsafe_fstat_fields(self, expr: Call) -> ir.Value:
+        """fstat(fd) into the documented i64 slots; 0 or a negative errno.
+
+        A failed call leaves the output untouched: the record is read only
+        on the success edge.
+        """
+        self._unsafe_expect_arity("fstat_fields", expr, 2)
+        fd = self._unsafe_i32_arg(expr.args[0])
+        out = self._unsafe_ptr_arg(expr.args[1])
+        platform_name = self._target_sys_platform_text()
+        fields = self._normalized_stat_fields()
+        if not fields:
+            # No owned provider: ENOSYS, never a guessed record.
+            return ir.Constant(_I64, -38)
+        size, _mode_off, _mtime_sec_off, _mtime_nsec_off = self._stat_layout()
+        slot = self.builder.alloca(ir.ArrayType(_I8, size), name=self._fresh("unsafe.fstat.buf"))
+        zero = ir.Constant(_I64, 0)
+        buffer = self.builder.gep(slot, [zero, zero], inbounds=True,
+                                  name=self._fresh("unsafe.fstat.ptr"))
+        if platform_name == "darwin":
+            fstat_fn = self._declare_external_function("fstat", _I32, [_I32, _CSTR])
+            raw = self.builder.call(fstat_fn, [fd, buffer], name=self._fresh("unsafe.fstat.rc"))
+            status = self._unsafe_darwin_errno_result(raw, "fstat_fields")
+        else:
+            status = self._unsafe_linux_syscall6(
+                ir.Constant(_I64, 5),
+                self.builder.sext(fd, _I64),
+                self.builder.ptrtoint(buffer, _I64),
+                zero, zero, zero, zero,
+                name=self._fresh("unsafe.fstat.syscall"),
+            )
+        return self._emit_normalized_stat_record(buffer, out, status, fields, "fstat")
+
+    def _normalized_stat_fields(self):
+        platform_name = self._target_sys_platform_text()
+        machine = self._target_machine_text()
+        if platform_name == "darwin":
+            return _FSTAT_FIELDS_DARWIN
+        if platform_name == "linux" and machine == "x86_64":
+            return _FSTAT_FIELDS_LINUX_X86_64
+        if platform_name == "linux" and machine in ("aarch64", "arm64"):
+            return _FSTAT_FIELDS_LINUX_AARCH64
+        return ()
+
+    def _emit_unsafe_path_stat_fields(self, intrinsic: str, expr: Call) -> ir.Value:
+        self._unsafe_expect_arity(intrinsic, expr, 2)
+        path = self._unsafe_ptr_arg(expr.args[0])
+        out = self._unsafe_ptr_arg(expr.args[1])
+        fields = self._normalized_stat_fields()
+        if not fields:
+            return ir.Constant(_I64, -38)
+        buffer, raw = self._emit_unsafe_stat_call(path, intrinsic == "stat_fields")
+        if self._target_sys_platform_text() == "darwin":
+            status = self._unsafe_darwin_errno_result(raw, intrinsic)
+        else:
+            status = self.builder.sext(raw, _I64)
+        return self._emit_normalized_stat_record(buffer, out, status, fields, "stat")
+
+    def _emit_normalized_stat_record(self, buffer, out, status, fields, name):
+        """Output is written only after the platform syscall succeeded."""
+        zero = ir.Constant(_I64, 0)
+        success = self.current_function.append_basic_block(self._fresh("unsafe." + name + ".success"))
+        done = self.current_function.append_basic_block(self._fresh("unsafe." + name + ".done"))
+        self.builder.cbranch(self.builder.icmp_signed("==", status, zero), success, done)
+        self.builder.position_at_end(success)
+        index = 0
+        for offset, width, signed in fields:
+            field_type = ir.IntType(width)
+            address = self._unsafe_typed_addr(buffer, ir.Constant(_I64, offset), field_type)
+            value = self.builder.load(address, align=1)
+            if width < 64:
+                value = (self.builder.sext(value, _I64) if signed
+                         else self.builder.zext(value, _I64))
+            target = self._unsafe_typed_addr(out, ir.Constant(_I64, index * 8), _I64)
+            self.builder.store(value, target, align=1)
+            index += 1
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
+        return status
 
     def _emit_unsafe_socket_control(
         self,
@@ -6062,7 +6412,11 @@ class UnsafeIntrinsicMixin:
                 name=self._fresh("unsafe.call.i32.deflate.init2"),
             )
         if intrinsic == "call_i32_i32_ptr_i64":
-            self._unsafe_expect_arity(intrinsic, expr, 4)
+            # A target-scoped foreign callback is not available elsewhere.
+            # Do not evaluate or emit its callee/operands on a mismatch;
+            # an ordinary unguarded NULL call retains the backend trap.
+            if not self._unsafe_dynamic_library_target_matches(intrinsic, expr, 4):
+                return ir.Constant(_I64, -1)
             fnty = ir.FunctionType(_I32, [_I32, _CSTR, _I64])
             callee = self.builder.bitcast(
                 self._unsafe_address_arg(expr.args[0]),

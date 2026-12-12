@@ -1,4 +1,4 @@
-"""Phase 4c.3: pcc-Python port of py_exc_tls.c.
+"""pcc-Python runtime ported from the removed C file py_exc_tls.c.
 
 Reimplements the four TLS-facing exception entries:
     py_raise, py_err_occurred, py_current_exception, py_clear_exception
@@ -26,8 +26,6 @@ The runtime-error exception-table code remains owned by the exception ABI.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
     PY_TYPE_CLASS,
     PY_TYPE_EXC,
     PY_TYPE_INSTANCE,
@@ -53,6 +51,15 @@ from pcc.unsafe import (
 
 py_handled_exception_slot = extern("py_handled_exception_slot", (), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+pcc_gc_note_frame_enter_local_checked = extern(
+    "pcc_gc_note_frame_enter_local_checked", (c_ptr, c_ptr), c_int64
+)
+pcc_gc_note_frame_leave_local = extern(
+    "pcc_gc_note_frame_leave_local", (c_ptr,), c_void
+)
+pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
+pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_exc_set_implicit_context_slots = extern("py_exc_set_implicit_context_slots", (c_ptr, c_ptr), c_void)
 
 py_tls_exc_get         = extern("py_tls_exc_get",         (),        c_ptr)
@@ -63,6 +70,7 @@ py_exc_new             = extern("py_exc_new",             (c_int64, c_ptr), c_pt
 py_exc_new_with_class  = extern("py_exc_new_with_class",  (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class   = extern("py_exc_builtin_class",   (c_int64,), c_ptr)
 py_isinstance          = extern("py_isinstance",          (c_ptr, c_ptr), c_int64)
+py_exc_state_ensure_slot = extern("py_exc_state_ensure_slot", (c_ptr,), c_int64)
 py_instance_getattr    = extern("py_instance_getattr",    (c_ptr, c_ptr), c_ptr)
 py_obj_str             = extern("py_obj_str",             (c_ptr,), c_ptr)
 py_obj_repr            = extern("py_obj_repr",            (c_ptr,), c_ptr)
@@ -76,9 +84,6 @@ py_tuple_new           = extern("py_tuple_new",           (c_int64,), c_ptr)
 py_str_utf8            = extern("py_str_utf8",            (c_ptr,), c_ptr)
 pcc_gc_load_ptr        = extern("pcc_gc_load_ptr",        (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr       = extern("pcc_gc_store_ptr",       (c_ptr, c_ptr, c_ptr), c_void)
-pcc_gc_note_relocation_read = extern(
-    "pcc_gc_note_relocation_read", (c_ptr,), c_ptr,
-)
 pcc_diagnostics_runtime_log_event_code = extern(
     "pcc_diagnostics_runtime_log_event_code", (c_int32, c_int32, c_int64, c_int64, c_ptr), c_void,
 )
@@ -89,7 +94,7 @@ def _type_of(obj) -> int:
     # (which would require a main() for init). See py_obj_stubs.py.
     if is_tagged_int(obj):
         return PY_TYPE_INT       # PY_TYPE_INT
-    obj = pcc_gc_note_relocation_read(obj)
+    obj = obj
     return load_i32(obj, 8)   # PyObjectHeader.type_tag
 
 
@@ -123,11 +128,7 @@ def _message_part(message, part):
         if not ptr_is_null(part):
             py_decref(part)
         return null()
-    pcc_gc_pin(message)
-    pcc_gc_pin(part)
     joined = py_str_concat(message, part)
-    pcc_gc_unpin(part)
-    pcc_gc_unpin(message)
     py_decref(part)
     py_decref(message)
     return joined
@@ -142,9 +143,7 @@ def _raised_class_instance(slot, base):
     args = py_tuple_new(0)
     if ptr_is_null(args):
         return _take_pending_exception()
-    pcc_gc_pin(args)
     value = py_obj_call(pcc_gc_load_ptr(null(), slot), args, null())
-    pcc_gc_unpin(args)
     py_decref(args)
     if ptr_is_null(value):
         return _take_pending_exception()
@@ -152,7 +151,6 @@ def _raised_class_instance(slot, base):
         return value
     if py_isinstance(value, base) != 0 and _instance_like(value) != 0:
         return value
-    pcc_gc_pin(value)
     message = _message_part(
         py_str_new(cstr("calling "), 8), py_obj_repr(pcc_gc_load_ptr(null(), slot)),
     )
@@ -160,20 +158,15 @@ def _raised_class_instance(slot, base):
         message, py_str_new(cstr(" should have returned an instance of BaseException, not "), 56),
     )
     value_type = py_type_builtin(value)
-    pcc_gc_unpin(value)
     py_decref(value)
     if ptr_is_null(value_type):
         message = _message_part(message, null())
     else:
-        pcc_gc_pin(value_type)
         message = _message_part(message, py_obj_repr(value_type))
-        pcc_gc_unpin(value_type)
         py_decref(value_type)
     if ptr_is_null(message):
         return _take_pending_exception()
-    pcc_gc_pin(message)
     error = py_exc_new_with_value(3, message)   # PY_EXC_TYPEERROR
-    pcc_gc_unpin(message)
     py_decref(message)
     return error
 
@@ -231,7 +224,7 @@ def _resolve_current_exception():
     cur = py_tls_exc_get()
     if ptr_is_null(cur):
         return cur
-    resolved = pcc_gc_note_relocation_read(cur)
+    resolved = cur
     if ptr_eq(resolved, cur) == 0:
         py_incref(resolved)
         py_tls_exc_set(resolved)
@@ -251,8 +244,26 @@ def py_clear_exception() -> None:
     cur = _resolve_current_exception()
     if not ptr_is_null(cur):
         pcc_diagnostics_runtime_log_event_code(6, 4, _type_of(cur), 0, cur)
-        py_decref(cur)
-        py_tls_exc_set(null())
+        # Destruction can run finalizers or weakref callbacks. Publish empty
+        # TLS before releasing its owner, so reentrant code cannot retain a
+        # terminal exception. Prove the empty slot is traced before moving
+        # ownership out of TLS; a void registration may silently fail OOM.
+        owned = stack_alloc(_CLEAR_EXCEPTION_BYTES)
+        store_ptr(owned, _CLEAR_EXCEPTION_ROOT, null())
+        registered: int = 0
+        pcc_thread_no_park_enter()
+        status: int = pcc_gc_note_frame_enter_local_checked(
+            global_addr("pcc_raise_owned_frame_map"), owned
+        )
+        pcc_thread_no_park_exit()
+        if status != 1:
+            pcc_platform_abort()
+            return
+        registered = 1
+        py_tls_exc_swap_slot(owned)
+        pcc_gc_store_root(owned, null())
+        if registered != 0:
+            pcc_gc_note_frame_leave_local(owned)
 
 
 def _handled_exception():
@@ -267,6 +278,9 @@ def py_raise_rooted(borrowed, owned) -> None:
     if ptr_is_null(pcc_gc_load_ptr(null(), borrowed)):
         store_ptr(borrowed, 0, _handled_exception())
     store_ptr(owned, 0, _normalize_raised(borrowed))
+    # A user exception instance made without its state object (a copy)
+    # gets one, for the context below and the frames its unwinding records.
+    py_exc_state_ensure_slot(owned)
     exc = pcc_gc_load_ptr(null(), owned)
     if ptr_is_null(exc):
         pcc_diagnostics_runtime_log_event_code(6, 3, -1, 0, exc)
@@ -281,31 +295,25 @@ def py_raise_rooted(borrowed, owned) -> None:
     # returns in the same registered slot and is released by the raw wrapper.
     py_tls_exc_swap_slot(owned)
 
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 define_global_i32("pcc_raise_borrowed_frame_map", -2)
 define_global_i32("pcc_raise_owned_frame_map", 1)
+_CLEAR_EXCEPTION_ROOT = 0
+_CLEAR_EXCEPTION_BYTES = 8
 
 
 @c_abi_export("py_raise")
 def py_raise(exc: c_ptr) -> None:
-    exc = pcc_gc_note_relocation_read(exc)
+    exc = exc
     borrowed = stack_alloc(16)
     owned = stack_alloc(8)
     store_ptr(borrowed, 0, exc)
     store_ptr(borrowed, 8, null())
     store_ptr(owned, 0, null())
-    prior: int = 0
-    if ptr_is_null(exc) == 0 and is_tagged_int(exc) == 0:
-        prior = load_i32(exc, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(exc)
     pcc_gc_frame_enter(global_addr("pcc_raise_borrowed_frame_map"), borrowed)
     pcc_gc_frame_enter(global_addr("pcc_raise_owned_frame_map"), owned)
-    store_ptr(borrowed, 0, pcc_gc_take_pinned_slot(borrowed, prior))
     py_raise_rooted(borrowed, owned)
     # The displaced pending owner may be the last reference to a context.
     # Retire all borrowed aliases before releasing it or unregistering roots.
@@ -318,15 +326,10 @@ def py_raise(exc: c_ptr) -> None:
 
 @c_abi_export("py_raise_owned")
 def py_raise_owned(exc: c_ptr) -> None:
-    exc = pcc_gc_note_relocation_read(exc)
+    exc = exc
     owned = stack_alloc(8)
     store_ptr(owned, 0, exc)
-    prior: int = 0
-    if ptr_is_null(exc) == 0 and is_tagged_int(exc) == 0:
-        prior = load_i32(exc, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(exc)
     pcc_gc_frame_enter(global_addr("pcc_raise_owned_frame_map"), owned)
-    store_ptr(owned, 0, pcc_gc_take_pinned_slot(owned, prior))
     py_raise(load_ptr(owned, 0))
     pcc_gc_store_root(owned, null())
     pcc_gc_frame_leave(owned)

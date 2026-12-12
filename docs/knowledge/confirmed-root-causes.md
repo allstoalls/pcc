@@ -8,7 +8,7 @@ Extraction can include hypotheses, test status and superseded conclusions.
 Check the original experiment, revision and later updates against current
 code and matching execution before adopting a cause. Read only relevant hits.
 
-1640 confirmations across 484 investigations.
+1642 confirmations across 484 investigations.
 
 ## [Investigation: direct AArch64 instruction capture order and lifetime](../investigations/aarch64-direct-instruction-capture-order.md)
 
@@ -1723,6 +1723,8 @@ code and matching execution before adopting a cause. Read only relevant hits.
 - No.1 Consume validated indexed `NativeObject` directly [CONFIRMED]
 - No.2 Fully validated read-only `.pco` codec view [CONFIRMED]
 - No.6 Reuse packed validation summaries and avoid ordinary special-table materialization [CONFIRMED]
+- No.7 Thread-parallel per-section relocation work, input loading and object-free runtime stack-map tables [CONFIRMED]
+- No.8 Row kernels for final-link packing and packed relocation reads [CONFIRMED: CPU; wall inconclusive]
 - CONFIRMED — Focused native-object, relocatable, executable, incremental, archive,
 - CONFIRMED — The raw decoder retains symbol/section descriptors and fixed relocation spans.
 - CONFIRMED — After explicit authorization, the remaining `/tmp/pcc-no71-profile` probe5

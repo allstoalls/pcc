@@ -9,14 +9,15 @@ from tests.python.test_owned_import_runtime_roots import _assert_new_is_publishe
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize('threaded', ['0', '1'])
 @pytest.mark.parametrize('module', ['py_module_attrs_runtime', 'py_compiled_module_runtime',
                                     'py_extension_loader_runtime'])
-def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatch, module, threaded):
+def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatch, module):
     from pcc.frontends.python.owned_runtime_build import _compile_runtime_module
     from tests.owned_ir_validation import verify_ir_text
 
-    monkeypatch.setenv('PCC_WITH_THREADS', threaded)
+    # Every native runtime is threaded; the single-thread build was removed
+    # and PCC_WITH_THREADS=0 is refused.
+    monkeypatch.setenv('PCC_WITH_THREADS', '1')
     output = tmp_path / (module + '.ll')
     _compile_runtime_module(module, str(ROOT / 'pcc/runtime/py' / (module + '.py')),
                             str(output), 'x86_64-unknown-linux-gnu')
@@ -28,9 +29,12 @@ def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatc
         body = _ir_body(text, 'py_sys_modules_find')
         _assert_new_is_published(body, 'py_dict_get')
         finish = _ir_body(text, 'py_sys_modules_owner_finish')
-        transfer = finish.index('@pcc_gc_take_pinned_slot(')
+        transfer = finish.index('@pcc_gc_take_slot(')
         assert finish.rfind('@pcc_gc_frame_leave(') < transfer
-        assert not re.search(r'\bcall\b', finish[finish.index('\n', transfer):])
+        # Nothing runs between the transfer and its return. Blocks laid out
+        # after that return (the drop loop) are not on this path.
+        tail = finish[finish.index('\n', transfer):]
+        assert not re.search(r'\bcall\b', tail[:tail.index('ret ptr ')])
         return
     if module == 'py_compiled_module_runtime':
         factory = _ir_body(text, 'user_' + module + '__create_compiled_module_node')

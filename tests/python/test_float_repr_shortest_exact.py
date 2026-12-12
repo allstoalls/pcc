@@ -36,6 +36,13 @@ CASES = [
     "1.7976931348623157e308", "5e-324",
     # a value whose shortest form needs all 17 digits
     "0.30000000000000004",
+    # powers of two (2**-1017, 2**-705, 2**-652) whose lower half-gap is
+    # half the upper one: the nearest 16-digit decimal misses, the other
+    # 16-digit neighbour round-trips, and CPython prints 16 digits
+    "7.120236347223045e-307", "5.940911144672375e-213",
+    "5.351097043477547e-197",
+    # two equally near shortest candidates: CPython keeps the even one
+    "1125899906842624.2", "1125899906842624.8",
 ]
 
 
@@ -45,7 +52,7 @@ def _run(tmp_path, source: str) -> list[str]:
     src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
     compile_python(
         str(src), str(exe),
-        libpython_mode="off", ir_scaffold_mode="on", backend="self",
+        ir_scaffold_mode="on", backend="self",
     )
     done = subprocess.run([str(exe)], capture_output=True, text=True, timeout=240)
     assert done.returncode == 0, done.stdout + done.stderr

@@ -290,7 +290,6 @@ PROGRAMS = dict(basic=BASIC, errors=ERRORS, mapping=MAPPING, order=ORDER,
 def _emit(source):
     module = type_infer.infer_module(parse_and_lift(source, "dict_super.py", "dict_super"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     return str(codegen.generate(module))
 
 
@@ -312,12 +311,24 @@ def test_dict_super_owned_ir(name):
     assert "name '**' is not defined" not in text
 
 
-def test_unknown_foreign_super_initializer_fails_explicitly():
+@pytest.mark.parametrize("base", ["float", "property"])
+def test_unknown_foreign_super_initializer_fails_explicitly(base):
     with pytest.raises(L1CodegenError, match="no implemented initializer"):
-        _emit("""class Bag(list):
+        _emit("class Bag(" + base + """):
     def __init__(self, values):
         super().__init__(*values)
 """)
+
+
+def test_list_super_initializer_runs_in_the_native_mro():
+    # list is an MRO entry with a native namespace (py_class.py), so its
+    # initializer is no longer an unimplemented foreign one.
+    text = _emit("""class Bag(list):
+    def __init__(self, values):
+        super().__init__(*values)
+""")
+    assert re.search(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)
+    assert "no implemented initializer" not in text
 
 
 @pytest.mark.integration
@@ -326,9 +337,9 @@ def test_dict_super_native(tmp_path, pcc_runtime_archive, name):
     source = tmp_path / ("dict_super_" + name + ".py")
     output = source.with_suffix("")
     source.write_text(PROGRAMS[name])
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
                            PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)

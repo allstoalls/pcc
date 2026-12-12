@@ -11,11 +11,12 @@ import subprocess
 import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
-from test_exception_constructor_roots import _Object, _Slots
+from test_exception_constructor_roots import _Object
 from test_runtime_getter_roots import _GetterMemory
+from tests.python.runtime_collector_contract_model import ConfiguredConsumer
 
 
-class _IteratorMemory(_GetterMemory):
+class _IteratorMemory(ConfiguredConsumer, _GetterMemory):
     def __init__(self, backend=4, gate=0, after_unlink=False, prior_pin=False,
                  callable_iterator=False, stop=False, call_error=False, eq_error=False,
                  fail_register=0):
@@ -45,6 +46,7 @@ class _IteratorMemory(_GetterMemory):
             "py_err_occurred": lambda: int(self.error is not None),
         })
         self.load("pcc/runtime/py/py_iter.py")
+        self.configure_consumer()
 
     def unregister(self, handle):
         self.unregister_calls += 1
@@ -94,20 +96,7 @@ class _IteratorMemory(_GetterMemory):
         assert self.depth == self.pins == 0
 
 
-@pytest.mark.parametrize("backend", (3, 4))
-@pytest.mark.parametrize("gate", (1, 2, 3, 4, 5))
-@pytest.mark.parametrize("after_unlink", (False, True))
-def test_sequence_next_reloads_length_owner_and_teardown_result(backend, gate, after_unlink):
-    memory = _IteratorMemory(backend=backend, gate=gate, after_unlink=after_unlink)
-    result = memory.next()
-    assert result is memory.item and result.alive and result.references == 2
-    assert memory.resolve(memory.iterator).fields[24] == 1
-    assert memory.moves > 0
-    assert memory.error is None
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("callable_iterator", (False, True))
 @pytest.mark.parametrize("prior_pin", (False, True))
 def test_iterator_owned_return_restores_existing_pin_and_reference(backend, callable_iterator, prior_pin):
@@ -120,47 +109,12 @@ def test_iterator_owned_return_restores_existing_pin_and_reference(backend, call
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (3, 4))
-@pytest.mark.parametrize("gate", (1, 2, 3, 4, 5))
-@pytest.mark.parametrize("outcome", ("value", "stop", "equality error", "call error"))
-@pytest.mark.parametrize("after_unlink", (False, True))
-def test_callable_iterator_cleanup_keeps_live_addresses(backend, gate, outcome, after_unlink):
-    memory = _IteratorMemory(backend=backend, gate=gate, after_unlink=after_unlink,
-                             callable_iterator=True, stop=outcome == "stop",
-                             eq_error=outcome == "equality error",
-                             call_error=outcome == "call error")
-    result = memory.next()
-    if outcome == "value":
-        assert result is memory.item and result.alive and result.references == 2
-        assert memory.error is None
-    else:
-        assert result is None
-        assert memory.item.references == 1
-        assert memory.error == ((8, None) if outcome == "stop" else outcome)
-        assert memory.resolve(memory.iterator).fields[24] == (-2 if outcome == "stop" else -1)
-    assert memory.resolve(memory.callable).references == 1
-    assert memory.resolve(memory.sentinel).references == 1
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 def test_tagged_iterator_result_needs_no_pin(backend):
     memory = _IteratorMemory(backend=backend, gate=4)
     memory.items.fields[0] = 85
     assert memory.next() == 85
     assert memory.error is None
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", (3, 4))
-@pytest.mark.parametrize("failed_root", (1, 2, 3, 4, 5))
-def test_callable_registration_failure_releases_only_owned_references(backend, failed_root):
-    memory = _IteratorMemory(backend=backend, callable_iterator=True,
-                             fail_register=failed_root)
-    assert memory.next() is None
-    assert memory.item.references == 1
-    assert memory.resolve(memory.callable).references == 1
-    assert memory.resolve(memory.sentinel).references == 1
     memory.assert_balanced()
 
 
@@ -230,9 +184,9 @@ def test_iterator_handoff_executes_all_collectors(tmp_path, monkeypatch,
     binary = tmp_path / "iterator_root_handoff"
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     python_program_compiler(str(source), str(binary), backend="self",
-        libpython_mode="off", ir_scaffold_mode="on",
+        ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True,
             timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend),
                                  PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
@@ -314,7 +268,7 @@ class _EnumerateMemory(_IteratorMemory):
         self.pins -= 1
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("gate", (1, 2, 3))
 @pytest.mark.parametrize("after_unlink", (False, True))
 @pytest.mark.parametrize("fail", ("", "list", "next", "pair", "index", "append"))
@@ -331,30 +285,4 @@ def test_enumerate_owner_teardown_and_errors_keep_live_addresses(backend, gate, 
         assert memory.read(memory.read(pair, 16), 16) == 17
         assert memory.error is None
     assert memory.resolve(memory.iterator).references == 1
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", range(5))
-@pytest.mark.parametrize("prior_pin", (False, True))
-def test_owned_release_unroots_before_reentrant_finalizer(backend, prior_pin):
-    memory = _IteratorMemory(backend=backend, gate=1, prior_pin=prior_pin)
-    slot = _Slots(8)
-    handle = memory.namespace["_iter_prepare_moving_root"](slot, memory.item, backend)
-    finalized = []
-
-    def finalize(value):
-        assert value is memory.item and value.alive
-        assert not memory.handles and memory.depth == memory.pins == 0
-        assert bool(value.flags & abi.PY_FLAG_GC_PINNED) == prior_pin
-        # The unchanged decref/finalizer tail owns the reference here, and may
-        # resurrect it; handoff must not hold a lease or erase its earlier pin.
-        value.references -= 1
-        assert value.references == 0
-        value.references += 1
-        finalized.append(value)
-
-    memory.namespace["py_decref"] = finalize
-    memory.namespace["_iter_release_owned_root"](slot, handle)
-    assert finalized == [memory.item]
-    assert memory.item.references == 1
     memory.assert_balanced()

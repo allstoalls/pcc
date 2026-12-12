@@ -111,6 +111,51 @@ class FormatLoweringMixin:
             return None
         return parts
 
+    def _emit_slot_call_nested_format_spec(
+        self, pieces, positional, keywords, spec_root,
+        spec_current, spec_piece, spec_combined, span,
+    ) -> None:
+        """Build a nested format spec such as the ``{0}`` of ``{1:{0}}``
+        into ``spec_root``.  Each nested field is ``format(arg, "")``; the
+        literal "" sits in ``spec_root`` while the pieces are joined in
+        ``spec_current``, which then moves into ``spec_root``."""
+        empty = self._emit_str_literal("")
+        self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(empty)])
+        self._publish_slot_call_owned(spec_root, empty, label="format nested empty spec")
+        empty = self._emit_str_literal("")
+        self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(empty)])
+        self._publish_slot_call_owned(spec_current, empty, label="format nested spec start")
+        null_root_value = ir.Constant(ir.IntType(8).as_pointer(), None)
+        for nested in pieces:
+            if isinstance(nested, str):
+                literal = self._emit_str_literal(nested)
+                self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(literal)])
+                self._publish_slot_call_owned(spec_piece, literal, label="format nested spec literal")
+            else:
+                nested_kind, nested_ref = nested
+                argument = keywords[nested_ref] if nested_kind == "name" else positional[nested_ref]
+                self._slot_call_runtime_call(
+                    "py_obj_format", (argument, spec_root), result_slot=spec_piece, span=span,
+                )
+            self._slot_call_runtime_call(
+                "py_str_concat", (spec_current, spec_piece), result_slot=spec_combined, span=span,
+            )
+            self.builder.call(
+                self.runtime["pcc_gc_store_root"], [self._as_gc_ptr(spec_current), null_root_value],
+            )
+            moved = self._emit_root_slot_move(
+                spec_current, spec_combined, label="str.format.spec.accumulator.move",
+            )
+            self._slot_call_check_status(moved, "format spec accumulator move", span)
+            self.builder.call(
+                self.runtime["pcc_gc_store_root"], [self._as_gc_ptr(spec_piece), null_root_value],
+            )
+        self.builder.call(
+            self.runtime["pcc_gc_store_root"], [self._as_gc_ptr(spec_root), null_root_value],
+        )
+        moved = self._emit_root_slot_move(spec_root, spec_current, label="str.format.spec.move")
+        self._slot_call_check_status(moved, "format spec move", span)
+
     def _parse_format_spec_with_nested(self, spec: str):
         """Parse one level of nested replacement fields inside a format spec.
 
@@ -532,12 +577,25 @@ class FormatLoweringMixin:
                 continue
 
     def _maybe_emit_literal_str_format(self, expr: Call) -> Optional[ir.Value]:
+        """Lower ``"...".format(...)`` and ``"...".format_map(mapping)``.
+
+        ``format_map`` is the same template with every replacement field a
+        name looked up as ``mapping[name]`` (CPython's PyObject_GetItem, so a
+        missing key raises its KeyError) when that field is formatted.
+        """
         attr = expr.func
         assert isinstance(attr, Attr)
-        if attr.name != "format":
+        if attr.name not in ("format", "format_map"):
             return None
         fmt_str = self._resolve_str_literal_value(attr.obj)
         if fmt_str is None:
+            return None
+        mapping = attr.name == "format_map"
+        if mapping and (
+            len(expr.args) != 1
+            or expr.kwargs
+            or self._has_unpacked_operands(expr.args, expr.kwargs)
+        ):
             return None
         star_arg = None
         direct_args = expr.args
@@ -556,7 +614,7 @@ class FormatLoweringMixin:
             star_arg = expr.args[-1].args[0]
             direct_args = expr.args[:-1]
         parts = self._parse_auto_format_literal(
-            fmt_str, -1 if star_arg is not None else len(direct_args)
+            fmt_str, 0 if mapping else (-1 if star_arg is not None else len(direct_args))
         )
         if parts is None:
             return None
@@ -570,7 +628,12 @@ class FormatLoweringMixin:
             kw_map[kname] = kw[1]
         if (
             star_arg is None
-            and all(not isinstance(part, tuple) or isinstance(part[0], str) for part in parts)
+            and all(
+                not isinstance(part, tuple)
+                or isinstance(part[0], str)
+                or not mapping
+                for part in parts
+            )
             and not any(self._expr_looks_cpython(argument) for argument in expr.args)
             and not any(self._expr_looks_cpython(argument) for _key, argument in expr.kwargs)
         ):
@@ -585,6 +648,14 @@ class FormatLoweringMixin:
                     fields.append(part)
                     continue
                 spec, kind, ref, conv = part
+                if mapping:
+                    # Positional fields (a ValueError in CPython) and compound
+                    # names such as ``a[0]`` or ``a.b`` are not looked up
+                    # here: ``mapping["a[0]"]`` would be a wrong KeyError.
+                    if kind != "name" or "[" in ref or "." in ref:
+                        return None
+                    fields.append((spec, kind, ref, conv))
+                    continue
                 if kind == "auto":
                     ref = auto_index
                     auto_index += 1
@@ -595,7 +666,33 @@ class FormatLoweringMixin:
                         return None
                 elif ref < 0 or ref >= len(expr.args):
                     return None
+                if not isinstance(spec, str):
+                    # ``{1:{0}}``: the spec's own fields, numbered after the
+                    # outer field as CPython does, each formatted with "".
+                    resolved_spec = []
+                    for piece in spec:
+                        if isinstance(piece, str):
+                            resolved_spec.append(piece)
+                            continue
+                        _field, nested_kind, nested_ref = piece
+                        if nested_kind == "auto":
+                            nested_ref = auto_index
+                            auto_index += 1
+                            nested_kind = "index"
+                        elif nested_kind == "index":
+                            nested_ref = int(nested_ref)
+                        if nested_kind == "name":
+                            if nested_ref not in kw_map:
+                                return None
+                        elif nested_ref < 0 or nested_ref >= len(expr.args):
+                            return None
+                        resolved_spec.append((nested_kind, nested_ref))
+                    spec = resolved_spec
                 fields.append((spec, kind, ref, conv))
+            nested_specs = any(
+                not isinstance(field, str) and not isinstance(field[0], str)
+                for field in fields
+            )
 
             sink = self._slot_call_result_sink(expr)
             output = sink
@@ -624,6 +721,20 @@ class FormatLoweringMixin:
             current = self._new_slot_call_root("str.format.accumulator")
             combined = self._new_slot_call_root("str.format.concat")
             roots.extend((converted, spec_root, piece, current, combined))
+            scratch_roots = (piece, converted, spec_root)
+            if nested_specs:
+                # The spec being built, one of its pieces, and their join.
+                spec_current = self._new_slot_call_root("str.format.spec.accumulator")
+                spec_piece = self._new_slot_call_root("str.format.spec.field")
+                spec_combined = self._new_slot_call_root("str.format.spec.concat")
+                roots.extend((spec_current, spec_piece, spec_combined))
+                scratch_roots += (spec_current, spec_piece, spec_combined)
+            if mapping:
+                # The field's key and the value the mapping returns for it.
+                key_root = self._new_slot_call_root("str.format_map.key")
+                looked_up = self._new_slot_call_root("str.format_map.value")
+                roots.extend((key_root, looked_up))
+                scratch_roots += (key_root, looked_up)
             cleanup = self._slot_call_cleanup_block(tuple(roots), target)
             try:
                 self._try_err_block = cleanup
@@ -660,16 +771,32 @@ class FormatLoweringMixin:
                         self._publish_slot_call_owned(piece, literal, label="format literal")
                     else:
                         spec, kind, ref, conv = field
-                        value = keywords[ref] if kind == "name" else positional[ref]
+                        if mapping:
+                            key = self._emit_str_literal(ref)
+                            self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(key)])
+                            self._publish_slot_call_owned(key_root, key, label="format_map key literal")
+                            self._slot_call_runtime_call(
+                                "py_obj_subscript", (arguments[1], key_root),
+                                result_slot=looked_up, span=expr.span,
+                            )
+                            value = looked_up
+                        else:
+                            value = keywords[ref] if kind == "name" else positional[ref]
                         if conv is not None:
                             runtime_name = {"r": "py_obj_repr", "s": "py_obj_str", "a": "py_obj_ascii"}[conv]
                             self._slot_call_runtime_call(
                                 runtime_name, (value,), result_slot=converted, span=expr.span,
                             )
                             value = converted
-                        literal = self._emit_str_literal(spec)
-                        self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(literal)])
-                        self._publish_slot_call_owned(spec_root, literal, label="format spec literal")
+                        if isinstance(spec, str):
+                            literal = self._emit_str_literal(spec)
+                            self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(literal)])
+                            self._publish_slot_call_owned(spec_root, literal, label="format spec literal")
+                        else:
+                            self._emit_slot_call_nested_format_spec(
+                                spec, positional, keywords, spec_root,
+                                spec_current, spec_piece, spec_combined, expr.span,
+                            )
                         self._slot_call_runtime_call(
                             "py_obj_format", (value, spec_root), result_slot=piece, span=expr.span,
                         )
@@ -720,7 +847,7 @@ class FormatLoweringMixin:
                         self.builder.position_at_end(result_ready)
                     # Match field-consumption lifetime: the result and its
                     # conversion temporary retire before the next callback.
-                    for scratch in (piece, converted, spec_root):
+                    for scratch in scratch_roots:
                         self.builder.call(
                             self.runtime["pcc_gc_store_root"],
                             [self._as_gc_ptr(scratch), ir.Constant(ir.IntType(8).as_pointer(), None)],
@@ -739,6 +866,8 @@ class FormatLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
+        if mapping:
+            return None
         star_obj = self._emit_as_object(star_arg) if star_arg is not None else None
         out: Optional[ir.Value] = None
         auto_idx = 0
@@ -841,85 +970,6 @@ class FormatLoweringMixin:
                     self.runtime["py_str_concat"],
                     [out, piece],
                     name=self._fresh("str.format.concat"),
-                )
-        if out is None:
-            return self._emit_str_literal("")
-        return out
-
-    def _maybe_emit_literal_str_format_map(self, expr: Call) -> Optional[ir.Value]:
-        """Lower ``"...{name}...".format_map(mapping)`` natively.
-
-        Same compile-time field parse as ``.format()``, but each named field is
-        resolved at runtime against the single mapping argument via the generic
-        ``py_obj_getitem`` (works for dict and any mapping, and raises
-        ``KeyError`` on a missing key exactly like CPython ``format_map``).
-
-        Bounded scope (matches the common idiom): the format string must be a
-        resolvable literal and every replacement field must be a ``{name}``
-        named field. Auto ``{}`` and indexed ``{0}`` fields, ``**`` splats, or a
-        non-literal format string bail to ``None`` so the caller can fall back.
-        """
-        attr = expr.func
-        assert isinstance(attr, Attr)
-        if attr.name != "format_map":
-            return None
-        if len(expr.args) != 1 or expr.kwargs:
-            return None
-        fmt_str = self._resolve_str_literal_value(attr.obj)
-        if fmt_str is None:
-            return None
-        # argc=0 rejects auto ``{}`` fields at parse time; format_map keys are
-        # explicit, never positional auto-numbered.
-        parts = self._parse_auto_format_literal(fmt_str, 0)
-        if parts is None:
-            return None
-        for part in parts:
-            if isinstance(part, tuple) and part[1] != "name":
-                return None  # only named fields handled natively
-            if isinstance(part, tuple) and not isinstance(part[0], str):
-                return None  # nested spec field: fall back
-
-        map_arg = expr.args[0]
-        map_obj = self._emit_as_object(map_arg)
-        span = getattr(map_arg, "span", None)
-        # A real dict resolves missing keys to a catchable KeyError via
-        # py_dict_getitem (CPython format_map semantics). Any other mapping
-        # goes through the generic py_obj_getitem.
-        getitem_fn = (
-            "py_dict_getitem"
-            if isinstance(getattr(map_arg, "ty", None), DictType)
-            else "py_obj_getitem"
-        )
-        out: Optional[ir.Value] = None
-        for part in parts:
-            if isinstance(part, tuple):
-                spec = part[0]
-                ref = part[2]
-                conv = part[3] if len(part) > 3 else None
-                key_obj = self._emit_str_literal(ref)
-                val = self.builder.call(
-                    self.runtime[getitem_fn],
-                    [map_obj, key_obj],
-                    name=self._fresh("format_map.get"),
-                )
-                self._emit_post_call_err_check(span)
-                val = self._emit_apply_conversion(val, conv, span)
-                spec_obj = self._emit_str_literal(spec)
-                piece = self.builder.call(
-                    self.runtime["py_obj_format"],
-                    [val, spec_obj],
-                    name=self._fresh("format_map.field"),
-                )
-                self._emit_post_call_err_check(span)
-            else:
-                piece = self._emit_str_literal(part)
-            if out is None:
-                out = piece
-            else:
-                out = self.builder.call(
-                    self.runtime["py_str_concat"],
-                    [out, piece],
-                    name=self._fresh("format_map.concat"),
                 )
         if out is None:
             return self._emit_str_literal("")

@@ -11,6 +11,7 @@ import time
 import traceback
 
 from pcc.frontends.python.pipeline_modes import failed_process_detail
+from pcc.frontends.python.pipeline_native_link import runtime_archive_link_args_for_owner
 from typing import Optional
 
 
@@ -19,6 +20,28 @@ class SelfBackendLinkError(RuntimeError):
 
 
 _failed_process_detail = failed_process_detail
+
+
+def native_extension_exports_supported(target_triple: str) -> bool:
+    """Public native-import admission, not just a main-image export table.
+
+    Linux's public loader remains unavailable. Its explicit host table is a
+    prerequisite, not permission to accept Python native-extension imports.
+    """
+    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+
+    return is_aarch64_darwin_triple(target_triple)
+
+
+def native_extension_export_table_supported(target_triple: str) -> bool:
+    """Whether the owned executable linker accepts a verified C-API table."""
+    from pcc.backend.self_backend_target_match import (
+        is_aarch64_darwin_triple,
+        is_x86_64_linux_triple,
+    )
+
+    return (is_aarch64_darwin_triple(target_triple)
+            or is_x86_64_linux_triple(target_triple))
 
 
 def validate_object_inputs(object_inputs, *, out_path, target_triple):
@@ -96,7 +119,6 @@ def link_paths(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -127,13 +149,74 @@ def link_paths(
             normalized_out,
             normalized_runtime,
             verbose,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=needs_native_extension_exports,
             extra_link_inputs=extra_link_inputs,
             extra_link_args=extra_link_args,
             tmp_dir=tmp,
             profile=profile,
         )
+
+
+_FUNCTION_MAP_FOR = "PCC_OWNED_ELF_FUNCTION_MAP_FOR"
+_FUNCTION_MAP_SUFFIX = ".functions.jsonl"
+
+
+def _function_map_request(requested: str) -> str:
+    # This is a diagnostic for one exact final owned artifact, not every
+    # executable created by descendants of a compiler invocation.
+    if not os.path.isabs(requested) or os.path.abspath(requested) != requested:
+        raise SelfBackendLinkError("function map requires an exact absolute output path")
+    return requested
+
+
+def _function_map_host_is_x64_linux() -> bool:
+    from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    return sys.platform == "linux" and is_x86_64_linux_triple(host_target_triple())
+
+
+def _function_map_stage_header(path: str, image_path: str):
+    from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+    if (not os.path.isfile(path) or os.path.islink(path)
+            or not os.path.isfile(image_path) or os.path.islink(image_path)):
+        raise SelfBackendLinkError("function map requires regular staged files")
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            first = stream.readline()
+            header = json.loads(first)
+            if (not first.endswith("\n") or type(header) is not dict
+                    or header.get("schema") != "pcc.owned-elf-function-map.v1"
+                    or type(header.get("target")) is not str
+                    or not is_x86_64_linux_triple(header["target"])
+                    or type(header.get("image_bytes")) is not int or header["image_bytes"] <= 0
+                    or type(header.get("image_sha256")) is not str
+                    or len(header["image_sha256"]) != 64
+                    or type(header.get("function_count")) is not int or header["function_count"] < 0):
+                raise SelfBackendLinkError("function map has an invalid staged header")
+            count = 0
+            while True:
+                row = stream.readline()
+                if not row:
+                    break
+                if not row.endswith("\n") or not row.strip():
+                    raise SelfBackendLinkError("function map has an incomplete staged row")
+                count += 1
+                if count > header["function_count"]:
+                    raise SelfBackendLinkError("function map row count differs")
+            if count != header["function_count"]:
+                raise SelfBackendLinkError("function map row count differs")
+    except (ValueError, TypeError, OSError) as exc:
+        raise SelfBackendLinkError("function map staged header could not be read") from exc
+    _verify_function_map_image(header, image_path)
+    return header
+
+
+def _verify_function_map_image(header, image_path: str) -> None:
+    from pcc.backend.owned_elf_inputs import file_sha256
+    if (not os.path.isfile(image_path) or os.path.islink(image_path)
+            or os.path.getsize(image_path) != header["image_bytes"]
+            or file_sha256(image_path) != header["image_sha256"]):
+        raise SelfBackendLinkError("function map image SHA/size differs")
 
 
 def finish_executable(
@@ -147,6 +230,17 @@ def finish_executable(
     publish_sync_enabled,
 ) -> None:
     """Publish an executable without replacing a pcc-owned signature."""
+    requested_function_map = os.environ.get(_FUNCTION_MAP_FOR, "")
+    function_map_stage = ""
+    if requested_function_map and os.path.abspath(str(out_path)) == _function_map_request(requested_function_map):
+        if (not signature_owned_by_pcc or not _function_map_host_is_x64_linux()
+                or os.path.abspath(str(tmp_out_path)) != requested_function_map + ".tmp"):
+            raise SelfBackendLinkError("function map requires the exact owned x86-64 Linux final publication")
+        function_map_stage = requested_function_map + ".tmp" + _FUNCTION_MAP_SUFFIX
+        function_map_final = requested_function_map + _FUNCTION_MAP_SUFFIX
+        if os.path.lexists(function_map_final):
+            raise SelfBackendLinkError("function map requires a fresh final sidecar")
+        function_map_header = _function_map_stage_header(function_map_stage, str(tmp_out_path))
     if sys.platform == "darwin" and not signature_owned_by_pcc:
         started = profile_begin(profile)
         subprocess.run(
@@ -162,6 +256,14 @@ def finish_executable(
     started = profile_begin(profile)
     os.replace(tmp_out_path, out_path)
     profile_end(profile, "link_self_publish_move", started)
+    if function_map_stage:
+        # Only publish the final sidecar after the ordinary final image move
+        # and profile completion. Recheck the *actual* final bytes, not merely
+        # the old temporary path; a failed second move leaves no valid map.
+        _verify_function_map_image(function_map_header, str(out_path))
+        if os.path.lexists(function_map_final):
+            raise SelfBackendLinkError("function map final sidecar appeared during publication")
+        os.replace(function_map_stage, function_map_final)
     if sys.platform != "darwin":
         return
 
@@ -217,6 +319,7 @@ def _owned_macho_link_in_process(
     link_profile_path=None,
     pcc_internal_input_manifest=None,
     coordinator_timing=None,
+    export_symbols=(),
 ) -> None:
     """Link with pcc's owned Mach-O toolchain in this process.
 
@@ -225,11 +328,9 @@ def _owned_macho_link_in_process(
     the host-Python link seam is the point: an installed native pcc1 has no
     interpreter to run ``scripts/pcc_link_macho.py``.
     """
-    from pcc.backend.arm64_asm_driver import assemble_file
     from pcc.backend.macho_exec import prepare_executable_object, link_prepared_executable
     from pcc.backend.macho_codesign import parse_signature, _build_signature_prefix
-    from pcc.backend.native_object import NativeObject, decode_packed_native_object
-    from pcc.backend.macho_internal_inputs import read_internal_input_manifest
+    from pcc.backend.macho_internal_inputs import load_ordered_link_inputs, read_internal_input_manifest
 
     pending = []
     link_failure = None
@@ -252,6 +353,8 @@ def _owned_macho_link_in_process(
             compact_budget = host_compact_stackmap_budget()
             if phase_events is not None:
                 phase_events("host_budget_available" if compact_budget is not None else "host_budget_unavailable")
+        if export_symbols and compact_budget is not None:
+            raise SelfBackendLinkError("native-extension exports do not support compact owned output")
         started = time.monotonic()
         phases = {"assemble_pool": 0.0, "decode_pco": 0.0, "prepare_link": 0.0,
                   "sign": 0.0, "validate": 0.0, "write": 0.0}
@@ -305,19 +408,20 @@ def _owned_macho_link_in_process(
             if execution_runtime.implementation.name == "cpython":
                 if phase_events is not None:
                     phase_events("reference_prepare_begin")
-            for kind, path in ordered:
-                item_started = time.monotonic()
-                if kind == "ASM":
-                    with open(path, "r", encoding="utf-8") as stream:
-                        sections, undefined = assemble_file(stream.read())
-                    objects.append(NativeObject.from_sections(sections, undefined=undefined))
+            # Phase times stay the sum of the inputs' own load times.
+            loaded = load_ordered_link_inputs(ordered)
+            for position in range(len(loaded)):
+                loaded_object, elapsed_ms = loaded[position]
+                loaded[position] = None
+                objects.append(loaded_object)
+                if ordered[position][0] == "ASM":
                     asm_count += 1
-                    phases["assemble_pool"] += (time.monotonic() - item_started) * 1000.0
+                    phases["assemble_pool"] += elapsed_ms
                 else:
-                    with open(path, "rb") as stream:
-                        objects.append(decode_packed_native_object(stream.read()))
                     native_count += 1
-                    phases["decode_pco"] += (time.monotonic() - item_started) * 1000.0
+                    phases["decode_pco"] += elapsed_ms
+            loaded = None
+            loaded_object = None
             before_extras = time.monotonic()
             for path in extra_link_inputs or ():
                 with open(path, "rb") as stream:
@@ -334,25 +438,42 @@ def _owned_macho_link_in_process(
                 prepare_started = coordinator_timing.begin("macho_prepare_inputs")
             # These inputs are private to this link invocation. Transfer them so
             # the merge can retire decoded graphs before constructing its result.
-            if compact_budget is None:
+            if export_symbols:
                 if coordinator_timing is None:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
+                        required_symbols=export_symbols,
                     )]
                 else:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
+                        required_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                    )]
+            elif compact_budget is None:
+                if coordinator_timing is None:
+                    pending = [prepare_executable_object(
+                        objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
+                    )]
+                else:
+                    pending = [prepare_executable_object(
+                        objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
                         coordinator_timing=coordinator_timing,
                     )]
             else:
                 if coordinator_timing is None:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
                         compact_budget=compact_budget,
                     )]
                 else:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
+                        runtime_main=True,
                         compact_budget=compact_budget, coordinator_timing=coordinator_timing,
                     )]
             if coordinator_timing is not None:
@@ -400,7 +521,18 @@ def _owned_macho_link_in_process(
             if execution_runtime.implementation.name == "cpython":
                 if phase_events is not None:
                     phase_events("reference_link_begin")
-        if not owned_output and compact_budget is None:
+        if export_symbols:
+            if coordinator_timing is None:
+                image = link_prepared_executable(
+                    pending.pop(), entry="_main", phase_callback=link_phase,
+                    export_symbols=export_symbols,
+                )
+            else:
+                image = link_prepared_executable(
+                    pending.pop(), entry="_main", phase_callback=link_phase,
+                    export_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                )
+        elif not owned_output and compact_budget is None:
             if coordinator_timing is None:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
@@ -548,7 +680,6 @@ def run_link_command(
     verbose,
     *,
     extra_link_args: tuple[str, ...] = (),
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     pcc_asm_inputs: tuple[str, ...] = (),
     pcc_native_object_inputs: tuple[str, ...] = (),
@@ -557,6 +688,7 @@ def run_link_command(
     link_profile_path: Optional[str] = None,
     target_triple: Optional[str] = None,
     coordinator_timing=None,
+    verified_capi_export_symbols=None,
     resolve_self_link_mode,
     validate_pcc_self_link_surface,
     repo_root_for_link,
@@ -570,10 +702,25 @@ def run_link_command(
     from pcc.backend.self_backend_target_match import target_os_name
     selected_target = target_triple or host_target_triple()
     selected_mode = resolve_self_link_mode(
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_args=extra_link_args,
     )
+    requested_function_map = os.environ.get(_FUNCTION_MAP_FOR, "")
+    function_map_path = ""
+    if requested_function_map and os.path.abspath(str(tmp_out_path)) == _function_map_request(requested_function_map) + ".tmp":
+        from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+        if (selected_mode != "pcc" or not _function_map_host_is_x64_linux()
+                or not is_x86_64_linux_triple(selected_target)):
+            raise SelfBackendLinkError("function map requires the owned x86-64 Linux linker")
+        function_map_path = requested_function_map + ".tmp" + _FUNCTION_MAP_SUFFIX
+        # Native os.path lacks samefile. Fresh private stage names prevent
+        # reusing a stale map or following an existing hardlink/symlink into
+        # an input; ordinary OFF links keep their existing path contract.
+        if any(os.path.lexists(path) for path in (
+                requested_function_map + _FUNCTION_MAP_SUFFIX,
+                function_map_path, function_map_path + ".pcc-link.tmp",
+                requested_function_map + ".tmp", requested_function_map + ".tmp.pcc-link.tmp")):
+            raise SelfBackendLinkError("function map requires fresh staged and final sidecar paths")
     if semantic_layout_policy and (
         selected_mode != "pcc" or target_os_name(selected_target) != "darwin"
     ):
@@ -584,13 +731,56 @@ def run_link_command(
         subprocess.run(cmd, check=True)
         return
 
-    validate_pcc_self_link_surface(
-        extra_link_args=extra_link_args,
-        needs_libpython=needs_libpython,
-        needs_native_extension_exports=needs_native_extension_exports,
-    )
-    from pcc.frontends.python.pipeline_targets import host_target_triple
-    selected_target = target_triple or host_target_triple()
+    export_symbols = ()
+    export_archive_identity = ()
+    if needs_native_extension_exports:
+        if not native_extension_export_table_supported(selected_target):
+            raise SelfBackendLinkError(
+                "native-extension export tables require the owned Darwin arm64 "
+                "or Linux x86_64 linker"
+            )
+        if semantic_layout_policy:
+            raise SelfBackendLinkError("native-extension exports do not support semantic layout")
+        if not runtime_archive:
+            raise SelfBackendLinkError("native-extension exports require a verified runtime archive")
+        if verified_capi_export_symbols is None:
+            raise SelfBackendLinkError("native-extension exports require a verified C-API inventory reader")
+        if target_os_name(selected_target) == "darwin" and not _owned_macho_link_covers_surface(
+            asm_path=asm_path,
+            pcc_asm_inputs=pcc_asm_inputs,
+            pcc_native_object_inputs=pcc_native_object_inputs,
+            pcc_internal_input_manifest=pcc_internal_input_manifest,
+            semantic_layout_policy=semantic_layout_policy,
+            link_profile_path=link_profile_path,
+        ):
+            raise SelfBackendLinkError("native-extension exports require the in-process owned link surface")
+
+    if needs_native_extension_exports:
+        validate_pcc_self_link_surface(
+            extra_link_args=extra_link_args,
+            needs_native_extension_exports=True,
+            target_triple=selected_target,
+            export_table_only=True,
+        )
+        if target_os_name(selected_target) == "linux":
+            from pcc.backend.owned_elf_inputs import file_sha256
+            try:
+                export_archive_identity = (str(runtime_archive), file_sha256(str(runtime_archive)))
+            except OSError as exc:
+                raise SelfBackendLinkError("cannot read runtime archive for verified C-API inventory") from exc
+            export_symbols = tuple(verified_capi_export_symbols(
+                str(runtime_archive), target_triple=selected_target,
+                expected_archive_sha256=export_archive_identity[1],
+            ))
+        else:
+            export_symbols = tuple(verified_capi_export_symbols(str(runtime_archive)))
+        if not export_symbols:
+            raise SelfBackendLinkError("verified C-API export inventory is empty")
+    else:
+        validate_pcc_self_link_surface(
+            extra_link_args=extra_link_args,
+            needs_native_extension_exports=False,
+        )
     from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple, is_x86_64_windows_triple
     linux_elf = is_aarch64_linux_triple(selected_target) or is_x86_64_linux_triple(selected_target)
     windows_pe = is_x86_64_windows_triple(selected_target)
@@ -614,7 +804,22 @@ def run_link_command(
                 (assembly if kind == "ASM" else object_paths).append(path)
             pcc_internal_input_manifest = None
         if linux_elf:
-            if coordinator_timing is None:
+            if function_map_path:
+                link_elf_inputs(target=selected_target, output=str(tmp_out_path),
+                                assembly=assembly, objects=object_paths, archives=archive_paths,
+                                manifest=pcc_internal_input_manifest or "",
+                                export_symbols=export_symbols,
+                                expected_archive_identity=export_archive_identity,
+                                coordinator_timing=coordinator_timing,
+                                function_map_path=function_map_path)
+            elif export_symbols:
+                link_elf_inputs(target=selected_target, output=str(tmp_out_path),
+                                assembly=assembly, objects=object_paths, archives=archive_paths,
+                                manifest=pcc_internal_input_manifest or "",
+                                export_symbols=export_symbols,
+                                expected_archive_identity=export_archive_identity,
+                                coordinator_timing=coordinator_timing)
+            elif coordinator_timing is None:
                 link_elf_inputs(target=selected_target, output=str(tmp_out_path),
                                 assembly=assembly, objects=object_paths, archives=archive_paths,
                                 manifest=pcc_internal_input_manifest or "")
@@ -637,7 +842,20 @@ def run_link_command(
         link_profile_path=link_profile_path,
     ):
         log(verbose, "pcc link (in-process owned Mach-O): " + str(tmp_out_path))
-        if coordinator_timing is None:
+        if export_symbols:
+            _owned_macho_link_in_process(
+                asm_path=asm_path,
+                pcc_asm_inputs=tuple(str(path) for path in pcc_asm_inputs),
+                pcc_native_object_inputs=tuple(str(path) for path in pcc_native_object_inputs),
+                runtime_archive=str(runtime_archive),
+                extra_link_inputs=tuple(str(path) for path in (extra_link_inputs or ())),
+                tmp_out_path=str(tmp_out_path),
+                link_profile_path=link_profile_path,
+                pcc_internal_input_manifest=pcc_internal_input_manifest,
+                coordinator_timing=coordinator_timing,
+                export_symbols=export_symbols,
+            )
+        elif coordinator_timing is None:
             _owned_macho_link_in_process(
                 asm_path=asm_path,
                 pcc_asm_inputs=tuple(str(path) for path in pcc_asm_inputs),
@@ -677,6 +895,8 @@ def run_link_command(
                 "owned in-process link produced no executable output"
             )
         return
+    if needs_native_extension_exports:
+        raise SelfBackendLinkError("native-extension exports cannot fall back to a host link driver")
     if sys.implementation.name == "pcc":
         raise SelfBackendLinkError(
             "native self-link does not implement the requested link surface; "
@@ -752,7 +972,6 @@ def link_ir_texts_run(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -770,9 +989,7 @@ def link_ir_texts_run(
     emit_objects,
     runtime_archive_link_args,
     native_extension_export_flags,
-    libpython_isolation_flags,
     platform_link_flags,
-    append_libpython_link_flags,
     log,
     join_strings,
     run_self_link_command,
@@ -791,10 +1008,17 @@ def link_ir_texts_run(
             raise SelfBackendLinkError("cannot link modules with different targets")
         selected_target = target
     signature_owned_by_pcc = resolve_self_link_mode(
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_args=extra_link_args,
     ) == "pcc"
+    if signature_owned_by_pcc and needs_native_extension_exports:
+        if not native_extension_exports_supported(selected_target):
+            raise SelfBackendLinkError(
+                "native-extension imports require the owned Darwin arm64 loader; "
+                "an export table alone does not enable imports"
+            )
+        if semantic_layout_enabled():
+            raise SelfBackendLinkError("native-extension exports do not support semantic layout")
     # Owned Darwin and Linux links consume internal assembly.  Their drivers
     # encode directly into Mach-O/ELF objects; external object inputs remain an
     # explicit, separately labelled boundary.
@@ -803,10 +1027,10 @@ def link_ir_texts_run(
     link_profile = "link_self_pcc" if signature_owned_by_pcc else "link_self_cc"
     validate_pcc_self_link_surface(
         extra_link_args=extra_link_args,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
+        target_triple=selected_target,
     )
-    export_pcc_capi = needs_native_extension_exports and not needs_libpython
+    export_pcc_capi = needs_native_extension_exports
     asm_modules: list[str] = []
     needs_subsections_via_symbols = False
     input_ir_texts: list[str] = []
@@ -847,22 +1071,46 @@ def link_ir_texts_run(
         if consume_ir_texts:
             input_ir_texts.clear()
             ir_texts.clear()
+            module_text = ""
             text = ""
             ir_text = ""
     else:
         started = profile_begin(profile)
-        object_results = emit_objects(
-            input_ir_texts,
-            tmp,
-            cc,
-            split_large_modules=split_large_modules and has_large_module,
-            profile=profile,
-            internal_link=signature_owned_by_pcc,
-        )
+        if consume_ir_texts:
+            # Drop dead loop aliases, especially target validation's last
+            # text. The original and normalized batches remain available for
+            # unsupported/in-process fallback until the worker route commits.
+            module_text = ""
+            text = ""
+            ir_text = ""
+
+            def release_owned_ir_texts():
+                ir_texts.clear()
+
+            object_results = emit_objects(
+                input_ir_texts,
+                tmp,
+                cc,
+                split_large_modules=split_large_modules and has_large_module,
+                profile=profile,
+                internal_link=signature_owned_by_pcc,
+                consume_ir_texts=True,
+                release_ir_texts=release_owned_ir_texts,
+            )
+        else:
+            object_results = emit_objects(
+                input_ir_texts,
+                tmp,
+                cc,
+                split_large_modules=split_large_modules and has_large_module,
+                profile=profile,
+                internal_link=signature_owned_by_pcc,
+            )
         profile_end(profile, "link_self_emit_objects_host", started)
         if consume_ir_texts:
             input_ir_texts.clear()
             ir_texts.clear()
+            module_text = ""
             text = ""
             ir_text = ""
         obj_paths: list[str] = []
@@ -873,16 +1121,16 @@ def link_ir_texts_run(
         tmp_out_path = out_path + ".tmp"
         cmd = [cc] + obj_paths + list(extra_link_inputs)
         if runtime_archive is not None:
-            cmd.extend(runtime_archive_link_args(runtime_archive, export_pcc_capi))
+            cmd.extend(runtime_archive_link_args_for_owner(
+                runtime_archive, export_pcc_capi, owned_link=signature_owned_by_pcc,
+                reference_link_args=runtime_archive_link_args,
+            ))
         cmd.extend(["-o", tmp_out_path, "-lm"])
         cmd.extend(extra_link_args)
         cmd.extend(native_extension_export_flags(export_pcc_capi))
-        cmd.extend(libpython_isolation_flags(runtime_archive, needs_libpython))
         if sys.platform == "darwin" and needs_subsections_via_symbols:
             cmd.append("-Wl,-dead_strip")
         cmd.extend(platform_link_flags())
-        if needs_libpython:
-            append_libpython_link_flags(cmd)
         log(verbose, "self link: " + join_strings(cmd, " "))
         # Emit workers assemble owned-link modules into packed native objects
         # (``.pco``); the in-process fallback still hands over assembly.
@@ -902,7 +1150,6 @@ def link_ir_texts_run(
                 extra_link_inputs,
                 verbose,
                 extra_link_args=extra_link_args,
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=export_pcc_capi,
                 pcc_asm_inputs=(
                     tuple(obj_paths)
@@ -965,10 +1212,10 @@ def link_ir_texts_run(
         cmd.append("-Wl,-dead_strip")
     cmd.extend(platform_link_flags())
     if runtime_archive is not None:
-        cmd[2:2] = runtime_archive_link_args(runtime_archive, export_pcc_capi)
-    cmd.extend(libpython_isolation_flags(runtime_archive, needs_libpython))
-    if needs_libpython:
-        append_libpython_link_flags(cmd)
+        cmd[2:2] = runtime_archive_link_args_for_owner(
+            runtime_archive, export_pcc_capi, owned_link=signature_owned_by_pcc,
+            reference_link_args=runtime_archive_link_args,
+        )
     log(verbose, "self link: " + join_strings(cmd, " "))
     try:
         total_started = profile_begin(profile)
@@ -981,7 +1228,6 @@ def link_ir_texts_run(
             extra_link_inputs,
             verbose,
             extra_link_args=extra_link_args,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=export_pcc_capi,
             semantic_layout_policy=semantic_layout_policy,
             target_triple=selected_target,
@@ -1012,7 +1258,6 @@ def link_ir_texts(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -1033,7 +1278,6 @@ def link_ir_texts(
                 normalized_out,
                 normalized_runtime,
                 verbose,
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=needs_native_extension_exports,
                 extra_link_inputs=extra_link_inputs,
                 extra_link_args=extra_link_args,
@@ -1047,7 +1291,6 @@ def link_ir_texts(
         normalized_out,
         normalized_runtime,
         verbose,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_inputs=extra_link_inputs,
         extra_link_args=extra_link_args,

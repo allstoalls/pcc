@@ -12,6 +12,9 @@ from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     access,
+    atomic_cas_i64,
+    atomic_load_i64,
+    atomic_store_i64,
     call_ptr0,
     calloc,
     cstr,
@@ -25,6 +28,7 @@ from pcc.unsafe import (
     free,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     load_i8,
     load_ptr,
     malloc,
@@ -33,7 +37,9 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     stack_alloc,
+    store_i64,
     store_i8,
     store_ptr,
     strlen,
@@ -48,15 +54,14 @@ py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int6
 py_sys_modules_finish_import = extern("py_sys_modules_finish_import", (c_ptr, c_ptr), c_ptr)
 py_sys_modules_abort_import = extern("py_sys_modules_abort_import", (c_ptr, c_ptr), c_void)
 py_sys_modules_rollback = extern("py_sys_modules_rollback", (c_ptr,), c_void)
-py_sys_modules_owner_adopt = extern("py_sys_modules_owner_adopt", (c_ptr, c_ptr, c_int64), c_void)
-py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr, c_ptr), c_ptr)
+py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_capi_module_from_def = extern("pcc_capi_module_from_def", (c_ptr,), c_ptr)
+pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
 pcc_capi_module_run_exec_slots = extern(
     "pcc_capi_module_run_exec_slots", (c_ptr, c_ptr), c_int32
 )
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
+pcc_capi_state_attach_module = extern("pcc_capi_state_attach_module", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -67,6 +72,10 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 pcc_platform_write = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
 dlerror = extern("dlerror", (), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
+PyObject_SetAttrString = extern("PyObject_SetAttrString", (c_ptr, c_ptr, c_ptr), c_int32)
 
 
 # Shared with py_sys_modules_owner_*: each published pointer owns one ref.
@@ -78,6 +87,7 @@ _MI_OUTPUT = 4
 _MI_CACHE = 5
 _MI_COUNT = 6
 define_global_i32("pcc_extension_module_frame_map", _MI_COUNT)
+
 define_global_ptr_null("pcc_extension_modules")
 define_global_ptr_null("pcc_extension_code_owners")
 
@@ -145,7 +155,11 @@ def _find_module(module_name):
 
 
 def _find_code_owner(module_name):
-    owner = global_load_ptr("pcc_extension_code_owners")
+    # A node's name, handle and link are immutable after release publication;
+    # nodes live for the process.
+    owner = int_to_ptr(atomic_load_i64(
+        global_addr("pcc_extension_code_owners"), 0, "acquire"
+    ))
     while not ptr_is_null(owner):
         if _cstr_equal(load_ptr(owner, 0), module_name) != 0:
             return owner
@@ -157,7 +171,9 @@ def _retain_extension_code(module_name, handle) -> int:
     # PyInit may publish methods, exception classes, or partial modules before
     # failing. Their machine code/data outlives cache removal. Retain the DSO
     # for process lifetime, independently of any strong module reference.
-    owner = malloc(24)
+    # Node: name@0, handle@8, next@16, initialized@24 (0 until PyInit returns
+    # a module or definition; see _code_owner_initialized).
+    owner = malloc(32)
     if ptr_is_null(owner):
         return -1
     name = _duplicate_cstr(module_name)
@@ -166,9 +182,49 @@ def _retain_extension_code(module_name, handle) -> int:
         return -1
     store_ptr(owner, 0, name)
     store_ptr(owner, 8, handle)
-    store_ptr(owner, 16, global_load_ptr("pcc_extension_code_owners"))
-    global_store_ptr("pcc_extension_code_owners", owner)
+    store_i64(owner, 24, 0)
+    # Different modules may finish preparation concurrently. A plain head
+    # store loses one ownership record. Publish fully initialized immutable
+    # nodes with CAS; there is no removal/reuse and therefore no ABA reclamation.
+    # This protects ownership publication, not same-module PyInit ordering.
+    slot = global_addr("pcc_extension_code_owners")
+    previous: int = atomic_load_i64(slot, 0, "acquire")
+    while True:
+        store_ptr(owner, 16, int_to_ptr(previous))
+        observed: int = atomic_cas_i64(
+            slot, 0, previous, ptr_to_int(owner), "acq_rel", "acquire"
+        )
+        if observed == previous:
+            break
+        previous = observed
     return 0
+
+
+def _code_owner_initialized(module_name) -> int:
+    # Reinitialization is refused once PyInit has handed back a module or a
+    # definition: pcc cannot rebuild a deleted module from it. A PyInit that
+    # returned NULL initialized nothing, so the next import calls it again, as
+    # CPython does. Concurrent attempts may publish two nodes for one name;
+    # every match counts.
+    owner = int_to_ptr(atomic_load_i64(
+        global_addr("pcc_extension_code_owners"), 0, "acquire"
+    ))
+    while not ptr_is_null(owner):
+        if _cstr_equal(load_ptr(owner, 0), module_name) != 0:
+            if atomic_load_i64(owner, 24, "acquire") != 0:
+                return 1
+        owner = load_ptr(owner, 16)
+    return 0
+
+
+def _mark_code_owner_initialized(module_name) -> None:
+    owner = int_to_ptr(atomic_load_i64(
+        global_addr("pcc_extension_code_owners"), 0, "acquire"
+    ))
+    while not ptr_is_null(owner):
+        if _cstr_equal(load_ptr(owner, 0), module_name) != 0:
+            atomic_store_i64(owner, 24, 1, "release")
+        owner = load_ptr(owner, 16)
 
 
 def _leaf(module_name):
@@ -254,7 +310,7 @@ def _runtime_error(prefix, detail):
     return null()
 
 
-def _native_extension_import_into(module_name, path, slots, tokens) -> None:
+def _native_extension_import_into(module_name, path, slots) -> None:
     if (
         ptr_is_null(module_name) != 0
         or ptr_is_null(path) != 0
@@ -268,10 +324,9 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
         return
 
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
-    if not ptr_is_null(_find_code_owner(module_name)):
+    if _code_owner_initialized(module_name) != 0:
         _runtime_error(
             cstr("native extension reinitialization unavailable after sys.modules deletion"), module_name
         )
@@ -280,13 +335,15 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
     if py_compiled_module_ensure_parent_packages(module_name) != 0:
         return
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
-    if not ptr_is_null(_find_code_owner(module_name)):
+    if _code_owner_initialized(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
 
+    # Constructors run inside dlopen, before module/type registries exist.
+    # A managed executable's young-root proof ends before that first foreign
+    # instruction, even if the import later fails or unloads its module.
     handle = dynamic_library_open_global(path)
     if ptr_is_null(handle) != 0:
         _runtime_error(cstr("dlopen failed"), dlerror())
@@ -314,16 +371,21 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
         dynamic_library_close(handle)
         return
 
-    if _retain_extension_code(module_name, handle) != 0:
+    # A retry after a failed PyInit reuses the first attempt's owner: dlopen
+    # returned the same handle, which stays retained.
+    if ptr_is_null(_find_code_owner(module_name)) and _retain_extension_code(module_name, handle) != 0:
         dynamic_library_close(handle)
         _runtime_error(cstr("native extension import failed"), cstr("code ownership allocation failed"))
         return
+    # An extension may read type's own slots straight from &PyType_Type.
+    pcc_capi_type_type_ready()
     module = call_ptr0(init)
     if ptr_is_null(module) != 0:
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension init failed"), module_name)
             return
         return
+    _mark_code_owner_initialized(module_name)
 
     # The PyInit result is a union of managed module and raw PyModuleDef.
     # Classify by the ABI marker with inline loads before any polling call;
@@ -334,12 +396,12 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, pcc_capi_module_from_def(definition))
     else:
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, module)
-    py_sys_modules_owner_adopt(slots, tokens, _MI_CREATOR)
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension exec failed"), module_name)
             return
         return
+    _set_module_file(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), path)
     node = _register(module_name, path, handle)
     if ptr_is_null(node):
         _runtime_error(cstr("native extension import failed"), cstr("out of memory"))
@@ -347,6 +409,9 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
     if py_sys_modules_publish(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0:
         _unregister(node)
         return
+    if ptr_is_null(definition):
+        # Single-phase init finished: PyState_FindModule may now return it.
+        pcc_capi_state_attach_module(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     if not ptr_is_null(definition):
         _debug_event(cstr("exec-begin"), module_name, null())
         if pcc_capi_module_run_exec_slots(definition, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0:
@@ -355,22 +420,43 @@ def _native_extension_import_into(module_name, path, slots, tokens) -> None:
                 _runtime_error(cstr("native extension exec failed"), module_name)
                 return
             return
-    # Completion takes a separate reference; the active creator remains
-    # leased even when a callback deletes/replaces its public cache entry.
+    # Completion takes a separate reference; the active creator stays rooted
+    # even when a callback deletes/replaces its public cache entry.
     py_incref(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
+
+
+def _set_module_file(module, path) -> None:
+    """importlib's _init_module_attrs: an extension module's __file__ is its
+    spec's origin, the shared library it was loaded from, unless the module
+    already set one. It runs after creation (after PyInit, for single-phase
+    init) and before the exec slots, as module_from_spec does. A module
+    that refuses the attribute is imported anyway, as importlib ignores the
+    AttributeError."""
+    current = PyObject_GetAttrString(module, cstr("__file__"))
+    if not ptr_is_null(current):
+        none: int = ptr_eq(current, global_load_ptr("py_None"))
+        py_decref(current)
+        if none == 0:
+            return
+    elif py_err_occurred() != 0:
+        py_clear_exception()
+    text = py_str_new(path, strlen(path))
+    if ptr_is_null(text):
+        py_clear_exception()
+        return
+    if PyObject_SetAttrString(module, cstr("__file__"), text) != 0:
+        py_clear_exception()
+    py_decref(text)
 
 
 @c_abi_export("py_native_extension_import")
 def py_native_extension_import(module_name, path):
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
-    memset(tokens, 255, _MI_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_extension_module_frame_map"), slots)
-    _native_extension_import_into(module_name, path, slots, tokens)
-    return py_sys_modules_owner_finish(slots, tokens)
+    _native_extension_import_into(module_name, path, slots)
+    return py_sys_modules_owner_finish(slots)
 
 
 def _module_relpath(module_name):
@@ -421,33 +507,30 @@ def _candidate_path(site, site_len: int, relative, extension):
     return path
 
 
-def _try_candidate(module_name, site, site_len: int, relative, extension, slots, tokens) -> None:
+def _try_candidate(module_name, site, site_len: int, relative, extension, slots) -> None:
     path = _candidate_path(site, site_len, relative, extension)
     if ptr_is_null(path):
         return
     if access(path, 0) == 0:
         store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_native_extension_import(module_name, path))
-        py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     free(path)
 
 
-def _native_extension_import_by_name_into(module_name, slots, tokens) -> None:
+def _native_extension_import_by_name_into(module_name, slots) -> None:
     if ptr_is_null(module_name) or load_i8(module_name, 0) == 0:
         return
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
         return
-    if not ptr_is_null(_find_code_owner(module_name)):
+    if _code_owner_initialized(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after sys.modules deletion"), module_name)
         return
     if py_compiled_module_ensure_parent_packages(module_name) != 0:
         return
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
         return
-    if not ptr_is_null(_find_code_owner(module_name)):
+    if _code_owner_initialized(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
     sites = pcc_platform_getenv(cstr("PCC_PACKAGE_SITE"))
@@ -467,13 +550,13 @@ def _native_extension_import_by_name_into(module_name, slots, tokens) -> None:
             site_len = site_len + 1
             cursor = ptr_add(cursor, 1)
         if site_len > 0:
-            _try_candidate(module_name, start, site_len, relative, cstr(".so"), slots, tokens)
+            _try_candidate(module_name, start, site_len, relative, cstr(".so"), slots)
             if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".dylib"), slots, tokens)
+                _try_candidate(module_name, start, site_len, relative, cstr(".dylib"), slots)
             if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".pyd"), slots, tokens)
+                _try_candidate(module_name, start, site_len, relative, cstr(".pyd"), slots)
             if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".dll"), slots, tokens)
+                _try_candidate(module_name, start, site_len, relative, cstr(".dll"), slots)
             if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
                 free(relative)
                 return
@@ -487,9 +570,7 @@ def _native_extension_import_by_name_into(module_name, slots, tokens) -> None:
 @c_abi_export("py_native_extension_import_by_name")
 def py_native_extension_import_by_name(module_name):
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
-    memset(tokens, 255, _MI_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_extension_module_frame_map"), slots)
-    _native_extension_import_by_name_into(module_name, slots, tokens)
-    return py_sys_modules_owner_finish(slots, tokens)
+    _native_extension_import_by_name_into(module_name, slots)
+    return py_sys_modules_owner_finish(slots)

@@ -149,7 +149,6 @@ def _expression_ir(source, target=None):
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     if target is not None:
         codegen._target_triple = target
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     has_unavailable_function = "strict.nolib.stub:" in text
     assert not has_unavailable_function
@@ -1196,6 +1195,26 @@ def main():
     never_started = catching()
     assert never_started.close() is None
     assert events == ["caught"]
+    try:
+        next(never_started)
+    except StopIteration:
+        pass
+    else:
+        raise AssertionError("closed generator resumed")
+    never_started = catching()
+    try:
+        never_started.throw(ValueError("before start"))
+    except ValueError as error:
+        assert str(error) == "before start"
+    else:
+        raise AssertionError("throw into a new generator returned")
+    assert events == ["caught"]
+    try:
+        next(never_started)
+    except StopIteration:
+        pass
+    else:
+        raise AssertionError("thrown-into generator resumed")
     print("GENERATOR_CLOSE_OK")
 
 main()
@@ -1232,7 +1251,6 @@ def test_exception_class_cell_and_index_reach_owned_objects(target, program, exp
     module = infer_module(parse_and_lift(program, "<exception-class-cell>", "exception_class_cell"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     codegen._target_triple = target
-    codegen._strict_no_libpython = True
     text = codegen.generate(module)
     has_unavailable_function = "strict.nolib.stub:" in text
     assert not has_unavailable_function
@@ -1253,8 +1271,8 @@ def test_exception_class_cell_and_index_execute_all_collectors(tmp_path, monkeyp
     assert (oracle.returncode, oracle.stdout, oracle.stderr) == (0, expected, "")
     binary = tmp_path / "exception_class_cell"
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
         assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
 
@@ -1299,8 +1317,8 @@ main()
     binary = tmp_path / 'error_use'
     compile_python_multi([str(errors), str(source)], str(binary),
                          module_names=['error_types', 'error_use'], entry_module='error_use',
-                         backend='self', libpython_mode='off', runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+                         backend='self', runtime_archive=str(pcc_runtime_archive))
+    for gc in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f'GC{gc}: {result.stderr}'
@@ -1426,8 +1444,8 @@ def test_handled_exception_thread_isolation(tmp_path, monkeypatch, threaded_pcc_
     assert (oracle.returncode, oracle.stdout, oracle.stderr) == (0, "HANDLED_THREADS_OK\n", "")
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     binary = tmp_path / "handled_threads"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=40,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
         assert (result.returncode, result.stdout, result.stderr) == (0, "HANDLED_THREADS_OK\n", ""), (backend, result)
@@ -1438,8 +1456,8 @@ def test_handled_exception_virtual_thread_isolation(tmp_path, pcc_runtime_archiv
     source = tmp_path / "handled_vthread.py"
     source.write_text(HANDLED_VTHREAD_SOURCE)
     binary = tmp_path / "handled_vthread"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
         assert (result.returncode, result.stdout, result.stderr) == (0, "HANDLED_VTHREAD_OK\n", ""), (backend, result)
@@ -1471,8 +1489,8 @@ main()
         ))]
     expected = chain_lines(oracle.stderr)
     binary = tmp_path / "suppression_trace"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
         assert result.returncode == 1 and result.stdout == "", (backend, result)

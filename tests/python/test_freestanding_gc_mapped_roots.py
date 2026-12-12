@@ -29,7 +29,6 @@ from pcc.backend.precise_stackmap import (
     function_id,
     safepoint_id,
 )
-from tests.runtime_build_cache import cached_threaded_pcc_python_runtime
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,50 +43,32 @@ SUBSTRATE_SOURCE = RUNTIME_DIR / "py" / "py_substrate.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 
 PUBLIC_SYMBOLS = {
-    "pcc_gc_trace_continuation_roots",
-    "pcc_gc_rewrite_continuation_roots",
     "pcc_gc_consume_precise_stackmap",
     "pcc_gc_register_precise_stackmap_table",
-    "pcc_gc_precise_stack_diff",
-    "pcc_gc_precise_stack_diff_if_requested",
-    "pcc_gc_visit_precise_frame",
+    "pcc_gc_trace_continuation_roots",
 }
 INTERNAL_SYMBOLS = {
+    "pcc_gc_gray_mapped_roots",
     "pcc_gc_visit_mapped_root_slot",
     "pcc_gc_visit_mapped_root_slots",
-    "pcc_gc_visit_registered_root_slots",
-    "pcc_gc_visit_scheduler_root_slots",
-    "pcc_gc_visit_builtin_exception_cache_slots",
-    "pcc_gc_gray_mapped_roots",
-    "pcc_gc_rewrite_mapped_roots",
+    "pcc_gc_visit_native_root_frames",
+    "pcc_gc_visit_one_native_root_frame",
 }
 STACKMAP_HELPER_SYMBOLS = {
+    "pcc_gc_registered_roots_hold",
+    "pcc_gc_stack_diff_note_mapped",
+    "pcc_gc_stack_diff_write_text",
+    "pcc_gc_stackmap_header_valid",
     "pcc_gc_stackmap_range_fits",
+    "pcc_gc_stackmap_roots_mode",
+    "pcc_gc_stackmap_table_ready",
     "pcc_gc_stackmap_u32",
     "pcc_gc_stackmap_u64_strictly_after",
     "pcc_gc_stackmap_validate_location",
-    "pcc_gc_registered_roots_hold",
-    "pcc_gc_stack_diff_note_mapped",
-    "pcc_gc_stack_diff_mapped_holds",
-    "pcc_gc_stack_diff_unmapped_registered",
-    "pcc_gc_stack_diff_registered_in_range",
-    "pcc_gc_stackmap_index_swap",
-    "pcc_gc_stackmap_index_sift",
-    "pcc_gc_stackmap_index_ready",
-    "pcc_gc_stackmap_find_function",
-    "pcc_gc_stackmap_roots_mode",
-    "pcc_gc_stackmap_visit_stack_roots",
-    "pcc_gc_stackmap_payload_size",
-    "pcc_gc_stackmap_runtime_table_valid",
-    "pcc_gc_stackmap_visit_runtime_record",
-    "pcc_gc_stack_diff_write_text",
-    "pcc_gc_stack_diff_write_decimal",
-    # Every mutator's walked stack, and one thread's from a frame record.
-    "pcc_gc_visit_walked_stack_roots",
-    "pcc_gc_stackmap_visit_frames_from",
 }
 ROOT_OPS_PROVIDER_SYMBOLS = {
     "pcc_gc_mark_root_gray_if_known",
+    "pcc_gc_resolve_borrowed_root_slot_unlocked",
     "pcc_gc_resolve_root_slot_unlocked",
 }
 PROMOTION_PROVIDER_SYMBOLS = {"pcc_gc_promote_cached_frame_slot"}
@@ -100,46 +81,42 @@ RAW_ONLY_CROSS_OBJECT_SYMBOLS = PROVIDER_SYMBOLS | INTERNAL_SYMBOLS | {
 }
 RAW_FUNCTION_IMPORTS = {
     "pcc_gc_backend",
-    "malloc",
-    # Walking every mutator's stopped frames: stop the world unless the
-    # caller owns it, collect the other threads' frames, mark GC0 roots.
-    "free",
-    "pcc_stop_the_world",
-    "pcc_resume_world",
-    "pcc_thread_live_count",
-    "pcc_thread_owns_stopped_world",
-    "pcc_thread_collect_stopped_frames",
     "pcc_gc_backend0_mark_root_slot",
-    "pcc_platform_abort",
+    "pcc_gc_generational_retain_closed_young",
     "pcc_gc_mark_root_gray_if_known",
     "pcc_gc_pointer_is_managed",
     "pcc_gc_promote_cached_frame_slot",
+    "pcc_gc_resolve_borrowed_root_slot_unlocked",
     "pcc_gc_resolve_root_slot_unlocked",
     "pcc_gc_root_map_is_borrowed",
     "pcc_gc_root_slot_count_from_map",
+    "pcc_platform_abort",
     "pcc_platform_getenv",
     "pcc_py_gc_minor_graph_lock",
     "pcc_py_gc_minor_graph_unlock",
-    "py_subs_exc_cache_slot",
+    "pcc_resume_world",
+    "pcc_stop_the_world",
+    "pcc_thread_all_stopped_at_gates",
+    "pcc_thread_owns_stopped_world",
+    "pcc_thread_visit_native_root_frames",
     "realloc",
     "write",
 }
 RAW_GLOBAL_IMPORTS = {
+    "pcc_gc_backend3_oldify_suspended",
     "pcc_gc_continuation_root_head",
     "pcc_gc_frame_head",
     "pcc_gc_precise_stackmap_table",
-    "pcc_gc_scheduler_root_head",
     "pcc_gc_stack_diff_capacity",
     "pcc_gc_stack_diff_count",
     "pcc_gc_stack_diff_values",
-    "pcc_gc_stackmap_index",
     "pcc_gc_stackmap_index_count",
-    "pcc_gc_stackmap_location_base",
     "pcc_gc_stackmap_roots_setting",
+    "pcc_gc_stackmap_walk_state",
 }
 # Not GC state: the managed runtime's builtin type root table, which the
 # visitor walks for the builtin class statics it keeps alive.
-MANAGED_ROOT_TABLE_IMPORTS = {"pcc_builtin_type_root_slots"}
+MANAGED_ROOT_TABLE_IMPORTS = set()
 
 
 def test_mapped_roots_stackmap_constants_match_producer_abi():
@@ -174,6 +151,9 @@ def test_mapped_roots_stackmap_constants_match_producer_abi():
         )
     source = MAPPED_SOURCE.read_text(encoding="utf-8")
     assert "_PCC_STACKMAP_" not in source
+    # The runtime admits a published table by its header alone (see
+    # test_published_table_admission_reads_only_the_header); the runtime
+    # record layout above is read only by the producer and the linkers.
     for name in (
         "stackmap.magic_i64",
         "stackmap.header_size",
@@ -184,12 +164,6 @@ def test_mapped_roots_stackmap_constants_match_producer_abi():
         "stackmap.location.stack_indirect",
         "stackmap.location.managed",
         "stackmap.location.owned",
-        "stackmap.runtime.header_size",
-        "stackmap.runtime.function_size",
-        "stackmap.runtime.record_size",
-        "stackmap.runtime.live_set_size",
-        "stackmap.runtime.location_size",
-        "stackmap.runtime.rare_size",
     ):
         assert f'abi_constant("{name}")' in source
 
@@ -204,7 +178,6 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
         str(MAPPED_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -246,9 +219,9 @@ def test_mapped_roots_have_one_strict_visitor_and_split_providers():
     for provider in PROVIDER_SYMBOLS:
         assert f"{provider} = extern(" in strict
         assert f'"{provider}"' in strict
-    assert '"py_subs_exc_cache_slot"' in strict
-    assert '@c_abi_export("py_subs_exc_cache_slot")' in substrate
-    assert '"pcc_gc_visit_registered_root_slots"' in managed
+    assert "pcc_gc_backend0_mark_root_slot" in strict
+    assert "pcc_gc_visit_native_root_frames" in (RUNTIME_DIR / "py/freestanding_gc_backend0_collector.py").read_text()
+
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
@@ -266,9 +239,12 @@ def test_mapped_root_object_has_exact_raw_closure(tmp_path: Path, emitter: str):
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == (
-        RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | MANAGED_ROOT_TABLE_IMPORTS
-    )
+    expected = RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | MANAGED_ROOT_TABLE_IMPORTS
+    from pcc.backend.self_backend_target_match import target_os_name
+    if target_os_name(pipeline._host_target_triple_for_self_backend()) == "linux":
+        # Owned Linux write lowers to the syscall intrinsic, not libc.
+        expected = expected - {"write"}
+    assert undefined == expected
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30
@@ -295,92 +271,10 @@ int main(void) {
     PyObject *borrowed[1] = {NULL};
     pcc_gc_register_continuation_root(owned_map, owned);
     pcc_gc_register_continuation_root(borrowed_map, borrowed);
-    printf("mapped:%lld,%lld\n",
-           (long long)pcc_gc_trace_continuation_roots(),
-           (long long)pcc_gc_rewrite_continuation_roots());
+    printf("mapped:%lld\n", (long long)pcc_gc_trace_continuation_roots());
     pcc_gc_unregister_continuation_root(owned);
     pcc_gc_unregister_continuation_root(borrowed);
     printf("empty:%lld\n", (long long)pcc_gc_trace_continuation_roots());
-    return 0;
-}
-'''
-
-
-def _relocation_harness_source() -> str:
-    return r'''
-#include "py_runtime.h"
-#include "py_internal.h"
-#include <stdint.h>
-#include <stdio.h>
-
-typedef struct {
-    PyObjectHeader h;
-    int64_t length;
-    int64_t capacity;
-    PyObject **items;
-} ProbeListObject;
-
-int main(void) {
-    if (pcc_gc_set_backend(PCC_GC_KIND_COLORED_RELOCATING) != 0) return 2;
-    int32_t frame_map[1] = {1};
-    PyObject *slots[1] = {NULL};
-    ProbeListObject *obj = (ProbeListObject *)pcc_gc_alloc(64, PY_TYPE_LIST, 0);
-    if (obj == NULL) return 3;
-    obj->length = 0;
-    obj->capacity = 0;
-    obj->items = NULL;
-    /* Relocation skips an owner until its initialization is published. */
-    pcc_gc_publish_initialized((PyObject *)obj);
-    int64_t stable = pcc_gc_object_id((PyObject *)obj);
-    pcc_gc_store_root(&slots[0], (PyObject *)obj);
-    pcc_gc_register_continuation_root(frame_map, slots);
-    int64_t traced = pcc_gc_trace_continuation_roots();
-    if (pcc_gc_select_relocation_set(1) != 1) return 4;
-    PyObject *moved = pcc_gc_relocate_copy((PyObject *)obj, 64);
-    if (moved == NULL) return 5;
-    int64_t rewritten = pcc_gc_rewrite_continuation_roots();
-    printf("relocate:%lld,%lld,%lld,%lld\n",
-           (long long)traced,
-           (long long)rewritten,
-           (long long)(slots[0] != (PyObject *)obj),
-           (long long)(pcc_gc_object_id(slots[0]) == stable));
-    pcc_gc_release((PyObject *)obj);
-    pcc_gc_release(moved);
-    pcc_gc_store_root(&slots[0], NULL);
-    pcc_gc_unregister_continuation_root(slots);
-    return 0;
-}
-'''
-
-
-def _registered_scan_harness_source() -> str:
-    return r'''
-#include "py_runtime.h"
-#include <stdint.h>
-#include <stdio.h>
-
-extern int64_t pcc_gc_visit_registered_root_slots(int64_t mode, int64_t resolve);
-extern int64_t pcc_gc_visit_builtin_exception_cache_slots(int64_t mode, int64_t resolve);
-
-int main(void) {
-    if (pcc_gc_set_backend(PCC_GC_KIND_INCREMENTAL_TRICOLOR) != 0) return 2;
-    int32_t frame_map[1] = {2};
-    int32_t continuation_map[1] = {-1};
-    PyObject *frame_slots[2] = {NULL, NULL};
-    PyObject *continuation_slots[1] = {NULL};
-    PyObject *scheduler_root = NULL;
-    pcc_gc_frame_enter(frame_map, frame_slots);
-    pcc_gc_register_continuation_root(continuation_map, continuation_slots);
-    pcc_gc_scheduler_root_register(&scheduler_root);
-    /* The builtin exception and type caches are visited too; their size
-       follows the runtime's builtin tables, so report them separately. */
-    int64_t builtin = pcc_gc_visit_builtin_exception_cache_slots(1, 0);
-    printf("registered:%lld builtin:%lld\n",
-           (long long)(pcc_gc_visit_registered_root_slots(1, 0) - builtin),
-           (long long)builtin);
-    pcc_gc_scheduler_root_unregister(&scheduler_root);
-    pcc_gc_unregister_continuation_root(continuation_slots);
-    pcc_gc_frame_leave(frame_slots);
     return 0;
 }
 '''
@@ -410,9 +304,7 @@ static void *observe(void *raw) {
     (void)raw;
     for (int i = 0; i < THREADS * ROUNDS; i++) {
         int64_t traced = pcc_gc_trace_continuation_roots();
-        int64_t rewritten = pcc_gc_rewrite_continuation_roots();
         if (traced < 0 || traced > THREADS * 2) return (void *)1;
-        if (rewritten != 0) return (void *)1;
     }
     return NULL;
 }
@@ -428,9 +320,7 @@ int main(void) {
     void *result = NULL;
     pthread_join(observer, &result);
     if (result != NULL) return 4;
-    printf("final:%lld,%lld\n",
-           (long long)pcc_gc_trace_continuation_roots(),
-           (long long)pcc_gc_rewrite_continuation_roots());
+    printf("final:%lld\n", (long long)pcc_gc_trace_continuation_roots());
     return 0;
 }
 '''
@@ -491,29 +381,16 @@ typedef struct {{
 static const unsigned char STACKMAP[] = {{{byte_text}}};
 
 int main(void) {{
-    if (pcc_gc_set_backend(PCC_GC_KIND_COLORED_RELOCATING) != 0) return 2;
-    int32_t frame_map[1] = {{1}};
-    PyObject *frame[4] = {{NULL, NULL, NULL, NULL}};
-    ProbeListObject *obj = (ProbeListObject *)pcc_gc_alloc(64, PY_TYPE_LIST, 0);
-    if (obj == NULL) return 3;
-    obj->length = 0;
-    obj->capacity = 0;
-    obj->items = NULL;
-    /* Relocation skips an owner until its initialization is published. */
-    pcc_gc_publish_initialized((PyObject *)obj);
-    int64_t stable = pcc_gc_object_id((PyObject *)obj);
-    pcc_gc_store_root(&frame[3], (PyObject *)obj);
-    pcc_gc_register_continuation_root(frame_map, &frame[3]);
-    if (pcc_gc_select_relocation_set(1) != 1) return 4;
-    PyObject *moved = pcc_gc_relocate_copy((PyObject *)obj, 64);
-    if (moved == NULL) return 5;
+    PyObject *obj = py_list_new(0);
+    if (!obj) return 3;
+    PyObject *frame[4] = {{NULL, NULL, NULL, obj}};
+    int64_t visited = pcc_gc_consume_precise_stackmap(
+        STACKMAP, sizeof(STACKMAP), 0x1004, &frame[4], 1, 1
+    );
     int64_t rewritten = pcc_gc_consume_precise_stackmap(
         STACKMAP, sizeof(STACKMAP), 0x1004, &frame[4], 1, 3
     );
-    printf("precise:%lld,%lld,%lld\n",
-           (long long)rewritten,
-           (long long)(frame[3] != (PyObject *)obj),
-           (long long)(pcc_gc_object_id(frame[3]) == stable));
+    printf("precise:%lld,%lld,%d\n", (long long)visited, (long long)rewritten, frame[3] == obj);
 
     unsigned char malformed[sizeof(STACKMAP)];
     memcpy(malformed, STACKMAP, sizeof(STACKMAP));
@@ -522,13 +399,99 @@ int main(void) {{
         malformed, sizeof(malformed), 0x1004, &frame[4], 1, 3
     );
     printf("raw:%lld\n", (long long)rejected);
-    pcc_gc_release((PyObject *)obj);
-    pcc_gc_release(moved);
-    pcc_gc_store_root(&frame[3], NULL);
-    pcc_gc_unregister_continuation_root(&frame[3]);
+    py_decref(obj);
     return 0;
 }}
 '''
+
+
+def _header_only_table_harness_source() -> str:
+    # A version 3 header that claims one function and 100 million records,
+    # placed so that its last byte ends a readable page and the next page is
+    # inaccessible: reading any function, record or location faults.
+    header = precise_stackmap._RUNTIME_HEADER.pack(
+        precise_stackmap.MAGIC,
+        precise_stackmap.RUNTIME_TABLE_VERSION,
+        ARCH_AARCH64,
+        8,
+        1,
+        100_000_000,
+        1,
+        1,
+        0,
+        0,
+        0,
+    )
+    assert len(header) == precise_stackmap.RUNTIME_HEADER_SIZE
+    byte_text = ", ".join(str(value) for value in header)
+    return rf'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+extern void pcc_gc_register_precise_stackmap_table(void *);
+extern int64_t pcc_gc_stackmap_roots_mode(void);
+extern int32_t pcc_gc_stackmap_walk_state;
+extern int64_t pcc_gc_stackmap_index_count;
+
+static const unsigned char HEADER[] = {{{byte_text}}};
+
+int main(int argc, char **argv) {{
+    long page = sysconf(_SC_PAGESIZE);
+    unsigned char *map = mmap(NULL, (size_t)(2 * page), PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (map == MAP_FAILED) return 3;
+    if (mprotect(map + page, (size_t)page, PROT_NONE) != 0) return 4;
+    unsigned char *table = map + page - sizeof(HEADER);
+    memcpy(table, HEADER, sizeof(HEADER));
+    if (argc > 1) table[8] = 4; /* a table version this runtime does not know */
+    pcc_gc_register_precise_stackmap_table(table);
+    long long mode = (long long)pcc_gc_stackmap_roots_mode();
+    printf("mode=%lld state=%d count=%lld\n", mode, pcc_gc_stackmap_walk_state,
+           (long long)pcc_gc_stackmap_index_count);
+    return 0;
+}}
+'''
+
+
+def test_published_table_admission_reads_only_the_header(
+    tmp_path: Path,
+    pcc_runtime_archive: Path,
+):
+    """Admitting the published table costs the same for every table size.
+
+    No runtime code reads a function's records: the stack walk that visited
+    them was removed with collectors 1-4, and the owned Mach-O and ELF links
+    validate the whole payload before they publish it. Admission at the first
+    mapped frame therefore checks the header alone. Revalidating every record
+    and sorting an index nothing read cost each pcc1 process about 11e9
+    instructions, 86% of compiling a two-line program. An unknown header
+    still fails closed.
+    """
+    implementation = _link_harness(
+        tmp_path,
+        "header_only_stackmap",
+        _header_only_table_harness_source(),
+        pcc_runtime_archive,
+    )
+    env = {**os.environ}
+    env.pop("PCC_GC_STACKMAP_ROOTS", None)
+    admitted = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert (admitted.returncode, admitted.stderr) == (0, ""), admitted.stdout
+    assert admitted.stdout == "mode=1 state=1 count=1\n"
+    unknown = subprocess.run(
+        [str(implementation), "unknown-version"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert unknown.returncode != 0 and unknown.stdout == ""
+    assert "pcc runtime: the published stack-map table is invalid" in unknown.stderr
 
 
 def _link_harness(tmp_path: Path, name: str, source_text: str, archive: Path) -> Path:
@@ -593,12 +556,12 @@ def test_archive_owns_mapped_visitor_gc0_to_gc4(
         _mapped_harness_source(),
         pcc_runtime_archive,
     )
-    for backend in range(5):
+    for backend in (0,):
         output = _run_ok(implementation, {**os.environ, "PCC_GC_BACKEND": str(backend)})
-        assert output == "mapped:3,0\nempty:0\n"
+        assert output == "mapped:3\nempty:0\n"
 
 
-def test_backend4_precise_stackmap_consumer_rewrites_exact_frame_location(
+def test_precise_stackmap_consumer_visits_exact_frame_location_and_rejects_raw_slots(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):
@@ -615,50 +578,17 @@ def test_backend4_precise_stackmap_consumer_rewrites_exact_frame_location(
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == "precise:1,1,1\nraw:-10\n"
-
-    relocation_implementation = _link_harness(
-        tmp_path,
-        "mapped_relocation_pcc_python",
-        _relocation_harness_source(),
-        pcc_runtime_archive,
-    )
-    assert _run_ok(relocation_implementation, dict(os.environ)) == "relocate:1,1,1,1\n"
-
-    registered_scan = _link_harness(
-        tmp_path,
-        "mapped_registered_scan_pcc_python",
-        _registered_scan_harness_source(),
-        pcc_runtime_archive,
-    )
-    registered_result = subprocess.run(
-        [str(registered_scan)], capture_output=True, text=True, timeout=30
-    )
-    assert registered_result.returncode == 0, (
-        registered_result.stdout + registered_result.stderr
-    )
-    # Frame (2 slots), continuation (1) and scheduler (1) roots, each once,
-    # plus at least every builtin exception cache slot.
-    registered, builtin = (
-        int(field.split(":")[1]) for field in registered_result.stdout.split()
-    )
-    assert registered == 4, registered_result.stdout
-    from pcc.runtime.py.py_abi_constants import PY_EXC_N_BUILTIN
-    assert builtin >= PY_EXC_N_BUILTIN, registered_result.stdout
-
+    assert result.stdout == "precise:1,0,1\nraw:-10\n"
 
 def test_mapped_root_visitor_survives_threaded_registry_mutation(
-    tmp_path: Path,
+    tmp_path: Path, threaded_pcc_runtime_archive: Path,
 ):
-    threaded_pcc_python_archive = (
-        cached_threaded_pcc_python_runtime() / "libpy_runtime_pcc_py.a"
-    )
     implementation = _link_harness(
         tmp_path,
         "mapped_threads_pcc_python",
         _thread_harness_source(),
-        threaded_pcc_python_archive,
+        threaded_pcc_runtime_archive,
     )
-    for backend in range(5):
+    for backend in (0,):
         output = _run_ok(implementation, {**os.environ, "PCC_GC_BACKEND": str(backend)})
-        assert output == "final:0,0\n"
+        assert output == "final:0\n"

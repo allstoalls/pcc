@@ -19,7 +19,6 @@ from tests.python.root_copy_ir import root_copy_calls
 def _emit(source, mode="on", exports=None, siblings=()):
     module = infer_module(parse_and_lift(source, "namespace_values.py", "namespace_values"))
     codegen = L1CodeGen(module, ir_scaffold_mode=mode)
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     if exports is not None:
         codegen._native_module_exports = dict(codegen._native_module_exports or {})
@@ -59,8 +58,8 @@ def test_dataclass_factory_original_shape(name):
 def test_notimplemented_copies_exact_runtime_singleton_source():
     body = _body(_emit("def probe():\n    return type(NotImplemented)\n"))
     assert "@py_NotImplemented" in body
-    assert re.search(r"call [^\n]*@pcc_gc_root_copy_lease\(", body)
-    assert not re.search(r"call [^\n]*@py_module_attr_get\(", body)
+    assert re.search(r"call [^\n]*@pcc_gc_root_copy\(", body)
+    assert not re.search(r"call [^\n]*@py_module_attr_get(?:_site)?\(", body)
 
 
 @pytest.mark.parametrize("name", ("dict", "NotImplemented"))
@@ -82,7 +81,7 @@ def test_shadowed_global_builtin_values_use_real_binding(name):
 
 def test_missing_name_lookup_owns_result_and_retains_nameerror():
     body = _body(_emit("def probe():\n    return str(missing_value)\n"))
-    _assert_immediate_publication(body, "py_module_attr_get")
+    _assert_immediate_publication(body, "py_module_attr_get(?:_site)?")
     assert "name.dynamic.missing_value.missing" in body
     assert re.search(r"call [^\n]*@py_exc_new\(i64 10,", body)
     assert re.search(r"call [^\n]*@py_raise\(", body)
@@ -115,7 +114,8 @@ def test_argv_list_and_elements_publish_before_population():
     _assert_immediate_publication(body, "py_list_new")
     _assert_immediate_publication(body, "py_str_new")
     assert re.search(r"call [^\n]*@py_list_append\(", body)
-    assert re.search(r"call [^\n]*@pcc_gc_foreign_lease_acquire\(", body)
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not re.search(r"call [^\n]*@pcc_gc_foreign_lease_acquire\(", body)
     assert re.search(r"call [^\n]*@pcc_gc_store_root\([^\n]*ptr null", body)
 
 
@@ -158,7 +158,7 @@ def test_local_shadow_rebinding_and_unbound_paths_are_not_namespace_projections(
 def test_builtin_attribute_override_copies_registered_module_slot():
     body = _body(_emit("import os\nos.sep = 'replacement'\ndef probe():\n    return str(os.sep)\n"))
     assert "@.modattr.os.sep" in body
-    assert re.search(r"call [^\n]*@pcc_gc_root_copy_lease\(", body)
+    assert re.search(r"call [^\n]*@pcc_gc_root_copy\(", body)
     assert "namespace.attribute.current" in body
 
 
@@ -168,7 +168,7 @@ def test_compiled_module_binding_is_loaded_live_before_attribute_lookup():
                 "value_ty": ["int", 64, True], "box_int_abi": False}}}
     text = _emit("import provider as values\ndef probe():\n    return str(values.VALUE)\n", exports=exports, siblings=("provider",))
     body = _body(text)
-    _assert_immediate_publication(body, "py_module_attr_get")
+    _assert_immediate_publication(body, "py_module_attr_get(?:_site)?")
     _assert_immediate_publication(body, "py_obj_getattr")
     assert "name.dynamic.values" in body
     assert not re.search(r"load ptr, ptr @.pcc.ext.modref.values", body)
@@ -235,6 +235,9 @@ def test_explicit_raw_attribute_keeps_its_unmanaged_projection():
                 obj=Name(span=None, ty=DynType(name="dyn"), ident="values"), name="ADDRESS")
     raw = object()
     probe = SimpleNamespace(
+        # Every attribute read first asks whether it names abc's or typing's
+        # compile-time classes; ADDRESS names neither.
+        _compile_time_module_attr_marker=lambda _: "",
         _is_method_super_call=lambda _: False,
         _maybe_emit_ir_scaffold_symbol_value=lambda _: raw,
     )

@@ -8,9 +8,19 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, MemoryViewType, Name, SetType, StrType, Subscript, TupleExpr, TupleType, Type
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
+from pcc.frontends.python.codegen.class_body_scope import (
+    class_body_hidden_names,
+    enter_class_nested_scope,
+    leave_class_nested_scope,
+)
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.for_loop_lowering import _for_prepare_owned_object_target, _for_store_owned_target
+from pcc.frontends.python.codegen.for_loop_lowering import (
+    _for_begin_dict_watch,
+    _for_check_dict_watch,
+    _for_prepare_owned_object_target,
+    _for_store_owned_target,
+)
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_CELL_PREFIX
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
@@ -297,12 +307,32 @@ class ComprehensionLoweringMixin:
             ):
                 first += 1
             tgt0, iter0, ifs0, async0 = generators[first]
+            # In a class body the outermost iterable is the only part that
+            # reads the body's bindings, so it is evaluated before they are
+            # hidden (class_body_scope.py).
             iter0_safe = self._prehoist_outermost_comp_iter(
-                iter0, comp_bound_names
+                iter0, comp_bound_names | class_body_hidden_names(self)
             )
             if iter0_safe is not iter0:
                 generators[first] = (tgt0, iter0_safe, ifs0, async0)
 
+        class_scope = enter_class_nested_scope(self)
+        try:
+            return self._emit_comprehension_scope(
+                expr, kind, generators, tuple_unpacks, comp_bound_names,
+                elt_expr if kind != "dict" else None,
+                key_expr if kind == "dict" else None,
+                val_expr if kind == "dict" else None,
+            )
+        finally:
+            leave_class_nested_scope(self, class_scope)
+
+    def _emit_comprehension_scope(
+        self, expr: Call, kind: str, generators: list, tuple_unpacks: list,
+        comp_bound_names: set, elt_expr, key_expr, val_expr,
+    ) -> ir.Value:
+        """Emit the comprehension's own scope: its targets, filters,
+        inner iterables and element, after the outermost iterable."""
         saved_env_entries: dict[str, object] = {}
         saved_cpy_flags: dict[str, object] = {}
         saved_exact_flags: dict[str, object] = {}
@@ -322,14 +352,14 @@ class ComprehensionLoweringMixin:
         self._current_param_names = saved_param_names.difference(comp_bound_names)
         self._current_global_names = saved_global_names.difference(comp_bound_names)
         _MISSING = object()
-        cpy_flags = getattr(self, "_cpy_env_flags", None)
-        exact_flags = getattr(self, "_exact_int_env_flags", None)
+        cpy_flags = self._cpy_env_flags
+        exact_flags = self._exact_int_env_flags
         # This loop allocates lexical-bound flags and fixes restoration order.
         # Target membership is a set; never let its hash order enter the IR.
         for nm in sorted(comp_bound_names):
             saved_env_entries[nm] = self.env.get(nm, _MISSING)
             saved_owned_flags[nm] = self._owned_local_flag_slots.get(nm, _MISSING)
-            saved_owned_flag_allocas[nm] = getattr(self, "_owned_local_flag_allocas", {}).get(nm, _MISSING)
+            saved_owned_flag_allocas[nm] = self._owned_local_flag_allocas.get(nm, _MISSING)
             # Lexical boundness belongs to the binding, just like its value
             # slot. A later assignment in the enclosing function can give
             # this name a false .bound flag before the comprehension runs.
@@ -339,14 +369,8 @@ class ComprehensionLoweringMixin:
             if saved_bound_flags[nm] is not _MISSING:
                 bound_flag = self._ensure_owned_local_flag(bound_name)
                 self.builder.store(ir.Constant(_I1, 0), bound_flag)
-            if cpy_flags is not None:
-                saved_cpy_flags[nm] = cpy_flags.get(nm, _MISSING)
-            else:
-                saved_cpy_flags[nm] = _MISSING
-            if exact_flags is not None:
-                saved_exact_flags[nm] = exact_flags.get(nm, _MISSING)
-            else:
-                saved_exact_flags[nm] = _MISSING
+            saved_cpy_flags[nm] = cpy_flags.get(nm, _MISSING)
+            saved_exact_flags[nm] = exact_flags.get(nm, _MISSING)
             # Drop the outer binding up front so each loop path allocates a
             # *fresh* slot for the comprehension target. Otherwise a fast
             # path that reuses an existing same-type slot (e.g. the native
@@ -354,10 +378,8 @@ class ComprehensionLoweringMixin:
             # values into the outer variable's storage and corrupt it at
             # runtime, defeating the compile-time env restore below.
             self.env.pop(nm, None)
-            if cpy_flags is not None:
-                cpy_flags.pop(nm, None)
-            if exact_flags is not None:
-                exact_flags.pop(nm, None)
+            cpy_flags.pop(nm, None)
+            exact_flags.pop(nm, None)
 
         # Allocate result container.
         if kind == "list":
@@ -385,14 +407,10 @@ class ComprehensionLoweringMixin:
         output_lease = None
         if output_slot is not None:
             self._publish_slot_call_owned(output_slot, container, label="comprehension result")
-            output_lease = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(output_slot)],
-                name=self._fresh("comp.result.lease"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            output_lease = ir.Constant(_I64, 0)
             self._slot_call_check_status(output_lease, "comprehension result lease", expr.span)
             container = self.builder.load(output_slot, name=self._fresh("comp.result.current"))
-        else:
-            self._gc_pin(container)
         outer_error = self._current_try_err_block()
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)
         error_target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
@@ -435,8 +453,8 @@ class ComprehensionLoweringMixin:
             # shadowed an outer variable. This is what makes ``x = 99;
             # [x for x in range(5)]; print(x)`` print ``99`` (Python 3),
             # instead of leaking the last loop value.
-            cpy_flags = getattr(self, "_cpy_env_flags", None)
-            exact_flags = getattr(self, "_exact_int_env_flags", None)
+            cpy_flags = self._cpy_env_flags
+            exact_flags = self._exact_int_env_flags
             for nm, prior in saved_env_entries.items():
                 current = self.env.get(nm)
                 if current is not None and self._is_valueclass_payload_type(current[2]):
@@ -467,13 +485,12 @@ class ComprehensionLoweringMixin:
                     self._owned_local_flag_slots.pop(nm, None)
                 else:
                     self._owned_local_flag_slots[nm] = prior_owned_flag
-                flag_allocas = getattr(self, "_owned_local_flag_allocas", None)
-                if flag_allocas is not None:
-                    prior_flag_alloca = saved_owned_flag_allocas[nm]
-                    if prior_flag_alloca is _MISSING:
-                        flag_allocas.pop(nm, None)
-                    else:
-                        flag_allocas[nm] = prior_flag_alloca
+                flag_allocas = self._owned_local_flag_allocas
+                prior_flag_alloca = saved_owned_flag_allocas[nm]
+                if prior_flag_alloca is _MISSING:
+                    flag_allocas.pop(nm, None)
+                else:
+                    flag_allocas[nm] = prior_flag_alloca
                 for attr in ownership_sets:
                     members = getattr(self, attr, None)
                     if members is not None:
@@ -481,26 +498,20 @@ class ComprehensionLoweringMixin:
                             members.add(nm)
                         else:
                             members.discard(nm)
-                if cpy_flags is not None:
-                    prior_flag = saved_cpy_flags.get(nm, _MISSING)
-                    if prior_flag is _MISSING:
-                        cpy_flags.pop(nm, None)
-                    else:
-                        cpy_flags[nm] = prior_flag
-                if exact_flags is not None:
-                    prior_exact = saved_exact_flags.get(nm, _MISSING)
-                    if prior_exact is _MISSING:
-                        exact_flags.pop(nm, None)
-                    else:
-                        exact_flags[nm] = prior_exact
+                prior_flag = saved_cpy_flags.get(nm, _MISSING)
+                if prior_flag is _MISSING:
+                    cpy_flags.pop(nm, None)
+                else:
+                    cpy_flags[nm] = prior_flag
+                prior_exact = saved_exact_flags.get(nm, _MISSING)
+                if prior_exact is _MISSING:
+                    exact_flags.pop(nm, None)
+                else:
+                    exact_flags[nm] = prior_exact
         if output_slot is not None:
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(output_slot), output_lease],
-                name=self._fresh("comp.result.lease.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._slot_call_check_status(released, "comprehension result lease release", expr.span)
-        else:
-            self._gc_unpin(container)
         self._note_owned_object_value(container)
         return container
 
@@ -596,6 +607,7 @@ class ComprehensionLoweringMixin:
             isinstance(iter_e, Call)
             and isinstance(iter_e.func, Name)
             and iter_e.func.ident in ("range", "xrange", "enumerate")
+            and not builtin_call_is_rebound(self, iter_e)
         ):
             new_args = tuple(
                 self._comp_hoist_iter_temp(a)
@@ -699,7 +711,7 @@ class ComprehensionLoweringMixin:
         """
         inner_val = self._emit_expr(inner_iter)
         source_lifetimes = []
-        if inner_val in getattr(self, "_cpy_values", ()):
+        if inner_val in self._cpy_values:
             iter_obj = self.builder.call(
                 self.runtime["py_cpy_to_pcc_obj"],
                 [inner_val],
@@ -767,7 +779,6 @@ class ComprehensionLoweringMixin:
             name=self._fresh("enum.pair.new"),
         )
         _for_store_owned_target(self, target.ident, target_slot, pair)
-        self._gc_pin(pair)
         idx_box = self.builder.call(
             self.runtime["py_int_from_i64"],
             [cur],
@@ -783,7 +794,6 @@ class ComprehensionLoweringMixin:
             [iter_obj, cur],
             name=self._fresh("enum.elem"),
         )
-        self._gc_unpin(pair)
         self._emit_post_call_err_check(getattr(inner_iter, "span", None))
         self.builder.call(
             self.runtime["py_tuple_set_item"],
@@ -837,10 +847,15 @@ class ComprehensionLoweringMixin:
         elt_expr,
         key_expr,
         val_expr,
+        watch=None,
     ) -> None:
         """Indexed iteration over a typed list / tuple: same shape
         as ``_emit_for_list_index`` but the inner block advances the
-        explicit comprehension context instead of a Python callback."""
+        explicit comprehension context instead of a Python callback.
+
+        ``watch`` comes from _for_begin_dict_watch when the list is a
+        dict's key snapshot: each step checks the dict's size, and the
+        loop's exits release the dict."""
         fn = self.current_function
         iter_obj = marshal.marshal_to_object(
             self.builder,
@@ -856,6 +871,10 @@ class ComprehensionLoweringMixin:
         cleanup_bb = fn.append_basic_block(self._fresh("comp.loop.error"))
         self._try_err_block = cleanup_bb
         self._cpy_operand_cleanup_block = cleanup_bb
+        iter_span = getattr(generators[idx][1], "span", None)
+        if watch is not None:
+            # py_dict_keys may have failed: the dict's owner is set up first.
+            self._emit_post_call_err_check(iter_span)
         if isinstance(iter_ty, ListType):
             len_helper = "py_list_len"
             get_helper = "py_list_get"
@@ -888,6 +907,8 @@ class ComprehensionLoweringMixin:
         end_bb = fn.append_basic_block(name=self._fresh("comp.idx.end"))
         self.builder.branch(cond_bb)
         self.builder.position_at_end(cond_bb)
+        if watch is not None:
+            _for_check_dict_watch(self, watch, iter_span)
         cur = self.builder.load(idx_slot, name=self._fresh("comp.idx"))
         cond = self.builder.icmp_signed(
             "<",
@@ -957,6 +978,8 @@ class ComprehensionLoweringMixin:
             flag = self._ensure_owned_local_flag(target_ident, alloca)
             self.builder.store(ir.Constant(_I1, 0), flag)
         self._release_rooted_pcc_lifetimes(((source_root, source_owned),))
+        if watch is not None:
+            self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
         self.builder.branch(outer_error if outer_error is not None else self._ensure_fn_err_exit())
         self.builder.position_at_end(end_bb)
         if target_slot is not None:
@@ -964,6 +987,8 @@ class ComprehensionLoweringMixin:
             flag = self._ensure_owned_local_flag(target_ident, alloca)
             self.builder.store(ir.Constant(_I1, 0), flag)
         self._release_rooted_pcc_lifetimes(((source_root, source_owned),))
+        if watch is not None:
+            self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
     def _emit_comprehension_obj_indexed(
         self,
         target: Name,
@@ -1217,6 +1242,8 @@ class ComprehensionLoweringMixin:
             isinstance(iter_e, Call)
             and isinstance(iter_e.func, Name)
             and iter_e.func.ident in ("range", "xrange")
+            and not builtin_call_is_rebound(self, iter_e)
+            and self._range_call_is_native(iter_e)
         ):
             self._emit_range_loop(
                 target,
@@ -1240,6 +1267,7 @@ class ComprehensionLoweringMixin:
             and iter_e.func.ident == "enumerate"
             and len(iter_e.args) == 1
             and not iter_e.kwargs
+            and not builtin_call_is_rebound(self, iter_e)
         ):
             enumerate_source_ty = iter_e.args[0].ty
             enumerate_indexed = isinstance(
@@ -1282,7 +1310,7 @@ class ComprehensionLoweringMixin:
             )
             return
         iter_val = self._emit_expr(iter_e)
-        if iter_val in getattr(self, "_cpy_values", ()):
+        if iter_val in self._cpy_values:
             self._emit_cpy_iter_loop(
                 target,
                 iter_val,
@@ -1313,13 +1341,18 @@ class ComprehensionLoweringMixin:
             )
             return
         if isinstance(iter_ty, DictType):
+            # The loop keeps the dict too: as CPython's iterator does,
+            # each step checks that its size has not changed.
+            watched = iter_val
+            if not self._owned_release_needed(iter_val, iter_e):
+                watched = self._gc_retain(iter_val, name=self._fresh("comp.dict.retain"))
+            watch = _for_begin_dict_watch(self, watched)
             keys_val = self.builder.call(
                 self.runtime["py_dict_keys"],
-                [iter_val],
+                [watched],
                 name=self._fresh("comp.dict.keys"),
             )
             self._note_owned_object_value(keys_val)
-            self._gc_release_if_owned(iter_val, iter_e)
             synthetic_ty = ListType(name="list", elem=iter_ty.key)
             self._emit_comprehension_indexed(
                 target,
@@ -1333,6 +1366,7 @@ class ComprehensionLoweringMixin:
                 elt_expr,
                 key_expr,
                 val_expr,
+                watch=watch,
             )
             return
         if isinstance(iter_ty, StrType):

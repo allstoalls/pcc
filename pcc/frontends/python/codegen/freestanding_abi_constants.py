@@ -41,6 +41,9 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.dict_entry.value_offset': 16,
     'object.flag.gc_tracked': 2,
     'object.float.value_offset': 16,
+    'object.gen.inline_frame_flag': 4194304,
+    'object.gen.inline_items_offset': 72,
+    'object.gen.inline_length_offset': 64,
     'object.header.flags_offset': 12,
     'object.header.refcount_offset': 0,
     'object.header.size': 16,
@@ -51,15 +54,13 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.int.digits_offset': 24,
     'object.int.ndigits_offset': 20,
     'object.int.sign_offset': 16,
+    'object.iter.watching_flags': 6291456,
     'object.list.capacity_offset': 24,
     'object.list.items_offset': 32,
     'object.list.length_offset': 16,
     'object.list.size': 40,
     'object.memoryview.base_offset': 16,
     'object.pointer.size': 8,
-    'object.gen.inline_frame_flag': 4194304,
-    'object.gen.inline_length_offset': 56,
-    'object.gen.inline_items_offset': 64,
     'object.property.fdel_offset': 32,
     'object.property.fget_offset': 16,
     'object.property.fset_offset': 24,
@@ -85,6 +86,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.type.continuation': 29,
     'object.type.coroutine': 20,
     'object.type.cpy_handle': 32,
+    'object.type.described_layout': 35,
     'object.type.dict': 6,
     'object.type.ellipsis': 33,
     'object.type.exc': 12,
@@ -210,6 +212,7 @@ PY_TYPE_COMPLEX = 16
 PY_TYPE_CONTINUATION = 29
 PY_TYPE_COROUTINE = 20
 PY_TYPE_CPY_HANDLE = 32
+PY_TYPE_DESCRIBED_LAYOUT = 35
 PY_TYPE_DICT = 6
 PY_TYPE_ELLIPSIS = 33
 PY_TYPE_EXC = 12

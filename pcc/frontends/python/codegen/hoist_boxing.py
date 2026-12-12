@@ -109,7 +109,7 @@ COMPREHENSION_CELL_PREFIX = "__pcc_cell_"
 _CELL_SKIP_FIELDS = ("span", "ty", "annotation", "return_ty")
 
 
-def collect_scope_bindings(stmts):
+def collect_scope_bindings(stmts, excluded_assignment_ids=None):
     """Return binding/deletion names in this lexical owner.
 
     Function, class and lambda bodies own their bindings. Their executable
@@ -141,7 +141,7 @@ def collect_scope_bindings(stmts):
             walk(node.keywords)
             walk(node.decorators)
             return
-        if isinstance(node, (Assign, Delete)):
+        if isinstance(node, (Assign, Delete)) and (not isinstance(node, Assign) or excluded_assignment_ids is None or id(node) not in excluded_assignment_ids):
             for target in node.targets:
                 _target_names(target, bindings)
         elif isinstance(node, AugAssign):
@@ -344,8 +344,13 @@ def function_boxed_names(fd, requested):
     lambda_reads = []
     _names_read_in_lambdas(fd.body, (), False, lambda_reads)
     stable_params = stable_capture_parameters(fd.body, tuple(arg.name for arg in fd.args))
+    copied = None
     for name in lambda_reads:
-        if not name_in(stable_params, name):
+        if name_in(stable_params, name):
+            continue
+        if copied is None:
+            copied = definitely_bound_capture_locals(fd.body)
+        if not name_in(copied, name):
             append_name_once(needed, name)
     return tuple(name for name in needed if name_in(local, name))
 
@@ -757,23 +762,53 @@ def _box_delete(stmt, boxed, free):
     return tuple(out)
 
 
-def _box_class_header(stmt, boxed, free):
-    # Bases, keywords and decorators evaluate in the enclosing scope.
-    bases = _box_expr(stmt.bases, boxed, free=free)
-    keywords = _box_expr(stmt.keywords, boxed, free=free)
-    decorators = _box_expr(stmt.decorators, boxed, free=free)
+def _box_class_header(stmt, boxed, free, header_boxed=None):
+    # Bases, keywords and decorators evaluate in the enclosing scope:
+    # ``header_boxed`` when that scope is another class body.
+    if header_boxed is None:
+        header_boxed = boxed
+    bases = _box_expr(stmt.bases, header_boxed, free=free)
+    keywords = _box_expr(stmt.keywords, header_boxed, free=free)
+    decorators = _box_expr(stmt.decorators, header_boxed, free=free)
+    # The class body reads an enclosing cell for a name it does not bind
+    # itself (LOAD_CLASSDEREF); a name it binds is a class name. The body
+    # runs in the enclosing frame, like the header.
+    class_bound = collect_scope_bindings(stmt.body)
+    class_globals = scope_declared_names(stmt.body, True, False)
+    class_boxed = tuple(
+        name for name in boxed
+        if not name_in(class_bound, name) and not name_in(class_globals, name)
+    )
     body = []
     changed = False
     for member in stmt.body:
+        original = member
         if isinstance(member, FuncDef):
+            # Decorators and defaults evaluate in the class scope.
+            member_decorators = _box_expr(member.decorators, class_boxed, free=free)
+            args = []
+            args_changed = False
+            for arg in member.args:
+                default = _dataclass_field_value(arg, "default", None)
+                new_default = _box_expr(default, class_boxed, free=free)
+                if new_default is not default:
+                    arg = _replace(arg, default=new_default)
+                    args_changed = True
+                args.append(arg)
             # Class locals do not enclose method bodies. Only the method's
             # own locals/globals shadow the enclosing function's cells.
             shadowed = function_local_bindings(member) + scope_declared_names(member.body, True, False)
             inherited = tuple(name for name in boxed if not name_in(shadowed, name))
             method_body = _box_stmts(member.body, inherited, free=True)
-            if method_body != member.body:
-                member = _replace(member, body=method_body)
-                changed = True
+            if method_body != member.body or member_decorators is not member.decorators or args_changed:
+                member = _replace(member, body=method_body, decorators=member_decorators, args=tuple(args))
+        elif isinstance(member, ClassDef):
+            # A nested class's methods skip both class scopes.
+            member = _box_class_header(member, boxed, free, class_boxed)
+        else:
+            member = _box_expr(member, class_boxed, free=free)
+        if member is not original:
+            changed = True
         body.append(member)
     if (not changed and bases is stmt.bases and keywords is stmt.keywords
             and decorators is stmt.decorators):
@@ -1233,6 +1268,55 @@ def late_bound_lambda_captures(stmts):
                 if site_position > position or _shares_loop(loops, site_loops):
                     out.append(name)
                     break
+    return tuple(out)
+
+
+def _mentioned_names(node, out):
+    """Record in ``out`` every name ``node`` mentions, nested scopes included."""
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if item is None or _is_scalar(item):
+            continue
+        if isinstance(item, (tuple, list)):
+            pending.extend(item)
+            continue
+        if isinstance(item, Name):
+            out[item.ident] = True
+            continue
+        for field in _dataclass_field_names(item):
+            if field not in _CELL_SKIP_FIELDS:
+                pending.append(_dataclass_field_value(item, field, None))
+
+
+def definitely_bound_capture_locals(body):
+    """Locals a lambda may copy when it is created instead of reading a cell.
+
+    The copy equals CPython's cell read for a name bound exactly once in
+    this scope, by a top-level assignment of ``body`` that no earlier
+    statement and not its own value mentions. The assignment runs before
+    every later statement (a raise inside it leaves the function), so the
+    name is bound whenever a later lambda is created, and no binding or
+    deletion follows. A name a nested scope rebinds through ``nonlocal``
+    reaches function_boxed_names as a requested cell and keeps it.
+    """
+    scan = _LateBindingScan()
+    _scan_stmts(scan, body, ())
+    mentioned = {}
+    out = []
+    for stmt in body:
+        if isinstance(stmt, Assign) and stmt.value is not None:
+            in_value = {}
+            _mentioned_names(stmt.value, in_value)
+            names = []
+            for target in stmt.targets:
+                _target_names(target, names)
+            for name in names:
+                sites = scan.bindings.get(name)
+                if (sites is not None and len(sites) == 1
+                        and name not in mentioned and name not in in_value):
+                    append_name_once(out, name)
+        _mentioned_names(stmt, mentioned)
     return tuple(out)
 
 

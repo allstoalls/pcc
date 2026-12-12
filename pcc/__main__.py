@@ -1,13 +1,30 @@
-"""``python -m pcc`` — the same command path as the installed ``pcc`` script.
+"""Native and host command entry, with an owned metadata-only worker route."""
 
-Both reach one owner, :func:`pcc.driver.cli_bootstrap.bootstrap_cli_main`; there is no
-second argument parser here. The import is direct and at module scope because
-the closed-world dependency walk anchors the stage1 closure on this file, and
-routing it through :mod:`pcc.driver.cli_launcher` instead collapsed that closure from
-216 modules to 2.
-"""
-from pcc.driver.cli_bootstrap import bootstrap_cli_sys_argv_exit
+import sys
 
 
-if __name__ == "__main__":
-    bootstrap_cli_sys_argv_exit()
+def _try_metadata_worker():
+    # This owner also belongs to the ordinary worker facade. Keep the
+    # metadata import lazy so non-worker commands use the normal CLI owner.
+    from pcc.frontends.python.pipeline_frontend_metadata_worker import try_run_owned_metadata_worker
+
+    return try_run_owned_metadata_worker(sys.argv[2])
+
+
+_handled_metadata_worker = False
+if (
+    __name__ == "__main__"
+    and len(sys.argv) == 3
+    and sys.argv[1] == "--pcc-python-multi-codegen-worker"
+):
+    _handled_metadata_worker, _worker_status = _try_metadata_worker()
+    if _handled_metadata_worker and _worker_status != 0:
+        sys.exit(_worker_status)
+
+if not _handled_metadata_worker:
+    # Keep the direct module-scope import: the closed-world dependency
+    # scanner uses this entry to discover the entire ordinary CLI closure.
+    from pcc.driver.cli_bootstrap import bootstrap_cli_sys_argv_exit
+
+    if __name__ == "__main__":
+        bootstrap_cli_sys_argv_exit()

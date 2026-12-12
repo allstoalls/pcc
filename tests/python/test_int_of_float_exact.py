@@ -13,7 +13,12 @@ import subprocess
 import sys
 
 _BOXED = '''
+def ordinary(value: float) -> int:
+    return int(value)
+
+
 def main() -> None:
+    print(ordinary(1e20))
     values = [1e20, -2.5e19, 3.9, -3.9, 2.0 ** 63, -(2.0 ** 63), 1.7976931348623157e308, 0.5]
     for v in values:
         print(int(v))
@@ -41,11 +46,11 @@ if __name__ == "__main__":
     main()
 '''
 
-_RAW = '''from pcc.unsafe import null
+_RAW = '''from pcc import i64
 
 
-def lane(value: float) -> int:
-    return int(value)
+def lane(value: float) -> i64:
+    return i64(int(value))
 
 
 def main():
@@ -75,7 +80,7 @@ def _build(tmp_path, name, text, compiler, archive):
     source.write_text(text, encoding="utf-8")
     binary = tmp_path / name
     compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(archive),
     )
     return binary
@@ -94,7 +99,7 @@ def test_boxed_int_of_float_matches_cpython(
         tmp_path, "boxed_int_float", _BOXED, python_program_compiler,
         pcc_runtime_archive,
     )
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=60,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),

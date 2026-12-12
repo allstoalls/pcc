@@ -43,7 +43,7 @@ import os
 import struct
 from dataclasses import dataclass
 
-from pcc.unsafe import abi_constant, load_i32, load_i64, null, ptr_is_null
+from pcc.unsafe import abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32
 
 
 class PreciseStackMapError(Exception):
@@ -147,13 +147,17 @@ RECORD_FLAGS = RECORD_HAS_EXCEPTION_EDGE | RECORD_SUSPENDED
 NO_OFFSET = 0xFFFFFFFF
 NO_BASE = -1
 MAX_FUNCTIONS = 1_000_000
-MAX_RECORDS = 8_000_000  # same rationale as MAX_LOCATIONS below: the pcc
-                         # compiler closure is a legitimate payload and
-                         # grew past 4M safepoint records when the C
-                         # frontend joined it.  Not a format bound --
-                         # the per-function count is a u32 field and the
-                         # total is only summed here -- so this guards
-                         # against absurd payloads, not legit closures.
+MAX_RECORDS = 32_000_000  # same rationale as MAX_LOCATIONS below: the pcc
+                          # compiler closure is a legitimate payload. It
+                          # grew past 4M safepoint records when the C
+                          # frontend joined it, and Stage2's link of it
+                          # (766 PCOs, 2026-12-05) carried 10.3M before
+                          # the runtime's. The native linker merges with
+                          # no compact budget, so this guard applies to
+                          # every pcc1 link. Not a format bound -- the
+                          # per-function count is a u32 field and the
+                          # total is only summed here -- so this guards
+                          # against absurd payloads, not legit closures.
 # Resource budget, not a wire-format bound. Materialized maps charge every
 # record's locations; compact consumers and explicit shared immutable views
 # charge physical storage and actual unique-slice/frame validation work.
@@ -2046,6 +2050,252 @@ def transcode_runtime_table(
     in ``payload``; the result pairs it with the field's offset in the new
     table. Function order, ids, code and frame sizes, record pcs, root sets and
     exception/continuation fields are preserved; safepoint ids are dropped.
+
+    A self-host link transcodes millions of records, so no record, live set
+    or location becomes a Python object. A frame scan first checks that the
+    function and record rows exactly fill the space before the location table;
+    otherwise :func:`_transcode_runtime_table_reference` walks the table to
+    report its first malformation. The first record pass then deduplicates
+    live sets under one integer key and validates each new set's locations in
+    the reference's order, which fixes every count, so the output is allocated
+    once at its exact size. The second pass writes the records, rare rows,
+    live sets and location words into it in place: native stores in a native
+    build, ``pack_into`` on the host.
+    """
+    header, _header_end = _take(payload, 0, _HEADER, "stack-map header")
+    magic, version, arch, pointer_size, function_fields, table_fields, _reserved = header
+    if magic != MAGIC or version != VERSION or pointer_size != POINTER_SIZE:
+        raise PreciseStackMapError("transcoding needs a version 2 pcc stack map")
+    if arch not in ARCH_NAMES:
+        raise PreciseStackMapError(f"unknown stack-map architecture {arch}")
+    # Row widths of _HEADER, _FUNCTION, _RECORD and _LOCATION, then of the
+    # _RUNTIME_* rows. Struct sizes are run-time objects; these literals keep
+    # every cursor in the record loops a machine integer.
+    header_size = 24
+    function_size = 32
+    record_size = 32
+    location_size = 16
+    runtime_header_size = 40
+    runtime_function_size = 32
+    runtime_record_size = 8
+    runtime_live_set_size = 8
+    runtime_location_size = 4
+    runtime_rare_size = 16
+    function_count = int(function_fields)
+    table_count = int(table_fields)
+    payload_size = len(payload)
+    table_base = payload_size - table_count * location_size
+    native = _NATIVE_RECORD_READS and type(payload) is bytes
+    payload_data = 0
+    output_data = 0
+    if native:
+        payload_data = abi_constant("object.bytes.data_offset")
+        output_data = abi_constant("object.bytearray.data_offset")
+
+    record_total = 0
+    scan = header_size
+    for _function in range(function_count):
+        if scan + function_size > table_base:
+            return _transcode_runtime_table_reference(payload, address_offsets)
+        if native:
+            record_count = load_i32(payload, payload_data + scan + 24) & 0xFFFFFFFF
+        else:
+            record_count = int(_FUNCTION.unpack_from(payload, scan)[4])
+        record_total += record_count
+        scan += function_size + record_count * record_size
+    if scan != table_base:
+        return _transcode_runtime_table_reference(payload, address_offsets)
+
+    # A slot's first word holds kind, flags and size; its second, register
+    # and base index. These are the two shapes _runtime_location_word accepts.
+    frame_register = 29 if arch == ARCH_AARCH64 else 6
+    managed_slot = LOCATION_STACK_INDIRECT | (LOCATION_MANAGED << 8) | (POINTER_SIZE << 16)
+    owned_slot = managed_slot | (LOCATION_OWNED << 8)
+    frame_slot = frame_register | ((NO_BASE & 0xFFFF) << 16)
+    if frame_slot >= 1 << 31:
+        frame_slot -= 1 << 32
+    # Live set key: location_index * 65536 + count (count is a u16 field).
+    live_set_index: dict[int, int] = {}
+    live_set_sources: list[int] = []
+    location_total = 0
+    rare_total = 0
+    cursor = header_size
+    for _function in range(function_count):
+        if native:
+            record_count = load_i32(payload, payload_data + cursor + 24) & 0xFFFFFFFF
+        else:
+            record_count = int(_FUNCTION.unpack_from(payload, cursor)[4])
+        cursor += function_size
+        record_end = cursor + record_count * record_size
+        while cursor < record_end:
+            if native:
+                raw = payload_data + cursor
+                exceptional = load_i32(payload, raw + 12) & 0xFFFFFFFF
+                continuation = load_i32(payload, raw + 16) & 0xFFFFFFFF
+                count = load_i32(payload, raw + 20) & 0xFFFF
+                kind_flags = load_i32(payload, raw + 24) & 0xFFFF
+                location_index = load_i32(payload, raw + 28) & 0xFFFFFFFF
+            else:
+                fields = _RECORD.unpack_from(payload, cursor)
+                exceptional = int(fields[2])
+                continuation = int(fields[3])
+                count = int(fields[4])
+                kind_flags = int(fields[6]) | (int(fields[7]) << 8)
+                location_index = int(fields[9])
+            key = location_index * 65536 + count
+            if key not in live_set_index:
+                if location_index + count > table_count:
+                    raise PreciseStackMapError("safepoint locations exceed the table")
+                live_set_index[key] = len(live_set_sources) >> 1
+                live_set_sources.append(location_index)
+                live_set_sources.append(count)
+                location_total += count
+                position = table_base + location_index * location_size
+                location_end = position + count * location_size
+                while position < location_end:
+                    if native:
+                        raw = payload_data + position
+                        shape = load_i32(payload, raw)
+                        offset = load_i32(payload, raw + 8)
+                        if (
+                            (shape != managed_slot and shape != owned_slot)
+                            or load_i32(payload, raw + 4) != frame_slot
+                            or load_i32(payload, raw + 12) != POINTER_SIZE
+                            or offset >= 0
+                            or offset % POINTER_SIZE
+                        ):
+                            raise PreciseStackMapError(
+                                "a version 3 runtime table carries only managed frame-relative slots"
+                            )
+                    else:
+                        _runtime_location_word(_LOCATION.unpack_from(payload, position), arch)
+                    position += location_size
+            if (
+                (kind_flags != SAFEPOINT_ENTRY and kind_flags != SAFEPOINT_LOOP
+                 and kind_flags != SAFEPOINT_CALL)
+                or exceptional != NO_OFFSET or continuation
+            ):
+                rare_total += 1
+            cursor += record_size
+
+    live_set_total = len(live_set_sources) >> 1
+    records_base = runtime_header_size + function_count * runtime_function_size
+    live_sets_base = records_base + record_total * runtime_record_size
+    locations_base = live_sets_base + live_set_total * runtime_live_set_size
+    rare_base = locations_base + location_total * runtime_location_size
+    out = bytearray(rare_base + rare_total * runtime_rare_size)
+    _RUNTIME_HEADER.pack_into(
+        out, 0, MAGIC, RUNTIME_TABLE_VERSION, arch, POINTER_SIZE, function_count,
+        record_total, live_set_total, location_total, rare_total, 0, 0,
+    )
+    new_offsets: dict[int, int] = {}
+    function_row = runtime_header_size
+    record_row = records_base
+    rare_row = rare_base
+    record_index = 0
+    cursor = header_size
+    for _function in range(function_count):
+        function = _FUNCTION.unpack_from(payload, cursor)
+        new_offsets[function[0]] = function_row + 8
+        _RUNTIME_FUNCTION.pack_into(
+            out, function_row, function[0], function[1], function[2], function[3],
+            record_index, function[4],
+        )
+        function_row += runtime_function_size
+        if native:
+            record_count = load_i32(payload, payload_data + cursor + 24) & 0xFFFFFFFF
+        else:
+            record_count = int(function[4])
+        cursor += function_size
+        record_end = cursor + record_count * record_size
+        while cursor < record_end:
+            if native:
+                raw = payload_data + cursor
+                pc = load_i32(payload, raw + 8) & 0xFFFFFFFF
+                exceptional = load_i32(payload, raw + 12) & 0xFFFFFFFF
+                continuation = load_i32(payload, raw + 16) & 0xFFFFFFFF
+                count = load_i32(payload, raw + 20) & 0xFFFF
+                kind_flags = load_i32(payload, raw + 24) & 0xFFFF
+                location_index = load_i32(payload, raw + 28) & 0xFFFFFFFF
+            else:
+                fields = _RECORD.unpack_from(payload, cursor)
+                pc = int(fields[1])
+                exceptional = int(fields[2])
+                continuation = int(fields[3])
+                count = int(fields[4])
+                kind_flags = int(fields[6]) | (int(fields[7]) << 8)
+                location_index = int(fields[9])
+            live_set = live_set_index[location_index * 65536 + count]
+            if native:
+                store_i32(out, output_data + record_row, pc)
+                store_i32(out, output_data + record_row + 4, live_set)
+            else:
+                _RUNTIME_RECORD.pack_into(out, record_row, pc, live_set)
+            record_row += runtime_record_size
+            if (
+                (kind_flags != SAFEPOINT_ENTRY and kind_flags != SAFEPOINT_LOOP
+                 and kind_flags != SAFEPOINT_CALL)
+                or exceptional != NO_OFFSET or continuation
+            ):
+                if native:
+                    # kind, flags and the zero reserved u16 share one word.
+                    store_i32(out, output_data + rare_row, record_index)
+                    store_i32(out, output_data + rare_row + 4, kind_flags)
+                    store_i32(out, output_data + rare_row + 8, exceptional)
+                    store_i32(out, output_data + rare_row + 12, continuation)
+                else:
+                    _RUNTIME_RARE.pack_into(
+                        out, rare_row, record_index, kind_flags & 0xFF, kind_flags >> 8,
+                        0, exceptional, continuation,
+                    )
+                rare_row += runtime_rare_size
+            record_index += 1
+            cursor += record_size
+
+    row = live_sets_base
+    location_row = locations_base
+    first = 0
+    source = 0
+    source_end = len(live_set_sources)
+    while source < source_end:
+        location_index = live_set_sources[source]
+        count = live_set_sources[source + 1]
+        if native:
+            store_i32(out, output_data + row, first)
+            store_i32(out, output_data + row + 4, count)
+        else:
+            _RUNTIME_LIVE_SET.pack_into(out, row, first, count)
+        row += runtime_live_set_size
+        first += count
+        position = table_base + location_index * location_size
+        location_end = position + count * location_size
+        while position < location_end:
+            if native:
+                raw = payload_data + position
+                word = load_i32(payload, raw + 8)
+                if load_i32(payload, raw) == owned_slot:
+                    word |= 1
+                store_i32(out, output_data + location_row, word)
+            else:
+                _RUNTIME_LOCATION.pack_into(
+                    out, location_row,
+                    _runtime_location_word(_LOCATION.unpack_from(payload, position), arch),
+                )
+            location_row += runtime_location_size
+            position += location_size
+        source += 2
+    remapped = tuple((function_id, new_offsets[function_id]) for function_id, _old in address_offsets)
+    return bytes(out), remapped
+
+
+def _transcode_runtime_table_reference(
+    payload: bytes, address_offsets: tuple[tuple[int, int], ...],
+) -> tuple[bytes, tuple[tuple[int, int], ...]]:
+    """Record-at-a-time transcoder with the same output and diagnostics.
+
+    :func:`transcode_runtime_table` defers to it when the function and record
+    rows do not exactly fill the space before the location table, so that a
+    malformed table reports the first error in walk order.
     """
     header, cursor = _take(payload, 0, _HEADER, "stack-map header")
     magic, version, arch, pointer_size, function_count, table_count, _reserved = header
@@ -2176,6 +2426,12 @@ def _walk_runtime_table(payload, expected_arch, final_image, materialize):
     )
     if size != len(payload):
         raise PreciseStackMapError("runtime stack-map size disagrees with its counts")
+    if not materialize:
+        _check_runtime_rows(
+            payload, final_image, int(function_count), int(record_count),
+            int(live_set_count), int(location_count), int(rare_count),
+        )
+        return ()
     records_base = _RUNTIME_HEADER.size + function_count * _RUNTIME_FUNCTION.size
     live_sets_base = records_base + record_count * _RUNTIME_RECORD.size
     locations_base = live_sets_base + live_set_count * _RUNTIME_LIVE_SET.size
@@ -2245,6 +2501,167 @@ def _walk_runtime_table(payload, expected_arch, final_image, materialize):
     if expected_first != record_count:
         raise PreciseStackMapError("runtime records are not all owned by functions")
     return tuple(functions)
+
+
+def _check_runtime_rows(
+    payload: bytes, final_image: bool, function_count: int, record_count: int,
+    live_set_count: int, location_count: int, rare_count: int,
+) -> None:
+    """The row checks of :func:`_walk_runtime_table` without row objects.
+
+    The header and size are already checked. The checks and their order are
+    the walk's: live-set bounds, rare rows, then each function and its
+    records. A record's frame check needs only its live set's deepest slot,
+    so each set is reduced to that depth once (``unfit`` when a slot is not
+    a negative, pointer-aligned frame offset), and rare rows, ordered by
+    record index, are merged into the record walk instead of a dictionary.
+    """
+    # Row widths of the _RUNTIME_* codecs, as literals so the row loops stay
+    # in machine integers (see transcode_runtime_table).
+    header_size = 40
+    function_size = 32
+    record_size = 8
+    live_set_size = 8
+    location_size = 4
+    rare_size = 16
+    records_base = header_size + function_count * function_size
+    live_sets_base = records_base + record_count * record_size
+    locations_base = live_sets_base + live_set_count * live_set_size
+    rare_base = locations_base + location_count * location_size
+    native = _NATIVE_RECORD_READS and type(payload) is bytes
+    payload_data = 0
+    if native:
+        payload_data = abi_constant("object.bytes.data_offset")
+
+    unfit = 1 << 62
+    depths: list[int] = []
+    row = live_sets_base
+    for _live_set in range(live_set_count):
+        if native:
+            first = load_i32(payload, payload_data + row) & 0xFFFFFFFF
+            count = load_i32(payload, payload_data + row + 4) & 0xFFFFFFFF
+        else:
+            fields = _RUNTIME_LIVE_SET.unpack_from(payload, row)
+            first = int(fields[0])
+            count = int(fields[1])
+        if first + count > location_count:
+            raise PreciseStackMapError("runtime live set exceeds the location table")
+        depth = 0
+        position = locations_base + first * location_size
+        location_end = position + count * location_size
+        while position < location_end:
+            if native:
+                word = load_i32(payload, payload_data + position)
+            else:
+                word = int(_RUNTIME_LOCATION.unpack_from(payload, position)[0])
+            offset = word & ~1
+            if offset >= 0 or offset % POINTER_SIZE:
+                depth = unfit
+            elif -offset > depth:
+                depth = -offset
+            position += location_size
+        depths.append(depth)
+        row += live_set_size
+
+    previous_rare = -1
+    row = rare_base
+    for _rare in range(rare_count):
+        if native:
+            record_index = load_i32(payload, payload_data + row) & 0xFFFFFFFF
+            kind_flags = load_i32(payload, payload_data + row + 4) & 0xFFFFFFFF
+            exceptional = load_i32(payload, payload_data + row + 8) & 0xFFFFFFFF
+            continuation = load_i32(payload, payload_data + row + 12) & 0xFFFFFFFF
+            kind = kind_flags & 0xFF
+            flags = (kind_flags >> 8) & 0xFF
+            reserved = kind_flags >> 16
+        else:
+            fields = _RUNTIME_RARE.unpack_from(payload, row)
+            record_index = int(fields[0])
+            kind = int(fields[1])
+            flags = int(fields[2])
+            reserved = int(fields[3])
+            exceptional = int(fields[4])
+            continuation = int(fields[5])
+        if record_index <= previous_rare or record_index >= record_count or reserved:
+            raise PreciseStackMapError("runtime rare records are not ordered record indices")
+        if kind not in SAFEPOINT_KINDS or flags & ~RECORD_FLAGS:
+            raise PreciseStackMapError("runtime rare record has an unknown kind or flag")
+        if bool(flags & RECORD_HAS_EXCEPTION_EDGE) != (exceptional != NO_OFFSET):
+            raise PreciseStackMapError("runtime exception edge and flag disagree")
+        if (
+            (kind == SAFEPOINT_CONTINUATION) != bool(continuation)
+            or bool(flags & RECORD_SUSPENDED) != (kind == SAFEPOINT_CONTINUATION)
+        ):
+            raise PreciseStackMapError("runtime continuation fields disagree")
+        previous_rare = record_index
+        row += rare_size
+
+    # The next rare row's record index, or record_count past the last one.
+    rare_row = rare_base
+    rare_end = rare_base + rare_count * rare_size
+    next_rare = record_count
+    if rare_row < rare_end:
+        if native:
+            next_rare = load_i32(payload, payload_data + rare_row) & 0xFFFFFFFF
+        else:
+            next_rare = int(_RUNTIME_RARE.unpack_from(payload, rare_row)[0])
+    expected_first = 0
+    previous_id = -1
+    cursor = header_size
+    for _function in range(function_count):
+        # Through _take, as the walk reads it: the span is already checked,
+        # but wire instrumentation observes the same reads in the same order.
+        function = _take(payload, cursor, _RUNTIME_FUNCTION, "runtime function")[0]
+        cursor += function_size
+        function_id = function[0]
+        code_size = int(function[2])
+        frame_size = int(function[3])
+        first = int(function[4])
+        count = int(function[5])
+        if function_id <= previous_id or function_id == 0:
+            raise PreciseStackMapError("runtime functions are not ordered by stable id")
+        if code_size <= 0 or frame_size % 16 or first != expected_first:
+            raise PreciseStackMapError("invalid runtime function entry")
+        if final_image and function[1] == 0:
+            raise PreciseStackMapError("final runtime stack map has an unresolved function address")
+        previous_id = function_id
+        expected_first = first + count
+        if expected_first > record_count:
+            raise PreciseStackMapError("runtime function records exceed the table")
+        previous_pc = -1
+        index = first
+        row = records_base + first * record_size
+        while index < expected_first:
+            if native:
+                pc = load_i32(payload, payload_data + row) & 0xFFFFFFFF
+                live_set = load_i32(payload, payload_data + row + 4) & 0xFFFFFFFF
+            else:
+                fields = _RUNTIME_RECORD.unpack_from(payload, row)
+                pc = int(fields[0])
+                live_set = int(fields[1])
+            if not previous_pc < pc < code_size or live_set >= live_set_count:
+                raise PreciseStackMapError("invalid runtime safepoint record")
+            previous_pc = pc
+            if depths[live_set] > frame_size:
+                raise PreciseStackMapError("runtime location exceeds its frame")
+            if index == next_rare:
+                if native:
+                    exceptional = load_i32(payload, payload_data + rare_row + 8) & 0xFFFFFFFF
+                else:
+                    exceptional = int(_RUNTIME_RARE.unpack_from(payload, rare_row)[4])
+                if exceptional != NO_OFFSET and exceptional >= code_size:
+                    raise PreciseStackMapError("runtime exception edge is outside its function")
+                rare_row += rare_size
+                next_rare = record_count
+                if rare_row < rare_end:
+                    if native:
+                        next_rare = load_i32(payload, payload_data + rare_row) & 0xFFFFFFFF
+                    else:
+                        next_rare = int(_RUNTIME_RARE.unpack_from(payload, rare_row)[0])
+            index += 1
+            row += record_size
+    if expected_first != record_count:
+        raise PreciseStackMapError("runtime records are not all owned by functions")
 
 
 def render_stack_map_assembly(

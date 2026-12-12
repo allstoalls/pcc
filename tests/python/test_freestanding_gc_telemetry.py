@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import (
+    FREESTANDING_GC_CROSS_OBJECT_SIGNATURES,
     FREESTANDING_GC_I64_GLOBALS,
     FREESTANDING_GC_RUNTIME_GLOBALS,
     RUNTIME_SIGNATURES,
@@ -21,10 +22,6 @@ TELEMETRY_SOURCE = RUNTIME_DIR / "py" / "py_gc_telemetry.py"
 C_ORACLE_SOURCE = REPO_ROOT / "tests" / "data" / "gc_telemetry_counter_oracle.c"
 PUBLIC_SYMBOLS = {
     "pcc_gc_telemetry",
-    "pcc_gc_backend2_worker_buffer_score",
-    "pcc_gc_backend2_production_score",
-    "pcc_gc_backend3_minor_productivity_score",
-    "pcc_gc_backend3_remembered_update_score",
 }
 VERIFIED_INTRINSIC_FUNCTIONS = {"pcc_gc_backend"}
 
@@ -80,7 +77,6 @@ def _compile_telemetry_object(tmp_path: Path, emitter: str = "llvm") -> Path:
         str(TELEMETRY_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     source = llvm_ir
@@ -166,7 +162,7 @@ def _differential_source() -> str:
         [
             "static int64_t pcc_gc_metric_load_oracle(int64_t metric) {",
             "  if (metric == 0) return pcc_gc_metric_allocation_count();",
-            "  if (metric == 1) return pcc_gc_metric_store;",
+            "  if (metric == 1) return pcc_gc_metric_store_count();",
             "  if (metric == 2) return pcc_gc_metric_load;",
             "  if (metric == 3) return pcc_gc_metric_safepoint;",
             "  if (metric == 4) return pcc_gc_metric_pin_balance();",
@@ -177,7 +173,8 @@ def _differential_source() -> str:
             "extern int64_t pcc_gc_telemetry(int64_t metric);",
             "int main(void) {",
             "  for (int64_t metric = -1; metric <= 117; metric++) {",
-            "    int64_t expected = pcc_gc_telemetry_oracle(metric);",
+            "    int retired = (metric >= 24 && metric <= 27) || (metric >= 41 && metric <= 115);",
+            "    int64_t expected = retired ? -1 : pcc_gc_telemetry_oracle(metric);",
             "    int64_t actual = pcc_gc_telemetry(metric);",
             "    if (actual != expected) {",
             '      fprintf(stderr, "metric %lld: expected %lld, got %lld\\n",',
@@ -233,6 +230,10 @@ def test_freestanding_gc_telemetry_object_has_typed_cross_object_closure(
 ):
     obj = _compile_telemetry_object(tmp_path)
     expected_functions, expected_globals = _literal_runtime_imports()
+    tree = ast.parse(TELEMETRY_SOURCE.read_text())
+    dispatch = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "pcc_gc_telemetry")
+    called = {n.func.id for n in ast.walk(dispatch) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    expected_functions &= called
     expected_functions |= VERIFIED_INTRINSIC_FUNCTIONS
 
     undefined_result = subprocess.run(
@@ -248,7 +249,13 @@ def test_freestanding_gc_telemetry_object_has_typed_cross_object_closure(
     }
     assert undefined == expected_functions | expected_globals
 
-    for symbol in expected_functions:
+    # Every counter getter is a runtime "() -> i64"; before reading, the
+    # telemetry publishes this thread's batched allocation debt and live-byte
+    # change through registered cross-object calls.
+    flushes = {"pcc_gc_live_bytes_flush"}
+    for flush in flushes:
+        assert FREESTANDING_GC_CROSS_OBJECT_SIGNATURES[flush] == ((), "c_void")
+    for symbol in expected_functions - flushes:
         return_type, parameter_types, var_arg = RUNTIME_SIGNATURES[symbol]
         assert str(return_type) == "i64"
         assert not parameter_types
@@ -308,15 +315,12 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
         "#include <stdio.h>\n"
         "int main(void) {\n"
         f"  for (int64_t metric = 0; metric <= {last_metric}; metric++) {{\n"
-        "    if (pcc_gc_telemetry(metric) < 0) {\n"
+        "    int retired = (metric >= 24 && metric <= 27) || (metric >= 41 && metric <= 115);\n"
+        "    if (retired ? pcc_gc_telemetry(metric) != -1 : pcc_gc_telemetry(metric) < 0) {\n"
         '      fprintf(stderr, "metric %lld < 0\\n", (long long)metric);\n'
         "      return 1;\n"
         "    }\n"
         "  }\n"
-        "  if (pcc_gc_backend2_worker_buffer_score() != pcc_gc_telemetry(29)) return 117;\n"
-        "  if (pcc_gc_backend2_production_score() != pcc_gc_telemetry(28)) return 118;\n"
-        "  if (pcc_gc_backend3_minor_productivity_score() != pcc_gc_telemetry(30)) return 119;\n"
-        "  if (pcc_gc_backend3_remembered_update_score() != pcc_gc_telemetry(31)) return 120;\n"
         "  if (pcc_gc_telemetry(-1) != -1) return 121;\n"
         f"  if (pcc_gc_telemetry({last_metric + 1}) != -1) return 122;\n"
         "  return 0;\n"
@@ -338,7 +342,7 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
         timeout=60,
     )
     assert build.returncode == 0, build.stdout + build.stderr
-    for backend in range(5):
+    for backend in (0,):
         env = dict(os.environ)
         env.pop("LC_ALL", None)
         env["PCC_GC_BACKEND"] = str(backend)

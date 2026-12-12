@@ -1,0 +1,5 @@
+# Preserve pinned upstream DataSketches bytes (CRLF and trailing whitespace included);
+# upstream text is not ours to rewrite.
+datasketches-*/** -text -whitespace
+# Same for the pinned protobuf 5.29.6 sdist, the upb extension's sources.
+protobuf-*/** -text -whitespace

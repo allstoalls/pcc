@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.symbol_names import identifier_symbol
 
 from pcc.frontends.python.py_ast import (
     Attr, ByteArrayType, ClassType, Delete, DictType, DynType, FuncDef, IntType,
@@ -26,7 +27,7 @@ def _retire_module_function_caches(host, name: str) -> None:
     """A deleted public definition must not survive in its compiler cache."""
     module = host.ast_module.name or "mod"
     prefix = "__pcc_native_func_value_cache_" + host._module_symbol_suffix(module) + "_"
-    safe_name = name.replace(".", "_").replace("-", "_")
+    safe_name = identifier_symbol(name.replace(".", "_").replace("-", "_"))
     for statement in host.ast_module.body:
         if not isinstance(statement, FuncDef) or statement.name != name:
             continue
@@ -57,7 +58,6 @@ def _retire_module_function_caches(host, name: str) -> None:
             host.builder.store(value, root)
             host.builder.store(ir.Constant(_CSTR, None), cache)
             host._slot_call_note_published(root)
-            host._slot_call_runtime_call("pcc_gc_unpin", (root,))
             host._release_slot_call_roots((root,))
         finally:
             host._try_err_block = previous
@@ -144,7 +144,6 @@ class DeleteLoweringMixin:
                 value = self.builder.load(
                     gv, name=self._fresh(f"del.global.value.{name}")
                 )
-                self._gc_unpin(value)
                 self.builder.call(
                     self.runtime["pcc_gc_store_root"],
                     [
@@ -169,6 +168,19 @@ class DeleteLoweringMixin:
             )
 
     def _emit_delete(self, stmt: Delete) -> None:
+        """Lower ``del x, d[k], ...`` one target at a time; a deletion that
+        fails is located at its target, as CPython locates DELETE_*."""
+        previous_span = self._error_expr_span
+        try:
+            for target in stmt.targets:
+                span = getattr(target, "span", None)
+                if span is not None:
+                    self._error_expr_span = span
+                self._emit_delete_targets(Delete(span=stmt.span, targets=(target,)))
+        finally:
+            self._error_expr_span = previous_span
+
+    def _emit_delete_targets(self, stmt: Delete) -> None:
         """Lower ``del x`` / ``del d[k]`` / ``del xs[i]``."""
         for target in stmt.targets:
             if isinstance(target, Name):
@@ -215,8 +227,7 @@ class DeleteLoweringMixin:
                         self._owned_local_names.discard(target.ident)
                         self._owned_local_has_value.discard(target.ident)
                 self.env.pop(target.ident, None)
-                if hasattr(self, "_cpy_env_flags"):
-                    self._cpy_env_flags.pop(target.ident, None)
+                self._cpy_env_flags.pop(target.ident, None)
                 if hasattr(self, "env_class_hint"):
                     self.env_class_hint.pop(target.ident, None)
                 self._clear_native_module_object_alias(target.ident)
@@ -225,8 +236,14 @@ class DeleteLoweringMixin:
                 self._unbind_module_global(target.ident)
                 continue
             if isinstance(target, Subscript):
-                if live_import_expr_binding(self, target.obj):
-                    roots = [self._emit_slot_call_operand(target.obj, "import.delete.receiver")]
+                native_slice = (
+                    isinstance(target.idx, Slice)
+                    and isinstance(target.obj.ty, (ListType, ByteArrayType, DynType))
+                )
+                if live_import_expr_binding(self, target.obj) or native_slice:
+                    # Bounds can call back, collect or raise. Keep the receiver
+                    # and every evaluated bound rooted until deletion finishes.
+                    roots = [self._emit_slot_call_operand(target.obj, "delete.receiver")]
                     previous = self._current_try_err_block()
                     error = previous if previous is not None else self._ensure_fn_err_exit()
                     saved_cpy = self._cpy_operand_cleanup_block
@@ -237,11 +254,13 @@ class DeleteLoweringMixin:
                         for part in parts:
                             if part is None:
                                 part = NoneLit(span=target.span, ty=NoneType(name="None"))
-                            roots.append(self._emit_slot_call_operand(part, "import.delete.key"))
+                            roots.append(self._emit_slot_call_operand(part, "delete.key"))
                             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error)
                             self._cpy_operand_cleanup_block = self._try_err_block
                         helper = "py_obj_del_slice" if isinstance(target.idx, Slice) else "py_obj_delete_subscript"
-                        self._slot_call_runtime_call(helper, tuple(roots), span=target.span)
+                        status = self._slot_call_runtime_call(helper, tuple(roots), span=target.span)
+                        if isinstance(target.idx, Slice):
+                            self._slot_call_check_status(status, "slice deletion", target.span)
                         self._release_slot_call_roots(tuple(roots))
                     finally:
                         self._try_err_block = previous
@@ -252,28 +271,7 @@ class DeleteLoweringMixin:
                 if isinstance(target.idx, Slice):
                     obj = self._emit_expr(target.obj)
                     obj_ty = target.obj.ty
-                    if obj not in getattr(self, "_cpy_values", ()):
-                        lo_obj = self._emit_slice_bound_object(target.idx.lo)
-                        hi_obj = self._emit_slice_bound_object(target.idx.hi)
-                        step_obj = self._emit_slice_bound_object(target.idx.step)
-                        if isinstance(obj_ty, ListType):
-                            self.builder.call(
-                                self.runtime["py_list_del_slice"],
-                                [obj, lo_obj, hi_obj, step_obj],
-                            )
-                            return
-                        if isinstance(obj_ty, ByteArrayType):
-                            self.builder.call(
-                                self.runtime["py_bytearray_del_slice"],
-                                [obj, lo_obj, hi_obj, step_obj],
-                            )
-                            return
-                        if isinstance(obj_ty, DynType):
-                            self.builder.call(
-                                self.runtime["py_obj_del_slice"],
-                                [obj, lo_obj, hi_obj, step_obj],
-                            )
-                            return
+                    if obj not in self._cpy_values:
                         raise NotImplementedError(
                             f"Layer 1 slice delete on type "
                             f"{type(obj_ty).__name__} not supported"
@@ -402,13 +400,9 @@ class DeleteLoweringMixin:
                                 continue
                             # Otherwise ``py_obj_delattr`` below runs the
                             # deleter and binds its other parameters.
-                        elif self._resolve_property_mro(hint, target.name) is not None:
-                            self._emit_builtin_exception_and_branch(
-                                "AttributeError",
-                                "can't delete attribute",
-                                target.span,
-                            )
-                            continue
+                        # Missing local deleter metadata does not prove that
+                        # the live property has no deleter: imported classes
+                        # retain their original descriptors in the owner.
                 obj = self._emit_as_object(target.obj)
                 status = self.builder.call(
                     self.runtime["py_obj_delattr"],

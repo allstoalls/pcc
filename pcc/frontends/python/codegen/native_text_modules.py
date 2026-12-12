@@ -232,7 +232,7 @@ class NativeTextModulesLoweringMixin:
         if isinstance(expr, IntLit):
             return int(expr.value)
         if isinstance(expr, Name):
-            known = getattr(self, "_native_re_static_flag_aliases", {}).get(expr.ident)
+            known = self._native_re_static_flag_aliases.get(expr.ident)
             if known is not None:
                 return known
             for stmt in getattr(self.ast_module, "body", ()):
@@ -378,12 +378,12 @@ class NativeTextModulesLoweringMixin:
     ) -> Optional[tuple[str, int]]:
         current_func = getattr(self, "current_func_def", None)
         if current_func is not None:
-            local_aliases = getattr(self, "_native_re_compile_local_aliases", {})
+            local_aliases = self._native_re_compile_local_aliases
             key = (id(current_func), alias)
             if key in local_aliases:
                 value = local_aliases[key]
                 return value if value is not None else None
-        return getattr(self, "_native_re_compile_aliases", {}).get(alias)
+        return self._native_re_compile_aliases.get(alias)
 
     def _native_re_compile_alias_uses_are_safe(
         self,
@@ -553,11 +553,7 @@ class NativeTextModulesLoweringMixin:
             self._emit_post_call_err_check(getattr(expr, "span", None))
             # `py_file_read_all` returns a new string that nothing else owns
             # and `py_json_loads` borrows it, so this frame has to release it.
-            # Pin the parsed result first: a moving backend can collect inside
-            # the release and relocate it. Mirrors the re.sub lowering.
-            self._gc_pin(result)
             self._gc_release(text_obj, "json.load.text")
-            self._gc_unpin(result)
             # Both json ABIs return a NEW reference. Record the owner at
             # emission: the shape classifier sees only a DynType Call for a
             # module-level function and answers "not owned", so no release was
@@ -1001,6 +997,7 @@ class NativeTextModulesLoweringMixin:
             "re." + attr.name,
             expr.args,
             expr.kwargs,
+            expr,
         )
 
     def _native_re_ordered_arguments(self, args, kwargs, names):
@@ -1020,14 +1017,79 @@ class NativeTextModulesLoweringMixin:
             ordered[2] = self._native_re_flags_operand_expr(ordered[2])
         return tuple(ordered)
 
+    def _emit_native_re_fullmatch_call(self, expr: Call) -> Optional[ir.Value]:
+        # Bind names separately from evaluation order: keyword order must not
+        # move callbacks or expose earlier NEW operands across later calls.
+        names = ("pattern", "string", "flags")
+        if len(expr.args) > 3:
+            return None
+        arguments = dict(zip(names, expr.args))
+        for name, value in expr.kwargs:
+            if name not in names or name in arguments:
+                return None
+            arguments[name] = value
+        if "pattern" not in arguments or "string" not in arguments:
+            return None
+        flags_expr = arguments.get("flags")
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("re.fullmatch.result")
+            roots.append(output)
+        operands = []
+        values = {}
+        order = expr.operand_order
+        if not order:
+            order = tuple(("arg", i) for i in range(len(expr.args))) + tuple(
+                ("kw", i) for i in range(len(expr.kwargs))
+            )
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            for kind, index in order:
+                argument = expr.args[index] if kind == "arg" else expr.kwargs[index][1]
+                operand = self._native_re_flags_operand_expr(argument) if argument is flags_expr else argument
+                root = self._emit_slot_call_operand(operand, "re.fullmatch.argument")
+                operands.append(root)
+                roots.append(root)
+                values[id(argument)] = root
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+            helper = "py_re_fullmatch"
+            suffix = ()
+            if flags_expr is not None:
+                flags = self._slot_call_runtime_call(
+                    "py_index_i64_checked", (values[id(flags_expr)],), span=flags_expr.span,
+                )
+                helper = "py_re_fullmatch_flags"
+                suffix = (flags,)
+            self._slot_call_runtime_call(
+                helper, (values[id(arguments["pattern"])], values[id(arguments["string"])]),
+                result_slot=output, suffix_args=suffix, span=expr.span,
+            )
+            self._release_slot_call_roots(tuple(operands))
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh("re.fullmatch.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
     def _emit_native_re_value_call(
         self,
         kind: str,
         args: tuple[Expr, ...],
         kwargs: tuple[tuple[str, Expr], ...],
+        expr: Optional[Call] = None,
     ) -> Optional[ir.Value]:
         if kind not in ("re.match", "re.search", "re.fullmatch"):
             return None
+        if kind == "re.fullmatch":
+            return self._emit_native_re_fullmatch_call(expr) if expr is not None else None
         args = self._native_re_ordered_arguments(args, kwargs, ("pattern", "string", "flags"))
         if args is None or len(args) < 2 or len(args) > 3:
             return None
@@ -1075,7 +1137,6 @@ class NativeTextModulesLoweringMixin:
             )
             if not self._owned_release_needed(value, arg):
                 value = self._gc_retain(value, name=self._fresh("re.finditer.retain"))
-            self._gc_pin(value)
             values.append(value)
             pinned.append((value, True))
         old_target = self._current_try_err_block()
@@ -1096,11 +1157,8 @@ class NativeTextModulesLoweringMixin:
         finally:
             self._try_err_block = old_target
         self._note_owned_object_value(result)
-        self._gc_pin(result)
         for value in values:
-            self._gc_unpin(value)
             self._gc_release(value)
-        self._gc_unpin(result)
         return result
 
     def _emit_native_re_findall_call(
@@ -1245,8 +1303,16 @@ class NativeTextModulesLoweringMixin:
         kwargs: tuple[tuple[str, Expr], ...],
         expr=None,
     ) -> Optional[ir.Value]:
-        if kwargs or len(args) < 3 or len(args) > 4:
+        # re.sub(pattern, repl, string, count=0, flags=0): count and flags
+        # may come positionally or by keyword, each once.
+        if len(args) < 3 or len(args) > 5:
             return None
+        names = ["pattern", "repl", "string", "count", "flags"][:len(args)]
+        for key, _value in kwargs:
+            if key not in ("count", "flags") or key in names:
+                return None
+            names.append(key)
+        values = list(args) + [value for _key, value in kwargs]
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -1256,31 +1322,36 @@ class NativeTextModulesLoweringMixin:
         if output is None:
             output = self._new_slot_call_root("re.sub.result")
             roots.append(output)
-        operands = []
+        operands = {}
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            for argument in args:
+            # Source order: the positional arguments, then the keywords.
+            for name, argument in zip(names, values):
+                if name == "flags":
+                    argument = self._native_re_flags_operand_expr(argument)
                 operand = self._emit_slot_call_operand(argument, "re.sub.argument")
-                operands.append(operand)
+                operands[name] = operand
                 roots.append(operand)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-            count = ir.Constant(_I64, 0)
-            if len(args) == 4:
-                count = self.builder.call(
-                    self.runtime["py_index_i64_checked_slots"],
-                    [self._as_gc_ptr(operands[3])],
-                    name=self._fresh("re.sub.count"),
-                )
-                self._emit_post_call_err_check(args[3].span)
+            scalars = {}
+            for name in ("count", "flags"):
+                scalars[name] = ir.Constant(_I64, 0)
+                if name in operands:
+                    scalars[name] = self._slot_call_runtime_call(
+                        "py_index_i64_checked", (operands[name],),
+                        span=values[names.index(name)].span,
+                    )
             # The regex engine returns a NEW string (or NULL on error).
             # Publish it before lease release can park or dispose operands.
             self._slot_call_runtime_call(
-                "py_re_engine_sub", tuple(operands[:3]), result_slot=output,
-                suffix_args=(count, ir.Constant(_I64, 0)), span=args[0].span,
+                "py_re_engine_sub",
+                (operands["pattern"], operands["repl"], operands["string"]),
+                result_slot=output,
+                suffix_args=(scalars["count"], scalars["flags"]), span=args[0].span,
             )
-            self._release_slot_call_roots(tuple(operands))
+            self._release_slot_call_roots(tuple(operands[name] for name in names))
             if sink is None:
                 return self._take_slot_call_root(output)
             return self.builder.load(output, name=self._fresh("re.sub.current"))

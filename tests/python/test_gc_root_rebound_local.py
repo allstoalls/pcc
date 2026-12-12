@@ -14,8 +14,10 @@ emitted IR invariants that were violated before the fix:
 
 * every ptr alloca that is ever frame-left is also frame-entered
   (pre-fix: the second ``lhs`` alloca had leaves but no enter), and
-* every exit block that leaves any registered slot leaves ALL registered
-  slots (entry enters always run, so each exit must balance every slot), and
+* every path enters and leaves each slot in balance: one set of live
+  roots per program point, a leave only of a live root, none at a return
+  (roots are entered where their scope begins, so a path-wide check is
+  needed), and
 * every distinct same-name ``lhs`` alloca has its own owned flag.
 """
 
@@ -85,7 +87,6 @@ def _compile_and_dump(tmp_path: Path) -> str:
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -126,60 +127,84 @@ def test_rebound_owned_local_slots_have_balanced_frame_roots(tmp_path) -> None:
         if m:
             bitcasts[m.group(1)] = m.group(2)
 
-    cur_block = "entry"
-    enters: dict[str, int] = {}
-    leave_blocks: dict[str, set[str]] = {}
-    leave_lists: dict[str, list[str]] = {}
-    jumps: dict[str, str] = {}
-    for ln in body:
+    _ENTER = re.compile(r'@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?'
+                        r'\(ptr [%@][\w."]+, ptr %([\w."]+)\)')
+    _LEAVE = re.compile(r'@pcc_gc_frame_leave(?:_lifo)?(?:_local)?(?:_mapped)?'
+                        r'\(ptr %([\w."]+)\)')
+    order = ["entry"]
+    blocks: dict[str, list[str]] = {"entry": []}
+    for ln in body[1:]:
+        if not ln.strip():
+            continue
         mbb = re.match(r'([A-Za-z0-9_."]+):\s*$', ln)
         if mbb:
-            cur_block = mbb.group(1)
-        mjump = re.match(r'\s*br label %([\w."]+)\s*$', ln)
-        if mjump:
-            jumps[cur_block] = mjump.group(1)
-        # The frame map is a global, passed directly or through an alias.
-        menter = re.search(r'@pcc_gc_frame_enter\(ptr [%@][\w."]+, ptr %([\w."]+)\)', ln)
-        if menter:
-            slot = bitcasts.get(menter.group(1), menter.group(1))
-            enters[slot] = enters.get(slot, 0) + 1
-        mleave = re.search(r'@pcc_gc_frame_leave\(ptr %([\w."]+)\)', ln)
-        if mleave:
-            slot = bitcasts.get(mleave.group(1), mleave.group(1))
-            leave_blocks.setdefault(slot, set()).add(cur_block)
-            leave_lists.setdefault(cur_block, []).append(slot)
+            order.append(mbb.group(1))
+            blocks[mbb.group(1)] = []
+            continue
+        blocks[order[-1]].append(ln.strip())
+
+    enters: dict[str, int] = {}
+    leave_blocks: dict[str, set[str]] = {}
+    for name, lines in blocks.items():
+        for ln in lines:
+            # The frame map is a global, passed directly or through an alias.
+            menter = _ENTER.search(ln)
+            if menter:
+                slot = bitcasts.get(menter.group(1), menter.group(1))
+                enters[slot] = enters.get(slot, 0) + 1
+            mleave = _LEAVE.search(ln)
+            if mleave:
+                slot = bitcasts.get(mleave.group(1), mleave.group(1))
+                leave_blocks.setdefault(slot, set()).add(name)
 
     # Invariant 1 (the regression): a slot with any frame_leave must have a
     # frame_enter. Pre-fix the rebound ``lhs`` alloca violated this.
-    for slot, blocks in leave_blocks.items():
+    for slot, left_in in leave_blocks.items():
         assert enters.get(slot, 0) >= 1, (
-            f"slot {slot} is frame-left in {sorted(blocks)} but never "
+            f"slot {slot} is frame-left in {sorted(left_in)} but never "
             "frame-entered (rebound owned local lost its GC root)"
         )
 
-    # Invariant 2: entry enters always execute, so every exit block that
-    # leaves one registered slot must leave every registered slot.
+    # Invariant 2: a root is entered where its scope begins (the lifo and
+    # local entries), not all in the entry block, and
+    # pcc_gc_local_frame_leave removes a root wherever it sits in the
+    # thread's root list. So the frame state is the set of entered, not yet
+    # left roots at each program point: every edge into a block brings the
+    # same set, a leave removes a live root, and a return leaves none. A
+    # root still live at the return names a dead frame's slot.
     registered = set(enters)
-    exit_blocks: set[str] = set()
-    for slot in registered:
-        exit_blocks.update(leave_blocks.get(slot, set()))
-    # An exit may leave its slots across a straight-line chain (the shared
-    # return exit leaves the frames, then the value's own slot after reading
-    # it); the chain is one exit path and must leave each slot exactly once.
-    continuations = {jumps[block] for block in exit_blocks if block in jumps}
-    for block in exit_blocks - continuations:
-        left_on_path: list[str] = []
-        step, seen = block, set()
-        while step is not None and step not in seen:
-            seen.add(step)
-            left_on_path.extend(leave_lists.get(step, []))
-            step = jumps.get(step)
-        assert len(left_on_path) == len(set(left_on_path)), (block, left_on_path)
-        assert set(left_on_path) == registered, (
-            f"exit path from {block} leaves {sorted(left_on_path)} but the function "
-            f"registered {sorted(registered)}; unbalanced roots dangle into "
-            "a dead frame under moving GC"
-        )
+    live_at: dict[str, frozenset] = {"entry": frozenset()}
+    pending = ["entry"]
+    while pending:
+        name = pending.pop()
+        live = set(live_at[name])
+        for ln in blocks[name]:
+            menter = _ENTER.search(ln)
+            if menter:
+                slot = bitcasts.get(menter.group(1), menter.group(1))
+                assert slot not in live, (name, "entered twice", slot)
+                live.add(slot)
+                continue
+            mleave = _LEAVE.search(ln)
+            if mleave:
+                slot = bitcasts.get(mleave.group(1), mleave.group(1))
+                assert slot in live, (name, "left while not entered", slot)
+                live.remove(slot)
+        terminator = blocks[name][-1]
+        if terminator.startswith("ret"):
+            assert not live, (
+                f"return from {name} leaves {sorted(live)} registered; "
+                "their slots dangle into a dead frame"
+            )
+        for target in re.findall(r'label %([\w."]+)', terminator):
+            if target not in live_at:
+                live_at[target] = frozenset(live)
+                pending.append(target)
+            else:
+                assert live_at[target] == live, (
+                    f"{target} is reached with different live roots",
+                    sorted(live_at[target] ^ live),
+                )
 
     # The probe shape must actually exercise the re-bind: the while-loop's
     # ``lhs`` slot must be registered (pre-fix it was managed but unrooted,
@@ -197,11 +222,12 @@ def test_rebound_owned_local_slots_have_balanced_frame_roots(tmp_path) -> None:
         for m in [re.match(r'\s*%([\w."]+) = alloca ptr', ln)]
         if m and m.group(1).startswith("lhs.addr")
     }
+    # A flag is an ``alloca i1`` before promotion and a phi chain after it
+    # (lhs.owned.<n>.phi.<k>); either way it has one base name.
     lhs_owned_flags = {
         m.group(1)
         for ln in body
-        for m in [re.match(r'\s*%([\w."]+) = alloca i1', ln)]
-        if m and m.group(1).startswith("lhs.owned")
+        for m in re.finditer(r'%(lhs\.owned\.\d+)\b', ln)
     }
     assert len(lhs_owned_flags) >= len(lhs_allocas), (
         "same-named owned locals rebound to distinct allocas must not share "

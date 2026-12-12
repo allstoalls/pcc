@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import textwrap
 
@@ -39,8 +40,11 @@ def test_annotated_builtin_buffers_keep_semantic_types_for_isinstance():
     ir_text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
     bytes_body = ir_text.split("define external i1 @user_annotated_check_bytes", 1)[1]
     bytes_body = bytes_body.split("\n}", 1)[0]
-    assert "zext i1 0 to i32" not in bytes_body
-    assert "zext i1 1 to i32" in bytes_body
+    # The annotation proves the type: the check folds to the constant True,
+    # with no run-time isinstance call.
+    assert re.search(r"(?:zext i1 1 to i32|icmp ne i1 1, 0)", bytes_body), bytes_body
+    assert not re.search(r"(?:zext i1 0 to i32|icmp ne i1 0, 0)", bytes_body), bytes_body
+    assert "isinstance" not in bytes_body
 
 
 def test_dynamic_isinstance_second_arg_dispatches_to_runtime(tmp_path):
@@ -68,7 +72,6 @@ def test_dynamic_isinstance_second_arg_dispatches_to_runtime(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -111,7 +114,6 @@ def test_isinstance_builtin_exception_matches(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
@@ -147,7 +149,6 @@ def test_builtin_exception_class_can_be_captured_as_default(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
@@ -174,7 +175,6 @@ def test_dyn_builtin_isinstance_uses_runtime_type_tag(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -211,7 +211,6 @@ def test_dyn_bytes_bytearray_and_set_isinstance_use_runtime_type_tags(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -249,7 +248,6 @@ def test_isinstance_tuple_accepts_type_none(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -282,7 +280,6 @@ def test_isinstance_accepts_dynamic_type_call(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -316,7 +313,6 @@ def test_isinstance_tuple_accepts_dynamic_type_call(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -361,7 +357,7 @@ def test_isinstance_slice_and_getitem_slice(tmp_path):
     )
     exe = tmp_path / "slice_gi.out"
     compile_python(
-        str(src), str(exe), ir_scaffold_mode="on", libpython_mode="off", backend="self"
+        str(src), str(exe), ir_scaffold_mode="on", backend="self"
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr

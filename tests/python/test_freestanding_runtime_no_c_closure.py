@@ -223,7 +223,9 @@ int main(void) {
     void *obj = PyFloat_FromDouble(1.5);
     if (obj == 0) return 5;
     if (pcc_capi_refcnt(0) != 0) return 6;
-    if (pcc_capi_refcnt((void *)1) != 0) return 7;
+    /* A tagged int has no count word: it reports CPython's immortal
+     * count, 3 << 30, so it never reads as uniquely owned. */
+    if (pcc_capi_refcnt((void *)1) != 3221225472L) return 7;
     if (pcc_capi_refcnt(obj) != 1) return 8;
     if (PyUnstable_Object_IsUniqueReferencedTemporary(obj) != 0) return 9;
     if (PyUnstable_Object_IsUniquelyReferenced(obj) != 1) return 10;
@@ -1346,6 +1348,7 @@ def test_asyncio_socket_runtime_is_owned_by_pcc_python(
         "py_asyncio_tcp_accept",
         "py_asyncio_tcp_connect",
         "py_asyncio_fd_recv",
+        "py_asyncio_fd_readable",
         "py_asyncio_fd_send_all",
         "py_asyncio_fd_relay",
         "py_asyncio_fd_relay_step",
@@ -1468,9 +1471,9 @@ def test_regex_object_bridge_is_owned_by_pcc_python(
     members = _archive_members(pcc_runtime_archive)
     assert "py_re_engine_obj.o" not in members
     assert "py_re_engine_runtime.o" in members
+    assert "py_re_bridge_entry.o" in members
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
-    expected_owner = {"py_re_engine_runtime.o"}
     for symbol in (
         "py_re_engine_findall",
         "py_re_engine_sub",
@@ -1478,11 +1481,13 @@ def test_regex_object_bridge_is_owned_by_pcc_python(
         "py_re_engine_truth",
         "py_re_engine_truth_flags",
         "py_re_engine_truth_flags_from",
-        "py_re_engine_fullmatch_flags",
-        "py_re_compile_obj",
         "py_re_engine_pattern_supported",
     ):
-        assert owners[symbol] == expected_owner
+        assert owners[symbol] == {"py_re_engine_runtime.o"}, symbol
+    # e00cfc9a7 moved the guarded public entries (compile and fullmatch
+    # take checked roots and leases) into the pcc-Python bridge module.
+    for symbol in ("py_re_compile_obj", "py_re_engine_fullmatch_flags"):
+        assert owners[symbol] == {"py_re_bridge_entry.o"}, symbol
 
 
 def test_regex_core_is_owned_by_freestanding_pcc_python(
@@ -1946,11 +1951,12 @@ def test_runtime_high_substrate_is_owned_by_freestanding_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"freestanding_runtime_high_substrate.o"}
     for symbol in (
-        "pcc_py_gc_minor_current_get",
         "pcc_py_gc_minor_current_set",
         "pcc_py_gc_pending_minor_block_get",
         "pcc_py_gc_pending_minor_block_set",
         "pcc_py_gc_minor_graph_lock",
+        "pcc_py_gc_minor_graph_lock_for",
+        "pcc_gc_record_graph_lock_wait",
         "pcc_py_gc_minor_graph_unlock",
     ):
         assert owners[symbol] == expected_owner
@@ -1972,8 +1978,6 @@ def test_runtime_high_substrate_tls_and_reentrant_lock_behavior(
 #include <stdint.h>
 #include <stddef.h>
 
-void *pcc_py_gc_minor_current_get(void);
-void pcc_py_gc_minor_current_set(void *block);
 void *pcc_py_gc_pending_minor_block_get(void);
 void pcc_py_gc_pending_minor_block_set(void *block);
 void pcc_py_gc_minor_graph_lock(void);
@@ -1985,9 +1989,7 @@ static int errors = 0;
 
 static void *worker(void *raw) {
     intptr_t token = (intptr_t)raw;
-    if (pcc_py_gc_minor_current_get() != NULL) errors++;
     if (pcc_py_gc_pending_minor_block_get() != NULL) errors++;
-    pcc_py_gc_minor_current_set((void *)token);
     pcc_py_gc_pending_minor_block_set((void *)(token + 100));
     for (int i = 0; i < 1000; i++) {
         pcc_py_gc_minor_graph_lock();
@@ -1999,14 +2001,12 @@ static void *worker(void *raw) {
         pcc_py_gc_minor_graph_unlock();
         pcc_py_gc_minor_graph_unlock();
     }
-    if (pcc_py_gc_minor_current_get() != (void *)token) errors++;
     if (pcc_py_gc_pending_minor_block_get() != (void *)(token + 100)) errors++;
     return NULL;
 }
 
 int main(void) {
     pthread_t threads[4];
-    pcc_py_gc_minor_current_set((void *)(intptr_t)11);
     pcc_py_gc_pending_minor_block_set((void *)(intptr_t)22);
     for (intptr_t i = 0; i < 4; i++) {
         if (pthread_create(&threads[i], NULL, worker, (void *)(1000 + i)) != 0)
@@ -2016,7 +2016,6 @@ int main(void) {
         if (pthread_join(threads[i], NULL) != 0) return 2;
     }
     if (errors != 0 || counter != 4000 || in_critical != 0) return 3;
-    if (pcc_py_gc_minor_current_get() != (void *)(intptr_t)11) return 4;
     if (pcc_py_gc_pending_minor_block_get() != (void *)(intptr_t)22) return 5;
     return 0;
 }
@@ -2430,7 +2429,9 @@ def test_c_api_exception_singletons_are_distinct_data_symbols(
         fields = line.split()
         if len(fields) < 3 or not fields[0].endswith(":"):
             continue
-        kind = fields[2]
+        # An undefined symbol has no address column ("member.o: U _name"):
+        # the kind is the next-to-last field of every line.
+        kind = fields[-2]
         if kind in {"U", "u"}:
             continue
         defined.setdefault(fields[-1].lstrip("_"), kind)
@@ -3194,6 +3195,9 @@ def test_c_api_type_bridge_is_owned_by_pcc_python(
         "pcc_capi_set_size",
         "PyType_IsSubtype",
         "pcc_capi_type_object_issubclass",
+        "pcc_capi_class_to_type",
+        "pcc_capi_type_to_class",
+        "pcc_capi_type_has_class",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -3487,16 +3491,18 @@ def test_c_api_method_bridge_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
     """The C-extension method bridge (call entry, wrapper, list.sort bridge)
-    must be owned by py_capi_method_bridge_runtime.o."""
+    must be owned by the managed bridge and raw method-entry objects."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_method_bridge_runtime.o"}
     for symbol in (
         "pcc_capi_builtin_object_getattr",
         "pcc_capi_method_func_new",
-        "pcc_capi_method_call_entry",
         "pcc_capi_prepare_call_args",
     ):
         assert owners[symbol] == expected_owner, symbol
+    assert owners["pcc_capi_method_call_entry"] == {"py_capi_method_entry.o"}
+    assert owners["pcc_capi_method_invoke_into"] == {"py_capi_method_entry.o"}
+    assert owners["pcc_capi_method_call_into"] == {"py_capi_method_call_runtime.o"}
 
 
 def test_c_api_object_attr_surface_is_owned_by_pcc_python(
@@ -4152,52 +4158,3 @@ def test_capi_runtime_modules_import_every_extern_marker_they_use() -> None:
         if missing:
             bad.append(f"{module.name}: missing pcc.extern imports {missing}")
     assert not bad, "\n".join(bad)
-
-
-def test_libpython_variant_has_no_capi_compat_shadow(
-    pcc_runtime_archive: Path,
-) -> None:
-    """The variant retains pcc internals but never the removed C compat shim.
-
-    Public pcc C-API definitions are made non-exported at the final libpython
-    link boundary; deleting their archive members would also delete internal
-    pcc object-model behavior.
-    """
-    variant = pcc_runtime_archive.parent / "libpy_runtime_pcc_py_libpython.a"
-    if not variant.is_file():
-        return  # variant not built in this test run
-    members = _archive_members(variant)
-    assert "py_capi_compat.o" not in members
-    assert {member for member in members if member.startswith("py_capi_")}
-    owners = _defined_symbol_owners(variant)
-    assert {
-        symbol: symbol_owners
-        for symbol, symbol_owners in owners.items()
-        if symbol.startswith("Py") or symbol.startswith("_Py")
-    }
-
-    users = _undefined_symbol_users(variant)
-    capsule_internal = {
-        "pcc_py_capsule_new",
-        "pcc_py_capsule_get_pointer",
-        "pcc_py_capsule_get_name",
-        "pcc_py_capsule_is_valid",
-        "pcc_py_capsule_set_name",
-    }
-    for symbol in capsule_internal:
-        assert owners[symbol] == {"py_capi_capsule_runtime.o"}
-        assert "py_dlpack_runtime.o" in users[symbol]
-    for symbol in {
-        "PyCapsule_New",
-        "PyCapsule_GetPointer",
-        "PyCapsule_GetName",
-        "PyCapsule_IsValid",
-        "PyCapsule_SetName",
-    }:
-        assert "py_dlpack_runtime.o" not in users.get(symbol, set())
-    assert owners["pcc_py_long_from_void_ptr"] == {
-        "py_capi_numeric_runtime.o"
-    }
-    assert owners["pcc_py_long_as_void_ptr"] == {
-        "py_capi_numeric_runtime.o"
-    }

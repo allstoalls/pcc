@@ -67,9 +67,9 @@ main()
                               text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / "finditer"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"
@@ -100,10 +100,10 @@ def test_native_preprocessor_macro_scan(tmp_path, pcc_runtime_archive):
     compile_python_multi(
         [str(path) for path in providers.values()] + [str(source)], str(output),
         module_names=[*providers, "macro_scan"], entry_module="macro_scan",
-        recursive_stdlib=True, backend="self", libpython_mode="off",
+        recursive_stdlib=True, backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"

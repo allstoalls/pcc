@@ -102,23 +102,22 @@ static int fail(int code, const char *phase_name) {
 int main(int argc, char **argv) {
     workers = argc > 1 ? atoi(argv[1]) : 4;
     if (workers != 1 && workers != 4) return 1;
-    int backend = (int)pcc_gc_backend();
-    if (backend < 0 || backend > 4 || pcc_threads_enabled() != 1) return 2;
+    if (pcc_threads_enabled() != 1) return 2;
     py_gc_enable();
     py_gc_set_threshold(0, 10, 10);
     int32_t map = ROOT_COUNT;
     pcc_gc_frame_enter(&map, roots);
     int64_t baseline = py_gc_get_count(0);
-    int tracked_backend = backend != 4;
+
 
     for (int i = 0; i < OBJECTS; i++)
         if (make_untracked(i)) return fail(10, "allocate");
     if (py_gc_get_count(0) != baseline) return fail(11, "initial-untrack");
     if (run_workers(0)) return fail(12, "parallel-track");
-    if (py_gc_get_count(0) != baseline + (tracked_backend ? OBJECTS : 0))
+    if (py_gc_get_count(0) != baseline + OBJECTS)
         return fail(13, "parallel-count");
     for (int i = 0; i < OBJECTS; i++)
-        if (py_gc_is_tracked(roots[i]) != tracked_backend)
+        if (py_gc_is_tracked(roots[i]) != 1)
             return fail(14, "parallel-flags");
     if (run_workers(1)) return fail(15, "cross-thread-drop");
     if (py_gc_get_count(0) != baseline) return fail(16, "cross-thread-count");
@@ -129,8 +128,8 @@ int main(int argc, char **argv) {
     if (run_workers(2)) return fail(21, "shared-race");
     py_gc_track(roots[0]);
     py_gc_track(roots[0]);
-    if (py_gc_get_count(0) != baseline + tracked_backend
-            || py_gc_is_tracked(roots[0]) != tracked_backend)
+    if (py_gc_get_count(0) != baseline + 1
+            || py_gc_is_tracked(roots[0]) != 1)
         return fail(22, "shared-final-track");
     py_gc_untrack(roots[0]);
     py_gc_untrack(roots[0]);
@@ -147,16 +146,16 @@ int main(int argc, char **argv) {
     pcc_gc_default_table_lock();
     py_gc_track(roots[0]);
     py_gc_track(roots[1]);
-    if (py_gc_get_count(0) != baseline + 2 * tracked_backend)
+    if (py_gc_get_count(0) != baseline + 2)
         return fail(31, "nested-track");
     if (pcc_gc_tracked_node_pool_cached_count() > 4096)
         return fail(32, "nested-pool");
     roots[OBJECTS] = py_gc_get_objects();
     roots[OBJECTS + 1] = py_gc_get_referrers(roots[0]);
     if (!roots[OBJECTS] || !roots[OBJECTS + 1]) return fail(33, "nested-snapshot");
-    if (contains_identity(roots[OBJECTS], roots[0]) != tracked_backend
-            || contains_identity(roots[OBJECTS], roots[1]) != tracked_backend
-            || contains_identity(roots[OBJECTS + 1], roots[1]) != tracked_backend)
+    if (contains_identity(roots[OBJECTS], roots[0]) != 1
+            || contains_identity(roots[OBJECTS], roots[1]) != 1
+            || contains_identity(roots[OBJECTS + 1], roots[1]) != 1)
         return fail(34, "nested-snapshot-members");
     if (!pcc_thread_owns_stopped_world()) return fail(35, "borrowed-world");
     pcc_gc_store_root(&roots[OBJECTS + 1], 0);
@@ -182,15 +181,26 @@ int main(int argc, char **argv) {
         raw_objects[i].flags = 0;
         py_gc_track((PyObject *)&raw_objects[i]);
     }
-    if (py_gc_get_count(0) != baseline + (tracked_backend ? RAW_COUNT : 0))
+    if (py_gc_get_count(0) != baseline + RAW_COUNT)
         return fail(41, "fallback-count");
     for (int i = 0; i < RAW_COUNT; i++) py_gc_untrack((PyObject *)&raw_objects[i]);
+    /* A flag-only track/untrack pair does not allocate a tracking node.
+       Build an actual stopped view of 5000 LIVE managed cells to exercise
+       recycling up to the pool cap. */
+    if (pcc_gc_tracked_node_pool_cached_count() != 0) return fail(42, "flag-only tracking");
+    PyObject *held[RAW_COUNT];
+    for (int i = 0; i < RAW_COUNT; i++) {
+        held[i] = py_list_new(0);
+        if (!held[i]) return fail(45, "pool-allocate");
+    }
+    if (py_gc_collect() != 0) return fail(46, "pool-live");
     int64_t cached = pcc_gc_tracked_node_pool_cached_count();
-    if (cached != (tracked_backend ? 4096 : 0)) return fail(42, "pool-bound");
+    if (cached != 4096) return fail(47, "pool-bound");
+    for (int i = 0; i < RAW_COUNT; i++) py_decref(held[i]);
     if (py_gc_get_count(0) != baseline) return fail(43, "fallback-untrack");
     pcc_gc_tracked_node_pool_drain();
     if (pcc_gc_tracked_node_pool_cached_count() != 0) return fail(44, "pool-final-drain");
     pcc_gc_frame_leave(roots);
-    printf("TRACKED_SHARDS_OK gc=%d workers=%d pool=%lld\n", backend, workers, (long long)cached);
+    printf("TRACKED_SHARDS_OK workers=%d pool=%lld\n", workers, (long long)cached);
     return 0;
 }

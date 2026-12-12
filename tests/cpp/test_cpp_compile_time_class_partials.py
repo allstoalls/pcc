@@ -1,0 +1,45 @@
+"""First reusable compile-time partial class/alias unit; not full type_traits."""
+import pytest
+from pcc.frontends.cpp import CppDiagnostic
+from tests.cpp.test_cpp_class_template_enums import lower
+
+POSITIVE={
+ 'repeated-type-identity':'template<class T,class U> struct Same{enum{value=0};};template<class T> struct Same<T,T>{enum{value=1};};int main(){return 40+Same<int,int>::value+Same<const int,const int>::value+Same<int,unsigned int>::value;}',
+ 'pointer-typedef-identity':'using P=int*;template<class T,class U> struct Same{enum{value=0};};template<class T> struct Same<T,T>{enum{value=1};};int main(){return 40+Same<P,int*>::value+Same<const int*,const int*>::value+Same<int*,const int*>::value;}',
+ 'bool-partial-type-alias':'template<bool B,class T,class F> struct Cond{using type=T;};template<class T,class F> struct Cond<false,T,F>{using type=F;};using A=typename Cond<true,int,unsigned char>::type;using B=typename Cond<false,unsigned char,int>::type;int main(){A a=20;B b=22;return a+b;}',
+ 'disjoint-fixed-nttp-partials':'template<int N,class T> struct Pick;template<class T> struct Pick<1,T>{using type=T;};template<class T> struct Pick<2,T>{using type=const T;};using A=typename Pick<1,int>::type;using B=typename Pick<2,int>::type;int main(){A a=20;B b=22;return a+b;}',
+ 'qualified-value-as-nttp':'template<int N> struct A{enum{value=N};};template<int N> int f(){return N;}int main(){return f<A<42>::value>();}',
+ 'member-alias-primary':'template<class T> struct A{using type=T;};using B=typename A<int>::type;int main(){B x=42;return x;}',
+}
+NEGATIVE={
+ 'not-more-specialized':'template<class T,class U> struct A{};template<class T,class U> struct A<T,U>{};',
+ 'missing-primary':'template<class T> struct A<T,T>{};',
+ 'deduction-not-direct':'template<class T> struct A{};template<class T> struct A<T*>{};',
+ 'duplicate-partial':'template<class T,class U> struct A{};template<class T> struct A<T,T>{};template<class U> struct A<U,U>{};',
+ 'overlap-not-ordered':'template<class T,class U> struct A{};template<class T> struct A<T,T>{using type=int;};template<class U> struct A<int,U>{using type=int;};using B=typename A<int,int>::type;',
+ 'private-member-alias':'template<class T> class A{using type=T;};using B=typename A<int>::type;',
+ 'not-type-member':'template<int N> struct A{enum{value=N};};using B=typename A<42>::value;',
+ 'missing-member':'template<class T> struct A{};using B=typename A<int>::type;',
+ 'partial-storage-unqualified':'template<class T,class U> struct A{};template<class T> struct A<T,T>{int x;};',
+ 'partial-after-use':'template<class T,class U> struct A{};A<int,int>* x;template<class T> struct A<T,T>{};',
+}
+
+@pytest.mark.parametrize('name',POSITIVE)
+def test_compile_time_class_partial_and_alias_lower(name):
+    assert 'define' in lower(POSITIVE[name])
+
+@pytest.mark.parametrize('name',NEGATIVE)
+def test_unqualified_or_invalid_partial_is_fail_closed(name):
+    with pytest.raises(CppDiagnostic):lower(NEGATIVE[name])
+
+@pytest.mark.integration
+@pytest.mark.parametrize('name',POSITIVE)
+def test_compile_time_class_partial_same_original_execution(name,tmp_path,monkeypatch):
+    import subprocess
+    from tests.cpp.owned_execution import Execution
+    from tests.cpp.test_cpp_class_execution import record_execution
+    from tests.cpp.test_cpp_cerrno_ctime_headers import owned_executable
+    from tests.cpp.test_cpp_class_template_enums import oracle
+    source=POSITIVE[name]; expected=Execution(42,b'',b'');owned=tmp_path/'owned';owned.write_bytes(owned_executable(source,monkeypatch));owned.chmod(0o700);record_execution(owned,expected)
+    unit=tmp_path/'original.cpp';unit.write_text(source);ref=tmp_path/'reference'
+    run=subprocess.run([oracle(),'-std=c++17','-pedantic-errors','-O0',str(unit),'-o',str(ref)],capture_output=True,timeout=30);assert run.returncode==0,run.stderr;record_execution(ref,expected)

@@ -137,7 +137,9 @@ def test_shadowed_callable_local_targets_reach_owned_objects(stem, target):
 
     module = type_infer.infer_module(parse_and_lift(_local_control_source(stem), "<lexical-target-execution>", "lexical_target"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
+    # Codegen binds one target before intrinsic lowering (host by default),
+    # and the object emitter refuses IR declaring another target.
+    codegen._target_triple = target
     text = str(codegen.generate(module))
     if stem == "bound_callable":
         # ``inner = replacement`` precedes every read: definitely bound, so
@@ -154,7 +156,6 @@ def test_walrus_callable_store_marks_the_local_bound():
 
     module = type_infer.infer_module(parse_and_lift(_local_control_source("walrus_prior_read"), "<walrus-boundness>", "lexical_target"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     text = codegen.generate(module)
     shadow = next(function for function in codegen.module.functions if function.name.endswith("__nested_shadow") and "adapter" not in function.name)
     body = []
@@ -198,8 +199,8 @@ def test_shadowed_callable_local_targets_execute_all_collectors(tmp_path, monkey
     source.write_text(_local_control_source(stem))
     binary = tmp_path / stem
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
         assert result.returncode == 0 and result.stdout == "HOIST_LOCAL_" + stem.upper() + "_OK\n" and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)

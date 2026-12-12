@@ -1,0 +1,160 @@
+"""int, bool and float attributes and methods are members of their type objects.
+
+CPython finds ``x.real`` and ``x.bit_length`` on the receiver's type
+(Language Reference 6.3.1, attribute references; Library Reference
+"Numeric Types -- int, float, complex", "Additional Methods on Integer
+Types" and "Additional Methods on Float"). pcc's compiler serves some
+of these calls when it knows the receiver's static type, but ``getattr(v,
+name)``, an attribute read on a receiver of unknown static type, a bound
+method, ``type(v).name(v)`` and a format field (``"{0.real}".format(v)``)
+ask the type itself, and the int and float types had no members: they
+raised AttributeError.
+
+The runtime now installs them in the int and float type namespaces
+(py_number_members, py_class.py_number_type_new): real, imag, numerator and
+denominator as properties whose getter is a native function, and conjugate,
+bit_length, bit_count, to_bytes, as_integer_ratio, is_integer and float.hex
+as native functions carrying their CPython signatures. bool reaches int's
+members through its base. The program reads every name on ints (tagged,
+big, negative), bools and floats (zeros, subnormals, infinities, NaN)
+through each access kind, and checks argument errors, receiver errors and
+names a type does not have. Slot wrappers such as ``int.__add__`` report
+argument counts as CPython's wrappers do ("expected 1 argument, got 0"),
+``int.__repr__(True)`` is '1', and a direct ``True.bit_length(1)`` names
+int, the defining type, where the bound ``getattr(True, "bit_length")``
+names bool. The compiled program must print exactly what CPython prints.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.python.test_text_type_members import _run_cpython, _run_pcc
+
+
+PROGRAM = '''\
+def show(label, fn):
+    try:
+        value = fn()
+        print(label, type(value).__name__, repr(value))
+    except Exception as e:
+        print(label, type(e).__name__, e)
+
+
+INT_NAMES = ("real", "imag", "numerator", "denominator", "conjugate", "bit_length",
+             "bit_count", "as_integer_ratio", "is_integer", "to_bytes", "hex")
+FLOAT_NAMES = ("real", "imag", "conjugate", "is_integer", "as_integer_ratio", "hex",
+               "numerator", "bit_length")
+DATA = ("real", "imag", "numerator", "denominator")
+
+
+def read(o, name):
+    value = getattr(o, name)
+    if name in DATA:
+        return value
+    if name == "to_bytes":
+        return value(2, "little", signed=True) if o < 0 else value(2, "big")
+    return value()
+
+
+def dyn_real(o):
+    return o.real, o.imag
+
+
+ints = (5, -7, 0, 255, 2 ** 100, -(2 ** 70), True, False)
+for value in ints:
+    for name in INT_NAMES:
+        show(repr(value) + "." + name, lambda: read(value, name))
+    show(repr(value) + " dyn", lambda: dyn_real(value))
+    show(repr(value) + " type method", lambda: type(value).bit_length(value))
+    show(repr(value) + " type has real", lambda: hasattr(type(value), "real"))
+    show(repr(value) + " format", lambda: "{0.real}|{0.imag}|{0.numerator}/{0.denominator}".format(value))
+
+floats = (2.5, -0.0, 0.0, 1.0, 0.1, -2.5, 1e300, 5e-324, 2.2250738585072014e-308,
+          1.7976931348623157e308, float("inf"), float("-inf"), float("nan"), 3.0)
+for value in floats:
+    for name in FLOAT_NAMES:
+        show(repr(value) + "." + name, lambda: read(value, name))
+    show(repr(value) + " dyn", lambda: dyn_real(value))
+    show(repr(value) + " type method", lambda: type(value).hex(value))
+    show(repr(value) + " format", lambda: "{0.real}|{0.imag}".format(value))
+
+bound = getattr(10, "bit_length")
+show("bound", lambda: bound())
+bound_float = (0.75).hex
+show("bound float", lambda: bound_float())
+show("to_bytes default", lambda: getattr(5, "to_bytes")())
+show("to_bytes kw", lambda: getattr(1024, "to_bytes")(length=4, byteorder="little"))
+show("to_bytes bool", lambda: getattr(True, "to_bytes")())
+show("to_bytes overflow", lambda: getattr(1024, "to_bytes")(1))
+show("noargs extra", lambda: getattr(5, "bit_length")(1))
+show("noargs kw", lambda: getattr(5, "bit_count")(x=1))
+show("noargs bool", lambda: getattr(True, "conjugate")(1, 2))
+show("float noargs", lambda: getattr(2.5, "hex")(1))
+show("float noargs kw", lambda: getattr(2.5, "is_integer")(x=1))
+show("ratio extra", lambda: getattr(2.5, "as_integer_ratio")(1))
+show("wrong receiver", lambda: type(5).bit_length(2.5))
+show("wrong float receiver", lambda: type(2.5).hex(5))
+show("int hex attr", lambda: getattr(5, "hex"))
+show("float numerator", lambda: getattr(2.5, "numerator"))
+show("missing", lambda: getattr(5, "nope"))
+show("hasattr int", lambda: (hasattr(5, "real"), hasattr(5, "hex"), hasattr(2.5, "hex")))
+show("unbound", lambda: type(2.5).is_integer(4.0))
+show("format nested", lambda: "{0.real.imag}".format(7))
+show("slot none", lambda: int.__add__(1))
+show("slot extra", lambda: int.__add__(1, 2, 3))
+show("unary extra", lambda: int.__neg__(1, 2))
+show("pow none", lambda: int.__pow__(2))
+show("pow extra", lambda: int.__pow__(2, 3, 5, 7))
+show("float slot none", lambda: float.__add__(1.0))
+show("bound slot none", lambda: (1).__add__())
+show("bound unary extra", lambda: (1).__neg__(2))
+show("slot no receiver", lambda: int.__add__())
+show("round extra", lambda: int.__round__(1, 2, 3))
+show("format none", lambda: int.__format__(1))
+show("slot keyword", lambda: int.__add__(1, value=2))
+show("bound slot keyword", lambda: (1).__add__(value=2))
+show("trunc receiver", lambda: int.__trunc__("x"))
+show("floor receiver", lambda: float.__floor__(1))
+show("ceil extra", lambda: int.__ceil__(1, 2))
+show("trunc extra", lambda: (1.5).__trunc__(2))
+show("str slot none", lambda: str.__add__("a"))
+show("str len extra", lambda: str.__len__("a", 1))
+show("str hash extra", lambda: "a".__hash__(1))
+show("str format none", lambda: "a".__format__())
+show("str slot keyword", lambda: str.__add__("a", value="b"))
+show("str len none", lambda: str.__len__())
+show("str getnewargs extra", lambda: "a".__getnewargs__(1))
+show("repr True", lambda: int.__repr__(True))
+show("repr False", lambda: int.__repr__(False))
+show("format True", lambda: int.__format__(True, ""))
+show("text True", lambda: (str(True), repr(True), format(True), f"{True}", "%s %d %r" % (True, True, True)))
+show("round True", lambda: (round(True), int.__round__(True), type(int.__round__(True)).__name__))
+flag = True
+show("bool direct", lambda: flag.bit_length(1))
+show("bool literal", lambda: True.bit_length(1))
+show("bool getattr", lambda: getattr(True, "bit_length")(1))
+show("bool bit_count", lambda: True.bit_count(2))
+show("bool conjugate", lambda: True.conjugate(1))
+show("bool is_integer", lambda: False.is_integer(0))
+show("bool to_bytes", lambda: True.to_bytes(1, "big", 3))
+'''
+
+
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_number_type_members_match_cpython(tmp_path: Path):
+    source = tmp_path / "number_type_members.py"
+    source.write_text(PROGRAM, encoding="utf-8")
+    expected = _run_cpython(source)
+    assert "5.numerator int 5" in expected
+    assert "True.real int 1" in expected
+    assert "5e-324.hex str '0x0.0000000000001p-1022'" in expected
+    assert "noargs bool TypeError bool.conjugate() takes no arguments (2 given)" in expected
+    assert "wrong receiver TypeError descriptor 'bit_length' for 'int' objects doesn't apply to a 'float' object" in expected
+    assert "slot none TypeError expected 1 argument, got 0" in expected
+    assert "repr True str '1'" in expected
+    assert "bool literal TypeError int.bit_length() takes no arguments (1 given)" in expected
+    assert "bool getattr TypeError bool.bit_length() takes no arguments (1 given)" in expected
+    assert _run_pcc(source, tmp_path) == expected

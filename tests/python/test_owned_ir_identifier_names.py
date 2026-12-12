@@ -52,12 +52,12 @@ def test_owned_passes_keep_identifiers_whole_through_phi_insertion_and_inlining(
     # Keep its separate ABI restriction explicit; local/block names still
     # exercise both characters through the owned transformations.
     source = IR.replace("worker-name$", "worker$name")
-    promoted = run_owned_passes(source, ["mem2reg", "sroa"], True)
+    promoted = run_owned_passes(source, ["mem2reg", "sroa"])
     assert "alloca" not in promoted
     assert " phi i32 " in promoted
     verify_parsed_module(parse_self_backend_module(promoted))
     result = run_owned_passes(
-        promoted, ["instsimplify", "instcombine", "simplifycfg", "dce", "inline"], True,
+        promoted, ["instsimplify", "instcombine", "simplifycfg", "dce", "inline"],
     )
     verify_parsed_module(parse_self_backend_module(result))
     assert "call i32 @worker$name" not in result
@@ -85,9 +85,9 @@ def test_compiled_owned_parser_reads_full_identifier_names(tmp_path, pcc_runtime
         [str(Path(text_tokens.__file__)), str(Path(ir_mutator.__file__)), str(source)],
         str(output), module_names=["pcc.ir.optimization.text_tokens", "pcc.ir.optimization.ir_mutator", "parse_names"],
         entry_module="parse_names", recursive_stdlib=True, backend="self",
-        libpython_mode="off", runtime_archive=str(pcc_runtime_archive),
+        runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True,
                                 timeout=15, env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f"GC{gc}: {result.stderr}"

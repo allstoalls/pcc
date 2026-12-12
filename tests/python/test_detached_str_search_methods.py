@@ -205,21 +205,30 @@ def test_string_descriptor_runtime_strict_ir(tmp_path):
         'py_obj_special_call_slots':'extern("py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)',
         'py_class_is_str_subclass':'extern("py_class_is_str_subclass", (c_ptr,), c_int64)',
     }
+    exported={symbol:name for name,symbol in exports.items()}
     todo=list(selected)
     while todo:
         node=functions[todo.pop()]
-        for call in ast.walk(node):
-            if isinstance(call,ast.Call) and isinstance(call.func,ast.Name):
-                name=call.func.id
-                if name in functions and name not in selected and name not in aliases:
-                    selected.add(name);todo.append(name)
+        # A helper is in the closure when it is called, passed as a value or
+        # named by its exported address
+        # (``py_func_new_bound(function_addr("pcc_str_member_entry"), ...)``).
+        for reference in ast.walk(node):
+            name=None
+            if isinstance(reference,ast.Name) and isinstance(reference.ctx,ast.Load):
+                name=reference.id
+            elif (isinstance(reference,ast.Call) and isinstance(reference.func,ast.Name)
+                    and reference.func.id=='function_addr' and reference.args
+                    and isinstance(reference.args[0],ast.Constant)):
+                name=exported.get(reference.args[0].value)
+            if name in functions and name not in selected and name not in aliases:
+                selected.add(name);todo.append(name)
     tree.body=[n for n in tree.body if not isinstance(n,ast.FunctionDef) or n.name in selected]
     tree.body.extend(ast.parse('\n'.join(name+' = '+value for name,value in aliases.items())).body)
     scoped=tmp_path/'py_runtime_str_descriptor'/'py'/'str_descriptor.py'
     scoped.parent.mkdir(parents=True)
     scoped.write_text(ast.unparse(tree))
     output=tmp_path/'str_descriptor.ll'
-    compile_python(str(scoped), str(output), backend='self', libpython_mode='off',
+    compile_python(str(scoped), str(output), backend='self',
                    emit_llvm_only=True, python_library=True)
     text=output.read_text()
     verify_ir_text(text)
@@ -228,9 +237,12 @@ def test_string_descriptor_runtime_strict_ir(tmp_path):
     assert not re.search(r'\bcall\b[^\n]*@py_cpy_', text)
     assert re.search(r'^define[^\n]*@py_str_getattr\(ptr[^,]*, ptr[^)]*\)',text,re.M)
     assert re.search(r'^define[^\n]*@py_str_type_new\(\)',text,re.M)
-    for symbol in ('py_slice_index_i64','py_str_tailmatch_range','pcc_gc_root_copy_lease',
-                   'pcc_gc_foreign_lease_release','pcc_gc_take_pinned_slot'):
+    # The method bounds use CPython's method message (py_method_bound_i64).
+    for symbol in ('py_method_bound_i64','py_str_tailmatch_range','pcc_gc_root_copy_lease',
+                   'pcc_gc_take_slot'):
         assert re.search(r'\bcall\b[^\n]*@'+symbol+r'\(',text),symbol
+    # One collector: py_class takes no pinned slot (d5667304c).
+    assert not re.search(r'\bcall\b[^\n]*@pcc_gc_take_pinned_slot\(',text)
 
 
 @pytest.mark.parametrize('expression', (
@@ -249,7 +261,7 @@ def test_full_class_runtime_strict_ir(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     output=tmp_path/'py_class.ll'
     compile_python(str(ROOT/'pcc/runtime/py/py_class.py'),str(output),
-                   backend='self',libpython_mode='off',emit_llvm_only=True,python_library=True)
+                   backend='self',emit_llvm_only=True,python_library=True)
     text=output.read_text()
     verify_ir_text(text)
     has_stub='strict.nolib.stub' in text
@@ -274,7 +286,7 @@ def test_full_dispatch_runtime_strict_ir(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     output=tmp_path/'py_obj_ops_dispatch.ll'
     compile_python(str(ROOT/'pcc/runtime/py/py_obj_ops_dispatch.py'),str(output),
-                   backend='self',libpython_mode='off',emit_llvm_only=True,python_library=True)
+                   backend='self',emit_llvm_only=True,python_library=True)
     text=output.read_text()
     verify_ir_text(text)
     has_stub='strict.nolib.stub' in text

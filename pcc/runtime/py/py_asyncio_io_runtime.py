@@ -610,6 +610,24 @@ def py_asyncio_fd_recv(fd_object, max_bytes: int):
     return null()
 
 
+@c_abi_export("py_asyncio_fd_readable")
+def py_asyncio_fd_readable(fd_object) -> int:
+    """1 when a recv on the fd returns without waiting, else 0.
+
+    Data, end of stream and a pending error all count as readable: the recv
+    that follows reports them. An invalid fd is readable, so its recv raises.
+    """
+    fd: int = _fd_value(fd_object)
+    if fd < 0:
+        return 1
+    ready: int = pcc_platform_poll_fd(fd, 1, 0)
+    while ready == -4:
+        ready = pcc_platform_poll_fd(fd, 1, 0)
+    if ready == 0:
+        return 0
+    return 1
+
+
 @c_abi_export("py_asyncio_fd_send_all")
 def py_asyncio_fd_send_all(fd_object, data_object) -> int:
     fd: int = _fd_value(fd_object)

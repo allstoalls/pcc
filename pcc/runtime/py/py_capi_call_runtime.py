@@ -2,7 +2,7 @@
 
 Replaces the PyObject_CallFunction / CallFunctionObjArgs / CallMethod /
 CallMethodObjArgs / CallMethodNoArgs / CallMethodOneArg block of
-py_capi_shim.c.  The variadic forms consume a va_list via the pcc.unsafe
+the removed py_capi_shim.c.  The variadic forms consume a va_list via the pcc.unsafe
 va_* intrinsics (the same mechanism as PyTuple_Pack).
 
 Owned surface (stable C ABI names):
@@ -129,8 +129,9 @@ pcc_capi_build_call_args = extern(
 
 
 def _build_call_args(format, cursor) -> c_ptr:
-    # Full Py_BuildValue format engine with force_tuple=1 (owned by
-    # py_capi_buildvalue_runtime); numpy calls e.g. "Os" here, so the earlier
+    # The full Py_BuildValue format engine (owned by
+    # py_capi_buildvalue_runtime), with CPython's rule that a single tuple
+    # item is the argument tuple; numpy calls e.g. "Os" here, so the earlier
     # O/N-only parser silently dropped trailing arguments.
     return pcc_capi_build_call_args(format, cursor)
 

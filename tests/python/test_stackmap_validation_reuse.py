@@ -201,6 +201,17 @@ def test_reuse_is_scoped_to_the_resource_limits(limit, message, isolated_memo, m
         validate_stack_map_payload(linked, expected_arch=ARCH_AARCH64, final_image=True)
 
 
+# The native owned linker merges and validates without a compact budget, so
+# MAX_RECORDS applies to every pcc1 link. Stage2's link of the compiler's own
+# closure (766 PCOs of 12b045b99, 2026-12-05) carried 10,314,765 records
+# before the runtime archive's and stopped at the former 8M guard.
+SELF_HOST_CLOSURE_STACKMAP_RECORDS = 10_314_765
+
+
+def test_record_guard_admits_the_self_host_closure_with_room_to_grow():
+    assert wire.MAX_RECORDS >= 2 * SELF_HOST_CLOSURE_STACKMAP_RECORDS
+
+
 def test_budgeted_validation_does_not_reuse_or_record(isolated_memo, monkeypatch):
     relocatable, linked = _tables(ARCH_AARCH64)
     budget = wire.CompactStackMapBudget(

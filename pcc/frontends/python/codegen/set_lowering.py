@@ -27,6 +27,9 @@ _SET_ALGEBRA_METHODS = {
     "symmetric_difference": 6,
     "symmetric_difference_update": 7,
 }
+# The algebra lowering binds expanded (* and **) operands, so a typed set
+# receiver keeps it for those calls (method_call_expression_lowering).
+SET_ALGEBRA_METHOD_NAMES = frozenset(_SET_ALGEBRA_METHODS)
 
 _DYN_SET_METHOD_NATIVE = frozenset(
     {
@@ -121,6 +124,7 @@ class SetLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             is_set = None
             method_root = None
+            has_self = None
             if dynamic:
                 method_root = self._new_slot_call_root("set.call.generic.method")
                 roots.append(method_root)
@@ -130,20 +134,58 @@ class SetLoweringMixin:
                     "py_obj_type_tag", (receiver_root,), span=expr.span,
                 )
                 is_set = self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_SET))
+                if attr.name.endswith("update"):
+                    # A frozenset has no update methods: generic lookup
+                    # raises its AttributeError.
+                    frozen = self._slot_call_runtime_call(
+                        "py_set_is_frozen", (receiver_root,), span=expr.span,
+                    )
+                    is_set = self.builder.and_(
+                        is_set,
+                        self.builder.icmp_signed("==", frozen, ir.Constant(_I64, 0)),
+                    )
                 lookup = self.current_function.append_basic_block(self._fresh("set.call.generic.lookup"))
                 ready = self.current_function.append_basic_block(self._fresh("set.call.lookup.ready"))
+                set_exit = self.builder.block
                 self.builder.cbranch(is_set, ready, lookup)
                 self.builder.position_at_end(lookup)
                 # Python resolves the method before evaluating any argument.
                 # A class merely sharing a set method's name stays generic.
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver_root,), result_slot=method_root,
-                    suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-                )
+                # A positional call loads a plain class function with the
+                # receiver as its self instead of binding it for one call.
+                lookup_has_self = None
+                if keywords:
+                    self._slot_call_runtime_call(
+                        "py_obj_getattr", (receiver_root,), result_slot=method_root,
+                        suffix_args=(self._attr_name_ptr(attr.name),), span=attr.span,
+                    )
+                else:
+                    loaded_self = self._alloca_in_entry(
+                        _CSTR, self._fresh("set.call.generic.self"), init_null=True,
+                    )
+                    self._slot_call_runtime_call(
+                        "py_obj_load_method", (receiver_root,), result_slot=method_root,
+                        suffix_args=(self._attr_name_ptr(attr.name), loaded_self), span=attr.span,
+                    )
+                    lookup_has_self = self.builder.zext(
+                        self.builder.icmp_unsigned(
+                            "!=",
+                            self.builder.load(loaded_self, name=self._fresh("set.call.generic.self.value")),
+                            ir.Constant(_CSTR, None),
+                            name=self._fresh("set.call.generic.self.bound"),
+                        ),
+                        _I64,
+                        name=self._fresh("set.call.generic.self.flag"),
+                    )
                 method = self.builder.load(method_root, name=self._fresh("set.call.generic.method.present"))
                 self._emit_attribute_error_if_null(method, attr.name, attr.span)
+                lookup_exit = self.builder.block
                 self.builder.branch(ready)
                 self.builder.position_at_end(ready)
+                if lookup_has_self is not None:
+                    has_self = self.builder.phi(_I64, name=self._fresh("set.call.generic.has.self"))
+                    has_self.add_incoming(ir.Constant(_I64, 0), set_exit)
+                    has_self.add_incoming(lookup_has_self, lookup_exit)
             args_root = self._emit_slot_call_args_tuple(positional, "set.call.args")
             roots.append(args_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -161,13 +203,19 @@ class SetLoweringMixin:
                 done = self.current_function.append_basic_block(self._fresh("set.call.done"))
                 self.builder.cbranch(is_set, native, generic)
                 self.builder.position_at_end(generic)
-                status = self.builder.call(self.runtime["py_obj_call_slots"], [
-                    self._as_gc_ptr(method_root), self._as_gc_ptr(args_root),
-                    self._as_gc_ptr(kwargs_root), self._as_gc_ptr(result_root),
-                ], name=self._fresh("set.call.generic.status"))
-                self._slot_call_note_published(result_root)
-                self._emit_post_call_err_check(expr.span)
-                self._slot_call_check_status(status, "generic method call", expr.span)
+                if has_self is not None:
+                    self._slot_call_runtime_call(
+                        "py_obj_call_loaded_method", (method_root, receiver_root, args_root),
+                        result_slot=result_root, suffix_args=(has_self,), span=expr.span,
+                    )
+                else:
+                    status = self.builder.call(self.runtime["py_obj_call_slots"], [
+                        self._as_gc_ptr(method_root), self._as_gc_ptr(args_root),
+                        self._as_gc_ptr(kwargs_root), self._as_gc_ptr(result_root),
+                    ], name=self._fresh("set.call.generic.status"))
+                    self._slot_call_note_published(result_root)
+                    self._emit_post_call_err_check(expr.span)
+                    self._slot_call_check_status(status, "generic method call", expr.span)
                 self.builder.branch(done)
                 self.builder.position_at_end(native)
             method_id = (_SET_ALGEBRA_METHODS[attr.name] if algebra_method is None
@@ -258,7 +306,12 @@ class SetLoweringMixin:
     ) -> ir.Value:
         self._emit_require_native_set_operands(lhs, rhs, span)
         if op == "|":
-            return self._emit_set_union_values(lhs, rhs)
+            # py_set_union gives a frozenset for a frozenset on the left.
+            return self.builder.call(
+                self.runtime["py_set_union"],
+                [lhs, rhs],
+                name=self._fresh("set.union"),
+            )
         if op == "&":
             return self.builder.call(
                 self.runtime["py_set_intersection"],
@@ -468,6 +521,16 @@ class SetLoweringMixin:
             return None
         if attr.name in _SET_ALGEBRA_METHODS:
             return self._emit_set_algebra_call(expr, dynamic=True)
+        if attr.name == "pop":
+            # Ordinary dynamic list/dict pop shapes have already dispatched.
+            # The remaining shape may be valid on a user receiver. Resolve its
+            # actual method before evaluating arguments, using caller slots.
+            if self._expr_looks_cpython(attr.obj):
+                return self._emit_cpy_method_call_src(
+                    self._emit_expr(attr.obj), attr.name, expr.args,
+                    kwargs=expr.kwargs, operand_order=expr.operand_order,
+                )
+            return self._emit_slot_method_call(expr, "set.pop")
         # Name alone does not make the receiver a set: a user class with an
         # ``add``/``update``/``pop`` method reaching py_set_* silently did
         # nothing.  Test the runtime tag and send anything else to generic
@@ -479,6 +542,9 @@ class SetLoweringMixin:
                 expr, recv=recv, recv_borrowed=True
             ),
             "dyn.set",
+            # A frozenset has no add/remove/discard, and its copy() is
+            # itself: generic dispatch answers both.
+            mutable_set_only=attr.name in ("add", "remove", "discard", "copy"),
         )
 
     def _maybe_emit_set_method(
@@ -509,35 +575,46 @@ class SetLoweringMixin:
             return self._emit_set_algebra_call(
                 expr, algebra_method=_SET_ALGEBRA_METHODS["union"],
             )
+        if attr.name in ("pop", "clear") and not expr.args and not expr.kwargs:
+            if recv is not None:
+                raise L1CodegenError("set mutation requires an authoritative receiver")
+            if self._expr_looks_cpython(attr.obj):
+                return self._emit_cpy_method_call_src(
+                    self._emit_expr(attr.obj), attr.name, expr.args, kwargs=expr.kwargs,
+                )
+            # Use the actual bound method. Its frame owns this receiver;
+            # py_obj_call_slots publishes a popped key before checking TLS or
+            # destroying a temporary receiver. Clear's pending error likewise
+            # crosses operand cleanup in a registered exception slot.
+            return self._emit_slot_call_object(expr, label="set." + attr.name)
         if expr.kwargs:
             return None
         name = attr.name
         if name not in (
             "add", "remove", "discard", "issubset", "issuperset",
-            "isdisjoint", "copy", "pop", "clear",
+            "isdisjoint", "copy",
         ):
             return None
-        if name in ("copy", "pop", "clear"):
+        if name == "copy":
             if expr.args:
                 return None
         elif len(expr.args) != 1:
             return None
         if recv is None:
             recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             return self._emit_cpy_method_call_src(
                 recv,
                 name,
                 expr.args,
                 kwargs=expr.kwargs,
             )
-        if name in ("issubset", "issuperset"):
-            fn_name = (
-                "py_set_issubset" if name == "issubset" else "py_set_issuperset"
-            )
-            if not self._owned_release_needed(recv, attr.obj):
+        if name in ("issubset", "issuperset", "isdisjoint"):
+            fn_name = "py_set_" + name
+            # The release below must own its reference. A borrowed receiver
+            # (the dyn tag guard releases its own) takes one here as well.
+            if recv_borrowed or not self._owned_release_needed(recv, attr.obj):
                 recv = self._gc_retain(recv, name=self._fresh("set.predicate.receiver"))
-            self._gc_pin(recv)
             other = self._emit_expr_with_cpy_operand_cleanup(
                 expr.args[0], (), pinned_pcc=((recv, True),), as_object=True,
             )
@@ -547,7 +624,6 @@ class SetLoweringMixin:
                 name=self._fresh(f"set.{name}"),
             )
             self._gc_release_if_owned(other, expr.args[0])
-            self._gc_unpin(recv)
             self._gc_release(recv)
             self._emit_post_call_err_check(expr.span)
             return self.builder.icmp_signed(
@@ -563,37 +639,6 @@ class SetLoweringMixin:
             self.builder.call(self.runtime["py_set_update"], [new_set, recv])
             self._emit_post_call_err_check(expr.span)
             return new_set
-        if name == "clear":
-            self.builder.call(self.runtime["py_set_clear"], [recv])
-            if not recv_borrowed:
-                self._gc_release_if_owned(recv, attr.obj)
-            self._emit_post_call_err_check(expr.span)
-            return self._emit_none_literal()
-        if name == "pop":
-            result = self.builder.call(
-                self.runtime["py_set_pop"],
-                [recv],
-                name=self._fresh("set.pop"),
-            )
-            self._emit_post_call_err_check(expr.span)
-            return result
-        if name == "isdisjoint":
-            inter = self.builder.call(
-                self.runtime["py_set_intersection"],
-                [recv, self._emit_as_object(expr.args[0])],
-                name=self._fresh("set.isdisjoint.inter"),
-            )
-            n_val = self.builder.call(
-                self.runtime["py_obj_len"],
-                [inter],
-                name=self._fresh("set.isdisjoint.len"),
-            )
-            return self.builder.icmp_signed(
-                "==",
-                n_val,
-                ir.Constant(_I64, 0),
-                name=self._fresh("set.isdisjoint.i1"),
-            )
         # Borrowed receiver: the dyn tag guard evaluated it and releases it
         # on every path.  See the same note in _emit_owned_dict_get -- taking
         # ownership here as well freed the set one reference early.
@@ -692,7 +737,6 @@ class SetLoweringMixin:
             arg = expr.args[0]
             src = self._emit_as_object(arg)
             owned = self._owned_release_needed(src, arg)
-            self._gc_pin(src)
             result = self.builder.call(
                 self.runtime["py_set_from_iterable"], [src],
                 name=self._fresh("set.from.iterable"),
@@ -703,7 +747,6 @@ class SetLoweringMixin:
             # Releasing a temporary iterator may run its finalizer. Keep the
             # new set alive while balancing that argument's owner.
             root = self._enter_container_temp_root(result, self._fresh("set.result"))
-            self._gc_unpin(src)
             self._gc_release_if_owned(src, arg)
             self._leave_container_temp_root(root)
             self._note_owned_object_value(result)

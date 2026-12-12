@@ -35,6 +35,9 @@ class HandoffModel(Model):
             pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_gc_load_borrowed_ptr=lambda owner, slot: self.borrowed_load(slot),
             ptr_add=lambda pointer, offset: pointer + offset,
+            # The one collector's counted copy increments the header count.
+            pcc_refcount_incref=self.refcount_incref,
+            pcc_gc_pointer_is_managed=lambda obj: int(obj in self.references),
         )
         _functions(ROOT / "pcc/runtime/py/py_obj.py", {
             "pcc_gc_root_copy_lease", "pcc_gc_root_move", "pcc_gc_root_copy_borrowed_lease",
@@ -46,6 +49,10 @@ class HandoffModel(Model):
         self.references[obj] = self.references.get(obj, 0) + 1
         self.roots.add(slot)
         return slot
+
+    def refcount_incref(self, obj):
+        self.references[obj] = self.references.get(obj, 0) + 1
+        return self.references[obj]
 
     def empty(self, slot=90000):
         self.store(slot, 0, 0)
@@ -179,32 +186,6 @@ def test_alias_copies_have_independent_counts_despite_callback_unpin():
     assert model.release(second, 1) == 0 and model.pinned() == 0
 
 
-def test_move_publishes_caller_output_before_unlock_without_new_owner():
-    model = HandoffModel()
-    source, destination = model.object(), model.empty()
-    token = model.acquire(source)
-    before = dict(model.references)
-    observed = []
-    model.on_unlock = lambda: observed.append((
-        model.load(source, 0), model.load(destination, 0), model.count(),
-    ))
-    assert model.move(destination, source) == 0
-    assert observed == [(0, 1000, 1)]
-    assert model.references == before
-    assert model.release(destination, token) == 0
-    assert model.active() == 0
-
-
-def test_move_reloads_after_contended_lock_before_publishing():
-    model = HandoffModel()
-    source = model.object()
-    model.object(2000)
-    destination = model.empty()
-    model.on_lock = lambda: model.store(source, 0, 2000)
-    assert model.move(destination, source) == 0
-    assert model.load(source, 0) == 0 and model.load(destination, 0) == 2000
-
-
 @pytest.mark.parametrize("value", [0, 7])
 def test_empty_and_tagged_source_need_no_counted_lease(value):
     model = HandoffModel()
@@ -229,25 +210,6 @@ def test_handoff_abi_returns_only_scalar_status_and_tokens():
                      if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
             assert "pcc_gc_pin" not in calls
             assert "pcc_gc_take_pinned_slot" not in calls
-
-
-def test_borrowed_copy_never_resolves_source_as_an_owning_root():
-    model = HandoffModel()
-    source, destination = model.object(), model.empty()
-    assert model.copy_borrowed(destination, source) == 1
-    assert ("borrowed_reload", source) in model.events
-    assert ("reload", source) not in model.events
-    assert model.references[1000] == 2 and model.count() == 1
-    assert model.release(destination, 1) == 0
-
-
-def test_borrowed_copy_failure_rolls_back_destination_reference():
-    model = HandoffModel()
-    source, destination = model.object(), model.empty()
-    model.store(model.nodes[1000], 80, 2**63 - 1)
-    assert model.copy_borrowed(destination, source) == -2
-    assert model.load(source, 0) == 1000 and model.load(destination, 0) == 0
-    assert model.references[1000] == 1 and model.active() == 0
 
 
 class SpecialCallModel(HandoffModel):
@@ -768,16 +730,6 @@ def test_public_raw_call_retains_existing_metaclass_semantics():
     assert seen == [(1000, 2000, 3000)]
 
 
-@pytest.mark.parametrize("method", ["copy", "copy_borrowed"])
-def test_copy_store_plan_uses_backend_after_contended_lock_transition(method):
-    model = HandoffModel(backend=3)
-    source, destination = model.object(), model.empty()
-    model.on_lock = lambda: model.store("pcc_gc_backend_selected", 0, 4)
-    assert getattr(model, method)(destination, source) == 1
-    assert set(model.plan_backends.values()) == {4}
-    assert model.release(destination, 1) == 0
-
-
 def test_namespace_lookup_heals_key_as_an_owning_slot_before_matching():
     model = SpecialCallModel()
     function = model.function(lambda receiver: 53)
@@ -833,26 +785,6 @@ def test_namespace_lookup_heals_attrs_as_an_owning_slot_before_key_scan():
     assert model.references[old_attrs] == 0 and model.references[new_attrs] == 1
 
 
-def test_owned_callback_result_publication_has_barrier_while_lease_is_live():
-    model = SpecialCallModel()
-    value = model.make(model.abi.PY_TYPE_LIST)
-    slots = model.allocate(14 * 8)
-    tokens = model.allocate(14 * 8)
-    model.zero(slots, 0, 14 * 8)
-    model.zero(tokens, 0, 14 * 8)
-    result_slot = slots + 12 * 8
-    model.empty(result_slot)
-    model.store(result_slot, 0, value)
-    barriers = []
-    def barrier(owner, slot, current):
-        assert model.depth > 0 and model.count(value) == 1
-        barriers.append((owner, slot, current))
-    model.ns["pcc_gc_note_slot_write_barrier"] = barrier
-    assert model.ns["_special_adopt"](slots, tokens, 12) == 0
-    assert barriers == [(0, result_slot, value)]
-    assert model.release(result_slot, model.load(tokens, 12 * 8)) == 0
-
-
 def test_extension_callable_never_uses_native_instance_class_layout():
     model = SpecialCallModel()
     extension = model.make(model.abi.PY_TYPE_CEXT_TAG_BASE)
@@ -887,38 +819,3 @@ def test_selected_metaclass_call_consumes_and_restores_deferred_context(failure)
     assert model.load(output) == (0 if failure else 63)
     assert model.load("pcc_native_callable_sync_context") == 0
     assert not model.registered and model.active() == 0
-
-
-def test_shared_destination_moves_serialize_without_losing_a_source():
-    model = HandoffModel()
-    first = model.empty(90008)
-    second = model.empty(90016)
-    destination = model.empty(90000)
-    model.store(first, 0, 7)
-    model.store(second, 0, 13)
-    load = model.load
-    pending = model.pending_exception
-    armed = [True]
-    second_status = []
-
-    def competing_move():
-        second_status.append(model.move(destination, second))
-
-    def observe_read(base, offset=0):
-        value = load(base, offset)
-        if base == destination and offset == 0 and armed[0]:
-            armed[0] = False
-            # A competitor arrives after the empty read. The public entry's
-            # graph transaction must delay it until the first move commits.
-            if model.depth:
-                model.on_unlock = competing_move
-            else:
-                competing_move()
-        return value
-
-    model.ns['load_ptr'] = observe_read
-    assert model.move(destination, first) == 0
-    assert second_status == [-4]
-    assert model.load(destination) == 7
-    assert model.load(first) == 0 and model.load(second) == 13
-    assert model.pending_exception is pending

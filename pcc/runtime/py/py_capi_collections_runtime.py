@@ -7,6 +7,14 @@ reference contracts and exposes the exact scalar C signatures extensions use.
 
 __pcc_runtime_port__ = True
 
+from pcc.runtime.py.py_abi_constants import (
+    PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
+    PY_TYPE_LIST,
+    PY_TYPE_TUPLE,
+)
+
 from pcc.extern import (
     c_abi_typed_export,
     c_abi_variadic_export,
@@ -18,6 +26,7 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     cstr,
+    global_addr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -37,7 +46,6 @@ from pcc.unsafe import (
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -49,11 +57,34 @@ py_tuple_set_item = extern(
     "py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void
 )
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+# A tuple subclass instance is a native instance that holds its tuple in a
+# payload slot: py_tuple_check accepts it, and py_tuple_payload borrows the
+# exact tuple behind it (the tuple itself for an exact one).
+py_tuple_check = extern("py_tuple_check", (c_ptr,), c_int64)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+# A list subclass instance holds its items in a list of its own:
+# py_list_check accepts it, and py_list_payload borrows that list (the list
+# itself for an exact one), which every PyList_* call below acts on.
+py_list_check = extern("py_list_check", (c_ptr,), c_int64)
+py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
+PyObject_GetIter = extern("PyObject_GetIter", (c_ptr,), c_ptr)
+PyIter_Next = extern("PyIter_Next", (c_ptr,), c_ptr)
+PyUnicode_Check = extern("PyUnicode_Check", (c_ptr,), c_int32)
+pcc_capi_raise_type_named = extern(
+    "pcc_capi_raise_type_named", (c_int64, c_ptr, c_ptr, c_ptr), c_void
+)
 pcc_gc_store_ptr = extern(
     "pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void
 )
@@ -73,23 +104,26 @@ def _is_exact_type(obj, expected_tag: int) -> int:
 
 @c_abi_typed_export("PyTuple_Size", "i64", ("ptr",))
 def PyTuple_Size(obj) -> int:
-    if _is_exact_type(obj, 7) == 0:
+    # A tuple subclass instance answers with its tuple, as in CPython.
+    items = py_tuple_payload(obj)
+    if ptr_is_null(items):
         _raise_collection(3, cstr("expected tuple"))
         return -1
-    return py_tuple_len(obj)
+    return py_tuple_len(items)
 
 
 @c_abi_typed_export("PyTuple_GetItem", "ptr", ("ptr", "i64"))
 def PyTuple_GetItem(obj, index: int):
-    if _is_exact_type(obj, 7) == 0:
+    # The item is borrowed from the tuple obj holds, which outlives it.
+    items = py_tuple_payload(obj)
+    if ptr_is_null(items):
         _raise_collection(3, cstr("expected tuple"))
         return null()
-    item = py_tuple_get(obj, index)
+    item = py_tuple_get(items, index)
     if ptr_is_null(item):
         _raise_collection(7, cstr("tuple index out of range"))
         return null()
     # py_tuple_get returns owned; PyTuple_GetItem returns borrowed.
-    pcc_gc_pin(item)
     py_decref(item)
     return item
 
@@ -104,6 +138,8 @@ def PyTuple_New(size: int):
 
 @c_abi_typed_export("PyTuple_SetItem", "i32", ("ptr", "i64", "ptr"))
 def PyTuple_SetItem(obj, index: int, value) -> int:
+    # Exact tuples only: a subclass instance's tuple may be shared with
+    # other objects, so filling it in place could change them too.
     if _is_exact_type(obj, 7) == 0 or ptr_is_null(value):
         _raise_collection(3, cstr("invalid PyTuple_SetItem call"))
         return -1
@@ -144,7 +180,11 @@ def PyTuple_Pack(size: int):
 
 @c_abi_typed_export("PyTuple_Check", "i32", ("ptr",))
 def PyTuple_Check(obj) -> int:
-    return _is_exact_type(obj, 7)
+    # Tuple subclass instances too, as CPython's Py_TPFLAGS_TUPLE_SUBCLASS
+    # test; PyTuple_CheckExact below takes tuple itself only.
+    if py_tuple_check(obj) != 0:
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PyTuple_CheckExact", "i32", ("ptr",))
@@ -171,7 +211,8 @@ def PyList_New(size: int):
 
 @c_abi_typed_export("PyList_SetItem", "i32", ("ptr", "i64", "ptr"))
 def PyList_SetItem(obj, index: int, value) -> int:
-    if _is_exact_type(obj, 5) == 0 or ptr_is_null(value):
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj) or ptr_is_null(value):
         _raise_collection(3, cstr("invalid PyList_SetItem call"))
         return -1
     size: int = load_i64(obj, 16)
@@ -187,7 +228,8 @@ def PyList_SetItem(obj, index: int, value) -> int:
 
 @c_abi_typed_export("PyList_GetItem", "ptr", ("ptr", "i64"))
 def PyList_GetItem(obj, index: int):
-    if _is_exact_type(obj, 5) == 0:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj):
         _raise_collection(3, cstr("expected list"))
         return null()
     item = py_list_get(obj, index)
@@ -195,14 +237,14 @@ def PyList_GetItem(obj, index: int):
         _raise_collection(7, cstr("list index out of range"))
         return null()
     # py_list_get returns owned; PyList_GetItem returns borrowed.
-    pcc_gc_pin(item)
     py_decref(item)
     return item
 
 
 @c_abi_typed_export("PyList_GetItemRef", "ptr", ("ptr", "i64"))
 def PyList_GetItemRef(obj, index: int):
-    if _is_exact_type(obj, 5) == 0:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj):
         _raise_collection(3, cstr("expected list"))
         return null()
     item = py_list_get(obj, index)
@@ -213,7 +255,8 @@ def PyList_GetItemRef(obj, index: int):
 
 @c_abi_typed_export("PyList_Size", "i64", ("ptr",))
 def PyList_Size(obj) -> int:
-    if _is_exact_type(obj, 5) == 0:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj):
         _raise_collection(3, cstr("expected list"))
         return -1
     return py_list_len(obj)
@@ -221,7 +264,8 @@ def PyList_Size(obj) -> int:
 
 @c_abi_typed_export("PyList_Append", "i32", ("ptr", "ptr"))
 def PyList_Append(obj, value) -> int:
-    if _is_exact_type(obj, 5) == 0 or ptr_is_null(value):
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj) or ptr_is_null(value):
         _raise_collection(3, cstr("invalid PyList_Append call"))
         return -1
     py_list_append(obj, value)
@@ -232,7 +276,8 @@ def PyList_Append(obj, value) -> int:
 
 @c_abi_typed_export("PyList_AsTuple", "ptr", ("ptr",))
 def PyList_AsTuple(obj):
-    if _is_exact_type(obj, 5) == 0:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj):
         _raise_collection(3, cstr("expected list"))
         return null()
     size: int = py_list_len(obj)
@@ -254,7 +299,9 @@ def PyList_AsTuple(obj):
 
 @c_abi_typed_export("PyList_Check", "i32", ("ptr",))
 def PyList_Check(obj) -> int:
-    return _is_exact_type(obj, 5)
+    if py_list_check(obj) != 0:
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PyList_CheckExact", "i32", ("ptr",))
@@ -283,7 +330,6 @@ def PyBytes_AsString(obj):
     if _is_exact_type(obj, 17) == 0:
         _raise_collection(3, cstr("expected bytes"))
         return null()
-    pcc_gc_pin(obj)
     return ptr_add(obj, 24)
 
 
@@ -303,7 +349,6 @@ def PyBytes_AsStringAndSize(obj, buffer, length) -> int:
                 _raise_collection(2, cstr("embedded null byte"))
                 return -1
             index = index + 1
-    pcc_gc_pin(obj)
     store_ptr(buffer, 0, data)
     if not ptr_is_null(length):
         store_i64(length, 0, size)
@@ -326,3 +371,73 @@ def PyBytes_Check(obj) -> int:
 @c_abi_typed_export("PyBytes_CheckExact", "i32", ("ptr",))
 def PyBytes_CheckExact(obj) -> int:
     return _is_exact_type(obj, 17)
+
+
+@c_abi_typed_export("PyBytes_FromObject", "ptr", ("ptr",))
+def PyBytes_FromObject(obj):
+    # CPython: bytes itself, then a buffer, a list, a tuple or any iterable
+    # of ints; str and non-iterables are refused, unlike bytes(n).
+    if ptr_is_null(obj):
+        _raise_collection(64, cstr("bad argument to internal function"))  # SystemError
+        return null()
+    if _is_exact_type(obj, PY_TYPE_BYTES) != 0:
+        py_incref(obj)
+        return obj
+    if (
+        PyObject_CheckBuffer(obj) != 0
+        or _is_exact_type(obj, PY_TYPE_LIST) != 0
+        or _is_exact_type(obj, PY_TYPE_TUPLE) != 0
+    ):
+        return py_bytes_from_obj(obj)
+    if PyUnicode_Check(obj) == 0:
+        iterator = PyObject_GetIter(obj)
+        if not ptr_is_null(iterator):
+            # py_bytes_from_obj reads lists and tuples, not iterators.
+            items = py_list_new(0)
+            if ptr_is_null(items):
+                py_decref(iterator)
+                return null()
+            item = PyIter_Next(iterator)
+            while not ptr_is_null(item):
+                py_list_append(items, item)
+                py_decref(item)
+                item = PyIter_Next(iterator)
+            py_decref(iterator)
+            if py_err_occurred() != 0:
+                py_decref(items)
+                return null()
+            out = py_bytes_from_obj(items)
+            py_decref(items)
+            return out
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) == 0:
+            return null()  # not a TypeError: keep it
+        py_clear_exception()
+    pcc_capi_raise_type_named(3, cstr("cannot convert '"), obj, cstr("' object to bytes"))
+    return null()
+
+
+@c_abi_typed_export("PyByteArray_Check", "i32", ("ptr",))
+def PyByteArray_Check(obj) -> int:
+    return _is_exact_type(obj, PY_TYPE_BYTEARRAY)
+
+
+@c_abi_typed_export("PyByteArray_CheckExact", "i32", ("ptr",))
+def PyByteArray_CheckExact(obj) -> int:
+    return _is_exact_type(obj, PY_TYPE_BYTEARRAY)
+
+
+@c_abi_typed_export("PyByteArray_AsString", "ptr", ("ptr",))
+def PyByteArray_AsString(obj):
+    # The live, NUL-terminated payload, writable as CPython's ob_start is.
+    if _is_exact_type(obj, PY_TYPE_BYTEARRAY) == 0:
+        _raise_collection(3, cstr("expected bytearray"))
+        return null()
+    return py_bytes_data_ptr(obj)
+
+
+@c_abi_typed_export("PyByteArray_Size", "i64", ("ptr",))
+def PyByteArray_Size(obj) -> int:
+    if _is_exact_type(obj, PY_TYPE_BYTEARRAY) == 0:
+        _raise_collection(3, cstr("expected bytearray"))
+        return -1
+    return load_i64(obj, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)

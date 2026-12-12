@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
+from tests.python.runtime_body_model import load_functions
 
 
 PORT = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_set.py"
@@ -27,8 +28,11 @@ def _compile_set_call_model(source, filename):
     """
     tree = ast.parse(source)
     names = {"_ptr_is_set", "_perturb_shift5", "_rehash_find_empty_slot",
-             "_entry_key", "_set_read_reload_root", "_set_remove_rooted_slot",
-             "_set_add_rooted_slot"}
+             "_entry_key", "_set_remove_rooted_slot",
+             "_set_add_rooted_slot", "_set_table_lock", "_set_table_unlock",
+             "_set_graph_table_lock", "_set_graph_table_unlock",
+             "_set_graph_table_lock_pair", "_set_graph_table_unlock_pair",
+             "_set_is_frozen", "_set_freeze"}
     body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
             and (node.name.startswith("_set_call_") or node.name in names
                  or node.name == "py_set_call_method_slots")]
@@ -53,6 +57,8 @@ class Object(Block):
         self.value, self.tag = value, tag
         self.alive, self.leases, self.refs = True, 0, 1
         self.fields[abi.PYOBJECTHEADER_TYPE_TAG_OFFSET] = tag
+        # Header flags: a set is a frozenset when PY_FLAG_SET_FROZEN is set.
+        self.fields[abi.PYOBJECTHEADER_FLAGS_OFFSET] = 0
 
 
 class Memory:
@@ -62,15 +68,22 @@ class Memory:
         self.depth, self.moves, self.copies, self.collections = 0, 0, 0, 0
         self.roots, self.objects, self.error = {}, [], None
         self.root_groups = {}
+        self.pending_frames = {}
         self.on_equal = None
         self.fail_register, self.fail_allocation = fail_register, fail_allocation
         self.registrations, self.allocations = 0, 0
+        # pcc_gc_list_container_mode: 0 models the graph lock alone; 1 adds
+        # the sets' container locks inside it (test_set_container_lock.py).
+        self.mode = Block()
+        self.mode.fields[0] = 0
+        self.container_held = []
         self.dummy = object()
         self.none = self.make(None, 0)
         self.none.leases = 1000  # immortal static singleton
         ns = {name: getattr(abi, name) for name in (
             "PYOBJECTHEADER_TYPE_TAG_OFFSET", "PYTUPLEOBJECT_ITEMS_OFFSET",
-            "PYTUPLEOBJECT_LEN_OFFSET", "PY_TYPE_SET")}
+            "PYTUPLEOBJECT_LEN_OFFSET", "PY_TYPE_SET", "PYOBJECTHEADER_FLAGS_OFFSET",
+            "PY_FLAG_SET_FROZEN")}
         ns.update({
             "stack_alloc": lambda _n: Block(), "malloc": lambda _n: Block(),
             "memset": self.memset, "free": lambda _: None,
@@ -94,6 +107,22 @@ class Memory:
             "pcc_gc_foreign_lease_acquire": self.acquire,
             "pcc_gc_foreign_lease_release": self.release,
             "pcc_gc_store_root": self.store_root,
+            "pcc_gc_root_copy_owned_prepare_locked": self.copy_owned_prepare,
+            "pcc_gc_store_root_plan_finish": self.copy_finish,
+            "pcc_gc_note_store": lambda: self.require_lock(),
+            "atomic_store_i64": lambda p, o, v, order: self.write(p, o, v),
+            "atomic_rmw_i32": self.atomic_or,
+            "py_set_len": lambda obj: self.read(obj, 16),
+            "pcc_gc_note_slot_write_barrier": self.exchange_barrier,
+            "global_addr": lambda name: (
+                self.mode if name == "pcc_gc_list_container_mode"
+                else 1 if name == "pcc_set_bulk_pending_map" else None),
+            "pcc_container_lock": lambda obj: self.container_lock([obj]),
+            "pcc_container_unlock": lambda obj: self.container_unlock([obj]),
+            "pcc_container_lock_pair": lambda a, b: self.container_lock([a, b]),
+            "pcc_container_unlock_pair": lambda a, b: self.container_unlock([a, b]),
+            "pcc_gc_frame_enter": self.pending_enter, "pcc_gc_frame_leave": self.pending_leave,
+            "py_tls_exc_swap_slot": self.pending_swap,
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
             "py_err_occurred": lambda: int(self.error is not None),
@@ -106,7 +135,7 @@ class Memory:
             "py_dict_len": lambda obj: len(obj.value),
             "py_set_new": self.new_set, "py_obj_iter": self.iterate,
             "py_obj_next": self.next, "py_obj_hash": self.hash,
-            "py_obj_eq": self.equal, "pcc_gc_backend": lambda: 4,
+            "py_obj_eq": self.equal, "pcc_gc_backend": lambda: 0,
             "_alloc_entries": lambda _capacity: Block(),
             "_maybe_grow": lambda owner: None,
             "_rehash": self.rehash,
@@ -152,6 +181,12 @@ class Memory:
     def location(ptr, offset):
         return (ptr.block, ptr.offset + offset) if isinstance(ptr, Ptr) else (ptr, offset)
 
+    def atomic_or(self, op, ptr, offset, value, _order):
+        assert op == "or"
+        old = self.read(ptr, offset)
+        self.write(ptr, offset, old | value)
+        return old
+
     def read(self, ptr, offset):
         block, offset = self.location(ptr, offset)
         assert not isinstance(block, Object) or block.alive, "read from stale object"
@@ -167,30 +202,11 @@ class Memory:
             self.write(block, offset, None)
 
     def collect(self, phase):
+        """A collection point. The one collector moves no object (item 2
+        (d)), so it only records that the selected phase was reached."""
         if self.depth or phase != self.phase:
             return
         self.collections += 1
-        mapping = {}
-        for old in list(self.objects):
-            if old.alive and not old.leases:
-                new = self.make(old.value, old.tag)
-                new.fields, new.refs = old.fields.copy(), old.refs
-                old.alive, old.refs = False, 0
-                mapping[old] = new
-                self.moves += 1
-        for slot in self.roots.values():
-            value = self.read(slot, 0)
-            if value in mapping if isinstance(value, Object) else False:
-                self.write(slot, 0, mapping[value])
-        for obj in self.objects:
-            if obj.alive:
-                for offset, value in list(obj.fields.items()):
-                    if isinstance(value, Object) and value in mapping:
-                        obj.fields[offset] = mapping[value]
-                    elif isinstance(value, Block) and not isinstance(value, Object):
-                        for child_offset, child in list(value.fields.items()):
-                            if isinstance(child, Object) and child in mapping:
-                                value.fields[child_offset] = mapping[child]
 
     def register(self, slot):
         self.collect("register")
@@ -232,12 +248,63 @@ class Memory:
             del self.roots[handle]
 
     def lock(self):
+        # A container lock holder never takes the graph lock.
+        assert not self.container_held
         self.collect("lock")
         self.depth += 1
+
+    def container_lock(self, objs):
+        # Sets lock their table inside the graph lock, one stripe set at a time.
+        assert self.depth > 0 and not self.container_held
+        self.container_held = objs
+
+    def container_unlock(self, objs):
+        assert self.container_held == objs
+        self.container_held = []
 
     def unlock(self):
         self.depth -= 1
         assert self.depth >= 0
+
+    def pending_enter(self, count, base):
+        assert count == 1 and self.read(base, 0) is None
+        handle = object()
+        self.roots[handle] = base
+        self.pending_frames[base] = handle
+        self.collect("register")
+
+    def pending_leave(self, base):
+        self.collect("unregister")
+        self.unregister(self.pending_frames.pop(base))
+
+    def pending_swap(self, slot):
+        value = self.read(slot, 0)
+        self.write(slot, 0, self.error)
+        self.error = value
+
+    def require_lock(self):
+        assert self.depth > 0
+
+    def exchange_barrier(self, owner, slot, value):
+        self.require_lock()
+        if isinstance(value, Object):
+            assert value.alive
+        if owner is None:
+            location = self.location(slot, 0)
+            assert any(location == self.location(root, 0) for root in self.roots.values())
+        else:
+            assert owner.alive and owner.leases > 0
+
+    def copy_owned_prepare(self, destination, source, plan):
+        self.require_lock()
+        # Production retain-only preparation is not an address lease.
+        assert self.read(destination, 0) is None
+        value = self.ns["pcc_gc_resolve_root_slot_unlocked"](source, 0)
+        if isinstance(value, Object):
+            assert value.alive
+            value.refs += 1
+        self.write(destination, 0, value)
+        return 0
 
     def copy(self, destination, source):
         assert self.depth == 0, "copy finish must not run in an outer graph transaction"
@@ -309,6 +376,7 @@ class Memory:
             return None
         obj = self.make(None, abi.PY_TYPE_SET)
         obj.fields.update({16: 0, 24: 32, 32: 0, 40: Block()})
+        self.write(obj.fields[40], 32 * 16, 0)  # private table version
         return obj
 
     def iterate(self, obj):
@@ -378,59 +446,6 @@ class Memory:
         target.fields[16] -= 1
         return 1
 
-    def install_owning_forwarding(self, old, new, backend=3):
-        """Run the production resolver/copy-prepare with explicit old owners.
-
-        A borrowed load intentionally rewrites without a reference transfer.
-        Calling it first therefore makes the old binder fail the count oracle.
-        """
-        forwarding, selected = Block(), Block()
-        forwarding.fields[8], selected.fields[0] = new, backend
-        old.fields[12], new.fields[12] = 2048, 0
-        old.refs, new.refs = (1, 0) if backend == 3 else (0, 1)
-        transfers = []
-
-        def borrowed_load(_owner, slot):
-            value = self.read(slot, 0)
-            if value is old:
-                self.write(slot, 0, new)
-                return new
-            return value
-
-        def change_ref(value, delta):
-            transfers.append((value, delta))
-            value.refs += delta
-            assert value.refs >= 0
-
-        def acquire_resolving(slot):
-            self.ns["pcc_gc_resolve_root_slot_unlocked"](slot, 0)
-            return self.acquire(slot)
-
-        self.ns.update({
-            "i64": int,
-            "pcc_gc_object_is_known_no_lock": lambda value: 0,
-            "pcc_gc_forwarding_index_find": lambda value: forwarding if value is old else None,
-            "global_addr": lambda name: selected,
-            "py_incref": lambda value: change_ref(value, 1),
-            "py_decref": lambda value: change_ref(value, -1),
-            "pcc_gc_load_ptr": borrowed_load,
-            "_gc_backend_fast": lambda: backend,
-            "pcc_gc_store_root_plan_init": lambda plan, value: self.plan_init(plan, None, value),
-            "pcc_gc_store_root_plan_commit_locked": lambda plan, slot, value: self.plan_commit(plan, None, slot, value, None),
-            "pcc_gc_store_root_plan_finish": self.plan_finish,
-            "pcc_gc_foreign_lease_acquire": acquire_resolving,
-        })
-        for name, functions in (
-            ("freestanding_gc_root_operations.py", {"pcc_gc_resolve_root_slot_unlocked"}),
-            ("py_obj.py", {"pcc_gc_root_copy_lease_prepare_locked", "pcc_gc_root_copy_lease_finish"}),
-        ):
-            path = PORT.with_name(name)
-            tree = ast.parse(path.read_text())
-            body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in functions]
-            for node in body:
-                node.decorator_list = []
-            exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), self.ns)
-        return transfers
 
     def rehash(self, obj, needed):
         raise AssertionError("fixture should not require capacity growth")
@@ -539,10 +554,38 @@ def test_set_call_slot_movement(method, args, expected, phase):
         assert memory.collections == 0
         return
     assert memory.collections > 0
-    # A callback can find every live object leased (symmetric difference
-    # during its deduplication pass); attempting GC then correctly moves none.
-    if phase != "callback":
-        assert memory.moves > 0
+    # One collector: the collection point moves no object (item 2 (d)).
+    assert memory.moves == 0
+
+
+@pytest.mark.parametrize("method,args,expected", [
+    (0, ([2, 3], [4]), {1, 2, 3, 4}),
+    (1, ([2, 3], [2, 4]), {2}),
+    (2, ([1], [8]), {2}),
+    (3, ([2, 3], [4]), {1, 2, 3, 4}),
+    (4, ([2, 3], [2, 4]), {2}),
+    (5, ([1], [8]), {2}),
+    (6, ([2, 2, 3, 3],), {1, 3}),
+    (7, ([2, 2, 3, 3],), {1, 3}),
+])
+def test_set_call_container_mode_locks_tables_inside_the_graph_lock(method, args, expected):
+    # In container mode each table section also holds its set's container
+    # lock (a replacement holds the pair), nested in the graph lock. The
+    # lock doubles check that order; the results do not change.
+    memory = Memory("register")
+    memory.mode.fields[0] = 1
+    taken = []
+    lock = memory.container_lock
+    def recording(objs):
+        taken.append(len(objs))
+        lock(objs)
+    memory.container_lock = recording
+    status, receiver, result = memory.call(method, {1, 2}, args)
+    assert status == 0 and memory.error is None
+    mutating = method in (3, 4, 5, 7)
+    assert receiver == (expected if mutating else {1, 2})
+    assert result == (None if mutating else expected)
+    assert taken and not memory.container_held and memory.depth == 0
 
 
 @pytest.mark.parametrize("failure", (1, 2, 3, 4, 5))
@@ -651,46 +694,6 @@ def test_set_call_removal_revalidates_candidate_at_commit(kind):
     status, receiver, result = memory.call(5, {original}, ([original],))
     assert interleaved and status == 0 and result is None
     assert receiver == {replacement}
-
-
-@pytest.mark.parametrize("path", ("source", "candidate", "replacement"))
-@pytest.mark.parametrize("backend", (3, 4))
-def test_set_call_forwarded_key_preserves_owning_references(path, backend):
-    memory = Memory("none")
-    key = Collision(1)
-    old = memory.wrap(key)
-    new = memory.wrap(key)
-    transfers = memory.install_owning_forwarding(old, new, backend)
-    slots, tokens = Block(), Block()
-    for index in range(10):
-        memory.write(slots, index * 8, None)
-        memory.write(tokens, index * 8, -1)
-        memory.roots[object()] = memory.add(slots, index * 8)
-    target, source = memory.new_set(), memory.new_set()
-    memory.write(slots, 0, target)
-    memory.write(slots, 8, source)
-    target.leases, source.leases = 1, 1
-    owner = target if path == "candidate" else source
-    memory.write(owner.fields[40], 16, 1)
-    memory.write(owner.fields[40], 24, old)
-    owner.fields[16], owner.fields[32] = 1, 1
-
-    if path == "candidate":
-        item = memory.wrap(Collision(1))
-        item.leases = 1
-        memory.write(slots, 56, item)
-        assert memory.ns["_set_call_lookup"](slots, tokens, 0, 1, 0) == 1
-        expected_refs = 1
-    elif path == "source":
-        assert memory.ns["_set_call_apply"](slots, tokens, 0, 1, 0) == 1
-        expected_refs = 2  # Original source owner and the newly inserted key.
-    else:
-        assert memory.ns["_set_call_replace"](slots, 0, 1) == 1
-        expected_refs = 2
-    assert memory.depth == 0 and memory.error is None
-    assert memory.read(owner.fields[40], 24) is new
-    assert old.refs == 0 and new.refs == expected_refs
-    assert transfers == ([(new, 1), (old, -1)] if backend == 3 else [])
 
 
 def test_set_call_insert_commits_before_another_mutator_reuses_earlier_tombstone():

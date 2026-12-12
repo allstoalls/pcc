@@ -7,10 +7,27 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrType, Subscript, TupleExpr, TupleType
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, BUILTIN_CLASS_KINDS, builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE
-from pcc.frontends.python.codegen.hoist_boxing import CELL_READ
+from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BOOL,
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
+    PY_TYPE_COMPLEX,
+    PY_TYPE_DICT,
+    PY_TYPE_FLOAT,
+    PY_TYPE_FUNC,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_INT,
+    PY_TYPE_LIST,
+    PY_TYPE_MEMORYVIEW,
+    PY_TYPE_NONE,
+    PY_TYPE_SET,
+    PY_TYPE_STR,
+    PY_TYPE_TUPLE,
+    PY_TYPE_USER_CLASS_START,
+)
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 
 _I1 = ir.IntType(1)
@@ -26,6 +43,7 @@ _BUILTIN_TYPE_MATCHERS = {
     "dict": DictType,
     "tuple": TupleType,
     "set": SetType,
+    "frozenset": SetType,
     "bytes": BytesType,
     "bytearray": ByteArrayType,
     "NoneType": NoneType,
@@ -40,6 +58,8 @@ _BUILTIN_TYPE_TAGS = {
     "dict": PY_TYPE_DICT,
     "tuple": PY_TYPE_TUPLE,
     "set": PY_TYPE_SET,
+    # A frozenset is a set object; the frozen header bit tells them apart.
+    "frozenset": PY_TYPE_SET,
     "FunctionType": PY_TYPE_FUNC,
     "bytes": PY_TYPE_BYTES,
     "bytearray": PY_TYPE_BYTEARRAY,
@@ -86,14 +106,18 @@ def compile_time_isinstance_impl(
         return None
     matcher = _BUILTIN_TYPE_MATCHERS[class_ident]
     ty = obj_expr.ty
-    # ClassType describes the Python class, not an exact builtin layout.
-    # Native immutable subclasses keep that class and are checked by the
-    # subclass-aware runtime predicates below.
-    if isinstance(ty, DynType) or (class_ident in ("str", "tuple") and isinstance(ty, ClassType)):
+    # ClassType describes the Python class, not an exact builtin layout: a
+    # user class may subclass the builtin (class D(dict)), so its instances
+    # are checked by the subclass-aware runtime predicates below.
+    if isinstance(ty, (DynType, ClassType)):
         return None
     # bool is a subclass of int.
     if class_ident == "int" and isinstance(ty, BoolType):
         return ir.Constant(_I1, 1)
+    if matcher is SetType and isinstance(ty, SetType):
+        # set and frozenset are distinct types over one projection.
+        frozen = ty.name == "frozenset"
+        return ir.Constant(_I1, 1 if frozen == (class_ident == "frozenset") else 0)
     return ir.Constant(_I1, 1 if isinstance(ty, matcher) else 0)
 
 
@@ -130,16 +154,24 @@ def emit_builtin_runtime_isinstance_impl(
         [obj_val],
         name=host._fresh("obj.type_tag"),
     )
-    # The runtime predicate borrows. An enclosing tuple check supplies its
-    # own operand and retires it after all members have inspected it.
-    if evaluated_operand:
-        host._gc_release_if_owned(obj_val, obj_expr)
     matched = host.builder.icmp_signed(
         "==",
         actual,
         ir.Constant(_I64, tag),
         name=host._fresh("builtin.isinstance"),
     )
+    if class_ident in ("set", "frozenset"):
+        # A frozenset is a set object with the frozen header bit: the tag
+        # alone does not tell them apart. py_set_is_frozen only reads it.
+        frozen = host.builder.call(
+            host.runtime["py_set_is_frozen"], [obj_val],
+            name=host._fresh("builtin.isinstance.frozen"),
+        )
+        kind = host.builder.icmp_signed(
+            "!=" if class_ident == "frozenset" else "==", frozen, ir.Constant(_I64, 0),
+            name=host._fresh("builtin.isinstance.set_kind"),
+        )
+        matched = host.builder.and_(matched, kind, name=host._fresh("builtin.isinstance.set"))
     if class_ident == "int":
         # bool is a subclass of int.
         is_bool = host.builder.icmp_signed(
@@ -147,7 +179,57 @@ def emit_builtin_runtime_isinstance_impl(
             name=host._fresh("builtin.isinstance.bool"),
         )
         matched = host.builder.or_(matched, is_bool, name=host._fresh("builtin.isinstance.int"))
+    if class_ident in _SUBCLASSABLE_BUILTINS:
+        matched = _emit_user_subclass_isinstance(host, obj_val, actual, tag, matched)
+    # The runtime predicates borrow. An enclosing tuple check supplies its
+    # own operand and retires it after all members have inspected it.
+    if evaluated_operand:
+        host._gc_release_if_owned(obj_val, obj_expr)
     return matched
+
+
+# Builtin types a Python class may subclass whose own instances answer by tag
+# (str and tuple use their subclass-aware runtime predicates instead).
+_SUBCLASSABLE_BUILTINS = ("int", "float", "list", "dict", "set", "bytes", "bytearray", "complex")
+
+
+def _emit_user_subclass_isinstance(host, obj_val, actual, tag: int, matched):
+    """``matched``, or for a user-class instance its MRO answer.
+
+    An instance of ``class D(dict)`` has an instance tag, and its class's MRO
+    names the builtin type object; only that case leaves the inline compare.
+    """
+    is_instance = host.builder.icmp_signed(
+        "==", actual, ir.Constant(_I64, PY_TYPE_INSTANCE),
+        name=host._fresh("builtin.isinstance.instance"),
+    )
+    is_user_class = host.builder.icmp_signed(
+        ">=", actual, ir.Constant(_I64, PY_TYPE_USER_CLASS_START),
+        name=host._fresh("builtin.isinstance.user_class"),
+    )
+    user = host.builder.or_(is_instance, is_user_class, name=host._fresh("builtin.isinstance.user"))
+    unmatched = host.builder.xor(matched, ir.Constant(_I1, 1), name=host._fresh("builtin.isinstance.miss"))
+    ask = host.builder.and_(unmatched, user, name=host._fresh("builtin.isinstance.ask"))
+    fn = host.current_function
+    inline_block = host.builder._block
+    mro_block = fn.append_basic_block(name=host._fresh("builtin.isinstance.mro"))
+    done_block = fn.append_basic_block(name=host._fresh("builtin.isinstance.done"))
+    host.builder.cbranch(ask, mro_block, done_block)
+    host.builder.position_at_end(mro_block)
+    cls_val = host.builder.call(
+        host.runtime["py_builtin_type_for_tag"], [ir.Constant(_I64, tag)],
+        name=host._fresh("builtin.isinstance.class"),
+    )
+    raw = host.builder.call(host.runtime["py_obj_isinstance"], [obj_val, cls_val])
+    host.builder.call(host.runtime["py_decref"], [cls_val])
+    by_mro = host.builder.icmp_signed("!=", raw, ir.Constant(_I64, 0), name=host._fresh("builtin.isinstance.by_mro"))
+    mro_exit = host.builder._block
+    host.builder.branch(done_block)
+    host.builder.position_at_end(done_block)
+    result = host.builder.phi(_I1, name=host._fresh("builtin.isinstance.result"))
+    result.add_incoming(matched, inline_block)
+    result.add_incoming(by_mro, mro_exit)
+    return result
 
 
 def ir_scaffold_class_symbol_impl(host, expr: Expr) -> Optional[str]:
@@ -259,8 +341,8 @@ def _isinstance_classinfo_as_tuple(class_arg: Expr) -> Expr:
     reached the "second argument must be a bare class name..." error on
     ``isinstance(node, ast.List | ast.Tuple)``.
 
-    Only a ``|`` chain is flattened.  Anything else is returned untouched so
-    an unrecognized classinfo still reaches the existing diagnostics.
+    Only a ``|`` chain is flattened.  Anything else is returned untouched;
+    a classinfo without a compile-time class is checked at run time.
     """
     if not isinstance(class_arg, BinOp) or class_arg.op != "|":
         return class_arg
@@ -380,11 +462,8 @@ def emit_isinstance_call_impl(
                 # This physical parameter slot cannot be rebound or captured.
                 # Keep an address lease across classinfo evaluation/callbacks;
                 # the existing caller/parameter roots retain the owner.
-                token = host.builder.call(
-                    host.runtime["pcc_gc_borrowed_lease_acquire"],
-                    [host._as_gc_ptr(source)],
-                    name=host._fresh("isinstance.operand.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 host._slot_call_check_status(token, "isinstance operand lease", expr.span)
                 borrowed_view[0] = (source, token)
                 target = previous_error if previous_error is not None else host._ensure_fn_err_exit()
@@ -424,11 +503,8 @@ def emit_isinstance_call_impl(
         host._cpy_operand_cleanup_block = saved_cpy_cleanup
         if borrowed_view[0] is not None:
             source, token = borrowed_view[0]
-            released = host.builder.call(
-                host.runtime["pcc_gc_foreign_lease_release"],
-                [host._as_gc_ptr(source), token],
-                name=host._fresh("isinstance.operand.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             host._slot_call_check_status(released, "isinstance operand lease release", expr.span)
         if operand_root[0] is not None:
             host._release_rooted_pcc_lifetimes(((operand_root[0], operand_owned[0]),))
@@ -481,32 +557,13 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
             isinstance(e, Call)
             and isinstance(e.func, Name)
             and e.func.ident == "type"
+            and not builtin_call_is_rebound(host, e)
             and len(e.args) == 1
             and not e.kwargs
             and isinstance(e.args[0], NoneLit)
         ):
             return "NoneType", None, False
         return None, None, False
-
-    def is_dynamic_type_call(e: Expr) -> bool:
-        return (
-            isinstance(e, Call)
-            and isinstance(e.func, Name)
-            and e.func.ident == "type"
-            and len(e.args) == 1
-            and not e.kwargs
-        )
-
-    def is_closure_cell_read(e: Expr) -> bool:
-        # Hoisting rewrites a captured Name to this compiler-only operation.
-        # It is still a classinfo value read, not an arbitrary source call.
-        # Normal expression lowering validates the marker's arguments and
-        # preserves owning-local versus free-variable boundness errors.
-        return (
-            isinstance(e, Call)
-            and isinstance(e.func, Name)
-            and e.func.ident == CELL_READ
-        )
 
     def emit_dynamic_classinfo_isinstance(
         obj_val: ir.Value,
@@ -687,27 +744,11 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
 
     cls_ident, ir_symbol, declared_classinfo = class_name_from_expr(class_arg)
     if cls_ident is None:
-        if is_dynamic_type_call(class_arg) or is_closure_cell_read(class_arg) or isinstance(class_arg, (Subscript, Attr)):
-            obj_val = current_operand()
-            return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
-        span = getattr(class_arg, "span", None)
-        where = ""
-        if span is not None:
-            where = f" at {span.file}:{span.line}:{span.col}"
-        detail = ""
-        if isinstance(class_arg, Subscript):
-            obj = class_arg.obj
-            idx_expr = class_arg.idx
-            detail = (
-                f" (obj={type(obj).__name__}:{getattr(obj, 'ident', '')}, "
-                f"idx={type(idx_expr).__name__}:"
-                f"{getattr(idx_expr, 'value', '')})"
-            )
-        raise NotImplementedError(
-            "isinstance second argument must be a bare class name, "
-            "a tuple of bare class names, a module.attr chain, type(None), "
-            f"or type(expr); got {type(class_arg).__name__}{detail}{where}"
-        )
+        # Any other classinfo is a run-time value (a call, a subscript, an
+        # attribute, a closure cell): py_obj_isinstance checks it, including
+        # an instance whose class defines __instancecheck__.
+        obj_val = current_operand()
+        return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
     cls_ident = host._resolve_class_alias(cls_ident)
     if ir_symbol is not None:
         obj_val = current_operand()
@@ -830,6 +871,11 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
             # False: pcc1 compiled ``_membership_tuple_literal_is_constant``
             # that way and emitted a runtime tuple for every ``x in ("a",
             # "b")`` the host compiler unrolls.
+            obj_val = current_operand()
+            return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
+        if isinstance(class_arg, Name) and class_arg.ident in BUILTIN_CLASS_KINDS:
+            # map, filter, zip, enumerate, reversed and range are runtime
+            # classes with no type tag: test against the class value.
             obj_val = current_operand()
             return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
         current_operand()

@@ -1,7 +1,7 @@
 """pcc-Python substrate replacement.
 
-This module defines the stable runtime storage symbols that used to live
-in py_substrate.c, plus the small C ABI helper functions retained for
+This module defines the stable runtime storage symbols (formerly in the
+removed py_substrate.c), plus the small C ABI helper functions retained for
 older runtime call sites.  The top-level define_global_* and
 define_thread_local_* calls are compile-time pcc.unsafe intrinsics: they
 create storage symbols in the object file and do not depend on the
@@ -38,7 +38,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_GC_MALLOC_ALLOC,
+    PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
     PY_TYPE_CLASS,
     PY_TYPE_INSTANCE,
@@ -49,11 +51,14 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     atomic_cas_i32,
     atomic_load_i32,
+    atomic_load_i64,
+    atomic_rmw_i64,
     define_global_cstr,
     define_global_header,
     define_global_i8,
     define_global_i32,
     define_global_i64,
+    define_global_i64_array,
     define_global_i32_array,
     define_global_null_ptr_array,
     define_global_ptr_array,
@@ -96,13 +101,11 @@ pcc_gc_scheduler_root_register_handle = extern(
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
-pcc_gc_note_slot_write_barrier = extern(
-    "pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void
-)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_thread_exit_unregisters = extern("pcc_thread_exit_unregisters", (), c_int64)
 
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_pointer_register = extern(
@@ -328,12 +331,25 @@ define_global_i8("py_set_dummy_storage", 0)
 define_global_ptr_to_global("py_set_dummy", "py_set_dummy_storage")
 define_global_i32("py_next_user_tag", PY_TYPE_USER_CLASS_START)
 define_global_ptr_null("py_weakref_head")
+# Refs a collection's open weak window holds back (py_weakref.py).
+define_global_ptr_null("py_weakref_late_head")
 define_global_ptr_null("py_object_root_cache")
 define_global_i32("py_class_attr_cache_epoch", 0)
 # Native type-predicate caches are invalidated by supported C object retyping.
 define_global_i64("pcc_object_type_epoch", 0)
 define_thread_local_ptr_null("py_tls_current_exc_storage")
 define_thread_local_ptr_null("py_tls_current_exc_root_handle")
+# How many threads' py_tls_current_exc_storage holds an exception, at byte
+# offset 192 of this 384-byte array: every error check of compiled code reads
+# it, so no other global shares its 128-byte line. A thread adds or removes
+# only its own empty <-> set transitions, in program order, so its pending
+# exception keeps the count nonzero for all of its own later checks.
+define_global_i64_array(
+    "py_exc_pending_threads",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 
 
 @c_abi_export("py_mem_alloc")
@@ -427,14 +443,26 @@ def py_err_occurred() -> int:
     # Compiled code asks this after nearly every call. The slot is this
     # module's thread-local, so test it here for NULL, without calling
     # py_tls_exc_get; it is never healed (py_current_exception heals).
+    # No thread holds a pending exception, so this one does not either.
+    if atomic_load_i64(global_addr("py_exc_pending_threads"), 192, "relaxed") == 0:
+        return 0
     if ptr_is_null(global_load_ptr("py_tls_current_exc_storage")):
         return 0
     return 1
 
 
+def _exc_pending_transition(was_set: int, now_set: int) -> None:
+    """Count this thread's TLS exception slot turning set or empty."""
+    if was_set != now_set:
+        atomic_rmw_i64("add", global_addr("py_exc_pending_threads"), 192, now_set - was_set, "relaxed")
+
+
 @c_abi_export("py_tls_exc_set")
 def py_tls_exc_set(exc) -> None:
     handle = global_load_ptr("py_tls_current_exc_root_handle")
+    was_set: int = 1
+    if ptr_is_null(global_load_ptr("py_tls_current_exc_storage")):
+        was_set = 0
     if ptr_is_null(exc) == 0:
         if ptr_is_null(handle) != 0:
             handle = pcc_gc_scheduler_root_register_handle(
@@ -447,17 +475,44 @@ def py_tls_exc_set(exc) -> None:
                 pcc_platform_abort()
                 return
             global_store_ptr("py_tls_current_exc_root_handle", handle)
-        pcc_gc_note_slot_write_barrier(
-            null(), global_addr("py_tls_current_exc_storage"), exc
-        )
         global_store_ptr("py_tls_current_exc_storage", exc)
+        _exc_pending_transition(was_set, 1)
         return
 
     # Publish the empty slot before unlinking its root node so a collector can
-    # never retain the value through a node that is being retired.  Clearing
-    # also makes raw-pthread exit safe without a platform-specific TLS
-    # destructor: normal exception teardown leaves no address into dead TLS.
+    # never retain the value through a node that is being retired.
     global_store_ptr("py_tls_current_exc_storage", null())
+    _exc_pending_transition(was_set, 0)
+    if ptr_is_null(handle) == 0 and _exc_root_handle_released_when_empty() != 0:
+        pcc_gc_scheduler_root_unregister_handle(handle)
+        global_store_ptr("py_tls_current_exc_root_handle", null())
+
+
+def _exc_root_handle_released_when_empty() -> int:
+    """Whether an emptied exception slot also unregisters its root node.
+
+    The node names this thread's TLS slot, so it must be gone before the
+    pthread's TLS is. A thread started by pcc_thread_start always exits
+    through pcc_thread_unregister_current, which retires the node
+    (py_tls_exc_retire_root), so it keeps the node registered meanwhile: an
+    empty root costs a collector nothing, while registering and unregistering
+    on every raise and every clear took the global scheduler-root list lock
+    twice per exception. Any other thread (the main thread, a raw pthread
+    the runtime registered lazily) has no such exit, so it still releases the
+    node whenever its slot empties and no address into dead TLS remains.
+    """
+    if pcc_thread_exit_unregisters() != 0:
+        return 0
+    return 1
+
+
+@c_abi_export("py_tls_exc_retire_root")
+def py_tls_exc_retire_root() -> None:
+    """Unregister this thread's exception root; its slot must be empty."""
+    if ptr_is_null(global_load_ptr("py_tls_current_exc_storage")) == 0:
+        pcc_platform_abort()
+        return
+    handle = global_load_ptr("py_tls_current_exc_root_handle")
     if ptr_is_null(handle) == 0:
         pcc_gc_scheduler_root_unregister_handle(handle)
         global_store_ptr("py_tls_current_exc_root_handle", null())
@@ -482,16 +537,31 @@ def py_tls_exc_swap_slot(slot) -> None:
             pcc_platform_abort()
             return
         global_store_ptr("py_tls_current_exc_root_handle", handle)
-    pcc_py_gc_minor_graph_lock()
+    # Both slots are roots of this thread alone. In container mode every
+    # collector scans roots in a stopped world and shades a stored value
+    # during a mark, and no poll separates the two stores, so the exchange
+    # needs no graph lock; serializing every raise and every clear of every
+    # thread on it collapsed four-worker raise to 0.3-0.5x of one worker.
+    # Without container mode (the provenance probe) the graph lock stays.
+    graph_locked: int = 0
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
+        graph_locked = 1
+        pcc_py_gc_minor_graph_lock()
     incoming = pcc_gc_load_ptr(null(), slot)
     previous = pcc_gc_load_ptr(null(), global_addr("py_tls_current_exc_storage"))
-    pcc_gc_note_slot_write_barrier(null(), global_addr("py_tls_current_exc_storage"), incoming)
-    pcc_gc_note_slot_write_barrier(null(), slot, previous)
     global_store_ptr("py_tls_current_exc_storage", incoming)
     store_ptr(slot, 0, previous)
     empty: int = ptr_is_null(incoming)
-    pcc_py_gc_minor_graph_unlock()
-    if empty != 0 and ptr_is_null(handle) == 0:
+    was_set: int = 1
+    if ptr_is_null(previous):
+        was_set = 0
+    if graph_locked != 0:
+        pcc_py_gc_minor_graph_unlock()
+    now_set: int = 1
+    if empty != 0:
+        now_set = 0
+    _exc_pending_transition(was_set, now_set)
+    if empty != 0 and ptr_is_null(handle) == 0 and _exc_root_handle_released_when_empty() != 0:
         pcc_gc_scheduler_root_unregister_handle(handle)
         global_store_ptr("py_tls_current_exc_root_handle", null())
 
@@ -691,9 +761,11 @@ def py_subs_object_root():
     store_i32(
         r,
         PYOBJECTHEADER_FLAGS_OFFSET,
-        # Class flag 2 means slots-only. Apply it before the root can be
-        # observed through an MRO, even before the builtin alias is fetched.
-        PY_FLAG_IMMORTAL | PY_FLAG_GC_MALLOC_ALLOC | 2,
+        # object instances have no __dict__: the root is slots-only before
+        # it can be observed through an MRO, even before the builtin alias is
+        # fetched. Flag 2 is GC tracking, which this raw immortal root never
+        # has: no collector list holds it.
+        PY_FLAG_IMMORTAL | PY_FLAG_GC_MALLOC_ALLOC | PY_FLAG_CLASS_SLOTS_ONLY,
     )
     if pcc_gc_pointer_register(r) < 0:
         free(r)

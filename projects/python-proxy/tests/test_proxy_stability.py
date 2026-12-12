@@ -1,9 +1,12 @@
 """Offline integration tests: real TCP sockets, ephemeral loopback ports only."""
 import asyncio
 from contextlib import asynccontextmanager
+import gc
 import hashlib
 import socket
 import errno
+import struct
+import sys
 
 import pytest
 
@@ -225,6 +228,79 @@ def test_peer_close_releases_both_forwarding_tasks(mode, close_side):
     run(scenario())
 
 
+async def tunnel_released(deadline):
+    for _ in range(int(deadline / 0.01)):
+        if not server.ACTIVE_CHANNEL_TASKS and not server.ACTIVE_CHANNEL_WRITERS:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("Half-closed tunnel retained after its remaining direction idled")
+
+
+@pytest.mark.parametrize("mode", ["domain", "http"])
+@pytest.mark.parametrize("eof_side", ["client", "upstream"])
+def test_idle_half_closed_tunnel_is_released(monkeypatch, mode, eof_side):
+    """One side sends EOF; the other never sends more and never closes. On the
+    t-liuhuan proxy, 60 such tunnels (client socket already CLOSED, upstream in
+    FIN_WAIT_2) held 120 of 256 descriptors after nine days, until accept() and
+    even /etc/hosts lookups failed with EMFILE. Like HAProxy's client-fin and
+    server-fin timeouts, a half-closed tunnel ends after an idle period."""
+    monkeypatch.setattr(server, "HALF_CLOSE_IDLE_TIMEOUT", 0.3, raising=False)
+
+    async def scenario():
+        async with network() as net:
+            peer = asyncio.Future()
+
+            async def target_handler(reader, writer):
+                peer.set_result((reader, writer))
+                await asyncio.Event().wait()
+
+            target = await net.listen(target_handler)
+            proxy = await net.proxy()
+            reader, writer = await tunnel(net, proxy, target, mode)
+            remote_reader, remote_writer = await peer
+            if eof_side == "client":
+                writer.write(b"request")
+                writer.write_eof()
+                assert await remote_reader.read() == b"request"
+                # The upstream holds its side open; the client must be released.
+                assert await asyncio.wait_for(reader.read(), 3) == b""
+            else:
+                remote_writer.write(b"response")
+                remote_writer.write_eof()
+                assert await reader.read() == b"response"
+                # The client holds its side open; the upstream must be released.
+                assert await asyncio.wait_for(remote_reader.read(), 3) == b""
+            await tunnel_released(3)
+    run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["domain", "http"])
+def test_half_closed_tunnel_stays_open_while_data_flows(monkeypatch, mode):
+    """The half-close deadline counts idle time, not the tunnel's age: a reply
+    streamed after the client's EOF for longer than the deadline is delivered."""
+    monkeypatch.setattr(server, "HALF_CLOSE_IDLE_TIMEOUT", 0.3, raising=False)
+    chunks = [b"chunk%02d" % index for index in range(10)]
+
+    async def scenario():
+        async with network() as net:
+            async def stream_after_eof(reader, writer):
+                assert await reader.read() == b"request"
+                for chunk in chunks:
+                    await asyncio.sleep(0.1)
+                    writer.write(chunk)
+                    await writer.drain()
+                writer.close()
+
+            target = await net.listen(stream_after_eof)
+            proxy = await net.proxy()
+            reader, writer = await tunnel(net, proxy, target, mode)
+            writer.write(b"request")
+            writer.write_eof()
+            assert await asyncio.wait_for(reader.read(), 5) == b"".join(chunks)
+            await settled()
+    run(scenario())
+
+
 def test_completed_tunnels_release_writer_registry():
     async def scenario():
         async with network() as net:
@@ -400,6 +476,137 @@ def test_socks_ipv6_destination():
             reader, writer = await tunnel(net, proxy, target, "ipv6", b"ipv6", host="::1")
             assert await reader.readexactly(4) == b"ipv6"
     run(scenario())
+
+
+BLACKHOLE_IPV6 = "2001:db8::1"
+
+
+def resolve_dual_stack_with_blackholed_ipv6(loop, attempts):
+    """Make "dual.test" resolve the way getaddrinfo orders a dual-stack name,
+    IPv6 first, then IPv4 loopback. Connecting to the IPv6 address never
+    completes, like a path that drops SYNs without any error; every other
+    address connects normally."""
+    original_getaddrinfo, original_connect = loop.getaddrinfo, loop.sock_connect
+
+    async def getaddrinfo(host, port, *, family=0, type=0, proto=0, flags=0):
+        if host != "dual.test":
+            return await original_getaddrinfo(host, port, family=family, type=type,
+                                              proto=proto, flags=flags)
+        infos = [(socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                  (BLACKHOLE_IPV6, int(port), 0, 0)),
+                 (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                  ("127.0.0.1", int(port)))]
+        return [info for info in infos if family in (0, info[0])]
+
+    async def sock_connect(sock, address):
+        if address[0] == BLACKHOLE_IPV6:
+            attempts.append(address)
+            await asyncio.Event().wait()
+        return await original_connect(sock, address)
+
+    loop.getaddrinfo, loop.sock_connect = getaddrinfo, sock_connect
+
+
+@pytest.mark.parametrize("hop", ["target", "upstream"])
+def test_blackholed_ipv6_address_falls_back_to_ipv4(hop):
+    """RFC 8305 Happy Eyeballs: a silently dropped IPv6 attempt must not hold
+    the connection until the 60-second deadline. Covers both outbound hops:
+    the direct connection to the target and the connection to an upstream proxy."""
+    async def scenario():
+        loop, attempts = asyncio.get_running_loop(), []
+        resolve_dual_stack_with_blackholed_ipv6(loop, attempts)
+        async with network() as net:
+            target = await net.listen(echo)
+            if hop == "target":
+                proxy, host = await net.proxy(), "dual.test"
+            else:
+                exit_port = await net.proxy()
+                proxy = await net.proxy([server.proxies_by_uri(f"socks5://dual.test:{exit_port}")])
+                host = "127.0.0.1"
+            started = loop.time()
+            reader, writer = await asyncio.wait_for(
+                tunnel(net, proxy, target, "domain", b"dual", host=host), 5)
+            assert await reader.readexactly(4) == b"dual"
+            assert loop.time() - started < 2
+            assert attempts and attempts[0][0] == BLACKHOLE_IPV6
+    run(scenario())
+
+
+def reset_after_handshake(loop, port, reset_sent):
+    """Let outbound connects to port finish the TCP handshake, then hold them
+    until the peer has reset the connection, so asyncio builds the transport on
+    an already reset socket. A busy event loop or a flapping network path opens
+    the same window between connect completion and transport setup."""
+    original_connect = loop.sock_connect
+
+    async def sock_connect(sock, address):
+        await original_connect(sock, address)
+        if address[1] == port:
+            await reset_sent.wait()
+            await asyncio.sleep(0.05)
+
+    loop.sock_connect = sock_connect
+
+
+def orphaned_transports(loop):
+    """Descriptor numbers still registered to an open transport whose socket is closed."""
+    return [fd for fd, transport in list(loop._transports.items())
+            if not transport.is_closing()
+            and transport.get_extra_info("socket").fileno() == -1]
+
+
+@pytest.mark.parametrize("hop", ["target", "upstream"])
+def test_reset_during_transport_setup_does_not_poison_descriptor(hop):
+    """macOS rejects TCP_NODELAY on a socket the peer already reset, so asyncio
+    fails while building the transport. CPython 3.15 then closes the socket but
+    leaves the half-built transport registered for its descriptor number until
+    the cyclic collector runs; any socket that reuses the number fails with
+    "File descriptor N is used by transport". After a network change the live
+    8082 proxy failed nearly every new connection this way until restarted.
+    The collector is paused because only its timing hides the stale entry."""
+    async def scenario():
+        loop, reset_sent = asyncio.get_running_loop(), asyncio.Event()
+
+        async def reset_on_accept(reader, writer):
+            writer.get_extra_info("socket").setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            writer.transport.abort()
+            reset_sent.set()
+
+        async with network() as net:
+            target = await net.listen(echo)
+            reset_port = await net.listen(reset_on_accept)
+            reset_after_handshake(loop, reset_port, reset_sent)
+            if hop == "target":
+                failing = healthy = await net.proxy()
+                destination = reset_port
+            else:
+                exit_port = await net.proxy()
+                failing = await net.proxy([server.proxies_by_uri(f"socks5://127.0.0.1:{reset_port}")])
+                healthy = await net.proxy([server.proxies_by_uri(f"socks5://127.0.0.1:{exit_port}")])
+                destination = target
+            reader, writer = await net.tcp(failing)
+            writer.write(b"\x05\x01\x00")
+            await writer.drain()
+            assert await reader.readexactly(2) == b"\x05\x00"
+            writer.write(b"\x05\x01\x00" + address("127.0.0.1", destination, "ipv4"))
+            await writer.drain()
+            reply = await socks_reply(reader)
+            if sys.platform == "darwin":
+                assert reply == 1  # EINVAL from TCP_NODELAY: general failure
+            assert reset_sent.is_set()
+            assert not orphaned_transports(loop)
+            for attempt in range(4):
+                reader, writer = await tunnel(net, healthy, target, "ipv4", b"after%d" % attempt)
+                assert await reader.readexactly(6) == b"after%d" % attempt
+
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        run(scenario())
+    finally:
+        if collecting:
+            gc.enable()
 
 
 def test_builtin_echo_sends_socks_reply_before_payload():

@@ -14,6 +14,7 @@ pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
 _TRIPLE = 'target triple = "arm64-apple-darwin23.6.0"\n'
 
 
+@pytest.mark.usefixtures("branch_protection_on")
 def test_direct_scalar_tail_position_uses_jump():
     source = _TRIPLE + '''
 declare i64 @callee(i64, ptr)
@@ -82,6 +83,7 @@ entry:
 
 # AArch64 Darwin execution
 @pytest.mark.pcc_gate(probe=lambda: not (sys.platform != "darwin" or platform.machine() != "arm64"))
+@pytest.mark.usefixtures("branch_protection_on")
 def test_tail_call_forwards_eight_register_arguments(tmp_path):
     source = _TRIPLE + '''
 @number = global i64 8
@@ -117,9 +119,14 @@ entry:
   ret i32 %status
 }
 '''
-    # This wrapper reorders all inputs: it still owns and restores a signed
-    # return frame while staging the permutation before the sibling transfer.
-    assert "  autiasp\n  b _callee" in emit_aarch64_darwin_asm(source, optimize=True)
+    # The four swaps use x16, not a return frame. With branch protection
+    # enabled a frameless sibling still needs BTI but not PAC or AUT.
+    assembly = emit_aarch64_darwin_asm(source, optimize=True)
+    wrapper = assembly.split("_wrapper:\n", 1)[1].split("\n.p2align", 1)[0]
+    assert "  bti c\n" in wrapper and "  b _callee\n" in wrapper
+    assert wrapper.count("  mov x16, ") == 4
+    assert "sp" not in wrapper and "x29" not in wrapper and "x30" not in wrapper
+    assert "  bl " not in wrapper
     for optimize in (False, True):
         _execute(source, tmp_path / ("arguments-" + str(optimize)), optimize)
 

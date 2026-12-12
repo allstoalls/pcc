@@ -70,11 +70,12 @@ def frontend_ir(tmp_path, target):
     source.write_text(FRONTEND)
     output = tmp_path / "address.ll"
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   libpython_mode="off", backend="self", target_triple=target)
+                   backend="self", target_triple=target)
     return output.read_text()
 
 
 @pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.usefixtures("branch_protection_on")
 def test_frontend_keeps_one_tls_address_value_and_emits_owned_object(tmp_path, target):
     text = frontend_ir(tmp_path, target)
     queries = [line for line in text.splitlines()
@@ -91,6 +92,7 @@ def test_frontend_keeps_one_tls_address_value_and_emits_owned_object(tmp_path, t
 
 
 @pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.usefixtures("branch_protection_on")
 def test_global_pointer_access_emits_owned_tls_on_every_target(tmp_path, target):
     source = tmp_path / "pointer_access.py"
     source.write_text('''from pcc import i64
@@ -109,9 +111,10 @@ def exchange(value: i64) -> i64:
 ''')
     output = tmp_path / "pointer_access.ll"
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   libpython_mode="off", backend="self", target_triple=target)
+                   backend="self", target_triple=target)
     text = output.read_text()
-    assert "@pointer_cell = thread_local global ptr null" in text
+    storage = "thread_local(initialexec)" if target == "x86_64-unknown-linux-gnu" else "thread_local"
+    assert "@pointer_cell = " + storage + " global ptr null" in text
     assert emit_owned_object(text, target)
     if target == TARGETS[0]:
         assembly = emit_aarch64_darwin_asm(text, optimize=True)
@@ -131,8 +134,8 @@ def test_tls_address_rejects_non_tls_or_non_global_operands(target, operand):
         emit_owned_object(text, target)
 
 
-@pytest.mark.skipif(platform.system() != "Darwin" or platform.machine() != "arm64",
-                    reason="native Darwin arm64 execution")
+# native Darwin arm64 execution
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("indexed", (False, True))
 @pytest.mark.parametrize("registers", ("0", "1"))
 def test_tls_address_values_survive_calls_and_remain_thread_local(tmp_path, monkeypatch, indexed, registers):

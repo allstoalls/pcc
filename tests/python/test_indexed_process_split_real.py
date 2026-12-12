@@ -1,10 +1,11 @@
 """Real pcc0 split/unsplit PCO parity; no native-runtime or timing claim.
 
-Run explicitly in the guarded Darwin ARM CI job. The sole call-boundary
-observer delegates unchanged to the production pool and retains ephemeral
+Run explicitly under a guarded Darwin ARM or Linux x86-64 host job.
+The sole call-boundary observer delegates unchanged to the production pool and retains ephemeral
 evidence. It does not replace exports, workers, admission, or compilation.
 """
 
+from dataclasses import asdict
 import hashlib
 import json
 import os
@@ -28,8 +29,37 @@ def _compiler_sources(root):
     return dict(py_files=len(paths), path_and_file_sha256=digest.hexdigest())
 
 
+def _supported_host():
+    return ((sys.platform == "darwin" and platform.machine() == "arm64")
+            or (sys.platform == "linux" and platform.machine() == "x86_64"))
+
+
+def _elf_structure(data):
+    from pcc.backend.elf_x86_64 import EM_X86_64, parse_relocatable
+    from pcc.backend.precise_stackmap import LOCATION_MANAGED, decode_stack_map
+
+    obj = parse_relocatable(data)
+    assert obj.machine == EM_X86_64
+    maps = [section for section in obj.sections if section.name == ".pcc_stackmaps"]
+    assert len(maps) == 1 and maps[0].relocations
+    stack_maps = decode_stack_map(maps[0].data)
+    records = [record for function in stack_maps.functions for record in function.records]
+    assert records and any(location.flags & LOCATION_MANAGED
+                           for record in records for location in record.locations)
+    return dict(
+        machine=obj.machine,
+        symbols=[asdict(symbol) for symbol in obj.symbols],
+        sections=[dict(name=section.name, type=section.type, flags=section.flags,
+                       align=section.align, size=section.size,
+                       sha256=hashlib.sha256(section.data).hexdigest(),
+                       relocations=[asdict(relocation) for relocation in section.relocations])
+                  for section in obj.sections],
+        stack_maps=asdict(stack_maps),
+    )
+
+
 @pytest.mark.integration
-@pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin" and platform.machine() == "arm64")
+@pytest.mark.pcc_gate(probe=_supported_host)
 def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_frontend_workers as workers
@@ -38,14 +68,15 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     assert sys.implementation.name == "cpython"
-    assert sys.platform == "darwin" and platform.machine() == "arm64"
+    assert _supported_host()
     assert not os.environ.get("PCC_TEST_COMPILER"), "host pcc0 is required"
     # Keep the enclosing watchdog and its synchronized admission budget intact.
     budget = int(os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", "0"))
     state_path = os.environ.get(policy.TREE_STATE_ENV, "")
     assert budget > 0 and state_path and Path(state_path).is_file()
     target = host_target_triple()
-    assert target == "arm64-apple-darwin"
+    assert target == ("arm64-apple-darwin" if sys.platform == "darwin"
+                      else "x86_64-unknown-linux-gnu")
     prefix = pipeline._python_frontend_worker_command_prefix()
     assert prefix == [sys.executable, "-m", "pcc"]
 
@@ -55,16 +86,19 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     source_dir.mkdir()
     names = ["indexed_split_leaf", "indexed_split_entry"]
     texts = [
-        "def bump(value: int) -> int:\n    return value + 1\n",
+        "def bump(value: int) -> int:\n    if value < 0:\n        return -value\n    return value + 1\n",
         "from indexed_split_leaf import bump\n\n"
-        "def answer() -> int:\n    return bump(41)\n",
+        "def answer() -> int:\n    return bump(41)\n\n"
+        "def choose(flag: bool) -> list:\n"
+        "    first = [41]\n    second = [bump(41)]\n"
+        "    if flag:\n        return first\n    return second\n",
     ]
     sources = [source_dir / (name + ".py") for name in names]
     for path, source in zip(sources, texts):
         path.write_text(source, encoding="utf-8")
     source_hashes = [_sha256(path) for path in sources]
     options = dict(jobs=1, entry_module=names[1], sibling_inits=(names[0],),
-                   libpython_mode="off", ir_scaffold_mode="on", verbose=False)
+                   ir_scaffold_mode="on", verbose=False)
     environment = {
         "PCC_NO_AUTO_PCC1": "1", "PCC_PY_FRONTEND_JOBS": "1",
         "PCC_PYTHON_IR_PASSES": "off", "PCC_BACKEND": "self",
@@ -73,6 +107,7 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
         "PCC_DIRECT_INDEXED_NATIVE_OBJECT": "1", "PYTHONHASHSEED": "0",
+        "PCC_PRECISE_STACKMAP_TABLES": "1",
     }
     for key, value in environment.items():
         monkeypatch.setenv(key, value)
@@ -93,7 +128,7 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     object_bytes, object_receipts = {}, {}
     receipt = dict(
         schema="pcc.host-indexed-process-split.real.v1", status="RUNNING",
-        scope="host pcc0/self/off ARM PCO parity and process retirement; passes off; no runtime execution",
+        scope="host pcc0/self/off PCO parity, managed roots and process retirement; passes off; no runtime execution",
         target=target, compiler_prefix=prefix, host_python_sha256=_sha256(sys.executable),
         compiler_sources=compiler_sources, options=options, environment=environment,
         tree_budget_bytes=budget,
@@ -188,11 +223,11 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
         return result  # Preserve the exact production return object.
 
     monkeypatch.setattr(pool, "run_resource_worker_processes", observe_pool)
-    for mode in ("unsplit", "split"):
+    for mode in ("unsplit", "split", "split-repeat"):
         evidence[mode], contexts[mode] = [], {}
         artifacts = root / mode
         artifacts.mkdir()
-        monkeypatch.setenv("PCC_HOST_INDEXED_PROCESS_SPLIT", "1" if mode == "split" else "0")
+        monkeypatch.setenv("PCC_HOST_INDEXED_PROCESS_SPLIT", "0" if mode == "unsplit" else "1")
         result = pipeline._compile_python_multi_codegen_parallel(
             [str(path) for path in sources], names, artifact_dir=str(artifacts), **options,
         )
@@ -206,51 +241,56 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
             path = Path(path)
             assert path.parent == artifacts and path.name == "module_" + str(index) + ".direct.pco"
             data = path.read_bytes()
-            assert data.startswith(b"PCCNOBJ\x01")
+            assert data.startswith(b"PCCNOBJ\x01" if sys.platform == "darwin" else b"\x7fELF")
             object_bytes[mode].append(data)
             object_receipts[mode].append(dict(index=index, module=name, size=len(data),
-                                               sha256=hashlib.sha256(data).hexdigest()))
+                                               sha256=hashlib.sha256(data).hexdigest(),
+                                               elf=_elf_structure(data) if sys.platform == "linux" else None))
         assert [_sha256(path) for path in sources] == source_hashes
         assert os.environ[policy.TREE_STATE_ENV] == state_path
         assert int(os.environ["PCC_WORKER_TREE_BUDGET_BYTES"]) == budget
         assert _compiler_sources(compiler_root) == compiler_sources
         save_receipt()
 
-    assert contexts["unsplit"] == contexts["split"] and set(contexts["split"]) == {0, 1}
-    assert object_bytes["unsplit"] == object_bytes["split"]  # Complete ordered bytes, not only hashes.
+    assert contexts["unsplit"] == contexts["split"] == contexts["split-repeat"]
+    assert set(contexts["split"]) == {0, 1}
+    assert object_bytes["unsplit"] == object_bytes["split"] == object_bytes["split-repeat"]
+    # Complete ordered bytes plus independently decoded ELF symbols, relocations and roots.
+    assert object_receipts["unsplit"] == object_receipts["split"] == object_receipts["split-repeat"]
     for mode in evidence:
         assert any(worker["phase"] == "export" for batch in evidence[mode] for worker in batch["workers"])
-    split_batches = [batch for batch in evidence["split"]
-                     if any(worker["phase"] == "indexed-backend" for worker in batch["workers"])]
-    assert len(split_batches) == 1
-    batch = split_batches[0]
-    assert [worker["phase"] for worker in batch["workers"]] == ["indexed-frontend", "indexed-backend"] * 2
-    assert sorted(worker["indices"][0] for worker in batch["workers"][::2]) == [0, 1]
-    # jobs=1 must finish and reap each FE -> BE before the next module starts.
-    lifecycle = [(row[0], int(row[1])) for row in batch["trace"]
-                 if row[0] in ("start", "calibrate", "retire")]
-    assert [("start" if event == "calibrate" else event, index) for event, index in lifecycle] == [
-        (event, index) for index in range(4) for event in ("start", "retire")
-    ]
-    assert [worker["handoff_slot"] for worker in batch["workers"]] == [0, 0, 2, 2]
-    assert len(names) > options["jobs"]
-    occupied, maximum = set(), 0
-    for event, index in lifecycle:
-        slot = batch["workers"][index]["handoff_slot"]
-        if event in ("start", "calibrate"):
-            if index == slot:
-                assert slot not in occupied and len(occupied) < options["jobs"]
-                occupied.add(slot)
-                maximum = max(maximum, len(occupied))
-            else:
-                assert slot in occupied
-        elif index != slot:
-            occupied.remove(slot)
-    assert not occupied and maximum == options["jobs"]
-    # Pool success and the receipt checks above verify every BE retirement;
-    # the original trace alone does not report the later cleanup timestamp.
-    batch["handoff_slot_reuse"] = dict(modules=len(names), width=options["jobs"],
-                                       maximum_inflight=maximum)
+    for mode in ("split", "split-repeat"):
+        split_batches = [batch for batch in evidence[mode]
+                         if any(worker["phase"] == "indexed-backend" for worker in batch["workers"])]
+        assert len(split_batches) == 1
+        batch = split_batches[0]
+        assert [worker["phase"] for worker in batch["workers"]] == ["indexed-frontend", "indexed-backend"] * 2
+        assert sorted(worker["indices"][0] for worker in batch["workers"][::2]) == [0, 1]
+        # jobs=1 must finish and reap each FE -> BE before the next module starts.
+        lifecycle = [(row[0], int(row[1])) for row in batch["trace"]
+                     if row[0] in ("start", "calibrate", "retire")]
+        assert [("start" if event == "calibrate" else event, index) for event, index in lifecycle] == [
+            (event, index) for index in range(4) for event in ("start", "retire")
+        ]
+        assert [worker["handoff_slot"] for worker in batch["workers"]] == [0, 0, 2, 2]
+        assert len(names) > options["jobs"]
+        occupied, maximum = set(), 0
+        for event, index in lifecycle:
+            slot = batch["workers"][index]["handoff_slot"]
+            if event in ("start", "calibrate"):
+                if index == slot:
+                    assert slot not in occupied and len(occupied) < options["jobs"]
+                    occupied.add(slot)
+                    maximum = max(maximum, len(occupied))
+                else:
+                    assert slot in occupied
+            elif index != slot:
+                occupied.remove(slot)
+        assert not occupied and maximum == options["jobs"]
+        # Pool success and the receipt checks above verify every BE retirement;
+        # the original trace alone does not report the later cleanup timestamp.
+        batch["handoff_slot_reuse"] = dict(modules=len(names), width=options["jobs"],
+                                           maximum_inflight=maximum)
     assert not any(worker["phase"].startswith("indexed-")
                    for batch in evidence["unsplit"] for worker in batch["workers"])
     receipt["status"] = "PASS"

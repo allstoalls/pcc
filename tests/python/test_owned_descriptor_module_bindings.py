@@ -18,13 +18,16 @@ ROOT=Path(__file__).resolve().parents[2]
 def emit(tmp_path,monkeypatch,program,*,port=None,target=None):
     monkeypatch.setenv('PYTHONPATH',str(ROOT))
     monkeypatch.setenv('PCC_PY_FRONTEND_JOBS','1')
-    monkeypatch.setenv('PCC_WORKER_TREE_BUDGET_BYTES','536870912')
+    # The standard 1-GiB language-gate cap. Under 512 MiB the scheduler
+    # refused the os worker's startup forecast once os.py grew from 33.9 KB
+    # to 43.9 KB: admission, not the bindings under test, failed.
+    monkeypatch.setenv('PCC_WORKER_TREE_BUDGET_BYTES','1073741824')
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES','off')
     source=tmp_path/'consumer.py';source.write_text(program)
     output=tmp_path/'consumer.ll';profile={}
     compile_python_multi([str(source),str(port or ROOT/'pcc/stdlib/os.py')],str(output),
         module_names=['consumer','os'],entry_module='consumer',backend='self',
-        libpython_mode='off',ir_scaffold_mode='on',emit_llvm_only=True,
+        ir_scaffold_mode='on',emit_llvm_only=True,
         target_triple=target,profile=profile)
     # The two supplied modules can discover further native dependencies
     # (for example os.fsync imports warnings). Count the input contract and
@@ -60,7 +63,8 @@ def probe(path):
     for member in NATIVE_OS_DESCRIPTOR_CONSTANTS:
         assert native_os_descriptor_constant(member,platform) is not None
         assert re.search(r'call i64 \(ptr, ptr, ptr\) @py_module_attr_set[^\n]*@.pyattr\.'+member+r'[, ]',initializer)
-    assert 'pcc_gc_foreign_lease_acquire' in initializer and 'pcc_gc_foreign_lease_release' in initializer
+    # One collector: no address lease is taken (item 2 (d)).
+    assert 'pcc_gc_foreign_lease_acquire' not in initializer and 'pcc_gc_foreign_lease_release' not in initializer
     assert 'strict.nolib.stub' not in text and not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
@@ -83,7 +87,9 @@ def test_user_module_named_os_keeps_its_own_definitions(tmp_path,monkeypatch):
     text=emit(tmp_path,monkeypatch,'import os\ndef probe():\n    return os.open()\n',port=port)
     initializer=body(text,'_pcc_py_module_top_os')
     assert not re.search(r'\bcall [^\n]*@py_os_open_function\(',initializer)
-    assert '@py_func_new_named' in initializer
+    # The module's own ``open`` is a real function object: named, slotted,
+    # or static-definition construction (capture-free, static signature).
+    assert re.search(r'\bcall [^\n]*@py_func_new_(?:named|signature_slots|static_def)\(',initializer)
     assert 'strict.nolib.stub' not in text and not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
@@ -134,7 +140,6 @@ def test_codegen_uses_retained_source_identity_with_synthetic_file(monkeypatch):
     monkeypatch.setattr(module_lifecycle_lowering, '__file__', '<compiled-bootstrap>')
     module = infer_module(parse_and_lift('', '<retained-os>', 'os'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._skip_program_main = True
     codegen._module_source_path = str(ROOT / 'pcc/stdlib/os.py')
     text = str(codegen.generate(module))

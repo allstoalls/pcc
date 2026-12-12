@@ -67,7 +67,7 @@ def _compile(tmp_path, split, scaffold, *, ir_only, runtime=None):
 
     output = tmp_path / ("method.ll" if ir_only else "method")
     entry = tmp_path / "method_entry.py"
-    options = dict(backend="self", libpython_mode="off", ir_scaffold_mode=scaffold,
+    options = dict(backend="self", ir_scaffold_mode=scaffold,
                    emit_llvm_only=ir_only)
     if runtime is not None:
         options["runtime_archive"] = str(runtime)
@@ -108,7 +108,7 @@ def test_pointer_object_shape_hint_survives_abi_guard(tmp_path, monkeypatch):
     source = tmp_path / "object_hint.py"
     source.write_text(OBJECT_HINT)
     output = tmp_path / "object_hint.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    emit_llvm_only=True, ir_scaffold_mode="on")
     text = output.read_text()
     method = re.search(r"^define[^\n]*@[^\n(]*_Machine_step\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
@@ -136,9 +136,8 @@ def explicit_runtime():
 def test_host_emitted_method_preserves_int_value_and_type(tmp_path, monkeypatch, explicit_runtime, split, scaffold):
     _configure(monkeypatch, explicit_runtime)
     binary = _compile(tmp_path, split, scaffold, ir_only=False, runtime=explicit_runtime)
-    for backend in (1, 4):
-        result = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == "method-dyn-abi-ok\n", (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("execute.stdout")).write_text(result.stdout)
+    (tmp_path / ("execute.stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == "method-dyn-abi-ok\n", (result.stdout, result.stderr)

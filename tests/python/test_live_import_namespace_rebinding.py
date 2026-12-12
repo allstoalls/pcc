@@ -507,13 +507,20 @@ def test_live_import_reference(tmp_path, scenario):
 def test_live_import_reads_namespace_before_consuming_value(tmp_path, monkeypatch, statement):
     text = emit(tmp_path, monkeypatch, 'import provider as values\ndef probe():\n    ' + statement + '\n')
     probe = body(text, 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     assert 'name.dynamic.values' in probe
     assert not re.search(r'load ptr, ptr @\.modvar\.consumer\.values(?:[,\s])', probe)
     if 'values.' in statement:
         _assert_immediate_publication(probe, 'py_obj_getattr')
         assert probe.index('@py_module_attr_get') < probe.index('@py_obj_getattr')
-    assert not re.search(r'call [^\n]*@user_provider_fetch\(', probe)
+    direct = re.search(r'call [^\n]*@user_provider_fetch\(', probe)
+    if direct is not None:
+        # The guarded direct ABI: the live attribute is compared with the
+        # published function object first; any other value takes the
+        # dynamic call.
+        guard = probe.index('@user_provider_fetch_native_adapter')
+        assert probe.index('@py_obj_getattr') < guard < direct.start()
+        assert 'provider.fetch.import.dynamic' in probe
 
 
 def test_globals_does_not_republish_import_slot(tmp_path, monkeypatch):
@@ -540,20 +547,20 @@ def test_import_scope_keeps_local_slots_distinct_from_live_globals(tmp_path, mon
                 'def probe():\n' + prefix + '    import provider as values\n    return str(values)\n')
     probe = body(text, 'user_consumer_probe')
     if prefix:
-        _assert_immediate_publication(probe, 'py_module_attr_get')
+        _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
         assert 'name.dynamic.values' in probe
     else:
         assert 'name.dynamic.values' not in probe
         assert '@pcc_gc_root_move' in probe
-        assert re.search(r'call [^\n]*@pcc_gc_root_copy_lease\(', probe)
+        assert re.search(r'call [^\n]*@pcc_gc_root_copy(?:_local)?\(', probe)
 
 
 def test_owned_namespace_return_transfers_its_result(tmp_path, monkeypatch):
     text = emit(tmp_path, monkeypatch,
                 'from provider import value\ndef probe():\n    return value\n')
     probe = body(text, 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
-    assert '@pcc_gc_take_pinned_slot(' in probe
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    assert '@pcc_gc_take_slot(' in probe
     assert 'return.retain' not in probe, 'NEW namespace result was retained as a borrowed global'
 
 
@@ -574,16 +581,10 @@ def _assert_rooted_receiver(probe, helper):
     assert loaded is not None, 'receiver was not read from its operand root'
     receiver_root = physical_root(loaded.group(1))
     assert 'receiver' in receiver_root
-    acquired = re.findall(r'call [^\n]*@pcc_gc_foreign_lease_acquire\(ptr ([%@][\w.]+)\)',
-                          probe[:call.start()])
-    assert any(physical_root(slot) == receiver_root for slot in acquired), (
-        'runtime receiver was not protected by its operand root lease'
-    )
+    # One collector: the receiver's operand root alone protects it; no
+    # address lease is taken (item 2 (d)).
+    assert not re.search(r'call [^\n]*@pcc_gc_foreign_lease_(?:acquire|release)\(', probe)
     after_call = probe[call.end():]
-    released = re.findall(r'call [^\n]*@pcc_gc_foreign_lease_release\(ptr ([%@][\w.]+),', after_call)
-    assert any(physical_root(slot) == receiver_root for slot in released), (
-        'runtime receiver lease was not released after mutation'
-    )
     cleared = re.findall(r'call [^\n]*@pcc_gc_store_root\(ptr ([%@][\w.]+), ptr null\)', after_call)
     assert any(physical_root(slot) == receiver_root for slot in cleared), (
         'receiver owner was not retired after mutation'
@@ -599,7 +600,7 @@ def _assert_rooted_receiver(probe, helper):
 def test_imported_mutation_receiver_has_a_scoped_owner(tmp_path, monkeypatch, statements, helper):
     source = 'from provider import value as receiver\ndef probe():\n    ' + statements + '\n'
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     _assert_rooted_receiver(probe, helper)
 
 
@@ -609,10 +610,10 @@ def test_imported_integer_attribute_owns_receiver_and_result(tmp_path, monkeypat
     probe = body(emit(tmp_path, monkeypatch,
                      'from provider import value as receiver\ndef probe():\n    return receiver.field\n'),
                  'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     _assert_immediate_publication(probe, 'py_obj_getattr')
     _assert_rooted_receiver(probe, 'py_obj_getattr')
-    assert '@pcc_gc_take_pinned_slot(' in probe
+    assert '@pcc_gc_take_slot(' in probe
     assert not re.search(r'call [^\n]*@py_int_(?:to_i64_lane|value_i64)\(', probe)
 
 
@@ -627,14 +628,17 @@ def probe():
     operand += rhs()
 '''
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     _assert_immediate_publication(probe, 'py_obj_inplace_op')
     rhs_call = re.search(r'call [^\n]*@(?:user_consumer_rhs|py_obj_call_slots)\(', probe)
     assert rhs_call is not None, 'missing RHS callback'
     assert probe.index('name.dynamic.operand') < rhs_call.start()
     assert rhs_call.start() < probe.index('@py_obj_inplace_op(')
-    assert 'import.augassign.input' in probe
-    assert '@pcc_gc_foreign_lease_acquire(' in probe
+    # The live LHS value is rooted before the RHS callback can rebind it.
+    rooted = re.search(r'store ptr %name\.dynamic\.operand[\w.]*, ptr %augassign\.input[\w.]*', probe)
+    assert rooted is not None and rooted.start() < rhs_call.start()
+    # One collector: no address lease is taken (item 2 (d)).
+    assert '@pcc_gc_foreign_lease_acquire(' not in probe
 
 
 @pytest.mark.parametrize('operator,helper', [
@@ -648,7 +652,8 @@ def test_imported_set_augassign_preserves_inplace_dispatch(tmp_path, monkeypatch
                      'from provider import value as members\ndef probe():\n    global members\n    members ' +
                      operator + ' {2, 3}\n'), 'user_consumer_probe')
     assert '@' + helper + '(' in probe
-    assert '@pcc_gc_root_copy_lease(' in probe, 'in-place result must retain the original set identity'
+    assert re.search(r'@pcc_gc_root_copy(?:_local)?\(', probe), (
+        'in-place result must retain the original set identity')
 
 
 def test_definition_rebinding_retires_import_staging_owner(tmp_path, monkeypatch):
@@ -675,7 +680,7 @@ def test_definition_rebinding_retires_import_staging_owner(tmp_path, monkeypatch
 ])
 def test_sys_modules_live_global_is_planned_before_consumers(tmp_path, monkeypatch, source):
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     assert 'name.dynamic.mapping' in probe
     assert not re.search(r'load ptr, ptr @\.modvar\.consumer\.mapping(?:[,\s])', probe)
 
@@ -685,11 +690,11 @@ def test_import_publication_retires_staging_owner(tmp_path, monkeypatch):
     main = body(text, 'main')
     publication = re.search(r'call [^\n]*@py_module_attr_set[^\n]*@\.pyattr\.values[, ]', main)
     assert publication is not None
-    retirement = re.search(r'%import.publish.current[^\n]*= load ptr, ptr @\.modvar\.consumer\.values', main)
+    # Retirement clears the staging root after publication; no unpin load
+    # precedes it (item 2 (d)).
+    retirement = re.search(r'call [^\n]*@pcc_gc_store_root\(ptr @\.modvar\.consumer\.values, ptr null\)', main)
     assert retirement is not None
     assert publication.start() < retirement.start()
-    tail = main[retirement.start():]
-    assert re.search(r'call [^\n]*@pcc_gc_store_root\([^\n]*ptr null\)', tail)
 
 
 @pytest.mark.parametrize('statements,helper', [
@@ -703,7 +708,7 @@ def test_import_publication_retires_staging_owner(tmp_path, monkeypatch):
 def test_imported_container_mutation_owns_all_receivers(tmp_path, monkeypatch, statements, helper):
     source = 'from provider import value as receiver\ndef probe():\n    ' + statements + '\n'
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
     _assert_rooted_receiver(probe, helper)
 
 

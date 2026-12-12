@@ -27,7 +27,6 @@ from pcc.frontends.python.py_lift import parse_and_lift
 source = Path(sys.argv[1]).read_text()
 module = type_infer.infer_module(parse_and_lift(source, "ordering.py", "ordering"))
 codegen = L1CodeGen(module, ir_scaffold_mode="on")
-codegen._strict_no_libpython = True
 text = codegen.generate(module)
 Path(sys.argv[2] + ".ll").write_text(text)
 encode_indexed_module_file(sys.argv[2] + ".pidx", codegen._direct_indexed_module)

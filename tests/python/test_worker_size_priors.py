@@ -231,6 +231,7 @@ def task(model="host-indexed-frontend-v1", source=100, ast=200, exports=300):
     ("host-export-v1", 160 * MIB + 160 * 100),
     ("host-summary-v1", 192 * MIB + 5 * (200 + 300)),
     ("host-codegen-v1", 128 * MIB + 224 * (100 + 200) + 43 * 300),
+    ("host-codegen-module-v1", 256 * MIB + 256 * (100 + 200) + 4 * 300),
     ("host-indexed-frontend-v1", 128 * MIB + 80 * (100 + 200) + 11 * 300),
 ])
 def test_phase_models_use_bytes_and_apply_existing_margin_once(model, working):
@@ -511,6 +512,93 @@ def test_retry_still_drains_and_precedes_larger_priors():
     assert policy.choose_task([0, 1], tasks, [], [], 3, available, True) == (1, available, True)
 
 
+def pco_task(size, ready=True):
+    item = {
+        "class": "private-run|native-pco|0", "estimate_bytes": 0, "inputs": [0],
+        "input_path": "unused.pidx", "input_cost": [320 * MIB, 21 * MIB],
+        "input_ready": False, "startup_prior_model": "input-cost-v1",
+        "report_path": "unused.pco-rss", "restartable": True, "depends_on": -1,
+    }
+    if ready:
+        # As the pool records a ready input: its size and the declared cost.
+        item.update(inputs=[size], input_ready=True,
+                    estimate_bytes=320 * MIB + size * 21 * MIB // 1000000)
+    return item
+
+
+def test_input_cost_prior_is_the_declared_cost_once_the_input_exists():
+    waiting = pco_task(0, ready=False)
+    assert policy.task_startup_prior_bytes(waiting) == 0
+    with pytest.raises(policy.WorkerMemoryError, match="no startup prior"):
+        policy.completed_task_observation(waiting, MIB)
+    ready = pco_task(7 * 1000000)
+    assert policy.task_startup_prior_bytes(ready) == 320 * MIB + 7 * 21 * MIB == ready["estimate_bytes"]
+    assert policy.estimated_task_bytes(ready, []) == ready["estimate_bytes"]
+    assert policy.minimum_task_bytes(ready) == ready["estimate_bytes"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"input_cost": [320 * MIB]}, {"input_cost": [320 * MIB, 21 * MIB, 1]},
+    {"input_cost": [-1, 21 * MIB]}, {"input_cost": [320 * MIB, True]},
+    {"inputs": [1, 2]}, {"inputs": [-1]}, {"inputs": [1.0]},
+])
+def test_input_cost_prior_rejects_a_malformed_cost_or_input(bad):
+    item = pco_task(MIB)
+    item.update(bad)
+    with pytest.raises(policy.WorkerMemoryError, match="input-cost prior"):
+        policy.task_startup_prior_bytes(item)
+
+
+def test_large_completed_input_cost_task_scales_small_inputs_instead_of_copying_its_peak():
+    # Native Stage2 at 002aeff9d: the 100 MB sidecar peaked at 1845 MB, and the
+    # legacy covering envelope charged that padded peak to every smaller one.
+    large = pco_task(100 * 1000000)
+    small = pco_task(5 * 1000000)
+    sample = policy.completed_task_observation(large, 1845 * 1000000)
+    assert sample[3] == ("input-cost-v1", policy.task_startup_prior_bytes(large))
+    prior = policy.task_startup_prior_bytes(small)
+    assert policy.estimated_task_bytes(small, [sample]) == prior == 425 * MIB
+    legacy = dict(small)
+    del legacy["startup_prior_model"]
+    assert policy.estimated_task_bytes(legacy, [sample[:3]]) == policy.peak_reservation(1845 * 1000000)
+
+
+def test_underestimated_input_cost_completion_raises_every_forecast_of_its_class():
+    measured = pco_task(1000000)
+    sample = policy.completed_task_observation(measured, 400 * MIB)
+    assert policy.peak_reservation(400 * MIB) > sample[3][1]
+    for size in (0, 1000000, 100 * 1000000):
+        item = pco_task(size)
+        prior = policy.task_startup_prior_bytes(item)
+        expected = (prior * policy.peak_reservation(400 * MIB) + sample[3][1] - 1) // sample[3][1]
+        assert policy.estimated_task_bytes(item, [sample]) == expected > prior
+    foreign = pco_task(1000000)
+    foreign["class"] = "other-run|native-pco|0"
+    assert policy.estimated_task_bytes(foreign, [sample]) == policy.task_startup_prior_bytes(foreign)
+
+
+@pytest.mark.parametrize("modeled,admitted", [(True, 9), (False, 1)])
+def test_small_input_cost_tasks_share_the_budget_after_a_large_completion(modeled, admitted):
+    sample = policy.completed_task_observation(pco_task(100 * 1000000), 1845 * 1000000)
+    tasks = [pco_task(5 * 1000000) for _ in range(12)]
+    if not modeled:
+        sample = sample[:3]
+        for item in tasks:
+            del item["startup_prior_model"]
+    pending = list(range(12))
+    reservations = []
+    while True:
+        index, demand, exclusive = policy.choose_task(
+            pending, tasks, [sample], reservations, 12, 4096 * MIB, True,
+        )
+        if index < 0:
+            break
+        assert not exclusive
+        pending.remove(index)
+        reservations.append(demand)
+    assert len(reservations) == admitted
+
+
 def test_newly_materialized_backend_size_is_ranked_after_readiness():
     frontend = task(source=1, ast=1, exports=1)
     backend = task("host-indexed-backend-v1")
@@ -549,6 +637,46 @@ def test_only_the_actual_cpython_worker_prefix_receives_a_host_prior(tmp_path, m
     else:
         assert "startup_prior_model" not in item
         assert policy.task_startup_prior_bytes(item) == 0
+
+
+def test_module_codegen_prior_covers_exactly_one_module():
+    item = task("host-codegen-module-v1")
+    item["inputs"][5] = 2
+    with pytest.raises(policy.WorkerMemoryError, match="exactly one module"):
+        policy.task_startup_prior_bytes(item)
+
+
+@pytest.mark.parametrize("owner,count,model", [
+    ("host", 1, "host-codegen-module-v1"),
+    ("host", 2, "host-codegen-v1"),
+    ("native", 1, "host-codegen-module-v1"),
+    ("native", 2, "host-codegen-v1"),
+])
+def test_single_module_codegen_with_exports_gets_the_module_prior(
+        tmp_path, monkeypatch, owner, count, model):
+    """A worker for one module, CPython or native pcc, reads its root's
+    export closure; a batch keeps the v1 model. Native Stage2 at 002aeff9d
+    (766 single-module workers, 48 MB exports): v1 averaged 2960 MB against
+    290 MB peaks, so three workers ran under an 11 GB budget."""
+    from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
+
+    manifest = dict(assigned_indices=list(range(count)), job_kind="codegen", ast_dir="",
+                    exports_path=str(tmp_path / "exports.json"),
+                    src_paths=["one.py", "two.py"], module_names=["pkg.one", "pkg.two"])
+    monkeypatch.setattr(workers, "read_worker_manifest", lambda path: manifest)
+    monkeypatch.setattr(workers, "_artifact_size", lambda path: 123)
+    monkeypatch.setattr(checkpoint, "file_sha256", lambda path: "a" * 64)
+    if owner == "native":
+        own = workers.own_worker_prefixes("pcc", "/private/native-pcc1", "./pcc1")
+        monkeypatch.setattr(workers, "own_worker_prefixes", lambda: own)
+        monkeypatch.setattr(workers.sys, "implementation", type(sys.implementation)(name="pcc"))
+        prefix = ["/private/native-pcc1"]
+    else:
+        prefix = [sys.executable, "-m", "pcc"]
+    command = shlex.join([*prefix, "--pcc-python-multi-codegen-worker", str(tmp_path / "manifest")])
+    item = workers.resource_tasks_for_commands([command])[0]
+    assert item["startup_prior_model"] == model
+    assert policy.task_startup_prior_bytes(item) > 0
 
 
 def test_own_worker_prefixes_name_only_the_running_compiler():
@@ -638,15 +766,20 @@ def test_backend_prior_byte_binding_is_exact_and_detects_stale_task_mutation():
         case.doCleanups()
 
 
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+@pytest.mark.parametrize("frontend_model", ["host-codegen-v1", "host-codegen-module-v1"])
 @pytest.mark.parametrize("frontend_host,backend_host", [(False, False), (False, True), (True, False), (True, True)])
-def test_split_models_classify_frontend_and_backend_prefixes_independently(tmp_path, monkeypatch, frontend_host, backend_host):
+def test_split_models_classify_frontend_and_backend_prefixes_independently(
+        tmp_path, monkeypatch, frontend_host, backend_host, frontend_model, target):
     from tests.python import test_host_indexed_process_split as fixture
     from pcc.frontends.python import pipeline_frontend_indexed_stage as stage
     from pcc.frontends.python import worker_process_pool as pool
 
     prepared = fixture._stage_fixture(tmp_path, monkeypatch, count=1)
+    from pcc.frontends.python import pipeline_targets
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: target)
     if frontend_host:
-        prepared["frontend_tasks"][0]["startup_prior_model"] = "host-codegen-v1"
+        prepared["frontend_tasks"][0]["startup_prior_model"] = frontend_model
     captured = []
 
     def observe(commands, tasks, width, budget, **kwargs):
@@ -664,5 +797,87 @@ def test_split_models_classify_frontend_and_backend_prefixes_independently(tmp_p
     )
     assert len(captured) == 2
     assert captured[0].get("startup_prior_model") == ("host-indexed-frontend-v1" if frontend_host else None)
-    assert captured[1].get("startup_prior_model") == ("host-indexed-backend-v2" if backend_host else None)
-    assert prepared["frontend_tasks"][0].get("startup_prior_model") == ("host-codegen-v1" if frontend_host else None)
+    expected = "host-indexed-backend-v3" if backend_host and target == "arm64-apple-darwin" else "host-indexed-backend-v2"
+    assert captured[1].get("startup_prior_model") == (expected if backend_host else None)
+    assert "|" + expected + "|PCO|optimize=1" in captured[1]["class"]
+    assert prepared["frontend_tasks"][0].get("startup_prior_model") == (frontend_model if frontend_host else None)
+
+def test_backend_v3_fixed_floor_and_conservative_zero_denominator():
+    model = "host-indexed-backend-v3"
+    floor = policy.peak_reservation(64 * MIB)
+    item = task(model)
+    item.update(inputs=[100, 3, 2, 10, 4], input_ready=True, prior_input_bytes=180)
+    prior = floor + 6 * (50 * 10 + 60 * 4)
+    assert policy.task_startup_prior_bytes(item) == prior
+    assert policy.task_startup_prior_bytes(dict(item, input_ready=False)) == 0
+    assert policy.task_startup_prior_bytes(dict(item, startup_prior_model="host-indexed-backend-v2")) == floor + 740
+    for bad in ([1] * 46, [1, 1, 1, -1, 0]):
+        with pytest.raises(policy.WorkerMemoryError, match="sealed kernel shape"):
+            policy.task_startup_prior_bytes(dict(item, inputs=bad))
+    zero = dict(item, inputs=[100, 3, 2, 0, 0])
+    assert policy.task_startup_prior_bytes(zero) == floor
+    for sample_prior, peak in ((floor, 64*MIB), (floor, 80*MIB), (floor+37, 2**100+1)):
+        row = (item["class"], [], peak, (model, sample_prior))
+        padded = policy.peak_reservation(peak)
+        expected = max(prior, (prior*padded+floor-1)//floor) if sample_prior == floor else max(prior, floor + ((prior-floor)*max(0,padded-floor)+sample_prior-floor-1)//(sample_prior-floor))
+        assert policy.estimated_task_bytes(item, [row]) == expected
+        assert policy._choose_task_estimate(item, [row], {}) == expected
+        assert policy.estimated_task_bytes(dict(item, input_ready=False), [row]) == 0
+    with pytest.raises(policy.WorkerMemoryError, match="prior binding"):
+        policy.estimated_task_bytes(item, [(item["class"], [], 64*MIB, (model, floor-1))])
+    assert policy.estimated_task_bytes(dict(item, incomplete_peak_bytes=2**30), []) == policy.peak_reservation(2**30)
+
+
+# Actual sealed 47-lane shapes and observed RSS from Mac CI Stage1 #661
+# (training), #662/#663 (holdouts). This is a small representative subset;
+# the full 1,896-row chronological replay is retained outside the repository.
+def test_backend_v3_historical_sealed_shapes_keep_fixed_cost_unscaled():
+    rows = [
+        (661, 'class_gen', 661.60392075, 777.859182791, 1609433088,
+         [11749626, 727, 7088, 1699552, 209056, 1381924, 179076, 294704, 34208, 1415360, 171056, 353840, 42764, 1415360, 171056, 121163, 14017, 484652, 56068, 13524, 3168, 29704, 6336, 17963, 1604, 0, 0, 589408, 68416, 147352, 17104, 3672, 348, 3440, 328, 112000, 13656, 147352, 17104, 12812, 2222, 1389720, 165152, 173715, 20644, 366398, 43364]),
+        (661, 'type_infer', 955.331534166, 1037.542208083, 1609646080,
+         [9449049, 540, 6593, 1262952, 133392, 992532, 109336, 252844, 39380, 1090784, 126000, 272696, 31500, 1090784, 126000, 98176, 12691, 392704, 50764, 28130, 4416, 57824, 8832, 10543, 855, 2, 2, 505688, 78760, 126422, 19690, 3542, 682, 3280, 680, 84656, 7904, 126422, 19690, 8224, 754, 1099104, 119296, 137388, 14912, 286729, 34959]),
+        (661, '_l1_codegen_static_methods', 2418.969796625, 2426.808226833, 202981376,
+         [2088336, 208, 2438, 101888, 7872, 76828, 9488, 8568, 2228, 71964, 7564, 17991, 1891, 71964, 7564, 3662, 628, 14648, 2512, 2862, 568, 6000, 1136, 34, 22, 0, 0, 17136, 4456, 4284, 1114, 280, 272, 280, 272, 5792, 576, 4284, 1114, 310, 138, 74376, 10064, 9297, 1258, 17074, 1944]),
+        (661, 'urllib', 4981.122528958, 4981.333874458, 43663360,
+         [8314, 3, 15, 88, 64, 72, 60, 44, 20, 108, 72, 27, 18, 108, 72, 12, 6, 48, 24, 20, 20, 40, 40, 0, 0, 0, 0, 88, 40, 22, 10, 0, 0, 0, 0, 0, 0, 22, 10, 0, 0, 176, 120, 22, 15, 14, 10]),
+        (662, 'class_gen', 825.68292425, 951.362810291, 1865236480,
+         [11749626, 727, 7088, 1699552, 209056, 1381924, 179076, 294704, 34208, 1415360, 171056, 353840, 42764, 1415360, 171056, 121163, 14017, 484652, 56068, 13524, 3168, 29704, 6336, 17963, 1604, 0, 0, 589408, 68416, 147352, 17104, 3672, 348, 3440, 328, 112000, 13656, 147352, 17104, 12812, 2222, 1389720, 165152, 173715, 20644, 366398, 43364]),
+        (662, 'type_infer', 951.718873875, 1049.255783791, 1719566336,
+         [9449049, 540, 6593, 1262952, 133392, 992532, 109336, 252844, 39380, 1090784, 126000, 272696, 31500, 1090784, 126000, 98176, 12691, 392704, 50764, 28130, 4416, 57824, 8832, 10543, 855, 2, 2, 505688, 78760, 126422, 19690, 3542, 682, 3280, 680, 84656, 7904, 126422, 19690, 8224, 754, 1099104, 119296, 137388, 14912, 286729, 34959]),
+        (662, '_l1_codegen_static_methods', 2583.075633875, 2588.847789208, 200720384,
+         [2088336, 208, 2438, 101888, 7872, 76828, 9488, 8568, 2228, 71964, 7564, 17991, 1891, 71964, 7564, 3662, 628, 14648, 2512, 2862, 568, 6000, 1136, 34, 22, 0, 0, 17136, 4456, 4284, 1114, 280, 272, 280, 272, 5792, 576, 4284, 1114, 310, 138, 74376, 10064, 9297, 1258, 17074, 1944]),
+        (662, 'urllib', 4728.630182166, 4728.852974375, 43122688,
+         [8314, 3, 15, 88, 64, 72, 60, 44, 20, 108, 72, 27, 18, 108, 72, 12, 6, 48, 24, 20, 20, 40, 40, 0, 0, 0, 0, 88, 40, 22, 10, 0, 0, 0, 0, 0, 0, 22, 10, 0, 0, 176, 120, 22, 15, 14, 10]),
+        (663, 'class_gen', 857.559062375, 1036.269455375, 1722908672,
+         [11860677, 727, 7143, 1723168, 232448, 1400192, 197196, 297420, 36916, 1431680, 187212, 357920, 46803, 1431680, 187212, 122418, 15263, 489672, 61052, 13712, 3176, 30080, 6352, 18212, 1853, 0, 0, 594840, 73832, 148710, 18458, 3740, 348, 3492, 328, 113760, 15400, 148710, 18458, 12998, 2408, 1404264, 179520, 175533, 22440, 370620, 47561]),
+        (663, 'type_infer', 1216.877298583, 1346.322708, 1621688320,
+         [9449049, 540, 6593, 1262952, 133392, 992532, 109336, 252844, 39380, 1090784, 126000, 272696, 31500, 1090784, 126000, 98176, 12691, 392704, 50764, 28130, 4416, 57824, 8832, 10543, 855, 2, 2, 505688, 78760, 126422, 19690, 3542, 682, 3280, 680, 84656, 7904, 126422, 19690, 8224, 754, 1099104, 119296, 137388, 14912, 286729, 34959]),
+        (663, '_l1_codegen_static_methods', 3182.856996541, 3192.303540375, 193953792,
+         [2088336, 208, 2438, 101888, 7872, 76828, 9488, 8568, 2228, 71964, 7564, 17991, 1891, 71964, 7564, 3662, 628, 14648, 2512, 2862, 568, 6000, 1136, 34, 22, 0, 0, 17136, 4456, 4284, 1114, 280, 272, 280, 272, 5792, 576, 4284, 1114, 310, 138, 74376, 10064, 9297, 1258, 17074, 1944]),
+        (663, 'urllib', 5560.6322455, 5560.895955875, 44171264,
+         [8314, 3, 15, 88, 64, 72, 60, 44, 20, 108, 72, 27, 18, 108, 72, 12, 6, 48, 24, 20, 20, 40, 40, 0, 0, 0, 0, 88, 40, 22, 10, 0, 0, 0, 0, 0, 0, 22, 10, 0, 0, 176, 120, 22, 15, 14, 10]),
+    ]
+    floor = policy.peak_reservation(64 * MIB)
+    for run in (661, 662, 663):
+        observations = []
+        events = []
+        for source_run, name, start, retire, peak, shape in rows:
+            if source_run != run:
+                continue
+            item = task("host-indexed-backend-v3")
+            item.update(inputs=shape, input_ready=True,
+                        prior_input_bytes=shape[0] + 8 * sum(shape[3::2]))
+            events.extend([(start, False, item, peak), (retire, True, item, peak)])
+        for _, retired, item, peak in sorted(events, key=lambda event: event[0]):
+            var = 50 * sum(item["inputs"][3::2]) + 60 * sum(item["inputs"][4::2])
+            assert policy.task_startup_prior_bytes(item) == floor + 6 * var
+            if retired:
+                observations.append(policy.completed_task_observation(item, peak))
+            else:
+                forecast = policy.estimated_task_bytes(item, observations)
+                assert forecast == policy._choose_task_estimate(item, observations, {})
+                assert forecast >= policy.peak_reservation(peak)
+                # In these held-out samples the initial slope six is sufficient:
+                # none of the preceding completions increases it.
+                assert forecast == floor + 6 * var

@@ -3,6 +3,16 @@
 from __future__ import annotations
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
+from pcc.frontends.python.codegen.unary_call_lowering import (
+    NATIVE_FLOAT_TYPE_MEMBERS,
+    NATIVE_INT_TYPE_MEMBERS,
+)
+from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BOOL,
+    PY_TYPE_FLOAT,
+    PY_TYPE_INT,
+)
 from pcc.frontends.python.py_ast import (
     Attr,
     BoolLit,
@@ -18,6 +28,7 @@ from pcc.frontends.python.py_ast import (
     IntType,
     ListType,
     Name,
+    NoneLit,
     NoneType,
     StrLit,
     StrType,
@@ -28,7 +39,142 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 
 
+def _bytes_split_operands(expr: Call):
+    """``(role, argument)`` of a bytes ``split``/``rsplit`` call in source
+    evaluation order (roles ``sep`` and ``maxsplit``), or None for a shape
+    this lowering does not take (more than two arguments, starred or
+    unknown keywords, or one argument given twice)."""
+    positional = ("sep", "maxsplit")
+    if len(expr.args) > len(positional):
+        return None
+    named = {}
+    for name, value in expr.kwargs:
+        if name not in positional or name in named:
+            return None
+        named[name] = value
+    roles = list(positional[:len(expr.args)])
+    if any(role in named for role in roles):
+        return None
+    for argument in expr.args:
+        # ``*xs`` / ``**m`` arrive as marker calls among the arguments.
+        if (isinstance(argument, Call) and isinstance(argument.func, Name)
+                and argument.func.ident in ("*", "**", "__starred__")):
+            return None
+    order = list(expr.operand_order) or (
+        [("arg", index) for index in range(len(expr.args))]
+        + [("kw", index) for index in range(len(expr.kwargs))]
+    )
+    result = []
+    for kind, index in order:
+        if kind == "arg":
+            result.append((roles[index], expr.args[index]))
+        else:
+            name, value = expr.kwargs[index]
+            result.append((name, value))
+    return result
+
+
 class MethodCallFallbackLoweringMixin:
+    def _emit_guarded_dynamic_numeric_method(self, expr, attr):
+        """Select numeric helpers by the receiver tag, never by name alone.
+
+        The shared object-call path owns custom lookup and argument binding.
+        Both branches borrow the same rooted receiver evaluated exactly once.
+        """
+        previous = self._current_try_err_block()
+        saved_cpy = self._cpy_operand_cleanup_block
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("numeric.method.result")
+            roots.append(output)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(attr.obj, "numeric.method.receiver")
+            roots.append(receiver)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
+            tags = (PY_TYPE_INT, PY_TYPE_BOOL)
+            if attr.name == "is_integer":
+                tags = (PY_TYPE_INT, PY_TYPE_BOOL, PY_TYPE_FLOAT)
+            matches = self.builder.icmp_signed("==", tag, ir.Constant(_I64, tags[0]))
+            for type_tag in tags[1:]:
+                matches = self.builder.or_(matches, self.builder.icmp_signed(
+                    "==", tag, ir.Constant(_I64, type_tag)))
+            function = self.current_function
+            native = function.append_basic_block(self._fresh("numeric.method.native"))
+            generic = function.append_basic_block(self._fresh("numeric.method.generic"))
+            done = function.append_basic_block(self._fresh("numeric.method.done"))
+            self.builder.cbranch(matches, native, generic)
+
+            self.builder.position_at_end(generic)
+            self._emit_slot_call_object(
+                expr, "numeric.method.custom", receiver_slot=receiver, result_slot=output,
+            )
+            self.builder.branch(done)
+
+            self.builder.position_at_end(native)
+            if attr.name == "to_bytes":
+                result = self._emit_int_to_bytes_method(expr, attr, receiver_slot=receiver)
+                self._publish_slot_call_owned(output, result, label="numeric.to_bytes")
+            elif attr.name == "is_integer":
+                # All integers, including arbitrary-precision integers, are
+                # integral. Converting them to double could overflow or round.
+                floating = function.append_basic_block(self._fresh("numeric.float"))
+                integral = function.append_basic_block(self._fresh("numeric.integral"))
+                joined = function.append_basic_block(self._fresh("numeric.truth"))
+                self.builder.cbranch(self.builder.icmp_signed(
+                    "==", tag, ir.Constant(_I64, PY_TYPE_FLOAT)), floating, integral)
+                self.builder.position_at_end(floating)
+                value = self._slot_call_runtime_call("py_float_is_integer", (receiver,), span=expr.span)
+                bit = self.builder.trunc(value, _I32)
+                float_exit = self.builder.block
+                self.builder.branch(joined)
+                self.builder.position_at_end(integral)
+                self.builder.branch(joined)
+                self.builder.position_at_end(joined)
+                truth = self.builder.phi(_I32, name=self._fresh("numeric.is_integer"))
+                truth.add_incoming(bit, float_exit)
+                truth.add_incoming(ir.Constant(_I32, 1), integral)
+                self._slot_call_runtime_call(
+                    "py_bool_from_bit", (), suffix_args=(truth,), result_slot=output, span=expr.span,
+                )
+            else:
+                boolean = function.append_basic_block(self._fresh("numeric.boolean"))
+                integer = function.append_basic_block(self._fresh("numeric.integer"))
+                joined = function.append_basic_block(self._fresh("numeric.count"))
+                self.builder.cbranch(self.builder.icmp_signed(
+                    "==", tag, ir.Constant(_I64, PY_TYPE_BOOL)), boolean, integer)
+                self.builder.position_at_end(boolean)
+                bool_value = self._slot_call_runtime_call("py_obj_truthy", (receiver,), span=expr.span)
+                bool_exit = self.builder.block
+                self.builder.branch(joined)
+                self.builder.position_at_end(integer)
+                helper = "py_int_bit_length" if attr.name == "bit_length" else "py_int_bit_count"
+                int_value = self._slot_call_runtime_call(helper, (receiver,), span=expr.span)
+                int_exit = self.builder.block
+                self.builder.branch(joined)
+                self.builder.position_at_end(joined)
+                value = self.builder.phi(_I64, name=self._fresh("numeric.bit_count"))
+                value.add_incoming(bool_value, bool_exit)
+                value.add_incoming(int_value, int_exit)
+                self._slot_call_runtime_call(
+                    "py_int_from_i64", (), suffix_args=(value,), result_slot=output, span=expr.span,
+                )
+            self.builder.branch(done)
+            self.builder.position_at_end(done)
+            self._release_slot_call_roots((receiver,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh("numeric.method.current"))
+        return self._take_slot_call_root(output, source_expr=expr)
+
     def _emit_method_call_fallback(self, expr: Call, attr: Attr) -> ir.Value:
         """Finish dispatch without repeating earlier receiver/operand checks."""
         # Last-resort CPython fallback: when the receiver is a DynType
@@ -49,136 +195,18 @@ class MethodCallFallbackLoweringMixin:
         expanded_int_bytes_call = False
         if attr.name == "to_bytes":
             expanded_int_bytes_call = self._has_unpacked_operands(expr.args, expr.kwargs)
+        if isinstance(obj_ty, DynType) and (
+            attr.name == "to_bytes" and not expanded_int_bytes_call
+            or attr.name in ("is_integer", "bit_length", "bit_count")
+            and not expr.args and not expr.kwargs
+        ):
+            return self._emit_guarded_dynamic_numeric_method(expr, attr)
         if (
             attr.name == "to_bytes"
-            and isinstance(obj_ty, (IntType, DynType, BoolType))
+            and isinstance(obj_ty, (IntType, BoolType))
             and not expanded_int_bytes_call
         ):
-            # One binder for inferred ints and dynamic integer results. Keep
-            # the receiver and all source-order operands owned and pinned while
-            # the runtime performs __index__ and signed.__bool__ conversion.
-            operands = [attr.obj] + list(expr.args)
-            length_index = 1 if expr.args else -1
-            order_index = 2 if len(expr.args) >= 2 else -1
-            signed_index = -1
-            binding_error = ""
-            if len(expr.args) > 2:
-                binding_error = "to_bytes() takes at most 2 positional arguments"
-            for keyword, operand in expr.kwargs:
-                index = len(operands)
-                operands.append(operand)
-                if keyword == "length":
-                    if length_index >= 0:
-                        binding_error = "to_bytes() got multiple values for argument 'length'"
-                    length_index = index
-                elif keyword == "byteorder":
-                    if order_index >= 0:
-                        binding_error = "to_bytes() got multiple values for argument 'byteorder'"
-                    order_index = index
-                elif keyword == "signed":
-                    if signed_index >= 0:
-                        binding_error = "to_bytes() got multiple values for argument 'signed'"
-                    signed_index = index
-                else:
-                    binding_error = "to_bytes() got an unexpected keyword argument '" + keyword + "'"
-            if length_index < 0:
-                length_index = len(operands)
-                operands.append(IntLit(span=expr.span, ty=IntType(name="int"), value=1))
-            if order_index < 0:
-                order_index = len(operands)
-                operands.append(StrLit(span=expr.span, ty=StrType(name="str"), value="big"))
-            if signed_index < 0:
-                signed_index = len(operands)
-                operands.append(BoolLit(span=expr.span, ty=BoolType(name="bool"), value=False))
-            roots = []
-            previous = self._current_try_err_block()
-            previous_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
-            target = previous if previous is not None else self._ensure_fn_err_exit()
-            leases = []
-            try:
-                for operand in operands:
-                    cleanup = self._extern_cleanup_block(tuple(roots), target)
-                    self._try_err_block = cleanup
-                    self._cpy_operand_cleanup_block = cleanup
-                    value = self._emit_expr_with_cpy_operand_cleanup(
-                        operand, (), as_pcc_object=True,
-                    )
-                    roots.append(self._extern_enter_root(
-                        value, self._owned_release_needed(value, operand), "to_bytes.argument.root",
-                    ))
-                cleanup = self._extern_cleanup_block(tuple(roots), target)
-                self._try_err_block = cleanup
-                self._cpy_operand_cleanup_block = cleanup
-                if binding_error:
-                    message = self._pooled_cstr_ptr(binding_error, ".to_bytes.binding_error")
-                    exc = self.builder.call(
-                        self.runtime["py_exc_new"], [ir.Constant(ir.IntType(64), 3), message],
-                        name=self._fresh("to_bytes.binding.exc"),
-                    )
-                    self.builder.call(self.runtime["py_raise"], [exc])
-                    self._gc_release(exc)
-                    self._emit_post_call_err_check(expr.span)
-                    self._extern_release_roots(tuple(roots))
-                    return self._emit_none_literal()
-                # A traced slot follows moves while evaluating later operands.
-                # Counted leases additionally protect raw ABI arguments across
-                # callbacks that clear an aliased object's Boolean pin flag.
-                for root in roots:
-                    acquired = self.builder.call(
-                        self.runtime["pcc_gc_foreign_lease_acquire"],
-                        [self._as_gc_ptr(root[0])], name=self._fresh("to_bytes.lease.acquire"),
-                    )
-                    failed = self.builder.icmp_signed("<", acquired, ir.Constant(ir.IntType(64), 0))
-                    error = self.current_function.append_basic_block(self._fresh("to_bytes.lease.error"))
-                    ready = self.current_function.append_basic_block(self._fresh("to_bytes.lease.ready"))
-                    self.builder.cbranch(failed, error, ready)
-                    self.builder.position_at_end(error)
-                    cleanup = self._extern_cleanup_block(tuple(roots), target, tuple(leases))
-                    self._try_err_block = cleanup
-                    self._cpy_operand_cleanup_block = cleanup
-                    overflow = self.current_function.append_basic_block(self._fresh("bytes.lease.overflow"))
-                    invalid = self.current_function.append_basic_block(self._fresh("bytes.lease.invalid"))
-                    self.builder.cbranch(
-                        self.builder.icmp_signed("==", acquired, ir.Constant(ir.IntType(64), -2)), overflow, invalid,
-                    )
-                    self.builder.position_at_end(overflow)
-                    self._emit_builtin_exception_and_branch(
-                        "OverflowError", "integer byte conversion address lease overflow", expr.span,
-                    )
-                    self.builder.position_at_end(invalid)
-                    self._emit_builtin_exception_and_branch(
-                        "RuntimeError", "integer byte conversion requires a stable managed owner", expr.span,
-                    )
-                    self.builder.position_at_end(ready)
-                    leases.append((root, acquired))
-                cleanup = self._extern_cleanup_block(tuple(roots), target, tuple(leases))
-                self._try_err_block = cleanup
-                self._cpy_operand_cleanup_block = cleanup
-                result = self.builder.call(
-                    self.runtime["py_int_to_bytes_args"],
-                    [self._extern_load_root(roots[0]), self._extern_load_root(roots[length_index]),
-                     self._extern_load_root(roots[order_index]), self._extern_load_root(roots[signed_index])],
-                    name=self._fresh("int.to_bytes"),
-                )
-                self._emit_post_call_err_check(expr.span)
-                result_root = self._extern_enter_root(result, True, "to_bytes.result.root")
-                # Root teardown may call finalizers and move the result. The
-                # shared take helper consumes the source owner exactly once,
-                # then transfers the root owner after restoring prior pin state.
-                prior = result_root[2]
-                for root in reversed(roots):
-                    alias = self.builder.icmp_unsigned("==", self._extern_load_root(result_root), self._extern_load_root(root))
-                    prior = self.builder.select(alias, root[2], prior)
-                result_root = (result_root[0], True, prior)
-            finally:
-                self._try_err_block = previous
-                self._cpy_operand_cleanup_block = previous_cpy
-            release_failed = self._extern_release_foreign_leases(tuple(leases))
-            self._extern_check_lease_cleanup(release_failed, tuple(roots) + (result_root,))
-            self._extern_release_roots(tuple(roots))
-            result = self._extern_take_root(result_root)
-            self._note_owned_object_value(result)
-            return result
+            return self._emit_int_to_bytes_method(expr, attr)
         if isinstance(obj_ty, DynType):
             if attr.name == "clear" and not expr.args and not expr.kwargs:
                 self.builder.call(
@@ -203,108 +231,17 @@ class MethodCallFallbackLoweringMixin:
             if native is not None:
                 return native
             # DynType receiver: when the method is a known pcc-native
-            # str helper, dispatch through the runtime (assumes the
-            # value really is a str at runtime — matches CPython
-            # behaviour which would raise AttributeError on type
-            # mismatch; we emit a probable crash). Keeps the binary
-            # libpython-free for the common ``DynType str result``
-            # idiom (function return + splitlines / rstrip / …).
+            # str helper, a receiver that is a str at run time takes the
+            # runtime helper and any other receiver calls its own
+            # attribute. Keeps the binary libpython-free for the common
+            # ``DynType str result`` idiom (function return + splitlines
+            # / rstrip / …).
             native = self._maybe_emit_str_method_via_dyn(expr)
             if native is not None:
                 return native
-            # DynType numeric methods on a boxed value (e.g. a float from
-            # py_obj_truediv, or a boxed int): handle .is_integer()/.bit_length()
-            # natively before the getattr-based dynamic dispatch (which would
-            # AttributeError, since boxed float/int have no method table).
-            # py_float_is_integer / py_int_bit_length read the object by tag.
-            # (Same "assume the runtime type matches the method" pragmatism as
-            # the str_method_via_dyn path above.)
-            if attr.name == "is_integer" and not expr.args and not expr.kwargs:
-                obj = self._emit_as_object(attr.obj)
-                i64v = self.builder.call(
-                    self.runtime["py_float_is_integer"],
-                    [obj],
-                    name=self._fresh("dyn.is_integer"),
-                )
-                return self.builder.icmp_signed(
-                    "!=",
-                    i64v,
-                    ir.Constant(_I64, 0),
-                    name=self._fresh("dyn.is_integer.i1"),
-                )
-            if attr.name == "bit_length" and not expr.args and not expr.kwargs:
-                obj = self._emit_as_object(attr.obj)
-                return self.builder.call(
-                    self.runtime["py_int_bit_length"],
-                    [obj],
-                    name=self._fresh("dyn.bit_length"),
-                )
-            if attr.name == "bit_count" and not expr.args and not expr.kwargs:
-                obj = self._emit_as_object(attr.obj)
-                return self.builder.call(
-                    self.runtime["py_int_bit_count"],
-                    [obj],
-                    name=self._fresh("dyn.bit_count"),
-                )
-            if self._slot_call_result_sink(expr) is not None:
-                return self._emit_slot_method_call(expr, "method." + attr.name)
-            recv_obj = self._emit_as_object(attr.obj)
-            release_receiver = self._method_receiver_is_owned(attr.obj, recv_obj)
-            if not expr.kwargs and self._split_starstar_kwargs_unpack(expr.args) is None:
-                return self._emit_loaded_method_call(
-                    recv_obj,
-                    self._attr_name_ptr(attr.name),
-                    attr.name,
-                    expr.args,
-                    expr.span,
-                    attribute_error_span=attr.span,
-                    dynamic_result=True,
-                    release_receiver=release_receiver,
-                )
-            method_obj = self.builder.call(
-                self.runtime["py_obj_getattr"],
-                [recv_obj, self._attr_name_ptr(attr.name)],
-                name=self._fresh(f"dyn.attr.{attr.name}"),
-            )
-            # The bound method holds its own reference to the receiver; a
-            # receiver this expression created is consumed here.
-            if release_receiver:
-                self._gc_release(recv_obj)
-            self._emit_attribute_error_if_null(method_obj, attr.name, attr.span)
-            kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
-            arg_exprs = expr.args
-            kwargs_expr = None
-            if kwdict_unpack is not None:
-                arg_exprs, kwargs_expr = kwdict_unpack
-            args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-            kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                expr.kwargs,
-                kwargs_expr,
-                expr.span,
-            )
-            result = self.builder.call(
-                self.runtime["py_obj_call"],
-                [method_obj, args_tuple, kwargs_obj],
-                name=self._fresh(f"dyn.method.{attr.name}"),
-            )
-            self._gc_release(args_tuple)
-            if expr.kwargs or kwargs_expr is not None:
-                self._gc_release(kwargs_obj)
-            # `py_obj_getattr` returns a NEW reference on every path: fields and
-            # `__dict__`/`__class__` incref, the dynamic-attr path goes through
-            # `py_dict_get` (which increfs), a descriptor `__get__` yields an
-            # owned result, and a plain method builds a fresh bound object via
-            # `py_instance_bind_method`.  `py_obj_call` only borrows the
-            # callable, so this frame owns `method_obj` and must consume it.
-            # Without this release EVERY dynamic method call leaked its bound
-            # method object: two million `obj.method()` calls whose method
-            # returns None (so the result cannot be the leak) grew RSS to
-            # 2.8 GB.  Release before the error check so the unwind path does
-            # not leak it either.
-            self._gc_release(method_obj)
-            self._emit_post_call_err_check(expr.span)
-            self._note_owned_dynamic_call_value(result)
-            return result
+            # General dynamic calls need the same operand/result transaction
+            # whether a containing expression supplied a sink or not.
+            return self._emit_slot_method_call(expr, "method." + attr.name)
         if (
             isinstance(obj_ty, ByteArrayType)
             and attr.name == "clear"
@@ -322,24 +259,13 @@ class MethodCallFallbackLoweringMixin:
             and len(expr.args) <= 1
             and not expr.kwargs
         ):
-            # bytearray.pop([index]) removes and returns the byte at index
-            # (default last) as an int, shrinking the receiver in place. No-arg
-            # form passes py_None; the runtime treats a None/non-int index as
-            # "last element". Raises IndexError on empty / out-of-range.
-            recv = self._emit_expr(attr.obj)
-            if expr.args:
-                index_obj = self._emit_as_object(expr.args[0])
-            else:
-                index_obj = self._emit_slice_bound_object(None)
-            result = self.builder.call(
-                self.runtime["py_bytearray_pop"],
-                [recv, index_obj],
-                name=self._fresh("bytearray.pop"),
+            # This exact producer returns a boxed byte (0..255) or sets
+            # IndexError. Keep the receiver live while evaluating the index
+            # and publish the actual result before retiring either operand.
+            index = expr.args[0] if expr.args else NoneLit(span=expr.span, ty=NoneType(name="None"))
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_bytearray_pop", 2, operand_exprs=(attr.obj, index),
             )
-            self._emit_post_call_err_check(expr.span)
-            if expr.args:
-                self._gc_release_if_owned(index_obj, expr.args[0])
-            return result
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
             and attr.name == "rfind"
@@ -349,11 +275,14 @@ class MethodCallFallbackLoweringMixin:
             recv = self._emit_expr(attr.obj)
             needle = self._emit_as_object(expr.args[0])
             fn = "py_bytes_find" if attr.name == "find" else "py_bytes_rfind"
-            return self.builder.call(
+            result = self.builder.call(
                 self.runtime[fn],
                 [recv, needle],
                 name=self._fresh(f"bytes.{attr.name}"),
             )
+            self._gc_release_if_owned(recv, attr.obj)
+            self._gc_release_if_owned(needle, expr.args[0])
+            return result
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
             and attr.name == "find"
@@ -400,11 +329,14 @@ class MethodCallFallbackLoweringMixin:
             # mirroring how bytes .find/.rfind results already flow.
             recv = self._emit_expr(attr.obj)
             needle = self._emit_as_object(expr.args[0])
-            return self.builder.call(
+            result = self.builder.call(
                 self.runtime["py_bytes_count"],
                 [recv, needle],
                 name=self._fresh("bytes.count"),
             )
+            self._gc_release_if_owned(recv, attr.obj)
+            self._gc_release_if_owned(needle, expr.args[0])
+            return result
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
             and attr.name in ("startswith", "endswith")
@@ -438,11 +370,16 @@ class MethodCallFallbackLoweringMixin:
                 _I32,
                 name=self._fresh(f"bytes.{attr.name}.i32"),
             )
-            return self.builder.call(
+            self._gc_release_if_owned(recv, attr.obj)
+            self._gc_release_if_owned(needle, expr.args[0])
+            # The immortal True or False: no owner to publish or release.
+            result = self.builder.call(
                 self.runtime["py_bool_from_bit"],
                 [bit32],
                 name=self._fresh(f"bytes.{attr.name}.bool"),
             )
+            self._note_never_gc_object(result)
+            return result
         if isinstance(obj_ty, (BytesType, ByteArrayType)) and attr.name == "decode":
             if not self._expr_looks_cpython(attr.obj):
                 owned = self._emit_owned_bytes_decode(expr, False)
@@ -507,13 +444,9 @@ class MethodCallFallbackLoweringMixin:
             and not expr.args
             and not expr.kwargs
         ):
-            recv = self._emit_expr(attr.obj)
+            # The receiver an owned operand, the NEW result published.
             fn = "py_bytes_upper" if attr.name == "upper" else "py_bytes_lower"
-            return self.builder.call(
-                self.runtime[fn],
-                [recv],
-                name=self._fresh(f"bytes.{attr.name}"),
-            )
+            return self._emit_owned_unary_runtime_call(expr, fn)
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
             and attr.name in ("ljust", "rjust")
@@ -583,15 +516,17 @@ class MethodCallFallbackLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
-        if (
-            isinstance(obj_ty, (BytesType, ByteArrayType))
-            and attr.name == "split"
-            and len(expr.args) in (1, 2)
-            and not expr.kwargs
-        ):
-            # Both split ABIs return a NEW list. Preserve the receiver and each
-            # argument through later evaluation, then publish the list before
-            # lease release, pending-error checks, or operand disposal.
+        split_operands = (
+            _bytes_split_operands(expr)
+            if isinstance(obj_ty, (BytesType, ByteArrayType))
+            and attr.name in ("split", "rsplit") else None
+        )
+        if split_operands is not None:
+            # split/rsplit(sep=None, maxsplit=-1) return a NEW list. Preserve
+            # the receiver and each argument (in source order) through later
+            # evaluation, then publish the list before lease release,
+            # pending-error checks, or operand disposal. An omitted argument
+            # is an empty root: the runtime reads NULL as its default.
             sink = self._slot_call_result_sink(expr)
             output = sink
             roots = []
@@ -602,24 +537,35 @@ class MethodCallFallbackLoweringMixin:
             target = previous if previous is not None else self._ensure_fn_err_exit()
             saved_cleanup = self._cpy_operand_cleanup_block
             operands = []
+            roles = []
             try:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 receiver = self._emit_slot_call_operand(attr.obj, "bytes.split.receiver")
                 roots.append(receiver)
                 operands.append(receiver)
-                for index, argument in enumerate(expr.args):
+                roles.append("receiver")
+                for role, argument in split_operands:
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                    label = "bytes.split.separator" if index == 0 else "bytes.split.limit"
-                    operand = self._emit_slot_call_operand(argument, label)
+                    operand = self._emit_slot_call_operand(argument, "bytes.split." + role)
                     roots.append(operand)
                     operands.append(operand)
+                    roles.append(role)
+                for role in ("sep", "maxsplit"):
+                    if role not in roles:
+                        absent = self._new_slot_call_root("bytes.split." + role + ".default")
+                        roots.append(absent)
+                        operands.append(absent)
+                        roles.append(role)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                runtime_name = "py_bytes_split" if len(expr.args) == 1 else "py_bytes_split_max"
                 self._slot_call_runtime_call(
-                    runtime_name, tuple(operands), result_slot=output, span=expr.span,
+                    "py_bytes_split_full", tuple(operands), result_slot=output,
+                    suffix_args=(ir.Constant(_I64, 1 if attr.name == "rsplit" else 0),),
+                    argument_order=(roles.index("receiver"), roles.index("sep"),
+                                    roles.index("maxsplit"), len(operands)),
+                    span=expr.span,
                 )
                 self._guard_cpy_value_not_null(self.builder.load(output))
                 self._release_slot_call_roots(tuple(operands))
@@ -636,12 +582,9 @@ class MethodCallFallbackLoweringMixin:
             and not expr.kwargs
         ):
             # bytes/bytearray .partition(sep) -> (before, sep, after) tuple.
-            recv = self._emit_expr(attr.obj)
-            sep = self._emit_as_object(expr.args[0])
-            return self.builder.call(
-                self.runtime["py_bytes_partition"],
-                [recv, sep],
-                name=self._fresh("bytes.partition"),
+            # Owned operands; the NEW tuple is published before cleanup.
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_bytes_partition", 2, operand_exprs=(attr.obj, expr.args[0]),
             )
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
@@ -649,70 +592,51 @@ class MethodCallFallbackLoweringMixin:
             and len(expr.args) == 1
             and not expr.kwargs
         ):
-            recv = self._emit_expr(attr.obj)
-            table_obj = self._emit_as_object(expr.args[0])
-            result = self.builder.call(
-                self.runtime["py_bytes_translate"],
-                [recv, table_obj],
-                name=self._fresh("bytes.translate"),
+            # Owned operands; the NEW result is published before cleanup, so
+            # a chained call (``data.translate(t).decode()``) receives it.
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_bytes_translate", 2, operand_exprs=(attr.obj, expr.args[0]),
             )
-            self._emit_post_call_err_check(expr.span)
-            return result
         if (
             isinstance(obj_ty, (BytesType, ByteArrayType))
             and attr.name == "replace"
             and len(expr.args) == 2
             and not expr.kwargs
         ):
-            recv = self._emit_expr(attr.obj)
-            old_obj = self._emit_as_object(expr.args[0])
-            new_obj = self._emit_as_object(expr.args[1])
-            result = self.builder.call(
-                self.runtime["py_bytes_replace"],
-                [recv, old_obj, new_obj],
-                name=self._fresh("bytes.replace"),
+            # As translate: owned operands and a published NEW result.
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_bytes_replace", 3, operand_exprs=(attr.obj, *expr.args),
             )
-            self._emit_post_call_err_check(expr.span)
-            return result
         if isinstance(obj_ty, StrType):
-            # Typed-str receiver with a method not on the pcc-native
-            # fast path (``encode`` / ``rsplit`` / ``format`` / …).
-            # Pcc's pure-self-host policy prefers a native helper here,
-            # but to let the solo-compile survey advance we route the
-            # unknown method through the libpython fallback and leave
-            # a TODO. The emitted binary then links libpython for this
-            # specific use. Revisit and add the helper once the call
-            # shows up in the self-host critical path.
+            # A typed-str receiver whose call has no native helper shape
+            # (keyword operands such as ``s.split(maxsplit=1)``, ``format``
+            # and the like) binds the str type's own member, which binds
+            # and checks the arguments as CPython does.
             native = self._maybe_emit_str_method_via_dyn(expr)
             if native is not None:
                 return native
-            raw_val = self._emit_expr(attr.obj)
-            cpy_val, owned = self._marshal_to_cpython_consuming_source(
-                raw_val,
-                obj_ty,
-                attr.obj,
-            )
-            result = self._emit_cpy_method_call_src(
-                cpy_val,
-                attr.name,
-                expr.args,
-                kwargs=expr.kwargs,
-                operand_order=expr.operand_order,
-                receiver_owned=owned,
-            )
-            return result
+            return self._emit_slot_call_object(expr, "method." + attr.name)
         if isinstance(obj_ty, NoneType):
+            # A local can still hold a container on the edge where its
+            # None assignment did not run. A registered lexical slot proves
+            # native ownership; normal method lookup checks the actual
+            # receiver before any argument is evaluated.
+            if (
+                not getattr(self, "_freestanding_module", False)
+                and not getattr(self, "_runtime_port_module", False)
+                and not getattr(self, "_generator_ctx_stack", ())
+                and self._frame_root_slot_for_operand(attr.obj) is not None
+            ):
+                return self._emit_slot_method_call(expr, "method." + attr.name)
             # Flow-insensitive inference can label a mutable module global by
             # its initial ``None`` even after a guarded branch has installed a
             # native instance.  The slot, not that stale expression type, owns
-            # the runtime value.  In a closed no-libpython build, dispatch it
-            # through the native object model; an actual None still raises
-            # AttributeError there.
+            # the runtime value.  Dispatch it through the native object model;
+            # an actual None still raises AttributeError there.
             if (
-                getattr(self, "_strict_no_libpython", False)
-                and isinstance(attr.obj, Name)
+                isinstance(attr.obj, Name)
                 and attr.obj.ident in getattr(self, "_module_globals", {})
-                and not getattr(self, "_cpy_env_flags", {}).get(
+                and not self._cpy_env_flags.get(
                     attr.obj.ident, False
                 )
                 and isinstance(
@@ -728,6 +652,19 @@ class MethodCallFallbackLoweringMixin:
                     expr.span,
                     call_expr=expr,
                 )
+            # The same holds for any other native receiver expression, such
+            # as an instance field this class only initializes to None while
+            # another function installs the real object
+            # (``self.state = None`` here, ``owner.state = State()`` there).
+            # The slot call roots the receiver and looks the method up on the
+            # actual object; an actual None raises AttributeError natively.
+            if (
+                not getattr(self, "_freestanding_module", False)
+                and not getattr(self, "_runtime_port_module", False)
+                and not getattr(self, "_generator_ctx_stack", ())
+                and not self._expr_looks_cpython(attr.obj)
+            ):
+                return self._emit_slot_method_call(expr, "method." + attr.name)
             # Flow-insensitive inference can leave a guarded Optional[str]
             # receiver as ``NoneType`` inside branches like
             # ``x.strip() if x is not None else None``. Marshal the
@@ -773,18 +710,13 @@ class MethodCallFallbackLoweringMixin:
             )
             return result
         if (
-            isinstance(obj_ty, (FloatType, DynType))
+            isinstance(obj_ty, FloatType)
             and attr.name == "is_integer"
             and not expr.args
             and not expr.kwargs
         ):
-            # Native float.is_integer() — avoid the libpython fallback below so
-            # it works under --python-libpython=off. Returns a bool (i1).
-            # DynType is included so a boxed float from a dynamic expression
-            # (e.g. ``(total / count).is_integer()`` where ``/`` is py_obj_truediv
-            # -> a boxed float) works; py_float_is_integer reads the object via
-            # py_float_to_f64 (float/int/bool). (A user class defining its own
-            # is_integer would route here too, but that is vanishingly rare.)
+            # Native float.is_integer() returns a bool (i1). Dynamic receivers
+            # use the guarded branch above, preserving ordinary user methods.
             obj = self._emit_as_object(attr.obj)
             i64v = self.builder.call(
                 self.runtime["py_float_is_integer"],
@@ -798,16 +730,15 @@ class MethodCallFallbackLoweringMixin:
                 name=self._fresh("float.is_integer.i1"),
             )
         if (
-            isinstance(obj_ty, (IntType, DynType))
+            isinstance(obj_ty, IntType)
             and attr.name == "bit_length"
             and not expr.args
             and not expr.kwargs
         ):
             # Native int.bit_length() — avoid the libpython fallback so it works
             # under --python-libpython=off. Returns the bit count as an int (i64),
-            # exact for bignums (py_int_bit_length). DynType included so a boxed
-            # int from a dynamic expression works (py_int_bit_length reads the
-            # object's tag: tagged int / bignum).
+            # exact for bignums (py_int_bit_length). Dynamic receivers use the
+            # guarded branch above.
             obj = self._emit_as_object(attr.obj)
             return self.builder.call(
                 self.runtime["py_int_bit_length"],
@@ -815,7 +746,7 @@ class MethodCallFallbackLoweringMixin:
                 name=self._fresh("int.bit_length"),
             )
         if (
-            isinstance(obj_ty, (IntType, DynType))
+            isinstance(obj_ty, IntType)
             and attr.name == "bit_count"
             and not expr.args
             and not expr.kwargs
@@ -823,15 +754,31 @@ class MethodCallFallbackLoweringMixin:
             # Native int.bit_count() — sibling of bit_length; avoid the libpython
             # fallback so it works under --python-libpython=off. Returns the
             # population count (set bits of abs(value)) as an int (i64), exact
-            # for bignums (py_int_bit_count popcounts each limb). DynType included
-            # so a boxed int from a dynamic expression works (py_int_bit_count
-            # reads the object's tag: tagged int / bignum).
+            # for bignums (py_int_bit_count popcounts each limb). Dynamic
+            # receivers use the guarded branch above.
             obj = self._emit_as_object(attr.obj)
             return self.builder.call(
                 self.runtime["py_int_bit_count"],
                 [obj],
                 name=self._fresh("int.bit_count"),
             )
+        if (
+            isinstance(obj_ty, FloatType)
+            and attr.name == "as_integer_ratio"
+            and not self._expr_looks_cpython(attr.obj)
+        ):
+            # The native float object answers as_integer_ratio (py_obj_getattr):
+            # call the actual bound method, which also raises CPython's
+            # TypeError for arguments, and publish its new tuple.
+            return self._emit_slot_call_object(expr, label="float.as_integer_ratio")
+        if (isinstance(obj_ty, (IntType, FloatType, BoolType))
+                and attr.name in (NATIVE_FLOAT_TYPE_MEMBERS if isinstance(obj_ty, FloatType)
+                                  else NATIVE_INT_TYPE_MEMBERS)
+                and not self._expr_looks_cpython(attr.obj)):
+            # The int (bool through int) or float type namespace has the
+            # member. A positional call loads the unbound member, so its
+            # argument errors name the defining type, as a direct call does.
+            return self._emit_slot_method_call(expr, "number." + attr.name)
         if isinstance(obj_ty, (IntType, FloatType, BoolType)):
             # Numeric method call (``int.to_bytes``, ``float.is_integer``,
             # ``bool.conjugate``, etc.) — box to a CPython object and
@@ -875,14 +822,9 @@ class MethodCallFallbackLoweringMixin:
                     and not self._expr_looks_cpython(attr.obj)):
                 return self._emit_slot_method_call(expr, "method." + attr.name)
             raw_val = self._emit_expr(attr.obj)
-            if raw_val not in getattr(self, "_cpy_values", ()) and (
-                getattr(self, "_strict_no_libpython", False)
-                or obj_ty.name == "type"
-            ):
-                # No CPython value can reach a strict build, and ``type(x)``
-                # of a native value is a native class (``type(cm).__aenter__
-                # (cm)`` in async-with).  The compatibility path would stub
-                # the whole function under --python-libpython=off.
+            if raw_val not in self._cpy_values:
+                # A native receiver dispatches through the native object
+                # model; the CPython bridge below would stub the function.
                 return self._emit_callable_attribute_call_on_value(
                     raw_val,
                     attr.name,
@@ -914,3 +856,120 @@ class MethodCallFallbackLoweringMixin:
             expr.span,
             call_expr=expr,
         )
+
+    def _emit_int_to_bytes_method(self, expr, attr, receiver_slot=None):
+        # One binder for inferred ints and dynamic integer results. Keep
+        # the receiver and all source-order operands owned and pinned while
+        # the runtime performs __index__ and signed.__bool__ conversion.
+        operands = [attr.obj] + list(expr.args)
+        length_index = 1 if expr.args else -1
+        order_index = 2 if len(expr.args) >= 2 else -1
+        signed_index = -1
+        binding_error = clinic_keywords_error(
+            "to_bytes", ("length", "byteorder"), ("signed",), 0, 0, len(expr.args),
+            [keyword for keyword, _operand in expr.kwargs],
+        )
+        for keyword, operand in expr.kwargs:
+            index = len(operands)
+            operands.append(operand)
+            if keyword == "length":
+                length_index = index
+            elif keyword == "byteorder":
+                order_index = index
+            elif keyword == "signed":
+                signed_index = index
+        if length_index < 0:
+            length_index = len(operands)
+            operands.append(IntLit(span=expr.span, ty=IntType(name="int"), value=1))
+        if order_index < 0:
+            order_index = len(operands)
+            operands.append(StrLit(span=expr.span, ty=StrType(name="str"), value="big"))
+        if signed_index < 0:
+            signed_index = len(operands)
+            operands.append(BoolLit(span=expr.span, ty=BoolType(name="bool"), value=False))
+        roots = []
+        previous = self._current_try_err_block()
+        previous_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        leases = []
+        try:
+            for index, operand in enumerate(operands):
+                cleanup = self._extern_cleanup_block(tuple(roots), target)
+                self._try_err_block = cleanup
+                self._cpy_operand_cleanup_block = cleanup
+                if index == 0 and receiver_slot is not None:
+                    value = self.builder.load(receiver_slot, name=self._fresh("to_bytes.receiver.current"))
+                    owned = False
+                else:
+                    value = self._emit_expr_with_cpy_operand_cleanup(
+                        operand, (), as_pcc_object=True,
+                    )
+                    owned = self._owned_release_needed(value, operand)
+                roots.append(self._extern_enter_root(
+                    value, owned, "to_bytes.argument.root",
+                ))
+            cleanup = self._extern_cleanup_block(tuple(roots), target)
+            self._try_err_block = cleanup
+            self._cpy_operand_cleanup_block = cleanup
+            if binding_error:
+                message = self._pooled_cstr_ptr(binding_error, ".to_bytes.binding_error")
+                exc = self.builder.call(
+                    self.runtime["py_exc_new"], [ir.Constant(ir.IntType(64), 3), message],
+                    name=self._fresh("to_bytes.binding.exc"),
+                )
+                self.builder.call(self.runtime["py_raise"], [exc])
+                self._gc_release(exc)
+                self._emit_post_call_err_check(expr.span)
+                self._extern_release_roots(tuple(roots))
+                return self._emit_none_literal()
+            # A traced slot follows moves while evaluating later operands.
+            # Counted leases additionally protect raw ABI arguments across
+            # callbacks that clear an aliased object's Boolean pin flag.
+            for root in roots:
+                # One collector: an address lease is token 0 and its release answers 0.
+                acquired = ir.Constant(_I64, 0)
+                failed = self.builder.icmp_signed("<", acquired, ir.Constant(ir.IntType(64), 0))
+                error = self.current_function.append_basic_block(self._fresh("to_bytes.lease.error"))
+                ready = self.current_function.append_basic_block(self._fresh("to_bytes.lease.ready"))
+                self.builder.cbranch(failed, error, ready)
+                self.builder.position_at_end(error)
+                cleanup = self._extern_cleanup_block(tuple(roots), target, tuple(leases))
+                self._try_err_block = cleanup
+                self._cpy_operand_cleanup_block = cleanup
+                overflow = self.current_function.append_basic_block(self._fresh("bytes.lease.overflow"))
+                invalid = self.current_function.append_basic_block(self._fresh("bytes.lease.invalid"))
+                self.builder.cbranch(
+                    self.builder.icmp_signed("==", acquired, ir.Constant(ir.IntType(64), -2)), overflow, invalid,
+                )
+                self.builder.position_at_end(overflow)
+                self._emit_builtin_exception_and_branch(
+                    "OverflowError", "integer byte conversion address lease overflow", expr.span,
+                )
+                self.builder.position_at_end(invalid)
+                self._emit_builtin_exception_and_branch(
+                    "RuntimeError", "integer byte conversion requires a stable managed owner", expr.span,
+                )
+                self.builder.position_at_end(ready)
+                leases.append((root, acquired))
+            cleanup = self._extern_cleanup_block(tuple(roots), target, tuple(leases))
+            self._try_err_block = cleanup
+            self._cpy_operand_cleanup_block = cleanup
+            result = self.builder.call(
+                self.runtime["py_int_to_bytes_args"],
+                [self._extern_load_root(roots[0]), self._extern_load_root(roots[length_index]),
+                 self._extern_load_root(roots[order_index]), self._extern_load_root(roots[signed_index])],
+                name=self._fresh("int.to_bytes"),
+            )
+            self._emit_post_call_err_check(expr.span)
+            result_root = self._extern_enter_root(result, True, "to_bytes.result.root")
+            # Root teardown may call finalizers. The shared take helper consumes
+            # the source owner exactly once, then transfers the root owner.
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = previous_cpy
+        release_failed = self._extern_release_foreign_leases(tuple(leases))
+        self._extern_check_lease_cleanup(release_failed, tuple(roots) + (result_root,))
+        self._extern_release_roots(tuple(roots))
+        result = self._extern_take_root(result_root)
+        self._note_owned_object_value(result)
+        return result

@@ -1,9 +1,9 @@
-"""pcc-Python replacement for py_runtime/src/py_int_core.c.
+"""pcc-Python runtime ported from the removed C file py_int_core.c.
 
 This slice owns the int object boundary: tagged-int encode/decode,
 small heap bignum allocation, canonical PyObject conversion, and the
-double conversion used by true division. The heavier arithmetic still
-lives in py_int.c for now.
+double conversion used by true division. The heavier arithmetic lives in
+the other py_int_*.py modules.
 """
 
 __pcc_runtime_port__ = True
@@ -14,8 +14,10 @@ from pcc.runtime.py.py_abi_constants import PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJ
 pcc_gc_pointer_register = extern(
     "pcc_gc_pointer_register", (c_ptr,), c_int64
 )
+pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
 from pcc.unsafe import (
     free,
+    global_addr,
     global_load_ptr,
     is_tagged_int,
     load_f64,
@@ -106,8 +108,8 @@ def _bigint_tagged_fit_value(b) -> int:
 @c_abi_export("py_int_bit_length")
 def py_int_bit_length(n) -> int:
     # int.bit_length(): bits to represent abs(value), 0 for 0. Exact for bignums:
-    # (ndigits-1)*32 + bits in the top base-2^32 digit. Mirrors py_int_bit_length
-    # in py_int_core.c. tagged-int path only sees i63-range values (negatable).
+    # (ndigits-1)*32 + bits in the top base-2^32 digit. The tagged-int path
+    # only sees i63-range values (negatable).
     if ptr_is_null(n) != 0:
         return 0
     if is_tagged_int(n) != 0:
@@ -138,8 +140,8 @@ def py_int_bit_count(n) -> int:
     # int.bit_count(): number of set bits in abs(value), 0 for 0. CPython counts
     # the magnitude, so negatives match their absolute value:
     # (-255).bit_count() == 8. Exact for bignums: popcount each base-2^32 limb
-    # (limbs store the magnitude; sign is separate). Mirrors py_int_bit_count in
-    # py_int_core.c. tagged-int path only sees i63-range values (negatable).
+    # (limbs store the magnitude; sign is separate). The tagged-int path only
+    # sees i63-range values (negatable).
     if ptr_is_null(n) != 0:
         return 0
     if is_tagged_int(n) != 0:
@@ -310,6 +312,14 @@ def py_bigint_to_pyobject(b):
         v: int = _bigint_tagged_fit_value(b)
         free(b)
         return tag_int(v)
+    return _publish_heap_bigint(b)
+
+
+def _publish_heap_bigint(b):
+    # A raw C caller can publish the first managed object before any other
+    # constructor has selected the collector.
+    if load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0:
+        pcc_gc_config_ensure()
     store_i32(
         b,
         PYOBJECTHEADER_FLAGS_OFFSET,
@@ -344,15 +354,7 @@ def py_int_new_heap(v: int):
     b = py_bigint_from_i64(v)
     if ptr_is_null(b):
         return b
-    store_i32(
-        b,
-        PYOBJECTHEADER_FLAGS_OFFSET,
-        load_i32(b, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_MALLOC_ALLOC,
-    )
-    if pcc_gc_pointer_register(b) < 0:
-        free(b)
-        return null()
-    return b
+    return _publish_heap_bigint(b)
 
 
 @c_abi_export("py_int_value_i64")

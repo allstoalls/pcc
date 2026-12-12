@@ -148,10 +148,14 @@ _py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
 _FRAME_ENTER = frozenset((
     "pcc_gc_frame_enter", "pcc_gc_frame_enter_lifo",
     "pcc_gc_frame_enter_mapped", "pcc_gc_frame_enter_lifo_mapped",
+    "pcc_gc_frame_enter_local", "pcc_gc_frame_enter_lifo_local",
+    "pcc_gc_frame_enter_local_mapped", "pcc_gc_frame_enter_lifo_local_mapped",
 ))
 _FRAME_LEAVE = frozenset((
     "pcc_gc_frame_leave", "pcc_gc_frame_leave_lifo",
     "pcc_gc_frame_leave_mapped", "pcc_gc_frame_leave_lifo_mapped",
+    "pcc_gc_frame_leave_local", "pcc_gc_frame_leave_lifo_local",
+    "pcc_gc_frame_leave_local_mapped", "pcc_gc_frame_leave_lifo_local_mapped",
 ))
 _FRAME_PROTOCOL = _FRAME_ENTER | _FRAME_LEAVE
 
@@ -233,24 +237,77 @@ class PackedPlannedSafepoints:
     )
 
     def __init__(self, capacity: int = 0, block_names=()) -> None:
-        self.scalars = CompilerIntArena(max(1, capacity * 4))
-        self.spans = CompilerIntArena(max(1, capacity * 4))
-        self.labels: list[str] = []
-        self.exceptional_blocks: list[str] = []
-        self.location_scalars = CompilerIntArena(max(1, capacity * 2))
-        self.location_group_spans = CompilerIntArena(max(1, capacity * 2))
-        self.location_group_keys: list[str] = []
-        self.reload_scalars = CompilerIntArena(max(1, capacity * 3))
-        self.block_names = block_names
-        self.entry_routes = CompilerIntArena()
-        self.suffix_routes = CompilerIntArena()
-        self.terminator_routes = CompilerIntArena()
-        self.entry_route_spans = CompilerIntArena()
-        self.suffix_route_spans = CompilerIntArena()
-        self.terminator_route_spans = CompilerIntArena()
-        self.location_identity_index: dict[int, tuple] = {}
-        self.location_content_index: dict[str, int] = {}
-        self.diagnostic_projections = 0
+        allocated: list[CompilerIntArena] = []
+        pending: CompilerIntArena | None = None
+        try:
+            pending = CompilerIntArena(max(1, capacity * 4))
+            allocated.append(pending)
+            self.scalars = pending
+            pending = None
+            pending = CompilerIntArena(max(1, capacity * 4))
+            allocated.append(pending)
+            self.spans = pending
+            pending = None
+            self.labels: list[str] = []
+            self.exceptional_blocks: list[str] = []
+            pending = CompilerIntArena(max(1, capacity * 2))
+            allocated.append(pending)
+            self.location_scalars = pending
+            pending = None
+            pending = CompilerIntArena(max(1, capacity * 2))
+            allocated.append(pending)
+            self.location_group_spans = pending
+            pending = None
+            self.location_group_keys: list[str] = []
+            pending = CompilerIntArena(max(1, capacity * 3))
+            allocated.append(pending)
+            self.reload_scalars = pending
+            pending = None
+            self.block_names = block_names
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.entry_routes = pending
+            pending = None
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.suffix_routes = pending
+            pending = None
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.terminator_routes = pending
+            pending = None
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.entry_route_spans = pending
+            pending = None
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.suffix_route_spans = pending
+            pending = None
+            pending = CompilerIntArena()
+            allocated.append(pending)
+            self.terminator_route_spans = pending
+            pending = None
+            self.location_identity_index: dict[int, tuple] = {}
+            self.location_content_index: dict[str, int] = {}
+            self.diagnostic_projections = 0
+        except BaseException:
+            # A failed list append may leave its new owner only in pending.
+            # Never call self.close() on a partially initialized instance.
+            if pending is not None:
+                try:
+                    if not allocated or allocated[-1] is not pending:
+                        pending.close()
+                except BaseException:
+                    pass
+            arena_index = 0
+            while arena_index < len(allocated):
+                try:
+                    allocated[arena_index].close()
+                except BaseException:
+                    pass
+                arena_index += 1
+            raise
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -2904,7 +2961,27 @@ def _apply_frame_protocol_indexed(
     active: dict[str, _RootGroup],
     kernel: IndexedFunctionKernel,
     call_id: int,
+    protocol_facts: dict | None = None,
 ) -> bool:
+    # The direct host planner can revisit one call's static protocol fact.
+    # The active state itself is never cached: each traversal still checks
+    # duplicate enters and unmatched leaves against its own incoming state.
+    if protocol_facts is not None:
+        fact = protocol_facts.get(call_id)
+        if fact is not None:
+            if fact[0]:
+                group = fact[1]
+                if group is not None:
+                    if group.key in active:
+                        _fail(func, f"managed slot {group.key!r} is registered twice")
+                    active[group.key] = group
+            else:
+                key = fact[2]
+                if key:
+                    if key not in active:
+                        _fail(func, f"managed slot {key!r} leaves without an active enter")
+                    del active[key]
+            return True
     header: CompilerInt4 = kernel.call_header(call_id)
     span: CompilerInt4 = kernel.call_span(call_id)
     if not header.third & CALL_FLAG_FRAME_PROTOCOL:
@@ -2929,10 +3006,14 @@ def _apply_frame_protocol_indexed(
             func, globals_by_name, aliases, frame_map_value, slots_value,
         )
         if group is None:
+            if protocol_facts is not None:
+                protocol_facts[call_id] = (True, None, "")
             return True
         if group.key in active:
             _fail(func, f"managed slot {group.key!r} is registered twice")
         active[group.key] = group
+        if protocol_facts is not None:
+            protocol_facts[call_id] = (True, group, "")
         return True
     if header.third & CALL_FLAG_FRAME_LEAVE:
         if span.first != 1:
@@ -2948,11 +3029,15 @@ def _apply_frame_protocol_indexed(
             ),
         )
         if _origin_is_registry_owned(func, origin):
+            if protocol_facts is not None:
+                protocol_facts[call_id] = (False, None, "")
             return True
         key = f"{origin.base}@{origin.offset}"
         if key not in active:
             _fail(func, f"managed slot {key!r} leaves without an active enter")
         del active[key]
+        if protocol_facts is not None:
+            protocol_facts[call_id] = (False, None, key)
         return True
     return False
 
@@ -2996,6 +3081,7 @@ def _block_entry_states(
     func: ParsedFunction,
     globals_by_name: dict[str, GlobalDef],
     aliases: dict[int, list[tuple[str, _PointerOrigin]]],
+    protocol_facts: dict | None = None,
 ) -> list[tuple[_RootGroup, ...] | None]:
     kernel = get_indexed_function_kernel(func)
     block_count = len(kernel.block_names)
@@ -3027,14 +3113,16 @@ def _block_entry_states(
                         active = {
                             group.key: group for group in entry_state
                         }
-                    _apply_frame_protocol_indexed(
-                        func,
-                        globals_by_name,
-                        aliases,
-                        active,
-                        kernel,
-                        metadata.second,
-                    )
+                    if protocol_facts is None:
+                        _apply_frame_protocol_indexed(
+                            func, globals_by_name, aliases, active, kernel,
+                            metadata.second,
+                        )
+                    else:
+                        _apply_frame_protocol_indexed(
+                            func, globals_by_name, aliases, active, kernel,
+                            metadata.second, protocol_facts,
+                        )
             instruction_index += 1
         # `_state` sorts every active key (string compares) and builds a fresh
         # tuple, per block edge -- yet in the huge shard functions thousands
@@ -3072,6 +3160,7 @@ def _registered_stack_root_offsets(
     func: ParsedFunction,
     globals_by_name: dict[str, GlobalDef],
     aliases: dict[int, list[tuple[str, _PointerOrigin]]],
+    protocol_facts: dict | None = None,
 ) -> dict[tuple[str, int], int]:
     """Map each explicitly registered stack slot to its final FP offset."""
 
@@ -3109,18 +3198,27 @@ def _registered_stack_root_offsets(
                 if second.second >= 0
                 else kernel.call_texts[second.third]
             )
-            if _frame_map_is_registry_owned(func, aliases, frame_map_value):
-                continue
-            count, _owned = _frame_map_count(
-                func, globals_by_name, aliases, frame_map_value
-            )
-            group = _root_group(
-                func,
-                globals_by_name,
-                aliases,
-                frame_map_value,
-                slots_value,
-            )
+            group = None
+            if protocol_facts is not None:
+                fact = protocol_facts.get(call_id)
+                if fact is not None and fact[0]:
+                    group = fact[1]
+            if group is None or not group.locations:
+                # Unreachable, registry-owned and empty-group calls retain
+                # their original independent checks and error order.
+                if _frame_map_is_registry_owned(func, aliases, frame_map_value):
+                    continue
+                count, _owned = _frame_map_count(
+                    func, globals_by_name, aliases, frame_map_value
+                )
+                group = _root_group(
+                    func, globals_by_name, aliases, frame_map_value, slots_value,
+                )
+            else:
+                # A nonempty successful enter is necessarily the strict
+                # compiler map + checked local alloca path. _root_group
+                # materialized exactly one location per validated count.
+                count = len(group.locations)
             # Global, heap, and continuation slot arrays remain registry
             # roots.  Only an actual machine-frame location can refresh a
             # spilled SSA value after a moving-collector safepoint.
@@ -3168,13 +3266,17 @@ def _managed_value_origins(
     func: ParsedFunction,
     globals_by_name: dict[str, GlobalDef],
     aliases: dict[int, list[tuple[str, _PointerOrigin]]],
+    protocol_facts: dict | None = None,
 ) -> tuple[dict[int, _ManagedValueOrigin], frozenset[int]]:
     """Classify root-derived pointer SSA without treating every ``ptr`` as GC."""
 
     kernel = get_indexed_function_kernel(func)
-    registered = _registered_stack_root_offsets(
-        func, globals_by_name, aliases
-    )
+    if protocol_facts is None:
+        registered = _registered_stack_root_offsets(func, globals_by_name, aliases)
+    else:
+        registered = _registered_stack_root_offsets(
+            func, globals_by_name, aliases, protocol_facts,
+        )
     states: dict[int, object | None] = {}
     transfers: dict[int, tuple[str, tuple]] = {}
 
@@ -3412,16 +3514,36 @@ def _managed_live_after(
     block_count = len(kernel.block_names)
     uses: list[set[int]] = []
     definitions: list[set[int]] = []
+    # PHI uses belong to predecessor edges and do not change during the
+    # fixed point. Index only tracked uses, and only at joins that have any.
+    phi_uses_by_join: dict[int, dict[int, set[int]]] = {}
     for block_index in range(block_count):
         block_fact: CompilerInt4 = kernel.block_fact(block_index)
         defined: set[int] = set()
         phi_fact: CompilerInt2 = kernel.block_phi_fact(block_index)
+        predecessor_uses: dict[int, set[int]] | None = None
         phi_index = 0
         while phi_index < phi_fact.second:
             phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
             if phi.first in tracked:
                 defined.add(phi.first)
+            if tracked:
+                incoming_index = 0
+                while incoming_index < phi.fourth:
+                    incoming: CompilerInt2 = kernel.phi_incoming(
+                        phi.third + incoming_index
+                    )
+                    if incoming.first in tracked:
+                        if predecessor_uses is None:
+                            predecessor_uses = {}
+                        predecessor = incoming.second
+                        if predecessor not in predecessor_uses:
+                            predecessor_uses[predecessor] = set()
+                        predecessor_uses[predecessor].add(incoming.first)
+                    incoming_index += 1
             phi_index += 1
+        if predecessor_uses is not None:
+            phi_uses_by_join[block_index] = predecessor_uses
         used: set[int] = set()
         instruction_index = 0
         while instruction_index < block_fact.second:
@@ -3487,26 +3609,10 @@ def _managed_live_after(
                 if successor_index < 0 or successor_index >= block_count:
                     _fail(func, f"unknown CFG successor id {successor_index}")
                 outgoing.update(live_in[successor_index])
-                successor_phi_fact: CompilerInt2 = kernel.block_phi_fact(
-                    successor_index
-                )
-                phi_index = 0
-                while phi_index < successor_phi_fact.second:
-                    phi: CompilerInt4 = kernel.phi_record(
-                        successor_phi_fact.first + phi_index
-                    )
-                    incoming_index = 0
-                    while incoming_index < phi.fourth:
-                        incoming: CompilerInt2 = kernel.phi_incoming(
-                            phi.third + incoming_index
-                        )
-                        if (
-                            incoming.second == block_index
-                            and incoming.first in tracked
-                        ):
-                            outgoing.add(incoming.first)
-                        incoming_index += 1
-                    phi_index += 1
+                if successor_index in phi_uses_by_join:
+                    predecessor_uses = phi_uses_by_join[successor_index]
+                    if block_index in predecessor_uses:
+                        outgoing.update(predecessor_uses[block_index])
             incoming_live = uses[block_index] | (
                 outgoing - definitions[block_index]
             )
@@ -3518,6 +3624,8 @@ def _managed_live_after(
                 changed = True
             block_index -= 1
 
+    predecessor_uses = None
+    phi_uses_by_join.clear()
     result = PackedManagedLiveness()
     for block_index in range(block_count):
         block_fact: CompilerInt4 = kernel.block_fact(block_index)
@@ -5356,12 +5464,63 @@ def _build_function_stack_map_plan_native(
     )
 
 
+# Only a captured direct host function has no caller-owned text blocks.
+# Preserve public/custom owner callbacks and the native arena route.
+_ORIGINAL_X86_PROTOCOL_FACT_HELPERS = (
+    _pointer_aliases, _resolve_pointer, _root_group, _frame_map_count,
+    _frame_map_is_registry_owned, _origin_is_registry_owned,
+    _frame_protocol_enter_group, _apply_frame_protocol_indexed,
+    _block_entry_states, _registered_stack_root_offsets, _managed_value_origins,
+)
+
+
+def _x86_protocol_facts(func, kernel, globals_):
+    if (type(func) is not ParsedFunction or func.blocks
+            or type(kernel) is not IndexedFunctionKernel
+            or kernel.instruction_metadata._address != 0
+            or type(globals_) is not list):
+        return None
+    helpers = (
+        _pointer_aliases, _resolve_pointer, _root_group, _frame_map_count,
+        _frame_map_is_registry_owned, _origin_is_registry_owned,
+        _frame_protocol_enter_group, _apply_frame_protocol_indexed,
+        _block_entry_states, _registered_stack_root_offsets,
+        _managed_value_origins,
+    )
+    for index in range(len(helpers)):
+        if helpers[index] is not _ORIGINAL_X86_PROTOCOL_FACT_HELPERS[index]:
+            return None
+    if build_function_stack_map_plan is not _ORIGINAL_X86_PROTOCOL_PLAN:
+        return None
+    for global_ in globals_:
+        if (type(global_) is not GlobalDef or type(global_.name) is not str
+                or type(global_.initializer) is not str):
+            return None
+    return {}
+
+
+def _build_x86_plan_with_owned_protocol_facts(
+    func, globals_, target, identity_name, globals_index, protocol_facts,
+):
+    # This cleanup wrapper is host-only. Keep the native arena path outside
+    # its exception handler, and clear the private static facts even when a
+    # saved traceback retains the aborted planning frames.
+    try:
+        return build_function_stack_map_plan(
+            func, globals_, target=target, identity_name=identity_name,
+            _protocol_facts=protocol_facts, _globals_index=globals_index,
+        )
+    finally:
+        protocol_facts.clear()
+
+
 def build_function_stack_map_plan(
     func: ParsedFunction,
     globals_: list[GlobalDef],
     *,
     target: str,
     identity_name: str = "",
+    _protocol_facts: dict | None = None,
     _globals_index: list[dict[str, GlobalDef]] | None = None,
 ) -> FunctionStackMapPlan:
     if target not in ("aarch64-darwin", "x86_64-linux"):
@@ -5373,6 +5532,14 @@ def build_function_stack_map_plan(
             identity_name,
         )
     kernel = get_indexed_function_kernel(func)
+    protocol_facts = _protocol_facts
+    if protocol_facts is None:
+        protocol_facts = _x86_protocol_facts(func, kernel, globals_)
+        if protocol_facts is not None:
+            return _build_x86_plan_with_owned_protocol_facts(
+                func, globals_, target, identity_name, _globals_index,
+                protocol_facts,
+            )
     if _globals_index is None or type(globals_) is not list:
         globals_by_name = {global_.name: global_ for global_ in globals_}
     elif _globals_index:
@@ -5391,10 +5558,16 @@ def build_function_stack_map_plan(
         if shareable:
             _globals_index.append(globals_by_name)
     aliases = _pointer_aliases(func)
-    entries = _block_entry_states(func, globals_by_name, aliases)
-    managed_origins, ambiguous_managed = _managed_value_origins(
-        func, globals_by_name, aliases
-    )
+    if protocol_facts is None:
+        entries = _block_entry_states(func, globals_by_name, aliases)
+        managed_origins, ambiguous_managed = _managed_value_origins(
+            func, globals_by_name, aliases,
+        )
+    else:
+        entries = _block_entry_states(func, globals_by_name, aliases, protocol_facts)
+        managed_origins, ambiguous_managed = _managed_value_origins(
+            func, globals_by_name, aliases, protocol_facts,
+        )
     managed_names = frozenset(managed_origins) | ambiguous_managed
     live_after = _managed_live_after(func, managed_names)
     identity = identity_name or func.name
@@ -5639,14 +5812,16 @@ def build_function_stack_map_plan(
                     active = {
                         group.key: group for group in active_groups
                     }
-                if _apply_frame_protocol_indexed(
-                    func,
-                    globals_by_name,
-                    aliases,
-                    active,
-                    kernel,
-                    call_id,
-                ):
+                if protocol_facts is None:
+                    applied = _apply_frame_protocol_indexed(
+                        func, globals_by_name, aliases, active, kernel, call_id,
+                    )
+                else:
+                    applied = _apply_frame_protocol_indexed(
+                        func, globals_by_name, aliases, active, kernel,
+                        call_id, protocol_facts,
+                    )
+                if applied:
                     active_groups_dirty = True
                     active_version += 1
                     last_instruction_has_record = False
@@ -5801,6 +5976,9 @@ def build_function_stack_map_plan(
     )
 
 
+_ORIGINAL_X86_PROTOCOL_PLAN = build_function_stack_map_plan
+
+
 def build_stack_map_plans(
     functions: list[ParsedFunction],
     globals_: list[GlobalDef],
@@ -5815,23 +5993,49 @@ def build_stack_map_plans(
     if _share_globals_index and target == "aarch64-darwin":
         globals_index: list[dict[str, GlobalDef]] = []
         plans: list[FunctionStackMapPlan] = []
+        pending_plan: FunctionStackMapPlan | None = None
         try:
-            for func in functions:
-                identity_name = (
-                    function_symbol(func.name)
-                    if function_symbol is not None
-                    else func.name
-                )
-                plans.append(_build_function_stack_map_plan_native(
-                    func, globals_, identity_name, globals_index,
-                ))
-            return tuple(plans)
-        finally:
-            # Do not retain the name table across emission, timing callbacks,
-            # or tail-call replanning. Clear entries even on a failed plan.
-            if globals_index:
-                globals_index[0].clear()
-            globals_index.clear()
+            try:
+                for func in functions:
+                    identity_name = (
+                        function_symbol(func.name)
+                        if function_symbol is not None
+                        else func.name
+                    )
+                    pending_plan = _build_function_stack_map_plan_native(
+                        func, globals_, identity_name, globals_index,
+                    )
+                    plans.append(pending_plan)
+                    pending_plan = None
+                return tuple(plans)
+            finally:
+                # Do not retain the name table across emission, timing callbacks,
+                # or tail-call replanning. Clear entries even on a failed plan.
+                if globals_index:
+                    globals_index[0].clear()
+                globals_index.clear()
+        except BaseException:
+            # No caller received this batch. Release only completed plans,
+            # including a builder result whose list append failed. The existing
+            # globals-index finally runs first and retains its error precedence.
+            if pending_plan is not None:
+                try:
+                    if not plans or plans[-1] is not pending_plan:
+                        pending_records = pending_plan.packed_records
+                        if pending_records is not None:
+                            pending_records.close()
+                except BaseException:
+                    pass
+            plan_index = 0
+            while plan_index < len(plans):
+                try:
+                    packed_records = plans[plan_index].packed_records
+                    if packed_records is not None:
+                        packed_records.close()
+                except BaseException:
+                    pass
+                plan_index += 1
+            raise
     return tuple(
         build_function_stack_map_plan(
             func,
@@ -6523,250 +6727,285 @@ def build_aarch64_stack_map_section(
     ordered_plans = sorted(plans, key=lambda item: item.function_id)
     chunks: list[bytes] = [b""]
     relocations: list[Relocation] = []
-    global_locations = CompilerIntArena()
-    global_location_content_index: dict[str, int] = {}
-    payload_size = _STACK_MAP_HEADER_CODEC.size
-    previous_function_id = -1
-    seen_safepoints: set[int] = set()
-    packed_record_scalars = CompilerIntArena()
-    packed_record_path = packed_record_scalars.uses_native_storage
+    # Only these scratch arenas belong to this writer. Caller-owned plans
+    # retain their existing success/failure contract below. Record a normal
+    # close before calling it so an error from that close is not retried.
+    global_locations: CompilerIntArena | None = None
+    packed_record_scalars: CompilerIntArena | None = None
+    final_records: CompilerIntArena | None = None
+    close_global_locations = True
+    close_packed_record_scalars = True
+    close_final_records = True
+    try:
+        global_locations = CompilerIntArena()
+        global_location_content_index: dict[str, int] = {}
+        payload_size = _STACK_MAP_HEADER_CODEC.size
+        previous_function_id = -1
+        seen_safepoints: set[int] = set()
+        packed_record_scalars = CompilerIntArena()
+        packed_record_path = packed_record_scalars.uses_native_storage
 
-    for plan in ordered_plans:
-        if plan.function_id <= previous_function_id:
-            raise BackendUnavailable(
-                "stack-map functions need unique ordered stable ids"
-            )
-        previous_function_id = plan.function_id
-        symbol = function_symbol(plan.function_name)
-        if not symbol or "\0" in symbol:
-            raise BackendUnavailable("stack-map function symbol is invalid")
-        start = offsets.get(symbol)
-        end = offsets.get(plan.end_label)
-        if start is None or end is None or end <= start:
-            raise BackendUnavailable(
-                f"target-final stack-map range missing for {plan.function_name!r}"
-            )
-        code_size = end - start
-        if plan.frame_size < 0 or plan.frame_size % 16:
-            raise BackendUnavailable(
-                f"stack-map frame size is invalid for {plan.function_name!r}"
-            )
-        maybe_packed_records = plan.packed_records
-        if maybe_packed_records is None:
-            raise BackendUnavailable(
-                "AArch64 stack-map plan is missing packed records"
-            )
-        packed_records: PackedPlannedSafepoints = maybe_packed_records
-        final_records = CompilerIntArena(max(1, len(packed_records) * 4))
-        record_index = 0
-        while record_index < len(packed_records):
-            scalar: CompilerInt4 = packed_records.scalar(record_index)
-            label = packed_records.label(record_index)
-            pc = offsets.get(label)
-            if pc is None:
+        for plan in ordered_plans:
+            if plan.function_id <= previous_function_id:
                 raise BackendUnavailable(
-                    f"target-final safepoint label missing: {label!r}"
+                    "stack-map functions need unique ordered stable ids"
                 )
-            exceptional_offset = NO_OFFSET
-            exceptional_block = packed_records.exceptional_block(record_index)
-            if exceptional_block:
-                exceptional_pc = offsets.get(
-                    block_label(plan.function_name, exceptional_block)
+            previous_function_id = plan.function_id
+            symbol = function_symbol(plan.function_name)
+            if not symbol or "\0" in symbol:
+                raise BackendUnavailable("stack-map function symbol is invalid")
+            start = offsets.get(symbol)
+            end = offsets.get(plan.end_label)
+            if start is None or end is None or end <= start:
+                raise BackendUnavailable(
+                    f"target-final stack-map range missing for {plan.function_name!r}"
                 )
-                if exceptional_pc is None:
+            code_size = end - start
+            if plan.frame_size < 0 or plan.frame_size % 16:
+                raise BackendUnavailable(
+                    f"stack-map frame size is invalid for {plan.function_name!r}"
+                )
+            maybe_packed_records = plan.packed_records
+            if maybe_packed_records is None:
+                raise BackendUnavailable(
+                    "AArch64 stack-map plan is missing packed records"
+                )
+            packed_records: PackedPlannedSafepoints = maybe_packed_records
+            final_records = None
+            close_final_records = True
+            final_records = CompilerIntArena(max(1, len(packed_records) * 4))
+            record_index = 0
+            while record_index < len(packed_records):
+                scalar: CompilerInt4 = packed_records.scalar(record_index)
+                label = packed_records.label(record_index)
+                pc = offsets.get(label)
+                if pc is None:
                     raise BackendUnavailable(
-                        "target-final exception successor label missing for "
-                        f"{plan.function_name!r}/{exceptional_block!r}"
+                        f"target-final safepoint label missing: {label!r}"
                     )
-                exceptional_offset = exceptional_pc - start
-            final_records.append4(
-                pc - start,
-                scalar.first,
-                record_index,
-                exceptional_offset,
-            )
-            record_index += 1
-        _sort_final_stack_map_records(final_records)
+                exceptional_offset = NO_OFFSET
+                exceptional_block = packed_records.exceptional_block(record_index)
+                if exceptional_block:
+                    exceptional_pc = offsets.get(
+                        block_label(plan.function_name, exceptional_block)
+                    )
+                    if exceptional_pc is None:
+                        raise BackendUnavailable(
+                            "target-final exception successor label missing for "
+                            f"{plan.function_name!r}/{exceptional_block!r}"
+                        )
+                    exceptional_offset = exceptional_pc - start
+                final_records.append4(
+                    pc - start,
+                    scalar.first,
+                    record_index,
+                    exceptional_offset,
+                )
+                record_index += 1
+            _sort_final_stack_map_records(final_records)
 
-        relocations.append(Relocation(
-            payload_size + 8,
-            symbol,
-            _macho_spec.ARM64_RELOC_UNSIGNED,
-            pcrel=False,
-            length=3,
-        ))
-        # Every record is validated below; rootless ones are not written.
-        kept_records = 0
-        kept_scan = 0
-        while kept_scan < len(final_records) // 4:
-            if not _packed_record_is_rootless(
-                packed_records, final_records.get_unchecked(kept_scan * 4 + 2)
-            ):
-                kept_records += 1
-            kept_scan += 1
-        function_chunk = _STACK_MAP_FUNCTION_CODEC.pack(
-            plan.function_id,
-            0,
-            code_size,
-            plan.frame_size,
-            kept_records,
-            0,
-        )
-        chunks.append(function_chunk)
-        payload_size += len(function_chunk)
-
-        local_location_indices: dict[int, int] = {}
-        previous_pc = -1
-        final_record_index = 0
-        while final_record_index < len(final_records) // 4:
-            final_offset = final_record_index * 4
-            instruction_offset = final_records.get_unchecked(final_offset)
-            record_id = final_records.get_unchecked(final_offset + 1)
-            record_index = final_records.get_unchecked(final_offset + 2)
-            exceptional_offset = final_records.get_unchecked(final_offset + 3)
-            scalar: CompilerInt4 = packed_records.scalar(record_index)
-            span: CompilerInt4 = packed_records.span(record_index)
-            record_kind = scalar.second
-            record_flags = scalar.third
-            continuation_id = scalar.fourth
-            if record_id <= 0 or record_id in seen_safepoints:
-                raise BackendUnavailable(
-                    "stack-map safepoint id is invalid or duplicate"
-                )
-            seen_safepoints.add(record_id)
-            if not previous_pc < instruction_offset < code_size:
-                raise BackendUnavailable(
-                    "stack-map safepoints are not ordered inside the function"
-                )
-            previous_pc = instruction_offset
-            has_exception = exceptional_offset != NO_OFFSET
-            if has_exception != bool(record_flags & RECORD_HAS_EXCEPTION_EDGE):
-                raise BackendUnavailable(
-                    "stack-map exception-edge flag and offset disagree"
-                )
-            is_continuation = record_kind == SAFEPOINT_CONTINUATION
-            if is_continuation != bool(continuation_id):
-                raise BackendUnavailable(
-                    "stack-map continuation needs one non-zero continuation id"
-                )
-            if bool(record_flags & RECORD_SUSPENDED) != is_continuation:
-                raise BackendUnavailable(
-                    "stack-map suspended flag is reserved for continuations"
-                )
-            location_group_id = span.first
-            location_group: CompilerInt2 = packed_records.location_group(
-                record_index
+            relocations.append(Relocation(
+                payload_size + 8,
+                symbol,
+                _macho_spec.ARM64_RELOC_UNSIGNED,
+                pcrel=False,
+                length=3,
+            ))
+            # Every record is validated below; rootless ones are not written.
+            kept_records = 0
+            kept_scan = 0
+            while kept_scan < len(final_records) // 4:
+                if not _packed_record_is_rootless(
+                    packed_records, final_records.get_unchecked(kept_scan * 4 + 2)
+                ):
+                    kept_records += 1
+                kept_scan += 1
+            function_chunk = _STACK_MAP_FUNCTION_CODEC.pack(
+                plan.function_id,
+                0,
+                code_size,
+                plan.frame_size,
+                kept_records,
+                0,
             )
-            if location_group_id in local_location_indices:
-                location_index = local_location_indices[location_group_id]
-            else:
-                location_offset = 0
-                while location_offset < location_group.second:
-                    location: CompilerInt2 = packed_records.location_scalar(
-                        location_group.first + location_offset
+            chunks.append(function_chunk)
+            payload_size += len(function_chunk)
+
+            local_location_indices: dict[int, int] = {}
+            previous_pc = -1
+            final_record_index = 0
+            while final_record_index < len(final_records) // 4:
+                final_offset = final_record_index * 4
+                instruction_offset = final_records.get_unchecked(final_offset)
+                record_id = final_records.get_unchecked(final_offset + 1)
+                record_index = final_records.get_unchecked(final_offset + 2)
+                exceptional_offset = final_records.get_unchecked(final_offset + 3)
+                scalar: CompilerInt4 = packed_records.scalar(record_index)
+                span: CompilerInt4 = packed_records.span(record_index)
+                record_kind = scalar.second
+                record_flags = scalar.third
+                continuation_id = scalar.fourth
+                if record_id <= 0 or record_id in seen_safepoints:
+                    raise BackendUnavailable(
+                        "stack-map safepoint id is invalid or duplicate"
                     )
-                    _validate_planned_location_offset(
-                        location.first,
-                        frame_size=plan.frame_size,
+                seen_safepoints.add(record_id)
+                if not previous_pc < instruction_offset < code_size:
+                    raise BackendUnavailable(
+                        "stack-map safepoints are not ordered inside the function"
                     )
-                    location_offset += 1
-                content_key = packed_records.location_group_key(
-                    location_group_id
+                previous_pc = instruction_offset
+                has_exception = exceptional_offset != NO_OFFSET
+                if has_exception != bool(record_flags & RECORD_HAS_EXCEPTION_EDGE):
+                    raise BackendUnavailable(
+                        "stack-map exception-edge flag and offset disagree"
+                    )
+                is_continuation = record_kind == SAFEPOINT_CONTINUATION
+                if is_continuation != bool(continuation_id):
+                    raise BackendUnavailable(
+                        "stack-map continuation needs one non-zero continuation id"
+                    )
+                if bool(record_flags & RECORD_SUSPENDED) != is_continuation:
+                    raise BackendUnavailable(
+                        "stack-map suspended flag is reserved for continuations"
+                    )
+                location_group_id = span.first
+                location_group: CompilerInt2 = packed_records.location_group(
+                    record_index
                 )
-                if content_key in global_location_content_index:
-                    location_index = global_location_content_index[content_key]
+                if location_group_id in local_location_indices:
+                    location_index = local_location_indices[location_group_id]
                 else:
-                    location_index = len(global_locations) // 2
-                    global_location_content_index[content_key] = location_index
                     location_offset = 0
                     while location_offset < location_group.second:
-                        global_location: CompilerInt2 = (
-                            packed_records.location_scalar(
-                                location_group.first + location_offset
-                            )
+                        location: CompilerInt2 = packed_records.location_scalar(
+                            location_group.first + location_offset
                         )
-                        global_locations.append2(
-                            global_location.first,
-                            global_location.second,
+                        _validate_planned_location_offset(
+                            location.first,
+                            frame_size=plan.frame_size,
                         )
                         location_offset += 1
-                local_location_indices[location_group_id] = location_index
-            if not _packed_record_is_rootless(packed_records, record_index):
-                if packed_record_path:
-                    packed_record_scalars.append4(
-                        record_id,
-                        instruction_offset,
-                        exceptional_offset,
-                        continuation_id,
+                    content_key = packed_records.location_group_key(
+                        location_group_id
                     )
-                    packed_record_scalars.append4(
-                        location_group.second,
-                        0,
-                        record_kind,
-                        record_flags,
-                    )
-                    packed_record_scalars.append2(0, location_index)
-                else:
-                    chunks.append(_STACK_MAP_RECORD_CODEC.pack(
-                        record_id,
-                        instruction_offset,
-                        exceptional_offset,
-                        continuation_id,
-                        location_group.second,
-                        0,
-                        record_kind,
-                        record_flags,
-                        0,
-                        location_index,
-                    ))
-                payload_size += _STACK_MAP_RECORD_CODEC.size
-            final_record_index += 1
-        if packed_record_path and len(packed_record_scalars):
-            chunks.append(_pack_stack_map_record_arena(packed_record_scalars))
-            packed_record_scalars.clear()
-        final_records.close()
+                    if content_key in global_location_content_index:
+                        location_index = global_location_content_index[content_key]
+                    else:
+                        location_index = len(global_locations) // 2
+                        global_location_content_index[content_key] = location_index
+                        location_offset = 0
+                        while location_offset < location_group.second:
+                            global_location: CompilerInt2 = (
+                                packed_records.location_scalar(
+                                    location_group.first + location_offset
+                                )
+                            )
+                            global_locations.append2(
+                                global_location.first,
+                                global_location.second,
+                            )
+                            location_offset += 1
+                    local_location_indices[location_group_id] = location_index
+                if not _packed_record_is_rootless(packed_records, record_index):
+                    if packed_record_path:
+                        packed_record_scalars.append4(
+                            record_id,
+                            instruction_offset,
+                            exceptional_offset,
+                            continuation_id,
+                        )
+                        packed_record_scalars.append4(
+                            location_group.second,
+                            0,
+                            record_kind,
+                            record_flags,
+                        )
+                        packed_record_scalars.append2(0, location_index)
+                    else:
+                        chunks.append(_STACK_MAP_RECORD_CODEC.pack(
+                            record_id,
+                            instruction_offset,
+                            exceptional_offset,
+                            continuation_id,
+                            location_group.second,
+                            0,
+                            record_kind,
+                            record_flags,
+                            0,
+                            location_index,
+                        ))
+                    payload_size += _STACK_MAP_RECORD_CODEC.size
+                final_record_index += 1
+            if packed_record_path and len(packed_record_scalars):
+                chunks.append(_pack_stack_map_record_arena(packed_record_scalars))
+                packed_record_scalars.clear()
+            close_final_records = False
+            final_records.close()
 
-    location_count = len(global_locations) // 2
-    chunks[0] = _STACK_MAP_HEADER_CODEC.pack(
-        MAGIC,
-        VERSION,
-        ARCH_AARCH64,
-        POINTER_SIZE,
-        len(ordered_plans),
-        location_count,
-        0,
-    )
-    location_index = 0
-    while location_index < location_count:
-        location: CompilerInt2 = global_locations.get2_unchecked(location_index)
-        flags = LOCATION_MANAGED | (
-            LOCATION_OWNED if location.second != 0 else 0
+        location_count = len(global_locations) // 2
+        chunks[0] = _STACK_MAP_HEADER_CODEC.pack(
+            MAGIC,
+            VERSION,
+            ARCH_AARCH64,
+            POINTER_SIZE,
+            len(ordered_plans),
+            location_count,
+            0,
         )
-        chunks.append(_STACK_MAP_LOCATION_CODEC.pack(
-            LOCATION_STACK_INDIRECT,
-            flags,
-            POINTER_SIZE,
-            29,
-            NO_BASE,
-            location.first,
-            POINTER_SIZE,
-        ))
-        location_index += 1
-    global_locations.close()
-    packed_record_scalars.close()
-    for plan in ordered_plans:
-        maybe_packed_records = plan.packed_records
-        assert maybe_packed_records is not None
-        packed_records: PackedPlannedSafepoints = maybe_packed_records
-        packed_records.close()
-    return Section(
-        sectname="__pcc_stackmaps",
-        segname="__DATA",
-        data=b"".join(chunks),
-        align_log2=3,
-        flags=PCC_STACKMAP_SECTION_FLAGS,
-        relocations=tuple(relocations),
-    )
+        location_index = 0
+        while location_index < location_count:
+            location: CompilerInt2 = global_locations.get2_unchecked(location_index)
+            flags = LOCATION_MANAGED | (
+                LOCATION_OWNED if location.second != 0 else 0
+            )
+            chunks.append(_STACK_MAP_LOCATION_CODEC.pack(
+                LOCATION_STACK_INDIRECT,
+                flags,
+                POINTER_SIZE,
+                29,
+                NO_BASE,
+                location.first,
+                POINTER_SIZE,
+            ))
+            location_index += 1
+        close_global_locations = False
+        global_locations.close()
+        close_packed_record_scalars = False
+        packed_record_scalars.close()
+        for plan in ordered_plans:
+            maybe_packed_records = plan.packed_records
+            assert maybe_packed_records is not None
+            packed_records: PackedPlannedSafepoints = maybe_packed_records
+            packed_records.close()
+        return Section(
+            sectname="__pcc_stackmaps",
+            segname="__DATA",
+            data=b"".join(chunks),
+            align_log2=3,
+            flags=PCC_STACKMAP_SECTION_FLAGS,
+            relocations=tuple(relocations),
+        )
+    except BaseException:
+        # Keep the original failure (including BaseException) even if a
+        # scratch release fails. Attempt every other acquired scratch owner;
+        # do not consume caller plans or retry a close already attempted.
+        if close_final_records and final_records is not None:
+            try:
+                final_records.close()
+            except BaseException:
+                pass
+        if close_global_locations and global_locations is not None:
+            try:
+                global_locations.close()
+            except BaseException:
+                pass
+        if close_packed_record_scalars and packed_record_scalars is not None:
+            try:
+                packed_record_scalars.close()
+            except BaseException:
+                pass
+        raise
 
 
 def _append_bytes(lines: list[str], values: bytes) -> None:
@@ -7104,3 +7343,23 @@ __all__ = [
     "render_aarch64_stack_map_section",
     "render_x86_64_stack_map_section",
 ]
+
+
+# Private host frame-plan remapping depends on these original semantic
+# producers, not on a caller-supplied plan or observer replacement.
+import sys
+if sys.implementation.name == "cpython":
+    from .self_backend_aarch64_host_flat_sequence import register_flat_methods
+    register_flat_methods(sys.modules[__name__], (
+        "build_stack_map_plans", "build_function_stack_map_plan",
+        "_build_function_stack_map_plan_native", "_native_pointer_aliases",
+        "_native_root_states", "_native_managed_origins", "_native_managed_liveness",
+        "_native_plan_reloads",
+    ))
+    register_flat_methods(PackedPlannedSafepoints, (
+        "append_native", "adopt_root_state_locations", "finish_build",
+    ))
+    register_flat_methods(PackedRootStatePlane, (
+        "intern_group", "transition", "materialize_state_locations", "registered_root_offset",
+    ))
+    register_flat_methods(PackedReloadScratch, ("add", "sort"))

@@ -66,6 +66,9 @@ class NamespaceWriterModel:
         self.input_value = 8016
         self.namespace_values = {2000: 3333, 6000: 4444}
         self.mutations = []
+        # Dictionaries marked as class namespaces (py_dict's set keeps the
+        # graph lock for them), with the event count at marking time.
+        self.marked = {}
         self.count = 0
         self.env = self.environment()
         self.store(self.input_class, 0, self.cls)
@@ -225,8 +228,7 @@ class NamespaceWriterModel:
             if self.failure == 'namespace-copy':
                 return -1
             self.store(output, 0, self.load(source))
-            self.leased.add(output)
-            return 1
+            return 0
 
         def finish(plan):
             assert not self.locked
@@ -235,7 +237,7 @@ class NamespaceWriterModel:
         def mutate(dict_slot, key_slot, value_slot, context):
             assert not self.locked
             class_slot = self.load(context)
-            assert all(slot in self.leased for slot in (dict_slot, key_slot, class_slot))
+            assert all(slot in self.registered and self.load(slot) for slot in (dict_slot, key_slot, class_slot))
             assert self.load(class_slot) == self.cls
             dictionary = self.load(dict_slot)
             self.events.append('dict-operation')
@@ -268,11 +270,12 @@ class NamespaceWriterModel:
             _special_drop=drop, _special_close=close, _special_error=error,
             py_tls_exc_swap_slot=swap, py_dict_new=new_dictionary, py_str_new=new_key,
             pcc_py_gc_minor_graph_lock=lock, pcc_py_gc_minor_graph_unlock=unlock,
-            pcc_gc_backend=lambda: 4, pcc_gc_store_ptr_plan_init=init,
+            pcc_gc_backend=lambda: 0, pcc_gc_store_ptr_plan_init=init,
             pcc_gc_store_ptr_plan_commit_locked=commit, pcc_gc_store_ptr_plan_finish=finish,
-            pcc_gc_root_copy_lease_prepare_locked=prepare, pcc_gc_root_copy_lease_finish=finish,
+            pcc_gc_root_copy_prepare_locked=prepare, pcc_gc_store_root_plan_finish=finish,
             py_dict_namespace_set_slots=mutate,
             py_dict_namespace_del_slots=lambda d,k,c: mutate(d,k,0,c),
+            py_dict_mark_class_namespace=lambda d: self.marked.setdefault(d, len(self.events)),
         ))
         return constants
 
@@ -295,6 +298,9 @@ def test_namespace_writer_publishes_owned_value(existing, relocate, alias):
     dictionary = model.load(model.cls, model.env['PYCLASSOBJECT_ATTRS_OFFSET'])
     assert model.namespace_values[dictionary] == model.load(model.input_value)
     assert model.pending == 'incoming-error'
+    if not existing:
+        # The created namespace is marked before the install can publish it.
+        assert dictionary == model.created and model.created in model.marked
     assert model.events.index('del-hint') < model.events.index('dict-operation')
     if relocate:
         assert 'class-moved' in model.events
@@ -466,7 +472,13 @@ class SharedHelperNamespaceWriterModel(NamespaceWriterModel):
             'pcc_gc_store_root': store_root, 'pcc_gc_note_slot_write_barrier': barrier,
             'py_clear_exception': clear, 'py_runtime_error_if_unset': runtime_error,
             'pcc_platform_abort': abort,
+            # Runtime switches read 0 (configuration not yet initialized), so
+            # _special_adopt keeps the durable lease this model checks, as the
+            # pcc_gc_backend() == 4 configuration above does.
+            'global_addr': lambda name: self.global_cells.setdefault(
+                name, 900000 + 64 * len(self.global_cells)),
         })
+        self.global_cells = {}
         load_functions(ROOT / 'pcc/runtime/py/py_class.py', (
             '_special_open', '_special_error', '_special_copy', '_special_adopt',
             '_special_drop', '_special_close',

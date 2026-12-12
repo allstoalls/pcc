@@ -16,7 +16,7 @@ from pcc.ir.optimization.driver import optimize_ir
 
 
 PREFIX = "mem2reg,sroa"
-TAIL = "instsimplify,inline-defined,instsimplify,instcombine,dce"
+TAIL = "instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,dce"
 PASSES = PREFIX + "," + TAIL
 IR = "define i64 @probe() {\nentry:\n  ret i64 7\n}\n"
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +45,7 @@ def test_frontend_prefix_evidence_respects_runtime_mode(tmp_path, monkeypatch, m
     def compile_member(source, output, **options):
         observed.append(os.environ["PCC_PYTHON_IR_PASSES"])
         assert options == dict(emit_llvm_only=True, python_library=True,
-                               libpython_mode="off", backend="self", target_triple="arm64-apple-darwin")
+                               backend="self", target_triple="arm64-apple-darwin")
 
     monkeypatch.setattr(pipeline, "compile_python", compile_member)
     result = owned._compile_runtime_module("probe", str(tmp_path / "probe.py"),
@@ -126,7 +126,7 @@ def test_explicit_runtime_override_is_preserved(monkeypatch, override):
 
 def test_strict_frontend_fallback_cannot_claim_applied_prefix():
     fallback = IR.replace("  ret i64 7", "  %r = call i64 @py_cpy_probe()\n  ret i64 %r")
-    assert run_owned_passes(fallback, ["mem2reg", "sroa"], True) == fallback
+    assert run_owned_passes(fallback, ["mem2reg", "sroa"]) == fallback
     assert owned._runtime_passes_after_frontend(PASSES, PREFIX, fallback) == PASSES
 
 
@@ -149,16 +149,32 @@ merge:
   ret i64 %r
 }
 """
-    first = run_owned_passes(text, ["mem2reg", "sroa"], True)
-    second = run_owned_passes(first, ["mem2reg", "sroa"], False)
+    first = run_owned_passes(text, ["mem2reg", "sroa"])
+    second = run_owned_passes(first, ["mem2reg", "sroa"])
     assert first != second and "alloca" in first and " phi " in second
     assert owned._runtime_passes_after_frontend(PASSES, PREFIX, first) == PASSES
 
 
+def _no_inline(passes):
+    return ",".join(name for name in passes.split(",") if not name.startswith("inline"))
+
+
+def test_the_pthread_kernel_list_drops_only_the_inliners():
+    assert owned._without_inlining(PASSES) == _no_inline(PASSES)
+    assert "inline" not in owned._without_inlining(PASSES)
+    assert owned._without_inlining("inline-defined-wide") == ""
+    makefile = (ROOT / "pcc/runtime/Makefile").read_text()
+    assert "$(subst $(PCC_COMMA)inline-defined-wide,,$(PCC_RUNTIME_IR_PASSES))" in makefile
+
+
+# The pthread kernel takes the runtime pass list without the inliners: its
+# lock, TLS and stop-the-world helpers were emitted unoptimized, and
+# inlining into them measured no gain (docs/status.md, item 3 P0 notes).
 @pytest.mark.parametrize("passes, evidence, expected", [
-    (PASSES, PREFIX, [TAIL]), (PREFIX, PREFIX, []), (PASSES, None, [PASSES]),
+    (PASSES, PREFIX, [TAIL, _no_inline(TAIL)]), (PREFIX, PREFIX, []),
+    (PASSES, None, [PASSES, _no_inline(PASSES)]),
 ])
-def test_archive_applies_remaining_tail_but_never_to_pthread_kernel(
+def test_archive_applies_remaining_tail_and_the_kernel_its_scalar_passes(
     tmp_path, monkeypatch, passes, evidence, expected,
 ):
     from pcc.backend import ar_writer, owned_object_emit
@@ -348,7 +364,7 @@ def test_real_runtime_member_has_valid_phi_and_application_keeps_debug(tmp_path,
     assert os.environ["PCC_PY_DEBUG_INFO"] == "1"
     application_ir = tmp_path / "application.ll"
     pipeline.compile_python(str(source), str(application_ir), emit_llvm_only=True,
-                            libpython_mode="off", backend="self", target_triple="arm64-apple-darwin")
+                            backend="self", target_triple="arm64-apple-darwin")
     application = application_ir.read_text()
     assert "!dbg" in application and "!DICompileUnit" in application
     obj = parse_object(emit_owned_object(application, "arm64-apple-darwin"))

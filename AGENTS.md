@@ -1,214 +1,191 @@
-# AGENTS.md
+# PCC project instructions
 
-**Project direction:** [Project Intent](docs/project-intent.md) is the standing
-north star. Read it before changing direction or trading away a requirement.
-Code establishes current behavior; it does not redefine the intended contract.
+## Project intent
+
+PCC exists to give Python a native, auditable execution path that can reproduce its own compiler.
+The self backend must run real programs and packages without libpython or hidden fallbacks. Preserve ordinary
+Python semantics and object identity. Opt-in value layouts and performance improvements must preserve those
+guarantees. If a benchmark, test or bootstrap would pass only by weakening one, stop and raise the tradeoff.
+
+[Project Intent](docs/project-intent.md) is the full design contract. Later maintainer decisions take precedence.
+In particular, the 2026-11-24 decision selects one collector for production. The [work order](docs/status.md#work-order)
+sets current priorities, including the source frontends.
 
 ## Start with current code
 
-Current source, effective configuration and execution of its artifacts are
-first-hand evidence. Documents are requirements or historical navigation;
-they do not prove the current implementation. User instructions take priority
-over any procedure in this file, including its gates and checks.
+- Check `git status --short`. Trace the selected entrypoint, effective configuration, implementation and
+  tests. To certify a change, execute the changed case and read its output. Check the revision, flags and
+  artifacts before reusing an earlier result.
+- Follow the user's active task. A named single action defines its scope. Resume parent work after a subtask
+  unless the user stops or replaces it. Attribute decisions in the user's own words and label recommendations
+  separately.
+- Track the fix, acceptance test and blocker in the owning GitHub issue. Update
+  [current status](docs/status.md) when priority, acceptance or a shared blocker changes. Keep one link to the
+  failing job or test. Leave logs and checksums with their producer.
 
-1. Read this short guide, inspect `git status --short`, and locate the relevant
-   entrypoint, implementation and tests with `rg`. Trace the path actually used.
-2. Search `docs/investigations/INDEX.md` or `docs/knowledge/` by the concrete
-   symbol/symptom. Read the matching experiment and its later corrections only;
-   expand when needed. Do not preload all knowledge pages or whole handoffs.
-3. Check a claim's source revision, command, options and artifacts against
-   current code before reusing or certifying it. A commit message or handoff is
-   a claim; certifying a behavior change means executing its changed shape
-   yourself. `[CONFIRMED]`, `[DENIED]`, "current" and "uncommitted" describe
-   that recorded run, not today's worktree. If the prerequisite changed,
-   record the difference and re-test the relevant claim.
-4. Continue the user's active task. GitHub issues in `allstoalls/pcc` and the
-   sibling repositories track work; dated handoffs and retired goal documents
-   are not task queues. Preserve unfinished scope when handling a short subtask.
-   Resume parent work after the subtask unless the user stops or replaces it.
-   Record new actionable work in the relevant issue. Keep [current status](docs/status.md)
-   up to date with source identity, unfinished goals, blockers and repro commands.
-   Preserve detailed run receipts and historical handoffs in a durable recovery
-   archive outside the working repository; link its location from current status.
-   Do not create another dated in-repository handoff.
+## Continuing on "推进"
+
+A bare "推进", "continue" or "proceed" authorizes one round from the
+[work order](docs/status.md#work-order), including issue assignment and
+publication of the result to `shenming/master` under the collaboration rules
+below. A named item, issue or project selects that target. If the target has
+no executable unit, report its blocker and stop. Parallel agents use separate
+worktrees and choose issues with disjoint files. Heavy jobs share the existing
+performance lock.
+
+Choose one issue with an observable acceptance outcome. Use its GitHub
+assignee to claim it. Check ownership before work and publication, and release
+your assignment when the fix lands or the blocker is recorded. Claim, renewal
+and release require zero Git commits. For sessions sharing a GitHub login,
+the launcher gives each session a distinct issue before it starts.
+
+A round delivers a code change toward that outcome with the applicable
+validation, or records one concrete blocker, what would unblock it, and the
+next executable step on the issue. Diagnosis or evidence collection belongs
+to the fix it enables. Reuse the existing job or test link. A receipt audit,
+priority shuffle, renewed claim or handoff alone does not count as a round.
+An explicit maintainer request for documentation or diagnosis keeps its
+requested scope.
+
+Report and stop after one round. A continuous agent may take its next issue
+after release. After two rounds blocked on the same cause, leave that issue
+for the needed decision or changed prerequisite. After three consecutive
+blocked rounds, stop. The checkpoint dispatch in the work order retains its
+existing approval. Full-suite and bootstrap runs, deletions and changes to
+these rules still require explicit maintainer direction.
+
+This mechanism is provisional. It was set up while pcc changes every round.
+Once the self-host fixed point meets its completion bar (Stage2 and Stage3
+pass and Stage2 wall time does not exceed Stage1; see the work order), pcc has
+a stable kernel and the maintainer reviews this section and the work order
+again. The trigger is that bar alone, not the rest of the last work-order
+item. From then on "推进" does not start new work: report that the review is
+due and wait for the maintainer.
 
 ## Project contracts
 
-These are required outcomes, not assertions that migration is complete. See
-[compiler-contract.md](docs/compiler-contract.md) when changing these boundaries.
-
-- Host pcc uses only CPython and its standard library. Native pcc1 has no
-  external LLVM/libLLVM/llvmlite, cc/clang/gcc, host Python/libpython or third-party
-  dependency, including C preprocessing, optimization, runtime construction,
-  object emission, linking, archiving, signing, cache checks and installation.
-  A subprocess or bundled external tool does not change its execution owner.
-  Existing external routes are migration defects; fail explicitly at gaps.
-- The production default is the owned self backend. C is a first-class pcc1
-  capability. Reuse and complete owned implementations; no silent fallback.
-- `pcc`, `python -m pcc` and `pcc1` share public command semantics. Python script
-  and `-m` execution must compile/run native code. CPython `import pcc` APIs
-  must execute real capabilities; import-only stubs are not implementation.
-  Native self-host, five-GC and maintainer-directed CLI parity are P0;
-  embedding/ecosystem breadth must not displace them.
-- Preserve ordinary Python/C semantics, arbitrary-precision Python integers,
-  identity, exceptions, finalizers, weakrefs and resurrection. Value layouts
-  and fixed-width machine types are explicit. No package-specific shortcuts.
-- Preserve all five GC backends and their shared slot/root contract. The
-  runtime is pcc-Python over owned intrinsics and the platform ABI.
-- The self-host chain is host pcc0 -> pcc1 -> pcc2 -> pcc3. A stage1 build is
-  not a new-source fixed point. Distinguish host/native, self-backed/LLVM-backed,
-  no-libpython/libpython and pcc-native/cpython-compat evidence.
-  Classify drift as semantic, IR-text, class-layout, object-model,
-  backend nondeterminism, link metadata, perf-only or diagnostic.
-- An external LLVM/cc oracle is allowed only as a labeled reference experiment.
-  It cannot satisfy a pcc1 ownership claim. Device execution, ecosystem interop
-  and distributed execution each require their own real boundary proof.
+- Host pcc uses only CPython and its stdlib. Native pcc1 owns the toolchain from preprocessing through
+  installation, including runtime construction, linking, archiving, signing and cache checks. Its default is
+  the self backend. C is first-class. No external LLVM, C toolchain, host Python or third-party fallback,
+  including via subprocesses or bundled tools. [Compiler contract](docs/compiler-contract.md)
+- `pcc`, `python -m pcc` and `pcc1` share public command semantics. Script and `-m` execution compile and run
+  native code. Public `import pcc` APIs must execute their capabilities. Preserve Python/C semantics,
+  including arbitrary-precision Python integers, identity, exceptions, finalizers, weakrefs and resurrection.
+  Make machine widths and value layouts explicit.
+- PCC has one reference-counting collector with generational cycle collection. Keep one
+  allocator/header/type-descriptor design for managed Go and Java objects, reuse existing scheduling owners
+  and the shared unwinding design. The runtime uses pcc-Python, owned intrinsics and the platform ABI. Do not
+  reintroduce a collector selector or read `PCC_GC_BACKEND`.
+- Qualify self-hosting through host pcc0 → pcc1 → pcc2 → pcc3. Record host/native, self-backed/LLVM-backed,
+  no-libpython/libpython and pcc-native/cpython-compat separately. Classify drift as semantic, IR-text,
+  class-layout, object-model, backend nondeterminism, link metadata, perf-only or diagnostic. Label external
+  LLVM/cc oracles as references. Device execution, interop and distributed execution each need a real
+  boundary check.
+- Take priorities from the [work order](docs/status.md#work-order). Drive C++, Rust, Java and Go source
+  frontend work from unchanged upstream projects in `projects/` and their own tests. Fix the first observed
+  blocker using owned parsing, semantic analysis and PCC IR. Java class-file/JAR work is frozen. The owned
+  NumPy extension chain is second priority, Linux first, subject to the work order. Python interop proceeds
+  from same-executable `pcc.extern` scalar calls to buffers, GC handles and extensions.
+  [Implementation status](docs/multilanguage-status.md) · [Acceptance roadmap](docs/multilanguage-roadmap.md)
 
 ## Shared work and changes
 
-- User-clarified Git collaboration (2026-10-22): commit our validated local
-  changes first, pull the latest `shenming/master` with rebase, resolve conflicts
-  by integrating both sides, continue the rebase, then push normally with
-  `[skip ci]`. Stage only this task's identified changes; preserve other local
-  work as well as peers' commits. Do not reset the working tree or select an
-  entire `ours`/`theirs` version to discard the other side. Preserve published
-  history and never force-push. If the remote advances before push, repeat the
-  pull/rebase/integration. Trust conflict-free peers' committed validation;
-  check our changes and actual conflict resolutions without repeating their
-  suites merely because upstream changed.
-- Commit order for collaboration (user-directed, 2026-10-22): commit first,
-  then test, then commit the fixes. Once a code change runs on its own repro
-  and its new test, commit and push it at once so other agents see it; run the
-  focused suites after the push; land each test fix or follow-up fix as its
-  own commit and push.
-- Preserve other work. Re-read targets before narrow edits; no destructive
-  restore/reset/revert/stash/clean or discarding branch switches without explicit
-  user direction. Do not commit/push unless authorized in the current session.
-- When the user names a single action, do exactly that action. Additional steps
-  the user did not ask for are proposed, never taken silently. Report a user
-  decision only in the user's own words; label a recommendation as one.
-- Do not investigate other sessions through author/timestamp/process heuristics.
-  Check relevant input identities for measurement stability, not attribution.
-- Keep imports readable with parenthesized multiline lists; do not mechanically
-  flatten them into long lines. Name each scratch-frame layout and reuse its
-  slot names rather than scattering numeric indices and byte offsets.
-- Fix the generic implementation. Enumerate repeated shapes and check enclosing
-  owners/counts before replacement. Run `git diff --check` and focused checks
-  after each semantic change; do not stack speculative shared-codegen edits.
-- Do not remove unrelated tests, projects or evidence while fixing code.
-  Do not change packaging/release metadata outside the requested release work.
-  Do not delete documents, plans, tests or project directories unless the user
-  explicitly names the files/directories to remove. Cleanup does not authorize
-  weakening project intent or maintainer contracts.
-  Documentation cleanup should remove stale authority and duplicate guidance,
-  keeping experiment provenance searchable. Avoid new running-log documents.
-- Prefer existing tools; search [development-tools.md](docs/development-tools.md)
-  and `scripts/` before writing a reusable profiler, harness or inventory.
-- Clean `build/` periodically. Once a task's evidence is recorded, run
-  `scripts/clean_build_artifacts.py` (list first, then `--apply`) and delete your
-  own finished run directories by literal path. Keep active runs and anything
-  `docs/status.md` cites; put new one-off outputs outside the repository.
-- Keep partial work and skipped gates explicit. Before claiming completion,
-  inspect remaining fallbacks and open boundaries against the requested scope.
-  Read back every artifact cited as produced. No silent idle periods: report
-  concrete progress or blockers within 60 seconds during ongoing work.
+- Commit and push only with current-session authorization. Stage only the task's files, use `[skip ci]`, pull
+  `shenming/master` with rebase, integrate both sides of conflicts and push normally. Repeat if the remote
+  advances. Trust peers' conflict-free validation and verify actual resolutions. Preserve local changes and
+  published history. No force-push, destructive restore/reset/revert/stash/clean or branch switch that
+  discards work.
+- One designated publisher integrates batches with exact file contents and modes. The current CI-only
+  instruction supersedes local pre-push testing. Save authorized source-reviewed batches promptly, run
+  affected-language checks in CI and label unrun gates. Keep ordinary, integration and reference results
+  separate. Leave CI/workflows and legacy cleanup outside frontend work.
+- Limit searches to the workspace and session scratch directory. Report missing artifacts or build them when
+  authorized. Avoid browsing other user folders or attributing work to other sessions from timestamps or
+  processes. Cloud agents must not access the user's Mac. After a shared runtime/backend batch they wait for
+  the user's relayed Mac QPS assessment. Label local Mac measurements and user-reported results separately.
+- Re-read files before editing. Fix repeated shapes at their common owner and check enclosing counts. Keep
+  multiline imports readable and name scratch-frame layouts and slots. Check each semantic change with
+  `git diff --check` and its focused validation.
+- Preserve unrelated tests, projects, evidence and release metadata. Deleting documents, plans, tests or
+  project directories requires the user to name them. For authorized build cleanup, list with
+  `scripts/clean_build_artifacts.py` before `--apply`. Remove only owned finished runs by literal path. Keep
+  active and status-cited outputs. Put new one-off outputs outside the repository.
+- Read back cited artifacts, identify skipped gates and open fallbacks, and report concrete progress or
+  blockers within 60 seconds during ongoing work.
 
 ## Compiler performance: prove the selected pipeline first
 
-- Record actual entry -> effective pass order -> implementation/owner -> emitter
-  -> link/runtime artifact. Check default/early-return branches, skips, passes
-  already applied to inputs and cache identity. Benchmark dispatch must match
-  production or state the intentional difference.
-- Check pass effects on real hot IR before local tuning: allocas, loads/stores,
-  PHIs, cross-block/loop promotion and reasons eligible slots remain. A named
-  pass, successful compile or host/native output agreement can still be a no-op.
-- Execution ownership, IR representation/transport and algorithm coverage are
-  different axes. `native_ir` can parse/serialize text; `memory` transport is
-  not a memory-optimization pass. Neither establishes LLVM independence.
-- Compare optimizers with identical pre-pass IR and one emitter. Compare
-  backends with identical post-pass IR and target options. Freeze and hash
-  source, effective options, inputs, outputs, compiler/runtime and cache receipts.
-- Profile the actual working processes, then verify the proposed mechanism in
-  source/IR. Record the end-to-end gap, measured owner share and plausible gain.
-  Against a >=1.5x gap, three candidates each below 5% measured gain or below
-  10% Amdahl ceiling require reassessing the owner;
-  close known pipeline gaps before attributing the remainder to architecture.
-- Locate a regression directly: profile the slow binary (and an existing good
-  one), attribute time by caller, then read the hot mechanism's source and
-  `git log -S` history. Do not bisect. Name a cause commit only after reading
-  that commit's source.
-- Speed comes from generic compiled-code costs (call paths, ownership/GC
-  protocol, allocation). Do not add per-module or per-feature fast paths, for
-  speed or for semantics; a module's general implementation carries CPython's
-  semantics.
-- Execute emitted programs and preserve the five-GC/ownership contracts.
-  Instruction counts, byte equality and QPS support different claims.
-  The [memory-pass audit](docs/knowledge/2026-09-08-optimizer-pipeline-audit.md)
-  is a dated example, not extra mandatory startup reading.
+- Trace entry, effective passes and skips, cache, emitter and linked runtime. Check changes to hot IR
+  (promotion, loads/stores, PHIs). Verify ownership, transport and pass coverage separately. Match pre-pass IR
+  and emitter across optimizers, post-pass IR and options across backends. Hash inputs, toolchains and
+  outputs.
+- Profile the slow binary and an existing good binary by caller. Verify the mechanism in source and IR, then
+  inspect its history with `git log -S`. Do not bisect. For a gap of at least 1.5×, reassess the owner after
+  three candidates each showing less than 5% gain or less than 10% Amdahl ceiling.
+- Fix known correctness failures before tuning. Use generic call, allocation and ownership improvements. Guard
+  hot queries against new common-path calls and heap-proportional work. Measure at n, 4n and 16n. Commit the
+  change with its tests and execute emitted programs. Before publishing a performance change, complete the
+  same-input A/B protocol below.
+
+## Runtime performance: measure with `scripts/pcc_perf.py`, and keep it current
+
+- Use sealed arms under `PCC_PERF_HOME`. Require CPython parity for every primitive. Start with `prim` to
+  localize time, allocations and scalability. For commands and output interpretation see
+  [pcc_perf.py](scripts/pcc_perf.py).
+- Estimate the gain on the target workload (owner share × removable fraction) before implementing. Skip
+  candidates below host noise (typically 3%), combine related changes or stop when the profile is flat.
+  Microbenchmark uncertain mechanisms first.
+- Compare sealed same-input arms with at least five alternating pairs and an unchanged control
+  (`--control-arm`, a second base build). Report medians, pair wins and control noise. Claim a gain or loss
+  only outside the noise floor. A difference within a floor of 5% or more is inconclusive. Revert a merged
+  candidate with no gain unless it independently improves correctness or simplicity. Use `table` to compare
+  matching one- and four-worker asyncio baselines. Four workers slower than one is a defect.
+  [Collector stopping rules](docs/status.md#collector-measurement-rules)
+- Extend the existing tools for new findings. Add hot primitives with their CPython sum to
+  `tests/python/test_pcc_perf.py`, shared words to `scripts/pcc_hot_layout.py`, and new measurement commands
+  with tests. Fix slow measurement steps in the tool.
 
 ## Validation
 
-- Use `uv run ...`; the checked-in `.python-version` is the host
-  Python selection (currently 3.15.0). Use timeouts for tests/builds/probes.
-  Do not clear `LC_ALL` by default; use
-  [locale troubleshooting](docs/developer-reference.md#locale-troubleshooting)
-  only for a diagnosed locale or encoding error.
-- Every pytest invocation needs `-x`. Use `-n0 -vv --tb=short` for diagnosis.
-  Long runs need durable live node/failure logs and a process-group watchdog;
-  stop/clean up only your own children after timeout. Never report dots as green.
-- First run the smallest regression, then the original integration scenario and
-  sensitive subsystem checks. Execute the changed shape, not a nearby one: a
-  change to a value, constant, layout, encoding or diagnostic is verified only
-  by compiling and running a program that exercises it and reading the result.
-  A successful compile, archive build or link proves none of these. For pcc1
-  that means native emitted execution (include a function, compile with `-o`,
-  then run).
-- A green suite is evidence only for the shapes its corpus executes. Name the
-  test that runs the changed shape; if none exists, add it before claiming
-  green. Green without it is a false green, not a pass.
-- Heavy builds and performance runs share `build/.pcc-performance.lock` and
-  require a tree-RSS cap, frozen inputs and isolated outputs. Do not edit their
-  input closure or run contending bootstrap/runtime builds during measurement.
-- Broad suites/five-GC bootstrap are final qualification after focused checks
-  and source stability, not diagnosis. Build dependent stages in order and stop
-  at the first failure. Do not repeatedly widen timeouts to hide a regression.
-- Critical parser/frontend/codegen/runtime/bootstrap changes need the relevant
-  native/bootstrap gate; do not claim fixed point without stage1->stage2->stage3.
-  Before declaring a change qualified -- or when the user asks for the release
-  gate -- run bootstrap/fallback baseline checks. An ordinary user-requested
-  commit is not gated by this line. Baseline JSON files are recorded receipts:
-  validate their identity, not just their label.
-- See [validation-workflow.md](docs/validation-workflow.md) for scoped gates,
-  watchdogs and correctness invariants before those operations. A full GC gate
-  must explicitly select integration tests, for example:
+- For authorized local execution, use `uv run`, the checked-in `.python-version` and timeouts. Keep `LC_ALL`
+  unless diagnosing a locale problem. Full suites and bootstrap require explicit approval. Heavy jobs share
+  `build/.pcc-performance.lock`, frozen inputs, isolated outputs, a process-tree RSS cap and a watchdog.
+  Preserve the measured input closure and terminate only your own children.
+- Run pytest with `-x`. Only complete bounded whole-language enumeration may use `-x --maxfail=0`. Keep the
+  default six workers and 90-second/1-GiB language-gate guards. For long runs log each completed node with
+  `-v`, retain failures and compare node IDs without xdist's `@group`. Compile each edited runtime module
+  with `pcc --python-library --emit-llvm` before archive-dependent suites. For a HEAD snapshot use
+  `UV_NO_SYNC=1 PYTHONPATH=<snapshot>`.
+- Start with the smallest regression, then the original integration scenario and sensitive subsystem checks.
+  Isolate known HEAD failures in focused diagnosis and account for them in whole-language results. A feature
+  needs specification-linked unit tests, an executed program, a reference comparison and a ledger update. Use
+  `supported`, `explicitly_unimplemented` or `missing`, and map each unimplemented diagnostic to a feature.
+  Record missing tools and unrun cases.
+- Run whole affected-language validation before publication, subject to the CI-only rule. For pcc1, compile
+  the changed case with a function and `-o`, then execute it. Critical compiler/runtime changes require their
+  native/bootstrap gates for qualification. Run dependent stages in order and stop at the first failure. Check
+  bootstrap/fallback receipts for release qualification. An ordinary requested commit may precede
+  qualification. When a full GC gate is authorized, select its integration marker explicitly.
 
-```bash
-gtimeout 1800s uv run pytest -x -vv -m integration tests/python/gc/test_pcc_bootstrap_full_gc*.py
-```
+  ```bash
+  gtimeout 1800s uv run pytest -x -vv -m integration tests/python/gc/test_pcc_bootstrap_full_gc0.py
+  ```
+
+  [Validation workflow](docs/validation-workflow.md)
 
 ## Source and documentation routing
 
-| Task | First-hand source / tests; additional procedure when needed |
-|---|---|
-| CLI/defaults/public API | `pcc/__main__.py`, `pcc/driver/cli_bootstrap.py`, `pcc/driver/cli_core.py`, `pcc/__init__.py`; inspect current dispatch |
-| Python lowering/ownership | `pcc/frontends/python/codegen/`, `pcc/runtime/`; [debugging playbook](docs/debugging-playbook.md) |
-| Passes/self codegen | `pcc/frontends/python/pipeline_pass_driver.py`, `pcc/ir/optimization/`, `pcc/backend/`; performance rules above |
-| C semantics | `pcc/frontends/c/codegen/c_codegen.py`, `pcc/frontends/c/parse/`, `tests/c/`; check signedness and constant evaluation separately |
-| GC/ABI | `pcc/runtime/py/`, `tests/python/gc/`; verify layouts/barriers in code, consult relevant upstream reference |
-| Bootstrap/performance | `scripts/run_pcc_*`, current receipts and tests; [tool index](docs/development-tools.md) |
-| Investigation history | Search [INDEX](docs/investigations/INDEX.md); use [investigation workflow](docs/investigation-workflow.md) when recording an experiment |
-| Domain vocabulary | [CONTEXT.md](CONTEXT.md) is a glossary only; requirements stay in [Project Intent](docs/project-intent.md) and [compiler-contract.md](docs/compiler-contract.md) |
-| Review/certify a commit or claimed fix | The diff and its tests, not the message; execute each changed shape and read the result; list the shapes you did not execute |
+- The [repository map](docs/repository-map.md) names every tracked area and what reads it. Upstream sources
+  live unchanged in `projects/` (NumPy, OpenJDK, PostgreSQL, SQLite, nginx and others); frontend, integration
+  and package tests compile them there. Before calling a source or artifact missing, list its directory and
+  check that the search command itself ran.
+- For CLI behaviour, start at `pcc/__main__.py` and `pcc/driver/`. For language changes, follow the relevant
+  `pcc/frontends/` path through `pcc/ir/`, `pcc/backend/` and `pcc/runtime/` to the executing test.
+- Search by symbol or symptom in the [investigation index](docs/investigations/INDEX.md) or
+  [knowledge base](docs/knowledge/README.md). Check the [tool index](docs/development-tools.md) before
+  writing another probe. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
+  as needed.
+- Record experiment commands, identities, observations and corrections with the investigation. Regenerate its
+  index and distillation after editing. [Investigation workflow](docs/investigation-workflow.md)
 
-When editing an investigation, keep commands, source/artifact identities,
-observations, corrections and current open questions together. Regenerate:
-
-```bash
-uv run python scripts/regen_investigations_index.py
-uv run python scripts/distill_investigations.py
-```
-
-Keep AGENTS.md short: stable contracts and routing only. Implementation facts
-belong in code/tests; historical results belong beside their experiment.
-The [migration audit](docs/agents-migration-audit.md) provides the old-to-new
-coverage map and a reproducible check; it is not additional startup reading.
+Keep standing rules here, implementation details in code and tests, and run histories with their experiments.

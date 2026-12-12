@@ -6,6 +6,30 @@ back into that module is needed.
 """
 
 
+# A fresh Stage1 controller is the sole sidecar writer. The exclusive first
+# open also refuses a stale file or an unexpected second controller.
+_ADMISSION_LOG_OWNERS = {}
+
+
+def append_stage1_admission(path, line, *, os):
+    owner = os.getpid()
+    identity = _ADMISSION_LOG_OWNERS.get(path)
+    if identity is not None and identity[0] != owner:
+        raise RuntimeError("Stage1 admission log owner changed")
+    if identity is not None:
+        current = os.stat(path, follow_symlinks=False)
+        if (current.st_dev, current.st_ino) != identity[1:3]:
+            raise RuntimeError("Stage1 admission log changed")
+    with open(path, "x" if identity is None else "a", encoding="utf-8", newline="\n") as stream:
+        current = os.fstat(stream.fileno())
+        if identity is not None and (current.st_dev, current.st_ino) != identity[1:3]:
+            raise RuntimeError("Stage1 admission log changed")
+        sequence = 0 if identity is None else identity[3]
+        stream.write(line.rstrip("\n") + " owner_pid=" + str(owner)
+                     + " record_seq=" + str(sequence) + "\n")
+    _ADMISSION_LOG_OWNERS[path] = (owner, current.st_dev, current.st_ino, sequence + 1)
+
+
 def host_pool(specs, width, *, os, subprocess, sys, time):
     """CPython's standard process API implements the host platform boundary."""
     active = []

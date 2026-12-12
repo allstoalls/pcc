@@ -20,6 +20,7 @@ import re
 from typing import Protocol
 
 from . import BackendUnavailable
+from .arm64_encode import lse_atomic_kind
 from .self_backend_analysis import instruction_used_values, terminator_used_values
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KINDS,
@@ -454,7 +455,7 @@ def _parse_aarch64_64bit_offset_transfer(
         return None
     stripped = line[2:]
     opcode, separator, operands = stripped.partition(" ")
-    if not separator or opcode not in ("ldr", "str"):
+    if not separator or opcode not in ("ldr", "str", "ldur", "stur"):
         return None
     value_reg, separator, address = operands.partition(", ")
     if not separator or not _is_aarch64_x_register(value_reg, allow_zero=True):
@@ -478,7 +479,8 @@ def _parse_aarch64_64bit_offset_transfer(
             return None
     if offset % 8 != 0:
         return None
-    return opcode, value_reg, base_reg, offset
+    # Frame slots below x29 use the unscaled forms; a pair is one access shape.
+    return opcode[:2] + "r", value_reg, base_reg, offset
 
 
 def _aarch64_opcode(line: str) -> str:
@@ -504,6 +506,16 @@ def _pair_aarch64_transfer_lines(first_line: str, second_line: str) -> str | Non
         return None
     first_opcode, first_reg, first_base, first_offset = first
     second_opcode, second_reg, second_base, second_offset = second
+    if (
+        first_opcode == second_opcode == "str"
+        and first_reg == second_reg == "xzr"
+        and first_base == second_base
+        and second_offset == first_offset - 8
+    ):
+        # Descending zero stores (frame-slot clearing walks down from x29):
+        # both slots receive zero, so naming the lower slot first reverses no
+        # register operands. The pair takes the lower offset.
+        first_offset, second_offset = second_offset, first_offset
     if (
         first_opcode != second_opcode
         or first_base != second_base
@@ -774,6 +786,11 @@ def _aarch64_register_dead_in_block(
             if opcode in ("bl", "blr"):
                 return True
             continue
+        if lse_atomic_kind(opcode):
+            # LD<op>/SWP read their first register and CAS reads both; their
+            # written register is not the first operand alone.  Treat any
+            # appearance as a read.
+            return False
         # A plain destination write kills the old value; anything else reads it.
         destination, _comma, remainder = operands.partition(",")
         if (
@@ -812,6 +829,33 @@ def fold_aarch64_frame_addresses(lines: list[str]) -> list[str]:
         if stripped == _AARCH64_PROLOGUE_FRAME_POINTER:
             saw_frame_pointer = True
             frame_size = None
+            out.append(line)
+            index += 1
+            continue
+
+        frame_pair = re.fullmatch(
+            r"stp (?:x\d+|xzr), (?:x\d+|xzr), \[sp, #-(\d+)\]!", stripped
+        )
+        if frame_pair is not None and saw_frame_pointer:
+            frame_size = int(frame_pair.group(1))
+            saw_frame_pointer = False
+            out.append(line)
+            index += 1
+            continue
+
+        if re.search(r"\[sp(?:, [^\]]+)?\](?:!|,)", stripped):
+            release_pair = re.fullmatch(
+                r"ldp (?:x\d+|xzr), (?:x\d+|xzr), \[sp\], #(\d+)", stripped
+            )
+            ordinary_release = (
+                release_pair is not None
+                and frame_size == int(release_pair.group(1))
+                and index + 1 < len(lines)
+                and lines[index + 1].strip() == _AARCH64_EPILOGUE_RESTORE
+            )
+            if stripped != _AARCH64_EPILOGUE_RESTORE and not ordinary_release:
+                frame_size = None
+                saw_frame_pointer = False
             out.append(line)
             index += 1
             continue

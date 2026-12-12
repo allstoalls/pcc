@@ -37,7 +37,11 @@ def test_source_aware_traceback_contract_is_mirrored_and_outermost_first():
     ).read_text(encoding="utf-8")
     assert "void py_exc_append_frame_source(PyObject *exc," in header
     assert '"py_exc_append_frame_source": (' in abi
-    assert "self.runtime[\"py_exc_append_frame_source\"]" in lowering
+    # Lowered frames carry their caret line through the source entry's
+    # extension, which keeps the source entry's record layout.
+    assert "void py_exc_append_frame_carets(PyObject *exc," in header
+    assert '"py_exc_append_frame_carets": (' in abi
+    assert "self.runtime[\"py_exc_append_frame_carets\"]" in lowering
     assert "source_stream.read().splitlines()" in lowering
 
     assert "i: int = n_frames - 1" in py_src
@@ -66,7 +70,6 @@ def test_nested_unhandled_traceback_is_outermost_first_with_source(tmp_path):
     compile_python(
         str(source_path),
         str(executable),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -116,7 +119,6 @@ def test_unhandled_implicit_chain_keeps_the_original_failure(tmp_path):
     compile_python(
         str(source_path),
         str(executable),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -409,8 +411,8 @@ def test_format_and_copy_protocols_guard_silent_null_before_cleanup():
     guard_pos = body.index('cstr("format callback returned NULL without setting an exception")', call_pos)
     assert call_pos < guard_pos
     wrapper = format_py.split("def _call_object_format(", 1)[1].split("\ndef ", 1)[0]
-    assert wrapper.index("_format_callback_body(slots, tokens, borrowed)") < wrapper.index(
-        "_format_callback_drop(slots, tokens, _FORMAT_ARGS)"
+    assert wrapper.index("_format_callback_body(slots, borrowed)") < wrapper.index(
+        "_format_callback_drop(slots, _FORMAT_ARGS)"
     )
     call_pos = copy_py.index("result = py_func_call(method, full_args)")
     guard_pos = copy_py.index("_copy_require_result(", call_pos)

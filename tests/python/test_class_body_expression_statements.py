@@ -68,10 +68,10 @@ def test_class_body_expression_statements_run_like_cpython(
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "class_body_statements"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)

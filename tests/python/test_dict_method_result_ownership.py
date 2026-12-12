@@ -22,6 +22,7 @@ from tests.python.owned_regression_support import (
     assert_owned_program,
     assert_reference_program,
     explicit_owned_runtime,
+    select_program_ir,
 )
 from tests.python.test_lambda_constructor_roots import immediate_store
 from tests.python.test_shared_call_binding import _emit, _function
@@ -60,7 +61,9 @@ def test_dynamic_dict_method_results_have_an_owner(method, annotation, site):
     function = _function(text)
     assert "dyn.dict.result" not in function
     assert "dyn.pop.result" not in function
-    assert "@py_obj_call_slots(" in function
+    # A non-dict receiver loads its method instead of binding it.
+    assert "@py_obj_call_loaded_method(" in function
+    assert "@py_obj_getattr(" not in function
     runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
     assert immediate_store(function, runtime) == 1
     assert "@py_obj_call(" not in function
@@ -80,11 +83,12 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
         "def probe(receiver, key, fallback):\n"
         "    return slot_operand_probe(receiver." + method + ")\n"
     ))
-    calls = _calls(function, "py_obj_call_slots")
-    assert len(calls) == 1
+    assert not _calls(function, "py_obj_call_slots")
+    assert len(_calls(function, "py_obj_call_loaded_method")) == 1
     assert re.search(
-        r", ptr %probe\.operand[^ )]*\)",
-        _with_slot_origins(function, calls[0]),
+        r"(%[^ ]+) = call ptr \([^\n]*\) @py_obj_call_loaded_method\([^\n]*\)\n"
+        r"\s+store ptr \1, ptr %probe\.operand",
+        function,
     )
     runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
     producer = re.search(
@@ -94,8 +98,12 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
     )
     assert producer is not None
     if method.startswith("pop"):
+        # The miss edge copies the default's owner into the consumer root.
+        # The one collector copies between frame roots without a lease.
         copies = [_with_slot_origins(function, call)
-                  for call in _calls(function, "pcc_gc_root_copy_lease")]
+                  for helper in ("pcc_gc_root_copy_local", "pcc_gc_root_copy",
+                                 "pcc_gc_root_copy_borrowed")
+                  for call in _calls(function, helper)]
         assert any("%probe.operand" in call and "dict.pop.default" in call
                    for call in copies)
 
@@ -112,7 +120,7 @@ def test_dict_copy_guard_preserves_all_builtin_container_copy_routes(method):
     )
     expected = (PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_SET) if method == "copy()" else (PY_TYPE_DICT,)
     assert tuple(map(int, tested_tags)) == expected
-    assert "@py_obj_call_slots(" in function
+    assert "@py_obj_call_loaded_method(" in function
 
 
 @pytest.mark.parametrize("method", (
@@ -123,7 +131,14 @@ def test_unsupported_dict_fastpath_shapes_keep_owned_generic_dispatch(method):
     function = _function(_emit(
         "def probe(receiver, key, value):\n    return receiver." + method + "\n"
     ))
-    assert "@py_obj_call_slots(" in function
+    # Unpacked operands keep the bound callable and its binder; a plain
+    # positional call loads the method without binding it.
+    if "*" in method:
+        assert "@py_obj_call_slots(" in function
+    else:
+        assert "@py_obj_load_method(" in function
+        assert "@py_obj_call_loaded_method(" in function
+        assert "@py_obj_getattr(" not in function
     assert "@py_obj_call(" not in function
     assert "dyn.dict.result" not in function
     assert "dyn.pop.result" not in function
@@ -355,12 +370,16 @@ def test_dict_method_result_program_reference_and_emission(method, tmp_path):
     source = _program(method)
     assert_reference_program(source, 'DICT_METHOD_OWNERS_OK\n', tmp_path)
     text = _emit(source)
-    assert "@py_obj_call_slots(" in text
-    assert "dict.copy.generic.invoke" in text
-    assert "dict.pop.generic.invoke" in text
+    assert "@py_obj_call_loaded_method(" in text
+    assert "dict.copy.method" in text
+    assert "dict.pop.method" in text
     assert "dyn.dict.result" not in text
     assert "dyn.pop.result" not in text
     assert "strict.nolib.stub" not in text
+
+
+def _select_dict_program_ir(modules):
+    return select_program_ir(modules, "DICT_METHOD_OWNERS_OK")
 
 
 @pytest.mark.integration
@@ -374,4 +393,5 @@ def test_dict_method_result_owners_native_five_gc(
         _program(method), 'DICT_METHOD_OWNERS_OK\n', tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd,
         provenance_probe='2',
+        emitted_ir_check=_select_dict_program_ir, retain_dump_evidence=True,
     )

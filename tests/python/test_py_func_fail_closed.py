@@ -263,7 +263,7 @@ def test_py_func_call_kwargs_fail_closed_contract_is_mirrored():
     py_binding_guard = py_source.index(
         '"native function argument binding returned NULL without exception"'
     )
-    py_binding_cleanup = py_source.index("_func_clear_call_root(slots, pins, 32)", py_binding_guard)
+    py_binding_cleanup = py_source.index("_func_clear_call_root(slots, 32)", py_binding_guard)
     assert py_binding_guard < py_binding_cleanup
 
     py_entry_call = py_source.index("result = call_ptr2(")
@@ -480,7 +480,7 @@ def test_fast_binding_diagnostic_reaches_owned_emitter(tmp_path, monkeypatch, tr
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", runtime_ir_passes(str(RUNTIME)))
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on",
+                   backend="self", ir_scaffold_mode="on",
                    target_triple=triple)
     ir_text = output.read_text()
     assert "@user_py_func__signature_runtime_error_if_unset(" in ir_text

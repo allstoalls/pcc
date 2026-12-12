@@ -1,0 +1,6138 @@
+{
+ "schema": "pcc.frontend-native-stage2-peaks.v1",
+ "gc_backend": 0,
+ "source_revision": "002aeff9d6d794ec7f76a394559304ca4cfd0348",
+ "compiler_sha256": "00c8798ed3c127cbd48859cd5b14eb5d2ef9e7845afaf5861af9d20b3dda3ac1",
+ "native_exports_sha256": "5420416c44640e0e7a6bfee6de25e13c66a1c9b9593087ed57d093893d50f407",
+ "measurement": "Darwin arm64 native Stage2 (pcc1 compiling pcc), one frontend codegen worker per module; current and high-water RSS from each worker's own pcc.worker-resource.v2 completion report. closure_bytes is export_closure_bytes over the run's native exports.",
+ "workers": [
+  {
+   "index": 0,
+   "module": "pcc.frontends.python.codegen.class_gen",
+   "ast_bytes": 2982763,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 1259831296,
+   "peak_rss_bytes": 1296285696
+  },
+  {
+   "index": 1,
+   "module": "pcc.frontends.python._unicode_identifier_data",
+   "ast_bytes": 399029,
+   "closure_bytes": 2251,
+   "current_rss_bytes": 110084096,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 2,
+   "module": "pcc.frontends.c.codegen.c_codegen",
+   "ast_bytes": 3097388,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 1277952000,
+   "peak_rss_bytes": 1305739264
+  },
+  {
+   "index": 3,
+   "module": "pcc.driver.cli_bootstrap",
+   "ast_bytes": 3136425,
+   "closure_bytes": 45679742,
+   "current_rss_bytes": 1116766208,
+   "peak_rss_bytes": 1148092416
+  },
+  {
+   "index": 4,
+   "module": "pcc.frontends.python.type_infer",
+   "ast_bytes": 2581515,
+   "closure_bytes": 2005650,
+   "current_rss_bytes": 728596480,
+   "peak_rss_bytes": 761036800
+  },
+  {
+   "index": 5,
+   "module": "pcc.frontends.c.parse.c_parsetab",
+   "ast_bytes": 4359090,
+   "closure_bytes": 23162,
+   "current_rss_bytes": 183451648,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 6,
+   "module": "pcc.backend.self_backend_precise_stackmaps",
+   "ast_bytes": 2062750,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 683360256,
+   "peak_rss_bytes": 709738496
+  },
+  {
+   "index": 7,
+   "module": "pcc.frontends.python.codegen.unsafe_lowering",
+   "ast_bytes": 2257824,
+   "closure_bytes": 2277778,
+   "current_rss_bytes": 638140416,
+   "peak_rss_bytes": 656965632
+  },
+  {
+   "index": 8,
+   "module": "pcc.frontends.cpp.parser",
+   "ast_bytes": 1672817,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 620937216,
+   "peak_rss_bytes": 639238144
+  },
+  {
+   "index": 9,
+   "module": "pcc.backend.self_backend_parse",
+   "ast_bytes": 1774938,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 567574528,
+   "peak_rss_bytes": 583827456
+  },
+  {
+   "index": 10,
+   "module": "pcc.frontends.python.pipeline",
+   "ast_bytes": 967953,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 845185024,
+   "peak_rss_bytes": 859258880
+  },
+  {
+   "index": 11,
+   "module": "pcc.frontends.go.sema",
+   "ast_bytes": 1509201,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 629587968,
+   "peak_rss_bytes": 676429824
+  },
+  {
+   "index": 12,
+   "module": "pcc.backend.self_backend_x86_64_linux",
+   "ast_bytes": 1695232,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 677806080,
+   "peak_rss_bytes": 695189504
+  },
+  {
+   "index": 13,
+   "module": "pcc.frontends.c.ssa.builder",
+   "ast_bytes": 1255898,
+   "closure_bytes": 728733,
+   "current_rss_bytes": 487292928,
+   "peak_rss_bytes": 500088832
+  },
+  {
+   "index": 14,
+   "module": "pcc.frontends.python.codegen.user_function_lowering",
+   "ast_bytes": 1244580,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 781828096,
+   "peak_rss_bytes": 804618240
+  },
+  {
+   "index": 15,
+   "module": "pcc.frontends.python.codegen.call_object_lowering",
+   "ast_bytes": 1270986,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 810631168,
+   "peak_rss_bytes": 840499200
+  },
+  {
+   "index": 16,
+   "module": "pcc.backend.self_backend_aarch64_darwin",
+   "ast_bytes": 1160619,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 505397248,
+   "peak_rss_bytes": 516718592
+  },
+  {
+   "index": 17,
+   "module": "pcc.frontends.python.codegen.generator_lowering",
+   "ast_bytes": 1231220,
+   "closure_bytes": 4153021,
+   "current_rss_bytes": 499843072,
+   "peak_rss_bytes": 511590400
+  },
+  {
+   "index": 18,
+   "module": "pcc.frontends.python.codegen.native_modules",
+   "ast_bytes": 1054320,
+   "closure_bytes": 4662735,
+   "current_rss_bytes": 818839552,
+   "peak_rss_bytes": 829964288
+  },
+  {
+   "index": 19,
+   "module": "pcc.driver.cli_bootstrap_array_core",
+   "ast_bytes": 1609432,
+   "closure_bytes": 187964,
+   "current_rss_bytes": 433995776,
+   "peak_rss_bytes": 444907520
+  },
+  {
+   "index": 20,
+   "module": "pcc.ir.ir",
+   "ast_bytes": 1167474,
+   "closure_bytes": 1928999,
+   "current_rss_bytes": 460029952,
+   "peak_rss_bytes": 498515968
+  },
+  {
+   "index": 21,
+   "module": "pcc.backend.arm64_encode",
+   "ast_bytes": 1485117,
+   "closure_bytes": 873073,
+   "current_rss_bytes": 532250624,
+   "peak_rss_bytes": 551059456
+  },
+  {
+   "index": 22,
+   "module": "pcc.backend.self_backend_kernel",
+   "ast_bytes": 1066015,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 418807808,
+   "peak_rss_bytes": 424591360
+  },
+  {
+   "index": 23,
+   "module": "pcc.frontends.c.capi_surface",
+   "ast_bytes": 828780,
+   "closure_bytes": 429523,
+   "current_rss_bytes": 333627392,
+   "peak_rss_bytes": 341622784
+  },
+  {
+   "index": 24,
+   "module": "pcc.frontends.rust.syntax",
+   "ast_bytes": 1142688,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 604684288,
+   "peak_rss_bytes": 636698624
+  },
+  {
+   "index": 25,
+   "module": "pcc.frontends.python.codegen.method_call_expression_lowering",
+   "ast_bytes": 850657,
+   "closure_bytes": 4280486,
+   "current_rss_bytes": 417644544,
+   "peak_rss_bytes": 449134592
+  },
+  {
+   "index": 26,
+   "module": "pcc.backend.self_backend_aarch64_darwin_regalloc",
+   "ast_bytes": 904277,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 404258816,
+   "peak_rss_bytes": 412155904
+  },
+  {
+   "index": 27,
+   "module": "pcc.frontends.python.codegen.call_expression_lowering",
+   "ast_bytes": 936915,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 780812288,
+   "peak_rss_bytes": 792002560
+  },
+  {
+   "index": 28,
+   "module": "pcc.frontends.c.ply.yacc",
+   "ast_bytes": 759666,
+   "closure_bytes": 545921,
+   "current_rss_bytes": 358531072,
+   "peak_rss_bytes": 366297088
+  },
+  {
+   "index": 29,
+   "module": "pcc.frontends.python.codegen.literal_lowering",
+   "ast_bytes": 800382,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 650264576,
+   "peak_rss_bytes": 656572416
+  },
+  {
+   "index": 30,
+   "module": "pcc.frontends.python.codegen.runtime_abi",
+   "ast_bytes": 917987,
+   "closure_bytes": 1963852,
+   "current_rss_bytes": 317030400,
+   "peak_rss_bytes": 324288512
+  },
+  {
+   "index": 31,
+   "module": "pcc.frontends.python.codegen.for_loop_lowering",
+   "ast_bytes": 946371,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 651083776,
+   "peak_rss_bytes": 661372928
+  },
+  {
+   "index": 32,
+   "module": "pcc.frontends.python.codegen.assignment_statement_lowering",
+   "ast_bytes": 880479,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 698662912,
+   "peak_rss_bytes": 707018752
+  },
+  {
+   "index": 33,
+   "module": "pcc.backend.precise_stackmap",
+   "ast_bytes": 849484,
+   "closure_bytes": 544175,
+   "current_rss_bytes": 358580224,
+   "peak_rss_bytes": 367067136
+  },
+  {
+   "index": 34,
+   "module": "pcc.frontends.python.codegen.native_virtual_thread",
+   "ast_bytes": 848514,
+   "closure_bytes": 4276907,
+   "current_rss_bytes": 376487936,
+   "peak_rss_bytes": 383401984
+  },
+  {
+   "index": 35,
+   "module": "pcc.package.array_model",
+   "ast_bytes": 1065239,
+   "closure_bytes": 267836,
+   "current_rss_bytes": 405749760,
+   "peak_rss_bytes": 415875072
+  },
+  {
+   "index": 36,
+   "module": "pcc.backend.self_backend_aarch64_darwin_calls",
+   "ast_bytes": 1030662,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 606470144,
+   "peak_rss_bytes": 648085504
+  },
+  {
+   "index": 37,
+   "module": "pcc.backend.native_object",
+   "ast_bytes": 870407,
+   "closure_bytes": 971798,
+   "current_rss_bytes": 402636800,
+   "peak_rss_bytes": 412631040
+  },
+  {
+   "index": 38,
+   "module": "pcc.frontends.rust.semantics",
+   "ast_bytes": 1008869,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 499957760,
+   "peak_rss_bytes": 509362176
+  },
+  {
+   "index": 39,
+   "module": "pcc.backend.macho_exec",
+   "ast_bytes": 771146,
+   "closure_bytes": 1493095,
+   "current_rss_bytes": 341622784,
+   "peak_rss_bytes": 348913664
+  },
+  {
+   "index": 40,
+   "module": "pcc.frontends.python.codegen.vthread_effect_analysis",
+   "ast_bytes": 762962,
+   "closure_bytes": 2322246,
+   "current_rss_bytes": 362840064,
+   "peak_rss_bytes": 370966528
+  },
+  {
+   "index": 41,
+   "module": "pcc.backend.self_backend_aarch64_typed_peepholes",
+   "ast_bytes": 1012842,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 438255616,
+   "peak_rss_bytes": 446152704
+  },
+  {
+   "index": 42,
+   "module": "pcc.frontends.python.codegen.hoist_lowering",
+   "ast_bytes": 654864,
+   "closure_bytes": 1025688,
+   "current_rss_bytes": 408666112,
+   "peak_rss_bytes": 417480704
+  },
+  {
+   "index": 43,
+   "module": "pcc.frontends.python.codegen.list_method_lowering",
+   "ast_bytes": 822036,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 631013376,
+   "peak_rss_bytes": 640614400
+  },
+  {
+   "index": 44,
+   "module": "pcc.frontends.python.pipeline_exports",
+   "ast_bytes": 776269,
+   "closure_bytes": 2005650,
+   "current_rss_bytes": 362872832,
+   "peak_rss_bytes": 370245632
+  },
+  {
+   "index": 45,
+   "module": "pcc.frontends.python.codegen.compare_membership_lowering",
+   "ast_bytes": 707390,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 638713856,
+   "peak_rss_bytes": 650674176
+  },
+  {
+   "index": 46,
+   "module": "pcc.backend.self_backend_aarch64_darwin_compute",
+   "ast_bytes": 690083,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 472956928,
+   "peak_rss_bytes": 483098624
+  },
+  {
+   "index": 47,
+   "module": "pcc.backend.elf_x86_64",
+   "ast_bytes": 854790,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 451149824,
+   "peak_rss_bytes": 460128256
+  },
+  {
+   "index": 48,
+   "module": "pcc.frontends.python.codegen.ir_scaffold_lowering",
+   "ast_bytes": 641377,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 656228352,
+   "peak_rss_bytes": 662781952
+  },
+  {
+   "index": 49,
+   "module": "pcc.frontends.python.py_parse",
+   "ast_bytes": 867977,
+   "closure_bytes": 536677,
+   "current_rss_bytes": 416219136,
+   "peak_rss_bytes": 427343872
+  },
+  {
+   "index": 50,
+   "module": "pcc.frontends.python.codegen.attr_load_lowering",
+   "ast_bytes": 663889,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 652328960,
+   "peak_rss_bytes": 659324928
+  },
+  {
+   "index": 51,
+   "module": "datetime",
+   "ast_bytes": 744397,
+   "closure_bytes": 452320,
+   "current_rss_bytes": 395247616,
+   "peak_rss_bytes": 399736832
+  },
+  {
+   "index": 52,
+   "module": "pcc.frontends.python.codegen.layer1_support",
+   "ast_bytes": 617811,
+   "closure_bytes": 312674,
+   "current_rss_bytes": 232685568,
+   "peak_rss_bytes": 236929024
+  },
+  {
+   "index": 53,
+   "module": "pcc.frontends.c.evaluator.c_evaluator",
+   "ast_bytes": 598513,
+   "closure_bytes": 40313860,
+   "current_rss_bytes": 698253312,
+   "peak_rss_bytes": 725647360
+  },
+  {
+   "index": 54,
+   "module": "pcc.frontends.python.codegen.string_method_lowering",
+   "ast_bytes": 745937,
+   "closure_bytes": 2214746,
+   "current_rss_bytes": 310345728,
+   "peak_rss_bytes": 315228160
+  },
+  {
+   "index": 55,
+   "module": "pcc.frontends.c.parse.c_parser",
+   "ast_bytes": 639821,
+   "closure_bytes": 943062,
+   "current_rss_bytes": 344965120,
+   "peak_rss_bytes": 353255424
+  },
+  {
+   "index": 56,
+   "module": "pcc.frontends.python.codegen.exception_lowering",
+   "ast_bytes": 605727,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 654573568,
+   "peak_rss_bytes": 660914176
+  },
+  {
+   "index": 57,
+   "module": "pcc.package.build_exec",
+   "ast_bytes": 686692,
+   "closure_bytes": 10343640,
+   "current_rss_bytes": 449773568,
+   "peak_rss_bytes": 455933952
+  },
+  {
+   "index": 58,
+   "module": "pcc.ir.direct_indexed_kernel",
+   "ast_bytes": 616907,
+   "closure_bytes": 1928999,
+   "current_rss_bytes": 281001984,
+   "peak_rss_bytes": 285753344
+  },
+  {
+   "index": 59,
+   "module": "pcc.ir.optimization.instcombine",
+   "ast_bytes": 774995,
+   "closure_bytes": 131034,
+   "current_rss_bytes": 272646144,
+   "peak_rss_bytes": 276545536
+  },
+  {
+   "index": 60,
+   "module": "pcc.frontends.python.pipeline_dependency_closure",
+   "ast_bytes": 512500,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 621363200,
+   "peak_rss_bytes": 637222912
+  },
+  {
+   "index": 61,
+   "module": "pcc.frontends.python.pipeline_frontend_parallel",
+   "ast_bytes": 523860,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 634994688,
+   "peak_rss_bytes": 640499712
+  },
+  {
+   "index": 62,
+   "module": "pcc.frontends.python.codegen.ownership_lowering",
+   "ast_bytes": 491810,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 641253376,
+   "peak_rss_bytes": 646135808
+  },
+  {
+   "index": 63,
+   "module": "pcc.backend.self_backend_verify",
+   "ast_bytes": 631239,
+   "closure_bytes": 1653353,
+   "current_rss_bytes": 280559616,
+   "peak_rss_bytes": 285802496
+  },
+  {
+   "index": 64,
+   "module": "pcc.frontends.python.codegen.binary_op_lowering",
+   "ast_bytes": 521641,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 631160832,
+   "peak_rss_bytes": 635584512
+  },
+  {
+   "index": 65,
+   "module": "pcc.backend.macho_link",
+   "ast_bytes": 498031,
+   "closure_bytes": 1189127,
+   "current_rss_bytes": 296550400,
+   "peak_rss_bytes": 302088192
+  },
+  {
+   "index": 66,
+   "module": "pcc.frontends.python.pipeline_context",
+   "ast_bytes": 415595,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 637239296,
+   "peak_rss_bytes": 642826240
+  },
+  {
+   "index": 67,
+   "module": "pcc.frontends.python.codegen._l1_codegen_static_methods",
+   "ast_bytes": 851826,
+   "closure_bytes": 37912,
+   "current_rss_bytes": 202260480,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 68,
+   "module": "pcc.frontends.java.source_syntax",
+   "ast_bytes": 626331,
+   "closure_bytes": 2044314,
+   "current_rss_bytes": 334462976,
+   "peak_rss_bytes": 340967424
+  },
+  {
+   "index": 69,
+   "module": "html.entities",
+   "ast_bytes": 436687,
+   "closure_bytes": 1043,
+   "current_rss_bytes": 177979392,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 70,
+   "module": "pcc.ir.optimization.simplifycfg",
+   "ast_bytes": 768489,
+   "closure_bytes": 58037,
+   "current_rss_bytes": 329105408,
+   "peak_rss_bytes": 336330752
+  },
+  {
+   "index": 71,
+   "module": "pcc.frontends.python.pipeline_frontend_worker_execution",
+   "ast_bytes": 340787,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 599064576,
+   "peak_rss_bytes": 602439680
+  },
+  {
+   "index": 72,
+   "module": "pcc.frontends.python.codegen.exact_int_lowering",
+   "ast_bytes": 433216,
+   "closure_bytes": 4114306,
+   "current_rss_bytes": 302743552,
+   "peak_rss_bytes": 306429952
+  },
+  {
+   "index": 73,
+   "module": "pcc.frontends.c.passes.llvm_explicit",
+   "ast_bytes": 663414,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 385187840,
+   "peak_rss_bytes": 393199616
+  },
+  {
+   "index": 74,
+   "module": "pcc.frontends.c.parse.c_parser_actions",
+   "ast_bytes": 609751,
+   "closure_bytes": 278979,
+   "current_rss_bytes": 326008832,
+   "peak_rss_bytes": 333938688
+  },
+  {
+   "index": 75,
+   "module": "pcc.frontends.c.preprocessor",
+   "ast_bytes": 543111,
+   "closure_bytes": 521519,
+   "current_rss_bytes": 283688960,
+   "peak_rss_bytes": 287457280
+  },
+  {
+   "index": 76,
+   "module": "pcc.frontends.python.pipeline_ast_wire",
+   "ast_bytes": 588635,
+   "closure_bytes": 592549,
+   "current_rss_bytes": 250036224,
+   "peak_rss_bytes": 252854272
+  },
+  {
+   "index": 77,
+   "module": "pcc.frontends.python.codegen.name_lowering",
+   "ast_bytes": 446127,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 585760768,
+   "peak_rss_bytes": 589496320
+  },
+  {
+   "index": 78,
+   "module": "pcc.frontends.python.worker_resource_plan",
+   "ast_bytes": 500675,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 599998464,
+   "peak_rss_bytes": 603832320
+  },
+  {
+   "index": 79,
+   "module": "unicodedata",
+   "ast_bytes": 95266,
+   "closure_bytes": 5207,
+   "current_rss_bytes": 127074304,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 80,
+   "module": "pcc.frontends.python.codegen.generation_lowering",
+   "ast_bytes": 374983,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 626573312,
+   "peak_rss_bytes": 630751232
+  },
+  {
+   "index": 81,
+   "module": "pcc.frontends.go.syntax",
+   "ast_bytes": 596089,
+   "closure_bytes": 282419,
+   "current_rss_bytes": 341999616,
+   "peak_rss_bytes": 346816512
+  },
+  {
+   "index": 82,
+   "module": "pcc.driver.cli_core",
+   "ast_bytes": 453039,
+   "closure_bytes": 45115469,
+   "current_rss_bytes": 681213952,
+   "peak_rss_bytes": 686555136
+  },
+  {
+   "index": 83,
+   "module": "pcc.frontends.rust.moves",
+   "ast_bytes": 536207,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 462454784,
+   "peak_rss_bytes": 469598208
+  },
+  {
+   "index": 84,
+   "module": "pcc.frontends.python.codegen.cpy_call_lowering",
+   "ast_bytes": 410199,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 614219776,
+   "peak_rss_bytes": 617938944
+  },
+  {
+   "index": 85,
+   "module": "pcc.frontends.python.codegen.comprehension_lowering",
+   "ast_bytes": 434287,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 612990976,
+   "peak_rss_bytes": 616464384
+  },
+  {
+   "index": 86,
+   "module": "pcc.frontends.python.codegen.lambda_helpers_lowering",
+   "ast_bytes": 428729,
+   "closure_bytes": 2614604,
+   "current_rss_bytes": 304300032,
+   "peak_rss_bytes": 311623680
+  },
+  {
+   "index": 87,
+   "module": "pcc.backend.self_backend_aarch64_darwin_memory",
+   "ast_bytes": 417692,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 341852160,
+   "peak_rss_bytes": 346963968
+  },
+  {
+   "index": 88,
+   "module": "pcc.frontends.c.codegen.c_initializer_lowering",
+   "ast_bytes": 487242,
+   "closure_bytes": 2215740,
+   "current_rss_bytes": 290635776,
+   "peak_rss_bytes": 294420480
+  },
+  {
+   "index": 89,
+   "module": "pcc.frontends.python.pipeline_self_backend_emit",
+   "ast_bytes": 370721,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 553910272,
+   "peak_rss_bytes": 565297152
+  },
+  {
+   "index": 90,
+   "module": "pcc.backend.self_backend_indexed_codec",
+   "ast_bytes": 432929,
+   "closure_bytes": 2038296,
+   "current_rss_bytes": 277430272,
+   "peak_rss_bytes": 281821184
+  },
+  {
+   "index": 91,
+   "module": "pcc.frontends.go.lowering",
+   "ast_bytes": 574613,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 414056448,
+   "peak_rss_bytes": 420904960
+  },
+  {
+   "index": 92,
+   "module": "pcc.frontends.python.pipeline_self_backend_link",
+   "ast_bytes": 349359,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 552108032,
+   "peak_rss_bytes": 555155456
+  },
+  {
+   "index": 93,
+   "module": "pcc.frontends.python.codegen.import_lowering",
+   "ast_bytes": 364574,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 627474432,
+   "peak_rss_bytes": 631767040
+  },
+  {
+   "index": 94,
+   "module": "pcc.frontends.python.codegen.native_text_modules",
+   "ast_bytes": 466370,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 600276992,
+   "peak_rss_bytes": 603848704
+  },
+  {
+   "index": 95,
+   "module": "pcc.frontends.rust.lowering",
+   "ast_bytes": 561331,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 435290112,
+   "peak_rss_bytes": 440565760
+  },
+  {
+   "index": 96,
+   "module": "pcc.backend.self_backend_ir",
+   "ast_bytes": 373784,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 303611904,
+   "peak_rss_bytes": 309739520
+  },
+  {
+   "index": 97,
+   "module": "pcc.frontends.python.codegen.return_lowering",
+   "ast_bytes": 399402,
+   "closure_bytes": 4514120,
+   "current_rss_bytes": 298057728,
+   "peak_rss_bytes": 301252608
+  },
+  {
+   "index": 98,
+   "module": "pcc.frontends.java.source_sema",
+   "ast_bytes": 460239,
+   "closure_bytes": 2336378,
+   "current_rss_bytes": 310427648,
+   "peak_rss_bytes": 315686912
+  },
+  {
+   "index": 99,
+   "module": "pcc.frontends.python.codegen.numeric_builtin_lowering",
+   "ast_bytes": 413336,
+   "closure_bytes": 2213192,
+   "current_rss_bytes": 273334272,
+   "peak_rss_bytes": 276316160
+  },
+  {
+   "index": 100,
+   "module": "pcc.package.install",
+   "ast_bytes": 405599,
+   "closure_bytes": 1445820,
+   "current_rss_bytes": 271155200,
+   "peak_rss_bytes": 274661376
+  },
+  {
+   "index": 101,
+   "module": "pcc.frontends.python.py_lift",
+   "ast_bytes": 455732,
+   "closure_bytes": 1300747,
+   "current_rss_bytes": 286539776,
+   "peak_rss_bytes": 291307520
+  },
+  {
+   "index": 102,
+   "module": "pcc.frontends.python.codegen.hoist_boxing",
+   "ast_bytes": 460620,
+   "closure_bytes": 371013,
+   "current_rss_bytes": 304365568,
+   "peak_rss_bytes": 309510144
+  },
+  {
+   "index": 103,
+   "module": "pcc.backend.x86_64_encode",
+   "ast_bytes": 496719,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 367493120,
+   "peak_rss_bytes": 372408320
+  },
+  {
+   "index": 104,
+   "module": "pcc.tools.compiler_cache_retention",
+   "ast_bytes": 422190,
+   "closure_bytes": 580927,
+   "current_rss_bytes": 288702464,
+   "peak_rss_bytes": 292519936
+  },
+  {
+   "index": 105,
+   "module": "pcc.frontends.python.codegen.unary_call_lowering",
+   "ast_bytes": 321334,
+   "closure_bytes": 2216573,
+   "current_rss_bytes": 249675776,
+   "peak_rss_bytes": 252084224
+  },
+  {
+   "index": 106,
+   "module": "pcc.backend.self_backend_value_arena",
+   "ast_bytes": 416694,
+   "closure_bytes": 299971,
+   "current_rss_bytes": 232243200,
+   "peak_rss_bytes": 235880448
+  },
+  {
+   "index": 107,
+   "module": "pcc.frontends.cpp.classes",
+   "ast_bytes": 325571,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 253542400,
+   "peak_rss_bytes": 256966656
+  },
+  {
+   "index": 108,
+   "module": "pcc.backend.self_backend_aarch64_darwin_mem",
+   "ast_bytes": 355664,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 306659328,
+   "peak_rss_bytes": 309182464
+  },
+  {
+   "index": 109,
+   "module": "pcc.frontends.python.codegen.method_call_lowering",
+   "ast_bytes": 357170,
+   "closure_bytes": 4431676,
+   "current_rss_bytes": 308871168,
+   "peak_rss_bytes": 316522496
+  },
+  {
+   "index": 110,
+   "module": "pcc.backend.macho_obj",
+   "ast_bytes": 360393,
+   "closure_bytes": 737194,
+   "current_rss_bytes": 262832128,
+   "peak_rss_bytes": 269500416
+  },
+  {
+   "index": 111,
+   "module": "pcc.backend.self_backend_aarch64_darwin_materialize",
+   "ast_bytes": 395103,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 341147648,
+   "peak_rss_bytes": 345980928
+  },
+  {
+   "index": 112,
+   "module": "pcc.frontends.python.codegen.type_abi_lowering",
+   "ast_bytes": 348426,
+   "closure_bytes": 2480736,
+   "current_rss_bytes": 290013184,
+   "peak_rss_bytes": 293830656
+  },
+  {
+   "index": 113,
+   "module": "pcc.backend.self_backend_x86_mir_emit",
+   "ast_bytes": 542418,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 421199872,
+   "peak_rss_bytes": 427261952
+  },
+  {
+   "index": 114,
+   "module": "pcc.frontends.python.codegen.method_call_fallback_lowering",
+   "ast_bytes": 328258,
+   "closure_bytes": 2127705,
+   "current_rss_bytes": 250478592,
+   "peak_rss_bytes": 253050880
+  },
+  {
+   "index": 115,
+   "module": "pcc.frontends.python.worker_process_pool",
+   "ast_bytes": 357621,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 541294592,
+   "peak_rss_bytes": 551780352
+  },
+  {
+   "index": 116,
+   "module": "pcc.frontends.c.codegen.c_ssa_lowering",
+   "ast_bytes": 306397,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 569360384,
+   "peak_rss_bytes": 571703296
+  },
+  {
+   "index": 117,
+   "module": "pcc.frontends.python.pipeline_frontend_workers",
+   "ast_bytes": 355183,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 548503552,
+   "peak_rss_bytes": 558940160
+  },
+  {
+   "index": 118,
+   "module": "pcc.backend.self_backend_wide_int",
+   "ast_bytes": 491904,
+   "closure_bytes": 412216,
+   "current_rss_bytes": 247267328,
+   "peak_rss_bytes": 251346944
+  },
+  {
+   "index": 119,
+   "module": "pcc.frontends.cpp.class_templates",
+   "ast_bytes": 334225,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 257687552,
+   "peak_rss_bytes": 260833280
+  },
+  {
+   "index": 120,
+   "module": "pcc.backend.self_backend_aarch64_host_flat_sequence",
+   "ast_bytes": 384065,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 192643072,
+   "peak_rss_bytes": 255868928
+  },
+  {
+   "index": 121,
+   "module": "pcc.frontends.cpp.sema",
+   "ast_bytes": 326722,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 248889344,
+   "peak_rss_bytes": 251969536
+  },
+  {
+   "index": 122,
+   "module": "pcc.frontends.python.pipeline_closed_world",
+   "ast_bytes": 307201,
+   "closure_bytes": 2005650,
+   "current_rss_bytes": 267911168,
+   "peak_rss_bytes": 270565376
+  },
+  {
+   "index": 123,
+   "module": "pcc.frontends.python.codegen.subscript_lowering",
+   "ast_bytes": 306259,
+   "closure_bytes": 2284785,
+   "current_rss_bytes": 279347200,
+   "peak_rss_bytes": 282771456
+  },
+  {
+   "index": 124,
+   "module": "pcc.ir.optimization.inline",
+   "ast_bytes": 368574,
+   "closure_bytes": 165631,
+   "current_rss_bytes": 226738176,
+   "peak_rss_bytes": 230522880
+  },
+  {
+   "index": 125,
+   "module": "pcc.frontends.python.codegen.format_lowering",
+   "ast_bytes": 315678,
+   "closure_bytes": 2219244,
+   "current_rss_bytes": 282607616,
+   "peak_rss_bytes": 285507584
+  },
+  {
+   "index": 126,
+   "module": "pcc.frontends.python.codegen.module_global_lowering",
+   "ast_bytes": 281729,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 569180160,
+   "peak_rss_bytes": 572129280
+  },
+  {
+   "index": 127,
+   "module": "pcc.frontends.python.codegen.native_os",
+   "ast_bytes": 328103,
+   "closure_bytes": 2276517,
+   "current_rss_bytes": 255672320,
+   "peak_rss_bytes": 258392064
+  },
+  {
+   "index": 128,
+   "module": "os",
+   "ast_bytes": 351565,
+   "closure_bytes": 352085,
+   "current_rss_bytes": 227999744,
+   "peak_rss_bytes": 231374848
+  },
+  {
+   "index": 129,
+   "module": "pcc.backend.self_backend_target_passes",
+   "ast_bytes": 284438,
+   "closure_bytes": 1903800,
+   "current_rss_bytes": 244514816,
+   "peak_rss_bytes": 247889920
+  },
+  {
+   "index": 130,
+   "module": "pcc.frontends.cpp.constructors",
+   "ast_bytes": 270604,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 248381440,
+   "peak_rss_bytes": 250724352
+  },
+  {
+   "index": 131,
+   "module": "pcc.frontends.go.slice_proof",
+   "ast_bytes": 526256,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 394805248,
+   "peak_rss_bytes": 401129472
+  },
+  {
+   "index": 132,
+   "module": "pcc.frontends.c.ply.lex",
+   "ast_bytes": 294050,
+   "closure_bytes": 418869,
+   "current_rss_bytes": 255426560,
+   "peak_rss_bytes": 258424832
+  },
+  {
+   "index": 133,
+   "module": "pcc.frontends.python.codegen.dict_lowering",
+   "ast_bytes": 332010,
+   "closure_bytes": 2198539,
+   "current_rss_bytes": 257703936,
+   "peak_rss_bytes": 260112384
+  },
+  {
+   "index": 134,
+   "module": "pcc.frontends.c.codegen.c_declaration_lowering",
+   "ast_bytes": 281305,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 556023808,
+   "peak_rss_bytes": 559120384
+  },
+  {
+   "index": 135,
+   "module": "pcc.unsafe",
+   "ast_bytes": 197985,
+   "closure_bytes": 200840,
+   "current_rss_bytes": 209076224,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 136,
+   "module": "pcc.backend.macho_semantic_layout",
+   "ast_bytes": 304939,
+   "closure_bytes": 1107740,
+   "current_rss_bytes": 269385728,
+   "peak_rss_bytes": 271925248
+  },
+  {
+   "index": 137,
+   "module": "pcc.frontends.python.codegen.native_threading",
+   "ast_bytes": 314042,
+   "closure_bytes": 4088286,
+   "current_rss_bytes": 328302592,
+   "peak_rss_bytes": 331825152
+  },
+  {
+   "index": 138,
+   "module": "pcc.backend.self_backend_aarch64_darwin_flow",
+   "ast_bytes": 302942,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 295206912,
+   "peak_rss_bytes": 298205184
+  },
+  {
+   "index": 139,
+   "module": "pcc.frontends.rust.module_resolution",
+   "ast_bytes": 325041,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 370802688,
+   "peak_rss_bytes": 374636544
+  },
+  {
+   "index": 140,
+   "module": "pcc.frontends.c.passes.registry",
+   "ast_bytes": 126309,
+   "closure_bytes": 95268,
+   "current_rss_bytes": 178503680,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 141,
+   "module": "pcc.frontends.python.owned_runtime_build",
+   "ast_bytes": 277087,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 575881216,
+   "peak_rss_bytes": 578813952
+  },
+  {
+   "index": 142,
+   "module": "fractions",
+   "ast_bytes": 330959,
+   "closure_bytes": 130371,
+   "current_rss_bytes": 236568576,
+   "peak_rss_bytes": 240304128
+  },
+  {
+   "index": 143,
+   "module": "pcc.frontends.java.source_class_model",
+   "ast_bytes": 296685,
+   "closure_bytes": 2732833,
+   "current_rss_bytes": 284131328,
+   "peak_rss_bytes": 287539200
+  },
+  {
+   "index": 144,
+   "module": "pcc.driver.project",
+   "ast_bytes": 342351,
+   "closure_bytes": 40313860,
+   "current_rss_bytes": 657178624,
+   "peak_rss_bytes": 661209088
+  },
+  {
+   "index": 145,
+   "module": "pcc.package.uv_lock_sync",
+   "ast_bytes": 307656,
+   "closure_bytes": 1630650,
+   "current_rss_bytes": 269860864,
+   "peak_rss_bytes": 272547840
+  },
+  {
+   "index": 146,
+   "module": "pcc.backend.x86_64_asm_driver",
+   "ast_bytes": 308198,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 315392000,
+   "peak_rss_bytes": 318832640
+  },
+  {
+   "index": 147,
+   "module": "pcc.tools.runtime_archive_provenance",
+   "ast_bytes": 278550,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 557301760,
+   "peak_rss_bytes": 560283648
+  },
+  {
+   "index": 148,
+   "module": "pcc.frontends.python.codegen.isinstance_lowering",
+   "ast_bytes": 244787,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 572014592,
+   "peak_rss_bytes": 574341120
+  },
+  {
+   "index": 149,
+   "module": "pcc.backend.self_backend_aarch64_typed_cfg",
+   "ast_bytes": 308816,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 282492928,
+   "peak_rss_bytes": 284573696
+  },
+  {
+   "index": 150,
+   "module": "pcc.backend.arm64_asm_driver",
+   "ast_bytes": 260559,
+   "closure_bytes": 960347,
+   "current_rss_bytes": 241041408,
+   "peak_rss_bytes": 244334592
+  },
+  {
+   "index": 151,
+   "module": "pcc.backend.pe_x86_64",
+   "ast_bytes": 307902,
+   "closure_bytes": 9107765,
+   "current_rss_bytes": 344735744,
+   "peak_rss_bytes": 348209152
+  },
+  {
+   "index": 152,
+   "module": "pcc.frontends.python.codegen.hoist_analysis",
+   "ast_bytes": 301724,
+   "closure_bytes": 371013,
+   "current_rss_bytes": 220217344,
+   "peak_rss_bytes": 221888512
+  },
+  {
+   "index": 153,
+   "module": "pcc.backend.self_backend_x86_mir",
+   "ast_bytes": 312902,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 336347136,
+   "peak_rss_bytes": 339558400
+  },
+  {
+   "index": 154,
+   "module": "pcc.ir.optimization.mem2reg",
+   "ast_bytes": 290319,
+   "closure_bytes": 101362,
+   "current_rss_bytes": 198918144,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 155,
+   "module": "pcc.frontends.python.codegen.control_flow_lowering",
+   "ast_bytes": 270435,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 579682304,
+   "peak_rss_bytes": 582107136
+  },
+  {
+   "index": 156,
+   "module": "pcc.frontends.cpp.class_template_members",
+   "ast_bytes": 277859,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 245792768,
+   "peak_rss_bytes": 248954880
+  },
+  {
+   "index": 157,
+   "module": "pcc.frontends.python.codegen.set_lowering",
+   "ast_bytes": 260176,
+   "closure_bytes": 2211694,
+   "current_rss_bytes": 235913216,
+   "peak_rss_bytes": 237748224
+  },
+  {
+   "index": 158,
+   "module": "pcc.frontends.python.pipeline_import_scan",
+   "ast_bytes": 246214,
+   "closure_bytes": 564084,
+   "current_rss_bytes": 195575808,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 159,
+   "module": "pcc.frontends.python.codegen.builtin_type_attr_lowering",
+   "ast_bytes": 244607,
+   "closure_bytes": 2262034,
+   "current_rss_bytes": 229457920,
+   "peak_rss_bytes": 230981632
+  },
+  {
+   "index": 160,
+   "module": "pcc.backend.indexed_input_receipts",
+   "ast_bytes": 292822,
+   "closure_bytes": 2114499,
+   "current_rss_bytes": 233570304,
+   "peak_rss_bytes": 236175360
+  },
+  {
+   "index": 161,
+   "module": "pcc.frontends.python.codegen.native_system",
+   "ast_bytes": 248469,
+   "closure_bytes": 2375985,
+   "current_rss_bytes": 243040256,
+   "peak_rss_bytes": 244842496
+  },
+  {
+   "index": 162,
+   "module": "pcc.frontends.python.codegen.typed_int_abi",
+   "ast_bytes": 222898,
+   "closure_bytes": 612505,
+   "current_rss_bytes": 235077632,
+   "peak_rss_bytes": 237109248
+  },
+  {
+   "index": 163,
+   "module": "pcc.backend.self_backend_aarch64_semantics",
+   "ast_bytes": 275069,
+   "closure_bytes": 953457,
+   "current_rss_bytes": 205914112,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 164,
+   "module": "pcc.backend.x86_64_register_copies",
+   "ast_bytes": 307356,
+   "closure_bytes": 23667,
+   "current_rss_bytes": 180043776,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 165,
+   "module": "pcc.frontends.python.codegen.class_model_lowering",
+   "ast_bytes": 213841,
+   "closure_bytes": 3761511,
+   "current_rss_bytes": 271548416,
+   "peak_rss_bytes": 273874944
+  },
+  {
+   "index": 166,
+   "module": "pcc.frontends.go.scalar_slice_runtime",
+   "ast_bytes": 324878,
+   "closure_bytes": 3138777,
+   "current_rss_bytes": 312688640,
+   "peak_rss_bytes": 314343424
+  },
+  {
+   "index": 167,
+   "module": "pcc.frontends.python.codegen.expr_dispatch_lowering",
+   "ast_bytes": 212702,
+   "closure_bytes": 2693056,
+   "current_rss_bytes": 241696768,
+   "peak_rss_bytes": 243793920
+  },
+  {
+   "index": 168,
+   "module": "pcc.frontends.python.codegen.extern_lowering",
+   "ast_bytes": 237708,
+   "closure_bytes": 2170996,
+   "current_rss_bytes": 237715456,
+   "peak_rss_bytes": 239583232
+  },
+  {
+   "index": 169,
+   "module": "pcc.backend.x86_64_frame_registers",
+   "ast_bytes": 299711,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 300318720,
+   "peak_rss_bytes": 302301184
+  },
+  {
+   "index": 170,
+   "module": "pcc.ir.optimization.jump_thread",
+   "ast_bytes": 312752,
+   "closure_bytes": 101033,
+   "current_rss_bytes": 235651072,
+   "peak_rss_bytes": 238960640
+  },
+  {
+   "index": 171,
+   "module": "pcc.frontends.python.closed_young_closure",
+   "ast_bytes": 251286,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 554909696,
+   "peak_rss_bytes": 557711360
+  },
+  {
+   "index": 172,
+   "module": "pcc.backend.self_backend_half",
+   "ast_bytes": 330157,
+   "closure_bytes": 461719,
+   "current_rss_bytes": 239550464,
+   "peak_rss_bytes": 242548736
+  },
+  {
+   "index": 173,
+   "module": "pcc.frontends.python.codegen.call_resolution_lowering",
+   "ast_bytes": 215109,
+   "closure_bytes": 2227154,
+   "current_rss_bytes": 236109824,
+   "peak_rss_bytes": 238026752
+  },
+  {
+   "index": 174,
+   "module": "pcc.frontends.python.compiled_default_passes",
+   "ast_bytes": 252365,
+   "closure_bytes": 432793,
+   "current_rss_bytes": 193118208,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 175,
+   "module": "pcc.frontends.c.ast.c_ast",
+   "ast_bytes": 294889,
+   "closure_bytes": 116044,
+   "current_rss_bytes": 259850240,
+   "peak_rss_bytes": 264290304
+  },
+  {
+   "index": 176,
+   "module": "pcc.backend.indexed_phase_timing",
+   "ast_bytes": 191889,
+   "closure_bytes": 419574,
+   "current_rss_bytes": 188137472,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 177,
+   "module": "pcc.frontends.go.scalar_slice_group",
+   "ast_bytes": 280805,
+   "closure_bytes": 9980395,
+   "current_rss_bytes": 316145664,
+   "peak_rss_bytes": 318930944
+  },
+  {
+   "index": 178,
+   "module": "pcc.frontends.python.codegen.host_contract",
+   "ast_bytes": 96732,
+   "closure_bytes": 11678,
+   "current_rss_bytes": 134823936,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 179,
+   "module": "pcc.frontends.python.codegen.marshal",
+   "ast_bytes": 141174,
+   "closure_bytes": 2127046,
+   "current_rss_bytes": 196755456,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 180,
+   "module": "pcc.frontends.python.codegen.assignment_store_lowering",
+   "ast_bytes": 190439,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 559267840,
+   "peak_rss_bytes": 561053696
+  },
+  {
+   "index": 181,
+   "module": "pcc.frontends.python.pipeline_pass_driver",
+   "ast_bytes": 172554,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 520912896,
+   "peak_rss_bytes": 523042816
+  },
+  {
+   "index": 182,
+   "module": "pcc.ir.optimization.outline_slow_paths",
+   "ast_bytes": 269130,
+   "closure_bytes": 101869,
+   "current_rss_bytes": 200933376,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 183,
+   "module": "pcc.frontends.python.codegen.attr_store_lowering",
+   "ast_bytes": 183622,
+   "closure_bytes": 2280289,
+   "current_rss_bytes": 230752256,
+   "peak_rss_bytes": 232226816
+  },
+  {
+   "index": 184,
+   "module": "pcc.frontends.python.pipeline_freestanding",
+   "ast_bytes": 178401,
+   "closure_bytes": 2259384,
+   "current_rss_bytes": 190332928,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 185,
+   "module": "pcc.frontends.java.source_native_references",
+   "ast_bytes": 277438,
+   "closure_bytes": 2336378,
+   "current_rss_bytes": 251412480,
+   "peak_rss_bytes": 254312448
+  },
+  {
+   "index": 186,
+   "module": "pcc.frontends.rust.traits",
+   "ast_bytes": 210374,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 344096768,
+   "peak_rss_bytes": 346767360
+  },
+  {
+   "index": 187,
+   "module": "pcc.frontends.go.pointer_flow",
+   "ast_bytes": 251695,
+   "closure_bytes": 371540,
+   "current_rss_bytes": 249200640,
+   "peak_rss_bytes": 252346368
+  },
+  {
+   "index": 188,
+   "module": "pcc.frontends.rust.generics",
+   "ast_bytes": 223972,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 341262336,
+   "peak_rss_bytes": 343752704
+  },
+  {
+   "index": 189,
+   "module": "pcc.frontends.python.compile_cache",
+   "ast_bytes": 129296,
+   "closure_bytes": 408910,
+   "current_rss_bytes": 174014464,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 190,
+   "module": "pcc.frontends.java.source_lowering",
+   "ast_bytes": 268322,
+   "closure_bytes": 10175481,
+   "current_rss_bytes": 341131264,
+   "peak_rss_bytes": 344064000
+  },
+  {
+   "index": 191,
+   "module": "pcc.frontends.python.codegen.async_with_lowering",
+   "ast_bytes": 207629,
+   "closure_bytes": 2152578,
+   "current_rss_bytes": 266272768,
+   "peak_rss_bytes": 268451840
+  },
+  {
+   "index": 192,
+   "module": "pcc.frontends.c.passes.propagation",
+   "ast_bytes": 204237,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 244924416,
+   "peak_rss_bytes": 247349248
+  },
+  {
+   "index": 193,
+   "module": "pcc.backend.self_backend_emit",
+   "ast_bytes": 159274,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 255262720,
+   "peak_rss_bytes": 256753664
+  },
+  {
+   "index": 194,
+   "module": "zlib",
+   "ast_bytes": 198829,
+   "closure_bytes": 283962,
+   "current_rss_bytes": 181075968,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 195,
+   "module": "pcc.frontends.python.codegen.module_lifecycle_lowering",
+   "ast_bytes": 174052,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 553287680,
+   "peak_rss_bytes": 554778624
+  },
+  {
+   "index": 196,
+   "module": "pcc.frontends.python.codegen.cpy_bridge_lowering",
+   "ast_bytes": 147115,
+   "closure_bytes": 2207736,
+   "current_rss_bytes": 232603648,
+   "peak_rss_bytes": 233799680
+  },
+  {
+   "index": 197,
+   "module": "pcc.frontends.python.pipeline_runtime_archive",
+   "ast_bytes": 186038,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 525467648,
+   "peak_rss_bytes": 527335424
+  },
+  {
+   "index": 198,
+   "module": "pcc.backend.self_backend_analysis",
+   "ast_bytes": 181207,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 205045760,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 199,
+   "module": "pcc.frontends.cpp.types",
+   "ast_bytes": 229225,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 239534080,
+   "peak_rss_bytes": 241975296
+  },
+  {
+   "index": 200,
+   "module": "tomllib._parser",
+   "ast_bytes": 211839,
+   "closure_bytes": 652475,
+   "current_rss_bytes": 222871552,
+   "peak_rss_bytes": 224919552
+  },
+  {
+   "index": 201,
+   "module": "pcc.frontends.cpp.allocation",
+   "ast_bytes": 176438,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 225574912,
+   "peak_rss_bytes": 227491840
+  },
+  {
+   "index": 202,
+   "module": "pcc.backend.self_backend_aarch64_darwin_slots",
+   "ast_bytes": 187792,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 285327360,
+   "peak_rss_bytes": 288030720
+  },
+  {
+   "index": 203,
+   "module": "tarfile",
+   "ast_bytes": 213677,
+   "closure_bytes": 651029,
+   "current_rss_bytes": 212058112,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 204,
+   "module": "lzma",
+   "ast_bytes": 202719,
+   "closure_bytes": 344275,
+   "current_rss_bytes": 192495616,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 205,
+   "module": "pcc.frontends.python.pipeline_stage1_checkpoint",
+   "ast_bytes": 225780,
+   "closure_bytes": 8233302,
+   "current_rss_bytes": 275415040,
+   "peak_rss_bytes": 276971520
+  },
+  {
+   "index": 206,
+   "module": "pcc.frontends.python.codegen.coercion_lowering",
+   "ast_bytes": 159680,
+   "closure_bytes": 2238808,
+   "current_rss_bytes": 219398144,
+   "peak_rss_bytes": 220594176
+  },
+  {
+   "index": 207,
+   "module": "pcc.frontends.python.pipeline_self_backend_host",
+   "ast_bytes": 22649,
+   "closure_bytes": 22017,
+   "current_rss_bytes": 106414080,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 208,
+   "module": "pcc.frontends.python.codegen.layer1_init",
+   "ast_bytes": 106868,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 504922112,
+   "peak_rss_bytes": 532054016
+  },
+  {
+   "index": 209,
+   "module": "pcc.ir.optimization.instsimplify",
+   "ast_bytes": 198698,
+   "closure_bytes": 32040,
+   "current_rss_bytes": 184991744,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 210,
+   "module": "pcc.frontends.go.generics",
+   "ast_bytes": 186291,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 316637184,
+   "peak_rss_bytes": 318685184
+  },
+  {
+   "index": 211,
+   "module": "html.parser",
+   "ast_bytes": 199391,
+   "closure_bytes": 34740,
+   "current_rss_bytes": 202964992,
+   "peak_rss_bytes": 217563136
+  },
+  {
+   "index": 212,
+   "module": "pcc.backend.self_backend_aarch64_darwin_terminators",
+   "ast_bytes": 150848,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 286490624,
+   "peak_rss_bytes": 288473088
+  },
+  {
+   "index": 213,
+   "module": "pcc.frontends.cpp.construction_state",
+   "ast_bytes": 211464,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 235880448,
+   "peak_rss_bytes": 237961216
+  },
+  {
+   "index": 214,
+   "module": "pcc.frontends.python.pipeline_indexed_handoff",
+   "ast_bytes": 217239,
+   "closure_bytes": 423282,
+   "current_rss_bytes": 210599936,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 215,
+   "module": "pcc.backend.self_backend_aarch64_fragments",
+   "ast_bytes": 149314,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 259473408,
+   "peak_rss_bytes": 261013504
+  },
+  {
+   "index": 216,
+   "module": "pcc.frontends.c.codegen.c_libc_declarations",
+   "ast_bytes": 201843,
+   "closure_bytes": 2137388,
+   "current_rss_bytes": 213958656,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 217,
+   "module": "pcc.frontends.python.codegen.list_builtin_lowering",
+   "ast_bytes": 179010,
+   "closure_bytes": 2186625,
+   "current_rss_bytes": 224952320,
+   "peak_rss_bytes": 225918976
+  },
+  {
+   "index": 218,
+   "module": "pcc.frontends.python.types",
+   "ast_bytes": 165048,
+   "closure_bytes": 197836,
+   "current_rss_bytes": 180551680,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 219,
+   "module": "struct",
+   "ast_bytes": 170756,
+   "closure_bytes": 299640,
+   "current_rss_bytes": 199540736,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 220,
+   "module": "pcc.package.acquire",
+   "ast_bytes": 159935,
+   "closure_bytes": 1543421,
+   "current_rss_bytes": 206503936,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 221,
+   "module": "pcc.frontends.python.codegen.delete_lowering",
+   "ast_bytes": 144253,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 569065472,
+   "peak_rss_bytes": 571064320
+  },
+  {
+   "index": 222,
+   "module": "pcc.backend.self_backend_aarch64_darwin_ops",
+   "ast_bytes": 193619,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 270008320,
+   "peak_rss_bytes": 272252928
+  },
+  {
+   "index": 223,
+   "module": "bz2",
+   "ast_bytes": 174711,
+   "closure_bytes": 334836,
+   "current_rss_bytes": 186777600,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 224,
+   "module": "pcc.ir.optimization.ir_mutator",
+   "ast_bytes": 149610,
+   "closure_bytes": 53997,
+   "current_rss_bytes": 206340096,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 225,
+   "module": "pcc.frontends.python.codegen.typed_int_bounded_proof",
+   "ast_bytes": 193683,
+   "closure_bytes": 214960,
+   "current_rss_bytes": 183894016,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 226,
+   "module": "pcc.frontends.cpp.destructors",
+   "ast_bytes": 140693,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 207028224,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 227,
+   "module": "pcc.frontends.c.parse.c_lex",
+   "ast_bytes": 187314,
+   "closure_bytes": 37181,
+   "current_rss_bytes": 175816704,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 228,
+   "module": "pcc.frontends.java.source_native_arrays",
+   "ast_bytes": 167115,
+   "closure_bytes": 2336378,
+   "current_rss_bytes": 224231424,
+   "peak_rss_bytes": 226000896
+  },
+  {
+   "index": 229,
+   "module": "pcc.frontends.python.py_lex",
+   "ast_bytes": 224095,
+   "closure_bytes": 389612,
+   "current_rss_bytes": 197836800,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 230,
+   "module": "pcc.frontends.python.codegen.stmt_dispatch_lowering",
+   "ast_bytes": 133694,
+   "closure_bytes": 4484902,
+   "current_rss_bytes": 260521984,
+   "peak_rss_bytes": 262176768
+  },
+  {
+   "index": 231,
+   "module": "pcc.frontends.python.tuple_scalar_replacement",
+   "ast_bytes": 191195,
+   "closure_bytes": 658445,
+   "current_rss_bytes": 206897152,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 232,
+   "module": "pcc.frontends.c.passes.memory_opt",
+   "ast_bytes": 154189,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 203505664,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 233,
+   "module": "pcc.frontends.cpp.enums",
+   "ast_bytes": 147338,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 209272832,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 234,
+   "module": "pcc.backend.coff_x86_64",
+   "ast_bytes": 208741,
+   "closure_bytes": 9083786,
+   "current_rss_bytes": 317407232,
+   "peak_rss_bytes": 319930368
+  },
+  {
+   "index": 235,
+   "module": "pcc.frontends.python.module_action_dag",
+   "ast_bytes": 166376,
+   "closure_bytes": 429281,
+   "current_rss_bytes": 213270528,
+   "peak_rss_bytes": 217579520
+  },
+  {
+   "index": 236,
+   "module": "pcc.frontends.rust.std_macros",
+   "ast_bytes": 195722,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 340131840,
+   "peak_rss_bytes": 342622208
+  },
+  {
+   "index": 237,
+   "module": "pcc.frontends.cpp.templates",
+   "ast_bytes": 152562,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 205225984,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 238,
+   "module": "pcc.frontends.c.passes.ast_utils",
+   "ast_bytes": 157825,
+   "closure_bytes": 161191,
+   "current_rss_bytes": 217677824,
+   "peak_rss_bytes": 219004928
+  },
+  {
+   "index": 239,
+   "module": "pcc.frontends.java.source_native_statics",
+   "ast_bytes": 183110,
+   "closure_bytes": 2336378,
+   "current_rss_bytes": 227819520,
+   "peak_rss_bytes": 228933632
+  },
+  {
+   "index": 240,
+   "module": "pcc.frontends.go.packages",
+   "ast_bytes": 132620,
+   "closure_bytes": 3106958,
+   "current_rss_bytes": 306642944,
+   "peak_rss_bytes": 308428800
+  },
+  {
+   "index": 241,
+   "module": "pcc.backend.macho_spec",
+   "ast_bytes": 149340,
+   "closure_bytes": 347489,
+   "current_rss_bytes": 190791680,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 242,
+   "module": "pcc.frontends.python.codegen.port_abi_exports",
+   "ast_bytes": 139662,
+   "closure_bytes": 290,
+   "current_rss_bytes": 109346816,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 243,
+   "module": "pcc.frontends.python.codegen.print_lowering",
+   "ast_bytes": 121954,
+   "closure_bytes": 2189661,
+   "current_rss_bytes": 215793664,
+   "peak_rss_bytes": 219856896
+  },
+  {
+   "index": 244,
+   "module": "pcc.frontends.rust",
+   "ast_bytes": 108556,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 323944448,
+   "peak_rss_bytes": 325713920
+  },
+  {
+   "index": 245,
+   "module": "pcc.frontends.python.codegen.stmt_misc_lowering",
+   "ast_bytes": 134717,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 522223616,
+   "peak_rss_bytes": 528662528
+  },
+  {
+   "index": 246,
+   "module": "pcc.package.array_core",
+   "ast_bytes": 161372,
+   "closure_bytes": 367519,
+   "current_rss_bytes": 191922176,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 247,
+   "module": "pathlib",
+   "ast_bytes": 143389,
+   "closure_bytes": 387949,
+   "current_rss_bytes": 212697088,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 248,
+   "module": "pcc.frontends.c.passes.llvm_loop_explicit",
+   "ast_bytes": 172632,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 223264768,
+   "peak_rss_bytes": 225329152
+  },
+  {
+   "index": 249,
+   "module": "pcc.frontends.cpp.virtual_functions",
+   "ast_bytes": 144225,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 209682432,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 250,
+   "module": "pcc.backend.macho_parallel",
+   "ast_bytes": 120508,
+   "closure_bytes": 410756,
+   "current_rss_bytes": 195805184,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 251,
+   "module": "pcc.backend.macho_codesign",
+   "ast_bytes": 148586,
+   "closure_bytes": 520904,
+   "current_rss_bytes": 189775872,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 252,
+   "module": "pcc.frontends.rust.patterns",
+   "ast_bytes": 157252,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 327483392,
+   "peak_rss_bytes": 329613312
+  },
+  {
+   "index": 253,
+   "module": "pcc.frontends.python.builtin_function_values",
+   "ast_bytes": 103207,
+   "closure_bytes": 1300747,
+   "current_rss_bytes": 173932544,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 254,
+   "module": "pcc.frontends.cpp.inheritance",
+   "ast_bytes": 153696,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 210010112,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 255,
+   "module": "urllib.parse",
+   "ast_bytes": 179265,
+   "closure_bytes": 19144,
+   "current_rss_bytes": 176390144,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 256,
+   "module": "pcc.frontends.python.codegen.native_files",
+   "ast_bytes": 150446,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 555433984,
+   "peak_rss_bytes": 556974080
+  },
+  {
+   "index": 257,
+   "module": "pcc.frontends.python.codegen.iterator_builtin_lowering",
+   "ast_bytes": 137494,
+   "closure_bytes": 2100380,
+   "current_rss_bytes": 220217344,
+   "peak_rss_bytes": 221184000
+  },
+  {
+   "index": 258,
+   "module": "pcc.frontends.go.builtin_io",
+   "ast_bytes": 206419,
+   "closure_bytes": 2062452,
+   "current_rss_bytes": 200310784,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 259,
+   "module": "pcc.frontends.c.passes.chez_transforms",
+   "ast_bytes": 125656,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 218824704,
+   "peak_rss_bytes": 220463104
+  },
+  {
+   "index": 260,
+   "module": "pcc.frontends.c.codegen.c_unevaluated_types",
+   "ast_bytes": 138943,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 528531456,
+   "peak_rss_bytes": 529842176
+  },
+  {
+   "index": 261,
+   "module": "pcc.package.environment",
+   "ast_bytes": 163293,
+   "closure_bytes": 396895,
+   "current_rss_bytes": 200114176,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 262,
+   "module": "pcc.frontends.java.source_project",
+   "ast_bytes": 128549,
+   "closure_bytes": 2393752,
+   "current_rss_bytes": 219660288,
+   "peak_rss_bytes": 221265920
+  },
+  {
+   "index": 263,
+   "module": "pcc.frontends.cpp.members",
+   "ast_bytes": 121236,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 197443584,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 264,
+   "module": "pcc.frontends.python.codegen.guarded_loop_lowering",
+   "ast_bytes": 160168,
+   "closure_bytes": 2077147,
+   "current_rss_bytes": 223068160,
+   "peak_rss_bytes": 224608256
+  },
+  {
+   "index": 265,
+   "module": "pcc.frontends.python.codegen.layer1_entrypoints",
+   "ast_bytes": 107144,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 535576576,
+   "peak_rss_bytes": 536625152
+  },
+  {
+   "index": 266,
+   "module": "pcc.diagnostics.wiring",
+   "ast_bytes": 146095,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 556990464,
+   "peak_rss_bytes": 559071232
+  },
+  {
+   "index": 267,
+   "module": "json",
+   "ast_bytes": 165036,
+   "closure_bytes": 69681,
+   "current_rss_bytes": 179273728,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 268,
+   "module": "pcc.frontends.rust.configuration",
+   "ast_bytes": 132286,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 341999616,
+   "peak_rss_bytes": 344457216
+  },
+  {
+   "index": 269,
+   "module": "pcc.frontends.python.codegen.static_test_runner_lowering",
+   "ast_bytes": 122133,
+   "closure_bytes": 2163184,
+   "current_rss_bytes": 232226816,
+   "peak_rss_bytes": 235143168
+  },
+  {
+   "index": 270,
+   "module": "pcc.backend.self_backend_aarch64_darwin_data",
+   "ast_bytes": 158975,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 273252352,
+   "peak_rss_bytes": 274857984
+  },
+  {
+   "index": 271,
+   "module": "pcc.frontends.rust.macro_rules",
+   "ast_bytes": 167983,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 335872000,
+   "peak_rss_bytes": 338100224
+  },
+  {
+   "index": 272,
+   "module": "pcc.backend.self_backend_x86_64_linux_data",
+   "ast_bytes": 172935,
+   "closure_bytes": 7732604,
+   "current_rss_bytes": 261144576,
+   "peak_rss_bytes": 262864896
+  },
+  {
+   "index": 273,
+   "module": "pcc.frontends.c.lex.c_lexer",
+   "ast_bytes": 173276,
+   "closure_bytes": 461783,
+   "current_rss_bytes": 207749120,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 274,
+   "module": "pcc.frontends.python.class_body_statements",
+   "ast_bytes": 154939,
+   "closure_bytes": 471186,
+   "current_rss_bytes": 201719808,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 275,
+   "module": "pcc.frontends.python.codegen.native_math",
+   "ast_bytes": 147239,
+   "closure_bytes": 2190370,
+   "current_rss_bytes": 219299840,
+   "peak_rss_bytes": 220168192
+  },
+  {
+   "index": 276,
+   "module": "pcc.frontends.c.ssa.sccp",
+   "ast_bytes": 124539,
+   "closure_bytes": 142981,
+   "current_rss_bytes": 187056128,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 277,
+   "module": "pcc.frontends.python.codegen.hoist_free_names",
+   "ast_bytes": 104323,
+   "closure_bytes": 416391,
+   "current_rss_bytes": 194543616,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 278,
+   "module": "pcc.backend.owned_elf_inputs",
+   "ast_bytes": 151311,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 282247168,
+   "peak_rss_bytes": 283377664
+  },
+  {
+   "index": 279,
+   "module": "pcc.package.schema",
+   "ast_bytes": 139866,
+   "closure_bytes": 14561,
+   "current_rss_bytes": 148832256,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 280,
+   "module": "pcc.frontends.c.passes.base",
+   "ast_bytes": 80168,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 189169664,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 281,
+   "module": "pcc.frontends.python.pipeline_frontend_metadata_worker",
+   "ast_bytes": 97581,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 492044288,
+   "peak_rss_bytes": 508592128
+  },
+  {
+   "index": 282,
+   "module": "pcc.frontends.java.bytecode",
+   "ast_bytes": 179883,
+   "closure_bytes": 104544,
+   "current_rss_bytes": 196935680,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 283,
+   "module": "pcc.frontends.go.interface_values",
+   "ast_bytes": 120662,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 295944192,
+   "peak_rss_bytes": 297828352
+  },
+  {
+   "index": 284,
+   "module": "pcc.frontends.python.deferred_frontend_schedule",
+   "ast_bytes": 131119,
+   "closure_bytes": 36424146,
+   "current_rss_bytes": 501792768,
+   "peak_rss_bytes": 508837888
+  },
+  {
+   "index": 285,
+   "module": "_typing",
+   "ast_bytes": 137921,
+   "closure_bytes": 27159,
+   "current_rss_bytes": 176046080,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 286,
+   "module": "pcc.backend.self_backend_stackprep",
+   "ast_bytes": 86146,
+   "closure_bytes": 1444689,
+   "current_rss_bytes": 183189504,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 287,
+   "module": "pcc.backend.self_backend_aarch64_darwin_abi",
+   "ast_bytes": 131146,
+   "closure_bytes": 1554835,
+   "current_rss_bytes": 192774144,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 288,
+   "module": "pcc.frontends.python.pipeline_ir_split",
+   "ast_bytes": 119175,
+   "closure_bytes": 7724897,
+   "current_rss_bytes": 242450432,
+   "peak_rss_bytes": 256344064
+  },
+  {
+   "index": 289,
+   "module": "pcc.frontends.python.pipeline_import_policy",
+   "ast_bytes": 68484,
+   "closure_bytes": 2005650,
+   "current_rss_bytes": 171065344,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 290,
+   "module": "pcc.backend.self_backend_aarch64_darwin_addr",
+   "ast_bytes": 101064,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 244269056,
+   "peak_rss_bytes": 255885312
+  },
+  {
+   "index": 291,
+   "module": "pcc.backend.self_backend_aarch64_darwin_tlv",
+   "ast_bytes": 154315,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 259014656,
+   "peak_rss_bytes": 260390912
+  },
+  {
+   "index": 292,
+   "module": "pcc.backend.self_backend_aarch64_typed_tlv",
+   "ast_bytes": 175276,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 274857984,
+   "peak_rss_bytes": 276692992
+  },
+  {
+   "index": 293,
+   "module": "pcc.frontends.python.codegen.for_normalization_lowering",
+   "ast_bytes": 83360,
+   "closure_bytes": 221218,
+   "current_rss_bytes": 204685312,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 294,
+   "module": "zipfile",
+   "ast_bytes": 135125,
+   "closure_bytes": 527249,
+   "current_rss_bytes": 185499648,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 295,
+   "module": "pcc.frontends.rust.known_panics",
+   "ast_bytes": 149501,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 304939008,
+   "peak_rss_bytes": 310116352
+  },
+  {
+   "index": 296,
+   "module": "pcc.frontends.python.pipeline_memory",
+   "ast_bytes": 107776,
+   "closure_bytes": 370638,
+   "current_rss_bytes": 165576704,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 297,
+   "module": "pcc.backend.relocatable_merge",
+   "ast_bytes": 150729,
+   "closure_bytes": 9095972,
+   "current_rss_bytes": 303808512,
+   "peak_rss_bytes": 305446912
+  },
+  {
+   "index": 298,
+   "module": "pcc.frontends.java.source_static_constructors",
+   "ast_bytes": 139652,
+   "closure_bytes": 2336378,
+   "current_rss_bytes": 205635584,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 299,
+   "module": "pcc.package.build_plan",
+   "ast_bytes": 132431,
+   "closure_bytes": 1240570,
+   "current_rss_bytes": 198115328,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 300,
+   "module": "pcc.package.metadata",
+   "ast_bytes": 129125,
+   "closure_bytes": 1187961,
+   "current_rss_bytes": 211894272,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 301,
+   "module": "pcc.frontends.c.passes.canonicalize",
+   "ast_bytes": 115609,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 206028800,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 302,
+   "module": "pcc.frontends.python.codegen.tuple_zip_lowering",
+   "ast_bytes": 111236,
+   "closure_bytes": 2195327,
+   "current_rss_bytes": 209125376,
+   "peak_rss_bytes": 220168192
+  },
+  {
+   "index": 303,
+   "module": "pcc.frontends.c.passes.loop_opt",
+   "ast_bytes": 114617,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 208879616,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 304,
+   "module": "pcc.frontends.java.classfile",
+   "ast_bytes": 186899,
+   "closure_bytes": 43394,
+   "current_rss_bytes": 209797120,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 305,
+   "module": "pcc.package.pip_shim",
+   "ast_bytes": 117273,
+   "closure_bytes": 1575233,
+   "current_rss_bytes": 186744832,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 306,
+   "module": "pcc.frontends.java.source_class_initialization",
+   "ast_bytes": 98550,
+   "closure_bytes": 1990859,
+   "current_rss_bytes": 222904320,
+   "peak_rss_bytes": 224362496
+  },
+  {
+   "index": 307,
+   "module": "pcc.package.linkage",
+   "ast_bytes": 94156,
+   "closure_bytes": 790700,
+   "current_rss_bytes": 170065920,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 308,
+   "module": "pcc.backend.arm64_encode_producer",
+   "ast_bytes": 156135,
+   "closure_bytes": 893905,
+   "current_rss_bytes": 188481536,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 309,
+   "module": "pcc.frontends.java.source_array_model",
+   "ast_bytes": 101509,
+   "closure_bytes": 2107462,
+   "current_rss_bytes": 216514560,
+   "peak_rss_bytes": 217874432
+  },
+  {
+   "index": 310,
+   "module": "pcc.frontends.python.freestanding_constants",
+   "ast_bytes": 88420,
+   "closure_bytes": 640961,
+   "current_rss_bytes": 160694272,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 311,
+   "module": "pcc.frontends.c.evaluator.owned_execution",
+   "ast_bytes": 117979,
+   "closure_bytes": 40313860,
+   "current_rss_bytes": 547962880,
+   "peak_rss_bytes": 554287104
+  },
+  {
+   "index": 312,
+   "module": "pcc.frontends.rust.crate_context",
+   "ast_bytes": 109676,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 343605248,
+   "peak_rss_bytes": 345702400
+  },
+  {
+   "index": 313,
+   "module": "pcc.frontends.python.codegen.core_helpers",
+   "ast_bytes": 90838,
+   "closure_bytes": 2181548,
+   "current_rss_bytes": 208388096,
+   "peak_rss_bytes": 219758592
+  },
+  {
+   "index": 314,
+   "module": "pcc.frontends.cpp.heap_allocation",
+   "ast_bytes": 105951,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 198393856,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 315,
+   "module": "pcc.frontends.rust.methods",
+   "ast_bytes": 102864,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 300204032,
+   "peak_rss_bytes": 310296576
+  },
+  {
+   "index": 316,
+   "module": "sysconfig",
+   "ast_bytes": 91066,
+   "closure_bytes": 376098,
+   "current_rss_bytes": 171311104,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 317,
+   "module": "pcc.frontends.cpp.initializers",
+   "ast_bytes": 73964,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 183517184,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 318,
+   "module": "ast",
+   "ast_bytes": 154784,
+   "closure_bytes": 13878,
+   "current_rss_bytes": 176144384,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 319,
+   "module": "pcc.backend.owned_elf_link",
+   "ast_bytes": 99464,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 254132224,
+   "peak_rss_bytes": 260866048
+  },
+  {
+   "index": 320,
+   "module": "pcc.backend.self_backend_aarch64_frame",
+   "ast_bytes": 116748,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 249036800,
+   "peak_rss_bytes": 255967232
+  },
+  {
+   "index": 321,
+   "module": "pcc.frontends.python.codegen.expr_helper_lowering",
+   "ast_bytes": 101638,
+   "closure_bytes": 2202070,
+   "current_rss_bytes": 215613440,
+   "peak_rss_bytes": 219856896
+  },
+  {
+   "index": 322,
+   "module": "hashlib",
+   "ast_bytes": 164464,
+   "closure_bytes": 256356,
+   "current_rss_bytes": 194068480,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 323,
+   "module": "pcc.backend.self_backend_win64_abi",
+   "ast_bytes": 139890,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 284393472,
+   "peak_rss_bytes": 290799616
+  },
+  {
+   "index": 324,
+   "module": "_compression_stream",
+   "ast_bytes": 101932,
+   "closure_bytes": 22825,
+   "current_rss_bytes": 170803200,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 325,
+   "module": "pcc.stdlib._compression_stream",
+   "ast_bytes": 101943,
+   "closure_bytes": 23324,
+   "current_rss_bytes": 170639360,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 326,
+   "module": "pcc.backend.self_backend_x86_mir_frame",
+   "ast_bytes": 124496,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 291782656,
+   "peak_rss_bytes": 292880384
+  },
+  {
+   "index": 327,
+   "module": "pcc.backend.self_backend_aarch64_semantic_encode",
+   "ast_bytes": 123379,
+   "closure_bytes": 995390,
+   "current_rss_bytes": 175800320,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 328,
+   "module": "pcc.driver.paths",
+   "ast_bytes": 111828,
+   "closure_bytes": 391607,
+   "current_rss_bytes": 169951232,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 329,
+   "module": "pcc.frontends.c.passes.control_flow",
+   "ast_bytes": 98786,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 187727872,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 330,
+   "module": "pcc.frontends.rust.attribute_metadata",
+   "ast_bytes": 110293,
+   "closure_bytes": 35201,
+   "current_rss_bytes": 178585600,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 331,
+   "module": "pcc.frontends.cpp.declarators",
+   "ast_bytes": 89271,
+   "closure_bytes": 18610,
+   "current_rss_bytes": 163872768,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 332,
+   "module": "pcc.frontends.python.codegen.definite_assignment",
+   "ast_bytes": 124569,
+   "closure_bytes": 429946,
+   "current_rss_bytes": 174407680,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 333,
+   "module": "pcc.support.managed_objects",
+   "ast_bytes": 98727,
+   "closure_bytes": 43085,
+   "current_rss_bytes": 199622656,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 334,
+   "module": "pcc.frontends.java.source_blank_final",
+   "ast_bytes": 112622,
+   "closure_bytes": 68717,
+   "current_rss_bytes": 215269376,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 335,
+   "module": "pcc.driver.cli_bootstrap_pytest",
+   "ast_bytes": 109018,
+   "closure_bytes": 390966,
+   "current_rss_bytes": 156745728,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 336,
+   "module": "pcc.frontends.c.passes.context",
+   "ast_bytes": 88635,
+   "closure_bytes": 514363,
+   "current_rss_bytes": 195624960,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 337,
+   "module": "pcc.frontends.python.codegen.decorator_lowering",
+   "ast_bytes": 71668,
+   "closure_bytes": 206106,
+   "current_rss_bytes": 185335808,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 338,
+   "module": "pcc.frontends.go.source_plan",
+   "ast_bytes": 134697,
+   "closure_bytes": 515874,
+   "current_rss_bytes": 200376320,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 339,
+   "module": "pcc.frontends.rust.missing_docs",
+   "ast_bytes": 97678,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 302104576,
+   "peak_rss_bytes": 310247424
+  },
+  {
+   "index": 340,
+   "module": "pcc.frontends.python.pipeline_worker_cpu_asm_capture",
+   "ast_bytes": 134294,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 494731264,
+   "peak_rss_bytes": 508542976
+  },
+  {
+   "index": 341,
+   "module": "pcc.frontends.c.passes.inline_opt",
+   "ast_bytes": 97878,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 199426048,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 342,
+   "module": "pcc.frontends.cpp.constants",
+   "ast_bytes": 101111,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 179961856,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 343,
+   "module": "pcc.frontends.cpp.references",
+   "ast_bytes": 71985,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 182091776,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 344,
+   "module": "pcc.frontends.python.runtime_cross_module_inline",
+   "ast_bytes": 98917,
+   "closure_bytes": 10628,
+   "current_rss_bytes": 158498816,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 345,
+   "module": "pcc.frontends.cpp.objects",
+   "ast_bytes": 71336,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 183025664,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 346,
+   "module": "pcc.frontends.python.codegen.user_function_decl_lowering",
+   "ast_bytes": 84750,
+   "closure_bytes": 2098139,
+   "current_rss_bytes": 209485824,
+   "peak_rss_bytes": 219250688
+  },
+  {
+   "index": 347,
+   "module": "pcc.frontends.cpp.default_constructors",
+   "ast_bytes": 63309,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 177422336,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 348,
+   "module": "pcc.frontends.c.passes.ir_metadata",
+   "ast_bytes": 70732,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 190840832,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 349,
+   "module": "pcc.frontends.python.codegen.generator_context_lowering",
+   "ast_bytes": 96971,
+   "closure_bytes": 1935950,
+   "current_rss_bytes": 209502208,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 350,
+   "module": "pcc.frontends.c.passes.dce",
+   "ast_bytes": 84106,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 185876480,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 351,
+   "module": "pcc.backend.self_backend_aarch64_darwin_prologue",
+   "ast_bytes": 60838,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 242532352,
+   "peak_rss_bytes": 255901696
+  },
+  {
+   "index": 352,
+   "module": "pcc.frontends.c.codegen.c_gnu_attributes",
+   "ast_bytes": 88570,
+   "closure_bytes": 2216232,
+   "current_rss_bytes": 199065600,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 353,
+   "module": "pcc.frontends.c.codegen.c_switch_flow",
+   "ast_bytes": 88235,
+   "closure_bytes": 2132512,
+   "current_rss_bytes": 200114176,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 354,
+   "module": "pcc.frontends.python.fused_protocol_pass",
+   "ast_bytes": 90599,
+   "closure_bytes": 11267,
+   "current_rss_bytes": 145309696,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 355,
+   "module": "pcc.frontends.c.c_abi_layout",
+   "ast_bytes": 86363,
+   "closure_bytes": 272784,
+   "current_rss_bytes": 161628160,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 356,
+   "module": "pcc.frontends.python.codegen.call_arg_lowering",
+   "ast_bytes": 70234,
+   "closure_bytes": 2193122,
+   "current_rss_bytes": 208027648,
+   "peak_rss_bytes": 220217344
+  },
+  {
+   "index": 357,
+   "module": "pcc.backend.self_backend_dwarf",
+   "ast_bytes": 112234,
+   "closure_bytes": 1729430,
+   "current_rss_bytes": 192937984,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 358,
+   "module": "pcc.frontends.python.codegen.hoist_predicates",
+   "ast_bytes": 88747,
+   "closure_bytes": 436161,
+   "current_rss_bytes": 171114496,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 359,
+   "module": "pcc.frontends.cpp.conditional_expressions",
+   "ast_bytes": 80706,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 193445888,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 360,
+   "module": "pcc.backend.self_backend_aarch64_typed_pass_context",
+   "ast_bytes": 73431,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 243417088,
+   "peak_rss_bytes": 255590400
+  },
+  {
+   "index": 361,
+   "module": "pcc.backend.self_backend_dynamic_alloca",
+   "ast_bytes": 90131,
+   "closure_bytes": 421907,
+   "current_rss_bytes": 158285824,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 362,
+   "module": "pcc.ir.optimization.foldselect",
+   "ast_bytes": 79189,
+   "closure_bytes": 69234,
+   "current_rss_bytes": 156614656,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 363,
+   "module": "pcc.backend.self_backend_aarch64_darwin_regs",
+   "ast_bytes": 85325,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 239517696,
+   "peak_rss_bytes": 255852544
+  },
+  {
+   "index": 364,
+   "module": "pcc.frontends.c.passes.ssa_adce",
+   "ast_bytes": 81656,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 194822144,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 365,
+   "module": "pcc.frontends.python.pipeline_frontend_indexed_stage",
+   "ast_bytes": 80024,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 480296960,
+   "peak_rss_bytes": 516816896
+  },
+  {
+   "index": 366,
+   "module": "pcc.diagnostics",
+   "ast_bytes": 86829,
+   "closure_bytes": 93487,
+   "current_rss_bytes": 171294720,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 367,
+   "module": "pcc.frontends.python.closed_young_domain",
+   "ast_bytes": 74054,
+   "closure_bytes": 367438,
+   "current_rss_bytes": 153534464,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 368,
+   "module": "pcc.ir.optimization.tailcall_ir",
+   "ast_bytes": 123461,
+   "closure_bytes": 84324,
+   "current_rss_bytes": 197656576,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 369,
+   "module": "pcc.frontends.python.pipeline_semantic_layout",
+   "ast_bytes": 80511,
+   "closure_bytes": 81775,
+   "current_rss_bytes": 163233792,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 370,
+   "module": "pcc.frontends.python.py_ast",
+   "ast_bytes": 69600,
+   "closure_bytes": 141401,
+   "current_rss_bytes": 322371584,
+   "peak_rss_bytes": 330891264
+  },
+  {
+   "index": 371,
+   "module": "pcc.frontends.python.codegen.layer1_mixins",
+   "ast_bytes": 22192,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 475660288,
+   "peak_rss_bytes": 531316736
+  },
+  {
+   "index": 372,
+   "module": "pcc.diagnostics.compile_observability",
+   "ast_bytes": 71485,
+   "closure_bytes": 480038,
+   "current_rss_bytes": 180322304,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 373,
+   "module": "pcc.backend.elf_aarch64_relocations",
+   "ast_bytes": 83558,
+   "closure_bytes": 316821,
+   "current_rss_bytes": 149471232,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 374,
+   "module": "pcc.backend.self_backend_debug",
+   "ast_bytes": 87448,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 190447616,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 375,
+   "module": "pcc.frontends.cpp.member_template_patterns",
+   "ast_bytes": 78481,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 180568064,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 376,
+   "module": "pcc.frontends.python.pipeline_self_backend_config",
+   "ast_bytes": 44599,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 487112704,
+   "peak_rss_bytes": 508870656
+  },
+  {
+   "index": 377,
+   "module": "pcc.frontends.c.codegen.c_direct_complex",
+   "ast_bytes": 97784,
+   "closure_bytes": 2129859,
+   "current_rss_bytes": 184205312,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 378,
+   "module": "pcc.frontends.python.codegen.native_gc",
+   "ast_bytes": 85678,
+   "closure_bytes": 2095673,
+   "current_rss_bytes": 195379200,
+   "peak_rss_bytes": 219480064
+  },
+  {
+   "index": 379,
+   "module": "pcc.virtual_thread",
+   "ast_bytes": 48162,
+   "closure_bytes": 50922,
+   "current_rss_bytes": 150487040,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 380,
+   "module": "pcc.frontends.rust.external_check",
+   "ast_bytes": 67655,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 300974080,
+   "peak_rss_bytes": 310362112
+  },
+  {
+   "index": 381,
+   "module": "pcc.frontends.c.ssa.loop_phi",
+   "ast_bytes": 61593,
+   "closure_bytes": 118688,
+   "current_rss_bytes": 172146688,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 382,
+   "module": "pcc.frontends.c.codegen.c_types",
+   "ast_bytes": 80181,
+   "closure_bytes": 2120695,
+   "current_rss_bytes": 176996352,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 383,
+   "module": "pcc.frontends.python.pipeline_pass_config",
+   "ast_bytes": 85123,
+   "closure_bytes": 409247,
+   "current_rss_bytes": 159875072,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 384,
+   "module": "pcc.frontends.rust.function_generics",
+   "ast_bytes": 74372,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 299712512,
+   "peak_rss_bytes": 310132736
+  },
+  {
+   "index": 385,
+   "module": "pcc.frontends.cpp.default_arguments",
+   "ast_bytes": 67933,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 180453376,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 386,
+   "module": "pcc.frontends.rust.standard_markers",
+   "ast_bytes": 60360,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 293634048,
+   "peak_rss_bytes": 310099968
+  },
+  {
+   "index": 387,
+   "module": "pcc.frontends.python.pipeline_self_backend_cache",
+   "ast_bytes": 65985,
+   "closure_bytes": 8743946,
+   "current_rss_bytes": 274104320,
+   "peak_rss_bytes": 291880960
+  },
+  {
+   "index": 388,
+   "module": "pcc.frontends.cpp.arrays",
+   "ast_bytes": 56454,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 175652864,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 389,
+   "module": "pcc.frontends.rust.derives",
+   "ast_bytes": 80377,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 295174144,
+   "peak_rss_bytes": 310149120
+  },
+  {
+   "index": 390,
+   "module": "pcc.frontends.c.passes.escape_analysis",
+   "ast_bytes": 71614,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 189005824,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 391,
+   "module": "pcc.frontends.c.passes.ssa_sccp_rewrite",
+   "ast_bytes": 75539,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 188301312,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 392,
+   "module": "pcc.frontends.c.passes.ssa_gvn_rewrite",
+   "ast_bytes": 66517,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 189267968,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 393,
+   "module": "pcc.frontends.cpp.varargs",
+   "ast_bytes": 63739,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 177258496,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 394,
+   "module": "pcc.backend.self_backend_aarch64_gc_calls",
+   "ast_bytes": 58931,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 232718336,
+   "peak_rss_bytes": 255475712
+  },
+  {
+   "index": 395,
+   "module": "pcc.frontends.python.pipeline_ir_text",
+   "ast_bytes": 76820,
+   "closure_bytes": 13273,
+   "current_rss_bytes": 144375808,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 396,
+   "module": "pcc.backend.self_backend_indexed_emit",
+   "ast_bytes": 58808,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 500432896,
+   "peak_rss_bytes": 508674048
+  },
+  {
+   "index": 397,
+   "module": "pcc.frontends.c.parse.c_parse_driver",
+   "ast_bytes": 56891,
+   "closure_bytes": 1288523,
+   "current_rss_bytes": 186843136,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 398,
+   "module": "pcc.frontends.rust.glob_imports",
+   "ast_bytes": 81092,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 305414144,
+   "peak_rss_bytes": 310099968
+  },
+  {
+   "index": 399,
+   "module": "types",
+   "ast_bytes": 87156,
+   "closure_bytes": 80620,
+   "current_rss_bytes": 183894016,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 400,
+   "module": "pcc.frontends.c.bindgen",
+   "ast_bytes": 68594,
+   "closure_bytes": 1379206,
+   "current_rss_bytes": 171524096,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 401,
+   "module": "pcc.frontends.python.codegen.class_override_index",
+   "ast_bytes": 74130,
+   "closure_bytes": 9838,
+   "current_rss_bytes": 160825344,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 402,
+   "module": "pcc.backend.wide_float",
+   "ast_bytes": 91986,
+   "closure_bytes": 8340,
+   "current_rss_bytes": 143966208,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 403,
+   "module": "pcc.frontends.python.codegen.freestanding_abi_constants",
+   "ast_bytes": 48954,
+   "closure_bytes": 12993,
+   "current_rss_bytes": 113213440,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 404,
+   "module": "pcc.frontends.c.evaluator.native_artifact",
+   "ast_bytes": 79378,
+   "closure_bytes": 40322472,
+   "current_rss_bytes": 519847936,
+   "peak_rss_bytes": 554795008
+  },
+  {
+   "index": 405,
+   "module": "pcc.frontends.python.codegen.typed_indirect_abi",
+   "ast_bytes": 85057,
+   "closure_bytes": 2116108,
+   "current_rss_bytes": 182386688,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 406,
+   "module": "pcc.frontends.cpp.static_data_members",
+   "ast_bytes": 57088,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 174129152,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 407,
+   "module": "pcc.frontends.python.pipeline_worker_cpu_sampler",
+   "ast_bytes": 78642,
+   "closure_bytes": 9105990,
+   "current_rss_bytes": 270155776,
+   "peak_rss_bytes": 291356672
+  },
+  {
+   "index": 408,
+   "module": "pcc.frontends.python.codegen.platform_machine_abis",
+   "ast_bytes": 50206,
+   "closure_bytes": 275,
+   "current_rss_bytes": 113131520,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 409,
+   "module": "pcc.frontends.python.codegen.typing_lowering",
+   "ast_bytes": 65830,
+   "closure_bytes": 2106894,
+   "current_rss_bytes": 202948608,
+   "peak_rss_bytes": 219545600
+  },
+  {
+   "index": 410,
+   "module": "pcc.diagnostics.artifact_inspect",
+   "ast_bytes": 67755,
+   "closure_bytes": 8281394,
+   "current_rss_bytes": 244596736,
+   "peak_rss_bytes": 264290304
+  },
+  {
+   "index": 411,
+   "module": "pcc.frontends.python.codegen.string_globals_lowering",
+   "ast_bytes": 59931,
+   "closure_bytes": 1985464,
+   "current_rss_bytes": 198066176,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 412,
+   "module": "pcc.frontends.python.codegen.local_bound_lowering",
+   "ast_bytes": 72341,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 514244608,
+   "peak_rss_bytes": 532807680
+  },
+  {
+   "index": 413,
+   "module": "pcc.frontends.python.codegen.cpy_import_state",
+   "ast_bytes": 60087,
+   "closure_bytes": 2099752,
+   "current_rss_bytes": 205012992,
+   "peak_rss_bytes": 219185152
+  },
+  {
+   "index": 414,
+   "module": "pcc.frontends.cpp.variable_templates",
+   "ast_bytes": 69014,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 183697408,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 415,
+   "module": "pcc.frontends.cpp.member_placement_patterns",
+   "ast_bytes": 57729,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 179404800,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 416,
+   "module": "warnings",
+   "ast_bytes": 68437,
+   "closure_bytes": 20158,
+   "current_rss_bytes": 152207360,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 417,
+   "module": "pcc.package.array_numeric",
+   "ast_bytes": 78693,
+   "closure_bytes": 79702,
+   "current_rss_bytes": 144916480,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 418,
+   "module": "pcc.frontends.go.managed_objects",
+   "ast_bytes": 53084,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 265781248,
+   "peak_rss_bytes": 282017792
+  },
+  {
+   "index": 419,
+   "module": "subprocess",
+   "ast_bytes": 78447,
+   "closure_bytes": 74632,
+   "current_rss_bytes": 154075136,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 420,
+   "module": "pcc.extern",
+   "ast_bytes": 30564,
+   "closure_bytes": 48328,
+   "current_rss_bytes": 148242432,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 421,
+   "module": "pcc.frontends.cpp.member_template_instances",
+   "ast_bytes": 60981,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 182108160,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 422,
+   "module": "pcc.package.runtime_profile",
+   "ast_bytes": 50079,
+   "closure_bytes": 455822,
+   "current_rss_bytes": 154451968,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 423,
+   "module": "argparse",
+   "ast_bytes": 69980,
+   "closure_bytes": 15559,
+   "current_rss_bytes": 157106176,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 424,
+   "module": "collections",
+   "ast_bytes": 83273,
+   "closure_bytes": 29915,
+   "current_rss_bytes": 181436416,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 425,
+   "module": "pcc.frontends.python.native_deferred",
+   "ast_bytes": 77655,
+   "closure_bytes": 36446193,
+   "current_rss_bytes": 479051776,
+   "peak_rss_bytes": 518160384
+  },
+  {
+   "index": 426,
+   "module": "pcc.frontends.python.codegen.cpy_return_analysis",
+   "ast_bytes": 45471,
+   "closure_bytes": 2178501,
+   "current_rss_bytes": 200540160,
+   "peak_rss_bytes": 219611136
+  },
+  {
+   "index": 427,
+   "module": "pcc.frontends.rust.trait_objects",
+   "ast_bytes": 80501,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 290635776,
+   "peak_rss_bytes": 310165504
+  },
+  {
+   "index": 428,
+   "module": "pcc.frontends.c.ssa.ir",
+   "ast_bytes": 67585,
+   "closure_bytes": 70769,
+   "current_rss_bytes": 237535232,
+   "peak_rss_bytes": 239304704
+  },
+  {
+   "index": 429,
+   "module": "pcc.frontends.go.slice_lowering",
+   "ast_bytes": 83675,
+   "closure_bytes": 3006077,
+   "current_rss_bytes": 272449536,
+   "peak_rss_bytes": 282279936
+  },
+  {
+   "index": 430,
+   "module": "pcc.package.toolchain",
+   "ast_bytes": 67709,
+   "closure_bytes": 500747,
+   "current_rss_bytes": 162430976,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 431,
+   "module": "pcc.ir.optimization.dce",
+   "ast_bytes": 58166,
+   "closure_bytes": 5403,
+   "current_rss_bytes": 145637376,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 432,
+   "module": "time",
+   "ast_bytes": 71210,
+   "closure_bytes": 262582,
+   "current_rss_bytes": 153108480,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 433,
+   "module": "pcc.frontends.python.pipeline_unsafe_imports",
+   "ast_bytes": 51124,
+   "closure_bytes": 567017,
+   "current_rss_bytes": 151928832,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 434,
+   "module": "pcc.frontends.python.pipeline_packages",
+   "ast_bytes": 57094,
+   "closure_bytes": 446379,
+   "current_rss_bytes": 152551424,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 435,
+   "module": "pcc.frontends.python.export_meta",
+   "ast_bytes": 77735,
+   "closure_bytes": 171302,
+   "current_rss_bytes": 154304512,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 436,
+   "module": "pcc.backend.macho_archive",
+   "ast_bytes": 54709,
+   "closure_bytes": 547494,
+   "current_rss_bytes": 164904960,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 437,
+   "module": "pcc.frontends.go.types",
+   "ast_bytes": 74946,
+   "closure_bytes": 183806,
+   "current_rss_bytes": 172195840,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 438,
+   "module": "pcc.runtime.py.py_abi_constants",
+   "ast_bytes": 51707,
+   "closure_bytes": 59274,
+   "current_rss_bytes": 111509504,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 439,
+   "module": "pcc.backend.macho_dwarf",
+   "ast_bytes": 65116,
+   "closure_bytes": 306730,
+   "current_rss_bytes": 151633920,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 440,
+   "module": "pcc.backend.self_backend_x86_intrinsics",
+   "ast_bytes": 86079,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 271990784,
+   "peak_rss_bytes": 290816000
+  },
+  {
+   "index": 441,
+   "module": "pcc.backend.self_backend_indexed_budget",
+   "ast_bytes": 70342,
+   "closure_bytes": 1588844,
+   "current_rss_bytes": 184844288,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 442,
+   "module": "pcc.package.campaign",
+   "ast_bytes": 71462,
+   "closure_bytes": 470919,
+   "current_rss_bytes": 179126272,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 443,
+   "module": "pcc.backend.self_backend_aarch64_linux",
+   "ast_bytes": 63630,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 242089984,
+   "peak_rss_bytes": 255426560
+  },
+  {
+   "index": 444,
+   "module": "pcc.frontends.python.pipeline_modes",
+   "ast_bytes": 40400,
+   "closure_bytes": 420306,
+   "current_rss_bytes": 153862144,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 445,
+   "module": "pcc.driver.cli_go_program",
+   "ast_bytes": 45027,
+   "closure_bytes": 37614317,
+   "current_rss_bytes": 489586688,
+   "peak_rss_bytes": 516915200
+  },
+  {
+   "index": 446,
+   "module": "pcc.frontends.java.compiler",
+   "ast_bytes": 75569,
+   "closure_bytes": 9818425,
+   "current_rss_bytes": 277790720,
+   "peak_rss_bytes": 292323328
+  },
+  {
+   "index": 447,
+   "module": "pcc.frontends.go.interface_methods",
+   "ast_bytes": 63912,
+   "closure_bytes": 217081,
+   "current_rss_bytes": 174227456,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 448,
+   "module": "pcc.frontends.python.pipeline_frontend_host_batch",
+   "ast_bytes": 56059,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 486686720,
+   "peak_rss_bytes": 508723200
+  },
+  {
+   "index": 449,
+   "module": "pcc.frontends.c.passes.ssa_dse",
+   "ast_bytes": 56917,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 187056128,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 450,
+   "module": "pcc.frontends.java.source_string_model",
+   "ast_bytes": 53438,
+   "closure_bytes": 50261,
+   "current_rss_bytes": 193052672,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 451,
+   "module": "pcc.backend.self_backend_x86_float_intrinsics",
+   "ast_bytes": 86073,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 265797632,
+   "peak_rss_bytes": 290734080
+  },
+  {
+   "index": 452,
+   "module": "dataclasses",
+   "ast_bytes": 65629,
+   "closure_bytes": 16489,
+   "current_rss_bytes": 155336704,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 453,
+   "module": "pcc.frontends.cpp.class_template_enums",
+   "ast_bytes": 49764,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 180797440,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 454,
+   "module": "gzip",
+   "ast_bytes": 57790,
+   "closure_bytes": 389772,
+   "current_rss_bytes": 167690240,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 455,
+   "module": "pcc.frontends.cpp.switches",
+   "ast_bytes": 50702,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 177487872,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 456,
+   "module": "pcc.backend.code_profile",
+   "ast_bytes": 50543,
+   "closure_bytes": 410362,
+   "current_rss_bytes": 164020224,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 457,
+   "module": "pcc.frontends.python.raw_pointer_types",
+   "ast_bytes": 60863,
+   "closure_bytes": 159979,
+   "current_rss_bytes": 153419776,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 458,
+   "module": "pcc.frontends.java.floating_semantics",
+   "ast_bytes": 69258,
+   "closure_bytes": 1946139,
+   "current_rss_bytes": 173326336,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 459,
+   "module": "pcc.frontends.python.codegen.debug_info_lowering",
+   "ast_bytes": 38395,
+   "closure_bytes": 2090032,
+   "current_rss_bytes": 505446400,
+   "peak_rss_bytes": 533069824
+  },
+  {
+   "index": 460,
+   "module": "pcc.backend.target_objects",
+   "ast_bytes": 38727,
+   "closure_bytes": 9092178,
+   "current_rss_bytes": 257835008,
+   "peak_rss_bytes": 291602432
+  },
+  {
+   "index": 461,
+   "module": "pcc.frontends.rust.reference_admission",
+   "ast_bytes": 51791,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 283770880,
+   "peak_rss_bytes": 310083584
+  },
+  {
+   "index": 462,
+   "module": "pcc.frontends.python.codegen.raw_pointer_provenance",
+   "ast_bytes": 58082,
+   "closure_bytes": 183986,
+   "current_rss_bytes": 152780800,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 463,
+   "module": "pcc.frontends.go.branches",
+   "ast_bytes": 69538,
+   "closure_bytes": 295243,
+   "current_rss_bytes": 169558016,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 464,
+   "module": "pcc.frontends.cpp.class_result_lifetimes",
+   "ast_bytes": 43456,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 175783936,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 465,
+   "module": "pcc.frontends.python.codegen.lambda_callback_lowering",
+   "ast_bytes": 58849,
+   "closure_bytes": 2126616,
+   "current_rss_bytes": 209010688,
+   "peak_rss_bytes": 219545600
+  },
+  {
+   "index": 466,
+   "module": "pcc.frontends.c.passes.clang_compat",
+   "ast_bytes": 46382,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 176963584,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 467,
+   "module": "pcc.frontends.python.pipeline_targets",
+   "ast_bytes": 60608,
+   "closure_bytes": 251174,
+   "current_rss_bytes": 152698880,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 468,
+   "module": "pcc.ir.support._float_bits",
+   "ast_bytes": 56106,
+   "closure_bytes": 75435,
+   "current_rss_bytes": 142049280,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 469,
+   "module": "pcc.frontends.rust.source_dependencies",
+   "ast_bytes": 47836,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 295616512,
+   "peak_rss_bytes": 310214656
+  },
+  {
+   "index": 470,
+   "module": "pcc.frontends.python.runtime_gc_pressure",
+   "ast_bytes": 32586,
+   "closure_bytes": 356569,
+   "current_rss_bytes": 137822208,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 471,
+   "module": "pcc.frontends.rust.builtin_macros",
+   "ast_bytes": 56149,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 291307520,
+   "peak_rss_bytes": 310067200
+  },
+  {
+   "index": 472,
+   "module": "functools",
+   "ast_bytes": 53666,
+   "closure_bytes": 64740,
+   "current_rss_bytes": 168067072,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 473,
+   "module": "pcc.ir.optimization.integer_fold_contract",
+   "ast_bytes": 60934,
+   "closure_bytes": 7166,
+   "current_rss_bytes": 133382144,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 474,
+   "module": "pcc.backend.ar",
+   "ast_bytes": 54712,
+   "closure_bytes": 6850,
+   "current_rss_bytes": 148586496,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 475,
+   "module": "pcc.backend.self_backend_x86_frame",
+   "ast_bytes": 51101,
+   "closure_bytes": 7743777,
+   "current_rss_bytes": 225296384,
+   "peak_rss_bytes": 255754240
+  },
+  {
+   "index": 476,
+   "module": "pcc.frontends.cpp.local_statics",
+   "ast_bytes": 38910,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 171786240,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 477,
+   "module": "pcc.frontends.cpp.member_templates",
+   "ast_bytes": 42377,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 175128576,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 478,
+   "module": "pcc.frontends.c.passes.nsw_inference",
+   "ast_bytes": 48833,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 180551680,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 479,
+   "module": "pcc.frontends.java.source_instance_finals",
+   "ast_bytes": 47678,
+   "closure_bytes": 2121711,
+   "current_rss_bytes": 183779328,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 480,
+   "module": "pcc.backend.arm64_elf_driver",
+   "ast_bytes": 56435,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 232964096,
+   "peak_rss_bytes": 260325376
+  },
+  {
+   "index": 481,
+   "module": "pcc.backend.self_backend_aarch64_host_readspan",
+   "ast_bytes": 57490,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 215269376,
+   "peak_rss_bytes": 255967232
+  },
+  {
+   "index": 482,
+   "module": "_pcc_float_bits",
+   "ast_bytes": 54361,
+   "closure_bytes": 74213,
+   "current_rss_bytes": 141574144,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 483,
+   "module": "pcc.stdlib._pcc_float_bits",
+   "ast_bytes": 54372,
+   "closure_bytes": 74325,
+   "current_rss_bytes": 141213696,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 484,
+   "module": "pcc.frontends.rust.regions",
+   "ast_bytes": 46833,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 282427392,
+   "peak_rss_bytes": 309559296
+  },
+  {
+   "index": 485,
+   "module": "pcc.frontends.python.codegen.async_await_lowering",
+   "ast_bytes": 59530,
+   "closure_bytes": 1930124,
+   "current_rss_bytes": 188219392,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 486,
+   "module": "pcc.frontends.python.vthread_effect_summary_wire",
+   "ast_bytes": 52862,
+   "closure_bytes": 2014239,
+   "current_rss_bytes": 176816128,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 487,
+   "module": "pcc.frontends.java.source_integral_arithmetic_model",
+   "ast_bytes": 32705,
+   "closure_bytes": 49485,
+   "current_rss_bytes": 179388416,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 488,
+   "module": "pcc.backend.worker_phase_observer",
+   "ast_bytes": 42442,
+   "closure_bytes": 271488,
+   "current_rss_bytes": 139493376,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 489,
+   "module": "pcc.frontends.java.source_types",
+   "ast_bytes": 58466,
+   "closure_bytes": 34837,
+   "current_rss_bytes": 171524096,
+   "peak_rss_bytes": 217366528
+  },
+  {
+   "index": 490,
+   "module": "pcc.frontends.cpp.member_template_calls",
+   "ast_bytes": 42527,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 173768704,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 491,
+   "module": "pcc.frontends.python.low_ir",
+   "ast_bytes": 48419,
+   "closure_bytes": 36049,
+   "current_rss_bytes": 148668416,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 492,
+   "module": "pcc.frontends.go.variadics",
+   "ast_bytes": 59513,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 262209536,
+   "peak_rss_bytes": 282476544
+  },
+  {
+   "index": 493,
+   "module": "pcc.frontends.python.codegen.native_weakref",
+   "ast_bytes": 42562,
+   "closure_bytes": 2098523,
+   "current_rss_bytes": 199360512,
+   "peak_rss_bytes": 219070464
+  },
+  {
+   "index": 494,
+   "module": "pcc.frontends.platform_output",
+   "ast_bytes": 72723,
+   "closure_bytes": 1935241,
+   "current_rss_bytes": 172851200,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 495,
+   "module": "pcc.frontends.python.codegen.extern_func_info_lowering",
+   "ast_bytes": 37113,
+   "closure_bytes": 2232428,
+   "current_rss_bytes": 204963840,
+   "peak_rss_bytes": 219889664
+  },
+  {
+   "index": 496,
+   "module": "pcc.frontends.c.passes.llvm_builtin_registry",
+   "ast_bytes": 21954,
+   "closure_bytes": 572,
+   "current_rss_bytes": 107905024,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 497,
+   "module": "pcc.frontends.cpp.class_template_static_constants",
+   "ast_bytes": 42250,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 173752320,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 498,
+   "module": "pcc.package.wheel_repo",
+   "ast_bytes": 46357,
+   "closure_bytes": 1257599,
+   "current_rss_bytes": 162086912,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 499,
+   "module": "pcc.frontends.cpp.inline_constructors",
+   "ast_bytes": 34209,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 173932544,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 500,
+   "module": "pcc.frontends.cpp.class_result_abi",
+   "ast_bytes": 32742,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 173244416,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 501,
+   "module": "pcc.frontends.cpp.template_id_members",
+   "ast_bytes": 37408,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 171261952,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 502,
+   "module": "pcc.backend.self_backend_x86_integer_intrinsics",
+   "ast_bytes": 73106,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 261128192,
+   "peak_rss_bytes": 290193408
+  },
+  {
+   "index": 503,
+   "module": "pcc.driver.bootstrap_cache_identity",
+   "ast_bytes": 24094,
+   "closure_bytes": 454703,
+   "current_rss_bytes": 153632768,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 504,
+   "module": "pcc.frontends.cpp.class_result_prvalues",
+   "ast_bytes": 30363,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 174702592,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 505,
+   "module": "pcc.frontends.c.codegen.c_scope_context",
+   "ast_bytes": 42569,
+   "closure_bytes": 49471,
+   "current_rss_bytes": 152272896,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 506,
+   "module": "pcc.frontends.python.codegen.dyn_method_guard",
+   "ast_bytes": 35017,
+   "closure_bytes": 2090255,
+   "current_rss_bytes": 194494464,
+   "peak_rss_bytes": 219054080
+  },
+  {
+   "index": 507,
+   "module": "pcc.frontends.go.unsafe_layout",
+   "ast_bytes": 37291,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 243105792,
+   "peak_rss_bytes": 281968640
+  },
+  {
+   "index": 508,
+   "module": "pcc.frontends.python.pipeline_self_link",
+   "ast_bytes": 36149,
+   "closure_bytes": 22781,
+   "current_rss_bytes": 141901824,
+   "peak_rss_bytes": 217563136
+  },
+  {
+   "index": 509,
+   "module": "pcc.frontends.python.compiled_owned_passes",
+   "ast_bytes": 37964,
+   "closure_bytes": 803574,
+   "current_rss_bytes": 151764992,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 510,
+   "module": "pcc.frontends.c.codegen.c_control_flow",
+   "ast_bytes": 51362,
+   "closure_bytes": 1941950,
+   "current_rss_bytes": 169934848,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 511,
+   "module": "html",
+   "ast_bytes": 52984,
+   "closure_bytes": 4700,
+   "current_rss_bytes": 143048704,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 512,
+   "module": "pcc.frontends.c.c_builtin_compat",
+   "ast_bytes": 45853,
+   "closure_bytes": 528483,
+   "current_rss_bytes": 150667264,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 513,
+   "module": "pcc.frontends.cpp.qualified_member_calls",
+   "ast_bytes": 41131,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 165003264,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 514,
+   "module": "pcc.frontends.python.method_decorators",
+   "ast_bytes": 35238,
+   "closure_bytes": 160563,
+   "current_rss_bytes": 142999552,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 515,
+   "module": "pcc.frontends.cpp.lifetimes",
+   "ast_bytes": 37872,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 186236928,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 516,
+   "module": "pcc.frontends.python.codegen.str_default_cells",
+   "ast_bytes": 39866,
+   "closure_bytes": 2132383,
+   "current_rss_bytes": 174260224,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 517,
+   "module": "pcc.driver.cli_contract",
+   "ast_bytes": 33937,
+   "closure_bytes": 5347,
+   "current_rss_bytes": 126828544,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 518,
+   "module": "pcc.frontends.cpp.preprocessor_expr",
+   "ast_bytes": 57753,
+   "closure_bytes": 521519,
+   "current_rss_bytes": 162365440,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 519,
+   "module": "pcc.backend.owned_link_driver",
+   "ast_bytes": 42279,
+   "closure_bytes": 9562283,
+   "current_rss_bytes": 257851392,
+   "peak_rss_bytes": 297074688
+  },
+  {
+   "index": 520,
+   "module": "pcc.frontends.python.pipeline_profile",
+   "ast_bytes": 36850,
+   "closure_bytes": 437225,
+   "current_rss_bytes": 160153600,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 521,
+   "module": "pcc.frontends.rust.print_macros",
+   "ast_bytes": 41404,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 285163520,
+   "peak_rss_bytes": 309657600
+  },
+  {
+   "index": 522,
+   "module": "ctypes",
+   "ast_bytes": 29452,
+   "closure_bytes": 20203,
+   "current_rss_bytes": 131497984,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 523,
+   "module": "pcc.frontends.python.pipeline_native_link",
+   "ast_bytes": 31290,
+   "closure_bytes": 454411,
+   "current_rss_bytes": 145096704,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 524,
+   "module": "pcc.frontends.cpp.allocation_patterns",
+   "ast_bytes": 31512,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 170983424,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 525,
+   "module": "pcc.frontends.cpp.string_literals",
+   "ast_bytes": 45490,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 172441600,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 526,
+   "module": "pcc.frontends.c.passes.groups",
+   "ast_bytes": 25974,
+   "closure_bytes": 2486877,
+   "current_rss_bytes": 164577280,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 527,
+   "module": "pcc.frontends.c.c_character_literals",
+   "ast_bytes": 49969,
+   "closure_bytes": 276890,
+   "current_rss_bytes": 140476416,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 528,
+   "module": "pcc.frontends.cpp.default_member_initializers",
+   "ast_bytes": 40462,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 175161344,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 529,
+   "module": "pcc.frontends.python.codegen.native_dataclasses",
+   "ast_bytes": 39378,
+   "closure_bytes": 2180791,
+   "current_rss_bytes": 200179712,
+   "peak_rss_bytes": 220184576
+  },
+  {
+   "index": 530,
+   "module": "pcc.frontends.c.passes.ssa_branch_prune",
+   "ast_bytes": 39023,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 190464000,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 531,
+   "module": "pcc.frontends.c.ssa.gvn",
+   "ast_bytes": 35191,
+   "closure_bytes": 107643,
+   "current_rss_bytes": 151912448,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 532,
+   "module": "pcc.frontends.cpp.member_template_ordering",
+   "ast_bytes": 39996,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 164167680,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 533,
+   "module": "pcc.frontends.rust.associated_types",
+   "ast_bytes": 38774,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 289144832,
+   "peak_rss_bytes": 309985280
+  },
+  {
+   "index": 534,
+   "module": "pcc.diagnostics.profile_events",
+   "ast_bytes": 36825,
+   "closure_bytes": 303060,
+   "current_rss_bytes": 165625856,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 535,
+   "module": "pcc.backend.self_backend_prepare",
+   "ast_bytes": 26702,
+   "closure_bytes": 1943610,
+   "current_rss_bytes": 171261952,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 536,
+   "module": "pcc.backend.self_backend_debug_codec",
+   "ast_bytes": 43991,
+   "closure_bytes": 1543406,
+   "current_rss_bytes": 168542208,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 537,
+   "module": "pcc.frontends.go.native_cpu",
+   "ast_bytes": 34607,
+   "closure_bytes": 9730080,
+   "current_rss_bytes": 240287744,
+   "peak_rss_bytes": 282427392
+  },
+  {
+   "index": 538,
+   "module": "pcc.frontends.python.pipeline_libpython",
+   "ast_bytes": 34439,
+   "closure_bytes": 2217893,
+   "current_rss_bytes": 167821312,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 539,
+   "module": "pcc.frontends.cpp.default_destructors",
+   "ast_bytes": 30215,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 170344448,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 540,
+   "module": "pcc.frontends.python.codegen.native_asyncio",
+   "ast_bytes": 35494,
+   "closure_bytes": 2101258,
+   "current_rss_bytes": 199229440,
+   "peak_rss_bytes": 219348992
+  },
+  {
+   "index": 541,
+   "module": "pcc.frontends.go.callables",
+   "ast_bytes": 31490,
+   "closure_bytes": 2989044,
+   "current_rss_bytes": 256327680,
+   "peak_rss_bytes": 282427392
+  },
+  {
+   "index": 542,
+   "module": "pcc.frontends.python.codegen.closure_cell_lowering",
+   "ast_bytes": 35592,
+   "closure_bytes": 2277145,
+   "current_rss_bytes": 195313664,
+   "peak_rss_bytes": 221478912
+  },
+  {
+   "index": 543,
+   "module": "pcc.package.inspect",
+   "ast_bytes": 41644,
+   "closure_bytes": 1238714,
+   "current_rss_bytes": 173080576,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 544,
+   "module": "pcc.frontends.rust.default_methods",
+   "ast_bytes": 35051,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 289800192,
+   "peak_rss_bytes": 310116352
+  },
+  {
+   "index": 545,
+   "module": "pcc.package.metadata_paths",
+   "ast_bytes": 45535,
+   "closure_bytes": 356124,
+   "current_rss_bytes": 143409152,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 546,
+   "module": "pcc.backend.self_backend_aarch64_darwin_branch_protection",
+   "ast_bytes": 10093,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 207536128,
+   "peak_rss_bytes": 255967232
+  },
+  {
+   "index": 547,
+   "module": "pcc.frontends.cpp.static_casts",
+   "ast_bytes": 25094,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 163774464,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 548,
+   "module": "pcc.frontends.c.codegen.c_integer_fold_contract",
+   "ast_bytes": 45469,
+   "closure_bytes": 5953,
+   "current_rss_bytes": 125353984,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 549,
+   "module": "pcc.backend.self_backend_aarch64_typed_pair",
+   "ast_bytes": 47242,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 215842816,
+   "peak_rss_bytes": 255688704
+  },
+  {
+   "index": 550,
+   "module": "pcc.frontends.rust.call_inference",
+   "ast_bytes": 38109,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 287244288,
+   "peak_rss_bytes": 310214656
+  },
+  {
+   "index": 551,
+   "module": "pcc.backend.self_backend_aarch64_window_mask",
+   "ast_bytes": 46613,
+   "closure_bytes": 997570,
+   "current_rss_bytes": 161939456,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 552,
+   "module": "pcc.backend.self_backend_aarch64_darwin_returns",
+   "ast_bytes": 26173,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 219627520,
+   "peak_rss_bytes": 255803392
+  },
+  {
+   "index": 553,
+   "module": "pcc.frontends.c.ssa.adce",
+   "ast_bytes": 29391,
+   "closure_bytes": 106878,
+   "current_rss_bytes": 151830528,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 554,
+   "module": "pcc.frontends.go.diagnostics",
+   "ast_bytes": 20842,
+   "closure_bytes": 3037,
+   "current_rss_bytes": 129712128,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 555,
+   "module": "math",
+   "ast_bytes": 45723,
+   "closure_bytes": 66698,
+   "current_rss_bytes": 144359424,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 556,
+   "module": "pcc.frontends.java.source",
+   "ast_bytes": 30020,
+   "closure_bytes": 10311395,
+   "current_rss_bytes": 259702784,
+   "peak_rss_bytes": 302514176
+  },
+  {
+   "index": 557,
+   "module": "pcc.frontends.cpp.class_result_calls",
+   "ast_bytes": 25169,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 163921920,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 558,
+   "module": "pickle",
+   "ast_bytes": 58421,
+   "closure_bytes": 7279,
+   "current_rss_bytes": 149946368,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 559,
+   "module": "pcc.frontends.rust.types",
+   "ast_bytes": 29921,
+   "closure_bytes": 37708,
+   "current_rss_bytes": 164216832,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 560,
+   "module": "pcc.backend.self_backend_sysv_varargs",
+   "ast_bytes": 49825,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 256344064,
+   "peak_rss_bytes": 290291712
+  },
+  {
+   "index": 561,
+   "module": "pcc.frontends.python.codegen.runtime_call_effects",
+   "ast_bytes": 38812,
+   "closure_bytes": 4551,
+   "current_rss_bytes": 136216576,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 562,
+   "module": "pcc.frontends.cpp.local_static_arrays",
+   "ast_bytes": 27777,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 170786816,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 563,
+   "module": "pcc.frontends.python.async_context_lowering",
+   "ast_bytes": 48130,
+   "closure_bytes": 148914,
+   "current_rss_bytes": 150552576,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 564,
+   "module": "pcc.frontends.c.codegen.c_layout",
+   "ast_bytes": 36875,
+   "closure_bytes": 1980845,
+   "current_rss_bytes": 173080576,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 565,
+   "module": "pcc.runtime.shared_managed_build",
+   "ast_bytes": 29976,
+   "closure_bytes": 36398800,
+   "current_rss_bytes": 473219072,
+   "peak_rss_bytes": 515784704
+  },
+  {
+   "index": 566,
+   "module": "pcc.frontends.python.codegen.private_frame_scopes",
+   "ast_bytes": 44162,
+   "closure_bytes": 1934089,
+   "current_rss_bytes": 159793152,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 567,
+   "module": "pcc.frontends.java.managed_objects",
+   "ast_bytes": 29005,
+   "closure_bytes": 85481,
+   "current_rss_bytes": 140214272,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 568,
+   "module": "pcc.backend",
+   "ast_bytes": 29707,
+   "closure_bytes": 362690,
+   "current_rss_bytes": 153894912,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 569,
+   "module": "pcc.frontends.python.direct_object_cache",
+   "ast_bytes": 33281,
+   "closure_bytes": 2065857,
+   "current_rss_bytes": 154206208,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 570,
+   "module": "_weakrefset",
+   "ast_bytes": 41683,
+   "closure_bytes": 124410,
+   "current_rss_bytes": 159875072,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 571,
+   "module": "pcc.frontends.cpp.class_result_copy",
+   "ast_bytes": 25664,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 161497088,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 572,
+   "module": "pcc.driver.cli_java_program",
+   "ast_bytes": 26410,
+   "closure_bytes": 38606236,
+   "current_rss_bytes": 504840192,
+   "peak_rss_bytes": 518946816
+  },
+  {
+   "index": 573,
+   "module": "pcc.backend.self_backend_aarch64_owned_stack",
+   "ast_bytes": 51103,
+   "closure_bytes": 961170,
+   "current_rss_bytes": 143753216,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 574,
+   "module": "itertools",
+   "ast_bytes": 51126,
+   "closure_bytes": 11665,
+   "current_rss_bytes": 159367168,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 575,
+   "module": "pcc.support.instantiation",
+   "ast_bytes": 28993,
+   "closure_bytes": 114206,
+   "current_rss_bytes": 151748608,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 576,
+   "module": "pcc.frontends.rust.inline_attributes",
+   "ast_bytes": 35445,
+   "closure_bytes": 45341,
+   "current_rss_bytes": 151289856,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 577,
+   "module": "pcc.frontends.c.passes.tbaa",
+   "ast_bytes": 48957,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 179601408,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 578,
+   "module": "pcc.frontends.c.codegen.c_direct_volatile",
+   "ast_bytes": 38127,
+   "closure_bytes": 117982,
+   "current_rss_bytes": 146898944,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 579,
+   "module": "base64",
+   "ast_bytes": 52586,
+   "closure_bytes": 5727,
+   "current_rss_bytes": 128368640,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 580,
+   "module": "pcc.frontends.c.codegen.c_varargs",
+   "ast_bytes": 37726,
+   "closure_bytes": 79415,
+   "current_rss_bytes": 154583040,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 581,
+   "module": "pcc.frontends.python.unicode_identifiers",
+   "ast_bytes": 48237,
+   "closure_bytes": 11065,
+   "current_rss_bytes": 137003008,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 582,
+   "module": "pcc.frontends.cpp.variadic_virtuals",
+   "ast_bytes": 40752,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 183140352,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 583,
+   "module": "pcc.backend.self_backend_module_symbols",
+   "ast_bytes": 30747,
+   "closure_bytes": 1404228,
+   "current_rss_bytes": 166445056,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 584,
+   "module": "pcc.frontends.python.codegen.frame_root_groups",
+   "ast_bytes": 37070,
+   "closure_bytes": 4158427,
+   "current_rss_bytes": 189431808,
+   "peak_rss_bytes": 225230848
+  },
+  {
+   "index": 585,
+   "module": "pcc.frontends.cpp.reinterpret_casts",
+   "ast_bytes": 22714,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 166789120,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 586,
+   "module": "pcc.frontends.java.source_member_types",
+   "ast_bytes": 34841,
+   "closure_bytes": 10027,
+   "current_rss_bytes": 154894336,
+   "peak_rss_bytes": 217366528
+  },
+  {
+   "index": 587,
+   "module": "pcc.frontends.python.codegen.vthread_tcp_frame",
+   "ast_bytes": 37370,
+   "closure_bytes": 1950324,
+   "current_rss_bytes": 168050688,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 588,
+   "module": "pcc.frontends.rust.visibility",
+   "ast_bytes": 34732,
+   "closure_bytes": 23510,
+   "current_rss_bytes": 150208512,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 589,
+   "module": "pcc.frontends.python.codegen.platform_directory",
+   "ast_bytes": 46810,
+   "closure_bytes": 1930516,
+   "current_rss_bytes": 161218560,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 590,
+   "module": "pcc.backend.ar_writer",
+   "ast_bytes": 43945,
+   "closure_bytes": 9093223,
+   "current_rss_bytes": 265093120,
+   "peak_rss_bytes": 290832384
+  },
+  {
+   "index": 591,
+   "module": "pcc.ir.optimization.text_tokens",
+   "ast_bytes": 42974,
+   "closure_bytes": 2884,
+   "current_rss_bytes": 128696320,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 592,
+   "module": "pcc.backend.self_backend_cache_identity",
+   "ast_bytes": 24148,
+   "closure_bytes": 431433,
+   "current_rss_bytes": 145686528,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 593,
+   "module": "pcc.backend.self_backend_aarch64_darwin_tail_calls",
+   "ast_bytes": 30456,
+   "closure_bytes": 7696931,
+   "current_rss_bytes": 221511680,
+   "peak_rss_bytes": 255721472
+  },
+  {
+   "index": 594,
+   "module": "pcc.frontends.python.codegen.linux_syscalls",
+   "ast_bytes": 49411,
+   "closure_bytes": 1931164,
+   "current_rss_bytes": 159940608,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 595,
+   "module": "pcc.frontends.python.ir_pass_pipeline",
+   "ast_bytes": 36753,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 485801984,
+   "peak_rss_bytes": 517963776
+  },
+  {
+   "index": 596,
+   "module": "pcc.frontends.cpp.class_template_partials",
+   "ast_bytes": 35115,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 162332672,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 597,
+   "module": "pcc.frontends.cpp.constructor_lists",
+   "ast_bytes": 19978,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 162185216,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 598,
+   "module": "pcc.frontends.cpp.dependent_template_values",
+   "ast_bytes": 26896,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 172687360,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 599,
+   "module": "pcc.backend.self_backend_literals",
+   "ast_bytes": 40149,
+   "closure_bytes": 7668,
+   "current_rss_bytes": 130170880,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 600,
+   "module": "pcc.backend.definition_linkage",
+   "ast_bytes": 25954,
+   "closure_bytes": 372799,
+   "current_rss_bytes": 137560064,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 601,
+   "module": "pcc.frontends.cpp.namespace_functions",
+   "ast_bytes": 19478,
+   "closure_bytes": 5180,
+   "current_rss_bytes": 131235840,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 602,
+   "module": "pcc.frontends.cpp.size_queries",
+   "ast_bytes": 25467,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 162234368,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 603,
+   "module": "pcc.backend.owned_object_emit",
+   "ast_bytes": 20294,
+   "closure_bytes": 9116648,
+   "current_rss_bytes": 252608512,
+   "peak_rss_bytes": 288702464
+  },
+  {
+   "index": 604,
+   "module": "pcc.frontends.python.codegen.self_module_contracts",
+   "ast_bytes": 13516,
+   "closure_bytes": 4809,
+   "current_rss_bytes": 457687040,
+   "peak_rss_bytes": 508542976
+  },
+  {
+   "index": 605,
+   "module": "pcc.backend.self_backend_targets",
+   "ast_bytes": 21280,
+   "closure_bytes": 8570542,
+   "current_rss_bytes": 259719168,
+   "peak_rss_bytes": 290930688
+  },
+  {
+   "index": 606,
+   "module": "pcc.frontends.cpp.type_traits_queries",
+   "ast_bytes": 26315,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 165773312,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 607,
+   "module": "pcc.frontends.c.passes.global_dce",
+   "ast_bytes": 31617,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 179126272,
+   "peak_rss_bytes": 217563136
+  },
+  {
+   "index": 608,
+   "module": "pcc.frontends.c.preprocessor_compat",
+   "ast_bytes": 9501,
+   "closure_bytes": 1045,
+   "current_rss_bytes": 118030336,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 609,
+   "module": "pcc.frontends.python.native_multi_artifact",
+   "ast_bytes": 31145,
+   "closure_bytes": 36399171,
+   "current_rss_bytes": 479903744,
+   "peak_rss_bytes": 508231680
+  },
+  {
+   "index": 610,
+   "module": "pcc.backend.self_backend_sysv_aggregates",
+   "ast_bytes": 42308,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 263159808,
+   "peak_rss_bytes": 290308096
+  },
+  {
+   "index": 611,
+   "module": "pcc.backend.self_backend_target_match",
+   "ast_bytes": 32047,
+   "closure_bytes": 5109,
+   "current_rss_bytes": 131088384,
+   "peak_rss_bytes": 217563136
+  },
+  {
+   "index": 612,
+   "module": "pcc.backend.self_backend_x86_dynamic_stack",
+   "ast_bytes": 32029,
+   "closure_bytes": 8552124,
+   "current_rss_bytes": 248479744,
+   "peak_rss_bytes": 290603008
+  },
+  {
+   "index": 613,
+   "module": "pcc.frontends.cpp.member_initialization",
+   "ast_bytes": 20318,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 159449088,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 614,
+   "module": "pcc.frontends.c.ast.ast_transforms",
+   "ast_bytes": 12523,
+   "closure_bytes": 118993,
+   "current_rss_bytes": 133070848,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 615,
+   "module": "concurrent",
+   "ast_bytes": 19209,
+   "closure_bytes": 13912,
+   "current_rss_bytes": 139280384,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 616,
+   "module": "io",
+   "ast_bytes": 38487,
+   "closure_bytes": 12899,
+   "current_rss_bytes": 141950976,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 617,
+   "module": "pcc.frontends.c.passes.ipo_boundary",
+   "ast_bytes": 27909,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 167313408,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 618,
+   "module": "pcc.frontends.c.passes.alloc_decision",
+   "ast_bytes": 18036,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 161693696,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 619,
+   "module": "pcc.frontends.rust.trait_hierarchy",
+   "ast_bytes": 36388,
+   "closure_bytes": 90006,
+   "current_rss_bytes": 150437888,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 620,
+   "module": "pcc.frontends.java.artifact",
+   "ast_bytes": 17898,
+   "closure_bytes": 9705161,
+   "current_rss_bytes": 268075008,
+   "peak_rss_bytes": 291160064
+  },
+  {
+   "index": 621,
+   "module": "multiprocessing",
+   "ast_bytes": 15314,
+   "closure_bytes": 10232,
+   "current_rss_bytes": 131366912,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 622,
+   "module": "pcc.backend.elf_host_exports",
+   "ast_bytes": 27886,
+   "closure_bytes": 8207981,
+   "current_rss_bytes": 224575488,
+   "peak_rss_bytes": 260341760
+  },
+  {
+   "index": 623,
+   "module": "pcc.driver.cli_rust_program",
+   "ast_bytes": 20282,
+   "closure_bytes": 39244519,
+   "current_rss_bytes": 499712000,
+   "peak_rss_bytes": 525680640
+  },
+  {
+   "index": 624,
+   "module": "pcc.frontends.python.import_alternatives",
+   "ast_bytes": 20814,
+   "closure_bytes": 164570,
+   "current_rss_bytes": 139001856,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 625,
+   "module": "pcc.frontends.java.source_construction_model",
+   "ast_bytes": 21389,
+   "closure_bytes": 2058850,
+   "current_rss_bytes": 184778752,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 626,
+   "module": "pcc.frontends.rust.character_literals",
+   "ast_bytes": 44519,
+   "closure_bytes": 2149,
+   "current_rss_bytes": 134496256,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 627,
+   "module": "pcc.frontends.cpp.const_casts",
+   "ast_bytes": 21723,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 165642240,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 628,
+   "module": "pcc.frontends.rust.attribute_strings",
+   "ast_bytes": 39767,
+   "closure_bytes": 834,
+   "current_rss_bytes": 134021120,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 629,
+   "module": "pcc.frontends.cpp.primary_default_base",
+   "ast_bytes": 22041,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 166526976,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 630,
+   "module": "pcc.frontends.python.py_ast_contract",
+   "ast_bytes": 28949,
+   "closure_bytes": 251,
+   "current_rss_bytes": 109412352,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 631,
+   "module": "tomllib._re",
+   "ast_bytes": 21220,
+   "closure_bytes": 603955,
+   "current_rss_bytes": 144015360,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 632,
+   "module": "pcc.frontends.cpp.template_abi",
+   "ast_bytes": 30282,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 163708928,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 633,
+   "module": "pcc.frontends.java.source_throw_model",
+   "ast_bytes": 14297,
+   "closure_bytes": 49300,
+   "current_rss_bytes": 179175424,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 634,
+   "module": "pcc.frontends.c.codegen.c_asm",
+   "ast_bytes": 30854,
+   "closure_bytes": 119681,
+   "current_rss_bytes": 145571840,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 635,
+   "module": "pcc.frontends.python.codegen.builtin_exceptions",
+   "ast_bytes": 20723,
+   "closure_bytes": 1848,
+   "current_rss_bytes": 130039808,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 636,
+   "module": "pcc.frontends.rust.certification",
+   "ast_bytes": 23961,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 273104896,
+   "peak_rss_bytes": 309968896
+  },
+  {
+   "index": 637,
+   "module": "pcc.frontends.python.codegen.dynamic_type_lowering",
+   "ast_bytes": 23914,
+   "closure_bytes": 2092049,
+   "current_rss_bytes": 195297280,
+   "peak_rss_bytes": 219054080
+  },
+  {
+   "index": 638,
+   "module": "pcc.driver.cli_shared_paths",
+   "ast_bytes": 25633,
+   "closure_bytes": 354074,
+   "current_rss_bytes": 136495104,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 639,
+   "module": "pcc.frontends.python.codegen.windows_platform",
+   "ast_bytes": 33522,
+   "closure_bytes": 1930647,
+   "current_rss_bytes": 152731648,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 640,
+   "module": "pcc.frontends.c.c_libc_registry",
+   "ast_bytes": 27974,
+   "closure_bytes": 40009,
+   "current_rss_bytes": 149258240,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 641,
+   "module": "pcc.frontends.python.preload_delta_worker",
+   "ast_bytes": 20569,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 477216768,
+   "peak_rss_bytes": 508870656
+  },
+  {
+   "index": 642,
+   "module": "pcc.tools.compiler_identity",
+   "ast_bytes": 25374,
+   "closure_bytes": 257328,
+   "current_rss_bytes": 131678208,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 643,
+   "module": "pcc.backend.gpu_dispatch",
+   "ast_bytes": 21923,
+   "closure_bytes": 360519,
+   "current_rss_bytes": 149684224,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 644,
+   "module": "pcc.package.compat",
+   "ast_bytes": 17810,
+   "closure_bytes": 23573,
+   "current_rss_bytes": 139411456,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 645,
+   "module": "pcc.frontends.cpp.character_literals",
+   "ast_bytes": 16939,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 157974528,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 646,
+   "module": "pcc.frontends.java.source_local_inference",
+   "ast_bytes": 21365,
+   "closure_bytes": 43748,
+   "current_rss_bytes": 152207360,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 647,
+   "module": "pcc.frontends.cpp.class_result_effects",
+   "ast_bytes": 19088,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 163069952,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 648,
+   "module": "pcc.frontends.cpp.class_result_body",
+   "ast_bytes": 18846,
+   "closure_bytes": 121104,
+   "current_rss_bytes": 140738560,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 649,
+   "module": "pcc.frontends.cpp.friend_classes",
+   "ast_bytes": 18163,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 156549120,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 650,
+   "module": "pcc.frontends.cpp.assertions",
+   "ast_bytes": 22845,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 161677312,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 651,
+   "module": "pcc.frontends.go.strings",
+   "ast_bytes": 25598,
+   "closure_bytes": 7253,
+   "current_rss_bytes": 135446528,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 652,
+   "module": "pcc.frontends.rust.standard_enums",
+   "ast_bytes": 26052,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 283688960,
+   "peak_rss_bytes": 310050816
+  },
+  {
+   "index": 653,
+   "module": "pcc.frontends.cpp.class_result_declarations",
+   "ast_bytes": 19700,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 168132608,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 654,
+   "module": "pcc.frontends.go.records",
+   "ast_bytes": 22997,
+   "closure_bytes": 34637,
+   "current_rss_bytes": 167739392,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 655,
+   "module": "pcc.frontends.cpp.operators",
+   "ast_bytes": 18661,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 158367744,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 656,
+   "module": "pcc.backend.macho_internal_inputs",
+   "ast_bytes": 20502,
+   "closure_bytes": 1222189,
+   "current_rss_bytes": 150241280,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 657,
+   "module": "pcc.frontends.rust.arrays",
+   "ast_bytes": 19119,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 269697024,
+   "peak_rss_bytes": 310116352
+  },
+  {
+   "index": 658,
+   "module": "pcc.frontends.cpp.inline_methods",
+   "ast_bytes": 16315,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 159989760,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 659,
+   "module": "pcc.frontends.rust.targets",
+   "ast_bytes": 16494,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 268042240,
+   "peak_rss_bytes": 310394880
+  },
+  {
+   "index": 660,
+   "module": "fcntl",
+   "ast_bytes": 18814,
+   "closure_bytes": 77080,
+   "current_rss_bytes": 130547712,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 661,
+   "module": "pcc.backend.self_backend_call_flags",
+   "ast_bytes": 14748,
+   "closure_bytes": 4664,
+   "current_rss_bytes": 124452864,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 662,
+   "module": "pcc.frontends.cpp.driver",
+   "ast_bytes": 13143,
+   "closure_bytes": 539208,
+   "current_rss_bytes": 139460608,
+   "peak_rss_bytes": 217366528
+  },
+  {
+   "index": 663,
+   "module": "pcc.frontends.rust.iteration",
+   "ast_bytes": 18238,
+   "closure_bytes": 52699,
+   "current_rss_bytes": 144883712,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 664,
+   "module": "typing",
+   "ast_bytes": 20601,
+   "closure_bytes": 15704,
+   "current_rss_bytes": 141443072,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 665,
+   "module": "pcc",
+   "ast_bytes": 9912,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 454066176,
+   "peak_rss_bytes": 516292608
+  },
+  {
+   "index": 666,
+   "module": "importlib",
+   "ast_bytes": 15151,
+   "closure_bytes": 2918,
+   "current_rss_bytes": 131760128,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 667,
+   "module": "pcc.backend.self_backend_aarch64_owned_cset",
+   "ast_bytes": 39551,
+   "closure_bytes": 967817,
+   "current_rss_bytes": 138018816,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 668,
+   "module": "pcc.frontends.java.integer_semantics",
+   "ast_bytes": 21932,
+   "closure_bytes": 1934402,
+   "current_rss_bytes": 152223744,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 669,
+   "module": "pcc.stdlib._structseq",
+   "ast_bytes": 19183,
+   "closure_bytes": 52763,
+   "current_rss_bytes": 128679936,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 670,
+   "module": "pcc.package",
+   "ast_bytes": 10575,
+   "closure_bytes": 10823736,
+   "current_rss_bytes": 254099456,
+   "peak_rss_bytes": 310345728
+  },
+  {
+   "index": 671,
+   "module": "pcc.backend.linux_thread_intrinsics",
+   "ast_bytes": 3640,
+   "closure_bytes": 558,
+   "current_rss_bytes": 108593152,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 672,
+   "module": "shlex",
+   "ast_bytes": 21244,
+   "closure_bytes": 2016,
+   "current_rss_bytes": 130908160,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 673,
+   "module": "pcc.frontends.python.symbol_names",
+   "ast_bytes": 12080,
+   "closure_bytes": 2142,
+   "current_rss_bytes": 128008192,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 674,
+   "module": "pcc.frontends.python.codegen.static_object_operands",
+   "ast_bytes": 13044,
+   "closure_bytes": 2086374,
+   "current_rss_bytes": 178470912,
+   "peak_rss_bytes": 219201536
+  },
+  {
+   "index": 675,
+   "module": "pcc.analysis.ownership.flow",
+   "ast_bytes": 15588,
+   "closure_bytes": 45969,
+   "current_rss_bytes": 144637952,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 676,
+   "module": "pcc.backend.macho_exports",
+   "ast_bytes": 24852,
+   "closure_bytes": 364249,
+   "current_rss_bytes": 141885440,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 677,
+   "module": "pcc.frontends.go",
+   "ast_bytes": 8210,
+   "closure_bytes": 3139562,
+   "current_rss_bytes": 229933056,
+   "peak_rss_bytes": 282411008
+  },
+  {
+   "index": 678,
+   "module": "pcc.frontends.c.passes.ssa_sccp",
+   "ast_bytes": 16319,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 163266560,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 679,
+   "module": "pcc.frontends.c.passes.ssa_loop_phi",
+   "ast_bytes": 16366,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 165314560,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 680,
+   "module": "pcc.frontends.c.codegen.c_expression_flow",
+   "ast_bytes": 20944,
+   "closure_bytes": 2131221,
+   "current_rss_bytes": 157024256,
+   "peak_rss_bytes": 217415680
+  },
+  {
+   "index": 681,
+   "module": "pcc.frontends.go.runes",
+   "ast_bytes": 19997,
+   "closure_bytes": 4910,
+   "current_rss_bytes": 128385024,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 682,
+   "module": "collections.abc",
+   "ast_bytes": 15249,
+   "closure_bytes": 10433,
+   "current_rss_bytes": 134873088,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 683,
+   "module": "pcc.frontends.python.codegen.ir_decl_helpers",
+   "ast_bytes": 19989,
+   "closure_bytes": 1978102,
+   "current_rss_bytes": 185384960,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 684,
+   "module": "pcc.ir.optimization.driver",
+   "ast_bytes": 19426,
+   "closure_bytes": 808133,
+   "current_rss_bytes": 140443648,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 685,
+   "module": "pcc.backend.self_backend_dispatch",
+   "ast_bytes": 9824,
+   "closure_bytes": 8575330,
+   "current_rss_bytes": 239173632,
+   "peak_rss_bytes": 290963456
+  },
+  {
+   "index": 686,
+   "module": "pcc.frontends.c.passes",
+   "ast_bytes": 5313,
+   "closure_bytes": 2533819,
+   "current_rss_bytes": 138002432,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 687,
+   "module": "pcc.frontends.rust.crate_policy",
+   "ast_bytes": 9447,
+   "closure_bytes": 23781,
+   "current_rss_bytes": 138608640,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 688,
+   "module": "pcc.frontends.cpp.class_result_frontend",
+   "ast_bytes": 12379,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 155942912,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 689,
+   "module": "traceback",
+   "ast_bytes": 10477,
+   "closure_bytes": 53674,
+   "current_rss_bytes": 124780544,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 690,
+   "module": "pcc.driver.cli_language_entry",
+   "ast_bytes": 11519,
+   "closure_bytes": 3937,
+   "current_rss_bytes": 126074880,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 691,
+   "module": "pcc.frontends.c.passes.lower_expect",
+   "ast_bytes": 15609,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 161480704,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 692,
+   "module": "operator",
+   "ast_bytes": 24146,
+   "closure_bytes": 71121,
+   "current_rss_bytes": 143458304,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 693,
+   "module": "contextlib",
+   "ast_bytes": 9644,
+   "closure_bytes": 8711,
+   "current_rss_bytes": 131284992,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 694,
+   "module": "pcc.frontends.python.codegen.layer1",
+   "ast_bytes": 5363,
+   "closure_bytes": 36395658,
+   "current_rss_bytes": 479264768,
+   "peak_rss_bytes": 523239424
+  },
+  {
+   "index": 695,
+   "module": "runpy",
+   "ast_bytes": 6237,
+   "closure_bytes": 3461,
+   "current_rss_bytes": 117309440,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 696,
+   "module": "pcc.frontends.c.passes.ssa_gvn",
+   "ast_bytes": 12359,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 160251904,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 697,
+   "module": "pcc.backend.self_backend_aarch64_owned_compare",
+   "ast_bytes": 26840,
+   "closure_bytes": 965504,
+   "current_rss_bytes": 135168000,
+   "peak_rss_bytes": 217563136
+  },
+  {
+   "index": 698,
+   "module": "pcc.backend.self_backend_aarch64_owned_zero_branch",
+   "ast_bytes": 27270,
+   "closure_bytes": 965495,
+   "current_rss_bytes": 141688832,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 699,
+   "module": "pcc.frontends.python.codegen.class_alias_lowering",
+   "ast_bytes": 13378,
+   "closure_bytes": 193519,
+   "current_rss_bytes": 165806080,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 700,
+   "module": "pcc.frontends.cpp.class_result_guards",
+   "ast_bytes": 10129,
+   "closure_bytes": 121830,
+   "current_rss_bytes": 136429568,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 701,
+   "module": "pcc.frontends.c.passes.ssa_bootstrap",
+   "ast_bytes": 11656,
+   "closure_bytes": 2417763,
+   "current_rss_bytes": 166789120,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 702,
+   "module": "platform",
+   "ast_bytes": 9468,
+   "closure_bytes": 241803,
+   "current_rss_bytes": 134086656,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 703,
+   "module": "pcc.frontends.cpp.type_queries",
+   "ast_bytes": 9220,
+   "closure_bytes": 3452,
+   "current_rss_bytes": 126484480,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 704,
+   "module": "pcc.frontends.c.parse.plyparser",
+   "ast_bytes": 9610,
+   "closure_bytes": 10013,
+   "current_rss_bytes": 135266304,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 705,
+   "module": "pcc.backend.owned_pe_link",
+   "ast_bytes": 14453,
+   "closure_bytes": 9116446,
+   "current_rss_bytes": 250806272,
+   "peak_rss_bytes": 288243712
+  },
+  {
+   "index": 706,
+   "module": "pcc.backend.self_backend_terminator_dispatch",
+   "ast_bytes": 12435,
+   "closure_bytes": 1437444,
+   "current_rss_bytes": 142491648,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 707,
+   "module": "pcc.frontends.c.ssa",
+   "ast_bytes": 5258,
+   "closure_bytes": 1112358,
+   "current_rss_bytes": 126353408,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 708,
+   "module": "pcc.frontends.cpp.member_template_substitution",
+   "ast_bytes": 7594,
+   "closure_bytes": 2319261,
+   "current_rss_bytes": 152092672,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 709,
+   "module": "pcc.backend.self_backend_aarch64_owned_arith",
+   "ast_bytes": 22395,
+   "closure_bytes": 964306,
+   "current_rss_bytes": 134332416,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 710,
+   "module": "pcc.frontends.python.codegen.bootstrap_trace",
+   "ast_bytes": 7801,
+   "closure_bytes": 353267,
+   "current_rss_bytes": 131579904,
+   "peak_rss_bytes": 217481216
+  },
+  {
+   "index": 711,
+   "module": "pcc.frontends.c.codegen.c_declaration_state",
+   "ast_bytes": 7785,
+   "closure_bytes": 25438,
+   "current_rss_bytes": 134184960,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 712,
+   "module": "logging",
+   "ast_bytes": 11526,
+   "closure_bytes": 9733,
+   "current_rss_bytes": 131350528,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 713,
+   "module": "pcc.backend.self_backend_instruction_dispatch",
+   "ast_bytes": 8711,
+   "closure_bytes": 1427383,
+   "current_rss_bytes": 140886016,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 714,
+   "module": "pcc.frontends.go.runtime_provider",
+   "ast_bytes": 6567,
+   "closure_bytes": 21202,
+   "current_rss_bytes": 131678208,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 715,
+   "module": "pcc.frontends.java",
+   "ast_bytes": 5343,
+   "closure_bytes": 10731890,
+   "current_rss_bytes": 246759424,
+   "peak_rss_bytes": 303202304
+  },
+  {
+   "index": 716,
+   "module": "pcc.analysis.ownership.places",
+   "ast_bytes": 8978,
+   "closure_bytes": 35614,
+   "current_rss_bytes": 143671296,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 717,
+   "module": "stat",
+   "ast_bytes": 12252,
+   "closure_bytes": 10446,
+   "current_rss_bytes": 125534208,
+   "peak_rss_bytes": 217366528
+  },
+  {
+   "index": 718,
+   "module": "pcc.driver.native_provisioning",
+   "ast_bytes": 7645,
+   "closure_bytes": 407106,
+   "current_rss_bytes": 136101888,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 719,
+   "module": "pcc.backend.self_backend_float_bits",
+   "ast_bytes": 4641,
+   "closure_bytes": 81321,
+   "current_rss_bytes": 124469248,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 720,
+   "module": "pcc.frontends.python.codegen.layer1_constants",
+   "ast_bytes": 5402,
+   "closure_bytes": 2335,
+   "current_rss_bytes": 110428160,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 721,
+   "module": "pcc.frontends.python.thread_runtime_config",
+   "ast_bytes": 6743,
+   "closure_bytes": 353422,
+   "current_rss_bytes": 132120576,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 722,
+   "module": "msvcrt",
+   "ast_bytes": 9470,
+   "closure_bytes": 56790,
+   "current_rss_bytes": 124649472,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 723,
+   "module": "pcc.backend.self_backend_aarch64_darwin_symbols",
+   "ast_bytes": 10639,
+   "closure_bytes": 1411988,
+   "current_rss_bytes": 143572992,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 724,
+   "module": "pcc.frontends.rust.conditional_patterns",
+   "ast_bytes": 5399,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 249675776,
+   "peak_rss_bytes": 310165504
+  },
+  {
+   "index": 725,
+   "module": "pcc.ir.support",
+   "ast_bytes": 2658,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104660992,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 726,
+   "module": "pcc.frontends.python.codegen.module_name_lowering",
+   "ast_bytes": 7745,
+   "closure_bytes": 1980639,
+   "current_rss_bytes": 181436416,
+   "peak_rss_bytes": 217546752
+  },
+  {
+   "index": 727,
+   "module": "pcc.__main__",
+   "ast_bytes": 5270,
+   "closure_bytes": 45680558,
+   "current_rss_bytes": 557760512,
+   "peak_rss_bytes": 600391680
+  },
+  {
+   "index": 728,
+   "module": "keyword",
+   "ast_bytes": 6755,
+   "closure_bytes": 2272,
+   "current_rss_bytes": 118767616,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 729,
+   "module": "pcc.frontends.python.codegen.errors",
+   "ast_bytes": 3357,
+   "closure_bytes": 2647,
+   "current_rss_bytes": 122257408,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 730,
+   "module": "pcc.frontends.c.parse",
+   "ast_bytes": 3061,
+   "closure_bytes": 1288523,
+   "current_rss_bytes": 141885440,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 731,
+   "module": "pcc.backend.self_backend_x86_64_windows",
+   "ast_bytes": 1859,
+   "closure_bytes": 8554604,
+   "current_rss_bytes": 225329152,
+   "peak_rss_bytes": 290209792
+  },
+  {
+   "index": 732,
+   "module": "numbers",
+   "ast_bytes": 4396,
+   "closure_bytes": 8715,
+   "current_rss_bytes": 116981760,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 733,
+   "module": "pcc.frontends.rust.std_output",
+   "ast_bytes": 2721,
+   "closure_bytes": 1940344,
+   "current_rss_bytes": 141393920,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 734,
+   "module": "pcc.diagnostics.pass_explain",
+   "ast_bytes": 9888,
+   "closure_bytes": 74568,
+   "current_rss_bytes": 136740864,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 735,
+   "module": "bisect",
+   "ast_bytes": 9804,
+   "closure_bytes": 4090,
+   "current_rss_bytes": 130908160,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 736,
+   "module": "pcc.frontends.python.unsafe_intrinsic_policy",
+   "ast_bytes": 3491,
+   "closure_bytes": 293,
+   "current_rss_bytes": 108003328,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 737,
+   "module": "binascii",
+   "ast_bytes": 5567,
+   "closure_bytes": 1115,
+   "current_rss_bytes": 121569280,
+   "peak_rss_bytes": 217497600
+  },
+  {
+   "index": 738,
+   "module": "pcc.frontends.java.diagnostics",
+   "ast_bytes": 2833,
+   "closure_bytes": 1921,
+   "current_rss_bytes": 120537088,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 739,
+   "module": "pcc.frontends.cpp.exception_specifications",
+   "ast_bytes": 4533,
+   "closure_bytes": 3560,
+   "current_rss_bytes": 129613824,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 740,
+   "module": "decimal",
+   "ast_bytes": 2004,
+   "closure_bytes": 1075,
+   "current_rss_bytes": 114884608,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 741,
+   "module": "weakref",
+   "ast_bytes": 1864,
+   "closure_bytes": 124410,
+   "current_rss_bytes": 117178368,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 742,
+   "module": "pcc.backend.aarch64_fp_immediates",
+   "ast_bytes": 3701,
+   "closure_bytes": 1515,
+   "current_rss_bytes": 123240448,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 743,
+   "module": "pcc.frontends.rust.editions",
+   "ast_bytes": 3055,
+   "closure_bytes": 11393552,
+   "current_rss_bytes": 252723200,
+   "peak_rss_bytes": 306462720
+  },
+  {
+   "index": 744,
+   "module": "pcc.driver.python_target",
+   "ast_bytes": 2925,
+   "closure_bytes": 1891,
+   "current_rss_bytes": 108412928,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 745,
+   "module": "pcc.frontends.rust.loops",
+   "ast_bytes": 1739,
+   "closure_bytes": 19374,
+   "current_rss_bytes": 126894080,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 746,
+   "module": "pcc.stdlib",
+   "ast_bytes": 1226,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104726528,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 747,
+   "module": "pcc.frontends.cpp",
+   "ast_bytes": 1421,
+   "closure_bytes": 2391590,
+   "current_rss_bytes": 139542528,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 748,
+   "module": "pcc.analysis.ownership",
+   "ast_bytes": 1900,
+   "closure_bytes": 58936,
+   "current_rss_bytes": 118521856,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 749,
+   "module": "pcc.frontends.python.codegen",
+   "ast_bytes": 1026,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104710144,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 750,
+   "module": "pcc.frontends.python.private_names",
+   "ast_bytes": 3738,
+   "closure_bytes": 719,
+   "current_rss_bytes": 119341056,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 751,
+   "module": "tomllib",
+   "ast_bytes": 1096,
+   "closure_bytes": 656970,
+   "current_rss_bytes": 124551168,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 752,
+   "module": "pcc.frontends.cpp.diagnostics",
+   "ast_bytes": 3563,
+   "closure_bytes": 1446,
+   "current_rss_bytes": 122044416,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 753,
+   "module": "pcc.ir",
+   "ast_bytes": 726,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104677376,
+   "peak_rss_bytes": 217432064
+  },
+  {
+   "index": 754,
+   "module": "pcc.frontends.python",
+   "ast_bytes": 650,
+   "closure_bytes": 2,
+   "current_rss_bytes": 101892096,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 755,
+   "module": "pcc.frontends.c.ply",
+   "ast_bytes": 797,
+   "closure_bytes": 461,
+   "current_rss_bytes": 104808448,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 756,
+   "module": "pcc.ir.optimization",
+   "ast_bytes": 472,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104726528,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 757,
+   "module": "pcc.analysis",
+   "ast_bytes": 452,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104710144,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 758,
+   "module": "pcc.frontends",
+   "ast_bytes": 422,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104759296,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 759,
+   "module": "pcc.driver",
+   "ast_bytes": 414,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104857600,
+   "peak_rss_bytes": 217530368
+  },
+  {
+   "index": 760,
+   "module": "pcc.frontends.c",
+   "ast_bytes": 412,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104726528,
+   "peak_rss_bytes": 217399296
+  },
+  {
+   "index": 761,
+   "module": "pcc.support",
+   "ast_bytes": 394,
+   "closure_bytes": 2,
+   "current_rss_bytes": 104726528,
+   "peak_rss_bytes": 217448448
+  },
+  {
+   "index": 762,
+   "module": "urllib",
+   "ast_bytes": 383,
+   "closure_bytes": 2,
+   "current_rss_bytes": 102006784,
+   "peak_rss_bytes": 217513984
+  },
+  {
+   "index": 763,
+   "module": "pcc.frontends.c.codegen",
+   "ast_bytes": 123,
+   "closure_bytes": 2,
+   "current_rss_bytes": 102989824,
+   "peak_rss_bytes": 217464832
+  },
+  {
+   "index": 764,
+   "module": "pcc.frontends.c.ast",
+   "ast_bytes": 119,
+   "closure_bytes": 2,
+   "current_rss_bytes": 102924288,
+   "peak_rss_bytes": 217382912
+  },
+  {
+   "index": 765,
+   "module": "pcc.frontends.c.lex",
+   "ast_bytes": 119,
+   "closure_bytes": 2,
+   "current_rss_bytes": 103038976,
+   "peak_rss_bytes": 217382912
+  }
+ ]
+}

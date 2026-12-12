@@ -21,7 +21,6 @@ def _strict_find_ir(source, module_name, tmp_path):
 
     module = infer_module(parse_and_lift(source, module_name + ".py", module_name))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     (tmp_path / (module_name + ".py.txt")).write_text(source, encoding="utf-8")
@@ -85,7 +84,6 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
             function = next(node for node in module.body if isinstance(node, FuncDef) and node.name == "selected")
             expression = next(node.value for node in function.body if isinstance(node, Return))
             codegen = L1CodeGen(module, ir_scaffold_mode="on")
-            codegen._strict_no_libpython = True
             codegen._prefer_native_callable_values = True
             text = codegen.generate(module)
             assert isinstance(text, str)

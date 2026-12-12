@@ -44,10 +44,16 @@ def test_guarded_count_publishes_both_results_before_cleanup(context):
             stored = re.search(r'store ptr ' + re.escape(box.group(1)) + r', ptr (%[-\w.]+)', box.group(2))
             assert stored is not None
             output = stored.group(1)
-            assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr ' + re.escape(output) + r'\)', body)
-        for lookup in re.finditer(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_getattr\([^\n]*\n([^\n]+)', body):
+            # The generic arm loads the method and publishes its result
+            # into the same output root.
+            assert re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\n\s+store ptr \1, ptr ' + re.escape(output) + r'(?![-\w.])', body)
+        assert not re.search(r'\bcall[^\n]*@py_obj_getattr\(', body)
+        lookups = list(re.finditer(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_load_method\([^\n]*\n([^\n]+)', body))
+        assert lookups
+        for lookup in lookups:
             assert 'store ptr ' + lookup.group(1) in lookup.group(2)
-        assert re.search(r'@pcc_gc_foreign_lease_acquire\(ptr %dyn.count.receiver', body)
+        # One collector: no address lease is taken (item 2 (d)).
+        assert not re.search(r'@pcc_gc_foreign_lease_acquire\(ptr %dyn.count.receiver', body)
         # The common root is reloaded only after receiver retirement; a pointer
         # PHI from the two branches would cross that fallible cleanup interval.
         assert re.search(r'@pcc_gc_store_root\(ptr %dyn.count.receiver[^\n]*ptr null\)', body)

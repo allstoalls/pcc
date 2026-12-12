@@ -2,12 +2,10 @@
 
 When a new exception is raised inside an ``except`` handler, CPython sets the
 new exception's ``__context__`` to the exception being handled (implicit
-chaining). pcc clears the TLS exception slot at handler entry
-(``py_clear_exception``) and tracks the active handler exception only in the
-frontend's ``_active_handler_excs`` stack, so the runtime ``py_raise``
-auto-chain (which reads TLS) never fires. The raise-statement lowering
-(``exception_lowering.py``) now sets ``__context__`` explicitly from the active
-handler exception via ``py_exc_set_context``.
+chaining). Handler entry pushes the handled exception on the runtime's
+handled-context stack (``py_handled_context_push``) and every handler exit
+pops it (``py_handled_context_pop``); ``py_raise`` sets the implicit
+``__context__`` from the top of that stack.
 
 Cases covered:
   - new exception raised inside a handler -> __context__ is the handled exc
@@ -20,6 +18,7 @@ Cases covered:
 from __future__ import annotations
 
 import inspect
+import re
 import subprocess
 import sys
 import textwrap
@@ -96,7 +95,13 @@ def test_handler_codegen_scopes_active_context_to_function_boundary():
         ).ExceptionLoweringMixin
     )
     assert 'getattr(self, "_active_handler_excs"' not in exception_source
-    assert "active_excs.append((self.current_function, handler_exc))" in exception_source
+    # Each handler scope binds a new stack whose entry names its owner
+    # function, and restores the saved stack on exit; the outer stack is
+    # never mutated in place.
+    assert "_active_handler_excs.append(" not in exception_source
+    assert "self._active_handler_excs = list(saved_active) + [" in exception_source
+    assert "(self.current_function, handler_exc, handler_slot)" in exception_source
+    assert "self._active_handler_excs = saved_active\n" in exception_source
 
     source = textwrap.dedent(
         """
@@ -111,12 +116,16 @@ def test_handler_codegen_scopes_active_context_to_function_boundary():
     ast_mod = parse_and_lift(source, "<handler-stack-probe>", "handler_stack_probe")
     typed = type_infer.infer_module(ast_mod)
     ir_text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
-    context_calls = [
-        line
-        for line in ir_text.splitlines()
-        if "call " in line and "py_exc_set_context" in line
-    ]
-    assert len(context_calls) == 1
+    # The except-clause match and the handler body each push a scope node,
+    # and each node is popped on its exits. py_raise takes the context from
+    # the runtime stack, so the raise outside the handler sees none and no
+    # raise sets a context itself.
+    nodes = re.findall(r"@py_handled_context_push\(ptr (%[-.\w]+),", ir_text)
+    assert len(nodes) == 2, nodes
+    for node in nodes:
+        assert "@py_handled_context_pop(ptr " + node + ")" in ir_text, node
+    assert not any("call " in line and "py_exc_set_context" in line
+                   for line in ir_text.splitlines())
 
 
 @pytest.mark.parametrize("runtime_cc", [None], ids=["port"])
@@ -128,7 +137,7 @@ def test_exception_context_chaining_matches_cpython(tmp_path, monkeypatch, runti
     src.write_text(PROGRAM, encoding="utf-8")
     compile_python(
         str(src), str(exe),
-        ir_scaffold_mode="on", libpython_mode="off", backend="self",
+        ir_scaffold_mode="on", backend="self",
     )
     cpython = subprocess.run(
         [sys.executable, str(src)], capture_output=True, text=True, timeout=30,

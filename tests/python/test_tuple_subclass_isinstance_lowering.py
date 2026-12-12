@@ -14,7 +14,6 @@ from pcc.frontends.python.type_infer import infer_module
 def emit(source):
     module = infer_module(parse_and_lift(source, 'tuple_identity.py', 'tuple_identity'))
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    generator._strict_no_libpython = True
     return str(generator.generate())
 
 
@@ -56,7 +55,6 @@ def test_original_time_fixture_tuple_identity_uses_runtime_predicate():
     module = infer_module(modules[1], external_exports={'time': exports['time']},
                           derived_class_map=derived)
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    generator._strict_no_libpython = True
     generator._native_module_exports = exports
     generator._prefer_native_callable_values = True
     generator._module_source_path = str(fixture)

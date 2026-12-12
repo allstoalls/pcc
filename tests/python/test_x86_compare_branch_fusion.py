@@ -68,3 +68,11 @@ def test_32_bit_and_zeroed_scratch_compares():
 ])
 def test_shapes_that_must_stay(lines):
     assert _fuse_x86_compare_branches(lines) == lines
+
+
+def test_sparse_compare_keeps_labels_and_whitespace():
+    lines = ["", ".Lsetup:", "  call reset", "  lea r10, QWORD PTR [rbp - 8]",
+             "\t mov r11, -3  ", "\t cmp r10, r11  ", "\t jne .Ldone  ",
+             "  ret", ".Ldone:"]
+    assert _fuse_x86_compare_branches(lines) == lines[:4] + [
+        "  cmp r10, -3", *lines[6:]]

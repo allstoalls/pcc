@@ -297,6 +297,65 @@ class ExprHelperLoweringMixin:
         self._gc_release_if_owned(value, expr)
         return unboxed
 
+    def _emit_range_bound_i64(self, expr: Expr) -> ir.Value:
+        """A ``range()`` argument as ``i64`` for a native range loop. An int
+        is converted directly; any other value goes through the index
+        protocol, as range_new's PyNumber_Index does: ``__index__`` (an int
+        subclass's included), or CPython's "'X' object cannot be
+        interpreted as an integer". An int too large for the loop's 64-bit
+        counter raises OverflowError (py_index_i64 would clamp it, the
+        slice-index rule, and the loop would silently count wrong values).
+        """
+        if isinstance(expr, (IntLit, BoolLit)) or isinstance(expr.ty, (IntType, BoolType)):
+            return self._emit_expr_as_i64(expr)
+        value = self._emit_expr(expr)
+        if value in self._cpy_values:
+            return self.builder.call(
+                self.runtime["py_cpy_to_i64"], [value], name=self._fresh("cpy.to_i64"),
+            )
+        if self._ir_type_matches(value.type, _I64):
+            # A machine integer already (an explicit i64 projection).
+            return value
+        boxed = value
+        if isinstance(value.type, ir.PointerType):
+            owned = (value,) if self._owned_release_needed(value, expr) else ()
+        else:
+            # An unboxed float: box it for the protocol's TypeError.
+            boxed = marshal.marshal_to_object(self.builder, self.module, self.runtime, value, expr.ty)
+            owned = (boxed,)
+        result = self.builder.call(
+            self.runtime["py_range_bound_i64"], [boxed], name=self._fresh("range.bound.index"),
+        )
+        self._emit_post_call_err_check(getattr(expr, "span", None), release_on_error=owned)
+        for held in owned:
+            self._gc_release(held)
+        return result
+
+    def _range_call_is_native(self, call) -> bool:
+        """Whether a loop over this range(...) call counts natively: one to
+        three plain positional arguments. Any other call (keywords, a
+        wrong count, an unpacked argument) makes the range object, which
+        raises range()'s TypeError when the loop starts."""
+        return (
+            not call.kwargs
+            and 1 <= len(call.args) <= 3
+            and not self._has_starred_unpack(call.args)
+            and self._split_starstar_kwargs_unpack(call.args) is None
+        )
+
+    def _emit_range_step_i64(self, expr: Expr) -> ir.Value:
+        """range()'s step for a native range loop: the bound, then
+        range_new's ValueError when it is 0 (a constant non-zero step needs
+        no check)."""
+        step = self._emit_range_bound_i64(expr)
+        if isinstance(step, ir.Constant) and step.value != 0:
+            return step
+        checked = self.builder.call(
+            self.runtime["py_range_check_step"], [step], name=self._fresh("range.step.checked"),
+        )
+        self._emit_post_call_err_check(getattr(expr, "span", None))
+        return checked
+
     def _emit_expr_as_i64(self, expr: Expr) -> ir.Value:
         """Emit an expression and coerce the result to ``i64``.
 
@@ -309,7 +368,7 @@ class ExprHelperLoweringMixin:
         if isinstance(expr, BoolLit):
             return ir.Constant(_I64, 1 if bool(expr.value) else 0)
         value = self._emit_expr(expr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return self.builder.call(
                 self.runtime["py_cpy_to_i64"],
                 [value],

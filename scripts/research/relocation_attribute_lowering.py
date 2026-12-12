@@ -151,7 +151,6 @@ def run(repo, *, ir_output=None):
             or isinstance(node, py_ast.ClassDef) and node.name == "Relocation"
         )))
         generator = L1CodeGen(selected, ir_scaffold_mode="on")
-        generator._strict_no_libpython = True
         generator._prefer_native_callable_values = True
         generator._module_source_path = str(paths[index])
         generator._skip_program_main = True
@@ -166,7 +165,7 @@ def run(repo, *, ir_output=None):
         verify_parsed_module(parse_self_backend_module(generated))
         counts = Counter(re.findall(r"call [^@\n]*@\"?([^\" (]+)", body))
         flags = {key: bool(getattr(generator, key, False)) for key in (
-            "_strict_no_libpython", "_prefer_native_callable_values",
+            "_prefer_native_callable_values",
             "_runtime_port_module", "_freestanding_module", "_module_uses_raw_int_scaffold",
         )}
         results[label] = {

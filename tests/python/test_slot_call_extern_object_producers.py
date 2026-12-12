@@ -13,7 +13,6 @@ from pcc.frontends.python.type_infer import infer_module
 def _emit(source, pointer_lane=None):
     module = infer_module(parse_and_lift(source, "extern_publication.py", "extern_publication"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     if pointer_lane == "__pcc_runtime_port__":
         codegen._runtime_port_module = True
     elif pointer_lane == "__pcc_freestanding__":
@@ -86,7 +85,11 @@ def test_annotation_does_not_turn_a_raw_result_into_an_object_owner():
     assert "extern.raw_address.addr" in text
     call = re.search(r"^  (%[^ ]+) = call [^\n]*@raw_address\([^\n]*\)\n", text, re.M)
     assert call
-    assert "ptrtoint" in text[call.end():].splitlines()[0]
+    # The pending-exception check after the call does not use the result.
+    # The address becomes an int and nothing releases or roots it.
+    rest = text[call.end():text.index("\n}\n", call.end())]
+    uses = re.findall(r"^[^\n]*" + re.escape(call[1]) + r"(?![\w.$])[^\n]*$", rest, re.M)
+    assert len(uses) == 1 and re.search(r"= ptrtoint ptr " + re.escape(call[1]) + r" to i64$", uses[0]), uses
 
 
 @pytest.mark.parametrize("directive", ("__pcc_runtime_port__", "__pcc_freestanding__"))

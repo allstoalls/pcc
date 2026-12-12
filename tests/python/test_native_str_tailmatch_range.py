@@ -54,9 +54,9 @@ main()
                               text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / "tailmatch"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"
@@ -93,9 +93,9 @@ def main():
 main()
 ''', encoding="utf-8")
     output = tmp_path / "tailmatch_ownership"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"
@@ -110,10 +110,12 @@ def test_native_preprocessor_comment_scanning(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python_multi
 
     text = 'int/**/value = 1; // trailing\nchar *s = "/* literal */";\n'
+    unicode_text = 'int/* — */value = 1; // trailing 中\nchar *s = "/* literal é */";\n'
     source = tmp_path / "preprocessor_scan.py"
     source.write_text(
         "from pcc.frontends.c.preprocessor import _source_lines\n"
-        "def main():\n    print(_source_lines(" + repr(text) + "))\nmain()\n",
+        f"def main():\n    print(_source_lines({text!r}))\n"
+        f"    print(_source_lines({unicode_text!r}))\nmain()\n",
         encoding="utf-8",
     )
     output = tmp_path / "preprocessor_scan"
@@ -122,11 +124,11 @@ def test_native_preprocessor_comment_scanning(tmp_path, pcc_runtime_archive):
         [str(provider), str(source)], str(output),
         module_names=["pcc.frontends.c.preprocessor", "preprocessor_scan"],
         entry_module="preprocessor_scan", recursive_stdlib=True,
-        backend="self", libpython_mode="off",
+        backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == str(_source_lines(text)) + "\n"
+        assert result.stdout == f"{_source_lines(text)}\n{_source_lines(unicode_text)}\n"

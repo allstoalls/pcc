@@ -120,7 +120,14 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +15: a nested def's imported or builtin decorators apply where the def
     # executes too; which ones function declaration lowers itself is
     # decorator_lowering.lowered_at_declaration.
-    assert combined_lines <= 5864
+    # +44: a lambda copies a local bound once before any use instead of
+    # boxing every local it reads (definitely_bound_capture_locals).
+    # +3: qualnames use a mangled definition's source spelling
+    # (private_names.source_name).
+    # +30: a class body reads an enclosing function's cell only for a name it
+    # does not bind or declare global; its statements, method decorators and
+    # defaults, and a nested class's header are boxed with those cells.
+    assert combined_lines <= 5941
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

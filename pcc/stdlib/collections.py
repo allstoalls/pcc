@@ -74,6 +74,10 @@ class Counter(dict):
                     self[key] = self.get(key, 0) + iterable[key]
             else:
                 for item in iterable:
+                    # CPython counts through _count_elements, which hashes
+                    # each element first: an unhashable one is "unhashable
+                    # type", not the dict-key wording of self.get.
+                    hash(item)
                     self[item] = self.get(item, 0) + 1
         for key in kwargs:
             self[key] = self.get(key, 0) + kwargs[key]

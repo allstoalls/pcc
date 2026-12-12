@@ -32,6 +32,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import stable_parameter_operand_source
 from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_LIST,
     PY_TYPE_TUPLE,
@@ -97,7 +98,19 @@ def _stable_parameter_exact_list_guard(host, receiver, span):
     # query so a mutation during a callback cannot validate an older result.
     host.builder.store(ir.Constant(_I1, 0), ready)
     host.builder.store(current_epoch, epoch)
-    tag = host._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=span)
+    # As builtin isinstance does: the tag is read at once, with no gate or
+    # callback before it finishes, and collectors relocate only at gates, so
+    # one borrowed read-barrier load needs no address lease. A tag read
+    # raises nothing to check for.
+    current = host.builder.call(
+        host.runtime["pcc_gc_load_borrowed_ptr"],
+        [ir.Constant(_CSTR, None), host._as_gc_ptr(receiver)],
+        name=host._fresh("list.parameter.guard.current"),
+    )
+    tag = host.builder.call(
+        host.runtime["py_obj_type_tag"], [current],
+        name=host._fresh("list.parameter.guard.tag"),
+    )
     exact = host.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_LIST))
     host.builder.store(exact, value)
     host.builder.store(ir.Constant(_I1, 1), ready)
@@ -154,13 +167,21 @@ class ListMethodLoweringMixin:
         attr_name: str,
         expr: Call,
     ) -> ir.Value:
+        kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
+        if not expr.kwargs and kwdict_unpack is None:
+            # A positional call loads a plain class function with the
+            # receiver as its self instead of binding a method object for
+            # one call; any other attribute is called as loaded.
+            return self._emit_loaded_method_call(
+                recv_obj, self._attr_name_ptr(attr_name), attr_name, expr.args,
+                expr.span, attribute_error_span=expr.func.span,
+            )
         method_obj = self.builder.call(
             self.runtime["py_obj_getattr"],
             [recv_obj, self._attr_name_ptr(attr_name)],
             name=self._fresh(f"dyn.attr.{attr_name}"),
         )
         self._emit_attribute_error_if_null(method_obj, attr_name, expr.func.span)
-        kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
         arg_exprs = expr.args
         kwargs_expr = None
         if kwdict_unpack is not None:
@@ -241,9 +262,7 @@ class ListMethodLoweringMixin:
             item = _list_method_box(self, expr.args[0])
             item_root = ir.Constant(_CSTR, None)
             item_for_call = item
-            if isinstance(item.type, ir.PointerType) and item not in getattr(
-                self, "_cpy_values", ()
-            ):
+            if isinstance(item.type, ir.PointerType) and item not in self._cpy_values:
                 item_root = self._enter_container_temp_root(item, "dyn.list.item")
                 item_for_call = self.builder.call(
                     self.runtime["pcc_gc_load_ptr"],
@@ -497,36 +516,10 @@ class ListMethodLoweringMixin:
             self.builder.position_at_end(generic_block)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            method = self._new_slot_call_root("list.pop.method")
-            branch_roots = list(roots) + [method]
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_obj_getattr", (receiver,), result_slot=method,
-                suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-            )
-            current = self.builder.load(method, name=self._fresh("list.pop.callable"))
-            self._emit_attribute_error_if_null(current, attr.name, attr.span)
-            args = self._emit_slot_call_args_tuple(expr.args, "list.pop.args")
-            branch_roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(
-                (), None, expr.span, "list.pop.kwargs", method,
-            )
-            branch_roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime["py_obj_call_slots"],
-                [self._as_gc_ptr(method), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh("list.pop.invoke"),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, "pop method call", expr.span)
-            self._emit_post_call_err_check(expr.span)
-            self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+            self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                receiver, attr.name, attr.span, expr.args, (), output, roots, target,
+                "list.pop", expr.span,
+            ))
             self.builder.branch(done_block)
             self.builder.position_at_end(done_block)
 
@@ -615,36 +608,10 @@ class ListMethodLoweringMixin:
             # Attribute resolution precedes argument evaluation. In particular,
             # string count and user descriptors retain their existing binding
             # and validation behavior through the ordinary callable protocol.
-            method = self._new_slot_call_root("dyn.count.method")
-            branch_roots = list(roots) + [method]
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_obj_getattr", (receiver,), result_slot=method,
-                suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-            )
-            current = self.builder.load(method, name=self._fresh("dyn.count.callable"))
-            self._emit_attribute_error_if_null(current, attr.name, attr.span)
-            args = self._emit_slot_call_args_tuple(expr.args, "dyn.count.args")
-            branch_roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(
-                (), None, expr.span, "dyn.count.kwargs", method,
-            )
-            branch_roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime["py_obj_call_slots"],
-                [self._as_gc_ptr(method), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh("dyn.count.invoke"),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, "count method call", expr.span)
-            self._emit_post_call_err_check(expr.span)
-            self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+            self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                receiver, attr.name, attr.span, expr.args, (), output, roots, target,
+                "dyn.count", expr.span,
+            ))
             self.builder.branch(done_block)
 
             self.builder.position_at_end(done_block)
@@ -710,36 +677,10 @@ class ListMethodLoweringMixin:
             # Attribute resolution precedes argument evaluation. In particular,
             # subclass overrides and user descriptors retain their existing binding
             # and validation behavior through the ordinary callable protocol.
-            method = self._new_slot_call_root("list.extend.method")
-            branch_roots = list(roots) + [method]
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_obj_getattr", (receiver,), result_slot=method,
-                suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-            )
-            current = self.builder.load(method, name=self._fresh("list.extend.callable"))
-            self._emit_attribute_error_if_null(current, attr.name, attr.span)
-            args = self._emit_slot_call_args_tuple(expr.args, "list.extend.args")
-            branch_roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(
-                (), None, expr.span, "list.extend.kwargs", method,
-            )
-            branch_roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime["py_obj_call_slots"],
-                [self._as_gc_ptr(method), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh("list.extend.invoke"),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, "extend method call", expr.span)
-            self._emit_post_call_err_check(expr.span)
-            self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+            self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                receiver, attr.name, attr.span, expr.args, (), output, roots, target,
+                "list.extend", expr.span,
+            ))
             self.builder.branch(done_block)
 
             self.builder.position_at_end(done_block)
@@ -835,10 +776,11 @@ class ListMethodLoweringMixin:
                     source = self._alloca_in_entry(_CSTR, name=self._fresh("list.append.static.source"))
                     self.builder.store(constant, source)
                     _append_from_caller_slots(self, receiver, source, expr.span, permanent_item=True)
+                # _append_from_caller_slots already checked the append; storing
+                # the None result cannot raise, so no second check follows.
                 if not discard_builtin:
                     none_value = self._emit_none_literal()
                     self._publish_slot_call_owned(output, none_value, label="list append result")
-                self._emit_post_call_err_check(expr.span)
                 if item is not None:
                     self._release_slot_call_roots((item,))
                 self.builder.branch(done_block)
@@ -855,35 +797,10 @@ class ListMethodLoweringMixin:
                     branch_roots.append(output)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                method = self._new_slot_call_root("list.append.method")
-                branch_roots.append(method)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-                )
-                current = self.builder.load(method, name=self._fresh("list.append.callable"))
-                self._emit_attribute_error_if_null(current, attr.name, attr.span)
-                args = self._emit_slot_call_args_tuple(expr.args, "list.append.args")
-                branch_roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(
-                    (), None, expr.span, "list.append.kwargs", method,
-                )
-                branch_roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                status = self.builder.call(
-                    self.runtime["py_obj_call_slots"],
-                    [self._as_gc_ptr(method), self._as_gc_ptr(args),
-                     self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                    name=self._fresh("list.append.invoke"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "append method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
+                branch_roots.extend(self._emit_slot_generic_method_call(
+                    receiver, attr.name, attr.span, expr.args, (), output,
+                    branch_roots, target, "list.append", expr.span,
+                ))
                 self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
                 self.builder.branch(done_block)
 
@@ -995,36 +912,10 @@ class ListMethodLoweringMixin:
                 # Attribute resolution precedes argument evaluation. In particular,
                 # user descriptors retain their existing binding and validation
                 # behavior through the ordinary callable protocol.
-                method = self._new_slot_call_root("dyn.index.method")
-                branch_roots = list(roots) + [method]
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-                )
-                current = self.builder.load(method, name=self._fresh("dyn.index.callable"))
-                self._emit_attribute_error_if_null(current, attr.name, attr.span)
-                args = self._emit_slot_call_args_tuple(expr.args, "dyn.index.args")
-                branch_roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(
-                    (), None, expr.span, "dyn.index.kwargs", method,
-                )
-                branch_roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                status = self.builder.call(
-                    self.runtime["py_obj_call_slots"],
-                    [self._as_gc_ptr(method), self._as_gc_ptr(args),
-                     self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                    name=self._fresh("dyn.index.invoke"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "index method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
-                self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+                self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                    receiver, attr.name, attr.span, expr.args, (), output, roots, target,
+                    "dyn.index", expr.span,
+                ))
                 self.builder.branch(done_block)
 
                 self.builder.position_at_end(done_block)
@@ -1040,7 +931,7 @@ class ListMethodLoweringMixin:
             return self._take_slot_call_root(output, source_expr=expr)
 
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             return self._emit_cpy_method_call_src(
                 recv,
                 attr.name,
@@ -1137,7 +1028,7 @@ class ListMethodLoweringMixin:
         if name == "extend" and len(expr.args) == 1 and not self._expr_looks_cpython(attr.obj):
             return self._emit_owned_list_extend(expr)
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             return self._emit_cpy_method_call_src(
                 recv,
                 name,
@@ -1266,7 +1157,7 @@ class ListMethodLoweringMixin:
             if isinstance(attr.obj, Name):
                 if attr.obj.ident in self.env:
                     recv_slot = self.env[attr.obj.ident]
-                cpy_env_flags = getattr(self, "_cpy_env_flags", {})
+                cpy_env_flags = self._cpy_env_flags
                 if attr.obj.ident in cpy_env_flags:
                     recv_is_cpy = bool(cpy_env_flags[attr.obj.ident])
             stable_rooted_recv = (
@@ -1287,7 +1178,7 @@ class ListMethodLoweringMixin:
             )
             if (
                 isinstance(item.type, ir.PointerType)
-                and item not in getattr(self, "_cpy_values", ())
+                and item not in self._cpy_values
                 # The root exists so the post-append RELEASE of an owned item
                 # temporary reloads a pointer the append may have relocated.
                 # A borrowed item (a rooted local, a module global) is never
@@ -1835,6 +1726,7 @@ class ListMethodLoweringMixin:
             isinstance(expr, Call)
             and isinstance(expr.func, Name)
             and expr.func.ident == "sum"
+            and not builtin_call_is_rebound(self, expr)
             and len(expr.args) == 1
             and not expr.kwargs
         ):

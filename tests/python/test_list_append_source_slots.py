@@ -23,7 +23,9 @@ def test_source_slots_reload_after_wait_and_growth_without_consuming_them(borrow
 
     model = AppendRoots(action="grow")
     model.ns["pcc_gc_load_borrowed_ptr"] = model.heal
-    result = model.ns["_append_rooted_slots"](100, 200, 0, 0, 0, 2 if borrowed else 1)
+    result = model.ns["_append_rooted_slots"](
+        100, 200, 0, 0, caller_item_root=2 if borrowed else 1,
+    )
     assert result == 0 and model.depth == 0
     assert model.memory[100] == 1100 and model.memory[200] == 5200
     assert model.memory[2032] == 6000 and model.memory[2040] == 5200
@@ -92,9 +94,9 @@ def test_threaded_growth_and_argument_lifetimes_native_five_gc(tmp_path, pcc_run
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=20)
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, "SOURCE_SLOT_APPEND_OK\n", "")
     output = tmp_path / "source_slot_append"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=40,
                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc),
                                          PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))

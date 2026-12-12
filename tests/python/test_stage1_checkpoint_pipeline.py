@@ -23,7 +23,6 @@ def _write_manifest(tmp_path, assigned=(0, 1, 2), skipped=(0, 2), **overrides):
     options = {
         "entry_module": "pkg.a",
         "sibling_inits": ("pkg.b", "pkg.c"),
-        "libpython_mode": "off",
         "ir_scaffold_mode": "on",
         "verbose": False,
         "checkpoint_root": str(tmp_path / "checkpoint"),
@@ -213,7 +212,9 @@ def test_link_boundary_rechecks_bytes_and_restored_metadata(tmp_path, monkeypatc
     elif change == "runtime":
         runtime.write_bytes(b"same path, changed runtime")
     name = "other.module" if change == "order" else "pkg.main"
-    args = ([(name, "PCO", str(artifact))], str(runtime), False, change != "metadata", 123)
+    # The link boundary lost its needs_libpython argument with the libpython
+    # route (15b7a2a31); the receipt field stays, as the checkpoint writes it.
+    args = ([(name, "PCO", str(artifact))], str(runtime), change != "metadata", 123)
     if change is None:
         pipeline._validate_stage1_checkpoint_link(*args)
     else:
@@ -221,7 +222,8 @@ def test_link_boundary_rechecks_bytes_and_restored_metadata(tmp_path, monkeypatc
             pipeline._validate_stage1_checkpoint_link(*args)
 
 
-def test_scheduler_preserves_full_chunk_when_only_one_module_remains(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fully_restored,singleton", ((False, False), (True, False), (False, True)))
+def test_scheduler_preserves_full_chunk_when_only_one_module_remains(tmp_path, monkeypatch, fully_restored, singleton):
     root = tmp_path / "checkpoint"
     root.mkdir()
     payload = {
@@ -262,28 +264,50 @@ def test_scheduler_preserves_full_chunk_when_only_one_module_remains(tmp_path, m
     counters = {}
 
     def exports(tmp, _sources, _names, _chunks, _prefix, **kwargs):
+        from pcc.frontends.python.pipeline_ast_wire import _write_py_ast_wire_v2
+        from pcc.frontends.python.py_lift import parse_and_lift
         for index in range(3):
-            (Path(kwargs["ast_dir"]) / ("module_" + str(index) + ".json")).write_text("{}")
+            ast_module = parse_and_lift(Path(_sources[index]).read_text(), _sources[index], _names[index])
+            _write_py_ast_wire_v2(str(Path(kwargs["ast_dir"]) / ("module_" + str(index) + ".json")), ast_module)
         path = Path(tmp) / "exports"
         path.write_text("full graph fixture")
         return str(path)
 
-    def load(_root, _build, _graph, index, _name, assigned, _artifacts):
-        assert assigned == [0, 1, 2]
-        return {"fixture": True} if index in (0, 2) else None
+    expected_chunks = [[0], [1], [2]] if singleton else [[0, 1, 2]]
+    def load_masks(_root, _build, _graph, names, chunks, _artifacts, restored_records=None):
+        assert list(names) == ["pkg.a", "pkg.b", "pkg.c"]
+        assert chunks == expected_chunks
+        indices = [0, 1, 2] if fully_restored else [0, 2]
+        if restored_records is not None:
+            for index in indices:
+                path = artifact_dir / ("module_" + str(index) + ".direct.pco")
+                path.write_bytes(b"scheduling fixture, not an object")
+                restored_records[index] = dict(artifact_path=str(path), needs_libpython=False,
+                    needs_native_extension_exports=True, ir_bytes_before_passes=0)
+        return [[i for i in chunk if i in indices] for chunk in expected_chunks]
 
     def write_manifest(*args, **kwargs):
         workers.write_worker_manifest(*args, **kwargs)
         manifests.append(workers.read_worker_manifest(args[0]))
 
     def run_commands(_commands, **_kwargs):
-        assert len(manifests) == 1
-        manifest = manifests[0]
-        assert manifest["assigned_indices"] == [0, 1, 2]
-        assert manifest["checkpoint_skip_indices"] == [0, 2]
+        assert not fully_restored, "fully restored original chunk must not launch a worker"
+        assert len(_commands) == 1
+        if singleton:
+            assert len(manifests) == 3
+            assert "worker_1.manifest" in _commands[0]
+            manifest = manifests[1]
+            assert manifest["assigned_indices"] == [1]
+            assert manifest["checkpoint_skip_indices"] == []
+        else:
+            assert len(manifests) == 1
+            manifest = manifests[0]
+            assert manifest["assigned_indices"] == [0, 1, 2]
+            assert manifest["checkpoint_skip_indices"] == [0, 2]
         assert len(manifest["module_names"]) == 3
         lines = []
-        for index, name in enumerate(manifest["module_names"]):
+        for index in manifest["assigned_indices"]:
+            name = manifest["module_names"][index]
             path = artifact_dir / ("module_" + str(index) + ".direct.pco")
             path.write_bytes(b"scheduling fixture, not an object")
             line = "OK\t" + str(index) + "\t" + name + "\t0\t1\t0\tunused\tPCO\t" + str(path)
@@ -292,15 +316,15 @@ def test_scheduler_preserves_full_chunk_when_only_one_module_remains(tmp_path, m
             lines.append(line)
         Path(manifest["result_path"]).write_text("\n".join(lines) + "\n")
 
-    monkeypatch.setattr(checkpoint, "load_module", load)
+    monkeypatch.setattr(checkpoint, "load_module_masks", load_masks)
     result = parallel.compile_parallel_uncached(
         sources, ["pkg.a", "pkg.b", "pkg.c"], jobs=1,
         entry_module="pkg.a", sibling_inits=("pkg.b", "pkg.c"),
-        libpython_mode="off", ir_scaffold_mode="on", verbose=False,
+        ir_scaffold_mode="on", verbose=False,
         artifact_dir=str(artifact_dir), can_spawn_worker=lambda: True,
         worker_command_prefix=lambda: ["python", "-m", "pcc"],
         chunk_count_for_workers=lambda *_args: 1,
-        codegen_chunks=lambda *_args: [[0, 1, 2]],
+        codegen_chunks=lambda *_args: expected_chunks,
         ast_wire_enabled=lambda: True, build_shared_exports_callback=exports,
         write_manifest=write_manifest, shell_quote_arg=lambda text: text,
         worker_arg="--worker", worker_env_prefix=lambda: "",
@@ -313,5 +337,42 @@ def test_scheduler_preserves_full_chunk_when_only_one_module_remains(tmp_path, m
     )
     assert [row[0] for row in result[7]] == ["pkg.a", "pkg.b", "pkg.c"]
     assert result[2] is True
-    assert counters["multi_frontend_checkpoint_hits"] == 2
-    assert counters["multi_frontend_checkpoint_compiled"] == 1
+    assert counters["multi_frontend_checkpoint_hits"] == (3 if fully_restored else 2)
+    assert counters["multi_frontend_checkpoint_compiled"] == (0 if fully_restored else 1)
+
+
+def test_checkpoint_ordinary_export_uses_same_compact_writer(monkeypatch):
+    from pcc.frontends.python import pipeline_ast_wire
+    monkeypatch.setenv("PCC_STAGE1_CHECKPOINT_STAGE", "1")
+    writers = []
+    def capture(_manifest, **kwargs):
+        writers.append(kwargs['write_ast_wire'])
+        return 0
+    monkeypatch.setattr(pipeline._pipeline_frontend_worker_execution, 'run_export_worker', capture)
+    assert pipeline._run_python_multi_export_worker({}) == 0
+    assert writers == [pipeline_ast_wire._write_py_ast_wire_v2]
+
+
+def test_stage1_graph_binds_actual_compact_wire_and_rejects_named_legacy(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_ast_wire as wire
+    from pcc.frontends.python.py_lift import parse_and_lift
+    source = tmp_path / 'main.py'; source.write_text('def main():\n    return 7\n')
+    runtime = tmp_path / 'runtime.a'; runtime.write_bytes(b'fixture runtime')
+    exports = tmp_path / 'exports'; exports.write_text('fixture graph')
+    ast_dir = tmp_path / 'ast'; ast_dir.mkdir(); ast_path = ast_dir / 'module_0.json'
+    module = parse_and_lift(source.read_text(), str(source), 'main')
+    monkeypatch.setenv('PCC_RUNTIME_ARCHIVE', str(runtime))
+    graphs = []
+    monkeypatch.setattr(checkpoint, 'prepare_graph', lambda _root, _build, graph: graphs.append(graph) or 'graph')
+    args = (str(tmp_path/'checkpoint'), 'b'*64, [str(source)], ['main'], [[0]], str(exports),
+            str(ast_dir), 'main', (), 'on', ['python','-m','pcc'], 1)
+    wire._write_py_ast_wire(str(ast_path), module)
+    with pytest.raises(checkpoint.CheckpointError, match='compact AST wire v3'):
+        parallel._prepare_stage1_checkpoint_graph(*args)
+    assert graphs == []
+    legacy = wire._read_py_ast_wire(str(ast_path))
+    wire._write_py_ast_wire_v2(str(ast_path), module)
+    assert parallel._prepare_stage1_checkpoint_graph(*args) == 'graph'
+    assert graphs[0]['ast_schema'] == checkpoint.AST_SCHEMA == wire._PY_AST_WIRE_SCHEMA_V2
+    assert graphs[0]['sources'][0]['ast_sha256'] == checkpoint.file_sha256(str(ast_path))
+    assert wire._read_py_ast_wire(str(ast_path)) == legacy

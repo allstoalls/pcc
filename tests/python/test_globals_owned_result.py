@@ -197,6 +197,11 @@ def _function(text, name):
     return match.group(0)
 
 
+# The frame leave of a slot: the plain entry or its precise stack-map forms
+# (ownership_lowering._gc_frame_entry).
+_FRAME_LEAVE_LIFO = r"pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?"
+
+
 def _assert_discarded_globals_protocol(body):
     """Follow the two no-sink results, not unrelated cleanup in the function."""
     publications = re.findall(
@@ -217,7 +222,7 @@ def _assert_discarded_globals_protocol(body):
         assert len(cleanups) == 1, "each result needs its own exception-preserving cleanup"
         cleanup_name, cleanup = cleanups[0]
         helper = calls_on_slot(cleanup, "py_cleanup_one_root_preserving_exception", slot)
-        leaves = calls_on_slot(cleanup, "pcc_gc_frame_leave_lifo", slot)
+        leaves = calls_on_slot(cleanup, _FRAME_LEAVE_LIFO, slot)
         assert len(helper) == len(leaves) == 1 and helper[0].end() < leaves[0].start()
 
         # The singleton helper performs the TLS swap internally. Both the
@@ -237,7 +242,7 @@ def _assert_discarded_globals_protocol(body):
         assert (error_target == cleanup_name or
                 blocks[error_target].rstrip().endswith("br label %" + cleanup_name))
 
-        takes = calls_on_slot(body, "pcc_gc_take_pinned_slot", slot)
+        takes = calls_on_slot(body, "pcc_gc_take_slot", slot)
         assert len(takes) == 1, "success must transfer this root's owner exactly once"
         if index == 0:
             take_line = body.rfind("\n", 0, takes[0].start()) + 1
@@ -258,7 +263,7 @@ def _assert_discard_contract_rejects_mutations(body):
          r"\1  call void () @pcc_gc_safepoint()\n\2"),
         (r"@py_cleanup_one_root_preserving_exception\(ptr %[^)]+\)",
          "@py_cleanup_one_root_preserving_exception(ptr null)"),
-        (r"@pcc_gc_frame_leave_lifo\(", "@removed_frame_leave("),
+        (r"@" + _FRAME_LEAVE_LIFO + r"\(", "@removed_frame_leave("),
         (r"(br i1 %err\.cmp[^,]+, label )%err\.frame[^,]+",
          r"\1%err.exit"),
         (r"(br i1 %cpy\.arg\.isnull[^,]+, label )%call\.slot\.cleanup[^,]+",
@@ -286,7 +291,7 @@ def test_globals_owned_result_ir(tmp_path, monkeypatch, target):
         path.write_text(source)
         output = path.with_suffix(".ll")
         compile_python(str(path), str(output), emit_llvm_only=True, python_library=True,
-                       libpython_mode="off", ir_scaffold_mode="on", backend="self", target_triple=target)
+                       ir_scaffold_mode="on", backend="self", target_triple=target)
         text = output.read_text()
         verify_ir_text(text)
         if label == "globals_owner":
@@ -296,14 +301,21 @@ def test_globals_owned_result_ir(tmp_path, monkeypatch, target):
                 # the immediately following instruction, before any safepoint.
                 assert re.search(r"(?m)^  (%[^ ]+) = call ptr[^\n]*@pcc_gc_retain\([^\n]*\)\n"
                                  r"  store ptr \1, ptr %[^\n]+", body), body
-                assert "@pcc_gc_foreign_lease_acquire" in body
-                assert "@pcc_gc_foreign_lease_release" in body
-                assert "@pcc_gc_store_root" in body
+                # The one collector never moves an object: no address lease.
+                assert "@pcc_gc_foreign_lease_acquire" not in body
+                assert "@pcc_gc_foreign_lease_release" not in body
+                # The owner's publication is the plain store of the retained
+                # pointer checked above; pcc_gc_store_root calls in these
+                # bodies only clear unrelated slots.
                 if name == "discard_namespace":
                     _assert_discarded_globals_protocol(body)
                     _assert_discard_contract_rejects_mutations(body)
                 else:
-                    assert "@py_tls_exc_swap_slot" in body
+                    # The error edge keeps the pending exception across the
+                    # operand releases: one runtime helper for one to five
+                    # plain owners, else the inline TLS swap.
+                    assert ("@py_tls_exc_swap_slot" in body
+                            or re.search(r"\bcall\b[^\n]*@py_cleanup_\w+_roots?_preserving_exception\(", body)), body
         else:
             for name in ("named_shadow", "local_shadow"):
                 body = _function(text, name)

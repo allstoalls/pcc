@@ -5,6 +5,7 @@ from pcc.ir import ir
 # p=raw pointer, i=explicit i64, d=double, v=void.
 _SIGNATURES = {
     "page_alloc": ("p", "i"), "page_free": ("i", "pi"),
+    "page_discard": ("i", "pi"),
     "read": ("i", "ipi"), "write": ("i", "ipi"), "close": ("i", "i"),
     "seek_file": ("i", "iii"), "open_readonly": ("i", "p"),
     "open_file": ("i", "pii"), "sync_file": ("i", "i"),
@@ -12,10 +13,12 @@ _SIGNATURES = {
     "stat_kind": ("i", "p"), "stat_mtime": ("d", "p"),
     "lstat_kind": ("i", "p"),
     "stat_size": ("i", "p"), "is_symlink": ("i", "p"),
+    "stat_path_basic": ("i", "pp"),
     "access": ("i", "pi"), "mkdir": ("i", "pi"),
     "unlinkat": ("i", "pi"), "rename_file": ("i", "pp"),
     "chmod_file": ("i", "pi"), "clock_gettime": ("i", "ip"),
-    "utime_file": ("i", "pp"),
+    "utime_file": ("i", "pp"), "symlink_file": ("i", "ppi"),
+    "utimens_file": ("i", "ppi"),
     "nanosleep": ("i", "pp"), "cpu_query": ("i", "pi"),
     "process_exit": ("v", "i"), "initial_environ": ("p", ""),
     "getenv": ("p", "p"), "setenv": ("i", "ppi"), "unsetenv": ("i", "p"),

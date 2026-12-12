@@ -10,13 +10,14 @@ Fix (frontend): accept a literal utf-8 encoding ("utf-8"/"UTF-8"/"utf8",
 positional or `encoding=` kwarg) and an optional "strict" errors arg, routing to
 the existing py_bytes_decode; any other encoding / error mode still falls back.
 
-Runs under ``--backend self --python-libpython=off`` in DEFAULT runtime mode.
+Runs under ``--backend self`` in DEFAULT runtime mode.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -33,7 +34,6 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -137,3 +137,35 @@ def test_bytes_fromhex_no_libpython(tmp_path):
         "main()\n",
     )
     assert out.split("\n")[:2] == ["Hello", "ABC"], out
+
+
+_CHAINED_RECEIVERS = (
+    "def main():\n"
+    "    v: bytes = b'Ab'\n"
+    "    print('a', repr(v.startswith(b'A')), repr(v.endswith((b'x', b'b'))))\n"
+    "    t = bytes.maketrans(b'abc', b'xyz')\n"
+    "    print(b'cab'.translate(t).decode())\n"
+    "    raw = b'0abcab'\n"
+    "    print(raw[1:].replace(b'a', b'Q').decode())\n"
+    "    print(raw[1:].upper().decode(), raw[1:].lower().hex())\n"
+    "    print(repr(raw[1:].partition(b'b')))\n"
+    "    print(raw[1:].count(b'b'), raw[1:].rfind(b'b'), raw[1:].find(b'c'))\n"
+    "    ba = bytearray(b'xyx')\n"
+    "    print(repr(ba.replace(b'x', b'_')), repr(ba.translate(t)), repr(ba.upper()))\n"
+    "main()\n"
+)
+
+
+def test_chained_bytes_method_receivers_match_cpython(tmp_path):
+    """A bytes method result used as an operand: a call receiver, ``repr``'s
+    argument. The startswith, upper/lower, partition, translate and replace
+    routes returned their result without recording its owner, so the
+    consumer reported "slot-call operand has no authoritative source"; they
+    now publish it (Library Reference, "Bytes and Bytearray Operations")."""
+    out = _run_pcc_program(tmp_path, _CHAINED_RECEIVERS)
+    reference = subprocess.run(
+        [sys.executable, "-c", _CHAINED_RECEIVERS],
+        text=True, capture_output=True, timeout=60,
+    )
+    assert reference.returncode == 0, reference.stderr
+    assert out == reference.stdout

@@ -14,9 +14,7 @@ SOURCE = r'''
 #include <stdlib.h>
 extern void user_py_threading__waiter_clear(void *node);
 extern int64_t pcc_gc_unmanaged_refcount_ops;
-extern int64_t pcc_refcount_load(void *);
-int main(int argc, char **argv) {
-    if(argc != 2 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 2;
+int main(void) {
     uint64_t node[4]={UINT64_C(0xa5a5a5a5a5a5a5a4),1,2,3};
     int64_t before=pcc_gc_unmanaged_refcount_ops;
     user_py_threading__waiter_clear(node);
@@ -37,10 +35,9 @@ def test_waiter_clear_does_not_release_raw_storage(tmp_path: Path, pcc_runtime_a
     source=tmp_path/"waiter_poison.c"
     source.write_text(SOURCE)
     binary=tmp_path/"waiter_poison"
-    archive=Path(pcc_runtime_archive)
-    built=subprocess.run([os.environ.get("CC","cc"),"-I"+str(archive.parent/"include"),str(source),str(archive),"-pthread","-o",str(binary)],capture_output=True,text=True,timeout=30)
-    assert built.returncode==0,built.stdout+built.stderr
-    for backend in range(5):
+    from tests.owned_runtime_c_fixture import link_c_harness
+    link_c_harness(source, binary, runtime_archive=pcc_runtime_archive)
+    for backend in (0,):
         ran=subprocess.run([str(binary),str(backend)],capture_output=True,text=True,timeout=10)
         assert ran.returncode==0,f"GC{backend}: "+ran.stdout+ran.stderr
         assert ran.stdout.strip()=="unmanaged_delta=0"

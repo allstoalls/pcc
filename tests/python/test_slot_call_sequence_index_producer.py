@@ -30,7 +30,10 @@ def test_sequence_index_publishes_native_and_user_method_results(body):
     assert '@py_list_index_range(' in function
     assert '@py_tuple_index(' in function
     assert '@py_list_index(' not in function
-    assert '@py_obj_call_slots(' in function
+    # Any other receiver loads index (b69540947): a user method's result
+    # comes from py_obj_call_loaded_method, not a bound call.
+    assert '@py_obj_load_method(' in function
+    assert '@py_obj_call_loaded_method(' in function
     call = re.search(r'(%dyn\.index\.boxed[^ ]*) = call [^\n]*@py_int_from_i64\([^\n]*\)\n', function)
     assert call is not None
     assert function[call.end():].lstrip().startswith('store ptr ' + call.group(1) + ',')

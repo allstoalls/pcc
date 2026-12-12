@@ -29,7 +29,7 @@ def test_subscript_results_are_retained_until_both_rhs_evaluations_finish(prefix
     assert len(target_moves) == 2
     assert result_calls[-1].start() < target_moves[0].start() < target_moves[1].start()
     assert 'left.owned' in text and 'right.owned' in text
-    assert '@pcc_gc_root_copy_lease' in text
+    assert '@pcc_gc_root_copy(' in text
 
 
 @pytest.mark.parametrize('statement', ['left, right = right, left', 'left, left = right, left'])
@@ -39,20 +39,21 @@ def test_aliases_are_copied_before_target_replacement(statement):
     return slot_args_probe(left, right)
 '''))
     first_move = text.index('%unpack.literal.move')
-    assert len(re.findall(r'@pcc_gc_root_copy_(?:borrowed_)?lease\(', text[:first_move])) >= 2
+    assert len(re.findall(r'@pcc_gc_root_copy(?:_borrowed|_local)?\(', text[:first_move])) >= 2
     assert text[first_move:].count('@pcc_gc_root_move(') >= 2
 
 
 @pytest.mark.parametrize('target', ['values[0]', 'holder.value'])
-def test_container_target_keeps_rhs_address_leased_during_publication(target):
+def test_container_target_publishes_rhs_without_address_lease(target):
     source='''def probe(values, holder):
     TARGET, other = values[0], values[1]
     return slot_args_probe(other)
 '''.replace('TARGET',target)
     text=_probe_function(_emit(source))
-    assert '%unpack.literal.lease' in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert '%unpack.literal.lease' not in text
     assert '%unpack.literal.current' in text
-    assert '%unpack.literal.release' in text
+    assert '%unpack.literal.release' not in text
     setter = '@py_obj_setitem(' if target.startswith('values') else '@py_obj_setattr('
     assert setter in text
 

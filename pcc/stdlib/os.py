@@ -11,8 +11,10 @@ import os as _native_os
 import sys as _native_sys
 
 from pcc.unsafe import (
-    load_i32, ptr_is_null, stack_alloc, store_i32, strlen, sync_file,
+    fd_control, free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, stack_alloc,
+    store_i32, strlen, sync_file,
 )
+from pcc.stdlib import _structseq
 
 from pcc.extern import (
     c_int, c_int64, c_obj, c_ptr, c_rawptr, c_str, c_void, extern,
@@ -51,18 +53,28 @@ _os_makedirs = extern("py_os_makedirs", (c_obj, c_int64, c_int), c_obj)
 _os_kill = extern("py_os_kill", (c_obj, c_obj), c_obj)
 _os_access = extern("py_os_access", (c_obj, c_int), c_int)
 _os_chmod = extern("py_os_chmod", (c_obj, c_int64), c_obj)
+_os_readlink = extern("py_os_readlink", (c_obj,), c_obj)
+_os_symlink = extern("py_os_symlink", (c_obj, c_obj, c_int64), c_obj)
+_os_utime_ns = extern("py_os_utime_ns", (c_obj, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_obj)
+_os_read = extern("pcc_platform_read", (c_int64, c_rawptr, c_int64), c_int64)
+_read_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
 _os_write = extern("py_os_write", (c_int, c_obj), c_int)
 _os_unlink = extern("py_os_unlink", (c_obj,), c_obj)
 _os_rmdir = extern("py_os_rmdir", (c_obj,), c_obj)
 _os_replace = extern("py_os_replace", (c_obj, c_obj), c_obj)
 _os_urandom = extern("py_os_urandom", (c_obj,), c_obj)
 _os_putenv = extern("py_os_putenv", (c_obj, c_obj), c_obj)
+_os_open_function = extern("py_os_open_function", (), c_obj)
+_os_mkdir_function = extern("py_os_mkdir_function", (), c_obj)
+_path_stat_fields = extern("py_os_path_stat_fields", (c_obj, c_rawptr, c_int64), c_int64)
+_stat_unsigned64_object = extern("PyLong_FromUInt64", (c_int64,), c_obj)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _errno_get = extern("pcc_errno_get", (), c_int)
 _http_download = extern("py_http_download_to_file", (c_obj, c_obj), c_int64)
 _file_digest = extern("py_sha256_file_hex", (c_obj,), c_obj)
 _file_digest_bounded = extern("py_sha256_file_hex_bounded", (c_obj, c_int64), c_obj)
 
+_path_join = extern("py_os_path_join", (c_obj,), c_obj)
 _path_basename = extern("py_os_path_basename", (c_obj,), c_obj)
 _path_dirname = extern("py_os_path_dirname", (c_obj,), c_obj)
 _path_split = extern("py_os_path_split", (c_obj,), c_obj)
@@ -165,6 +177,324 @@ def fsync(fd):
         raise OSError(-status, message)
     return None
 
+
+
+def dup(fd, /):
+    """A new non-inheritable descriptor for the same open file."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.dup(fd)
+    number = _native_c_int(fd)
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.dup requires an owned Windows provider")
+    # F_DUPFD_CLOEXEC: the duplicate is non-inheritable, as CPython's is.
+    command = 67 if _platform_name == "darwin" else 1030
+    result = fd_control(number, command, 0)
+    while result == -4:
+        _thread_safepoint()
+        if _error_pending():
+            raise
+        result = fd_control(number, command, 0)
+    if result < 0:
+        _os_error(-result)
+    return result
+
+
+# The fstat_fields record: one signed i64 slot per field (byte offset / 8).
+_STAT_MODE = 0
+_STAT_INO = 1
+_STAT_DEV = 2
+_STAT_NLINK = 3
+_STAT_UID = 4
+_STAT_GID = 5
+_STAT_SIZE = 6
+_STAT_ATIME = 7
+_STAT_ATIME_NS = 8
+_STAT_MTIME = 9
+_STAT_MTIME_NS = 10
+_STAT_CTIME = 11
+_STAT_CTIME_NS = 12
+_STAT_BLKSIZE = 13
+_STAT_BLOCKS = 14
+_STAT_RDEV = 15
+_STAT_FLAGS = 16
+_STAT_GEN = 17
+_STAT_BIRTHTIME = 18
+_STAT_BIRTHTIME_NS = 19
+
+_STAT_SEQUENCE_NAMES = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid",
+                        "st_gid", "st_size", "unnamed field", "unnamed field",
+                        "unnamed field")
+# The named fields outside the tuple; Darwin adds st_flags, st_gen and
+# st_birthtime, as CPython's os.stat_result does there.
+_STAT_HIDDEN_NAMES = (("st_atime", "st_mtime", "st_ctime", "st_atime_ns",
+                       "st_mtime_ns", "st_ctime_ns", "st_blksize", "st_blocks",
+                       "st_rdev", "st_flags", "st_gen", "st_birthtime")
+                      if _platform_name == "darwin" else
+                      ("st_atime", "st_mtime", "st_ctime", "st_atime_ns",
+                       "st_mtime_ns", "st_ctime_ns", "st_blksize", "st_blocks",
+                       "st_rdev"))
+_STAT_NAMES = _STAT_SEQUENCE_NAMES + _STAT_HIDDEN_NAMES
+
+
+def _stat_hidden(value, index, name):
+    if index >= len(_STAT_HIDDEN_NAMES):
+        raise AttributeError("'os.stat_result' object has no attribute '" + name + "'")
+    return _structseq.hidden_fields(value)[index]
+
+
+def _stat_time(value, index):
+    # Built from a bare tuple, a float time is the integer item, as in CPython.
+    result = _structseq.hidden_fields(value)[index]
+    if result is None:
+        return value[7 + index]
+    return result
+
+
+class stat_result(tuple):
+    """stat_result: Result from stat, fstat, or lstat."""
+    __slots__ = ()
+    __pcc_struct_sequence__ = True
+    n_fields = 22 if _platform_name == "darwin" else 19
+    n_sequence_fields = 10
+    n_unnamed_fields = 3
+
+    def __new__(cls, sequence, dict={}):
+        return _structseq.new(cls, sequence, dict, _STAT_NAMES, 10, "os.stat_result")
+
+    @property
+    def st_mode(self):
+        return self[0]
+
+    @property
+    def st_ino(self):
+        return self[1]
+
+    @property
+    def st_dev(self):
+        return self[2]
+
+    @property
+    def st_nlink(self):
+        return self[3]
+
+    @property
+    def st_uid(self):
+        return self[4]
+
+    @property
+    def st_gid(self):
+        return self[5]
+
+    @property
+    def st_size(self):
+        return self[6]
+
+    @property
+    def st_atime(self):
+        return _stat_time(self, 0)
+
+    @property
+    def st_mtime(self):
+        return _stat_time(self, 1)
+
+    @property
+    def st_ctime(self):
+        return _stat_time(self, 2)
+
+    @property
+    def st_atime_ns(self):
+        return _stat_hidden(self, 3, "st_atime_ns")
+
+    @property
+    def st_mtime_ns(self):
+        return _stat_hidden(self, 4, "st_mtime_ns")
+
+    @property
+    def st_ctime_ns(self):
+        return _stat_hidden(self, 5, "st_ctime_ns")
+
+    @property
+    def st_blksize(self):
+        return _stat_hidden(self, 6, "st_blksize")
+
+    @property
+    def st_blocks(self):
+        return _stat_hidden(self, 7, "st_blocks")
+
+    @property
+    def st_rdev(self):
+        return _stat_hidden(self, 8, "st_rdev")
+
+    @property
+    def st_flags(self):
+        return _stat_hidden(self, 9, "st_flags")
+
+    @property
+    def st_gen(self):
+        return _stat_hidden(self, 10, "st_gen")
+
+    @property
+    def st_birthtime(self):
+        return _stat_hidden(self, 11, "st_birthtime")
+
+    def __repr__(self):
+        names = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid",
+                 "st_size", "st_atime", "st_mtime", "st_ctime")
+        parts = []
+        for index in range(10):
+            parts.append(names[index] + "=" + repr(self[index]))
+        return "os.stat_result(" + ", ".join(parts) + ")"
+
+    def __reduce__(self):
+        hidden = _structseq.hidden_fields(self)
+        fields = {}
+        for index in range(len(_STAT_HIDDEN_NAMES)):
+            fields[_STAT_HIDDEN_NAMES[index]] = hidden[index]
+        return type(self), (tuple(self), fields)
+
+
+def _unsigned_64(value):
+    # The normalized stat record carries unsigned C fields as signed i64
+    # bit patterns. Box those bits through the runtime's owned u64-to-int
+    # constructor; 2**64 itself cannot be a machine immediate.
+    return _stat_unsigned64_object(value)
+
+
+def _stat_device(value):
+    # CPython's _PyLong_FromDev: NODEV stays -1, any other value is unsigned.
+    if value == -1:
+        return -1
+    return _unsigned_64(value)
+
+
+def _stat_owner(value):
+    # CPython's _PyLong_FromUid/_PyLong_FromGid: (uid_t)-1 is -1.
+    if value == 4294967295:
+        return -1
+    return value
+
+
+def _stat_slot(record, slot):
+    return load_i64(record, slot * 8)
+
+
+def _stat_result_from_record(record):
+    values = [
+        _stat_slot(record, _STAT_MODE),
+        _unsigned_64(_stat_slot(record, _STAT_INO)),
+        _stat_device(_stat_slot(record, _STAT_DEV)),
+        _stat_slot(record, _STAT_NLINK),
+        _stat_owner(_stat_slot(record, _STAT_UID)),
+        _stat_owner(_stat_slot(record, _STAT_GID)),
+        _stat_slot(record, _STAT_SIZE),
+    ]
+    times = []
+    slot = _STAT_ATIME
+    while slot <= _STAT_CTIME_NS:
+        times.append((_stat_slot(record, slot), _stat_slot(record, slot + 1)))
+        slot = slot + 2
+    for seconds, nanoseconds in times:
+        values.append(seconds)
+    for seconds, nanoseconds in times:
+        values.append(seconds + nanoseconds * 1e-9)
+    for seconds, nanoseconds in times:
+        values.append(seconds * 1000000000 + nanoseconds)
+    values.append(_stat_slot(record, _STAT_BLKSIZE))
+    values.append(_stat_slot(record, _STAT_BLOCKS))
+    values.append(_stat_device(_stat_slot(record, _STAT_RDEV)))
+    if _platform_name == "darwin":
+        values.append(_stat_slot(record, _STAT_FLAGS))
+        values.append(_stat_slot(record, _STAT_GEN))
+        values.append(_stat_slot(record, _STAT_BIRTHTIME)
+                      + _stat_slot(record, _STAT_BIRTHTIME_NS) * 1e-9)
+    return stat_result(values)
+
+
+def fstat(fd):
+    """Perform a stat system call on the given file descriptor."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.fstat(fd)
+    number = _native_c_int(fd)
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.fstat requires an owned Windows provider")
+    record = stack_alloc(160)  # twenty i64 fstat_fields slots
+    status = fstat_fields(number, record)
+    while status == -4:
+        _thread_safepoint()
+        if _error_pending():
+            raise
+        status = fstat_fields(number, record)
+    if status < 0:
+        _os_error(-status)
+    return _stat_result_from_record(record)
+
+
+def _read_path_stat_fields(path, record, operation: int):
+    path = fspath(path)
+    status = _path_stat_fields(path, record, operation)
+    while status == -4 and not _error_pending():
+        _thread_safepoint()
+        if _error_pending():
+            raise
+        status = _path_stat_fields(path, record, operation)
+    if _error_pending():
+        raise
+    if status < 0:
+        _os_error(-status, path)
+
+
+def stat(path, *, dir_fd=None, follow_symlinks=True):
+    """Read one path metadata record; do not open file contents."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+    if dir_fd is not None:
+        raise NotImplementedError("native os.stat dir_fd requires an owned statat provider")
+    if isinstance(path, int):
+        if not follow_symlinks:
+            raise ValueError("stat: cannot use fd and follow_symlinks together")
+        return fstat(path)
+    if _platform_name == "win32":
+        raise NotImplementedError("native Windows os.stat requires a full owned stat_result provider")
+    record = stack_alloc(160)
+    _read_path_stat_fields(path, record, 0 if follow_symlinks else 1)
+    return _stat_result_from_record(record)
+
+
+def lstat(path, *, dir_fd=None):
+    return stat(path, dir_fd=dir_fd, follow_symlinks=False)
+
+
+def _stat_path_basic(path):
+    """Exact Windows basic Path.stat compatibility record, not os.stat_result."""
+    record = stack_alloc(32)
+    _read_path_stat_fields(path, record, 2)
+    mode = load_i64(record, 0)
+    size = load_i64(record, 8)
+    seconds = load_i64(record, 16)
+    nanos = load_i64(record, 24)
+    return mode, size, seconds + nanos * 1e-9, seconds * 1000000000 + nanos
+
+
+def _native_dir_fd_functions():
+    # The callables os.open and os.mkdir evaluate to; both take dir_fd.
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.supports_dir_fd
+    functions = set()
+    for function in (_os_open_function(), _os_mkdir_function()):
+        if _error_pending():
+            raise
+        functions.add(function)
+    return functions
+
+
+supports_dir_fd = _native_dir_fd_functions()
+# No owned function accepts a descriptor in place of a path, effective ids
+# or follow_symlinks=False (they raise NotImplementedError instead).
+supports_fd = set() if _native_sys.implementation.name == "pcc" else _native_os.supports_fd
+supports_effective_ids = (set() if _native_sys.implementation.name == "pcc"
+                          else _native_os.supports_effective_ids)
+supports_follow_symlinks = (set() if _native_sys.implementation.name == "pcc"
+                            else _native_os.supports_follow_symlinks)
 
 def getenv(key, default=None):
     # LOAD_GLOBAL must observe replacements and deletion in this provider's
@@ -352,14 +682,17 @@ def _native_c_int(value):
     return number
 
 
-def _os_error(number):
+def _os_error(number, filename=None):
     buffer = stack_alloc(256)
     status = _errno_message(number, buffer, 256)
     if status < 0:
-        raise OSError(number, "operating system call failed")
-    message = _new_text(buffer, strlen(buffer))
-    if _error_pending():
-        raise
+        message = "operating system call failed"
+    else:
+        message = _new_text(buffer, strlen(buffer))
+        if _error_pending():
+            raise
+    if filename is not None:
+        raise OSError(number, message, filename)
     raise OSError(number, message)
 
 
@@ -488,6 +821,159 @@ def chmod(path, mode, *, dir_fd=None, follow_symlinks=True):
     if _error_pending():
         raise
     return result
+
+
+def readlink(path, *, dir_fd=None):
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.readlink(path, dir_fd=dir_fd)
+    if dir_fd is not None:
+        raise NotImplementedError("owned os.readlink dir_fd is not implemented")
+    result = _os_readlink(_native_file_path(path))
+    if _error_pending():
+        raise
+    if ptr_is_null(result):
+        raise RuntimeError('owned os.readlink helper returned NULL without an exception')
+    return result
+
+
+def symlink(src, dst, target_is_directory=False, *, dir_fd=None):
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.symlink(src, dst, target_is_directory, dir_fd=dir_fd)
+    if dir_fd is not None:
+        raise NotImplementedError("owned os.symlink dir_fd is not implemented")
+    _os_symlink(_native_file_path(src), _native_file_path(dst), 1 if target_is_directory else 0)
+    if _error_pending():
+        raise
+
+
+_UTIME_NS = 1000000000
+
+
+def _utime_timestamp(value):
+    """One ``times`` item as (seconds, nanos), rounded toward negative
+    infinity step by step as CPython's _PyTime_DoubleToDenominator does.
+    An int is taken exactly; any other real number (``__float__`` or
+    ``__index__``) goes through float, as PyFloat_AsDouble does."""
+    if isinstance(value, int):
+        return _utime_seconds(_native_integer(value)), 0
+    if not isinstance(value, float):
+        if (isinstance(value, (str, bytes, bytearray))
+                or not (hasattr(value, "__float__") or hasattr(value, "__index__"))):
+            raise TypeError("must be real number, not " + type(value).__name__)
+        value = float(value)
+    if value != value:
+        raise ValueError("Invalid value NaN (not a number)")
+    if value - value != 0.0:
+        # Only an infinity makes value - value NaN once NaN is excluded.
+        raise OverflowError("timestamp out of range for platform time_t")
+    intpart = float(int(value))
+    floatpart = (value - intpart) * 1e9
+    nanos = int(floatpart)
+    if nanos > floatpart:
+        nanos = nanos - 1
+    if nanos >= _UTIME_NS:
+        nanos = nanos - _UTIME_NS
+        intpart = intpart + 1.0
+    elif nanos < 0:
+        nanos = nanos + _UTIME_NS
+        intpart = intpart - 1.0
+    return _utime_seconds(int(intpart)), nanos
+
+
+def _utime_seconds(seconds):
+    if seconds < -9223372036854775808 or seconds > 9223372036854775807:
+        raise OverflowError("timestamp out of range for platform time_t")
+    return seconds
+
+
+def utime(path, times=None, *, ns=None, dir_fd=None, follow_symlinks=True):
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.utime(path, times, ns=ns, dir_fd=dir_fd,
+                                follow_symlinks=follow_symlinks)
+    if dir_fd is not None or isinstance(path, int):
+        raise NotImplementedError("owned os.utime only supports a path")
+    if times is not None and ns is not None:
+        raise ValueError("utime: you may specify either 'times' or 'ns' but not both")
+    now = 0
+    access_seconds = 0
+    access_nanos = 0
+    modify_seconds = 0
+    modify_nanos = 0
+    if times is not None:
+        if type(times) is not tuple or len(times) != 2:
+            raise TypeError("utime: 'times' must be either a tuple of two numbers or None")
+        access_seconds, access_nanos = _utime_timestamp(times[0])
+        modify_seconds, modify_nanos = _utime_timestamp(times[1])
+    elif ns is not None:
+        if type(ns) is not tuple or len(ns) != 2:
+            raise TypeError("utime: 'ns' must be a tuple of two ints")
+        access = _native_integer(ns[0])
+        modify = _native_integer(ns[1])
+        access_seconds = _utime_seconds(access // _UTIME_NS)
+        access_nanos = access % _UTIME_NS
+        modify_seconds = _utime_seconds(modify // _UTIME_NS)
+        modify_nanos = modify % _UTIME_NS
+    else:
+        now = 1
+    _os_utime_ns(_native_file_path(path), access_seconds, access_nanos,
+                 modify_seconds, modify_nanos, now, 0 if follow_symlinks else 1)
+    if _error_pending():
+        raise
+
+
+def fsencode(filename):
+    """Encode a path-like filename with the filesystem encoding: UTF-8 with
+    surrogateescape, or surrogatepass on Windows."""
+    filename = fspath(filename)
+    if isinstance(filename, str):
+        if _platform_name == "win32":
+            return filename.encode("utf-8", "surrogatepass")
+        return filename.encode("utf-8", "surrogateescape")
+    return filename
+
+
+def fsdecode(filename):
+    """Decode a path-like filename with the filesystem encoding."""
+    filename = fspath(filename)
+    if isinstance(filename, bytes):
+        if _platform_name == "win32":
+            return filename.decode("utf-8", "surrogatepass")
+        return filename.decode("utf-8", "surrogateescape")
+    return filename
+
+
+def read(fd, length, /):
+    """Return at most length bytes from one descriptor read, including short reads."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.read(fd, length)
+    descriptor = _native_c_int(fd)
+    count = _native_integer(length)
+    if count < -9223372036854775808 or count > 9223372036854775807:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    if count < 0:
+        _os_error(22)
+    # A zero-length read still has to validate the descriptor.
+    buffer = malloc(count if count else 1)
+    if ptr_is_null(buffer):
+        raise MemoryError("cannot allocate read buffer")
+    try:
+        while True:
+            size = _os_read(descriptor, buffer, count)
+            if size >= 0:
+                result = _read_bytes(buffer, size)
+                if _error_pending():
+                    raise
+                if ptr_is_null(result):
+                    raise MemoryError("cannot allocate read result")
+                return result
+            number = _errno_get() if _platform_name == "darwin" else -size
+            if number != 4:
+                _os_error(number)
+            _thread_safepoint()
+            if _error_pending():
+                raise
+    finally:
+        free(buffer)
 
 
 def write(fd, data, /):
@@ -700,6 +1186,17 @@ class _path:
     def join(*parts: str) -> str:
         if not parts:
             return ""
+        # The ordinary module namespace must use the same Windows lexical
+        # ABI as direct compiler lowering. Preserve the existing host and
+        # POSIX provider contracts; this branch belongs to native Win32 only.
+        if _platform_name == "win32" and _native_sys.implementation.name == "pcc":
+            values = [_native_path_text(value) for value in parts]
+            result = _path_join(values)
+            if _error_pending():
+                raise
+            if ptr_is_null(result):
+                raise MemoryError('owned os.path.join result allocation failed')
+            return result
         out = parts[0]
         for p in parts[1:]:
             if not p:

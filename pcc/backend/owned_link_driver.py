@@ -11,7 +11,7 @@ import sys
 from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.macho_exec import link_executable
 from pcc.backend.native_object import NativeObject, decode_packed_native_object
-from pcc.backend.macho_internal_inputs import read_internal_input_manifest
+from pcc.backend.macho_internal_inputs import load_ordered_link_inputs, read_internal_input_manifest
 
 
 def main(argv=None, *, _direct_source_view: bool = True) -> None:
@@ -75,14 +75,10 @@ def main(argv=None, *, _direct_source_view: bool = True) -> None:
     if manifest:
         if objects:
             raise ValueError("internal input manifest cannot be combined with direct inputs")
-        for kind, path in read_internal_input_manifest(manifest):
-            if kind == "PCO":
-                with open(path, "rb") as stream:
-                    objects.append(decode_packed_native_object(stream.read()))
-            else:
-                with open(path, "r") as stream:
-                    sections, undefined = assemble_file(stream.read())
-                objects.append(NativeObject.from_sections(sections, undefined=undefined))
+        loaded = load_ordered_link_inputs(read_internal_input_manifest(manifest))
+        for position in range(len(loaded)):
+            objects.append(loaded[position][0])
+            loaded[position] = None
     if not output or not objects:
         raise ValueError("native linker requires --out and object/assembly input")
     image = link_executable(
@@ -127,7 +123,23 @@ def _platform_main(argv, target):
         link_inputs(output=output, assembly=assembly, objects=objects, archives=archives, manifest=manifest, entry=entry)
     else:
         from pcc.backend.owned_elf_link import link_inputs
-        link_inputs(target=target, output=output, assembly=assembly, objects=objects, archives=archives, manifest=manifest, entry=entry)
+        # The deferred native linker enters here directly, not the timed
+        # frontend's artifact-link wrapper. Reuse the fixed phase vocabulary
+        # and native counter snapshots without changing the default path.
+        timing = None
+        if manifest and os.environ.get("PCC_STAGE2_LINK_PHASE_TIMING", "") == "1":
+            try:
+                from pcc.backend.indexed_phase_timing import CoarsePhaseTiming
+
+                timing = CoarsePhaseTiming()
+            except Exception:
+                pass
+        if timing is None:
+            link_inputs(target=target, output=output, assembly=assembly, objects=objects, archives=archives, manifest=manifest, entry=entry)
+        else:
+            started = timing.begin("artifact_link")
+            link_inputs(target=target, output=output, assembly=assembly, objects=objects, archives=archives, manifest=manifest, entry=entry, coordinator_timing=timing)
+            timing.complete("artifact_link", started)
 
 
 if __name__ == "__main__":

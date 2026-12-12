@@ -95,6 +95,94 @@ def test_worker_deltas_build_the_serial_index_byte_for_byte(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_worker_transport_contains_only_complete_class_records(
+    monkeypatch, host_workers, tmp_path,
+):
+    exports = _exports()
+    for module in exports:
+        exports[module]["make"] = {
+            "kind": "function", "param_types": (), "return_ty": ("str",),
+        }
+        exports[module]["LABEL"] = {
+            "kind": "constant", "value_kind": "str", "value": "not a class",
+        }
+    # A class's own metadata, including fields not used by preload today,
+    # stays intact. In particular this is not a projection of method schemas.
+    exports["m03"]["C3"]["methods"] = (("show", ("func", (), ("str",))),)
+    original_bytes = json.dumps(exports).encode()
+    expected = {
+        module: {name: info for name, info in table.items()
+                 if isinstance(info, dict) and info.get("kind") == "class"}
+        for module, table in exports.items()
+    }
+    serial = type_infer.build_unique_external_class_preload_index(exports)
+    writes = []
+    original = pipeline._write_native_exports_wire
+
+    def observe(path, graph, *args, **kwargs):
+        if Path(path).parent.name == "preload_deltas":
+            writes.append(graph)
+        return original(path, graph, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_write_native_exports_wire", observe)
+    monkeypatch.setenv("PCC_PRELOAD_DELTA_JOBS", "3")
+    parallel = pipeline._build_unique_external_class_preload_index(exports, str(tmp_path))
+    assert len(host_workers) == 1
+    assert len(writes) == 1
+    assert list(writes[0]) == list(exports)
+    assert writes[0] == expected and writes[0]["plain"] == {}
+    assert writes[0]["m03"]["C3"] is exports["m03"]["C3"]
+    assert json.dumps(exports).encode() == original_bytes
+    assert json.dumps(parallel).encode() == json.dumps(serial).encode()
+
+
+def test_class_preload_surface_preserves_recursive_owners_and_enum_ambiguity(tmp_path):
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    # Use actual enum metadata, not a stand-in for the class/base resolver.
+    root = Path(__file__).resolve().parents[2]
+    sources = {
+        "enum": root / "pcc" / "stdlib" / "enum.py",
+        "owner": tmp_path / "owner.py",
+        "facade": tmp_path / "facade.py",
+        "consumer": tmp_path / "consumer.py",
+        "functions": tmp_path / "functions.py",
+    }
+    sources["owner"].write_text(
+        "class Enum:\n    other: int\n"
+        "class Record:\n    value: str\n"
+        "def make() -> str:\n    return 'record'\n"
+    )
+    sources["facade"].write_text("from owner import Record as Alias\n")
+    sources["consumer"].write_text(
+        "import enum as standard_enum\nfrom facade import Alias\n"
+        "class Color(standard_enum.Enum):\n    RED = 1\n    BLUE = 2\n"
+        "class Child(Alias):\n    ref: Alias\n"
+    )
+    sources["functions"].write_text("def f() -> int:\n    return 1\n")
+    _, exports, _ = build_closed_world_context(
+        [str(path) for path in sources.values()], list(sources),
+    )
+    assert exports["facade"]["Alias"]["owning_module"] == "owner"
+    assert exports["consumer"]["Color"]["base_names"] == ("enum.Enum",)
+    # The same leaf is exported by two distinct modules. Resolving a
+    # qualified recursive base must not bind an ambiguous bare Enum.
+    preload = type_infer.preload_global_by_key(
+        type_infer.build_unique_external_class_preload(exports)
+    )
+    assert "Enum" not in preload
+    assert preload["enum.Enum"][2] == "enum"
+    assert preload["Color"][4][0][2] == "enum"
+    assert preload["Child"][4][0][2] == "owner"
+    projected = type_infer.preload_class_export_surface(exports)
+    assert list(projected) == list(exports)
+    assert projected["functions"] == {}
+    assert projected["facade"]["Alias"] is exports["facade"]["Alias"]
+    assert json.dumps(type_infer.build_unique_external_class_preload_index(projected)) == json.dumps(
+        type_infer.build_unique_external_class_preload_index(exports)
+    )
+
+
 def test_worker_result_missing_a_root_fails_closed(monkeypatch, host_workers, tmp_path):
     original = preload_delta_worker.read_result
 
@@ -222,7 +310,7 @@ def test_known_mixed_worker_tasks_and_unknown_commands_are_distinct(tmp_path):
     workers.write_worker_manifest(
         str(manifest), str(tmp_path / "result.json"), str(tmp_path),
         str(exports_path), "", [str(source)], ["module"], [0],
-        entry_module="module", sibling_inits=[], libpython_mode="off",
+        entry_module="module", sibling_inits=[],
         ir_scaffold_mode="on", verbose=False, job_kind="export",
     )
     codegen = shlex.join([
@@ -364,3 +452,125 @@ def test_budgeted_preload_failure_cleans_reports_and_state(monkeypatch, tmp_path
         )
     assert list(tmp_path.iterdir()) == []
     assert pool._HOST_WORKERS == {}
+
+
+def test_sparse_root_delta_matches_dense_oracle_without_discarded_index(monkeypatch):
+    exports = _exports(4)
+    # Aliases, recursive qualified fields and a duplicated bare class change
+    # the order in which the root-local resolver publishes its schemas.
+    exports["m00"]["C0"]["field_types"] = (
+        ("v", ("class", "C1", "m01", (), ())),
+    )
+    exports["m01"]["C1"]["field_types"] = (
+        ("v", ("class", "C0", "m00", (), ())),
+    )
+    exports["m02"]["C2"]["base_names"] = ("m00.C0",)
+    exports["alias"] = {"Alias": exports["m02"]["C2"]}
+    global_by_key = type_infer.preload_global_by_key(
+        type_infer.build_unique_external_class_preload(exports)
+    )
+    expected = {}
+    for root in exports:
+        dense = type_infer.build_unique_external_class_preload(
+            {name: table for name, table in exports.items() if name != root}
+        )
+        root_by_key = {
+            key: dense["types"][type_id] for key, type_id in dense["keys"]
+        }
+        expected[root] = (
+            tuple(key for key in global_by_key if key not in root_by_key),
+            tuple(
+                (key, dense["types"][type_id])
+                for key, type_id in dense["keys"]
+                if global_by_key.get(key) != dense["types"][type_id]
+            ),
+        )
+
+    def reject_dense(*args, **kwargs):
+        raise AssertionError("root delta must not build a discarded dense index")
+
+    original = type_infer._class_type_from_export
+    observed = []
+
+    def observe(ctx, *args, **kwargs):
+        observed.append(ctx._record_preload_dependencies)
+        return original(ctx, *args, **kwargs)
+
+    monkeypatch.setattr(type_infer, "build_unique_external_class_preload", reject_dense)
+    monkeypatch.setattr(type_infer, "_class_type_from_export", observe)
+    for root in exports:
+        result = type_infer.preload_root_delta(exports, root, global_by_key)
+        assert result == expected[root]
+        assert json.dumps(result) == json.dumps(expected[root])
+    assert observed and not any(observed)
+
+
+def test_owned_worker_wire_projects_only_resolver_fields(monkeypatch, host_workers, tmp_path):
+    from pcc.frontends.python.pipeline_exports import _read_native_exports_wire
+
+    exports = _exports()
+    # Retain a qualified recursive base, alias, classless module, and all
+    # metadata in the public full-record view.
+    exports["m03"]["C3"]["base_names"] = ("m02.C2",)
+    exports["alias"] = {"Alias": exports["m03"]["C3"]}
+    for table in exports.values():
+        for row in tuple(table.values()):
+            row["methods"] = (("unused_method", ("func", (), ("str",))),)
+            row["qualified_name"] = "unused-qualified"
+            row["dynamic_field_layout"] = True
+        table["make"] = {"kind": "function", "return_ty": ("str",)}
+    original_bytes = json.dumps(exports).encode()
+    full = type_infer.preload_class_export_surface(exports)
+    expected = {
+        module: {
+            name: {field: value for field, value in info.items()
+                   if field in ("kind", "class_name", "owning_module", "valueclass",
+                                "base_names", "field_types", "field_names")}
+            for name, info in table.items()
+        }
+        for module, table in full.items()
+    }
+    assert type_infer._preload_worker_class_export_surface(exports) == expected
+    assert full["m03"]["C3"] is exports["m03"]["C3"]
+    assert "methods" in full["m03"]["C3"]
+    assert expected["plain"] == {}
+    serial = type_infer.build_unique_external_class_preload_index(exports)
+    captured = []
+    original_run = pipeline._run_python_frontend_worker_commands
+
+    def observe(commands, **kwargs):
+        graph, derived = _read_native_exports_wire(
+            str(tmp_path / "preload_deltas" / "exports.json")
+        )
+        captured.append(graph)
+        assert derived == {}
+        return original_run(commands, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_run_python_frontend_worker_commands", observe)
+    monkeypatch.setenv("PCC_PRELOAD_DELTA_JOBS", "3")
+    parallel = pipeline._build_unique_external_class_preload_index(exports, str(tmp_path))
+    assert captured == [expected]
+    assert list(captured[0]) == list(exports)
+    assert json.dumps(parallel) == json.dumps(serial)
+    assert json.dumps(exports).encode() == original_bytes
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_compact_preload_projection_preserves_missing_fields_and_binding_order():
+    exports = {
+        "first": {
+            "Alias": {"kind": "class", "class_name": "Record", "owning_module": "owner",
+                      "extra": "not needed"},
+            "Other": {"kind": "class", "class_name": "Other"},
+        },
+        "owner": {},
+    }
+    compact = type_infer._preload_worker_class_export_surface(exports)
+    assert tuple(compact) == ("first", "owner")
+    assert tuple(compact["first"]) == ("Alias", "Other")
+    assert tuple(compact["first"]["Alias"]) == ("kind", "class_name", "owning_module")
+    assert tuple(compact["first"]["Other"]) == ("kind", "class_name")
+    assert compact["owner"] == {}
+    assert type_infer.build_unique_external_class_preload_index(compact) == (
+        type_infer.build_unique_external_class_preload_index(exports)
+    )

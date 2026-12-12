@@ -27,7 +27,7 @@ class BitwiseMemory(BinaryMemory):
     def __init__(self, phase='register', source=PORT, **kwargs):
         self.operation_active = False
         super().__init__(phase, **kwargs)
-        names = {'_set_binary_owned', 'py_set_intersection', 'py_set_union',
+        names = {'_set_hold_binary_operands', '_set_binary_owned', 'py_set_intersection', 'py_set_union',
                  'py_set_symmetric_difference', '_set_call_apply'}
         body = [node for node in ast.parse(Path(source).read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -85,19 +85,20 @@ def test_actual_bitwise_exports_survive_movement(operation, phase, values):
         assert memory.values(memory.read(memory.caller, index * 8)) == value
         assert result is not memory.read(memory.caller, index * 8)
     if phase not in ('allocation', 'callback'):
-        assert memory.moves > 0
+        # One collector: the point is reached and moves nothing (item 2 (d)).
+        assert memory.collections > 0 and memory.moves == 0
 
 
 @pytest.mark.parametrize('operation', OPERATIONS)
-def test_threaded_entry_requires_dispatcher_address_leases(operation):
-    unleased = BitwiseMemory('entry')
-    with pytest.raises(AssertionError):
-        unleased.binary({1, 2}, {2, 3}, operation, entry_poll=True)
-    memory = BitwiseMemory('entry')
-    result = memory.binary({1, 2}, {2, 3}, operation,
-                           entry_poll=True, caller_leases=True)
-    assert memory.error is None
-    assert memory.values(result) == OPERATIONS[operation][1]({1, 2}, {2, 3})
+def test_threaded_entry_is_correct_with_or_without_dispatcher_leases(operation):
+    # One collector: the entry poll moves no object, so an unleased caller
+    # is as safe as a leased one (item 2 (d)).
+    for caller_leases in (False, True):
+        memory = BitwiseMemory('entry')
+        result = memory.binary({1, 2}, {2, 3}, operation,
+                               entry_poll=True, caller_leases=caller_leases)
+        assert memory.error is None
+        assert memory.values(result) == OPERATIONS[operation][1]({1, 2}, {2, 3})
 
 
 @pytest.mark.parametrize('operation', OPERATIONS)

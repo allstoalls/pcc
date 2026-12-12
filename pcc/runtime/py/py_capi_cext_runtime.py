@@ -1,7 +1,7 @@
 """pcc-Python owners for the C-extension object dispatch surface.
 
 Replaces the pcc_capi_cext_object_* / pcc_capi_cext_* slot-dispatch block of
-py_capi_shim.c.  These drive the C-extension PyTypeObject slots (tp_iter,
+the removed py_capi_shim.c.  These drive the C-extension PyTypeObject slots (tp_iter,
 tp_repr, tp_iternext, tp_getattro, tp_setattro, mp_subscript, sq_item,
 tp_call, nb_bool, tp_richcompare, nb_absolute, binary nb_* slots) on behalf
 of the migrated C-API object/number/attr surfaces.
@@ -34,6 +34,7 @@ Owned surface (stable C ABI names):
   pcc_capi_cext_object_iter, pcc_capi_cext_object_repr,
   pcc_capi_cext_object_next, pcc_capi_cext_object_is_iterator,
   pcc_capi_cext_object_getitem, pcc_capi_cext_object_setitem,
+  pcc_capi_cext_object_contains, pcc_capi_cext_object_hash,
   pcc_capi_cext_object_getattr,
   pcc_capi_cext_object_setattr, pcc_capi_cext_object_is_callable,
   pcc_capi_call_cext_object, pcc_capi_cext_truthy,
@@ -58,7 +59,9 @@ from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_
 from pcc.unsafe import (
     atomic_load_i64,
     atomic_store_i64,
+    call_i32_ptr1,
     call_i64_ptr1,
+    call_i64_ptr2,
     call_i64_ptr3,
     call_i64_ptr_i64_ptr,
     call_ptr1,
@@ -84,6 +87,7 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_i32,
+    store_i64,
     store_ptr,
     strlen,
 )
@@ -109,8 +113,13 @@ PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
 pcc_capi_is_type_object = extern("pcc_capi_is_type_object", (c_ptr,), c_int64)
+pcc_capi_type_has_class = extern("pcc_capi_type_has_class", (c_ptr,), c_int64)
+pcc_capi_type_to_class = extern("pcc_capi_type_to_class", (c_ptr,), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_is_seqiter = extern("pcc_capi_is_seqiter", (c_ptr,), c_int64)
 pcc_capi_seqiter_next = extern("pcc_capi_seqiter_next", (c_ptr,), c_ptr)
+PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 PyObject_GenericGetAttr = extern("PyObject_GenericGetAttr", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
@@ -125,6 +134,7 @@ PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
 PyLong_FromUnsignedLong = extern("PyLong_FromUnsignedLong", (c_int64,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 PyUnicode_FromStringAndSize = extern("PyUnicode_FromStringAndSize", (c_ptr, c_int64), c_ptr)
+PyObject_HashNotImplemented = extern("PyObject_HashNotImplemented", (c_ptr,), c_int64)
 
 # ABI slot offsets and tag values stay literal at their use sites. Library
 # modules do not execute module initialization, so top-level numeric constants
@@ -161,14 +171,7 @@ def _cext_offset(o) -> int:
 
 
 def _cext_type_for_tag(tag: int) -> c_ptr:
-    offset = tag - (PY_TYPE_CEXT_TAG_BASE)
-    if offset < 0 or offset >= 1024:
-        return null()
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-    if offset >= count:
-        return null()
-    table = global_addr("pcc_capi_cext_types")
-    return load_ptr(ptr_add(table, offset * 8), 0)
+    return pcc_capi_cext_type_at(tag - (PY_TYPE_CEXT_TAG_BASE))
 
 
 def _cext_require_result(result, helper, message) -> c_ptr:
@@ -185,7 +188,13 @@ def pcc_capi_cext_object_iter(o) -> c_ptr:
         return null()
     iter_slot = load_ptr(type_obj, (224))
     if ptr_is_null(iter_slot):
-        return null()
+        # CPython's PyObject_GetIter: a type without tp_iter whose
+        # tp_as_sequence has sq_item iterates o[0], o[1], ... until
+        # IndexError (protobuf's descriptor containers have no tp_iter).
+        sequence = load_ptr(type_obj, (112))
+        if ptr_is_null(sequence) or ptr_is_null(load_ptr(sequence, (24))):
+            return null()
+        return PySeqIter_New(o)
     result = call_ptr1(iter_slot, o)
     return _cext_require_result(
         result,
@@ -350,6 +359,57 @@ def pcc_capi_cext_object_length(o) -> int:
     return -1
 
 
+@c_abi_typed_export("pcc_capi_cext_object_contains", "i64", ("ptr", "ptr"))
+def pcc_capi_cext_object_contains(o, item) -> int:
+    # ``item in o`` for a cext object: sq_contains@56 of tp_as_sequence@112.
+    # Returns 1 or 0, -1 with an exception set, or -2 when the type has no
+    # sq_contains so py_obj_contains can fall through to __contains__.
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if ptr_is_null(type_obj):
+        return -2
+    sequence = load_ptr(type_obj, 112)  # tp_as_sequence
+    if ptr_is_null(sequence):
+        return -2
+    contains = load_ptr(sequence, 56)  # sq_contains
+    if ptr_is_null(contains):
+        return -2
+    result: int = _signed_i32_result(call_i64_ptr2(contains, o, item))
+    if result < 0:
+        py_runtime_error_if_unset(
+            cstr("C extension sq_contains"),
+            cstr("sq_contains returned failure without setting an exception"),
+        )
+        return -1
+    if result > 0:
+        return 1
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_cext_object_hash", "i64", ("ptr", "ptr"))
+def pcc_capi_cext_object_hash(o, handled) -> int:
+    # hash() for a cext object.  pcc's PyType_Ready copies no slots, so walk
+    # tp_base the way CPython's inherit_slots copies tp_hash: together with
+    # tp_richcompare, from the nearest type defining either.  A type whose
+    # nearest definition is tp_richcompare alone is unhashable (CPython sets
+    # its tp_hash to PyObject_HashNotImplemented).  Stores 0 in *handled when
+    # no type up to the chain's end defines either, so py_obj_hash keeps its
+    # own answer.
+    store_i64(handled, 0, 0)
+    type_obj = pcc_capi_cext_type_for_object(o)
+    guard: int = 0
+    while not ptr_is_null(type_obj) and guard < 64:
+        hash_slot = load_ptr(type_obj, 128)  # tp_hash
+        if not ptr_is_null(hash_slot):
+            store_i64(handled, 0, 1)
+            return call_i64_ptr1(hash_slot, o)
+        if not ptr_is_null(load_ptr(type_obj, 208)):  # tp_richcompare
+            store_i64(handled, 0, 1)
+            return PyObject_HashNotImplemented(o)
+        type_obj = load_ptr(type_obj, 264)  # tp_base
+        guard += 1
+    return 0
+
+
 @c_abi_typed_export("pcc_capi_cext_object_getattr", "ptr", ("ptr", "ptr"))
 def pcc_capi_cext_object_getattr(o, name) -> c_ptr:
     type_obj = pcc_capi_cext_type_for_object(o)
@@ -399,11 +459,7 @@ def pcc_capi_cext_object_is_callable(callable) -> int:
     offset = _cext_offset(callable)
     if offset < 0:
         return 0
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-    if offset >= count:
-        return 0
-    table = global_addr("pcc_capi_cext_types")
-    type_obj = load_ptr(ptr_add(table, offset * 8), 0)
+    type_obj = pcc_capi_cext_type_at(offset)
     if ptr_is_null(type_obj):
         return 0
     if ptr_is_null(load_ptr(type_obj, (136))):
@@ -416,9 +472,7 @@ def pcc_capi_call_cext_object(callable, args, kwargs) -> c_ptr:
     if pcc_capi_cext_object_is_callable(callable) == 0:
         _type_error(cstr("C extension object is not callable"))
         return null()
-    offset = _cext_offset(callable)
-    table = global_addr("pcc_capi_cext_types")
-    type_obj = load_ptr(ptr_add(table, offset * 8), 0)
+    type_obj = pcc_capi_cext_type_at(_cext_offset(callable))
     tp_call = load_ptr(type_obj, (136))
     # tp_call's kwargs contract is NULL-or-dict; the runtime passes py_None
     # for "no kwargs", normalize it (mirrors the C shim).
@@ -445,7 +499,9 @@ def pcc_capi_cext_truthy(value) -> int:
     slot = load_ptr(methods, (72))
     if ptr_is_null(slot):
         return 1
-    result = call_ptr1(slot, value)
+    # nb_bool is an inquiry: int (*)(PyObject *). Read the C int, not a
+    # pointer the comparisons below would treat as a Python object.
+    result: int = call_i32_ptr1(slot, value)
     if result < 0:
         if py_err_occurred() == 0:
             _runtime_error(
@@ -537,6 +593,75 @@ def pcc_capi_cext_richcompare_bool(left, right, op: int) -> int:
         return 1
     _type_error(cstr("unsupported rich comparison"))
     return -1
+
+
+def _richcompare_slot_object(slot, left, right, op: int):
+    # The slot's own result: a new reference, NotImplemented included.
+    result = call_ptr_ptr_ptr_i32(slot, left, right, op)
+    if ptr_is_null(result):
+        if py_err_occurred() == 0:
+            _runtime_error(
+                cstr("tp_richcompare returned NULL without setting an exception")
+            )
+    return result
+
+
+def _richcompare_answered(result) -> int:
+    # 1 when a slot answered (a result or an exception), 0 after it returned
+    # NotImplemented, whose reference is dropped here.
+    if ptr_is_null(result):
+        return 1
+    if ptr_eq(result, global_load_ptr("py_NotImplemented")):
+        py_decref(result)
+        return 0
+    return 1
+
+
+@c_abi_typed_export("pcc_capi_cext_richcompare_object", "ptr", ("ptr", "ptr", "i32"))
+def pcc_capi_cext_richcompare_object(left, right, op: int) -> c_ptr:
+    """``left <op> right`` as a value when an operand is a C-extension
+    object: the selected tp_richcompare's result (a NumPy array for an
+    elementwise ``==``), in pcc_capi_cext_richcompare_bool's order. A new
+    reference, or NULL with an exception."""
+    swapped_op = _swapped_richcompare_op(op)
+    if swapped_op < 0:
+        _value_error(cstr("invalid rich-compare operation"))
+        return null()
+    left_type = pcc_capi_cext_type_for_object(left)
+    right_type = pcc_capi_cext_type_for_object(right)
+    left_slot = null()
+    right_slot = null()
+    if not ptr_is_null(left_type):
+        left_slot = load_ptr(left_type, (208))
+    if not ptr_is_null(right_type):
+        right_slot = load_ptr(right_type, (208))
+    if ptr_eq(left_type, right_type) or ptr_eq(right_slot, left_slot):
+        right_slot = null()
+    if not ptr_is_null(right_slot) and not ptr_is_null(left_type):
+        if PyType_IsSubtype(right_type, left_type) != 0:
+            result = _richcompare_slot_object(right_slot, right, left, swapped_op)
+            if _richcompare_answered(result) != 0:
+                return result
+            right_slot = null()
+    if not ptr_is_null(left_slot):
+        result = _richcompare_slot_object(left_slot, left, right, op)
+        if _richcompare_answered(result) != 0:
+            return result
+    if not ptr_is_null(right_slot):
+        result = _richcompare_slot_object(right_slot, right, left, swapped_op)
+        if _richcompare_answered(result) != 0:
+            return result
+    if op == 2 or op == 3:
+        same: int = 0
+        if ptr_eq(left, right):
+            same = 1
+        answer = global_load_ptr("py_False")
+        if (op == 2 and same != 0) or (op == 3 and same == 0):
+            answer = global_load_ptr("py_True")
+        py_incref(answer)
+        return answer
+    _type_error(cstr("unsupported rich comparison"))
+    return null()
 
 
 @c_abi_typed_export("pcc_capi_cext_absolute", "ptr", ("ptr",))
@@ -702,6 +827,9 @@ def _binary_slot(left, right, slot_offset: int, slot_name) -> c_ptr:
 def pcc_capi_type_object_is_callable(callable) -> int:
     if pcc_capi_is_type_object(callable) == 0:
         return 0
+    if pcc_capi_type_has_class(callable) != 0:
+        # Calling it calls its class (pcc_capi_call_type_object).
+        return 1
     type_obj = callable
     version_tag: int = load_i32(type_obj, (392))
     if version_tag < (PY_TYPE_CEXT_TAG_BASE):
@@ -713,6 +841,12 @@ def pcc_capi_type_object_is_callable(callable) -> int:
 
 @c_abi_typed_export("pcc_capi_call_type_object", "ptr", ("ptr", "ptr", "ptr"))
 def pcc_capi_call_type_object(callable, args, kwargs) -> c_ptr:
+    cls = pcc_capi_type_to_class(callable)
+    if not ptr_is_null(cls):
+        # A builtin token or a pcc class's type object calls its class.
+        made = py_obj_call(cls, args, kwargs)
+        py_decref(cls)
+        return made
     if pcc_capi_type_object_is_callable(callable) == 0:
         _type_error(cstr("C extension type is not callable"))
         return null()
@@ -729,7 +863,14 @@ def pcc_capi_call_type_object(callable, args, kwargs) -> c_ptr:
             cstr("tp_new returned NULL without setting an exception"),
         )
         return null()
-    tp_init = load_ptr(callable, 304)
+    # CPython's type.__call__: a result that is not an instance of the
+    # type is returned as is (upb's MessageMeta.__new__ returns a class of
+    # its own metatype for a Python subclass of it), and an instance is
+    # initialized by its own type's tp_init.
+    result_type = pcc_capi_type(result)
+    if ptr_is_null(result_type) or PyType_IsSubtype(result_type, callable) == 0:
+        return result
+    tp_init = load_ptr(result_type, 304)
     if not ptr_is_null(tp_init):
         init_result = _signed_i32_result(
             call_i64_ptr3(tp_init, result, args, call_kwargs)
@@ -766,22 +907,63 @@ def PyCallable_Check(obj) -> int:
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 
 
+pcc_capi_cext_dealloc_enter = extern("pcc_capi_cext_dealloc_enter", (c_ptr,), c_ptr)
+pcc_capi_cext_dealloc_leave = extern("pcc_capi_cext_dealloc_leave", (c_ptr,), c_void)
+py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
+PyObject_CallFinalizerFromDealloc = extern(
+    "PyObject_CallFinalizerFromDealloc", (c_ptr,), c_int32
+)
+
+
 @c_abi_typed_export("pcc_capi_dealloc_cext_object", "i64", ("ptr", "i64"))
 def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
+    """Free an extension object whose last reference went away
+    (py_obj_dealloc) or that the cycle collector found unreachable: run its
+    tp_dealloc, as CPython does, then free the body.
+
+    C code keeps raw pointers to its live wrappers and drops them in
+    tp_dealloc (upb's object cache maps a message to its Python object), so
+    skipping tp_dealloc left the extension holding a freed object. A
+    CPython tp_dealloc ends by freeing the body through tp_free; pcc owns
+    that memory, so PyObject_Free leaves this one object alone while its
+    tp_dealloc runs and pcc frees it once, afterwards. A tracked object is
+    untracked first, as tp_dealloc's PyObject_GC_UnTrack would: no
+    collection may traverse it while it is torn down. The collector has
+    already untracked its garbage and cleared the references tp_traverse
+    reported, so tp_dealloc finds them NULL, as after CPython's tp_clear.
+
+    A type without tp_dealloc runs its tp_finalize here, as CPython's
+    subtype_dealloc does; a type with one calls
+    PyObject_CallFinalizerFromDealloc itself. A finalizer that resurrected
+    the object leaves its count above zero: pcc then keeps the object.
+    """
     offset = type_tag - (PY_TYPE_CEXT_TAG_BASE)
     count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
     if offset < 0 or offset >= count:
         return 0
-    table = global_addr("pcc_capi_cext_types")
-    type_obj = load_ptr(ptr_add(table, offset * 8), 0)
+    type_obj = pcc_capi_cext_type_at(offset)
+    dealloc = null()
     if not ptr_is_null(type_obj):
-        flags: int = load_i64(type_obj, 176)  # tp_flags
         dealloc = load_ptr(type_obj, 56)  # tp_dealloc
-        # Public fake-Python.h/C-oracle ABI: PCC_TPFLAGS_MANAGED_DEALLOC is
-        # 1UL<<62. Keep the literal in the owner so library mode never depends
-        # on module initialization.
-        if (flags & 4611686018427387904) != 0 and not ptr_is_null(dealloc):
-            call_void_ptr1(dealloc, o)
+        if ptr_is_null(dealloc) and not ptr_is_null(load_ptr(type_obj, 400)):
+            if PyObject_CallFinalizerFromDealloc(o) != 0:  # tp_finalize
+                return 1
+    if (load_i32(o, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
+        py_gc_untrack(o)
+    if not ptr_is_null(dealloc):
+        previous = pcc_capi_cext_dealloc_enter(o)
+        call_void_ptr1(dealloc, o)
+        pcc_capi_cext_dealloc_leave(previous)
+        if load_i64(o, 0) > 0:  # resurrected by its finalizer
+            return 1
+        if (load_i32(o, 12) & 2) != 0:  # tracked again and never untracked
+            py_gc_untrack(o)
+    # Resurrection is ruled out: the weakrefs die with the object now, as
+    # CPython's subtype_dealloc and a C tp_dealloc's PyObject_ClearWeakRefs
+    # clear them only after tp_finalize. Clearing them before tp_dealloc lost
+    # them on an object its finalizer resurrected.
+    py_weakref_invalidate(o)
     pcc_gc_free_object_memory(o)
     return 1
 
@@ -842,6 +1024,11 @@ def py_cext_number_to_i64(o, overflow_ptr) -> int:
 # --- PyObject_GenericGetAttr / SetAttr / GetDict ---------------------
 
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
+pcc_capi_cext_type_at = extern("pcc_capi_cext_type_at", (c_int64,), c_ptr)
+py_instance_bind_method = extern(
+    "py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_member_get = extern("pcc_capi_member_get", (c_ptr, c_ptr), c_ptr)
@@ -944,8 +1131,26 @@ def PyObject_GenericGetAttr(o, name) -> c_ptr:
                 return value
     current = type_obj
     while not ptr_is_null(current):
+        # Class attributes (a type's tp_dict, filled by setattr on the class
+        # or by type_new's namespace) come before the base's methods.
+        type_dict = load_ptr(current, 272)  # tp_dict
+        if not ptr_is_null(type_dict):
+            class_value = py_dict_get(type_dict, name)  # a new reference
+            if not ptr_is_null(class_value):
+                if py_func_kind(class_value) != 0:
+                    return class_value
+                # A Python function in the class dict (upb copies
+                # MutableMapping's keys/items/... onto its map types) binds
+                # to the instance, as a function descriptor does.
+                bound = py_instance_bind_method(class_value, o, attr)
+                py_decref(class_value)
+                return bound
         method = _find_method(current, attr)
         if not ptr_is_null(method):
+            if (load_i32(method, 16) & 32) != 0:  # METH_STATIC binds nothing
+                return pcc_capi_method_func_new(null(), method)
+            if (load_i32(method, 16) & 16) != 0:  # METH_CLASS binds the type
+                return pcc_capi_method_func_new(type_obj, method)
             return pcc_capi_method_func_new(o, method)
         current = load_ptr(current, (264))
     py_raise_owned(py_exc_new(6, attr))  # PY_EXC_ATTRIBUTEERROR

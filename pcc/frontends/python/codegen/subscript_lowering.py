@@ -18,6 +18,18 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
+def native_owned_getitem_runtime(receiver: Type, index: Type) -> str | None:
+    """Select the typed container getter whose native ABI returns a NEW reference."""
+    if isinstance(receiver, DictType):
+        return "py_dict_getitem"
+    if isinstance(index, (IntType, BoolType)):
+        if isinstance(receiver, ListType):
+            return "py_list_getitem"
+        if isinstance(receiver, TupleType):
+            return "py_tuple_getitem"
+    return None
+
+
 def _same_type_kind(a: Type, b: Type) -> bool:
     return type(a) is type(b)
 
@@ -29,7 +41,7 @@ class SubscriptLoweringMixin:
         index_value = self._emit_expr(expr.idx)
 
         if isinstance(index_value.type, ir.PointerType):
-            if index_value in getattr(self, "_cpy_values", ()):
+            if index_value in self._cpy_values:
                 index_i64 = self.builder.call(
                     self.runtime["py_cpy_to_i64"],
                     [index_value],
@@ -225,8 +237,6 @@ class SubscriptLoweringMixin:
         # below; native managed operands must originate in an existing caller
         # root or a producer that publishes directly into its registered sink.
         cpython = self._expr_looks_cpython(expr)
-        if isinstance(expr, Call) and self._callable_expr_returns_cpython(expr.func):
-            cpython = True
         if not isinstance(expr.ty, (IntType, BoolType)) and not cpython:
             root = self._emit_slot_call_operand(expr, "index.receiver")
             previous = self._current_try_err_block()
@@ -246,7 +256,7 @@ class SubscriptLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
         value = self._emit_expr(expr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             self._guard_cpy_value_not_null(value)
             result = self.builder.call(
                 self.runtime["py_cpy_to_i64"],
@@ -300,34 +310,27 @@ class SubscriptLoweringMixin:
         span = getattr(expr, "span", None)
         elem_ty: Optional[Type] = None
         key_obj: Optional[ir.Value] = None
-        if isinstance(obj_ty, (ListType, TupleType)) and not isinstance(expr.idx.ty, (IntType, BoolType)):
-            # Only an integer key takes the indexed accessors; any other key
-            # (a slice object, an __index__ instance) is the object
-            # subscript's, as in augmented assignment.
+        getter = native_owned_getitem_runtime(obj_ty, expr.idx.ty)
+        if getter is None:
+            # Slices and __index__ instances use the object subscript.
             return None
-        if isinstance(obj_ty, ListType):
+        if isinstance(obj_ty, (ListType, TupleType)):
             idx = self._emit_index_expr_as_i64(expr.idx)
+            category = "list" if isinstance(obj_ty, ListType) else "tuple"
             got = self.builder.call(
-                self.runtime["py_list_getitem"],
-                [obj, idx],
-                name=self._fresh("subscript.list.getitem"),
+                self.runtime[getter], [obj, idx],
+                name=self._fresh("subscript." + category + ".getitem"),
             )
-            elem_ty = obj_ty.elem
-        elif isinstance(obj_ty, TupleType):
-            idx = self._emit_index_expr_as_i64(expr.idx)
-            got = self.builder.call(
-                self.runtime["py_tuple_getitem"],
-                [obj, idx],
-                name=self._fresh("subscript.tuple.getitem"),
-            )
-            if obj_ty.elems:
+            if isinstance(obj_ty, ListType):
+                elem_ty = obj_ty.elem
+            elif obj_ty.elems:
                 first = obj_ty.elems[0]
                 if all(_same_type_kind(item, first) for item in obj_ty.elems):
                     elem_ty = first
         elif isinstance(obj_ty, DictType):
             key_obj = self._emit_subscript_key_object(expr.idx)
             got = self.builder.call(
-                self.runtime["py_dict_getitem"],
+                self.runtime[getter],
                 [obj, key_obj],
                 name=self._fresh("subscript.dict.getitem"),
             )
@@ -355,14 +358,11 @@ class SubscriptLoweringMixin:
             # Nothing is released between here and the caller's use of the
             # result, so nothing can run a collector on this thread.
             return got, elem_ty, None, None
-        # Pin the NEW result while the operand temporaries are released: a
-        # release may run a finalizer or a collection, and a relocating
-        # backend must not move an object held only in this register.
-        self._gc_pin(got)
+        # Release the operand temporaries; the one collector never moves the
+        # NEW result held in this register.
         if release_key:
             self._gc_release_if_owned(key_obj, expr.idx)
         self._gc_release_if_owned(obj, expr.obj)
-        self._gc_unpin(got)
         return got, elem_ty, None, None
 
     def _emit_subscript_store(self, target: Subscript, value_expr: Expr) -> None:
@@ -407,7 +407,7 @@ class SubscriptLoweringMixin:
                 self._gc_release_if_owned(rhs, release_expr)
 
         if isinstance(idx_expr, Slice):
-            if obj not in getattr(self, "_cpy_values", ()):
+            if obj not in self._cpy_values:
                 lo_obj = self._emit_slice_bound_object(idx_expr.lo)
                 hi_obj = self._emit_slice_bound_object(idx_expr.hi)
                 step_obj = self._emit_slice_bound_object(idx_expr.step)
@@ -416,6 +416,10 @@ class SubscriptLoweringMixin:
                         self.runtime["py_list_set_slice"],
                         [obj, lo_obj, hi_obj, step_obj, rhs_obj],
                     )
+                    # A mismatched extended slice, a bound's __index__ or an
+                    # allocation failure reports through the pending-exception
+                    # channel; without this check the store vanished.
+                    self._emit_post_call_err_check(target.span)
                     release_rhs()
                     return
                 if isinstance(obj_ty, ByteArrayType):
@@ -447,7 +451,7 @@ class SubscriptLoweringMixin:
                 )
 
             def _as_cpy_obj(obj_v: ir.Value) -> ir.Value:
-                if obj_v in getattr(self, "_cpy_values", ()):
+                if obj_v in self._cpy_values:
                     return obj_v
                 return self.builder.call(
                     self.runtime["py_cpy_from_pcc_obj"],
@@ -501,7 +505,7 @@ class SubscriptLoweringMixin:
             )
             release_rhs()
             return
-        if obj in getattr(self, "_cpy_values", ()):
+        if obj in self._cpy_values:
             cpy_key, key_owned = self._marshal_to_cpython(
                 self._emit_expr(idx_expr),
                 idx_expr.ty,
@@ -643,7 +647,7 @@ class SubscriptLoweringMixin:
         slice_log("emit obj begin")
         obj = self._emit_expr(expr.obj)
         slice_log("emit obj end")
-        if obj in getattr(self, "_cpy_values", ()):
+        if obj in self._cpy_values:
             live_owned = self._begin_cpy_operand_evaluation(obj)
             obj_owned = bool(live_owned)
 
@@ -739,7 +743,6 @@ class SubscriptLoweringMixin:
         # later bounds can replace that binding or run a collector.
         if not self._owned_release_needed(obj, expr.obj):
             obj = self._gc_retain(obj, name=self._fresh("slice.receiver.retain"))
-        self._gc_pin(obj)
         pinned = [(obj, True)]
 
         def _bound(e: Optional[Expr]) -> ir.Value:
@@ -763,7 +766,6 @@ class SubscriptLoweringMixin:
             # immortal/tagged value). Pointer passthrough can still borrow.
             if value is v and not self._owned_release_needed(value, e):
                 value = self._gc_retain(value, name=self._fresh("slice.bound.retain"))
-            self._gc_pin(value)
             pinned.append((value, True))
             return value
 
@@ -804,11 +806,8 @@ class SubscriptLoweringMixin:
         )
         # A user __getitem__ may return the receiver itself. Preserve its NEW
         # result reference across operand finalizers and moving collections.
-        self._gc_pin(result)
         for value, _owned in reversed(pinned):
-            self._gc_unpin(value)
             self._gc_release(value)
-        self._gc_unpin(result)
         return result
 
     def _maybe_emit_runtime_dict_lookup(
@@ -901,7 +900,7 @@ class SubscriptLoweringMixin:
             return native_os_environ_item
 
         obj = self._emit_expr(expr.obj)
-        if obj in getattr(self, "_cpy_values", ()):
+        if obj in self._cpy_values:
             live_owned = self._begin_cpy_operand_evaluation(obj)
             obj_owned = bool(live_owned)
             literal_key = self._maybe_emit_cpython_subscript_key_literal(expr.idx)
@@ -1006,11 +1005,9 @@ class SubscriptLoweringMixin:
             release_on_error=release_on_error,
         )
         if release_key or release_receiver:
-            self._gc_pin(result)
             if release_key:
                 self._gc_release_if_owned(key_obj, expr.idx)
             self._gc_release_if_owned(obj, expr.obj)
-            self._gc_unpin(result)
         return result
 
     def _emit_subscript_key_object(self, expr: Expr) -> ir.Value:

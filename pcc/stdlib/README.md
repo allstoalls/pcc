@@ -24,10 +24,11 @@ not rebuilding all of CPython.
 | `itertools` | skeleton | chain, repeat, islice |
 | `collections` | skeleton | OrderedDict, defaultdict, namedtuple, deque |
 | `decimal` | skeleton | Decimal type identity; construction fails explicitly |
+| `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
 | `ntpath` | finite port | lexical Windows path operations used by cross-platform build tools |
 | `msvcrt` | platform boundary | compile-owned Windows import; non-Windows import parity and unowned CRT operations fail closed |
-| `unicodedata` | finite port | East-Asian-width classes used by Meson terminal formatting |
+| `unicodedata` | finite port | Complete Unicode 17.0.0 general categories; bounded East-Asian-width used by Meson terminal formatting |
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep) |
@@ -40,7 +41,8 @@ not rebuilding all of CPython.
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
 | `enum` | skeleton+ | Enum/IntEnum, auto, unique, iteration/value lookup |
 | `inspect` | skeleton | signature, predicates, getmembers/getdoc/unwrap |
-| `weakref` | skeleton | ref/proxy/WeakValueDictionary/WeakKeyDictionary/WeakSet/finalize |
+| `weakref` | provider | builtin dispatch owns ref/proxy and the no-argument weak dictionaries; WeakSet from `_weakrefset` |
+| `_weakrefset` | port | CPython 3.15 `Lib/_weakrefset.py` over the native `ref` |
 | `dataclasses` | skeleton | @dataclass decorator |
 | `builtins` | skeleton | int/str/bytes/bool/list/dict/... constructors |
 

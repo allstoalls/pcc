@@ -1,7 +1,7 @@
 """pcc-Python owners for the no-libpython C-API object-call core.
 
 Replaces the PyObject_Call / CallObject / CallNoArgs / CallOneArg block of
-py_capi_shim.c.  All delegate to the existing pcc-Python object-call ABI
+the removed py_capi_shim.c.  All delegate to the existing pcc-Python object-call ABI
 (py_obj_call) or pcc-Python-owned C-API siblings (PyErr_*, py_tuple_new).
 
 Owned surface (stable C ABI names):
@@ -36,6 +36,7 @@ from pcc.unsafe import (
 )
 
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 pcc_diagnostics_runtime_log_event_code = extern(
     "pcc_diagnostics_runtime_log_event_code",
     (c_int32, c_int32, c_int64, c_int64, c_ptr),
@@ -112,8 +113,14 @@ def PyObject_Call(callable, args, kwargs) -> c_ptr:
             _type_error(cstr("out of memory creating call args"))
             return null()
     elif is_tagged_int(call_args) or load_i32(call_args, 8) != PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
-        _type_error(cstr("PyObject_Call args must be tuple or NULL"))
-        return null()
+        # A tuple subclass instance passes the tuple it holds, as CPython
+        # passes its items; held here for the length of the call.
+        call_args = py_tuple_payload(args)
+        if ptr_is_null(call_args):
+            _type_error(cstr("PyObject_Call args must be tuple or NULL"))
+            return null()
+        py_incref(call_args)
+        made_args = 1
     if ptr_is_null(kwargs):
         kwargs = _py_none()
     result = py_obj_call(callable, call_args, kwargs)

@@ -33,7 +33,6 @@ bases = {alias: base for base, aliases in pool.items()
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     codegen._skip_program_main = secondary_module
     codegen._target_triple = triple
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     function = "_pcc_py_module_top_unpack_roots" if secondary_module else "main"
@@ -41,7 +40,7 @@ bases = {alias: base for base, aliases in pool.items()
     assert {name for name, _slot in registry} >= {"base", "aliases", "alias"}
     assert len({id(slot) for _name, slot in registry}) == len(registry)
     assert "@pcc_gc_root_move(" in text
-    assert "@pcc_gc_root_copy_lease(" in text
+    assert "@pcc_gc_root_copy(" in text
     prepared = prepare_module_for_target(
         'target triple = "' + triple + '"\n' + text,
         aggregate_returned_indirect=indirect,

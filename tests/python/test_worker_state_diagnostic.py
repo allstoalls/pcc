@@ -142,7 +142,6 @@ def test_outlined_reader_strict_ir_and_precise_root_plans():
               + inspect.getsource(policy.read_tree_state))
     module = infer_module(parse_and_lift(source, "reader.py", "reader"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = 'target triple = "x86_64-unknown-linux-gnu"\n' + codegen.generate(module)
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)

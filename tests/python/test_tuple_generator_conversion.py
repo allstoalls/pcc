@@ -38,13 +38,12 @@ def test_tuple_generator_contents_and_error(tmp_path: Path, pcc_runtime_archive)
     source = tmp_path / "tuple_iterator.py"
     source.write_text(PROGRAM)
     binary = tmp_path / "tuple_iterator"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout.strip() == "TUPLE_ITERATOR_OK"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ))
+    assert ran.returncode == 0, f"runtime: {ran.stdout}{ran.stderr}"
+    assert ran.stdout.strip() == "TUPLE_ITERATOR_OK"
 
 
 # External C harness is a differential reference, not native C qualification.
@@ -69,10 +68,7 @@ static PyObject *resume(PyObject *gen, PyObject *frame) {
     }
     return py_gen_finish(gen, py_None);
 }
-int main(int argc, char **argv) {
-    if (argc != 2) return 1;
-    int backend = atoi(argv[1]);
-    if (pcc_gc_set_backend(backend)) return 1;
+int main(void) {
     PyObject *roots[4] = {NULL};
     int32_t map[] = {4};
     pcc_gc_frame_enter(map, roots);
@@ -98,7 +94,7 @@ int main(int argc, char **argv) {
             pcc_gc_store_root(&roots[3], NULL);
             pcc_gc_store_root(&roots[2], NULL);
             py_gc_collect();
-            if (backend == 0 && pcc_refcount_load(roots[0]) != owners) return 5;
+            if (pcc_refcount_load(roots[0]) != owners) return 5;
         }
     }
     for (int i = 0; i < 4; ++i) pcc_gc_store_root(&roots[i], NULL);
@@ -110,19 +106,12 @@ int main(int argc, char **argv) {
 }
 """
 
-@pytest.mark.parametrize("runtime_fixture", ["pcc_runtime_archive", "pcc_runtime_archive"])
-def test_tuple_iterator_runtime_mirrors(tmp_path, request, runtime_fixture):
-    archive = request.getfixturevalue(runtime_fixture)
+def test_tuple_iterator_runtime_ownership(tmp_path, pcc_runtime_archive):
+    from tests.owned_runtime_c_fixture import link_c_harness
+
     source = tmp_path / "tuple_runtime.c"
-    source.write_text(RUNTIME_PROBE)
     binary = tmp_path / "tuple_runtime"
-    include = Path(__file__).resolve().parents[2] / "pcc/runtime/include"
-    built = subprocess.run(["clang", "-I", str(include), str(source), str(archive),
-                            "-pthread", "-o", str(binary)], capture_output=True,
-                           text=True, timeout=30)
-    assert built.returncode == 0, built.stderr
-    for backend in range(5):
-        ran = subprocess.run([str(binary), str(backend)], capture_output=True,
-                             text=True, timeout=20)
-        assert ran.returncode == 0, f"GC{backend} exit={ran.returncode}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout.strip() == "TUPLE_RUNTIME_OK"
+    source.write_text(RUNTIME_PROBE)
+    link_c_harness(source, binary, runtime_archive=pcc_runtime_archive)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    assert (ran.returncode, ran.stdout.strip(), ran.stderr) == (0, "TUPLE_RUNTIME_OK", "")

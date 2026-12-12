@@ -20,7 +20,7 @@ from .wide_float import encode_float_bits, float_bytes
 from .self_backend_target_match import is_x86_64_linux_triple
 from .self_backend_kernel import IndexedFunctionSeed, get_indexed_function_kernel
 from .self_backend_wide_int import legalize_wide_integers
-from .self_backend_dynamic_alloca import legalize_dynamic_allocas
+from .self_backend_dynamic_alloca import X86_DYNAMIC_ARRAY, legalize_dynamic_allocas, sysv_dynamic_layout_supported
 from .self_backend_half import legalize_half_floats
 from .self_backend_literals import (
     _is_float_token,
@@ -72,6 +72,10 @@ _VALUE_REF_TOKEN = (
     r'(?:%(?:"[^"]+"|(?:[A-Za-z_.$][\w.$-]*|\d+))|@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))'
 )
 _LABEL_REF_TOKEN = r'%(?:"[^"]+"|(?:[A-Za-z_.$][\w.$-]*|\d+))'
+# An atomic access's address: a value, a global, or a null that constant
+# folding left in dead code (valid IR, undefined only if executed; a plain
+# load of null was always accepted).
+_ATOMIC_POINTER_TOKEN = rf"(?:{_VALUE_REF_TOKEN}|null)"
 _TARGET_TRIPLE_RE = re.compile(r'^target triple = "([^"]+)"$', re.MULTILINE)
 _NAMED_TYPEDEF_RE = re.compile(
     r'^(?P<name>%(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)) = type (?P<body>.+)$',
@@ -128,7 +132,7 @@ _ARG_RE = re.compile(
     r'(?P<name>%(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))$'
 )
 _ALLOCA_RE = re.compile(
-    rf"^(?P<dest>%.*)\s*=\s*alloca\s+(?P<type>{_TYPE_TOKEN})(?:\s*,.*)?$"
+    rf"^(?P<dest>%.*)\s*=\s*alloca\s+(?P<type>{_TYPE_TOKEN})(?P<tail>\s*,.*)?$"
 )
 _STORE_RE = re.compile(
     rf"^store\s+(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+"
@@ -140,23 +144,23 @@ _LOAD_RE = re.compile(
 )
 _LOAD_ATOMIC_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*load\s+atomic\s+(?P<val_type>{_TYPE_TOKEN}),\s+"
-    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})\s+"
+    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN})\s+"
     r"(?P<ordering>unordered|monotonic|acquire|seq_cst)(?:,\s+align\s+(?P<align>\d+))?$"
 )
 _STORE_ATOMIC_RE = re.compile(
     rf"^store\s+atomic\s+(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+"
-    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})\s+"
+    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN})\s+"
     r"(?P<ordering>unordered|monotonic|release|seq_cst)(?:,\s+align\s+(?P<align>\d+))?$"
 )
 _ATOMICRMW_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*atomicrmw\s+(?P<op>add|sub|and|or|xchg)\s+"
-    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN}),\s+"
+    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN}),\s+"
     rf"(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?)\s+"
     r"(?P<ordering>monotonic|acquire|release|acq_rel|seq_cst)(?:,\s+align\s+\d+)?$"
 )
 _CMPXCHG_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*cmpxchg\s+(?:weak\s+)?"
-    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN}),\s+"
+    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN}),\s+"
     rf"(?P<expected_type>{_TYPE_TOKEN})\s+(?P<expected>.+?),\s+"
     rf"(?P<desired_type>{_TYPE_TOKEN})\s+(?P<desired>.+?)\s+"
     r"(?P<success>monotonic|acquire|release|acq_rel|seq_cst)\s+"
@@ -380,10 +384,13 @@ def parse_self_backend_module(ir_text: str) -> ParsedModule:
     # Targets model scalars as one 64-bit register; split i128 values first.
     ir_text = legalize_wide_integers(ir_text)
     # Every alloca is a fixed frame slot below; counted ones need their size.
-    ir_text = legalize_dynamic_allocas(ir_text)
+    triple = parse_self_backend_target_triple(ir_text)
+    ir_text = legalize_dynamic_allocas(ir_text, checked_sysv_x86=is_x86_64_linux_triple(triple))
     # No target has a binary16 register class; carry half values as float.
     ir_text = legalize_half_floats(ir_text)
     type_context = TypeParseContext()
+    if is_x86_64_linux_triple(triple) and X86_DYNAMIC_ARRAY in ir_text:
+        type_context.x86_dynamic_layout_supported = sysv_dynamic_layout_supported(ir_text)
     from .self_backend_debug import parse_debug_metadata
     type_context.debug_info = parse_debug_metadata(ir_text)
     type_context.type_cache.clear()
@@ -399,11 +406,21 @@ def parse_self_backend_module(ir_text: str) -> ParsedModule:
     reset_operand_intern()
     _parse_named_types(ir_text, type_context=type_context)
     _resolve_declaration_type_attributes(ir_text, type_context=type_context)
+    from .self_backend_module_symbols import local_external_symbols_from_ir
     return ParsedModule(
-        triple=parse_self_backend_target_triple(ir_text),
+        triple=triple,
         globals_=tuple(_parse_globals(ir_text, type_context=type_context)),
         functions=tuple(_parse_functions(ir_text, type_context=type_context)), type_context=type_context,
+        local_external_symbols=local_external_symbols_from_ir(ir_text),
     )
+
+
+# An IR global named with this marker is the assembler symbol spelled exactly
+# as the rest of the name, without the target's C prefix (Mach-O's '_'): a C
+# asm label such as __asm("section$start$__DATA$__la_x"), LLVM's "\01"
+# names. The rest uses the simple symbol characters below, so it is checked
+# here like any other name.
+RAW_SYMBOL_PREFIX = "__pcc_raw_symbol$"
 
 
 def check_simple_symbol_name(name: str) -> None:
@@ -1098,6 +1115,14 @@ def _decode_parenthesized_constant_cast(token: str, *, type_context=None) -> str
                 # A double's bit pattern is already the token LLVM writes.
                 return "0x%016X" % bits
             if src_type.width == 32:
+                if ((bits >> 23) & 255) == 255:
+                    # Widen the encoding, not a host NaN: arithmetic NaN
+                    # construction can flip its sign and erase its payload.
+                    # LLVM float tokens carry the binary32 fraction shifted
+                    # into the high 23 bits of the binary64 fraction field.
+                    widened = ((bits >> 31) << 63) | (2047 << 52)
+                    widened |= (bits & ((1 << 23) - 1)) << 29
+                    return "0x%016X" % widened
                 return "0x%016X" % float64_to_bits(bits_to_float32(bits))
             return None
         return None
@@ -1991,6 +2016,17 @@ def _parse_functions(ir_text: str, *, type_context=None) -> list[ParsedFunction]
             header_text, type_context=type_context
         )
         prefix = prefix_text.strip().split()
+        from .definition_linkage import definition_linkage_from_ir
+        linkage_tokens = [token for token in prefix if token in (
+            "external", "internal", "private", "weak", "weak_odr", "linkonce",
+            "linkonce_odr", "available_externally", "common", "appending",
+            "extern_weak",
+        )]
+        if len(linkage_tokens) > 1:
+            raise BackendUnavailable("conflicting function definition linkages")
+        definition_linkage = definition_linkage_from_ir(
+            linkage_tokens[0] if linkage_tokens else ""
+        )
         name = decode_global_name(name_text)
         check_simple_symbol_name(name)
         debug = None
@@ -2005,7 +2041,8 @@ def _parse_functions(ir_text: str, *, type_context=None) -> list[ParsedFunction]
                 name=name,
                 ret_type=ret_type,
                 args=args,
-                is_global="internal" not in prefix,
+                is_global=definition_linkage != "internal",
+                definition_linkage=definition_linkage,
                 is_vararg=_arg_list_is_vararg(args_text),
                 blocks=blocks,
                 value_types={},
@@ -2034,6 +2071,7 @@ def _parse_functions(ir_text: str, *, type_context=None) -> list[ParsedFunction]
                 aarch64_callee_saved=[],
                 aarch64_reload_slot_offsets=[],
                 aarch64_fused_branch_values={},
+                aarch64_fused_select_values={},
                 aarch64_frameless=False, type_context=type_context,
                 aarch64_dynamic_stack=False,
             )
@@ -2354,7 +2392,10 @@ def _parse_globals(ir_text: str, *, type_context=None) -> list[GlobalDef]:
     if type_context is None:
         type_context = TypeParseContext()
     globals_: list[GlobalDef] = []
-    seen: set[str] = set()
+    # A module defines each global once. Concatenated multi-module IR repeats
+    # internal names with different values; keeping the first definition
+    # silently bound every later module to it.
+    seen: dict[str, str] = {}
     for line in ir_text.splitlines():
         if not line.startswith("@"):
             continue
@@ -2369,10 +2410,19 @@ def _parse_globals(ir_text: str, *, type_context=None) -> list[GlobalDef]:
             )
         tls_model = tls_models[0] if tls_models else ""
         declaration = "external" in prefix.split()
+        if declaration:
+            from .definition_linkage import has_weak_data_linkage
+            if has_weak_data_linkage(prefix):
+                raise BackendUnavailable("external_odr data cannot be an external declaration")
         if declaration and not tls_model:
             continue
         name = decode_global_name(match.group("name"))
         if name in seen:
+            if seen[name] != line:
+                raise BackendUnavailable(
+                    f"self backend found conflicting definitions of global @{name}; "
+                    "emit each module of a multi-module IR file separately"
+                )
             continue
         check_simple_symbol_name(name)
         body_text = match.group("body")
@@ -2420,7 +2470,7 @@ def _parse_globals(ir_text: str, *, type_context=None) -> list[GlobalDef]:
                 trailing_attributes=trailing_attributes, type_context=type_context,
             )
         )
-        seen.add(name)
+        seen[name] = line
     return globals_
 
 
@@ -4366,6 +4416,19 @@ def _is_call_instruction_shape(line: str) -> bool:
     )
 
 
+def _reject_remaining_alloca_count(tail):
+    # A fixed-slot owner cannot model even a syntactically valid SSA count.
+    # Never discard it if an upstream legalizer missed a spelling or a
+    # caller goes directly to this parser. Non-count metadata/align survive.
+    if not tail:
+        return
+    tail = tail.lstrip()
+    if tail.startswith(","):
+        tail = tail[1:].lstrip()
+    if len(tail) > 1 and tail[0] == "i" and tail[1].isdigit():
+        raise BackendUnavailable("fixed-slot parser cannot discard an unlegalized alloca count")
+
+
 def _parse_indexed_hot_instruction(
     function_name: str,
     block_name: str,
@@ -4415,10 +4478,12 @@ def _parse_indexed_hot_instruction(
 
     alloca_type = None
     if match := _ALLOCA_RE.match(line):
+        _reject_remaining_alloca_count(match.group("tail"))
         alloca_type = _parse_type(match.group("type"), type_context=type_context)
     elif "= alloca " in line:
         _dest_text, rest = line.split("= alloca ", 1)
-        type_text, _tail = _extract_leading_type_token(rest, type_context=type_context)
+        type_text, tail = _extract_leading_type_token(rest, type_context=type_context)
+        _reject_remaining_alloca_count(tail)
         alloca_type = _parse_type(type_text, type_context=type_context)
     if alloca_type is not None:
         if dest_value_id < 0:
@@ -4751,13 +4816,15 @@ def _parse_instruction(function_name: str, block_name: str, line: str, *, type_c
     if type_context is None:
         type_context = TypeParseContext()
     if match := _ALLOCA_RE.match(line):
+        _reject_remaining_alloca_count(match.group("tail"))
         return ParsedInstr(
             "alloca",
             (decode_ssa_name(match.group("dest")), _parse_type(match.group("type"), type_context=type_context)),
         )
     if "= alloca " in line:
         dest_text, rest = line.split("= alloca ", 1)
-        type_text, _tail = _extract_leading_type_token(rest, type_context=type_context)
+        type_text, tail = _extract_leading_type_token(rest, type_context=type_context)
+        _reject_remaining_alloca_count(tail)
         return ParsedInstr(
             "alloca", (decode_ssa_name(dest_text.strip()), _parse_type(type_text, type_context=type_context))
         )

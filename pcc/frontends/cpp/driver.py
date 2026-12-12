@@ -1,0 +1,54 @@
+"""Owned C++ translation-unit selection and preprocessing.
+
+Reuse the owned token preprocessor, never the C extension cleanup layer or an
+external C++ tool. Unsupported language and library features remain diagnostics.
+"""
+
+
+def is_cpp_path(path):
+    return path.endswith((".cc", ".cpp", ".cxx", ".c++", ".C"))
+
+
+def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
+                   target_triple=None, source_name=None, *, line_markers=True):
+    import os
+
+    from pcc.backend.definition_linkage import supports_external_odr_function_definitions
+    from pcc.frontends.c.c_abi_layout import c_target_triple
+    from pcc.driver.paths import resolve_pcc_dir_from_environment
+    from pcc.frontends.c.preprocessor import preprocess
+
+    # The C compatibility headers are not C++ standard-library implementations.
+    # Select only the owned C++ headers, not host or fake-libc headers. They may
+    # declare runtime operations whose definitions are not yet available: an
+    # include is not a promise of a complete C++ library or successful linking.
+    # A caller's later -nostdinc still disables this default search directory.
+    headers = os.path.join(resolve_pcc_dir_from_environment(__file__),
+                           "frontends", "cpp", "include")
+    arguments = ["-U__STDC__",
+                 "-U__STDC_VERSION__", "-D__cplusplus=201703L"]
+    # Keep declarations available to targets whose own object/linker has no
+    # weak-ODR definitions. Do not use host architecture as a capability.
+    if not supports_external_odr_function_definitions(c_target_triple(target_triple)):
+        arguments.append("-D__PCC_CXX_NO_EXTERNAL_ODR=1")
+    values = list(cpp_args or ())
+    index = 0
+    while index < len(values):
+        argument = values[index]
+        index += 1
+        if argument in ("-D", "-U", "-I", "-isystem", "-include"):
+            arguments.append(argument)
+            if index < len(values):
+                arguments.append(values[index])
+                index += 1
+            continue
+        if argument == "-std=c++17":
+            continue
+        if argument.startswith("-std=") or argument == "-ansi":
+            raise ValueError("owned C++ frontend requires -std=c++17: " + argument)
+        arguments.append(argument)
+    # Line markers keep included and skipped text at its presumed coordinate
+    # for C++ diagnostics; source_name names the main file in them.
+    return preprocess(source, base_dir=base_dir, include_dirs=include_dirs,
+                      cpp_args=arguments, target_triple=target_triple, language="c++17",
+                      line_markers=line_markers, source_name=source_name, default_system_dirs=[headers])

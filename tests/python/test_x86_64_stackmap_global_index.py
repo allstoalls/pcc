@@ -36,12 +36,63 @@ def fixed_emission_configuration(monkeypatch):
     monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
 
 
+def _without_protocol_fact_replay(function):
+    """Reverse only the later x86 private fact-cache plumbing.
+
+    The older globals-index oracle still has its original fixed SHA, below;
+    neither the new implementation nor a new hash defines that reference.
+    """
+    for parent in list(ast.walk(function)):
+        for field, values in ast.iter_fields(parent):
+            if not isinstance(values, list) or not values or not isinstance(values[0], ast.stmt):
+                continue
+            output = []
+            index = 0
+            while index < len(values):
+                node = values[index]
+                if (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                        and node.targets[0].id == "protocol_facts"):
+                    index += 1
+                    continue
+                if isinstance(node, ast.If) and ast.unparse(node.test) == "protocol_facts is None":
+                    first = node.body[0]
+                    if (isinstance(first, ast.Assign) and isinstance(first.targets[0], ast.Name)
+                            and first.targets[0].id == "protocol_facts"):
+                        index += 1
+                        continue
+                    if (isinstance(first, ast.Assign) and isinstance(first.targets[0], ast.Name)
+                            and first.targets[0].id == "entries"):
+                        output.extend(node.body)
+                        index += 1
+                        continue
+                    if (isinstance(first, ast.Assign) and isinstance(first.targets[0], ast.Name)
+                            and first.targets[0].id == "applied"):
+                        following = values[index + 1]
+                        assert isinstance(following, ast.If) and ast.unparse(following.test) == "applied"
+                        output.append(ast.If(test=first.value, body=following.body, orelse=following.orelse))
+                        index += 2
+                        continue
+                if (isinstance(node, ast.If)
+                        and ast.unparse(node.test) == "protocol_facts is not None"
+                        and ast.unparse(node.body[0]) == "protocol_facts.clear()"):
+                    index += 1
+                    continue
+                output.append(node)
+                index += 1
+            setattr(parent, field, output)
+    return function
+
+
 def original_planner():
     """Restore only this change and require the exact baseline function AST."""
     source = Path(planner.__file__).read_text()
     function = next(node for node in ast.parse(source).body
                     if isinstance(node, ast.FunctionDef)
                     and node.name == "build_function_stack_map_plan")
+    function = _without_protocol_fact_replay(function)
+    assert function.args.kwonlyargs[-2].arg == "_protocol_facts"
+    function.args.kwonlyargs.pop(-2)
+    function.args.kw_defaults.pop(-2)
     assert function.args.kwonlyargs[-1].arg == "_globals_index"
     function.args.kwonlyargs.pop()
     function.args.kw_defaults.pop()
@@ -286,13 +337,16 @@ def test_custom_timing_keeps_cross_function_mutation(monkeypatch):
 @pytest.mark.parametrize("callback", (
     "instance-start", "instance-add", "class-start", "class-add", "clock",
 ))
-def test_exact_owned_timing_callbacks_keep_original_mutation(monkeypatch, callback):
+@pytest.mark.parametrize("worker_owned", (False, True))
+def test_exact_owned_timing_callbacks_keep_original_mutation(monkeypatch, callback, worker_owned):
     outcomes = []
     for original in (True, False):
         prepare = preparation.prepare_parsed_module_for_target
         captured, holders, mutations = [], [], []
         control = original_planner() if original else planner.build_function_stack_map_plan
         timing = ModulePhaseTiming("mutable-timing")
+        if worker_owned:
+            timing_module.mark_worker_owned_phase_timing(timing)
 
         def capture(*args, **kwargs):
             result = prepare(*args, **kwargs)
@@ -407,3 +461,59 @@ def test_next_production_call_rebuilds_from_current_globals(monkeypatch):
         emit_indexed_assembly(module)
     assert len(holders) == 2 and holders[0] is not holders[1]
     assert holders == [[], []]
+
+
+def test_worker_owned_timing_shares_index_without_changing_public_timer(monkeypatch):
+    source = source_text(triple=TARGETS[0], functions=3)
+    observed = []
+    original = emitter.build_function_stack_map_plan
+
+    def observe(*args, **kwargs):
+        observed.append(kwargs["_globals_index"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(emitter, "build_function_stack_map_plan", observe)
+    public = ModulePhaseTiming("public")
+    expected = emit_indexed_assembly(parse_self_backend_module(source), phase_timing=public)
+    assert observed == [None, None, None]
+    observed.clear()
+    worker = ModulePhaseTiming("worker")
+    timing_module.mark_worker_owned_phase_timing(worker)
+    assert timing_module.worker_owned_phase_timing_is_stable(worker)
+    assert emit_indexed_assembly(parse_self_backend_module(source), phase_timing=worker) == expected
+    assert len(observed) == 3 and all(holder is observed[0] for holder in observed)
+    assert observed[0] == []  # retired after the module even if a caller retains it
+    assert not timing_module.worker_owned_phase_timing_is_stable(public)
+
+
+@pytest.mark.parametrize("mutation", [
+    "instance-start", "instance-add", "class-start", "class-add", "clock",
+    "totals", "total-value", "module-name",
+])
+def test_marked_worker_timer_rejects_mutated_observer(monkeypatch, mutation):
+    timer = ModulePhaseTiming("worker")
+    timing_module.mark_worker_owned_phase_timing(timer)
+    assert timing_module.worker_owned_phase_timing_is_stable(timer)
+    if mutation == "instance-start":
+        timer.start = lambda: 1
+    elif mutation == "instance-add":
+        timer.add = lambda *_: None
+    elif mutation == "class-start":
+        monkeypatch.setattr(ModulePhaseTiming, "start", lambda self: 1)
+    elif mutation == "class-add":
+        monkeypatch.setattr(ModulePhaseTiming, "add", lambda *_: None)
+    elif mutation == "clock":
+        monkeypatch.setattr(timing_module.time, "perf_counter_ns", lambda: 1)
+    elif mutation == "totals":
+        class Totals(list):
+            pass
+        timer.totals_ns = Totals(timer.totals_ns)
+    elif mutation == "total-value":
+        class Counter(int):
+            pass
+        timer.totals_ns[0] = Counter(0)
+    else:
+        class Name(str):
+            pass
+        timer.module_name = Name(timer.module_name)
+    assert not timing_module.worker_owned_phase_timing_is_stable(timer)

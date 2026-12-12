@@ -16,7 +16,16 @@ An imported or builtin decorator on a nested def (@unittest.skip(...),
 function and refused there, which stopped whole CPython Lib/test modules
 from compiling. It now applies where the def executes too; only the decorators
 function declaration lowers itself (C-ABI exports and the compiled no-ops
-such as functools.wraps and contextmanager) stay on the hoisted function.
+such as contextmanager) stay on the hoisted function.
+
+The name of a decorated module function, read as a value (``h = sq``,
+``sq.tag``, ``fib.cache_info()``), still gave the undecorated function, and
+functools.lru_cache and functools.cache were compiled as no-ops on functions,
+nested defs and methods alike: only a module function with a return
+annotation got a private unbounded cache, and cache_info() was missing.
+functools.wraps was a no-op on functions too, so a wrapper kept its own name
+and had no __wrapped__. They now apply like any decorator, and the name reads
+its binding.
 """
 
 from __future__ import annotations
@@ -200,6 +209,194 @@ main()
 '''
 
 
+_DECORATED_VALUE_PROGRAM = '''import functools
+from functools import cache, lru_cache
+
+calls = []
+
+
+def deco(f):
+    def w(x):
+        return f(x) + 100
+    w.tag = "wrapped"
+    return w
+
+
+@deco
+def sq(x):
+    return x * x
+
+
+h = sq
+print(sq(3), h(3), sq.tag, h is sq)
+
+
+@functools.lru_cache(maxsize=None)
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+@lru_cache
+def double(x: int) -> int:
+    calls.append(x)
+    return 2 * x
+
+
+@cache
+def triple(x):
+    calls.append(-x)
+    return 3 * x
+
+
+print(fib(20), fib.cache_info())
+print(double(3), double(3), double(4), double.cache_info())
+print(triple(2), triple(2), triple.cache_info(), calls)
+info = fib.cache_info()
+print(info.hits, info.misses, info.maxsize, info.currsize, tuple(info), isinstance(info, tuple))
+fib.cache_clear()
+print(fib.cache_info(), double.cache_parameters())
+f = fib
+print(f(10), fib.cache_info(), f is fib)
+
+
+def outer():
+    seen = []
+
+    @lru_cache(maxsize=None)
+    def walk(n: int) -> int:
+        seen.append(n)
+        return n if n < 2 else walk(n - 1) + walk(n - 2)
+
+    print(walk(25), len(seen), walk.cache_info())
+
+
+outer()
+
+
+class K:
+    def __init__(self):
+        self.computed = []
+
+    @functools.lru_cache(maxsize=None)
+    def sq(self, x: int) -> int:
+        self.computed.append(x)
+        return x * x
+
+    @cache
+    def neg(self, x):
+        self.computed.append(-x)
+        return -x
+
+
+k = K()
+print(k.sq(4), k.sq(4), k.neg(1), k.neg(1), k.computed, K.sq.cache_info())
+
+
+def logged(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        calls.append(fn.__name__)
+        return fn(*args, **kwargs)
+    return inner
+
+
+@logged
+def halve(x: int) -> float:
+    """Half of x."""
+    return x / 2
+
+
+def nested_wraps():
+    @logged
+    def third(x):
+        return x / 3
+    return third
+
+
+print(halve.__name__, halve.__doc__, halve.__wrapped__.__name__, halve(5), calls[-1])
+print(nested_wraps().__name__, nested_wraps()(6))
+'''
+
+
+_SINGLEDISPATCH_PROGRAM = """\
+from functools import singledispatch, singledispatchmethod
+
+
+@singledispatch
+def show(x):
+    return "object " + repr(x)
+
+
+@show.register(int)
+def _(x):
+    return "int " + str(x)
+
+
+@show.register
+def _(x: str):
+    return "str " + x
+
+
+def _sized(x):
+    return "list of " + str(len(x))
+
+
+show.register(list, _sized)
+
+
+class Base:
+    pass
+
+
+class Child(Base):
+    pass
+
+
+@show.register(Base)
+def _(x):
+    return "base " + type(x).__name__
+
+
+@singledispatch
+def f(x):
+    return x + 1
+
+
+class Shape:
+    @singledispatchmethod
+    def area(self, arg):
+        return "shape " + repr(arg)
+
+    @area.register(int)
+    def _(self, arg):
+        return "shape int " + str(arg * 2)
+
+
+def main() -> None:
+    print(f(1))
+    print(show(1))
+    print(show("a"))
+    print(show([1, 2]))
+    print(show(2.5))
+    print(show(Child()))
+    print(show(True))
+    print(show.dispatch(bool) is show.dispatch(int))
+    print(sorted(t.__name__ for t in show.registry))
+    print(show.__name__)
+    try:
+        show()
+    except TypeError as exc:
+        print(exc)
+    s = Shape()
+    print(s.area(3))
+    print(s.area("x"))
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
 def _assert_native_matches_cpython(program, name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / (name + ".py")
     source.write_text(program, encoding="utf-8")
@@ -207,10 +404,10 @@ def _assert_native_matches_cpython(program, name, tmp_path, pcc_runtime_archive,
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / name
     python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
+        str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in range(5):
+    for gc in (0,):
         ran = subprocess.run(
             [str(output)], capture_output=True, text=True, timeout=60,
             env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
@@ -240,4 +437,24 @@ def test_nested_imported_decorators_apply_where_the_def_executes(
     _assert_native_matches_cpython(
         _IMPORTED_NESTED_PROGRAM, "nested_imported_decorators", tmp_path,
         pcc_runtime_archive, python_program_compiler,
+    )
+
+
+def test_decorated_module_functions_are_their_binding_and_functools_caches_apply(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    _assert_native_matches_cpython(
+        _DECORATED_VALUE_PROGRAM, "decorated_values", tmp_path,
+        pcc_runtime_archive, python_program_compiler,
+    )
+
+
+def test_singledispatch_registers_by_class_annotation_and_mro(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    # @show.register(int) and @show.register read the decorated binding of
+    # show; the annotation form reads the new function's __annotations__.
+    _assert_native_matches_cpython(
+        _SINGLEDISPATCH_PROGRAM, "singledispatch", tmp_path, pcc_runtime_archive,
+        python_program_compiler,
     )

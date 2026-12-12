@@ -177,3 +177,48 @@ def test_recorded_native_helper_divergences():
     assert "trailing non-whitespace" in helper, (
         "the trailing-data contract must stay recorded next to the code"
     )
+
+
+def test_plain_objects_preserve_first_key_position_and_nested_duplicates():
+    provider = _provider()
+    document = '{"b":1,"a":{"y":1,"x":2,"y":3},"b":4,"c":[{},{"k":false,"k":null}]}'
+    actual = provider.loads(document)
+    expected = host_json.loads(document)
+    assert actual == expected
+    assert list(actual) == list(expected) == ["b", "a", "c"]
+    assert list(actual["a"]) == list(expected["a"]) == ["y", "x"]
+    assert provider.dumps(actual) == host_json.dumps(expected)
+    assert actual["c"][0] is not actual["a"]
+
+
+def test_ordered_pairs_callback_observes_nested_document_order():
+    provider = _provider()
+    document = '{"b":{"x":1,"x":2},"a":{},"b":3}'
+    observed = []
+    expected_observations = []
+
+    def observe(pairs):
+        observed.append(pairs)
+        return list(pairs)
+
+    def reference(pairs):
+        expected_observations.append(pairs)
+        return list(pairs)
+
+    assert provider.loads(document, object_pairs_hook=observe) == host_json.loads(
+        document, object_pairs_hook=reference
+    )
+    assert observed == expected_observations
+    assert len(observed) == 3
+
+
+@pytest.mark.parametrize("text,msg,pos", [
+    ('{"a" 1}', "missing :", 5),
+    ('{"a":1', "bad object", 6),
+    ('{"a":1} trailing', "extra data", 8),
+])
+def test_plain_object_error_keeps_original_position(text, msg, pos):
+    provider = _provider()
+    with pytest.raises(provider.JSONDecodeError) as caught:
+        provider.loads(text)
+    assert (caught.value.msg, caught.value.pos) == (msg, pos)

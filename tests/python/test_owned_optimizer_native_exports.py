@@ -9,6 +9,7 @@ import pytest
 
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
+from pcc.frontends.python.pipeline_context import build_closed_world_context
 from pcc.frontends.python.pipeline_dependency_closure import _order_module_inits
 from pcc.frontends.python.pipeline_exports import (
     _export_call_sig,
@@ -17,7 +18,7 @@ from pcc.frontends.python.pipeline_exports import (
     _export_return_type,
     _export_return_ty_or_none,
 )
-from pcc.frontends.python.py_ast import BoolLit, FuncDef, NoneLit
+from pcc.frontends.python.py_ast import BoolLit, FuncDef, Name, NoneLit
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 from scripts.probe_fallback_categories import classify_py_cpy_symbol
@@ -27,6 +28,12 @@ from pcc.ir.optimization.ir_mutator import MutableModule
 pytestmark = pytest.mark.xdist_group("owned-optimizer-native-exports")
 ROOT = Path(__file__).resolve().parents[2]
 CONSUMER = "pcc.frontends.python.compiled_owned_passes"
+INLINE_OWNER = "pcc.ir.optimization.inline"
+INLINE_SYMBOL = "user_pcc_ir_optimization_inline_inline_module"
+JUMP_THREAD_OWNER = "pcc.ir.optimization.jump_thread"
+JUMP_THREAD_SYMBOL = "user_pcc_ir_optimization_jump_thread_jump_thread_text"
+FUSED_PROTOCOL_OWNER = "pcc.frontends.python.fused_protocol_pass"
+FUSED_PROTOCOL_SYMBOL = "user_pcc_frontends_python_fused_protocol_pass_fused_protocol_text"
 PROVIDERS = (
     ("pcc.ir.optimization.mem2reg", "mem2reg_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.instsimplify", "simplify_module_text", "ptr", ("ptr",)),
@@ -34,11 +41,14 @@ PROVIDERS = (
     ("pcc.ir.optimization.foldselect", "fold_two_entry_phi_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.instcombine", "instcombine_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.dce", "dce_module_text", "ptr", ("ptr", "ptr")),
-    ("pcc.ir.optimization.inline", "inline_module", "ptr", ("ptr", "i1", "i1")),
+    (INLINE_OWNER, "inline_module", "ptr", ("ptr", "i1", "i1", "ptr")),
+    (JUMP_THREAD_OWNER, "jump_thread_text", "ptr", ("ptr",)),
+    (FUSED_PROTOCOL_OWNER, "fused_protocol_text", "ptr", ("ptr",)),
+    ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", "ptr", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_has_py_cpy_call", "i1", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_mem2reg_function", "ptr", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_sroa_function", "ptr", ("ptr",)),
-    ("pcc.frontends.python.compiled_default_passes", "run_compiled_default_tier", "ptr", ("ptr", "ptr", "i1")),
+    ("pcc.frontends.python.compiled_default_passes", "run_compiled_default_tier", "ptr", ("ptr", "ptr")),
 )
 
 
@@ -77,7 +87,8 @@ def test_native_exports_match_actual_source(lifted_providers, owner, name, retur
     assert info["docstring"] == ast.get_docstring(source_def, clean=False)
     for flag in ("needs_object", "single_definition", "has_return_annotation"):
         assert info[flag] is True
-    for flag in ("box_int_abi", "manual_pointer_abi", "is_async", "returns_none", "may_park"):
+    assert info["box_int_abi"] is (owner == INLINE_OWNER and name == "inline_module")
+    for flag in ("manual_pointer_abi", "is_async", "returns_none", "may_park"):
         assert info[flag] is False
     assert info["manual_pointer_abi_symbol"] == ""
     # Declaring a real provider does not admit it as a standalone consumer.
@@ -88,22 +99,79 @@ def test_defaults_are_literal_nodes_and_required_keyword_stays_required():
     exports = _default_native_module_exports(CONSUMER)
     dce = exports["pcc.ir.optimization.dce"]["dce_module_text"]["call_sig"]
     assert isinstance(dce[1]["default"], NoneLit) and dce[1]["has_default"]
-    inline = exports["pcc.ir.optimization.inline"]["inline_module"]["call_sig"]
+    inline = exports[INLINE_OWNER]["inline_module"]["call_sig"]
     assert inline[1]["name"] == "" and inline[1]["kind"] == "kw_only"
-    for arg in inline[2:]:
+    assert [arg["name"] for arg in inline[2:]] == [
+        "require_alwaysinline", "include_definitions", "definition_limit",
+    ]
+    for arg in inline[2:4]:
         assert arg["kind"] == "kw_only" and arg["has_default"]
         assert isinstance(arg["default"], BoolLit) and arg["default"].value is False
     tier = exports["pcc.frontends.python.compiled_default_passes"]["run_compiled_default_tier"]["call_sig"]
-    assert tier[-1]["kind"] == "kw_only" and not tier[-1]["has_default"]
-    assert tier[-1]["default"] is None
+    # The tier's strict flag was its only required keyword; the strict rule is
+    # unconditional now and the flag is gone, so the property is checked on a
+    # parsed signature instead.
+    assert [arg["kind"] for arg in tier] == ["pos", "pos"]
+    assert not any(arg["has_default"] for arg in tier)
+    required = parse_and_lift(
+        "def f(a, *, flag: bool):\n    return a\n", "<required-keyword>", "required_keyword"
+    )
+    signature = _export_call_sig(required.body[0].args, "required_keyword")
+    assert signature[-1]["name"] == "flag" and signature[-1]["kind"] == "kw_only"
+    assert not signature[-1]["has_default"] and signature[-1]["default"] is None
     assert _default_native_module_exports("ordinary_user_module") is None
+
+
+def test_inline_definition_limit_resolves_in_its_provider():
+    from pcc.ir.optimization.inline import DEFINITION_LIMIT, inline_module
+
+    path = ROOT / "pcc/ir/optimization/inline.py"
+    _, exports, _ = build_closed_world_context(
+        [str(path)], [INLINE_OWNER], allow_local_int_abi_proofs=False,
+    )
+    source = exports[INLINE_OWNER]
+    static = _default_native_module_exports(CONSUMER)[INLINE_OWNER]
+    signature = static["inline_module"]["call_sig"]
+    limit = signature[-1]
+    assert limit["name"] == "definition_limit" and limit["kind"] == "kw_only"
+    assert limit["has_default"] and limit["annotation"] == ("int", 64, True)
+    assert isinstance(limit["default"], Name)
+    assert limit["default"].ident == "DEFINITION_LIMIT"
+    assert limit["default_native_global"] == {
+        "owning_module": INLINE_OWNER, "name": "DEFINITION_LIMIT",
+    }
+    expected = source["inline_module"]
+    assert _normalized_signature(signature) == _normalized_signature(expected["call_sig"])
+    assert static["inline_module"]["box_int_abi"] is expected["box_int_abi"] is True
+    for key in ("kind", "value_kind", "value"):
+        assert static["DEFINITION_LIMIT"][key] == source["DEFINITION_LIMIT"][key]
+    assert static["DEFINITION_LIMIT"]["value"] == inline_module.__kwdefaults__["definition_limit"]
+    assert static["DEFINITION_LIMIT"]["value"] == DEFINITION_LIMIT == 32
+
+
+def _assert_inline_definition_limit_calls(text, *, bound_path):
+    # Omitting the Name default must leave it to the provider function
+    # object's binder. The explicit keyword takes the four-operand ABI.
+    assert f"declare external ptr @{INLINE_SYMBOL}(ptr, i1, i1, ptr)" in text
+    omitted = re.findall(
+        rf"^\s*%inline_module\.{re.escape(bound_path)}\.invoke\.[^ ]+ = "
+        r"call i64[^\n]*@py_obj_call_slots\(",
+        text, re.M,
+    )
+    assert len(omitted) == 2
+    calls = re.findall(
+        rf"\bcall ptr[^\n]*@{INLINE_SYMBOL}\("
+        r"ptr [^,\n]+, i1 0, i1 ([^,\n]+), ptr (%[^)\s]+)\)",
+        text,
+    )
+    assert len(calls) == 1
+    return calls[0]
 
 
 def test_standalone_owned_dispatch_binds_native_providers(tmp_path):
     path = ROOT / "pcc/frontends/python/compiled_owned_passes.py"
     typed = infer_module(parse_and_lift(path.read_text(encoding="utf-8"), str(path), CONSUMER))
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="off")
-    assert codegen._strict_no_libpython is False
     text = str(codegen.generate(typed))
     (tmp_path / "compiled_owned_passes.off.ll").write_text(text, encoding="utf-8")
     for owner, name, ret, args in PROVIDERS:
@@ -114,6 +182,15 @@ def test_standalone_owned_dispatch_binds_native_providers(tmp_path):
                    for call in calls), (symbol, calls)
         assert "cpy.mod." + owner not in text
         assert "cpy.attr." + name not in text
+    include, limit = _assert_inline_definition_limit_calls(text, bound_path="bound")
+    assert include == "1"
+    boxed = re.search(
+        rf"{re.escape(limit)} = call ptr \(i64\) @py_int_from_i64\(i64 (%[^) ]+)\)", text,
+    )
+    assert boxed
+    wide_limit = "@.modvar.pcc_frontends_python_compiled_owned_passes.WIDE_DEFINITION_LIMIT"
+    assert f"{boxed[1]} = load i64, ptr {wide_limit}" in text
+    assert f"store i64 96, ptr {wide_limit}" in text
     cpy_calls = [line for line in text.splitlines()
                  if re.search(r"\bcall [^\n]*@py_cpy_", line)]
     actions = [line for line in cpy_calls
@@ -129,8 +206,49 @@ def test_standalone_owned_dispatch_binds_native_providers(tmp_path):
     none_arg = re.search(r"@user_pcc_ir_optimization_dce_dce_module_text\(ptr [^,]+, ptr (%[^ )]+)\)", text)
     assert none_arg
     assert none_arg[1] + " = load ptr, ptr @py_None" in text
-    assert re.search(r"@user_pcc_ir_optimization_inline_inline_module\(ptr [^,]+, i1 0, i1 0\)", text)
-    assert re.search(r"@user_pcc_ir_optimization_inline_inline_module\(ptr [^,]+, i1 0, i1 1\)", text)
+
+
+def test_strict_standalone_jump_thread_keeps_real_owner_import(tmp_path):
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.backend.self_backend_verify import verify_parsed_module
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = ROOT / (CONSUMER.replace(".", "/") + ".py")
+    output = tmp_path / "standalone_dispatch.ll"
+    compile_python(
+        str(source), str(output), emit_llvm_only=True, python_library=True,
+        backend="self", ir_scaffold_mode="on", target_triple="x86_64-unknown-linux-gnu",
+    )
+    text = output.read_text(encoding="utf-8")
+    verify_parsed_module(parse_self_backend_module(text))
+    assert f"declare external ptr @{JUMP_THREAD_SYMBOL}(ptr)" in text
+    assert f"declare external ptr @{FUSED_PROTOCOL_SYMBOL}(ptr)" in text
+    assert "strict.nolib.stub" not in text
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
+
+    owner_prefix = CONSUMER.replace(".", "_")
+    top = re.search(rf"(?ms)^define [^\n]*@_pcc_py_module_top_{owner_prefix}\(.*?^\}}", text)[0]
+    imported = re.search(
+        rf"(?m)^\s*(%\S+) = .*ptr @\.pcc\.compiled\.from\.mod\.{re.escape(JUMP_THREAD_OWNER)},", top,
+    )
+    assert imported
+    call = re.search(rf"\bcall ptr[^\n]*@py_compiled_module_import_by_name\(ptr {re.escape(imported[1])}\)", top)
+    member = re.search(r"\bcall ptr[^\n]*@py_obj_getattr\([^\n]*@\.pyattr\.jump_thread_text,", top)
+    publish = re.search(r"\bcall i64[^\n]*@py_module_attr_set\([^\n]*@\.pyattr\.jump_thread_text,", top)
+    assert call and member and publish and imported.end() < call.start() < member.start() < publish.start()
+    for begin, end in ((call.end(), member.start()), (member.end(), publish.start())):
+        guarded = top[begin:end]
+        assert "@py_err_occurred()" in guarded and "br i1" in guarded and "label %call.slot.cleanup." in guarded
+
+    dispatch = re.search(rf"(?ms)^define [^\n]*@user_{owner_prefix}_run_owned_passes\(.*?^\}}", text)[0]
+    assert re.search(rf"\bcall ptr[^\n]*@{JUMP_THREAD_SYMBOL}\(ptr %[^,\s)]+\)", dispatch)
+    assert re.search(rf"\bcall ptr[^\n]*@{FUSED_PROTOCOL_SYMBOL}\(ptr %[^,\s)]+\)", dispatch)
+    assert "no-libpython function unavailable" not in dispatch
+    # This is a caller-only artifact. Neither a declaration nor its binder
+    # manufactures an initializer or supplies the required provider body.
+    assert not re.search(r"\bcall [^\n]*@py_compiled_module_register_init\(", text)
+    assert not re.search(rf"(?m)^define [^\n]*@{JUMP_THREAD_SYMBOL}\(", text)
+    assert not re.search(rf"(?m)^define [^\n]*@{FUSED_PROTOCOL_SYMBOL}\(", text)
 
 
 def _assert_complete_binding_body(text):
@@ -150,11 +268,13 @@ def test_strict_binding_preserves_function_object_guards(tmp_path):
     # This emits binding code only; provider execution is a separate gate.
     source = '''from pcc.ir.optimization.inline import inline_module
 from pcc.ir.optimization.dce import dce_module_text
+DEFINITION_LIMIT = 1
 def bind(text: str):
     first = inline_module(text)
     second = inline_module(text, include_definitions=True)
+    wide = inline_module(text, include_definitions=True, definition_limit=96)
     third = dce_module_text(text)
-    return first, second, third
+    return first, second, wide, third
 '''
     path = tmp_path / "owned_binding_contract.py"
     path.write_text(source, encoding="utf-8")
@@ -170,7 +290,6 @@ def bind(text: str):
     typed = infer_module(parse_and_lift(source, str(path), CONSUMER))
     # L1CodeGen itself defaults to off; the production pipeline defaults on.
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     # Static declarations alone do not establish an executing sibling import.
     codegen._sibling_module_inits = sibling_inits
@@ -188,4 +307,10 @@ def bind(text: str):
 
     assert re.search(r"call i64[^\n]*@py_func_slot_has_native_entry\(", text)
     assert re.search(r"call i64[^\n]*@py_obj_call_slots\(", text)
+    _, limit = _assert_inline_definition_limit_calls(text, bound_path="obj.call")
+    load = re.search(rf"{re.escape(limit)} = load ptr, ptr (%\S+)$", text, re.M)
+    assert load
+    store = re.search(rf"store ptr (%[^, ]+), ptr {re.escape(load[1])}$", text, re.M)
+    assert store
+    assert f"{store[1]} = inttoptr i64 193 to ptr" in text  # tagged 96
     _assert_complete_binding_body(text)

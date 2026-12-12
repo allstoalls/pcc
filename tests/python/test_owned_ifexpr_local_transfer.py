@@ -68,7 +68,6 @@ def test_owned_ifexpr_ir_normalizes_branches_and_tracks_target(
         str(source),
         str(output),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
 
@@ -76,12 +75,15 @@ def test_owned_ifexpr_ir_normalizes_branches_and_tracks_target(
     assert "ternary.then.retain" in body
     assert "ternary.else.retain" in body
     assert re.search(
-        r"phi ptr \[ %ternary\.then\.retain\.[^,]+, %ternary_true\.[^]]+\], "
-        r"\[ %ternary\.else\.retain\.[^,]+, %ternary_false\.[^]]+\]",
+        # The IR printer may write the incoming pairs with or without inner
+        # spaces ("[ %a, %b ]" or "[%a, %b]").
+        r"phi ptr \[\s*%ternary\.then\.retain\.[^,]+,\s*%ternary_true\.[^]\s]+\s*\],\s*"
+        r"\[\s*%ternary\.else\.retain\.[^,]+,\s*%ternary_false\.[^]\s]+\s*\]",
         body,
     )
     assert re.search(
-        r"br i1 true, label %selected\.owned\.release\.",
+        # An i1 constant prints as ``true`` or ``1``.
+        r"br i1 (?:true|1), label %selected\.owned\.release\.",
         body,
     )
     # The selected slot is passed directly, or through an identity alias.
@@ -104,7 +106,6 @@ def test_owned_ifexpr_local_survives_source_rebind(
         str(source),
         str(binary),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
 
@@ -146,7 +147,6 @@ def test_current_pcc1_owned_ifexpr_local_survives_source_rebind(
             str(pcc1),
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(source),
             "-o",

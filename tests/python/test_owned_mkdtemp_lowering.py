@@ -37,7 +37,7 @@ def test_mkdtemp_shadowed_receiver_is_runtime_bound():
     body=_function(_emit('def probe(tempfile, root):\n    return tempfile.mkdtemp(dir=root)\n'))
     assert '@py_tempfile_mkdtemp_function(' not in body
     assert '@py_obj_getattr(' in body
-    assert '@py_obj_call(' in body
+    assert re.search(r'@py_obj_call(?:_slots)?\(', body)
 
 
 def test_mkdtemp_native_safety_program_lowers_without_foreign_calls(tmp_path):

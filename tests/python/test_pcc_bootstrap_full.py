@@ -197,7 +197,6 @@ def _bootstrap_success_inputs(
         "runtime_archive": _path_record(runtime_archive),
         "runtime_cc": os.environ.get("PCC_BOOTSTRAP_RUNTIME_CC", "pcc"),
         "runtime_high": os.environ.get("PCC_BOOTSTRAP_RUNTIME_HIGH", "py"),
-        "python_libpython": os.environ.get("PCC_BOOTSTRAP_PYTHON_LIBPYTHON", "off"),
         "python_ir_passes": os.environ.get(
             "PCC_BOOTSTRAP_PYTHON_IR_PASSES",
             os.environ.get("PCC_PYTHON_IR_PASSES", "off"),
@@ -1213,11 +1212,23 @@ def _load_bootstrap_profile_report(
         return None, str(exc)
 
 
+def _bootstrap_native_stage_timeout(environment):
+    # The exact CI bootstrap owner already runs under the original shared
+    # 1800-second integration guard. Avoid a second, unrelated 600-second
+    # cutoff for its native stages; preserve local test defaults and leave
+    # the outer guard and memory cap unchanged.
+    if environment is not None and environment.get("PCC_MARKER_PARTITION") == "bootstrap":
+        from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+        return INTEGRATION_SECONDS - 60
+    return _BOOTSTRAP_STAGE_TIMEOUT_S
+
+
 def _bootstrap_stage_sampler_command(
     command: list[str],
     *,
     profile_dir: Path,
     stage: int,
+    environment: dict[str, str] | None = None,
 ) -> tuple[list[str], Path, Path]:
     prefix = profile_dir / ("stage" + str(stage) + ".process")
     result_path = Path(str(prefix) + ".result.json")
@@ -1238,7 +1249,7 @@ def _bootstrap_stage_sampler_command(
         "--cwd",
         str(_REPO_ROOT),
         "--timeout",
-        str(_BOOTSTRAP_STAGE_TIMEOUT_S),
+        str(_bootstrap_native_stage_timeout(environment)),
         "--interval",
         "0.25",
         "--progress-interval",
@@ -1248,6 +1259,13 @@ def _bootstrap_stage_sampler_command(
         "--",
         *command,
     ]
+    if environment is not None and any(name in environment for name in (
+        "PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH",
+        "PCC_WORKER_TREE_RECOVERY",
+    )):
+        # Presence, not truthiness: partial or invalid inheritance must fail
+        # closed in the sampler, never silently establish a fresh budget.
+        sampler_command.insert(sampler_command.index("--"), "--preserve-worker-budget")
     return sampler_command, stdout_path, stderr_path
 
 
@@ -1299,11 +1317,12 @@ def _run_bootstrap_stage(
             cmd,
             profile_dir=profile_dir,
             stage=stage,
+            environment=env,
         )
     )
     sampled = run_process_group_timeout(
         sampler_command,
-        timeout=_BOOTSTRAP_STAGE_TIMEOUT_S + 60,
+        timeout=_bootstrap_native_stage_timeout(env) + 60,
         env=env,
     )
     try:
@@ -1518,6 +1537,18 @@ def test_bootstrap_stage_sampler_enforces_eight_gib_and_600_seconds(tmp_path):
     )
 
 
+def test_bootstrap_ci_owner_uses_existing_integration_envelope(tmp_path):
+    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+    environment = {"PCC_MARKER_PARTITION": "bootstrap"}
+    command, _, _ = _bootstrap_stage_sampler_command(
+        ["/bin/echo", "stage"], profile_dir=tmp_path, stage=2,
+        environment=environment,
+    )
+    assert int(command[command.index("--timeout") + 1]) + 60 == INTEGRATION_SECONDS
+    assert command[command.index("--max-tree-rss-bytes") + 1] == str(8 * 1024**3)
+    assert _bootstrap_native_stage_timeout({"PCC_MARKER_PARTITION": "remainder"}) == 600
+
+
 def test_bootstrap_matrix_plan_single_backend_keeps_safe_local_parallelism():
     plan = _bootstrap_matrix_plan(["4"], cpu_count=12)
 
@@ -1571,7 +1602,7 @@ def test_bootstrap_gc_parallel_slots_grouped_files_use_one_slot():
                 "tests/python/gc/test_pcc_bootstrap_full_gc"
                 f"{backend}.py::test_x@gc_full_bootstrap"
             )
-            for backend in range(5)
+            for backend in (0,)
         )
     )
 
@@ -2016,3 +2047,42 @@ def test_bootstrap_success_manifest_rejects_partial_timeout_and_forced_rebuild(
     )
     assert reused is False
     assert "forces a fresh backend" in reason
+
+
+@pytest.mark.parametrize("inherited", [
+    {},
+    {"PCC_WORKER_TREE_BUDGET_BYTES": "3754835968"},
+    {"PCC_WORKER_TREE_STATE_PATH": ""},
+    {"PCC_WORKER_TREE_RECOVERY": "malformed"},
+])
+def test_bootstrap_stage_wires_inherited_worker_contract(tmp_path, monkeypatch, inherited):
+    import sys
+
+    module = sys.modules[__name__]
+    for name in ("PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH",
+                 "PCC_WORKER_TREE_RECOVERY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in inherited.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(module, "_configure_bootstrap_compiler_caches", lambda env: None)
+    captured = []
+
+    class CapturedLaunch(Exception):
+        pass
+
+    def capture(command, *, timeout, env):
+        captured.append((command, timeout, env))
+        raise CapturedLaunch
+
+    monkeypatch.setattr(module, "run_process_group_timeout", capture)
+    with pytest.raises(CapturedLaunch):
+        _run_bootstrap_stage(tmp_path, "0", tmp_path / "runtime.a", stage=2,
+                             frontend_jobs=6, self_backend_jobs=2, cpu_ids=(),
+                             profile_dir=tmp_path / "profile")
+    command, timeout, env = captured[0]
+    assert ("--preserve-worker-budget" in command) == bool(inherited)
+    assert command[command.index("--max-tree-rss-bytes") + 1] == str(8 * 1024**3)
+    assert command[command.index("--timeout") + 1] == "600"
+    assert timeout == 660
+    assert env["PCC_BOOTSTRAP_PY_FRONTEND_JOBS"] == "6"
+    assert all(env[name] == value for name, value in inherited.items())

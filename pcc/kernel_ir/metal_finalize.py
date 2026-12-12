@@ -17,12 +17,15 @@ Importable standalone::
 
 from __future__ import annotations
 
+import math
 import shutil
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from pcc.kernel_ir.ir import KernelModule, MemoryScope
+from pcc.kernel_ir import binary32
+from pcc.kernel_ir.ir import POSITION_KINDS, KernelModule, MemoryScope
 from pcc.kernel_ir.scalar_semantics import KernelScalarError, coerce_pod_scalar
 from pcc.kernel_ir.tirx_adapter import (
     PLAIN_TIR_FREEZE_MARKER,
@@ -190,6 +193,8 @@ def _written_buffer_names(func: dict[str, Any]) -> set[str]:
             written.add(str(args[2]))
         elif tir_op == "tir.indexed_store" and args:
             written.add(str(args[0]))
+        elif tir_op in {"tir.fault_scope", "tir.group_scope"} and args:
+            written.add(str(args[0]))
         elif tir_op == "tir.atomic_add" and args:
             written.add(str(args[0]))
     return written
@@ -243,9 +248,435 @@ def _fill_literal(dtype: str, value: Any) -> str:
     return f"{ctype}({_literal(converted)})"
 
 
-def _indexed_expr_to_metal(expr: Any) -> str:
+def _f32_literal(value: float) -> str:
+    """The binary32 value of ``value`` as an exact ``float`` literal.
+
+    The shortest decimal of the binary32 value, with an ``f`` suffix, parses
+    to that value; an unsuffixed decimal of the binary64 value could be
+    rounded twice.
+    """
+    try:
+        single = struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        raise MetalFinalizeError(f"literal {value!r} does not fit binary32") from None
+    if not math.isfinite(single):
+        raise MetalFinalizeError(f"literal {value!r} is not finite")
+    if 0.0 < abs(single) < 2.0 ** -126:
+        # A subnormal is written as its bits, which no compiler flushes.
+        bits = struct.unpack("<I", struct.pack("<f", single))[0]
+        return f"as_type<float>({bits:#010x}u)"
+    return repr(single) + "f"
+
+
+_CONVERSION_TYPES = {"f32": "float", "i32": "int", "u32": "uint", "i64": "long"}
+_MINMAX_TYPES = {"f32": "float", "i32": "int", "u32": "uint"}
+_CHECKED_BINARY_HELPERS = frozenset({
+    ("truediv", "f32"),
+    *(
+        (op, dtype)
+        for op in ("floordiv", "mod", "add", "sub", "mul")
+        for dtype in ("i32", "u32")
+    ),
+})
+_CHECKED_UNARY_HELPERS = frozenset({
+    ("neg", "i32"), ("abs", "i32"), ("sqrt", "f32"), ("exp", "f32"),
+})
+# Python's +, - and * of binary32 values; / is checked_binary truediv.
+_F32_BINARY_HELPERS = frozenset({"add", "sub", "mul"})
+_COMPARE_SYMBOLS = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "eq": "==", "ne": "!="}
+# compare_exact helpers take the binary32 value first.
+_MIRRORED_COMPARE = {"lt": "gt", "le": "ge", "gt": "lt", "ge": "le", "eq": "eq", "ne": "ne"}
+
+# Fault codes in the low four bits of a fault key; gpu_host_launch maps each
+# to the exception Python raises.
+FAULT_ZERO_DIVISION = 1
+FAULT_INT_NAN = 2
+FAULT_INT_INFINITY = 3
+FAULT_INT_RANGE = 4
+FAULT_I32_RANGE = 5
+FAULT_U32_RANGE = 6
+FAULT_LOAD_INDEX = 7
+FAULT_STORE_INDEX = 8
+FAULT_STORE_NEGATIVE = 9
+FAULT_STORE_I32_RANGE = 10
+FAULT_SQRT_DOMAIN = 11
+FAULT_MATH_RANGE = 12
+# Group kernels only: a shuffle's lane offset outside range(32); a device whose
+# SIMD-groups are not 32 consecutive threads of a group; and a group that ran
+# more barriers and shuffles than its fault key can order.
+FAULT_SHUFFLE_LANE = 13
+FAULT_SIMD_LAYOUT = 14
+FAULT_PHASE_LIMIT = 0
+NO_FAULT = 0xFFFFFFFF
+# A group kernel's fault key: the phase (the number of barriers and shuffles
+# the group had run), then the thread's index in its group, then the code.
+GROUP_KEY_PHASE_SHIFT = 14
+GROUP_PHASE_LIMIT = (1 << 18) - 1
+SIMD_WIDTH = 32
+# Faults whose message names the operand: the faulting thread also stores the
+# operand's binary32 bits in the status buffer's second word.
+OPERAND_FAULTS = frozenset({FAULT_SQRT_DOMAIN})
+
+_EXP_C7, _EXP_C6, _EXP_C5, _EXP_C4, _EXP_C3 = (
+    _f32_literal(value) for value in binary32.EXP_COEFFICIENTS
+)
+
+# Helpers for the Python meaning of @gpu.kernel arithmetic. An operation that
+# can raise records min(fault, site << 4 | code) in the thread's fault word and
+# returns a placeholder; the statement then reports the fault and the thread
+# returns, so the lowest site of the statement, the one Python evaluates first,
+# is the one reported.
+PYTHON_RUNTIME_MSL = f"""#pragma METAL fp contract(off)
+namespace pcc_rt {{
+inline void fault_at(thread uint& fault, uint key) {{ fault = min(fault, key); }}
+// A fault whose message names its operand; the lowest site's operand is kept.
+inline void fault_with(thread uint& fault, thread uint& operand, uint key, uint bits) {{
+    if (key < fault) {{ fault = key; operand = bits; }}
+}}
+// An exact integer result in the operands' type, else OverflowError.
+inline int fit_i32(long r, uint site, thread uint& fault) {{
+    if (r < -2147483648L || r > 2147483647L) {{ fault_at(fault, site | {FAULT_I32_RANGE}u); return 0; }}
+    return (int)r;
+}}
+inline uint fit_u32(long r, uint site, thread uint& fault) {{
+    if (r < 0L || r > 4294967295L) {{ fault_at(fault, site | {FAULT_U32_RANGE}u); return 0u; }}
+    return (uint)r;
+}}
+inline int add_i32(int a, int b, uint site, thread uint& fault) {{ return fit_i32((long)a + (long)b, site, fault); }}
+inline int sub_i32(int a, int b, uint site, thread uint& fault) {{ return fit_i32((long)a - (long)b, site, fault); }}
+inline int mul_i32(int a, int b, uint site, thread uint& fault) {{ return fit_i32((long)a * (long)b, site, fault); }}
+inline uint add_u32(uint a, uint b, uint site, thread uint& fault) {{ return fit_u32((long)a + (long)b, site, fault); }}
+inline uint sub_u32(uint a, uint b, uint site, thread uint& fault) {{ return fit_u32((long)a - (long)b, site, fault); }}
+inline uint mul_u32(uint a, uint b, uint site, thread uint& fault) {{
+    ulong r = (ulong)a * (ulong)b;
+    if (r > 4294967295UL) {{ fault_at(fault, site | {FAULT_U32_RANGE}u); return 0u; }}
+    return (uint)r;
+}}
+inline int neg_i32(int a, uint site, thread uint& fault) {{ return fit_i32(-(long)a, site, fault); }}
+inline int abs_i32(int a, uint site, thread uint& fault) {{ return fit_i32(a < 0 ? -(long)a : (long)a, site, fault); }}
+// IEEE binary32 with subnormals. The device's float arithmetic and
+// comparisons read a subnormal operand as zero and flush a subnormal result
+// to zero, under every math mode (measured on Apple7 and Apple8). These
+// helpers use the device's own operation where no subnormal can be involved,
+// where it is correctly rounded, and otherwise work on the bits.
+inline bool f32_nan(uint b) {{ return (b & 0x7FFFFFFFu) > 0x7F800000u; }}
+// A binary32 that is not a NaN, as an integer in the same order; -0 and +0
+// are equal.
+inline int f32_order(uint b) {{
+    int m = int(b & 0x7FFFFFFFu);
+    return (b >> 31) != 0u ? -m : m;
+}}
+inline bool lt_f32(float a, float b) {{
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    return !f32_nan(x) && !f32_nan(y) && f32_order(x) < f32_order(y);
+}}
+inline bool le_f32(float a, float b) {{
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    return !f32_nan(x) && !f32_nan(y) && f32_order(x) <= f32_order(y);
+}}
+inline bool gt_f32(float a, float b) {{ return lt_f32(b, a); }}
+inline bool ge_f32(float a, float b) {{ return le_f32(b, a); }}
+inline bool eq_f32(float a, float b) {{
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    return !f32_nan(x) && !f32_nan(y) && f32_order(x) == f32_order(y);
+}}
+inline bool ne_f32(float a, float b) {{ return !eq_f32(a, b); }}
+// A finite binary32 is m * 2**e with an integer 0 <= m < 2**24.
+inline uint f32_mant(uint b) {{
+    uint f = b & 0x7FFFFFu;
+    return (b & 0x7F800000u) == 0u ? f : f | 0x800000u;
+}}
+inline int f32_exp(uint b) {{
+    int k = int((b >> 23) & 0xFFu);
+    return k == 0 ? -149 : k - 150;
+}}
+// The magnitude bits of the binary32 nearest m * 2**e, ties to even, with
+// gradual underflow and overflow to infinity; 0 < m < 2**62. sticky says the
+// exact value is a little more than m * 2**e, less than one unit of m's
+// last bit more.
+inline uint f32_round(ulong m, int e, bool sticky) {{
+    uint hi = uint(m >> 32);
+    int top = hi != 0u ? 63 - int(clz(hi)) : 31 - int(clz(uint(m)));
+    int exponent = top + e;
+    if (exponent > 127) {{ return 0x7F800000u; }}
+    int biased = max(exponent, -126) + 126;
+    int shift = (biased - 149) - e;
+    if (shift <= 0) {{ return (uint(biased) << 23) + uint(m << uint(-shift)); }}
+    if (top < shift - 1) {{ return 0u; }}
+    ulong q = m >> uint(shift);
+    ulong rest = m & ((1ul << uint(shift)) - 1ul);
+    ulong mid = 1ul << uint(shift - 1);
+    if (rest > mid || (rest == mid && (sticky || (q & 1ul) != 0ul))) {{ q += 1ul; }}
+    // A carry to 2**24 moves into the exponent field, up to infinity.
+    return (uint(biased) << 23) + uint(q);
+}}
+inline float add_f32(float a, float b) {{
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    // With an operand of magnitude 2**-100 or more, infinite or NaN, a
+    // subnormal addend is within half a step of it and a nonzero exact sum
+    // is normal: the device's sum is the IEEE one.
+    if (max(x & 0x7FFFFFFFu, y & 0x7FFFFFFFu) >= 0x0D800000u) {{ return a + b; }}
+    // Both are below 2**-100: exact as signed multiples of 2**-149.
+    long p = long(ulong(f32_mant(x)) << uint(f32_exp(x) + 149));
+    long q = long(ulong(f32_mant(y)) << uint(f32_exp(y) + 149));
+    long sum = ((x >> 31) != 0u ? -p : p) + ((y >> 31) != 0u ? -q : q);
+    // An exact zero sum is +0, unless both operands are -0.
+    if (sum == 0) {{ return as_type<float>(x & y & 0x80000000u); }}
+    uint sign = sum < 0 ? 0x80000000u : 0u;
+    return as_type<float>(sign | f32_round(ulong(sum < 0 ? -sum : sum), -149, false));
+}}
+inline float sub_f32(float a, float b) {{ return add_f32(a, as_type<float>(as_type<uint>(b) ^ 0x80000000u)); }}
+inline float mul_f32(float a, float b) {{
+    float p = a * b;
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    uint ax = x & 0x7FFFFFFFu, ay = y & 0x7FFFFFFFu;
+    // Operands that are not zero or subnormal and a product of 2**-125 or
+    // more: the exact product is normal and the device rounds it as IEEE.
+    if (ax >= 0x800000u && ay >= 0x800000u && (as_type<uint>(p) & 0x7FFFFFFFu) >= 0x1000000u) {{
+        return p;
+    }}
+    if (f32_nan(x) || f32_nan(y)) {{ return p; }}
+    uint sign = (x ^ y) & 0x80000000u;
+    if (ax == 0x7F800000u || ay == 0x7F800000u) {{
+        // Infinity times zero is the device's NaN; times anything else,
+        // a subnormal included, infinity.
+        return ax == 0u || ay == 0u ? p : as_type<float>(sign | 0x7F800000u);
+    }}
+    if (ax == 0u || ay == 0u) {{ return as_type<float>(sign); }}
+    ulong m = ulong(f32_mant(x)) * ulong(f32_mant(y));
+    return as_type<float>(sign | f32_round(m, f32_exp(x) + f32_exp(y), false));
+}}
+inline float truediv_f32(float a, float b, uint site, thread uint& fault) {{
+    uint x = as_type<uint>(a), y = as_type<uint>(b);
+    uint ax = x & 0x7FFFFFFFu, ay = y & 0x7FFFFFFFu;
+    // Only a zero divisor raises; a subnormal one is not zero.
+    if (ay == 0u) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0.0f; }}
+    float q = a / b;
+    if (ax >= 0x800000u && ay >= 0x800000u && (as_type<uint>(q) & 0x7FFFFFFFu) >= 0x1000000u) {{
+        return q;
+    }}
+    if (f32_nan(x) || f32_nan(y)) {{ return q; }}
+    uint sign = (x ^ y) & 0x80000000u;
+    if (ax == 0x7F800000u) {{ return ay == 0x7F800000u ? q : as_type<float>(sign | 0x7F800000u); }}
+    if (ay == 0x7F800000u || ax == 0u) {{ return as_type<float>(sign); }}
+    // Finite nonzero operands: the quotient of the significands, each
+    // normalized to 24 bits, to 40 more bits, with the remainder as sticky.
+    uint ma = f32_mant(x), mb = f32_mant(y);
+    int na = int(clz(ma)) - 8, nb = int(clz(mb)) - 8;
+    ulong n = ulong(ma << uint(na)) << 40;
+    ulong d = ulong(mb << uint(nb));
+    ulong r = n / d;
+    int e = (f32_exp(x) - na) - (f32_exp(y) - nb) - 40;
+    return as_type<float>(sign | f32_round(r, e, n - r * d != 0ul));
+}}
+inline int floordiv_i32(int a, int b, uint site, thread uint& fault) {{
+    if (b == 0) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0; }}
+    long q = (long)a / (long)b;
+    if ((long)a % (long)b != 0 && ((a < 0) != (b < 0))) {{ q -= 1; }}
+    return fit_i32(q, site, fault);
+}}
+inline int mod_i32(int a, int b, uint site, thread uint& fault) {{
+    if (b == 0) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0; }}
+    long r = (long)a % (long)b;
+    if (r != 0 && ((r < 0) != (b < 0))) {{ r += (long)b; }}
+    return (int)r;
+}}
+inline uint floordiv_u32(uint a, uint b, uint site, thread uint& fault) {{
+    if (b == 0u) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0u; }}
+    return a / b;
+}}
+inline uint mod_u32(uint a, uint b, uint site, thread uint& fault) {{
+    if (b == 0u) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0u; }}
+    return a % b;
+}}
+// array.array's item access: a negative index counts from the end; an index
+// outside the n elements raises IndexError. A launch never has an empty
+// buffer, so the placeholder index 0 is in range.
+inline uint item(long i, uint n, uint key, thread uint& fault) {{
+    long k = i < 0 ? i + (long)n : i;
+    if (k < 0 || k >= (long)n) {{ fault_at(fault, key); return 0u; }}
+    return (uint)k;
+}}
+// A shuffle's lane offset: in range(32), else the launch raises ValueError.
+inline uint lane(long v, uint key, thread uint& fault) {{
+    if (v < 0 || v >= {SIMD_WIDTH}) {{ fault_at(fault, key); return 0u; }}
+    return (uint)v;
+}}
+// array.array's item assignment of an integer of the other type.
+inline uint narrow_u32(int v, uint site, thread uint& fault) {{
+    if (v < 0) {{ fault_at(fault, site | {FAULT_STORE_NEGATIVE}u); return 0u; }}
+    return (uint)v;
+}}
+inline int narrow_i32(uint v, uint site, thread uint& fault) {{
+    if (v > 2147483647u) {{ fault_at(fault, site | {FAULT_STORE_I32_RANGE}u); return 0; }}
+    return (int)v;
+}}
+// Python's min() and max() of two values: the later value replaces the
+// earlier one only if it compares less (greater), so the first of equal or
+// unordered (NaN) values is kept.
+template <typename T> inline T py_min(T a, T b) {{ return b < a ? b : a; }}
+template <typename T> inline T py_max(T a, T b) {{ return b > a ? b : a; }}
+inline float min_f32(float a, float b) {{ return lt_f32(b, a) ? b : a; }}
+inline float max_f32(float a, float b) {{ return gt_f32(b, a) ? b : a; }}
+inline int int_from_f32(float x, uint site, thread uint& fault) {{
+    if (isnan(x)) {{ fault_at(fault, site | {FAULT_INT_NAN}u); return 0; }}
+    if (isinf(x)) {{ fault_at(fault, site | {FAULT_INT_INFINITY}u); return 0; }}
+    float t = trunc(x);
+    if (t < -2147483648.0f || t >= 2147483648.0f) {{
+        fault_at(fault, site | {FAULT_INT_RANGE}u);
+        return 0;
+    }}
+    return (int)t;
+}}
+inline int int_from_u32(uint x, uint site, thread uint& fault) {{
+    if (x > 2147483647u) {{ fault_at(fault, site | {FAULT_INT_RANGE}u); return 0; }}
+    return (int)x;
+}}
+// A binary32 value f against an integer i, compared as numbers. When (float)i
+// differs from f, i lies on the same side of f as (float)i; when they are
+// equal, f is an integer and both are exact as long.
+inline bool cmp_lt(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? lt_f32(f, g) : (long)f < i; }}
+inline bool cmp_le(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? lt_f32(f, g) : (long)f <= i; }}
+inline bool cmp_gt(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? gt_f32(f, g) : (long)f > i; }}
+inline bool cmp_ge(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? gt_f32(f, g) : (long)f >= i; }}
+inline bool cmp_eq(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? false : (long)f == i; }}
+inline bool cmp_ne(float f, long i) {{ float g = (float)i; return ne_f32(g, f) ? true : (long)f != i; }}
+// Which side of sqrt(x), correctly rounded, the positive normal binary32 r
+// lies on, for a positive normal x, decided exactly in integers: -1 below, 1
+// above, 0 when r is that root. With r = m * 2**e (24-bit m) and x = X * 2**f,
+// the midpoints next to r, squared, must bound x strictly (no midpoint is a
+// root). Below a power of two the lower neighbour is half as far, so its
+// midpoint is a quarter step away.
+inline int sqrt_side(uint xb, uint rb) {{
+    ulong m = ulong((rb & 0x7FFFFFu) | 0x800000u);
+    int d = (int(xb >> 23) - 150) - 2 * (int(rb >> 23) - 150) + 2;
+    if (d < 0 || d > 60) {{ return 0; }}
+    ulong scaled = ulong((xb & 0x7FFFFFu) | 0x800000u) << d;
+    if (scaled >= (2ul * m + 1ul) * (2ul * m + 1ul)) {{ return -1; }}
+    if (m == 0x800000ul) {{
+        return (scaled << 2) > (4ul * m - 1ul) * (4ul * m - 1ul) ? 0 : 1;
+    }}
+    return scaled > (2ul * m - 1ul) * (2ul * m - 1ul) ? 0 : 1;
+}}
+// The correctly rounded root of the positive normal x (bits xb), from an
+// estimate rb within four steps of it.
+inline uint sqrt_corrected(uint xb, uint rb) {{
+    for (int step = 0; step < 4; ++step) {{
+        int side = sqrt_side(xb, rb);
+        if (side == 0) {{ break; }}
+        rb = side < 0 ? rb + 1u : rb - 1u;
+    }}
+    return rb;
+}}
+// math.sqrt, correctly rounded. Metal's sqrt is not, so precise::sqrt gives
+// an estimate that sqrt_corrected corrects. The device's arithmetic reads a
+// subnormal as zero, so a subnormal x is first scaled by 2**64 in its bits and
+// the root then by 2**-32. A negative x raises ValueError naming x.
+inline float sqrt_f32(float x, uint site, thread uint& fault, thread uint& operand) {{
+    uint b = as_type<uint>(x);
+    if ((b & 0x7FFFFFFFu) > 0x7F800000u) {{ return as_type<float>(b | 0x400000u); }}
+    if ((b & 0x7FFFFFFFu) == 0u || b == 0x7F800000u) {{ return x; }}
+    if ((b >> 31) != 0u) {{
+        fault_with(fault, operand, site | {FAULT_SQRT_DOMAIN}u, b);
+        return 0.0f;
+    }}
+    uint unscale = 0u;
+    if (b < 0x800000u) {{
+        uint shift = clz(b) - 8u;
+        b = ((65u - shift) << 23) | ((b << shift) & 0x7FFFFFu);
+        unscale = 32u << 23;
+    }}
+    uint r = sqrt_corrected(b, as_type<uint>(precise::sqrt(as_type<float>(b))));
+    return as_type<float>(r - unscale);
+}}
+// math.exp: the fixed sequence of pcc/kernel_ir/binary32.py, each operation
+// rounded once. A subnormal result is rounded in integers, as the device's
+// arithmetic flushes subnormal results to zero. A finite x whose result
+// overflows raises OverflowError.
+inline float exp_f32(float x, uint site, thread uint& fault) {{
+    if (isnan(x)) {{ return as_type<float>(as_type<uint>(x) | 0x400000u); }}
+    if (x < {_f32_literal(binary32.EXP_LOW)}) {{ return 0.0f; }}
+    if (x > {_f32_literal(binary32.EXP_HIGH)}) {{
+        if (isinf(x)) {{ return x; }}
+        fault_at(fault, site | {FAULT_MATH_RANGE}u);
+        return 0.0f;
+    }}
+    float kf = floor(x * {_f32_literal(binary32.LOG2E)} + 0.5f);
+    int k = int(kf);
+    float rh = x - kf * {_f32_literal(binary32.LN2_HI)};
+    float rl = -(kf * {_f32_literal(binary32.LN2_LO)});
+    float r = rh + rl;
+    float r2 = r * r;
+    float q = {_EXP_C7};
+    q = q * r + {_EXP_C6};
+    q = q * r + {_EXP_C5};
+    q = q * r + {_EXP_C4};
+    q = q * r + {_EXP_C3};
+    q = q * r + 0.5f;
+    float s = 1.0f + rh;
+    float err = (1.0f - s) + rh;
+    float e = s + (err + (rl + q * r2));
+    float y;
+    if (k > 127) {{
+        y = (e * 0x1p127f) * 2.0f;
+    }} else if (k > -126) {{
+        y = e * as_type<float>(uint(k + 127) << 23);
+    }} else {{
+        // e is in [0.5, 2) and k in [-150, -126]: e * 2**k is m >> sh steps
+        // of 2**-149, which are a binary32 value's bits, rounded to even.
+        uint bits = as_type<uint>(e);
+        uint m = (bits & 0x7FFFFFu) | 0x800000u;
+        uint sh = uint(1 - int(bits >> 23) - k);
+        uint q32 = m >> sh;
+        if (sh > 0u) {{
+            uint rest = m & ((1u << sh) - 1u);
+            uint mid = 1u << (sh - 1u);
+            if (rest > mid || (rest == mid && (q32 & 1u) != 0u)) {{ q32 += 1u; }}
+        }}
+        y = as_type<float>(q32);
+    }}
+    if (isinf(y)) {{ fault_at(fault, site | {FAULT_MATH_RANGE}u); return 0.0f; }}
+    return y;
+}}
+inline void report(device uint* status, uint gid, uint fault) {{
+    atomic_fetch_min_explicit(
+        reinterpret_cast<device atomic_uint*>(status), (gid << 4) | (fault & 15u),
+        memory_order_relaxed);
+}}
+// The operand is exact only when the reporting thread is the launch's only
+// faulting thread; the host launches again up to that thread to make it so.
+inline void report(device uint* status, uint gid, uint fault, uint operand) {{
+    report(status, gid, fault);
+    atomic_store_explicit(
+        reinterpret_cast<device atomic_uint*>(status + 1), operand, memory_order_relaxed);
+}}
+}}  // namespace pcc_rt
+"""
+
+
+def _indexed_expr_to_metal(
+    expr: Any,
+    fault: str | None = None,
+    operand: str | None = None,
+    positions: dict[str, str] | None = None,
+) -> str:
+    """Metal for one expression record; ``fault`` names the thread's fault
+    word, which an operation that can raise needs, and ``operand`` the word
+    that keeps the operand of a fault in ``OPERAND_FAULTS``. ``positions``
+    names each thread position of a group kernel."""
     if not isinstance(expr, dict):
         raise MetalFinalizeError(f"indexed expression must be a record, got {expr!r}")
+
+    def sub(child: Any) -> str:
+        return _indexed_expr_to_metal(child, fault, operand, positions)
+
+    def needs_fault() -> str:
+        if fault is None:
+            raise MetalFinalizeError(
+                f"{expr.get('kind')} can raise but the kernel has no fault_scope"
+            )
+        return fault
+
     kind = expr.get("kind")
     if kind == "name":
         name = expr.get("name")
@@ -253,33 +684,156 @@ def _indexed_expr_to_metal(expr: Any) -> str:
             raise MetalFinalizeError(f"indexed name expression is invalid: {expr!r}")
         return name
     if kind == "literal":
-        return _literal(expr.get("value"))
-    if kind == "thread_id_x":
+        value = expr.get("value")
+        if isinstance(value, float):
+            return _f32_literal(value)
+        return _literal(value)
+    if kind == "thread_id_x" and positions is None:
         return "gid"
+    if kind in POSITION_KINDS:
+        if positions is None or kind not in positions:
+            raise MetalFinalizeError(f"{kind} is read only in a group kernel")
+        return positions[kind]
+    if kind == "checked_lane":
+        site = expr.get("site")
+        if not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported lane offset record {expr!r}")
+        return (
+            f"pcc_rt::lane((long)({sub(expr.get('value'))}), "
+            f"{(site << 4) | FAULT_SHUFFLE_LANE}u, {needs_fault()})"
+        )
     if kind == "load":
         buffer = expr.get("buffer")
         if not isinstance(buffer, str):
             raise MetalFinalizeError(f"indexed load buffer is invalid: {expr!r}")
-        return f"{buffer}[{_indexed_expr_to_metal(expr.get('index'))}]"
+        return f"{buffer}[{sub(expr.get('index'))}]"
     if kind == "binary":
         symbols = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
         op = expr.get("op")
         if op not in symbols:
             raise MetalFinalizeError(f"unsupported indexed binary op {op!r}")
-        return (
-            f"({_indexed_expr_to_metal(expr.get('left'))} {symbols[op]} "
-            f"{_indexed_expr_to_metal(expr.get('right'))})"
-        )
+        if "dtype" in expr:
+            # Python's binary32 arithmetic, subnormals included.
+            if expr["dtype"] != "f32" or op not in _F32_BINARY_HELPERS:
+                raise MetalFinalizeError(f"unsupported binary record {expr!r}")
+            return f"pcc_rt::{op}_f32({sub(expr.get('left'))}, {sub(expr.get('right'))})"
+        return f"({sub(expr.get('left'))} {symbols[op]} {sub(expr.get('right'))})"
     if kind == "compare":
-        symbols = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "eq": "==", "ne": "!="}
         op = expr.get("op")
-        if op not in symbols:
+        if op not in _COMPARE_SYMBOLS:
             raise MetalFinalizeError(f"unsupported indexed compare op {op!r}")
+        if "dtype" in expr:
+            if expr["dtype"] != "f32":
+                raise MetalFinalizeError(f"unsupported compare record {expr!r}")
+            return f"pcc_rt::{op}_f32({sub(expr.get('left'))}, {sub(expr.get('right'))})"
         return (
-            f"({_indexed_expr_to_metal(expr.get('left'))} {symbols[op]} "
-            f"{_indexed_expr_to_metal(expr.get('right'))})"
+            f"({sub(expr.get('left'))} {_COMPARE_SYMBOLS[op]} "
+            f"{sub(expr.get('right'))})"
         )
+    if kind == "convert":
+        ctype = _CONVERSION_TYPES.get(expr.get("to"))
+        if ctype is None:
+            raise MetalFinalizeError(f"unsupported conversion record {expr!r}")
+        return f"(({ctype})({sub(expr.get('value'))}))"
+    if kind == "checked_binary":
+        op, dtype, site = expr.get("op"), expr.get("dtype"), expr.get("site")
+        if (op, dtype) not in _CHECKED_BINARY_HELPERS or not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported checked binary record {expr!r}")
+        return (
+            f"pcc_rt::{op}_{dtype}({sub(expr.get('left'))}, "
+            f"{sub(expr.get('right'))}, {site << 4}u, {needs_fault()})"
+        )
+    if kind == "checked_index":
+        length, site = expr.get("length"), expr.get("site")
+        if not isinstance(length, str) or not length or not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported checked index record {expr!r}")
+        code = FAULT_STORE_INDEX if expr.get("store") else FAULT_LOAD_INDEX
+        return (
+            f"pcc_rt::item((long)({sub(expr.get('index'))}), {length}, "
+            f"{(site << 4) | code}u, {needs_fault()})"
+        )
+    if kind == "checked_narrow":
+        target, site = expr.get("to"), expr.get("site")
+        if target not in {"i32", "u32"} or not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported checked narrowing record {expr!r}")
+        return f"pcc_rt::narrow_{target}({sub(expr.get('value'))}, {site << 4}u, {needs_fault()})"
+    if kind == "checked_unary":
+        op, dtype, site = expr.get("op"), expr.get("dtype"), expr.get("site")
+        if (op, dtype) not in _CHECKED_UNARY_HELPERS or not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported checked unary record {expr!r}")
+        arguments = f"{sub(expr.get('value'))}, {site << 4}u, {needs_fault()}"
+        if op == "sqrt":
+            if operand is None:
+                raise MetalFinalizeError("math.sqrt needs the fault scope's operand word")
+            arguments += f", {operand}"
+        return f"pcc_rt::{op}_{dtype}({arguments})"
+    if kind == "unary":
+        op = expr.get("op")
+        if expr.get("dtype") != "f32" or op not in {"neg", "abs"}:
+            raise MetalFinalizeError(f"unsupported unary record {expr!r}")
+        if op == "neg":
+            return f"(-({sub(expr.get('value'))}))"
+        return f"fabs({sub(expr.get('value'))})"
+    if kind == "not":
+        return f"(!({sub(expr.get('value'))}))"
+    if kind == "logical":
+        symbol = {"and": "&&", "or": "||"}.get(expr.get("op"))
+        if symbol is None:
+            raise MetalFinalizeError(f"unsupported logical record {expr!r}")
+        # && and || evaluate the right operand only when Python's and/or do.
+        return f"({sub(expr.get('left'))} {symbol} {sub(expr.get('right'))})"
+    if kind == "minmax":
+        op, ctype = expr.get("op"), _MINMAX_TYPES.get(expr.get("dtype"))
+        if op not in {"min", "max"} or ctype is None:
+            raise MetalFinalizeError(f"unsupported minmax record {expr!r}")
+        if expr.get("dtype") == "f32":
+            return f"pcc_rt::{op}_f32({sub(expr.get('left'))}, {sub(expr.get('right'))})"
+        return f"pcc_rt::py_{op}<{ctype}>({sub(expr.get('left'))}, {sub(expr.get('right'))})"
+    if kind == "checked_convert":
+        source, site = expr.get("from"), expr.get("site")
+        if expr.get("to") != "i32" or source not in {"f32", "u32"} or not isinstance(site, int):
+            raise MetalFinalizeError(f"unsupported checked conversion record {expr!r}")
+        return (
+            f"pcc_rt::int_from_{source}({sub(expr.get('value'))}, "
+            f"{site << 4}u, {needs_fault()})"
+        )
+    if kind == "compare_exact":
+        op = expr.get("op")
+        left, right = expr.get("left"), expr.get("right")
+        if op not in _COMPARE_SYMBOLS:
+            raise MetalFinalizeError(f"unsupported compare_exact op {op!r}")
+        if isinstance(left, dict) and left.get("kind") == "convert" and left.get("to") == "i64":
+            return f"pcc_rt::cmp_{_MIRRORED_COMPARE[op]}({sub(right)}, {sub(left)})"
+        return f"pcc_rt::cmp_{op}({sub(left)}, {sub(right)})"
     raise MetalFinalizeError(f"unsupported indexed expression kind {kind!r}")
+
+
+def _has_operand_fault(expr: Any) -> bool:
+    if not isinstance(expr, dict):
+        return False
+    if expr.get("kind") == "checked_unary" and expr.get("op") == "sqrt":
+        return True
+    return any(_has_operand_fault(value) for value in expr.values() if isinstance(value, dict))
+
+
+def _kernel_has_operand_faults(func: dict[str, Any]) -> bool:
+    """Whether an operation of the kernel raises an error naming its operand."""
+    return any(
+        _has_operand_fault(value)
+        for op in func.get("ops", [])
+        for value in (op.get("attrs") or {}).values()
+    )
+
+
+def _expr_can_raise(expr: Any) -> bool:
+    if not isinstance(expr, dict):
+        return False
+    if expr.get("kind") in {
+        "checked_binary", "checked_convert", "checked_unary", "checked_index",
+        "checked_narrow", "checked_lane",
+    }:
+        return True
+    return any(_expr_can_raise(value) for value in expr.values() if isinstance(value, dict))
 
 
 def _validate_gemm_policy_metadata(*, entry: str, policy: object) -> None:
@@ -320,6 +874,28 @@ def _func_threads(func: dict[str, Any]) -> int:
     if not isinstance(threads, int) or threads <= 0:
         raise MetalFinalizeError(f"plain-TIR func {func!r} has bad thread count {threads!r}")
     return threads
+
+
+def _kernel_identifiers(func: dict[str, Any]) -> set[str]:
+    """Every name the kernel body can see, so generated names avoid them."""
+    names = {"gid", "tid", "tgid"}
+    for param in _func_param_dicts(func):
+        names.add(str(param.get("name")))
+    names.update(_local_records(func))
+    for op in func.get("ops", []):
+        attrs = op.get("attrs") or {}
+        for key in ("target", "var"):
+            if isinstance(attrs.get(key), str):
+                names.add(attrs[key])
+    return names
+
+
+def _fresh_identifier(base: str, taken: set[str]) -> str:
+    name = base
+    while name in taken:
+        name = "_" + name
+    taken.add(name)
+    return name
 
 
 def _local_records(func: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -2042,6 +2618,197 @@ def emit_metal_simdgroup_gemm_source(module: KernelModule | PlainTirModule) -> s
     return "\n".join(lines)
 
 
+def metal_kernel_bindings(
+    module: KernelModule | PlainTirModule,
+    entry: str,
+) -> tuple[dict[str, Any], ...]:
+    """Buffer-table bindings of one kernel as ``emit_metal_source`` declares them.
+
+    One record per parameter, in order: ``name``, ``kind`` (``buffer`` or
+    ``scalar``), ``dtype``, the ``index`` of its ``[[buffer(index)]]`` slot and
+    whether the kernel writes it. A host launcher must bind exactly these.
+    """
+    plain = (
+        module if isinstance(module, PlainTirModule)
+        else lower_to_plain_tir(module, target="metal")
+    )
+    for func in plain.funcs:
+        if func.get("name") != entry:
+            continue
+        written = _written_buffer_names(func)
+        records = []
+        for index, param in enumerate(_func_param_dicts(func)):
+            kind = param.get("kind")
+            name = param.get("name")
+            dtype = param.get("dtype")
+            if (
+                kind not in ("buffer", "scalar")
+                or not isinstance(name, str)
+                or not isinstance(dtype, str)
+            ):
+                raise MetalFinalizeError(f"bad parameter record {param!r}")
+            records.append({
+                "name": name,
+                "kind": kind,
+                "dtype": dtype,
+                "index": index,
+                "written": kind == "buffer" and name in written,
+            })
+        return tuple(records)
+    raise MetalFinalizeError(f"kernel {entry!r} is not in the module")
+
+
+class _GroupKernel:
+    """The generated names and fixed code of one group kernel.
+
+    Its Python meaning: the groups run in the order of their linear group
+    index, x first; in a group, a barrier or a shuffle ends a phase, which
+    every thread of the group runs in the order of its index in the group
+    before the next phase starts. The exception raised is the first one in
+    that order. Each thread keeps the key of its first fault (the phase, its
+    index in the group and the code); at the end the group's lowest key is
+    stored in the group's status record and the lowest such group index in
+    the status buffer's first word.
+    """
+
+    def __init__(self, func: dict[str, Any], taken: set[str]) -> None:
+        self.shared = [
+            op.get("attrs") or {}
+            for op in func.get("ops", [])
+            if op.get("tir_op") == "tir.shared_array"
+        ]
+        for record in self.shared:
+            for key in ("name", "length"):
+                taken.add(str(record.get(key)))
+        fresh = {
+            name: _fresh_identifier(f"pcc_{name}", taken)
+            for name in (
+                "grid_at", "local_at", "group_at", "group_size", "groups",
+                "local_index", "simd_lane", "simd_width", "lane", "dead",
+                "phase", "key", "kept", "group", "group_key", "zero_at",
+            )
+        }
+        self.names = fresh
+        self.dead = fresh["dead"]
+        self.positions = {
+            "thread_id_x": f"{fresh['grid_at']}.x",
+            "thread_id_y": f"{fresh['grid_at']}.y",
+            "thread_id_z": f"{fresh['grid_at']}.z",
+            "local_id_x": f"{fresh['local_at']}.x",
+            "local_id_y": f"{fresh['local_at']}.y",
+            "local_id_z": f"{fresh['local_at']}.z",
+            "group_id_x": f"{fresh['group_at']}.x",
+            "group_id_y": f"{fresh['group_at']}.y",
+            "group_id_z": f"{fresh['group_at']}.z",
+            "lane_id": fresh["lane"],
+        }
+
+    def params(self) -> list[str]:
+        n = self.names
+        return [
+            f"    uint3 {n['grid_at']} [[thread_position_in_grid]]",
+            f"    uint3 {n['local_at']} [[thread_position_in_threadgroup]]",
+            f"    uint3 {n['group_at']} [[threadgroup_position_in_grid]]",
+            f"    uint3 {n['group_size']} [[threads_per_threadgroup]]",
+            f"    uint3 {n['groups']} [[threadgroups_per_grid]]",
+            f"    uint {n['local_index']} [[thread_index_in_threadgroup]]",
+            f"    uint {n['simd_lane']} [[thread_index_in_simdgroup]]",
+            f"    uint {n['simd_width']} [[threads_per_simdgroup]]",
+        ]
+
+    def _record(self, indent: str, code: str, operand: str | None) -> list[str]:
+        n = self.names
+        lines = [
+            f"{indent}    {n['dead']} = true;",
+            f"{indent}    {n['key']} = (min({n['phase']}, {GROUP_PHASE_LIMIT}u) << "
+            f"{GROUP_KEY_PHASE_SHIFT}) | ({n['local_index']} << 4) | ({code});",
+        ]
+        if operand is not None:
+            lines.append(f"{indent}    {n['kept']} = {operand};")
+        return lines
+
+    def check(self, indent: str, fault: str, operand: str | None) -> str:
+        """Record a thread's first fault; the thread goes on, dead."""
+        return "\n".join([
+            f"{indent}if ({fault} != 0xFFFFFFFFu && !{self.dead}) {{",
+            *self._record(indent, f"{fault} & 15u", operand),
+            f"{indent}}}",
+        ])
+
+    def prologue(self, fault: str, operand: str | None) -> list[str]:
+        n = self.names
+        lines = [
+            f"    bool {n['dead']} = false;",
+            f"    uint {n['phase']} = 0u;",
+            f"    uint {n['key']} = 0xFFFFFFFFu;",
+            f"    uint {n['kept']} = 0u;",
+            f"    uint {fault} = 0xFFFFFFFFu;",
+        ]
+        if operand is not None:
+            lines.append(f"    uint {operand} = 0u;")
+        lines += [
+            f"    const uint {n['group']} = {n['group_at']}.x + {n['groups']}.x * "
+            f"({n['group_at']}.y + {n['groups']}.y * {n['group_at']}.z);",
+            f"    const uint {n['lane']} = {n['local_index']} & {SIMD_WIDTH - 1}u;",
+            f"    threadgroup atomic_uint {n['group_key']};",
+            f"    if ({n['local_index']} == 0u) {{ atomic_store_explicit(&{n['group_key']}, "
+            "0xFFFFFFFFu, memory_order_relaxed); }",
+            # lane_id and the shuffles mean lanes of 32 consecutive threads.
+            f"    if ({n['simd_width']} != {SIMD_WIDTH}u || {n['simd_lane']} != {n['lane']}) {{",
+            *self._record("    ", f"{FAULT_SIMD_LAYOUT}u", None),
+            "    }",
+        ]
+        threads = (
+            f"{n['group_size']}.x * {n['group_size']}.y * {n['group_size']}.z"
+        )
+        for record in self.shared:
+            ctype = _metal_scalar_type(str(record.get("dtype")))
+            size = record.get("size")
+            name, length = record.get("name"), record.get("length")
+            if not isinstance(size, int) or not isinstance(name, str) or not isinstance(length, str):
+                raise MetalFinalizeError(f"bad shared array record {record!r}")
+            lines += [
+                f"    threadgroup {ctype} {name}[{size}];",
+                f"    const uint {length} = {size}u;",
+                f"    for (uint {n['zero_at']} = {n['local_index']}; {n['zero_at']} < {size}u; "
+                f"{n['zero_at']} += {threads}) {{ {name}[{n['zero_at']}] = ({ctype})0; }}",
+            ]
+        lines.append("    threadgroup_barrier(mem_flags::mem_threadgroup);")
+        return lines
+
+    def next_phase(self, indent: str) -> list[str]:
+        n = self.names
+        return [
+            f"{indent}{n['phase']} += 1u;",
+            f"{indent}if ({n['phase']} == {GROUP_PHASE_LIMIT}u && !{n['dead']}) {{",
+            *self._record(indent, f"{FAULT_PHASE_LIMIT}u", None),
+            f"{indent}}}",
+        ]
+
+    def epilogue(self, status: str) -> list[str]:
+        n = self.names
+        return [
+            "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+            f"    if ({n['dead']}) {{ atomic_fetch_min_explicit(&{n['group_key']}, "
+            f"{n['key']}, memory_order_relaxed); }}",
+            "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+            f"    if ({n['dead']} && atomic_load_explicit(&{n['group_key']}, "
+            f"memory_order_relaxed) == {n['key']}) {{",
+            f"        {status}[2u + 2u * {n['group']}] = {n['key']};",
+            f"        {status}[3u + 2u * {n['group']}] = {n['kept']};",
+            f"        atomic_fetch_min_explicit(reinterpret_cast<device atomic_uint*>({status}), "
+            f"{n['group']}, memory_order_relaxed);",
+            "    }",
+        ]
+
+
+def _group_state(func: dict[str, Any], taken: set[str]) -> _GroupKernel | None:
+    ops = func.get("ops", [])
+    if not ops or ops[0].get("tir_op") != "tir.group_scope":
+        return None
+    return _GroupKernel(func, taken)
+
+
 def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
     """Emit minimal, compilable Metal source for the supported plain-TIR subset.
 
@@ -2058,6 +2825,11 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
         "using namespace metal;",
         "",
     ]
+    if any(
+        op.get("tir_op") in {"tir.launch_guard", "tir.group_scope"}
+        for func in plain.funcs for op in func.get("ops", [])
+    ):
+        lines.append(PYTHON_RUNTIME_MSL)
     for func in plain.funcs:
         entry = func.get("name")
         device_entry = metal_device_entry_name(entry)
@@ -2139,7 +2911,16 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
                 )
             else:
                 raise MetalFinalizeError(f"unsupported Metal parameter kind {kind!r}")
-        metal_params.append("    uint gid [[thread_position_in_grid]]")
+        taken_names = _kernel_identifiers(func)
+        # A group kernel: every thread of every group runs to the end. A
+        # thread that raises is dead from then on: it records its fault key
+        # and skips every statement, but still takes part in each barrier and
+        # shuffle, which the whole group runs together.
+        group = _group_state(func, taken_names)
+        if group is None:
+            metal_params.append("    uint gid [[thread_position_in_grid]]")
+        else:
+            metal_params.extend(group.params())
         if local_scopes:
             metal_params.append("    uint tid [[thread_position_in_threadgroup]]")
         if _requires_threadgroup_position(func):
@@ -2147,13 +2928,42 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
 
         body: list[str] = list(local_decls)
         extent = _kernel_extent(func)
-        if extent is not None and not _has_threadgroup_sync(func):
+        if extent is not None and not _has_threadgroup_sync(func) and group is None:
             body.append(f"    if (gid >= {extent}u) {{")
             body.append("        return;")
             body.append("    }")
         reduced_locals: set[str] = set()
         imported_reduction_attrs: dict[str, dict[str, Any]] = {}
         structured_depth = 1
+        loop_serial = 0
+        # The thread's fault word and the status buffer it is reported to,
+        # once a fault_scope has opened them.
+        fault: str | None = None
+        status: str | None = None
+        # The word keeping a fault's operand, when an operation's message
+        # names it.
+        operand: str | None = None
+
+        def fault_check(indent: str) -> str:
+            if group is not None:
+                return group.check(indent, str(fault), operand)
+            reported = f"{fault}, {operand}" if operand is not None else str(fault)
+            return (
+                f"{indent}if ({fault} != 0xFFFFFFFFu) {{ "
+                f"pcc_rt::report({status}, gid, {reported}); return; }}"
+            )
+
+        def expr(record: Any) -> str:
+            return _indexed_expr_to_metal(
+                record, fault, operand, None if group is None else group.positions
+            )
+
+        def live(text: str) -> str:
+            """``text``, or false in a dead thread of a group kernel."""
+            if group is None:
+                return text
+            return f"(!{group.dead} && ({text}))"
+
         for op in func.get("ops", []):
             tir_op = op.get("tir_op")
             args = list(op.get("args", []))
@@ -2244,6 +3054,57 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
                     body.append("    }")
                 else:
                     body.append(f"    {dst}[{index}] = ({lhs}[{index}] + {rhs}[{index}]);")
+            elif tir_op == "tir.group_scope" and len(args) == 1 and group is not None:
+                status = str(args[0])
+                fault = _fresh_identifier("pcc_fault", taken_names)
+                if _kernel_has_operand_faults(func):
+                    operand = _fresh_identifier("pcc_operand", taken_names)
+                body.extend(group.prologue(fault, operand))
+            elif tir_op == "tir.shared_array" and group is not None:
+                pass  # declared by the group prologue
+            elif tir_op == "tir.group_barrier" and group is not None:
+                indent = "    " * structured_depth
+                body.append(
+                    f"{indent}threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);"
+                )
+                body.extend(group.next_phase(indent))
+            elif tir_op == "tir.shuffle_assign" and group is not None:
+                indent = "    " * structured_depth
+                target, dtype = attrs.get("target"), attrs.get("dtype")
+                mode = attrs.get("mode")
+                if not isinstance(target, str) or dtype not in {"f32", "i32", "u32"} or mode not in {"xor", "down"}:
+                    raise MetalFinalizeError(f"{entry}: bad shuffle {attrs!r}")
+                ctype = _metal_scalar_type(dtype)
+                value = _fresh_identifier("pcc_shuffled", taken_names)
+                offset = _fresh_identifier("pcc_offset", taken_names)
+                result = _fresh_identifier("pcc_received", taken_names)
+                # A dead thread evaluates nothing; every thread evaluates the
+                # offset, which is the same in each, and takes part.
+                body.extend([
+                    f"{indent}{ctype} {value} = ({ctype})0;",
+                    f"{indent}if (!{group.dead}) {{ {value} = {expr(attrs.get('value'))}; }}",
+                    f"{indent}const uint {offset} = {expr(attrs.get('lane'))};",
+                ])
+                if _expr_can_raise(attrs.get("value")) or _expr_can_raise(attrs.get("lane")):
+                    body.append(fault_check(indent))
+                body.append(
+                    f"{indent}const {ctype} {result} = simd_shuffle_{mode}({value}, (ushort){offset});"
+                )
+                if attrs.get("declare"):
+                    body.append(f"{indent}{ctype} {target} = {group.dead} ? ({ctype})0 : {result};")
+                else:
+                    body.append(f"{indent}if (!{group.dead}) {{ {target} = {result}; }}")
+                body.extend(group.next_phase(indent))
+            elif tir_op == "tir.launch_guard" and len(args) == 1:
+                # Exactly ``count`` threads run the body, as in Python.
+                body.append(f"    if (gid >= {args[0]}) {{ return; }}")
+            elif tir_op == "tir.fault_scope" and len(args) == 1:
+                status = str(args[0])
+                fault = _fresh_identifier("pcc_fault", taken_names)
+                body.append(f"    uint {fault} = 0xFFFFFFFFu;")
+                if _kernel_has_operand_faults(func):
+                    operand = _fresh_identifier("pcc_operand", taken_names)
+                    body.append(f"    uint {operand} = 0u;")
             elif tir_op == "tir.scalar_assign":
                 target = attrs.get("target")
                 dtype = attrs.get("dtype")
@@ -2252,32 +3113,127 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
                     raise MetalFinalizeError(f"{entry}: bad scalar assignment {attrs!r}")
                 prefix = f"{_metal_scalar_type(dtype)} " if declare else ""
                 indent = "    " * structured_depth
-                body.append(
-                    f"{indent}{prefix}{target} = "
-                    f"{_indexed_expr_to_metal(attrs.get('expr'))};"
-                )
+                value_text = expr(attrs.get("expr"))
+                if group is not None:
+                    # A dead thread evaluates nothing.
+                    kept = f"({_metal_scalar_type(dtype)})0" if declare else target
+                    value_text = f"{group.dead} ? {kept} : ({value_text})"
+                body.append(f"{indent}{prefix}{target} = {value_text};")
+                if _expr_can_raise(attrs.get("expr")):
+                    body.append(fault_check(indent))
             elif tir_op == "tir.indexed_store" and args:
                 indent = "    " * structured_depth
-                body.append(
-                    f"{indent}{args[0]}["
-                    f"{_indexed_expr_to_metal(attrs.get('index'))}] = "
-                    f"{_indexed_expr_to_metal(attrs.get('value'))};"
-                )
+                value, index = attrs.get("value"), attrs.get("index")
+                # A dead thread of a group kernel stores nothing.
+                guard = "" if group is None else f"if (!{group.dead}) "
+                if _expr_can_raise(value) or _expr_can_raise(index):
+                    # Nothing is stored when the value or the index raises.
+                    value_name = _fresh_identifier("pcc_value", taken_names)
+                    index_name = _fresh_identifier("pcc_index", taken_names)
+                    body.extend([
+                        f"{indent}{guard}{{",
+                        f"{indent}    const auto {value_name} = {expr(value)};",
+                        f"{indent}    const auto {index_name} = {expr(index)};",
+                        fault_check(indent + "    "),
+                        f"{indent}    {guard}{args[0]}[{index_name}] = {value_name};",
+                        f"{indent}}}",
+                    ])
+                else:
+                    body.append(f"{indent}{guard}{args[0]}[{expr(index)}] = {expr(value)};")
             elif tir_op == "tir.if_begin":
                 indent = "    " * structured_depth
-                body.append(
-                    f"{indent}if ({_indexed_expr_to_metal(attrs.get('condition'))}) {{"
-                )
+                condition = attrs.get("condition")
+                if _expr_can_raise(condition):
+                    name = _fresh_identifier("pcc_condition", taken_names)
+                    body.append(f"{indent}const bool {name} = {live(expr(condition))};")
+                    body.append(fault_check(indent))
+                    body.append(f"{indent}if ({live(name)}) {{")
+                else:
+                    body.append(f"{indent}if ({live(expr(condition))}) {{")
                 structured_depth += 1
             elif tir_op == "tir.else":
                 structured_depth -= 1
                 indent = "    " * structured_depth
                 body.append(f"{indent}}} else {{")
                 structured_depth += 1
-            elif tir_op == "tir.if_end":
+            elif tir_op in {"tir.if_end", "tir.for_end", "tir.while_end"}:
                 structured_depth -= 1
                 indent = "    " * structured_depth
                 body.append(f"{indent}}}")
+            elif tir_op == "tir.for_begin":
+                # Python's range: the bounds are evaluated once and the
+                # counter is 64-bit, so no bound and no step can overflow
+                # it; the loop variable is a read-only copy of the counter.
+                var = attrs.get("var")
+                dtype = attrs.get("dtype")
+                step = attrs.get("step")
+                if (
+                    not isinstance(var, str)
+                    or dtype not in {"i32", "u32"}
+                    or isinstance(step, bool)
+                    or not isinstance(step, int)
+                    or step == 0
+                ):
+                    raise MetalFinalizeError(f"{entry}: bad for_begin {attrs!r}")
+                counter = _fresh_identifier(f"pcc_for{loop_serial}_at", taken_names)
+                stop = _fresh_identifier(f"pcc_for{loop_serial}_stop", taken_names)
+                indent = "    " * structured_depth
+                compare = "<" if step > 0 else ">"
+                start_text = expr(attrs.get("start"))
+                stop_text = expr(attrs.get("stop"))
+                uniform = group is not None and attrs.get("uniform") is True
+                running = ""
+                if group is not None and not uniform:
+                    # A dead thread runs no iteration and evaluates nothing.
+                    start_text = f"{group.dead} ? 0 : ({start_text})"
+                    stop_text = f"{group.dead} ? 0 : ({stop_text})"
+                    running = f"!{group.dead} && "
+                raising = _expr_can_raise(attrs.get("start")) or _expr_can_raise(attrs.get("stop"))
+                if raising:
+                    # range() evaluates both bounds before the loop starts.
+                    first = _fresh_identifier(f"pcc_for{loop_serial}_first", taken_names)
+                    last = _fresh_identifier(f"pcc_for{loop_serial}_last", taken_names)
+                    if uniform:
+                        # Every thread, dead or not, evaluates the same bounds
+                        # and runs the same iterations. Bounds that raise
+                        # raise in every thread, and then none iterates.
+                        body.append(f"{indent}{fault} = 0xFFFFFFFFu;")
+                    body.append(f"{indent}const long {first} = (long)({start_text});")
+                    body.append(f"{indent}const long {last} = (long)({stop_text});")
+                    if uniform:
+                        failed = _fresh_identifier(f"pcc_for{loop_serial}_failed", taken_names)
+                        body.append(f"{indent}const bool {failed} = {fault} != 0xFFFFFFFFu;")
+                        running = f"!{failed} && "
+                    body.append(fault_check(indent))
+                    start_text, stop_text = first, last
+                loop_serial += 1
+                body.append(
+                    f"{indent}for (long {counter} = (long)({start_text}), "
+                    f"{stop} = (long)({stop_text}); "
+                    f"{running}{counter} {compare} {stop}; {counter} += {step}) {{"
+                )
+                ctype = _metal_scalar_type(dtype)
+                body.append(f"{indent}    const {ctype} {var} = ({ctype}){counter};")
+                structured_depth += 1
+            elif tir_op == "tir.while_begin":
+                indent = "    " * structured_depth
+                condition = attrs.get("condition")
+                if _expr_can_raise(condition):
+                    # The condition is evaluated, and can raise, before every
+                    # iteration; continue returns to it.
+                    name = _fresh_identifier("pcc_condition", taken_names)
+                    body.extend([
+                        f"{indent}while (true) {{",
+                        f"{indent}    const bool {name} = {live(expr(condition))};",
+                        fault_check(indent + "    "),
+                        f"{indent}    if (!{live(name)}) {{ break; }}",
+                    ])
+                else:
+                    body.append(f"{indent}while ({live(expr(condition))}) {{")
+                structured_depth += 1
+            elif tir_op in {"tir.break", "tir.continue"}:
+                indent = "    " * structured_depth
+                body.append(f"{indent}{tir_op[len('tir.'):]};")
             elif tir_op in {"tir.fence", "tir.gemm_expand", "tir.gemm_sp_expand"}:
                 raise MetalFinalizeError(
                     f"{entry}: {tir_op} has no real Metal source lowering in "
@@ -2286,6 +3242,8 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
                 )
             else:
                 raise MetalFinalizeError(f"{entry}: unsupported Metal op {tir_op!r}")
+        if group is not None:
+            body.extend(group.epilogue(str(status)))
         if not body:
             body.append("    return;")
 

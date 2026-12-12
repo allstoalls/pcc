@@ -1,6 +1,7 @@
 """Portable, invocation-owned IR output; no full closure or native build."""
 
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -36,7 +37,7 @@ def test_success_preserves_exact_compile_arguments_and_cleans_output(owned_temp_
         assert actual_sources is sources
         assert kwargs == {"verbose": False, "emit_llvm_only": True,
                           "entry_module": "entry", "module_names": modules,
-                          "libpython_mode": "off", "backend": "self"}
+                          "backend": "self"}
         assert kwargs["module_names"] is modules
         path = Path(output); paths.append(path)
         assert path.name == "closure.ll" and path.parent.parent == owned_temp_root
@@ -135,8 +136,10 @@ def test_real_two_module_compile_returns_owned_ir(owned_temp_root, tmp_path, mon
     assert error == "" and ir_text
     assert "; ---- module: closure_entry ----\n" in ir_text
     assert "; ---- module: closure_helper ----\n" in ir_text
-    parsed = parse_self_backend_module(ir_text)
-    names = {function.name for function in parsed.functions}
+    # Each section is its own module; internal names repeat across sections.
+    names = set()
+    for module_ir in re.split(r"^; ---- module: [^\n]+ ----\n", ir_text, flags=re.M)[1:]:
+        names.update(function.name for function in parse_self_backend_module(module_ir).functions)
     assert {"user_closure_entry_main", "user_closure_helper_inc"} <= names
     assert len(paths) == 1 and not paths[0].parent.exists()
     _assert_empty(owned_temp_root)

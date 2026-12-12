@@ -178,14 +178,18 @@ def test_classinfo_cache_creation_keeps_and_reloads_the_operand(tmp_path, classi
     cache = body.index("@py_exc_builtin_class(")
     predicate = body.index("@py_obj_isinstance(", cache)
     if borrowed:
-        assert body.index("@pcc_gc_borrowed_lease_acquire(") < cache
+        # One collector: no address lease is taken (item 2 (d)).
+        assert "@pcc_gc_borrowed_lease_acquire(" not in body
         assert re.search(r"load ptr, ptr %value.addr", body[cache:predicate])
-        assert "@pcc_gc_foreign_lease_release(" in body[predicate:]
+        assert "@pcc_gc_foreign_lease_release(" not in body
     else:
         assert body.index("@pcc_gc_store_root(") < cache
         assert "@pcc_gc_load_ptr(" in body[cache:predicate]
-        assert "@pcc_gc_unpin(" in body[predicate:]
-        assert re.search(r"@pcc_gc_frame_leave(?:_lifo)?(?:_mapped)?\(", body[predicate:])
+        # One collector: code generation emits no pin or unpin; the rooted
+        # temporary is released after the predicate.
+        assert "@pcc_gc_pin(" not in body and "@pcc_gc_unpin(" not in body
+        assert "@pcc_gc_release_known(" in body[predicate:]
+        assert re.search(r"@pcc_gc_frame_leave(?:_lifo)?(?:_local)?(?:_mapped)?\(", body[predicate:])
     output = tmp_path / "lease.o"
     output.write_bytes(emit_owned_object(text, target))
 
@@ -221,8 +225,8 @@ def test_native_classinfo_identity_executes_all_collectors(tmp_path, monkeypatch
     source.write_text(source_text)
     binary = tmp_path / name
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
         (tmp_path / (name + "-gc" + str(backend) + ".stdout")).write_text(result.stdout)

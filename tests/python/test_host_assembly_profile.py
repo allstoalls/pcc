@@ -625,14 +625,61 @@ def test_stage1_wiring_is_opt_in_surgical_and_uses_existing_report_boundary():
     assert "profile_installed = profiled_env is not stage_env" in source
     # Exercise the actual guarded-call expressions instead of requiring a
     # source spelling that predates the separate host Stage1 deadline.
-    calls = [node for node in ast.walk(ast.parse(source))
-             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-             and node.func.id == "guarded" and node.args
-             and isinstance(node.args[0], ast.Name) and node.args[0].id == "command"]
-    assert len(calls) == 1
-    options = {keyword.arg: keyword.value for keyword in calls[0].keywords}
+    bootstrap_tree = ast.parse(source)
+    owners = {node.name: node for node in bootstrap_tree.body
+              if isinstance(node, ast.FunctionDef)}
+
+    def command_guard_calls(owner):
+        return [node for node in ast.walk(owner)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "guarded" and node.args
+                and isinstance(node.args[0], ast.Name) and node.args[0].id == "command"]
+
+    # The ordinary stage owner still has exactly one command guard. The
+    # bounded native-canary diagnostic owns an independent forwarding call.
+    # Keep the whole-module count exhaustive: no unclassified extra owner.
+    stage_calls = command_guard_calls(owners["run_chain"])
+    canary_calls = command_guard_calls(owners["_run_canary_compile_with_progress"])
+    assert len(stage_calls) == len(canary_calls) == 1
+    assert set(command_guard_calls(bootstrap_tree)) == {stage_calls[0], canary_calls[0]}
+
+    options = {keyword.arg: keyword.value for keyword in stage_calls[0].keywords}
+    assert len(stage_calls[0].args) == 1
+    assert len(options) == len(stage_calls[0].keywords)
+    assert set(options) == {"cwd", "env", "log_path", "timeout", "rss_limit",
+                            "native", "observe_stage1", None}
+    assert ast.unparse(options[None]) == "stage2_observation"
+    # The optional Stage2 observer is absent by default, not inherited from
+    # Stage1 or the separate canary compile.
+    observation_defaults = [node.value for node in ast.walk(owners["run_chain"])
+                            if isinstance(node, ast.Assign)
+                            and any(isinstance(target, ast.Name)
+                                    and target.id == "stage2_observation"
+                                    for target in node.targets)]
+    assert len(observation_defaults) == 1
+    assert isinstance(observation_defaults[0], ast.Dict)
+    assert not observation_defaults[0].keys and not observation_defaults[0].values
     expressions = {name: compile(ast.Expression(options[name]), "bootstrap guard", "eval")
-                   for name in ("timeout", "rss_limit", "native", "env")}
+                   for name in ("timeout", "rss_limit", "native", "env", "observe_stage1")}
+
+    canary_guard = canary_calls[0]
+    assert len(canary_guard.args) == 1
+    assert [(keyword.arg, ast.unparse(keyword.value))
+            for keyword in canary_guard.keywords] == [("env", "observed"), (None, "options")]
+    canary_invocations = [node for node in ast.walk(owners["run_chain"])
+                          if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                          and node.func.id == "_run_canary_compile_with_progress"]
+    assert len(canary_invocations) == 1
+    canary_invocation = canary_invocations[0]
+    assert [ast.unparse(arg) for arg in canary_invocation.args] == ["guarded", "failure_command"]
+    canary_options = {keyword.arg: ast.unparse(keyword.value)
+                      for keyword in canary_invocation.keywords}
+    assert len(canary_options) == len(canary_invocation.keywords)
+    assert canary_options == {
+        "out_dir": "out_dir", "stage": "stage", "cwd": "ROOT", "env": "smoke_env",
+        "log_path": ast.unparse(ast.parse('out_dir / f"canary{stage}-compile.log"', mode="eval")),
+        "timeout": "timeout", "rss_limit": "rss_limit", "native": "True",
+    }
     stage_env = {"PCC_HOST_ASSEMBLY_PROFILE": "1"}
     for stage in (1, 2, 3):
         for stage1_timeout in (None, 7200):
@@ -643,11 +690,15 @@ def test_stage1_wiring_is_opt_in_surgical_and_uses_existing_report_boundary():
             assert actual["timeout"] == (7200 if stage == 1 and stage1_timeout is not None else 6000)
             assert actual["rss_limit"] == 17179869184
             assert actual["native"] is (stage > 1)
+            assert actual["observe_stage1"] is (stage == 1)
             assert actual["env"] is stage_env
     worker = (root / "pcc/frontends/python/pipeline_frontend_worker_execution.py").read_text()
     assert worker.index("codegen_ms = int((time.monotonic() - codegen_started)") < worker.index("phase_timing.report(sys.stderr, phase_timing_complete)")
     workflow = (root / ".github/workflows/pcc1-package-parity.yml").read_text()
-    stage1 = workflow.split("      - name: Build Stage1 and run the five-collector native canary\n", 1)[1].split("\n      - name:", 1)[0]
+    step_id = "        id: platform_qualification\n"
+    blocks = [block for block in workflow.split("      - name: ") if step_id in block]
+    assert len(blocks) == 1, "expected one non-Mac Stage1 producer"
+    stage1 = blocks[0]
     assert 'PCC_HOST_ASSEMBLY_PROFILE: "0"' in stage1
     assert 'PCC_HOST_ELF_STAGE_PROFILE: "0"' in stage1
     assert "PCC_HOST_ARM_BACKEND_PROFILE: ${{ github.event_name == 'push' && matrix.platform == 'linux-aarch64' && contains(github.event.head_commit.message, '[stage1-arm-backend-profile]') && '1' || '0' }}" in stage1
@@ -675,8 +726,26 @@ def _elf_ordinary_environment():
 
 
 def _elf_argv(root):
-    return [sys.executable, "-m", "pcc", "--backend", "self", "--python-libpython", "off",
-            "--ir-scaffold=on", str(root / "pcc/__main__.py"), "-o", str(root / "stage1")]
+    return [sys.executable, "-m", "pcc", "--backend", "self", "--ir-scaffold=on", str(root / "pcc/__main__.py"), "-o", str(root / "stage1")]
+
+
+def test_elf_command_keeps_exact_original_nine_argument_stage1_shape(tmp_path):
+    command = _elf_argv(tmp_path)
+    assert len(command) == 9
+    assert adapter._elf_command(command, tmp_path)
+    assert adapter._elf_command(tuple(command), tmp_path)
+    for rejected in (
+        None,
+        command[:-1],
+        command + ["--extra"],
+        command[:4] + ["foreign-backend"] + command[5:],
+        command[:5] + ["--ir-scaffold=off"] + command[6:],
+        command[:5] + ["--ir-scaffold", "on"] + command[6:],
+        command[:6] + ["foreign-main.py"] + command[7:],
+        command[:7] + ["--output"] + command[8:],
+        command[:-1] + [""],
+    ):
+        assert not adapter._elf_command(rejected, tmp_path)
 
 
 def _elf_owned_function(function, module, qualname):
@@ -905,8 +974,8 @@ def test_arm_prepare_requires_exclusive_mode_exact_command_environment_and_sourc
     rejected = [(dict(env, **{adapter.FLAG: "1"}), command, "PROFILE_MODE_CONFLICT"),
                 (env, None, "COORDINATOR_ADMISSION_CONFLICT"),
                 (env, command + ["--extra"], "COORDINATOR_ADMISSION_CONFLICT"),
-                (env, command[:6] + ["on"] + command[7:], "COORDINATOR_ADMISSION_CONFLICT"),
-                (env, command[:8] + ["foreign-main.py"] + command[9:], "COORDINATOR_ADMISSION_CONFLICT"),
+                (env, command[:5] + ["--ir-scaffold=off"] + command[6:], "COORDINATOR_ADMISSION_CONFLICT"),
+                (env, command[:6] + ["foreign-main.py"] + command[7:], "COORDINATOR_ADMISSION_CONFLICT"),
                 (env, command[:-1] + [""], "COORDINATOR_ADMISSION_CONFLICT"),
                 (env, command[:-1] + ["x" * 16385], "COORDINATOR_ADMISSION_CONFLICT")]
     for name in ("PCC_SELF_LINK", "PCC_SELF_OBJ", "PCC_DIRECT_INDEXED_KERNEL_CAPTURE",
@@ -1989,7 +2058,31 @@ def test_arm_backend_source_bindings_use_real_worker_call_and_existing_report_bo
     backend = ast.parse((root / "pcc/backend/self_backend_aarch64_darwin.py").read_text())
     function = next(node for node in backend.body if isinstance(node, ast.FunctionDef) and node.name == adapter.ARM_CAPTURE)
     assert [arg.arg for arg in function.args.args] == ["module", "optimize", "structured_instructions"]
-    assert [arg.arg for arg in function.args.kwonlyargs] == ["phase_timing"]
+    # The explicit differential witness is test-only. Ordinary worker
+    # profiling still passes only the original phase timer and never requests
+    # the canonical reference path (the exact call-keyword check above).
+    assert [arg.arg for arg in function.args.kwonlyargs] == [
+        "profile_ir_text", "phase_timing", "_canonical_differential",
+    ]
+    assert [ast.literal_eval(value) for value in function.args.kw_defaults] == ["", None, False]
+    # Text-origin emission may pass its exact source text for code-profile
+    # ordering. The indexed worker must still use the original empty default
+    # (the exact call-keyword check above). Require the backend forwarding,
+    # rather than simply tolerating a new optional parameter.
+    prepared_calls = [node for node in ast.walk(function)
+                      if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                      and node.func.id == "_emit_prepared_aarch64_darwin_lines"]
+    assert len(prepared_calls) == 1
+    profile_keywords = [item.value for item in prepared_calls[0].keywords
+                        if item.arg == "profile_ir_text"]
+    assert len(profile_keywords) == 1
+    assert isinstance(profile_keywords[0], ast.Name) and profile_keywords[0].id == "profile_ir_text"
+    private_guard = next(node for node in function.body if isinstance(node, ast.If))
+    expected_guard = ast.parse(
+        'if _canonical_differential and (not optimize or not structured_instructions):\n'
+        '    raise BackendUnavailable("canonical differential requires optimized indexed object emission")'
+    ).body[0]
+    assert ast.dump(private_guard) == ast.dump(expected_guard)
     source = (root / "scripts/bootstrap_platform.py").read_text()
     assert 'elif stage == 1 and arm_profile:' in source and '"arm-backend-function-profile"' in source
     assert '"arm_backend_function_profile"' in source and source.count("prepare_environment(") == 1

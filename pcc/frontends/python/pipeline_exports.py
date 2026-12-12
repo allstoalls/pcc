@@ -11,18 +11,51 @@ import os
 
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
+from pcc.frontends.python.codegen.class_override_index import annotate_descendant_class_facts
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.raw_pointer_types import resolve_raw_pointer_annotation
 from pcc.frontends.python.pipeline_modes import PyPipelineError
+from pcc.frontends.python.symbol_names import identifier_symbol, module_symbol_suffix
 
 
 _py_ast_field_value = _pipeline_ast_wire._py_ast_field_value
 _find_substring = _pipeline_ir_text.find_substring
 _NATIVE_EXPORT_WIRE_SCHEMA = "pcc.frontends.python.native_exports.v1"
 _NATIVE_EXPORT_INDEXED_SCHEMA = "pcc.frontends.python.native_exports.indexed.v1"
+_NATIVE_EXPORT_INDEXED_DAG_SCHEMA = "pcc.frontends.python.native_exports.indexed.v2"
+_PRELOAD_TUPLE_DAG_SCHEMA = "pcc.frontends.python.preload_tuple_dag.v1"
+_PRELOAD_TUPLE_DAG_MIN_TYPES = 64
+# The dense representation must not admit arbitrarily large logical trees
+# or nesting beyond the legacy reader's practical recursion envelope.
+# Larger valid producer graphs remain readable through the legacy format.
+_PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS = 16 * 1024 * 1024
+_PRELOAD_TUPLE_DAG_MAX_DEPTH = 128
 
 
-def _export_param_types(args, raw_pointer_names=()):
+def _indexed_native_export_schema(text: str) -> str:
+    if text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n"):
+        return _NATIVE_EXPORT_INDEXED_SCHEMA
+    if text.startswith(_NATIVE_EXPORT_INDEXED_DAG_SCHEMA + "\n"):
+        return _NATIVE_EXPORT_INDEXED_DAG_SCHEMA
+    return ""
+
+
+def _export_explicit_machine_int_abi_type_descriptor(ty):
+    """Explicit callable ABI metadata preserves source machine integer lanes."""
+    from pcc.frontends.python.py_ast import IntType as _IntType
+    if _closed_world_is_node(ty, _IntType):
+        name = _py_ast_field_value(ty, "name", "")
+        if name != "int":
+            width = _py_ast_field_value(ty, "width", 0)
+            signed = _py_ast_field_value(ty, "signed", None)
+            if (name not in ("pcc.i64", "pcc.u64") or type(width) is not int
+                    or width != 64 or signed is not (name == "pcc.i64")):
+                raise ValueError("invalid explicit callable machine integer ABI")
+            return ("raw_int", name, width, signed)
+    return encode_type(ty)
+
+
+def _export_param_types(args, raw_pointer_names=(), exact_machine_int=False):
     """Return normalized runtime param types for cross-module exports.
 
     Multi-file extern declarations only need the lowered runtime
@@ -35,15 +68,18 @@ def _export_param_types(args, raw_pointer_names=()):
         if not isinstance(name, str) or name == "":
             continue
         ann = resolve_raw_pointer_annotation(_export_annotation_or_none(a), raw_pointer_names)
-        param_tys.append(encode_type(ann) if ann is not None else ("dyn",))
+        param_tys.append(
+            ("dyn",) if ann is None else
+            _export_explicit_machine_int_abi_type_descriptor(ann) if exact_machine_int else encode_type(ann)
+        )
     return param_tys
 
 
-def _export_return_type(ret_ty, raw_pointer_names=()):
+def _export_return_type(ret_ty, raw_pointer_names=(), exact_machine_int=False):
     ret_ty = resolve_raw_pointer_annotation(ret_ty, raw_pointer_names)
     if ret_ty is None:
         return ("dyn",)
-    return encode_type(ret_ty)
+    return _export_explicit_machine_int_abi_type_descriptor(ret_ty) if exact_machine_int else encode_type(ret_ty)
 
 
 def _export_returns_none(ret_ty) -> bool:
@@ -65,6 +101,42 @@ def _export_returns_none(ret_ty) -> bool:
     from pcc.frontends.python.py_ast import NoneType as _NoneType
 
     return _closed_world_is_node(ret_ty, _NoneType)
+
+
+def _export_void_managed_parameter_abi(fd, box_int_abi) -> bool:
+    """Prove a void method's source-owned managed-pointer parameter ABI.
+
+    The ordinary wire integer descriptor loses the explicit machine type
+    name. Read the actual raw formal annotation before encoding, never infer
+    this fact from a decoded descriptor. Unresolved class/type aliases and
+    explicit machine/raw/value/scalar lanes do not supply a proof.
+    """
+    from pcc.frontends.python.py_ast import (
+        ByteArrayType as _ByteArrayType, BytesType as _BytesType,
+        DictType as _DictType, DynType as _DynType, IntType as _IntType,
+        ListType as _ListType, MemoryViewType as _MemoryViewType,
+        SetType as _SetType, StrType as _StrType, TupleType as _TupleType,
+    )
+
+    if not _export_returns_none(_export_return_ty_or_none(fd)):
+        return False
+    for arg in _py_ast_field_value(fd, "args", ()):
+        if _py_ast_field_value(arg, "name", "") == "":
+            continue
+        annotation = _py_ast_field_value(arg, "annotation", None)
+        if annotation is None:
+            continue
+        if _closed_world_is_node(annotation, _IntType):
+            if (_py_ast_field_value(annotation, "name", "") != "int"
+                    or not box_int_abi):
+                return False
+            continue
+        if not _closed_world_is_node(annotation, (
+            _DynType, _StrType, _BytesType, _ByteArrayType, _MemoryViewType,
+            _ListType, _SetType, _DictType, _TupleType,
+        )):
+            return False
+    return True
 
 
 def _export_typed_int_unboxed_abi_mode() -> str:
@@ -126,6 +198,323 @@ def _closed_world_expected_kind(expected_type) -> str:
     if dot >= 0 and end > dot:
         return text[dot + 1 : end]
     return text
+
+
+def _value_binding_target_names(target, out: set) -> None:
+    from pcc.frontends.python.py_ast import (
+        Call as _Call,
+        ListExpr as _ListExpr,
+        Name as _Name,
+        TupleExpr as _TupleExpr,
+    )
+    if _closed_world_is_node(target, _Name):
+        out.add(_py_ast_field_value(target, "ident", ""))
+    elif _closed_world_is_node(target, (_TupleExpr, _ListExpr)):
+        for element in _py_ast_field_value(target, "elems", ()):
+            _value_binding_target_names(element, out)
+    elif _closed_world_is_node(target, _Call):
+        func = _py_ast_field_value(target, "func", None)
+        args = _py_ast_field_value(target, "args", ())
+        if (_closed_world_is_node(func, _Name) and args
+                and _py_ast_field_value(func, "ident", "") in ("*", "__starred__")):
+            _value_binding_target_names(args[0], out)
+
+
+def _collect_value_binding_names(body, out: set) -> None:
+    from pcc.frontends.python.py_ast import (
+        Assign as _Assign,
+        AugAssign as _AugAssign,
+        For as _For,
+        If as _If,
+        Try as _Try,
+        While as _While,
+        With as _With,
+    )
+    for stmt in body:
+        if _closed_world_is_node(stmt, _Assign):
+            if _py_ast_field_value(stmt, "has_value", True):
+                for target in _py_ast_field_value(stmt, "targets", ()):
+                    _value_binding_target_names(target, out)
+        elif _closed_world_is_node(stmt, _AugAssign):
+            _value_binding_target_names(_py_ast_field_value(stmt, "target", None), out)
+        elif _closed_world_is_node(stmt, _For):
+            _value_binding_target_names(_py_ast_field_value(stmt, "target", None), out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "body", ()), out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "else_body", ()), out)
+        elif _closed_world_is_node(stmt, (_If, _While)):
+            _collect_value_binding_names(_py_ast_field_value(stmt, "body", ()), out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "else_body", ()), out)
+        elif _closed_world_is_node(stmt, _With):
+            for item in _py_ast_field_value(stmt, "items", ()):
+                if item[1] is not None:
+                    _value_binding_target_names(item[1], out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "body", ()), out)
+        elif _closed_world_is_node(stmt, _Try):
+            _collect_value_binding_names(_py_ast_field_value(stmt, "body", ()), out)
+            for handler in _py_ast_field_value(stmt, "handlers", ()):
+                handler_name = _py_ast_field_value(handler, "name", None)
+                if handler_name:
+                    out.add(handler_name)
+                _collect_value_binding_names(_py_ast_field_value(handler, "body", ()), out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "else_body", ()), out)
+            _collect_value_binding_names(_py_ast_field_value(stmt, "finally_body", ()), out)
+
+
+def scope_binding_counts(body, params=(), module_scope=True) -> dict:
+    """How many statements of a scope bind each name.
+
+    A compile-time alias of one binding's value is sound only for a name
+    that nothing else binds: another branch, an import or an exception
+    handler's fallback can leave a different value for a later read.
+    Counted: the scope's parameters, imports, class and function statements,
+    assignments with a value, augmented assignments, ``for``, ``with`` and
+    ``except`` targets and ``del``, in nested blocks but not in nested
+    function or class bodies; each ``global`` (at module scope) or
+    ``nonlocal`` (in a function) statement of a nested function counts once
+    for its names.
+    """
+    counts: dict = {}
+    for param in params:
+        counts[param] = counts.get(param, 0) + 1
+    _count_scope_bindings(body, counts, module_scope)
+    return counts
+
+
+def _count_scope_bindings(body, counts: dict, module_scope: bool) -> None:
+    from pcc.frontends.python.py_ast import (
+        Assign as _Assign,
+        AugAssign as _AugAssign,
+        ClassDef as _ClassDef,
+        Delete as _Delete,
+        For as _For,
+        FuncDef as _FuncDef,
+        If as _If,
+        Import as _Import,
+        ImportFrom as _ImportFrom,
+        Try as _Try,
+        While as _While,
+        With as _With,
+    )
+    for stmt in body:
+        names: set = set()
+        if _closed_world_is_node(stmt, _Assign):
+            if _py_ast_field_value(stmt, "has_value", True):
+                for target in _py_ast_field_value(stmt, "targets", ()):
+                    _value_binding_target_names(target, names)
+        elif _closed_world_is_node(stmt, _AugAssign):
+            _value_binding_target_names(_py_ast_field_value(stmt, "target", None), names)
+        elif _closed_world_is_node(stmt, _Delete):
+            for target in _py_ast_field_value(stmt, "targets", ()):
+                _value_binding_target_names(target, names)
+        elif _closed_world_is_node(stmt, _For):
+            _value_binding_target_names(_py_ast_field_value(stmt, "target", None), names)
+            _count_scope_bindings(_py_ast_field_value(stmt, "body", ()), counts, module_scope)
+            _count_scope_bindings(_py_ast_field_value(stmt, "else_body", ()), counts, module_scope)
+        elif _closed_world_is_node(stmt, (_If, _While)):
+            _count_scope_bindings(_py_ast_field_value(stmt, "body", ()), counts, module_scope)
+            _count_scope_bindings(_py_ast_field_value(stmt, "else_body", ()), counts, module_scope)
+        elif _closed_world_is_node(stmt, _With):
+            for item in _py_ast_field_value(stmt, "items", ()):
+                if item[1] is not None:
+                    _value_binding_target_names(item[1], names)
+            _count_scope_bindings(_py_ast_field_value(stmt, "body", ()), counts, module_scope)
+        elif _closed_world_is_node(stmt, _Try):
+            _count_scope_bindings(_py_ast_field_value(stmt, "body", ()), counts, module_scope)
+            for handler in _py_ast_field_value(stmt, "handlers", ()):
+                handler_name = _py_ast_field_value(handler, "name", None)
+                if handler_name:
+                    counts[handler_name] = counts.get(handler_name, 0) + 1
+                _count_scope_bindings(_py_ast_field_value(handler, "body", ()), counts, module_scope)
+            _count_scope_bindings(_py_ast_field_value(stmt, "else_body", ()), counts, module_scope)
+            _count_scope_bindings(_py_ast_field_value(stmt, "finally_body", ()), counts, module_scope)
+        elif _closed_world_is_node(stmt, _ImportFrom):
+            for imported, alias in _py_ast_field_value(stmt, "names", ()):
+                if imported != "*":
+                    names.add(alias or imported)
+        elif _closed_world_is_node(stmt, _Import):
+            for imported, alias in _py_ast_field_value(stmt, "names", ()):
+                names.add(alias or imported.split(".")[0])
+        elif _closed_world_is_node(stmt, (_FuncDef, _ClassDef)):
+            names.add(_py_ast_field_value(stmt, "name", ""))
+            _count_nested_declarations(_py_ast_field_value(stmt, "body", ()), counts, module_scope)
+        for name in names:
+            counts[name] = counts.get(name, 0) + 1
+
+
+def _count_nested_declarations(body, counts: dict, module_scope: bool) -> None:
+    """Count the ``global`` (module scope) or ``nonlocal`` statements of
+    nested functions and classes: each can rebind the enclosing name."""
+    from pcc.frontends.python.py_ast import Global as _Global, Nonlocal as _Nonlocal
+
+    declaration = _Global if module_scope else _Nonlocal
+    for stmt in body:
+        if _closed_world_is_node(stmt, declaration):
+            for name in _py_ast_field_value(stmt, "names", ()):
+                counts[name] = counts.get(name, 0) + 1
+            continue
+        for field in ("body", "else_body", "finally_body"):
+            _count_nested_declarations(_py_ast_field_value(stmt, field, ()), counts, module_scope)
+        for handler in _py_ast_field_value(stmt, "handlers", ()):
+            _count_nested_declarations(_py_ast_field_value(handler, "body", ()), counts, module_scope)
+
+
+def module_value_binding_names(body) -> set:
+    """Module-scope names bound by statements that compute a value.
+
+    Class and function statements and imports bind names whose values the
+    compiler resolves; an assignment, loop, ``with`` or ``except`` target
+    holds whatever its statement computed when it ran.
+    """
+    out = set()
+    _collect_value_binding_names(body, out)
+    return out
+
+
+_TYPING_RUNTIME_NAMES = ("Generic", "Protocol", "TypeVar")
+
+
+def compile_time_typevar_names(body) -> frozenset:
+    """Module-level ``T = TypeVar(...)`` bindings that stay compile-time only.
+
+    typing's TypeVar, Generic and Protocol have run-time values (the owned
+    _typing module); its other forms (Callable, Any, List[int]...) do not. A
+    TypeVar whose bound, constraints or default name such a form, directly
+    or through a module-level alias of one, cannot be built: its assignment
+    binds nothing at run time, its exporter publishes typing metadata and a
+    class over it keeps the compile-time handling of its typing bases.
+    """
+    return typing_compile_time_names(body)[2]
+
+
+def typing_compile_time_names(body) -> tuple:
+    """(names, typing module aliases, compile-time TypeVars) of a module body.
+
+    ``names`` are the local names without a run-time value: typing forms
+    imported from typing other than Generic, Protocol and TypeVar,
+    module-level aliases of them and the compile-time-only TypeVars
+    (compile_time_typevar_names). ``typing.X`` through a module alias is such
+    a form too.
+    """
+    from pcc.frontends.python.py_ast import (
+        Assign as _Assign,
+        Attr as _Attr,
+        BinOp as _BinOp,
+        Call as _Call,
+        If as _If,
+        Import as _Import,
+        ImportFrom as _ImportFrom,
+        ListExpr as _ListExpr,
+        Name as _Name,
+        Subscript as _Subscript,
+        Try as _Try,
+        TupleExpr as _TupleExpr,
+    )
+
+    forms = set()
+    typevar_callees = set()
+    typing_modules = set()
+    result = set()
+
+    def is_form(expr) -> bool:
+        if _closed_world_is_node(expr, _Name):
+            return _py_ast_field_value(expr, "ident", "") in forms
+        if _closed_world_is_node(expr, _Attr):
+            obj = _py_ast_field_value(expr, "obj", None)
+            return (_closed_world_is_node(obj, _Name)
+                    and _py_ast_field_value(obj, "ident", "") in typing_modules
+                    and _py_ast_field_value(expr, "name", "") not in _TYPING_RUNTIME_NAMES)
+        if _closed_world_is_node(expr, _Subscript):
+            return (is_form(_py_ast_field_value(expr, "obj", None))
+                    or is_form(_py_ast_field_value(expr, "idx", None)))
+        if _closed_world_is_node(expr, _BinOp):
+            return (_py_ast_field_value(expr, "op", "") == "|"
+                    and (is_form(_py_ast_field_value(expr, "lhs", None))
+                         or is_form(_py_ast_field_value(expr, "rhs", None))))
+        if _closed_world_is_node(expr, (_TupleExpr, _ListExpr)):
+            for element in _py_ast_field_value(expr, "elems", ()):
+                if is_form(element):
+                    return True
+        return False
+
+    def is_typevar_callee(func) -> bool:
+        if _closed_world_is_node(func, _Name):
+            return _py_ast_field_value(func, "ident", "") in typevar_callees
+        if _closed_world_is_node(func, _Attr):
+            obj = _py_ast_field_value(func, "obj", None)
+            return (_closed_world_is_node(obj, _Name)
+                    and _py_ast_field_value(obj, "ident", "") in typing_modules
+                    and _py_ast_field_value(func, "name", "") == "TypeVar")
+        return False
+
+    pending = list(body)
+    while pending:
+        stmt = pending.pop(0)
+        if _closed_world_is_node(stmt, _ImportFrom):
+            if (_py_ast_field_value(stmt, "module", "") == "typing"
+                    and not _py_ast_field_value(stmt, "level", 0)):
+                for imported, alias in _py_ast_field_value(stmt, "names", ()):
+                    local = alias or imported
+                    if imported == "TypeVar":
+                        typevar_callees.add(local)
+                    elif imported not in _TYPING_RUNTIME_NAMES:
+                        forms.add(local)
+        elif _closed_world_is_node(stmt, _Import):
+            for module_name, alias in _py_ast_field_value(stmt, "names", ()):
+                if module_name == "typing":
+                    typing_modules.add(alias or "typing")
+        elif _closed_world_is_node(stmt, _If):
+            pending.extend(_py_ast_field_value(stmt, "body", ()))
+            pending.extend(_py_ast_field_value(stmt, "else_body", ()))
+        elif _closed_world_is_node(stmt, _Try):
+            pending.extend(_py_ast_field_value(stmt, "body", ()))
+            pending.extend(_py_ast_field_value(stmt, "else_body", ()))
+        elif _closed_world_is_node(stmt, _Assign):
+            targets = _py_ast_field_value(stmt, "targets", ())
+            if len(targets) != 1 or not _closed_world_is_node(targets[0], _Name):
+                continue
+            target = _py_ast_field_value(targets[0], "ident", "")
+            value = _py_ast_field_value(stmt, "value", None)
+            if _closed_world_is_node(value, _Call) and is_typevar_callee(
+                    _py_ast_field_value(value, "func", None)):
+                operands = list(_py_ast_field_value(value, "args", ())[1:])
+                for _keyword, keyword_value in _py_ast_field_value(value, "kwargs", ()):
+                    operands.append(keyword_value)
+                for operand in operands:
+                    if is_form(operand):
+                        result.add(target)
+                        forms.add(target)
+            elif is_form(value):
+                # A module-level alias of a typing form has no run-time value.
+                forms.add(target)
+    return frozenset(forms), frozenset(typing_modules), frozenset(result)
+
+
+def runtime_base_flags(bases, value_names, class_names) -> tuple:
+    """Per class base: True when only the class statement's execution knows it.
+
+    CPython evaluates base expressions when the class statement runs. A call
+    (other than a ``*`` unpacking marker) and a name in ``value_names`` that
+    no class statement in ``class_names`` declares have no compile-time class.
+    So has an attribute of such a name (``_message.MessageMeta`` where
+    ``_message`` is an extension module bound by an assignment or a run-time
+    import): dropping it from the class left a class with no base at all.
+    """
+    from pcc.frontends.python.py_ast import Attr as _Attr, Call as _Call, Name as _Name
+    flags = []
+    for base in bases:
+        runtime = False
+        root = base
+        while _closed_world_is_node(root, _Attr):
+            root = _py_ast_field_value(root, "obj", None)
+        if _closed_world_is_node(root, _Name):
+            ident = _py_ast_field_value(root, "ident", "")
+            runtime = ident in value_names and ident not in class_names
+        elif _closed_world_is_node(base, _Call):
+            func = _py_ast_field_value(base, "func", None)
+            runtime = not (_closed_world_is_node(func, _Name)
+                           and _py_ast_field_value(func, "ident", "") in ("*", "__starred__"))
+        flags.append(runtime)
+    return tuple(flags)
 
 
 def _closed_world_is_node(node, expected_types) -> bool:
@@ -788,6 +1177,69 @@ def annotation_module_bindings(module):
     return bindings
 
 
+def _protocol_base_path(base, bindings) -> str:
+    """The import path a class base expression names, or ""."""
+    from pcc.frontends.python.py_ast import Attr, Name, Subscript
+
+    # ``Protocol[T]`` is the generic form of the same marker.
+    if _closed_world_is_node(base, Subscript):
+        base = base.obj
+    if _closed_world_is_node(base, Name):
+        return bindings.get(base.ident, "")
+    if _closed_world_is_node(base, Attr) and _closed_world_is_node(base.obj, Name):
+        owner = bindings.get(base.obj.ident, "")
+        if owner:
+            return owner + "." + base.name
+    return ""
+
+
+def protocol_class_names(module, bindings=None) -> set:
+    """Top-level classes that list typing.Protocol among their bases.
+
+    PEP 544 (https://peps.python.org/pep-0544/): such a class is a protocol;
+    any object with its members satisfies an annotation naming it, without
+    deriving from it. A class that derives from a protocol without listing
+    Protocol again is an ordinary nominal class.
+    """
+    from pcc.frontends.python.py_ast import ClassDef
+
+    if bindings is None:
+        bindings = annotation_module_bindings(module)
+    names = set()
+    for statement in module.body:
+        if not _closed_world_is_node(statement, ClassDef):
+            continue
+        for base in statement.bases:
+            path = _protocol_base_path(base, bindings)
+            if path == "typing.Protocol" or path == "typing_extensions.Protocol":
+                names.add(statement.name)
+    return names
+
+
+def _codegen_annotation_module_bindings(module, cache: list):
+    """Reuse source-verified bindings inside one compiler-owned AST owner.
+
+    Only the exact frozen lifted Module/tuple body uses the cache. Public
+    export analysis and structural/mutable adapters keep their ordinary
+    fresh scan. Native import rewriting replaces the Module; the strong
+    identity key invalidates without relying on equality or an address ID.
+    The private callers only read the returned name-to-module mapping.
+    """
+    from pcc.frontends.python.py_ast import Module
+
+    if type(module) is not Module or type(module.body) is not tuple:
+        return annotation_module_bindings(module)
+    if cache and cache[0][0] is module:
+        return cache[0][1]
+    bindings = annotation_module_bindings(module)
+    entry = (module, bindings)
+    if cache:
+        cache[0] = entry
+    else:
+        cache.append(entry)
+    return bindings
+
+
 def _qualify_export_type_descriptor(desc, module_bindings):
     """Resolve source module aliases before descriptors leave their owner."""
     if not isinstance(desc, tuple) or not desc:
@@ -1089,7 +1541,7 @@ def _export_module_defines_str_default_cells(ast_body) -> bool:
 
 
 def _export_call_sig(args, owning_module=None, top_level_func_names=(), raw_pointer_names=(),
-                     str_default_cells=False):
+                     str_default_cells=False, exact_machine_int=False):
     from pcc.frontends.python.py_ast import StrLit as _StrLit
 
     sig = []
@@ -1100,7 +1552,7 @@ def _export_call_sig(args, owning_module=None, top_level_func_names=(), raw_poin
         item = {
             "name": _py_ast_field_value(a, "name", ""),
             "kind": _py_ast_field_value(a, "kind", "pos"),
-            "annotation": encode_type(ann),
+            "annotation": _export_explicit_machine_int_abi_type_descriptor(ann) if exact_machine_int else encode_type(ann),
             "default": default,
             "has_default": _py_ast_field_value(a, "has_default", False),
         }
@@ -1409,8 +1861,8 @@ def _native_export_from_wire(value):
 def _native_export_from_owned_wire(value):
     """Consume a private JSON tree without rebuilding its dictionaries.
 
-    Only the plain ``json.loads`` boundary below supplies this tree: its
-    containers have no external aliases or user-defined callbacks. Shared
+    Only plain ``json.loads`` boundaries in the wire readers supply this tree.
+    Its containers have no external aliases or user-defined callbacks. Shared
     caller inputs must continue to use ``_native_export_from_wire``.
     """
 
@@ -1422,6 +1874,38 @@ def _native_export_from_owned_wire(value):
         return value
     if isinstance(value, list):
         return tuple(_native_export_from_owned_wire(item) for item in value)
+    return value
+
+
+def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out):
+    """Consume a plain JSON shard and find its conservative module references.
+
+    Only private tree nodes from json.loads enter this path. The final closure
+    is published in module_order, independent of the order in which its work
+    list discovers references. Default markers become opaque AST nodes, as in
+    the compatibility conversion followed by the reference scan.
+    """
+    if isinstance(value, dict):
+        if _EXPORT_DEFAULT_WIRE_KEY in value:
+            return _export_default_from_wire(value)
+        for key, item in value.items():
+            # JSON object keys are always strings.
+            if key in known_modules and key not in seen:
+                seen.add(key)
+                out.append(key)
+            value[key] = _native_export_from_owned_wire_collect_refs(
+                item, known_modules, seen, out,
+            )
+        return value
+    if isinstance(value, list):
+        for index in range(len(value)):
+            value[index] = _native_export_from_owned_wire_collect_refs(
+                value[index], known_modules, seen, out,
+            )
+        return tuple(value)
+    if isinstance(value, str) and value in known_modules and value not in seen:
+        seen.add(value)
+        out.append(value)
     return value
 
 
@@ -1463,6 +1947,134 @@ def _native_export_indexed_module_name(value) -> str:
     return value
 
 
+def _preload_tuple_dag_intern(value, identities, indexes, nodes, expanded, depths) -> int:
+    """Intern an immutable tuple in a deterministic postorder table.
+
+    Source identity shortcuts repeated traversal, but never decides the wire
+    id: structurally equal, type-tagged rows get the same id regardless of
+    sharing history. Unsupported leaves keep the caller on the legacy wire.
+    """
+    if type(value) is not tuple:
+        return -1
+    identity = id(value)
+    prior = identities.get(identity)
+    if prior is not None:
+        return prior
+    key_items = []
+    wire_items = []
+    item_count = 1
+    depth = 1
+    for item in value:
+        item_count += 1
+        if type(item) is tuple:
+            child_id = _preload_tuple_dag_intern(item, identities, indexes, nodes, expanded, depths)
+            if child_id < 0:
+                return -1
+            item_count += expanded[child_id] - 1
+            depth = max(depth, depths[child_id] + 1)
+            key_items.append((0, child_id))
+            wire_items.append([child_id])
+        elif type(item) is str:
+            key_items.append((1, item))
+            wire_items.append(item)
+        elif type(item) is bool:
+            key_items.append((2, item))
+            wire_items.append(item)
+        elif type(item) is int:
+            key_items.append((3, item))
+            wire_items.append(item)
+        elif item is None:
+            key_items.append((4, None))
+            wire_items.append(None)
+        else:
+            return -1
+        if (item_count > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS
+                or depth > _PRELOAD_TUPLE_DAG_MAX_DEPTH):
+            return -1
+    key = tuple(key_items)
+    row_id = indexes.get(key)
+    if row_id is None:
+        row_id = len(nodes)
+        nodes.append(wire_items)
+        expanded.append(item_count)
+        depths.append(depth)
+        indexes[key] = row_id
+    # All input tuple identities remain alive via the original root graph.
+    identities[identity] = row_id
+    return row_id
+
+
+def _encode_preload_tuple_dag(descriptors):
+    """Return a compact immutable descriptor transport, or None for v1."""
+    identities = {}
+    indexes = {}
+    nodes = []
+    roots = []
+    expanded = []
+    depths = []
+    total_items = 0
+    for descriptor in descriptors:
+        node_id = _preload_tuple_dag_intern(descriptor, identities, indexes, nodes, expanded, depths)
+        if node_id < 0:
+            return None
+        total_items += expanded[node_id]
+        if total_items > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS:
+            return None
+        roots.append(node_id)
+    return {"schema": _PRELOAD_TUPLE_DAG_SCHEMA, "nodes": nodes, "roots": roots}
+
+
+def _decode_preload_tuple_dag(payload):
+    """Decode each immutable node once; only backward references are valid."""
+    if (type(payload) is not dict or len(payload) != 3
+            or payload.get("schema") != _PRELOAD_TUPLE_DAG_SCHEMA):
+        raise ValueError("invalid indexed preload tuple DAG")
+    nodes = payload.get("nodes")
+    roots = payload.get("roots")
+    if type(nodes) is not list or type(roots) is not list:
+        raise ValueError("invalid indexed preload tuple DAG")
+    decoded = []
+    expanded = []
+    depths = []
+    for row in nodes:
+        if type(row) is not list:
+            raise ValueError("invalid indexed preload tuple DAG node")
+        items = []
+        item_count = 1
+        depth = 1
+        for item in row:
+            if type(item) is list:
+                if (len(item) != 1 or type(item[0]) is not int
+                        or item[0] < 0 or item[0] >= len(decoded)):
+                    raise ValueError("invalid indexed preload tuple DAG reference")
+                child_id = item[0]
+                items.append(decoded[child_id])
+                item_count += expanded[child_id]
+                depth = max(depth, depths[child_id] + 1)
+            elif (type(item) is str or type(item) is bool
+                    or type(item) is int or item is None):
+                items.append(item)
+                item_count += 1
+            else:
+                raise ValueError("invalid indexed preload tuple DAG scalar")
+            if (item_count > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS
+                    or depth > _PRELOAD_TUPLE_DAG_MAX_DEPTH):
+                raise ValueError("invalid indexed preload tuple DAG expansion")
+        decoded.append(tuple(items))
+        expanded.append(item_count)
+        depths.append(depth)
+    result = []
+    total_items = 0
+    for root in roots:
+        if type(root) is not int or root < 0 or root >= len(decoded):
+            raise ValueError("invalid indexed preload tuple DAG root")
+        total_items += expanded[root]
+        if total_items > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS:
+            raise ValueError("invalid indexed preload tuple DAG expansion")
+        result.append(decoded[root])
+    return tuple(result)
+
+
 def _write_indexed_native_exports_wire(
     path: str,
     native_exports,
@@ -1502,19 +2114,35 @@ def _write_indexed_native_exports_wire(
     ):
         raise ValueError("invalid indexed external class preload index")
 
+    schema = _NATIVE_EXPORT_INDEXED_SCHEMA
+    preload_transport = preload_types
+    if len(preload_types) >= _PRELOAD_TUPLE_DAG_MIN_TYPES:
+        dag = _encode_preload_tuple_dag(preload_types)
+        if dag is not None:
+            schema = _NATIVE_EXPORT_INDEXED_DAG_SCHEMA
+            preload_transport = dag
+
+    # Preserve the preflight boundary: every metadata conversion must
+    # succeed before opening the destination. Retain rendered lines, not
+    # their larger temporary JSON-wire trees, during that preflight.
     metadata_rows = (
-        ("D", _native_export_to_wire(derived_class_map)),
-        ("F", _native_export_to_wire(function_object_uses)),
-        ("P", _native_export_to_wire(dependencies)),
-        ("T", _native_export_to_wire(preload_types)),
-        ("G", _native_export_to_wire(preload_base_keys)),
-        ("C", _native_export_to_wire(contextual_modules)),
-        ("H", _native_export_to_wire(contextual_host_exports)),
+        ("D", derived_class_map),
+        ("F", function_object_uses),
+        ("P", dependencies),
+        ("T", preload_transport),
+        ("G", preload_base_keys),
+        ("C", contextual_modules),
+        ("H", contextual_host_exports),
     )
+    metadata_lines = []
+    for tag, value in metadata_rows:
+        metadata_lines.append(tag + "\t" + json.dumps(_native_export_to_wire(value)) + "\n")
     with open(path, "w", encoding="utf-8") as stream:
-        stream.write(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n")
-        for tag, value in metadata_rows:
-            stream.write(tag + "\t" + json.dumps(value) + "\n")
+        stream.write(schema + "\n")
+        for row_line in metadata_lines:
+            stream.write(row_line)
+        row_line = ""
+        metadata_lines.clear()
         for module_name in native_exports:
             clean_name = _native_export_indexed_module_name(module_name)
             root_delta = preload_roots.get(module_name)
@@ -1540,11 +2168,17 @@ def _write_indexed_native_exports_wire(
             )
 
 
-def _indexed_native_export_rows(text: str):
-    """Index line payloads without repeated whole-string UTF-8 slicing."""
+def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
+    """Index rows without repeated whole-string UTF-8 slicing.
+
+    The module reader can retain intact rows instead of copying every
+    module and preload payload. Other consumers keep the payload-string API.
+    """
 
     lines = text.splitlines()
-    if not lines or lines[0] != _NATIVE_EXPORT_INDEXED_SCHEMA:
+    if not lines or lines[0] not in (
+        _NATIVE_EXPORT_INDEXED_SCHEMA, _NATIVE_EXPORT_INDEXED_DAG_SCHEMA,
+    ):
         raise ValueError("invalid indexed frontend native exports file")
     metadata = {}
     preload_payloads = {}
@@ -1573,7 +2207,10 @@ def _indexed_native_export_rows(text: str):
                 raise ValueError(
                     "duplicate indexed frontend native export module"
                 )
-            target_payloads[module_name] = line[second_tab + 1 :]
+            if defer_payloads:
+                target_payloads[module_name] = line
+            else:
+                target_payloads[module_name] = line[second_tab + 1 :]
             if tag == "M":
                 module_order.append(module_name)
         elif tag in ("D", "F", "P", "T", "G", "C", "H"):
@@ -1601,21 +2238,34 @@ def _indexed_native_export_rows(text: str):
 
 def _indexed_native_export_metadata(metadata, tag: str):
     try:
-        return _native_export_from_wire(json.loads(metadata[tag]))
+        return _native_export_from_owned_wire(json.loads(metadata[tag]))
     except Exception as exc:
         raise ValueError(
             "invalid indexed frontend native export metadata"
         ) from exc
 
 
+def _indexed_module_row_payload(row: str) -> str:
+    # The index already verified both delimiters and the module name.
+    first_tab = row.find("\t")
+    second_tab = row.find("\t", first_tab + 1)
+    return row[second_tab + 1 :]
+
+
 def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
     metadata, preload_payloads, module_payloads, module_order = (
-        _indexed_native_export_rows(text)
+        _indexed_native_export_rows(text, True)
     )
     derived_class_map = _indexed_native_export_metadata(metadata, "D")
     function_object_uses = _indexed_native_export_metadata(metadata, "F")
     module_dependencies = _indexed_native_export_metadata(metadata, "P")
-    preload_types = _indexed_native_export_metadata(metadata, "T")
+    if _indexed_native_export_schema(text) == _NATIVE_EXPORT_INDEXED_DAG_SCHEMA:
+        try:
+            preload_types = _decode_preload_tuple_dag(json.loads(metadata["T"]))
+        except Exception as exc:
+            raise ValueError("invalid indexed frontend native export metadata") from exc
+    else:
+        preload_types = _indexed_native_export_metadata(metadata, "T")
     preload_base_keys = _indexed_native_export_metadata(metadata, "G")
     contextual_modules = ()
     if "C" in metadata:
@@ -1662,14 +2312,16 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
         module_name = pending.pop()
         if module_name in selected:
             continue
-        payload = module_payloads.get(module_name)
-        if payload is None:
+        row = module_payloads.get(module_name)
+        if row is None:
             raise ValueError(
                 "indexed frontend native exports reference missing module"
             )
+        referenced = []
         try:
-            module_exports = _native_export_from_wire(
-                json.loads(payload)
+            module_exports = _native_export_from_owned_wire_collect_refs(
+                json.loads(_indexed_module_row_payload(row)), known_modules,
+                set(), referenced,
             )
         except Exception as exc:
             raise ValueError(
@@ -1693,12 +2345,6 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
                 )
             if dependency not in selected:
                 pending.append(dependency)
-        referenced = []
-        _native_export_wire_module_references(
-            module_exports,
-            known_modules,
-            referenced,
-        )
         for export_name, info in module_exports.items():
             if not isinstance(info, dict) or info.get("kind") != "class":
                 continue
@@ -1728,8 +2374,9 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
         module_exports = decoded.get(module_name) if selected_module else None
         if module_exports is None and selected_module:
             try:
-                module_exports = _native_export_from_wire(
-                    json.loads(module_payloads[module_name])
+                row = module_payloads[module_name]
+                module_exports = _native_export_from_owned_wire(
+                    json.loads(_indexed_module_row_payload(row))
                 )
             except Exception as exc:
                 raise ValueError(
@@ -1756,8 +2403,9 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
     unique_class_preload = None
     if root_module:
         try:
-            root_delta = _native_export_from_wire(
-                json.loads(preload_payloads[root_module])
+            row = preload_payloads[root_module]
+            root_delta = _native_export_from_owned_wire(
+                json.loads(_indexed_module_row_payload(row))
             )
         except Exception as exc:
             raise ValueError(
@@ -1788,7 +2436,17 @@ def _write_native_exports_wire(
     unique_class_preload_index=None,
     contextual_modules=(),
     contextual_host_exports=None,
+    annotate_descendants=True,
 ) -> None:
+    if annotate_descendants:
+        # A module's compile reads only its dependencies' exports; subclasses
+        # defined downstream reach it through these facts on its own classes.
+        annotate_descendant_class_facts(native_exports)
+    elif module_dependencies is not None:
+        raise ValueError("indexed compiler exports require descendant facts")
+    # The private preload worker reads only class resolution fields. Its
+    # input can alias the coordinator's original records and must not mutate
+    # them or add unused descendant metadata.
     if module_dependencies is not None:
         _write_indexed_native_exports_wire(
             path,
@@ -1823,7 +2481,7 @@ def _read_native_exports_wire(path: str, include_function_object_uses: bool = Fa
 def _decode_native_exports_wire(text: str, include_function_object_uses: bool = False):
     """Decode an already-read native-export wire without further file access."""
 
-    if text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n"):
+    if _indexed_native_export_schema(text):
         native_exports, derived_class_map, function_object_uses, _preload = (
             _read_indexed_native_exports_wire(text)
         )
@@ -1857,7 +2515,13 @@ def _read_native_exports_wire_for_module(path: str, module_name: str):
 
     with open(path, "r", encoding="utf-8") as stream:
         text = stream.read()
-    if text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n"):
+    return _decode_native_exports_wire_for_module(text, module_name)
+
+
+def _decode_native_exports_wire_for_module(text: str, module_name: str):
+    """Decode one module's export view from an already verified byte snapshot."""
+
+    if _indexed_native_export_schema(text):
         native_exports, derived_class_map, _uses, unique_class_preload = (
             _read_indexed_native_exports_wire(text, module_name)
         )
@@ -1880,7 +2544,7 @@ def _read_native_exports_wire_raw_modules(path: str):
 
     with open(path, "r", encoding="utf-8") as stream:
         text = stream.read()
-    if text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n"):
+    if _indexed_native_export_schema(text):
         _metadata, _preloads, module_payloads, module_order = (
             _indexed_native_export_rows(text)
         )
@@ -1908,7 +2572,7 @@ def _export_method_symbol(
     method_name: str,
     top_level_func_names,
 ) -> str:
-    sanitised_mod = module_name.replace(".", "_").replace("-", "_")
+    sanitised_mod = module_symbol_suffix(module_name)
     if class_name + "_" + method_name in top_level_func_names:
-        return f"user_{sanitised_mod}_{class_name}__method_{method_name}"
-    return f"user_{sanitised_mod}_{class_name}_{method_name}"
+        return f"user_{sanitised_mod}_{identifier_symbol(class_name)}__method_{identifier_symbol(method_name)}"
+    return f"user_{sanitised_mod}_{identifier_symbol(class_name)}_{identifier_symbol(method_name)}"

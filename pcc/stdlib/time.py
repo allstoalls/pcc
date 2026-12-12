@@ -11,7 +11,8 @@ import sys as _native_sys
 
 from pcc.extern import c_double, c_int, c_int64, c_obj, c_ptr, c_rawptr, c_str, c_void, extern
 from pcc.unsafe import (
-    load_i32, load_i64, load_ptr, ptr_is_null, stack_alloc, store_i64, strlen,
+    free, load_i32, load_i64, load_ptr, malloc, null, ptr_is_null,
+    stack_alloc, store_i32, store_i64, store_ptr, strlen,
 )
 from pcc.stdlib import _structseq
 
@@ -66,12 +67,29 @@ def perf_counter_ns() -> int:
     return int(_time_perf_counter_ns())
 
 
-def strftime(fmt: str, /, *time_tuple) -> str:
-    if time_tuple:
-        raise NotImplementedError("owned time.strftime explicit-tuple formatting is not implemented")
+def strftime(format, /, *time_tuple):
+    """Format a time tuple, or the current local time, with C strftime."""
+    if len(time_tuple) > 1:
+        raise TypeError("strftime() takes at most 2 arguments ("
+                        + str(len(time_tuple) + 1) + " given)")
     if _native_sys.implementation.name != "pcc":
-        return str(_native_time.strftime(fmt))
-    return str(_time_strftime(fmt))
+        return str(_native_time.strftime(format, *time_tuple))
+    if not isinstance(format, str):
+        raise TypeError("strftime() argument 1 must be str, not " + type(format).__name__)
+    if not time_tuple:
+        return str(_time_strftime(format))
+    # The tuple argument keeps a struct_time's zone text alive while tm
+    # points at it.
+    tm = stack_alloc(_TM_SIZE)
+    _tm_from_tuple(tm, time_tuple[0])
+    if "\0" not in format:
+        return _format_tm(format, tm)
+    # C strftime stops at a NUL. Format each piece and keep the NULs, as
+    # CPython does.
+    pieces = []
+    for piece in format.split("\0"):
+        pieces.append(_format_tm(piece, tm))
+    return "\0".join(pieces)
 
 
 _nanosleep: "extern" = extern(
@@ -97,6 +115,23 @@ _errno_get = extern("pcc_errno_get", (), c_int)
 _errno_set = extern("pcc_errno_set", (c_int,), c_void)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
 _new_text = extern("py_str_new", (c_rawptr, c_int64), c_obj)
+_str_utf8 = extern("py_str_utf8", (c_obj,), c_rawptr)
+_format_time = extern("strftime", (c_rawptr, c_int64, c_str, c_rawptr), c_int64)
+
+# Platform struct tm: nine C int fields, then long tm_gmtoff and
+# char *tm_zone. Darwin and glibc agree on this layout.
+_TM_SEC = 0
+_TM_MIN = 4
+_TM_HOUR = 8
+_TM_MDAY = 12
+_TM_MON = 16
+_TM_YEAR = 20
+_TM_WDAY = 24
+_TM_YDAY = 28
+_TM_ISDST = 32
+_TM_GMTOFF = 40
+_TM_ZONE = 48
+_TM_SIZE = 56
 
 
 class struct_time(tuple):
@@ -203,17 +238,120 @@ def _time_error(number):
 
 
 def _record_from_tm(buffer):
-    zone_pointer = load_ptr(buffer, 48)
+    zone_pointer = load_ptr(buffer, _TM_ZONE)
     zone = None
     if not ptr_is_null(zone_pointer):
         zone = _new_text(zone_pointer, strlen(zone_pointer))
     return struct_time((
-        load_i32(buffer, 20) + 1900, load_i32(buffer, 16) + 1,
-        load_i32(buffer, 12), load_i32(buffer, 8), load_i32(buffer, 4),
-        load_i32(buffer, 0), (load_i32(buffer, 24) + 6) % 7,
-        load_i32(buffer, 28) + 1, load_i32(buffer, 32), zone,
-        load_i64(buffer, 40),
+        load_i32(buffer, _TM_YEAR) + 1900, load_i32(buffer, _TM_MON) + 1,
+        load_i32(buffer, _TM_MDAY), load_i32(buffer, _TM_HOUR), load_i32(buffer, _TM_MIN),
+        load_i32(buffer, _TM_SEC), (load_i32(buffer, _TM_WDAY) + 6) % 7,
+        load_i32(buffer, _TM_YDAY) + 1, load_i32(buffer, _TM_ISDST), zone,
+        load_i64(buffer, _TM_GMTOFF),
     ))
+
+
+def _tm_int(value):
+    """One struct tm field: CPython's ``i`` argument conversion."""
+    number = _index_value(value)
+    if number > 2147483647:
+        raise OverflowError("signed integer is greater than maximum")
+    if number < -2147483648:
+        raise OverflowError("signed integer is less than minimum")
+    return number
+
+
+def _tm_from_tuple(tm, value):
+    """Fill ``tm`` from a time tuple as CPython's gettmarg() and checktm() do."""
+    if not isinstance(value, tuple):
+        raise TypeError("Tuple or struct_time argument required")
+    if len(value) != 9:
+        raise TypeError("strftime(): illegal time tuple argument")
+    year = _tm_int(value[0])
+    month = _tm_int(value[1]) - 1
+    day = _tm_int(value[2])
+    hour = _tm_int(value[3])
+    minute = _tm_int(value[4])
+    second = _tm_int(value[5])
+    # C ``%`` truncates toward zero, so a weekday below -1 stays negative.
+    weekday = _tm_int(value[6]) + 1
+    weekday = weekday % 7 if weekday >= 0 else -(-weekday % 7)
+    yearday = _tm_int(value[7]) - 1
+    dst = _tm_int(value[8])
+    if year < -2147483648 + 1900:
+        raise OverflowError("year out of range")
+    if month == -1:
+        month = 0
+    elif month < 0 or month > 11:
+        raise ValueError("month out of range")
+    if day == 0:
+        day = 1
+    elif day < 0 or day > 31:
+        raise ValueError("day of month out of range")
+    if hour < 0 or hour > 23:
+        raise ValueError("hour out of range")
+    if minute < 0 or minute > 59:
+        raise ValueError("minute out of range")
+    if second < 0 or second > 61:
+        raise ValueError("seconds out of range")
+    if weekday < 0:
+        raise ValueError("day of week out of range")
+    if yearday == -1:
+        yearday = 0
+    elif yearday < 0 or yearday > 365:
+        raise ValueError("day of year out of range")
+    if dst < -1:
+        dst = -1
+    elif dst > 1:
+        dst = 1
+    store_i64(tm, _TM_GMTOFF, 0)
+    store_ptr(tm, _TM_ZONE, null())
+    if type(value) is struct_time:
+        zone = value.tm_zone
+        if zone is not None:
+            if not isinstance(zone, str):
+                raise TypeError("bad argument type for built-in operation")
+            store_ptr(tm, _TM_ZONE, _str_utf8(zone))
+        offset = value.tm_gmtoff
+        if offset is not None:
+            store_i64(tm, _TM_GMTOFF, _tm_long(offset))
+    store_i32(tm, _TM_SEC, second)
+    store_i32(tm, _TM_MIN, minute)
+    store_i32(tm, _TM_HOUR, hour)
+    store_i32(tm, _TM_MDAY, day)
+    store_i32(tm, _TM_MON, month)
+    store_i32(tm, _TM_YEAR, year - 1900)
+    store_i32(tm, _TM_WDAY, weekday)
+    store_i32(tm, _TM_YDAY, yearday)
+    store_i32(tm, _TM_ISDST, dst)
+
+
+def _tm_long(value):
+    number = _index_value(value)
+    if number > 9223372036854775807 or number < -9223372036854775808:
+        raise OverflowError("Python int too large to convert to C long")
+    return number
+
+
+def _format_tm(format, tm):
+    """C strftime into a growing buffer, like CPython's time_strftime()."""
+    limit = 256 * len(format.encode("utf-8"))
+    capacity = 1024
+    while True:
+        output = malloc(capacity)
+        if ptr_is_null(output):
+            raise MemoryError("strftime buffer allocation failed")
+        count = _format_time(output, capacity, format, tm)
+        # A zero count is ambiguous. Once the buffer is 256 times the format,
+        # the format yields an empty result (an empty format, or an empty %Z).
+        if count > 0 or capacity >= limit:
+            text = _new_text(output, count)
+            free(output)
+            if text is None:
+                raise MemoryError("strftime result allocation failed")
+            return text
+        free(output)
+        capacity += capacity
 
 
 def localtime(seconds=None, /):

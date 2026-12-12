@@ -33,6 +33,9 @@ def _spawn_source(generator=False, sink=True, module_scope=False, resume=False):
 CLEANUP_HELPERS = {
     "py_cleanup_one_root_preserving_exception": 1,
     "py_cleanup_two_roots_preserving_exception": 2,
+    "py_cleanup_three_roots_preserving_exception": 3,
+    "py_cleanup_four_roots_preserving_exception": 4,
+    "py_cleanup_five_roots_preserving_exception": 5,
 }
 
 
@@ -46,8 +49,8 @@ def _cleanup_helper(ins, addresses):
 def _assert_singleton_root_cleanup(block, addresses):
     """Recognize the audited helpers without hiding caller-slot retirement.
 
-    One or two lexical operand roots are cleared by one helper call, which
-    saves/restores the selecting exception internally (two roots share one
+    One to five lexical operand roots are cleared by one helper call, which
+    saves/restores the selecting exception internally (the roots share one
     exception scope); tests in test_owned_cleanup_helpers execute those
     bodies with hostile moving callbacks. Here each exact caller owner must
     remain live through the call and retire, in reverse registration order,
@@ -169,8 +172,8 @@ def _assert_spawn_contract(text, mutate_cleanup=None):
     assert thread_root is not None
     start = next(ins for _, _, ins in rows if called(ins, "py_virtual_thread_start"))
     assert slot(loads[args(start)[0]]) == thread_root
-    assert any(called(ins, "pcc_gc_foreign_lease_acquire")
-               and slot(args(ins)[0]) == thread_root for _, _, ins in rows)
+    # One collector: the started thread's root takes no address lease (item 2 (d)).
+    assert not any(called(ins, "pcc_gc_foreign_lease_acquire") for _, _, ins in rows)
     failure = next(block for block in blocks if block.name.startswith("vthread.start.fail"))
     clear = next(i for i, ins in enumerate(failure.instructions)
                  if called(ins, "pcc_gc_store_root") and args(ins)[1] == "null"
@@ -288,16 +291,25 @@ def test_spawn_singleton_cleanup_rejects_wrong_owner_or_retirement(
     assert applied == [mutation], "the negative case must reach the singleton ownership validator"
 
 
+@pytest.mark.parametrize("mapped", ("0", "1"), ids=("registered", "mapped"))
 @pytest.mark.parametrize("runtime, diagnostic", [
     ("py_cleanup_one_root_preserving_exception", "singleton cleanup needs helper before"),
     ("py_cleanup_two_roots_preserving_exception", "singleton cleanup needs helper before"),
-    ("pcc_gc_frame_enter_lifo_mapped", "singleton helper requires the caller's lexical registration"),
-    ("pcc_gc_frame_leave_lifo_mapped", "singleton cleanup needs helper before"),
+    ("pcc_gc_frame_enter_lifo_local", "singleton helper requires the caller's lexical registration"),
+    ("pcc_gc_frame_leave_lifo_local", "singleton cleanup needs helper before"),
 ])
 def test_spawn_singleton_cleanup_rejects_same_name_indirect_calls(
-    singleton_spawn_ir, runtime, diagnostic,
+    runtime, diagnostic, mapped, monkeypatch,
 ):
+    # The local ABI is independently selected by activation-private ownership.
+    # Exercise both table policies explicitly instead of relying on runner host
+    # defaults to choose the mapped symbol spelling.
+    monkeypatch.setenv("PCC_DIRECT_GENERATOR_TASKS", "0")
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", mapped)
+    singleton_spawn_ir = _emit(_spawn_source(generator=False, sink=True))
     _assert_spawn_contract(singleton_spawn_ir)
+    if mapped == "1" and runtime.startswith("pcc_gc_frame_"):
+        runtime += "_mapped"
     body = _probe_function(singleton_spawn_ir)
     direct, indirect = "@" + runtime + "(", "%" + runtime + "("
     line = next(line for line in body.splitlines(keepends=True)
@@ -384,9 +396,9 @@ def test_spawn_slot_ownership_native_all_gc(tmp_path, pcc_runtime_archive, monke
     source = tmp_path / "spawn_slot.py"
     executable = tmp_path / "spawn_slot"
     source.write_text(NATIVE_SOURCE, encoding="utf-8")
-    compile_python(str(source), str(executable), backend="self", libpython_mode="off",
+    compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         log = tmp_path / ("gc" + str(backend) + ".jsonl")
         ran = subprocess.run(
             [str(executable)], capture_output=True, text=True, timeout=20,

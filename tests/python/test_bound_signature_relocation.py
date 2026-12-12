@@ -120,11 +120,17 @@ def test_allocation_failure_keeps_error_and_retires_owners(failure):
     assert memory.error == (19, "signature tuple allocation failed")
 
 
-@pytest.mark.parametrize("failure", range(1, 29))
-def test_root_registration_failure_retires_partial_frames(failure):
-    memory = SignatureMemory("register", fail_register=failure)
-    bound, caller = memory.bind()
-    assert bound is None and memory.error is not None
+def test_root_registration_failure_retires_partial_frames():
+    # Every registration of a successful bind fails once in turn; bind()
+    # checks that no frame handle, root or lease survives the failure.
+    successful = SignatureMemory("register")
+    bound, _caller = successful.bind()
+    assert bound is not None and successful.registrations > 0
+    for failure in range(1, successful.registrations + 1):
+        memory = SignatureMemory("register", fail_register=failure)
+        bound, caller = memory.bind()
+        assert bound is None and memory.error is not None
+        assert memory.registrations >= failure
 
 
 @pytest.mark.parametrize("failure", range(1, 25))

@@ -1,7 +1,7 @@
 """Actual-IR checks for the existing builtin exception producer's handoff.
 
-Constructor dispatch, including its existing keyword semantics, is unchanged.
-These tests do not qualify the separate runtime exception-class-call path.
+Positional constructor dispatch is unchanged; a keyword call goes to the
+runtime exception class call, which these tests do not qualify further.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _emit(tmp_path, monkeypatch, source):
     path.write_text(source)
     output = path.with_suffix(".ll")
     compile_python(str(path), str(output), emit_llvm_only=True, python_library=True,
-                   libpython_mode="off", ir_scaffold_mode="on", backend="self",
+                   ir_scaffold_mode="on", backend="self",
                    target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
     return verify_ir_text(text), text
@@ -33,11 +33,86 @@ def _body(text):
 
 def _producer_contract(module, symbol, has_argument):
     from pcc.backend.self_backend_kernel import get_indexed_function_kernel
-    from tests.python.root_slot_contract import RootSlotContract
 
     function = next(fn for fn in module.functions if fn.name == "user_exception_owner_make_value")
     blocks = get_indexed_function_kernel(function).materialize_legacy_blocks(function)
-    addresses = RootSlotContract(blocks, module.globals_)
+    # Import at use time: both newer modules reuse this file's _emit.
+    from test_exception_module_live_callee import (
+        _DirectRoots,
+        _position,
+        _reaches,
+        _successors,
+    )
+
+    addresses = _DirectRoots(blocks, module.globals_)
+    direct = [ins for _, _, ins in addresses.rows
+              if addresses.called(ins, "user_exception_owner_consume")]
+    if direct:
+        # The exact positional ABI transfers through a pinned output take,
+        # rather than retaining this object in a dynamic call's list/tuple.
+        # The shared real-IR contract binds the take SSA to consume's first
+        # argument and checks publication, TLS, leases and all frame exits.
+        from test_exception_constructor_temporary_owner import _temporary_owner_contract
+
+        nested = has_argument and any(
+            addresses.called(ins, "py_exc_new") and addresses.args(ins)[0] == "3"
+            for _, _, ins in addresses.rows
+        )
+        _temporary_owner_contract(module, symbol, has_argument, nested)
+        consumer = next(row for row in addresses.rows
+                        if addresses.called(row[2], "user_exception_owner_consume"))
+        argument = addresses.args(consumer[2])[0]
+        # One collector: the direct argument is not pinned (item 2 (d)); its
+        # owner alone keeps it alive until the consumer has run.
+        assert not any(
+            (addresses.called(row[2], "pcc_gc_pin") or addresses.called(row[2], "pcc_gc_unpin"))
+            and addresses.args(row[2]) == [argument]
+            for row in addresses.rows
+        ), "direct argument must not be pinned"
+        for row in addresses.rows:
+            ins = row[2]
+            if (addresses.called(ins, "pcc_gc_release")
+                    or addresses.called(ins, "pcc_gc_release_known")):
+                if addresses.args(ins) == [argument]:
+                    assert not _reaches(addresses, (row[0].name, row[1] + 1), _position(consumer)), (
+                        "direct argument owner released before consumer"
+                    )
+        comparisons = [ins for ins in consumer[0].instructions
+                       if ins.kind == "icmp" and ins.data[0] == "eq"
+                       and ins.data[3:] == (consumer[2].data[0], "null")]
+        assert len(comparisons) == 1, "direct result must select its actual NULL error edge"
+        branch = consumer[0].terminator
+        assert branch.kind == "br_cond" and branch.data[0] == comparisons[0].data[1]
+        assert branch.data[1] != branch.data[2]
+        by_name = {block.name: block for block in blocks}
+        pending = [(consumer[0].name, consumer[1] + 1, 0, None)]
+        seen, exits = set(), set()
+        while pending:
+            state = pending.pop()
+            if state in seen:
+                continue
+            seen.add(state)
+            name, offset, released, lane = state
+            block = by_name[name]
+            for ins in block.instructions[offset:]:
+                if (addresses.called(ins, "pcc_gc_release") or addresses.called(ins, "pcc_gc_release_known")):
+                    if addresses.args(ins) == [argument]:
+                        assert released == 0, "direct argument owner must be released exactly once"
+                        released = 1
+            successors = _successors(block)
+            if successors:
+                for target in successors:
+                    next_lane = lane
+                    if name == consumer[0].name:
+                        next_lane = "error" if target == branch.data[1] else "normal"
+                    pending.append((target, 0, released, next_lane))
+            elif block.terminator.kind in ("ret", "ret_void"):
+                assert released == 1, "direct argument owner must be released exactly once on every exit"
+                exits.add(lane)
+        assert exits == {"normal", "error"}, "direct consumer needs checked normal/error exits"
+        # This proves disposal of the transferred input owner. It does not
+        # prove the separate raw returned-result window across that disposal.
+        return
     rows = addresses.rows
     slot, called, args = addresses.slot, addresses.called, addresses.args
     invocations = [(block, index, ins) for block, index, ins in rows
@@ -122,13 +197,20 @@ def test_exception_constructor_shadow_routes_stay_unchanged(tmp_path, monkeypatc
     assert not re.search(r"@py_exc_new(?:_with_value)?\(i64 2,", body)
 
 
-def test_exception_constructor_message_keyword_keeps_existing_route(tmp_path, monkeypatch):
-    # This is a routing/ownership regression, not a claim that the historical
-    # message-keyword extension implements CPython keyword validation.
+def test_exception_constructor_message_keyword_takes_the_class_call(tmp_path, monkeypatch):
+    # CPython's ValueError takes no keyword, msg included: the runtime class
+    # call checks it, so no message producer is emitted for it.
     source = ("def consume(first, second=None):\n    return first\n"
               "def make_value():\n    return consume(ValueError(msg='sentinel'))\n")
-    module, _ = _emit(tmp_path, monkeypatch, source)
-    _producer_contract(module, "py_exc_new", False)
+    namespace = {}
+    exec(source, namespace)
+    with pytest.raises(TypeError, match="takes no keyword arguments"):
+        namespace["make_value"]()
+    _, text = _emit(tmp_path, monkeypatch, source)
+    body = _body(text)
+    assert "@py_obj_call_slots(" in body
+    assert not re.search(r"@py_exc_new(?:_with_value)?\(i64 2,", body)
+    assert "sentinel" not in body
 
 
 def test_exception_constructor_keeps_raise_cause_route(tmp_path, monkeypatch):

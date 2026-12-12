@@ -5,6 +5,11 @@ No dependencies beyond the pcc-native list / dict / str / int / float
 """
 from __future__ import annotations
 
+import sys
+from pcc.extern import c_int64, c_obj, extern
+
+_try_dumps_default = extern("pcc_json_try_dumps_default", (c_obj, c_int64, c_obj, c_obj, c_obj), c_obj)
+
 
 _INF = float("inf")
 
@@ -61,6 +66,16 @@ def dumps(
         key_sep = ": "
     pad = _indent_text(indent)
     newline = indent is not None
+    # The runtime capability is unavailable under interpreted CPython. The
+    # original provider remains the authority for all other option values.
+    if (indent is None and separators is None and ensure_ascii is True
+            and allow_nan is True and (sort_keys is True or sort_keys is False)
+            and sys.implementation.name == "pcc"
+            and (type(obj) is dict or type(obj) is list or type(obj) is tuple)
+            and bool(obj)):
+        result = _try_dumps_default(obj, 1 if sort_keys is True else 0, _encode, _key_text, _encode_str)
+        if result is not None:
+            return result
     buf: list[str] = []
     _encode(
         obj, buf, pad, 0, sort_keys, item_sep, key_sep, newline,
@@ -174,6 +189,10 @@ def _encode_str(s, buf, ensure_ascii=True) -> None:
             buf.append('\\"')
         elif c == "\\":
             buf.append("\\\\")
+        elif c == "\b":
+            buf.append("\\b")
+        elif c == "\f":
+            buf.append("\\f")
         elif c == "\n":
             buf.append("\\n")
         elif c == "\r":
@@ -281,78 +300,103 @@ def _encode_object(
 # ---------- decoder ----------
 
 class _Decoder:
+    """Recursive-descent decoder; ``pos`` is the only state between calls.
+
+    Each method keeps the text and its position in locals and stores
+    ``pos`` back only when it hands over to another method, returns or
+    raises: in compiled code an instance attribute access costs several
+    times a local one, and a per-character ``self.pos`` update was most of
+    this decoder's time.
+    """
+
     def __init__(self, s: str) -> None:
         self.s = s
         self.pos = 0
         self.object_pairs_hook = None
 
     def skip_ws(self) -> None:
-        while self.pos < len(self.s) and self.s[self.pos] in " \t\n\r":
-            self.pos += 1
+        s = self.s
+        n = len(s)
+        pos = self.pos
+        while pos < n and s[pos] in " \t\n\r":
+            pos += 1
+        self.pos = pos
 
     def parse_value(self):
-        self.skip_ws()
-        if self.pos >= len(self.s):
-            raise JSONDecodeError("unexpected EOF", self.s, self.pos)
-        ch = self.s[self.pos]
+        s = self.s
+        n = len(s)
+        pos = self.pos
+        while pos < n and s[pos] in " \t\n\r":
+            pos += 1
+        self.pos = pos
+        if pos >= n:
+            raise JSONDecodeError("unexpected EOF", s, pos)
+        ch = s[pos]
         if ch == '"':
             return self._parse_string()
         if ch == "{":
             return self._parse_object()
         if ch == "[":
             return self._parse_array()
-        if ch == "t" and self.s.startswith("true", self.pos):
-            self.pos += 4
+        if ch == "t" and s.startswith("true", pos):
+            self.pos = pos + 4
             return True
-        if ch == "f" and self.s.startswith("false", self.pos):
-            self.pos += 5
+        if ch == "f" and s.startswith("false", pos):
+            self.pos = pos + 5
             return False
-        if ch == "n" and self.s.startswith("null", self.pos):
-            self.pos += 4
+        if ch == "n" and s.startswith("null", pos):
+            self.pos = pos + 4
             return None
         # The encoder spells non-finite floats like CPython (allow_nan), and
         # CPython's decoder reads them back by default.
-        if ch == "N" and self.s.startswith("NaN", self.pos):
-            self.pos += 3
+        if ch == "N" and s.startswith("NaN", pos):
+            self.pos = pos + 3
             return float("nan")
-        if ch == "I" and self.s.startswith("Infinity", self.pos):
-            self.pos += 8
+        if ch == "I" and s.startswith("Infinity", pos):
+            self.pos = pos + 8
             return _INF
-        if ch == "-" and self.s.startswith("-Infinity", self.pos):
-            self.pos += 9
+        if ch == "-" and s.startswith("-Infinity", pos):
+            self.pos = pos + 9
             return -_INF
         return self._parse_number()
 
     def _parse_string(self) -> str:
-        if self.pos >= len(self.s) or self.s[self.pos] != '"':
-            raise JSONDecodeError("expected string", self.s, self.pos)
-        self.pos += 1
+        s = self.s
+        n = len(s)
+        pos = self.pos
+        if pos >= n or s[pos] != '"':
+            raise JSONDecodeError("expected string", s, pos)
+        pos += 1
         # Without a backslash before the closing quote the value is one slice.
-        end = self.s.find('"', self.pos)
-        if end >= 0 and self.s.find("\\", self.pos, end) < 0:
-            value = self.s[self.pos:end]
+        end = s.find('"', pos)
+        if end >= 0 and s.find("\\", pos, end) < 0:
             self.pos = end + 1
-            return value
+            return s[pos:end]
         out: list[str] = []
-        while self.pos < len(self.s):
-            ch = self.s[self.pos]
+        while pos < n:
+            ch = s[pos]
             if ch == '"':
-                self.pos += 1
+                self.pos = pos + 1
                 return "".join(out)
             if ch == "\\":
-                self.pos += 1
-                if self.pos >= len(self.s):
+                pos += 1
+                if pos >= n:
+                    self.pos = pos
                     raise JSONDecodeError(
-                        "bad escape", self.s, self.pos,
+                        "bad escape", s, pos,
                     )
-                esc = self.s[self.pos]
-                self.pos += 1
+                esc = s[pos]
+                pos += 1
                 if esc == '"':
                     out.append('"')
                 elif esc == "\\":
                     out.append("\\")
                 elif esc == "/":
                     out.append("/")
+                elif esc == "b":
+                    out.append("\b")
+                elif esc == "f":
+                    out.append("\f")
                 elif esc == "n":
                     out.append("\n")
                 elif esc == "r":
@@ -360,73 +404,88 @@ class _Decoder:
                 elif esc == "t":
                     out.append("\t")
                 elif esc == "u":
-                    hex4 = self.s[self.pos:self.pos + 4]
-                    self.pos += 4
+                    hex4 = s[pos:pos + 4]
+                    pos += 4
+                    self.pos = pos
                     point = int(hex4, 16)
                     # Like CPython, an escaped UTF-16 surrogate pair spells one
                     # code point above the BMP; a lone surrogate stays itself.
                     if (
                         0xD800 <= point <= 0xDBFF
-                        and self.s[self.pos:self.pos + 2] == "\\u"
+                        and s[pos:pos + 2] == "\\u"
                     ):
-                        low = int(self.s[self.pos + 2:self.pos + 6], 16)
+                        low = int(s[pos + 2:pos + 6], 16)
                         if 0xDC00 <= low <= 0xDFFF:
                             point = 0x10000 + ((point - 0xD800) << 10) + (low - 0xDC00)
-                            self.pos += 6
+                            pos += 6
                     out.append(chr(point))
                 else:
+                    self.pos = pos
                     raise JSONDecodeError(
-                        f"bad escape \\{esc}", self.s, self.pos,
+                        f"bad escape \\{esc}", s, pos,
                     )
             else:
                 out.append(ch)
-                self.pos += 1
-        raise JSONDecodeError("unterminated string", self.s, self.pos)
+                pos += 1
+        self.pos = pos
+        raise JSONDecodeError("unterminated string", s, pos)
 
     def _parse_number(self):
+        s = self.s
+        n = len(s)
         start = self.pos
-        if self.s[self.pos] == "-":
-            self.pos += 1
-        while self.pos < len(self.s) and self.s[self.pos].isdigit():
-            self.pos += 1
+        pos = start
+        if s[pos] == "-":
+            pos += 1
+        while pos < n and s[pos].isdigit():
+            pos += 1
         is_float = False
-        if self.pos < len(self.s) and self.s[self.pos] == ".":
+        if pos < n and s[pos] == ".":
             is_float = True
-            self.pos += 1
-            while self.pos < len(self.s) and self.s[self.pos].isdigit():
-                self.pos += 1
-        if self.pos < len(self.s) and self.s[self.pos] in "eE":
+            pos += 1
+            while pos < n and s[pos].isdigit():
+                pos += 1
+        if pos < n and s[pos] in "eE":
             is_float = True
-            self.pos += 1
-            if self.pos < len(self.s) and self.s[self.pos] in "+-":
-                self.pos += 1
-            while self.pos < len(self.s) and self.s[self.pos].isdigit():
-                self.pos += 1
-        tok = self.s[start:self.pos]
+            pos += 1
+            if pos < n and s[pos] in "+-":
+                pos += 1
+            while pos < n and s[pos].isdigit():
+                pos += 1
+        self.pos = pos
+        tok = s[start:pos]
         if not tok or tok == "-":
-            raise JSONDecodeError("bad number", self.s, start)
+            raise JSONDecodeError("bad number", s, start)
         if is_float:
             return float(tok)
         return int(tok)
 
     def _parse_array(self) -> list:
-        assert self.s[self.pos] == "["
-        self.pos += 1
+        s = self.s
+        n = len(s)
+        pos = self.pos
+        assert s[pos] == "["
+        pos += 1
         out: list = []
-        self.skip_ws()
-        if self.pos < len(self.s) and self.s[self.pos] == "]":
-            self.pos += 1
+        while pos < n and s[pos] in " \t\n\r":
+            pos += 1
+        if pos < n and s[pos] == "]":
+            self.pos = pos + 1
             return out
         while True:
+            self.pos = pos
             out.append(self.parse_value())
-            self.skip_ws()
-            if self.pos < len(self.s) and self.s[self.pos] == ",":
-                self.pos += 1
+            pos = self.pos
+            while pos < n and s[pos] in " \t\n\r":
+                pos += 1
+            if pos < n and s[pos] == ",":
+                pos += 1
                 continue
-            if self.pos < len(self.s) and self.s[self.pos] == "]":
-                self.pos += 1
+            self.pos = pos
+            if pos < n and s[pos] == "]":
+                self.pos = pos + 1
                 return out
-            raise JSONDecodeError("bad array", self.s, self.pos)
+            raise JSONDecodeError("bad array", s, pos)
 
     def _finish_object(self, pairs):
         """``object_pairs_hook`` sees document order, including duplicates."""
@@ -439,26 +498,72 @@ class _Decoder:
         return out
 
     def _parse_object(self):
-        assert self.s[self.pos] == "{"
-        self.pos += 1
+        s = self.s
+        n = len(s)
+        pos = self.pos
+        assert s[pos] == "{"
+        pos += 1
+        if self.object_pairs_hook is None:
+            # Ordinary objects have no callback observing intermediate
+            # pairs. Preserve first-insertion order and overwrite duplicates
+            # directly, without a pair list and one tuple per member.
+            out: dict = {}
+            while pos < n and s[pos] in " \t\n\r":
+                pos += 1
+            if pos < n and s[pos] == "}":
+                self.pos = pos + 1
+                return out
+            while True:
+                while pos < n and s[pos] in " \t\n\r":
+                    pos += 1
+                self.pos = pos
+                key = self._parse_string()
+                pos = self.pos
+                while pos < n and s[pos] in " \t\n\r":
+                    pos += 1
+                self.pos = pos
+                if pos >= n or s[pos] != ":":
+                    raise JSONDecodeError("missing :", s, pos)
+                self.pos = pos + 1
+                out[key] = self.parse_value()
+                pos = self.pos
+                while pos < n and s[pos] in " \t\n\r":
+                    pos += 1
+                if pos < n and s[pos] == ",":
+                    pos += 1
+                    continue
+                self.pos = pos
+                if pos < n and s[pos] == "}":
+                    self.pos = pos + 1
+                    return out
+                raise JSONDecodeError("bad object", s, pos)
         pairs: list = []
-        self.skip_ws()
-        if self.pos < len(self.s) and self.s[self.pos] == "}":
-            self.pos += 1
+        while pos < n and s[pos] in " \t\n\r":
+            pos += 1
+        if pos < n and s[pos] == "}":
+            self.pos = pos + 1
             return self._finish_object(pairs)
         while True:
-            self.skip_ws()
+            while pos < n and s[pos] in " \t\n\r":
+                pos += 1
+            self.pos = pos
             key = self._parse_string()
-            self.skip_ws()
-            if self.pos >= len(self.s) or self.s[self.pos] != ":":
-                raise JSONDecodeError("missing :", self.s, self.pos)
-            self.pos += 1
+            pos = self.pos
+            while pos < n and s[pos] in " \t\n\r":
+                pos += 1
+            self.pos = pos
+            if pos >= n or s[pos] != ":":
+                raise JSONDecodeError("missing :", s, pos)
+            self.pos = pos + 1
             pairs.append((key, self.parse_value()))
-            self.skip_ws()
-            if self.pos < len(self.s) and self.s[self.pos] == ",":
-                self.pos += 1
+            pos = self.pos
+            while pos < n and s[pos] in " \t\n\r":
+                pos += 1
+            if pos < n and s[pos] == ",":
+                pos += 1
                 continue
-            if self.pos < len(self.s) and self.s[self.pos] == "}":
-                self.pos += 1
+            self.pos = pos
+            if pos < n and s[pos] == "}":
+                self.pos = pos + 1
                 return self._finish_object(pairs)
-            raise JSONDecodeError("bad object", self.s, self.pos)
+            raise JSONDecodeError("bad object", s, pos)

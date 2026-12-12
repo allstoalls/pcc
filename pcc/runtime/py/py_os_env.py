@@ -93,8 +93,8 @@ def py_os_environ_snapshot():
 
     ``os.environ`` is a compiler-recognised special form with no object
     behind it, so iteration, ``keys``/``items`` and ``dict(...)`` had no
-    lowering at all and fell through to CPython.  Under
-    ``--python-libpython=off`` that stubbed out every enclosing function,
+    lowering at all and fell through to CPython.  The native pipeline
+    therefore stubbed out every enclosing function,
     including ``run_runtime_make`` -- which is why pcc1 could not rebuild
     its own runtime archive.
 
@@ -203,8 +203,7 @@ def py_os_environ_setitem(key, value):
     # os.environ[key] = value: CPython mapping semantics — both key
     # and value must be str (TypeError otherwise); the store is
     # visible to the process environment (setenv), matching CPython's
-    # putenv-backed __setitem__. Mirrors py_os_environ_setitem in
-    # py_os_env.c; py_os_putenv stays coercing/non-raising.
+    # putenv-backed __setitem__. py_os_putenv stays coercing/non-raising.
     if ptr_is_null(key) != 0:
         py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
         return null()

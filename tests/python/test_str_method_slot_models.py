@@ -5,6 +5,7 @@ The memory kernel is shared with the existing set-slot regressions.
 """
 from __future__ import annotations
 import ast
+import functools
 import operator
 from pathlib import Path
 import random
@@ -28,6 +29,18 @@ def _runtime_tree(name):
 
 _COMPILED = {}
 
+@functools.cache
+def str_member_names():
+    """py_str_accessors' str members (operations 5-65): the methods, then the
+    special methods of _special_member_name's table, in operation order."""
+    import re
+    source = PORT.with_name("py_str_accessors.py").read_text()
+    body = source.split("def py_str_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
+    special = source.split("def _special_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
+    table = "".join(re.findall(r'"([^"]*)"', special.split("table = cstr(", 1)[1].split(")", 1)[0]))
+    return tuple(re.findall(r'cstr\("(\w+)"\)', body)) + tuple(name for name in table.split("\\x00") if name)
+
+
 def _compile_once(body, path):
     key = (str(path), tuple(id(n) for n in body))
     if key not in _COMPILED:
@@ -49,6 +62,7 @@ class StringMemory(Memory):
             "load_i64":lambda ptr, offset:self.read(ptr,offset) or 0,
             "load_i32":lambda ptr, offset:self.read(ptr,offset) or 0,
             "load_i8":self.byte, "_strs_eq":lambda a,b:int(a==b),
+            "_memcmp":self.memcmp, "_memchr":self.memchr, "ptr_to_int":self.pointer_address,
             "global_addr":self.global_addr, "global_load_ptr":self.global_value,
             "pcc_gc_frame_enter":self.frame_enter, "pcc_gc_frame_leave":self.frame_leave,
             "pcc_gc_root_copy_borrowed_lease":self.copy,
@@ -60,12 +74,18 @@ class StringMemory(Memory):
             "pcc_gc_note_relocation_read":lambda obj:obj,
             "pcc_capi_is_cext_type_tag":lambda tag:0,
             "pcc_gc_pin":self.pin, "pcc_gc_take_pinned_slot":self.take,
+            "pcc_gc_take_slot":self.take_slot,
             "py_tuple_new":self.new_tuple, "py_tuple_len":lambda obj:self.read(obj,16),
             "py_tuple_set_item":self.tuple_set,
             "py_incref":self.retain, "py_decref":self.release_value,
             "py_int_value_i64":lambda value:value.value if isinstance(value,Object) else value, "py_int_from_i64":self.integer,
             "py_bool_from_bit":lambda value:bool(value),
             "py_slice_index_i64":self.index,
+            "py_method_bound_i64":self.index,
+            "py_raise_type_named_error":self.type_named_error,
+            "py_member_arity_error":self.member_arity_error,
+            "py_slot_wrapper_arity_error":self.slot_wrapper_arity_error,
+            "_member_receiver_error":self.member_receiver_error,
             "py_call_validate_kwargs":lambda obj:0,
             "function_addr":lambda name:name,
             "atomic_rmw_i32":self.atomic_or,
@@ -87,13 +107,13 @@ class StringMemory(Memory):
             "_special_open","_special_error","_special_copy","_special_adopt",
             "_special_drop","_special_close","_special_publish","_special_tuple_item",
             "_special_tuple_new","_special_lookup_locked","_special_name_equal",
-            "_special_bind_attribute","py_str_getattr","py_str_type_new",
+            "_special_bind_attribute","_special_bool_classmethod","py_str_getattr","py_str_type_new","_builtin_text_getattr",
             "py_instance_bind_method","_instance_bind_method_body","_wrap_bound_captures",
             "_bound_signature","_func_signature","_func_signature_valid"}
         body=[]
         for node in _runtime_tree("py_class.py").body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_TYPE_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
-            elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_bound_signature_"))):
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
+            elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_","_bound_signature_"))):
                 node.decorator_list=[];body.append(node)
         exec(_compile_once(body,PORT),self.ns)
         dispatch=PORT.with_name("py_obj_ops_dispatch.py")
@@ -143,7 +163,17 @@ class StringMemory(Memory):
             obj.leases += 1
             obj.fields[12] = (obj.fields.get(12) or 0) | 64
 
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: the slot's owner moves to the caller; nothing
+        # was pinned, so no lease is returned.
+        value = self.read(slot, 0)
+        self.write(slot, 0, None)
+        if isinstance(value, Object):
+            assert value.alive
+        return value
+
     def take(self, slot, prior):
+        # The legacy take, for py_class until it drops its pins (item 2 (d) U5).
         value = self.read(slot, 0)
         self.write(slot, 0, None)
         if isinstance(value, Object):
@@ -235,6 +265,25 @@ class StringMemory(Memory):
         fn.fields.update({56:entry,64:captures,72:name,80:self_obj})
         return fn
 
+    def memcmp(self, left, right, count):
+        for index in range(count):
+            a, b = self.byte(left, index) & 255, self.byte(right, index) & 255
+            if a != b:
+                return a - b
+        return 0
+
+    def memchr(self, pointer, value, count):
+        for index in range(count):
+            if self.byte(pointer, index) & 255 == value & 255:
+                return self.add(pointer, index)
+        return None
+
+    def pointer_address(self, pointer):
+        block, offset = self.location(pointer, 0)
+        # Only differences of addresses within a single modeled allocation
+        # are used by the actual byte-search body.
+        return (id(block) << 32) + offset
+
     def byte(self, ptr, offset):
         if isinstance(ptr,str):return ord(ptr[offset])
         return self.read(ptr,offset)
@@ -261,6 +310,38 @@ class StringMemory(Memory):
             return obj
         obj=self.make(value,abi.PY_TYPE_FLOAT);obj.fields[12]=0
         return obj
+
+    def type_named_error(self,prefix,obj,suffix):
+        """py_raise_type_named_error: TypeError naming the operand's type."""
+        value=obj.value if isinstance(obj,Object) else obj
+        if self.error is None:
+            self.error=(3,f"{prefix}{type(value).__name__}{suffix}")
+        return None
+
+    def member_receiver_error(self,kind,owner,name,receiver):
+        """py_class._member_receiver_error: the descriptor TypeError for a
+        receiver of another type (kind 0 a slot wrapper, 1 a method)."""
+        value=receiver.value if isinstance(receiver,Object) else receiver
+        shown=type(value).__name__
+        if self.error is None:
+            if kind==0:
+                self.error=(3,f"descriptor '{name}' requires a '{owner}' object but received a '{shown}'")
+            else:
+                self.error=(3,f"descriptor '{name}' for '{owner}' objects doesn't apply to a '{shown}' object")
+        return None
+
+    def member_arity_error(self,owner,name,given,minimum,maximum):
+        """py_member_arity_error (py_func): the positional-only arity TypeError."""
+        if self.error is None:
+            self.error=(3,f"{owner}.{name}: {given} arguments, {minimum} to {maximum} accepted")
+        return None
+
+    def slot_wrapper_arity_error(self,owner,name,given,minimum,maximum):
+        """py_slot_wrapper_arity_error (py_func): a slot wrapper's count TypeError."""
+        if self.error is None:
+            noun="argument" if maximum==1 else "arguments"
+            self.error=(3,f"expected {maximum} {noun}, got {given}")
+        return None
 
     def index(self,obj,default):
         self.collect("callback")
@@ -325,7 +406,8 @@ def test_method_lifetime_under_relocation_and_index_callbacks(phase,method):
     assert result==("value",1 if method=="count" else True)
     assert events==["start","end"]
     if phase != "allocation":
-        assert mem.moves>0
+        # One collector: the point is reached and moves nothing (item 2 (d)).
+        assert mem.collections > 0 and mem.moves == 0
 
 @pytest.mark.parametrize("method",("count","startswith","endswith"))
 def test_prefix_validation_and_index_exception_order(method):
@@ -378,6 +460,11 @@ class CanonicalStringMemory(StringMemory):
             "py_class_new_builtin":self.class_new,
             "py_class_write_namespace_slots":self.write_namespace,
             "py_class_add_method":self.add_method,
+            # py_str_accessors exports: the member names and a fresh
+            # binder signature (an owned tuple) per operation.
+            "py_str_member_name":lambda operation:str_member_names()[operation-5],
+            "py_str_member_signature":lambda operation:self.new_tuple(5),
+            "_names_contain":lambda table,name:int(name in table.split()),
         })
 
     def mutex_lock(self, mutex):
@@ -464,10 +551,10 @@ def test_canonical_string_class_owns_supported_method_family(phase):
     mem=CanonicalStringMemory(phase)
     result=mem.ns["py_str_type_new"]()
     assert result.alive and result is mem.global_value("pcc_type_cls_str")
-    assert mem.installed == ["count","startswith","endswith","find","__len__"]
+    assert mem.installed == ["count","startswith","endswith","find","__len__"] + list(str_member_names())
     assert mem.initializations == 1
     methods=result.fields[abi.PYCLASSOBJECT_METHODS_OFFSET]
-    for index in range(5):
+    for index in range(len(mem.installed)):
         fn=methods.fields[index*abi.PYCLASSMETHOD_SIZE+abi.PYCLASSMETHOD_FUNC_OFFSET]
         assert fn.alive and fn.refs==1 and fn.fields[64].refs==1
     assert not mem.locked and not mem.frame_handles
@@ -539,7 +626,9 @@ def test_index_failure_survives_cleanup_errors():
 
 def test_unimplemented_string_attribute_does_not_bind_base_object_descriptor():
     mem=CanonicalStringMemory()
-    assert mem.ns['py_str_getattr'](mem.wrap('abc'),'__repr__') is None
+    # __repr__ and the other str special methods are members now; an
+    # object attribute str does not define natively still answers NULL.
+    assert mem.ns['py_str_getattr'](mem.wrap('abc'),'__reduce_ex__') is None
     assert mem.error is None and mem.initializations==0
 
 
@@ -554,7 +643,8 @@ def test_len_descriptor_counts_codepoints_from_owned_subclass_payload(phase):
             assert memory.invoke("__len__", value) == ("value", str.__len__(value))
             assert not memory.root_groups
             if phase in ("register", "copy", "acquire", "release", "drop", "frame_enter", "frame_leave"):
-                assert memory.moves > 0
+                # One collector: the point is reached and moves nothing (item 2 (d)).
+                assert memory.collections > 0 and memory.moves == 0
 
 
 @pytest.mark.parametrize("args", ((), ("abc", 1), (42,), (None,), (b"abc",)))

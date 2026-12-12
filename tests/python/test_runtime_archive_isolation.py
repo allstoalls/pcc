@@ -4,21 +4,30 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import pytest
 
 
 @pytest.fixture
 def darwin_archive_policy(monkeypatch):
-    """Exercise the retained Make/libpython policy on every test host.
+    """Exercise the retained Make reference policy on every test host.
 
     Linux/Windows configuration-aware selection is covered separately by
     test_owned_runtime_selection; these cases specify the Darwin route.
     """
     from pcc.frontends.python import pipeline_runtime_archive
 
-    monkeypatch.setattr(pipeline_runtime_archive, "sys", SimpleNamespace(platform="darwin"))
+    class DarwinSys:
+        # Only the platform differs; implementation, stderr, ... stay real.
+        platform = "darwin"
+
+        def __getattr__(self, name):
+            return getattr(sys, name)
+
+    monkeypatch.setattr(pipeline_runtime_archive, "sys", DarwinSys())
+    # The owned in-process builder is the default; these cases exercise the
+    # explicit Make reference path, so they select it.
+    monkeypatch.setenv("PCC_RUNTIME_BUILD", "make")
 
 
 def test_runtime_archive_provenance_stamp_target_cli(tmp_path):
@@ -35,23 +44,6 @@ def test_runtime_archive_provenance_stamp_target_cli(tmp_path):
     assert Path(str(archive) + ".target").read_text(encoding="ascii") == (
         target_id("arm64-apple-darwin") + "\n"
     )
-
-def _write_completed_capi_bundle(archive: Path) -> Path:
-    from pcc.backend.arm64_asm_driver import assemble_file
-    from pcc.backend.macho_obj import emit_object
-    from pcc.backend.ar_writer import write_archive
-
-    sections, undefined = assemble_file(
-        ".section __TEXT,__text,regular,pure_instructions\n"
-        ".globl _PyRuntime_IsolationAnchor\n_PyRuntime_IsolationAnchor:\n ret\n")
-    archive.write_bytes(write_archive([
-        ("anchor.o", emit_object(sections, undefined=undefined)),
-    ]))
-    Path(str(archive) + ".capi_syms").write_text(
-        "_PyRuntime_IsolationAnchor\n", encoding="ascii"
-    )
-    return archive
-
 
 def _write_valid_production_runtime_archive(runtime_root: Path) -> Path:
     from pcc.backend.owned_object_emit import emit_owned_object
@@ -96,69 +88,6 @@ def _write_valid_production_runtime_archive(runtime_root: Path) -> Path:
     return archive
 
 
-def test_runtime_archive_environment_override_is_fail_closed(
-    tmp_path: Path,
-    monkeypatch,
-    darwin_archive_policy,
-):
-    from pcc.frontends.python import pipeline
-
-    archive = tmp_path / "libpy_runtime_pcc_py_libpython.a"
-    _write_completed_capi_bundle(archive)
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(archive))
-    assert pipeline._ensure_runtime(False) == str(archive)
-
-    missing = tmp_path / "missing.a"
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(missing))
-    with pytest.raises(pipeline.PyPipelineError, match="explicit runtime archive"):
-        pipeline._ensure_runtime(False)
-
-
-def test_explicit_libpython_runtime_archive_rejects_empty_member_inventory(
-    tmp_path: Path,
-    monkeypatch,
-    darwin_archive_policy,
-):
-    from pcc.frontends.python import pipeline
-
-    archive = tmp_path / "libpy_runtime_pcc_py_libpython.a"
-    # This is the observed corrupt publication shape: a regular archive whose
-    # only real content was the ar symbol table, accompanied by an empty C-API
-    # completion inventory.
-    archive.write_bytes(b"!<arch>\n")
-    Path(str(archive) + ".capi_syms").write_text("", encoding="ascii")
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(archive))
-
-    with pytest.raises(
-        pipeline.PyPipelineError,
-        match="invalid archive/inventory bundle",
-    ):
-        pipeline._ensure_runtime(False)
-
-
-def test_explicit_libpython_runtime_archive_rejects_inventory_from_another_archive(
-    tmp_path: Path,
-    monkeypatch,
-    darwin_archive_policy,
-):
-    from pcc.frontends.python import pipeline
-
-    archive = _write_completed_capi_bundle(
-        tmp_path / "libpy_runtime_pcc_py_libpython.a"
-    )
-    Path(str(archive) + ".capi_syms").write_text(
-        "PyDifferentRuntimeSymbol\n",
-        encoding="ascii",
-    )
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(archive))
-
-    with pytest.raises(
-        pipeline.PyPipelineError,
-        match="invalid archive/inventory bundle",
-    ):
-        pipeline._ensure_runtime(False)
-
-
 def test_runtime_make_never_captures_away_build_diagnostics(monkeypatch):
     from pcc.frontends.python import pipeline
 
@@ -189,6 +118,47 @@ def test_runtime_make_reclaims_dead_owner_lock(tmp_path: Path):
     )
 
     assert not lock.exists()
+
+
+def _live_owner_lock(tmp_path: Path) -> Path:
+    lock = tmp_path / ".pcc-runtime-build.lock"
+    lock.mkdir()
+    (lock / "owner").write_text(str(os.getpid()) + "\n", encoding="ascii")
+    return lock
+
+
+def test_runtime_build_lock_waits_for_a_live_owner_past_five_minutes(tmp_path: Path, monkeypatch):
+    """A cold runtime build under load can hold the lock for more than five
+    minutes; a second compile must wait for that live owner, not fail."""
+    from pcc.frontends.python import pipeline_runtime_archive as archive
+
+    lock = _live_owner_lock(tmp_path)
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        if len(polls) == 4000:  # 400 s of 0.1 s polls: the owner finishes
+            archive._remove_runtime_build_lock(str(lock), str(lock / "owner"))
+
+    monkeypatch.setattr(archive.time, "sleep", sleep)
+    archive._acquire_runtime_build_lock(str(lock))
+    try:
+        assert len(polls) == 4000 and set(polls) == {0.1}
+        assert (lock / "owner").read_text(encoding="ascii").strip() == str(os.getpid())
+    finally:
+        archive._remove_runtime_build_lock(str(lock), str(lock / "owner"))
+
+
+def test_runtime_build_lock_wait_for_a_live_owner_is_bounded(tmp_path: Path, monkeypatch):
+    from pcc.frontends.python import pipeline_runtime_archive as archive
+
+    lock = _live_owner_lock(tmp_path)
+    polls = []
+    monkeypatch.setattr(archive.time, "sleep", polls.append)
+    with pytest.raises(archive.RuntimeArchiveError, match="timed out waiting for pcc runtime build lock"):
+        archive._acquire_runtime_build_lock(str(lock))
+    assert len(polls) * 0.1 == pytest.approx(30 * 60, abs=1)
+    assert lock.is_dir()
 
 
 def test_runtime_make_does_not_require_PATH_tools(tmp_path, monkeypatch, capfd):
@@ -223,48 +193,7 @@ def test_runtime_build_failure_is_reported_before_link(
     monkeypatch.setattr(pipeline, "_run_runtime_make", fail_build)
 
     with pytest.raises(pipeline.PyPipelineError, match="failed to build required"):
-        pipeline._ensure_runtime(False, needs_libpython=False)
-
-
-def test_runtime_build_rejects_empty_archive_publication(
-    tmp_path: Path,
-    monkeypatch,
-    darwin_archive_policy,
-):
-    from pcc.frontends.python import pipeline
-
-    runtime_root = tmp_path / "py_runtime"
-    runtime_root.mkdir()
-    (runtime_root / "Makefile").write_text("all:\n", encoding="utf-8")
-    archive = runtime_root / "libpy_runtime_pcc_py_libpython.a"
-
-    def publish_empty(_make_cmd, *, verbose):
-        archive.write_bytes(b"!<arch>\n")
-        Path(str(archive) + ".capi_syms").write_text("", encoding="ascii")
-
-    monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
-    monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY_LIBPYTHON", str(archive))
-    monkeypatch.setattr(pipeline, "_run_runtime_make", publish_empty)
-
-    with pytest.raises(
-        pipeline.PyPipelineError,
-        match="invalid archive/inventory bundle",
-    ):
-        pipeline._ensure_runtime(False, needs_libpython=True)
-
-
-def test_libpython_runtime_make_publication_requires_nonempty_inventory() -> None:
-    makefile = (
-        Path(__file__).resolve().parents[2] / "pcc" / "runtime" / "Makefile"
-    ).read_text(encoding="utf-8")
-
-    rule = makefile[makefile.index("$(LIB_PCC_PY_LIBPYTHON): $(LIB_PCC_PY)") :]
-    rule = rule[: rule.index("$(OBJDIR_LIBPY)/py_libpython.o:")]
-    assert 'test -s "$@.capi_syms.nm.tmp"' in rule
-    assert 'test -s "$@.capi_syms.tmp"' in rule
-    assert rule.index('mv -f "$@.tmp" "$@"') < rule.index(
-        'mv -f "$@.capi_syms.tmp" "$@.capi_syms"'
-    )
+        pipeline._ensure_runtime(False)
 
 
 def test_production_runtime_archive_environment_override_rejects_invalid_provenance(
@@ -337,7 +266,7 @@ def test_invalid_production_runtime_shortcut_rebuilds_before_acceptance(
     )
     monkeypatch.setattr(pipeline, "_run_runtime_make", rebuild)
 
-    assert pipeline._ensure_runtime(False, needs_libpython=False) == str(archive)
+    assert pipeline._ensure_runtime(False) == str(archive)
     assert len(make_calls) == 1
     assert pipeline._runtime_archive_stale(str(archive)) is False
 
@@ -367,7 +296,7 @@ def test_production_runtime_is_verified_after_make_before_acceptance(
     monkeypatch.setattr(pipeline, "_run_runtime_make", build_invalid_archive)
 
     with pytest.raises(pipeline.PyPipelineError, match="invalid provenance"):
-        pipeline._ensure_runtime(False, needs_libpython=False)
+        pipeline._ensure_runtime(False)
     assert not Path(pipeline._runtime_archive_target_stamp(str(archive))).exists()
 
 
@@ -395,7 +324,7 @@ def test_invalid_production_runtime_without_makefile_fails_closed(
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY", str(archive))
 
     with pytest.raises(pipeline.PyPipelineError, match="invalid provenance"):
-        pipeline._ensure_runtime(False, needs_libpython=False)
+        pipeline._ensure_runtime(False)
 
 
 def test_auto_package_compile_propagates_explicit_runtime_archive(
@@ -421,7 +350,6 @@ def test_auto_package_compile_propagates_explicit_runtime_archive(
     pipeline.compile_python(
         str(entry),
         str(tmp_path / "out"),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         runtime_archive=str(archive),
     )

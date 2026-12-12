@@ -119,7 +119,7 @@ def test_wrong_provider_is_rejected(tmp_path, case, message):
 
 _ORIGINAL_ZLIB_FUNCTION = '@pytest.mark.pcc_gate(unavailable=None if os.path.isdir(ZLIB_DIR) else "zlib-1.3.1 not found")\ndef test_zlib_runtime_with_self_backend_freestanding_libc(\n    zlib_compiled_units_self,\n    tmp_path,\n):\n    compiled_units, base_dir = zlib_compiled_units_self\n    link_map = tmp_path / "zlib-freestanding.map"\n    map_flag = (\n        "-Wl,-map," + str(link_map)\n        if sys.platform == "darwin"\n        else "-Wl,-Map," + str(link_map)\n    )\n\n    result = CEvaluator(\n        backend="self",\n        allow_unimplemented_backend=True,\n    ).run_compiled_translation_units_with_system_cc(\n        compiled_units,\n        optimize=True,\n        base_dir=base_dir,\n        link_args=[map_flag],\n        freestanding_libc=True,\n    )\n\n    assert result.returncode == 0, (\n        "zlib freestanding-libc runtime failed:\\n"\n        f"{result.stdout}\\n{result.stderr}"\n    )\n    assert "compress/uncompress: hello, hello!" in result.stdout\n    assert "deflate/inflate: hello, hello!" in result.stdout\n    assert "OK" in result.stdout\n    ownership = link_map.read_text(encoding="utf-8")\n    assert "freestanding_mem_str.o" in ownership\n    assert "freestanding_allocator.o" in ownership\n    assert "vendor_" not in ownership\n    if sys.platform.startswith("linux"):\n        assert "libpcc_freestanding_c.a(freestanding_linux_libc.o)" in ownership\n        assert "libpcc_freestanding_c.a(freestanding_errno.o)" in ownership\n        assert "libpcc_freestanding_c.a(freestanding_gc_state.o)" in ownership\n        assert "libpcc_freestanding_c.a(freestanding_runtime_traps.o)" in ownership\n        assert "libpy_runtime_pcc_py.a" not in ownership\n        assert "libc.a" not in ownership\n'
 _ORIGINAL_ZLIB_FUNCTION_SHA256 = 'e8dfd989807fb4e678df2fb5eb6fd48c324615f98a8e2c09f4c174144da9e746'
-_EXPECTED_OBSERVER_SOURCE = "provider_witnesses = []\noriginal_link_inputs = CEvaluator._freestanding_link_inputs\n\ndef observe_link_inputs(evaluator, *args, **kwargs):\n    inputs = original_link_inputs(evaluator, *args, **kwargs)\n    triple = str(evaluator.target_triple or '').lower()\n    if kwargs.get('enabled') and 'linux' in triple and (triple.startswith('x86_64') or triple.startswith('amd64')):\n        from pcc.backend.elf_x86_64 import EM_X86_64\n        from tests.freestanding_archive_provider import require_elf_archive_function\n        archives = inputs[2]\n        assert len(archives) == 1\n        assert os.path.basename(archives[0]) == 'libpcc_freestanding_c.a'\n        provider_witnesses.append(require_elf_archive_function(archives[0], member_name='freestanding_runtime_traps.o', symbol_name='pcc_null_callee_trap', machine=EM_X86_64))\n    return inputs\nmonkeypatch.setattr(CEvaluator, '_freestanding_link_inputs', observe_link_inputs)"
+_EXPECTED_OBSERVER_SOURCE = "provider_witnesses = []\noriginal_link_inputs = CEvaluator._freestanding_link_inputs\n\ndef observe_link_inputs(evaluator, *args, **kwargs):\n    inputs = original_link_inputs(evaluator, *args, **kwargs)\n    triple = str(evaluator.target_triple or '').lower()\n    if kwargs.get('enabled') and 'linux' in triple:\n        from pcc.backend.elf_x86_64 import EM_X86_64, EM_AARCH64\n        from tests.freestanding_archive_provider import require_elf_archive_function, require_elf_archive_object\n        if triple.startswith(('x86_64', 'amd64')):\n            machine = EM_X86_64\n        elif triple.startswith(('aarch64', 'arm64')):\n            machine = EM_AARCH64\n        else:\n            pytest.fail('unexpected Linux freestanding target: ' + triple)\n        archives = inputs[2]\n        assert len(archives) == 1\n        assert os.path.basename(archives[0]) == 'libpcc_freestanding_c.a'\n        provider_witnesses.append(require_elf_archive_object(archives[0], member_name='freestanding_gc_state.o', symbol_name='py_gc_enabled', machine=machine, expected_data=b'\\x01\\x00\\x00\\x00'))\n        provider_witnesses.append(require_elf_archive_function(archives[0], member_name='freestanding_runtime_traps.o', symbol_name='pcc_null_callee_trap', machine=machine))\n    return inputs\nmonkeypatch.setattr(CEvaluator, '_freestanding_link_inputs', observe_link_inputs)"
 
 
 def test_zlib_preserves_original_runtime_and_platform_contract():
@@ -134,14 +134,75 @@ def test_zlib_preserves_original_runtime_and_platform_contract():
     assert fn.args.args[-1].arg == "monkeypatch"
     fn.args.args.pop()
     del fn.body[:4]
-    replacement = ast.parse("assert len(provider_witnesses) == 1").body[0]
+    count = ast.parse("assert len(provider_witnesses) == 2").body[0]
+    members = ast.parse('assert {row["member"] for row in provider_witnesses} == {"freestanding_gc_state.o", "freestanding_runtime_traps.o"}').body[0]
     matches = [node for node in ast.walk(fn) if isinstance(node, ast.If)
-               and any(ast.dump(stmt) == ast.dump(replacement) for stmt in node.body)]
+               and any(ast.dump(stmt) == ast.dump(count) for stmt in node.body)]
     assert len(matches) == 1
     branch = matches[0]
-    indices = [i for i, stmt in enumerate(branch.body) if ast.dump(stmt) == ast.dump(replacement)]
+    indices = [i for i, stmt in enumerate(branch.body) if ast.dump(stmt) == ast.dump(count)]
     assert len(indices) == 1
-    branch.body[indices[0]] = ast.parse(
-        'assert "libpcc_freestanding_c.a(freestanding_runtime_traps.o)" in ownership').body[0]
+    index = indices[0]
+    assert ast.dump(branch.body[index+1]) == ast.dump(members)
+    branch.body[index:index+2] = ast.parse(
+        'assert "libpcc_freestanding_c.a(freestanding_gc_state.o)" in ownership\n'
+        'assert "libpcc_freestanding_c.a(freestanding_runtime_traps.o)" in ownership').body
     # The original body, decorators, outputs and other ownership assertions are exact.
     assert ast.dump(ast.Module(body=[fn], type_ignores=[])) == ast.dump(original)
+
+
+@pytest.mark.parametrize("machine", [elf.EM_X86_64, elf.EM_AARCH64])
+def test_gc_state_availability_is_independent_of_extraction(tmp_path, machine):
+    from tests.freestanding_archive_provider import require_elf_archive_object
+    member, symbol = "freestanding_gc_state.o", "py_gc_enabled"
+    payload = _gc_state_object(machine=machine)
+    archive = _archive([(member, payload)])
+    path = tmp_path / "libpcc_freestanding_c.a"
+    path.write_bytes(archive)
+    assert require_elf_archive_object(path, member_name=member, symbol_name=symbol,
+                                     machine=machine, expected_data=b"\x01\x00\x00\x00") == {
+        "archive_sha256": hashlib.sha256(archive).hexdigest(),
+        "member_sha256": hashlib.sha256(payload).hexdigest(),
+        "member": member, "symbol": symbol, "machine": machine,
+    }
+    for demanded in (False, True):
+        selected_names = []
+        selected, unresolved = elf.select_archive_members(elf.read_archive(archive),
+            {symbol} if demanded else set(), selected_names=selected_names)
+        assert not unresolved and len(selected) == int(demanded)
+        assert selected_names == ([member] if demanded else [])
+
+
+def _gc_state_object(*, symbol_name="py_gc_enabled", section_index=1,
+                     binding=elf.STB_GLOBAL, symbol_type=elf.STT_OBJECT,
+                     machine=elf.EM_AARCH64, flags=elf.SHF_ALLOC | elf.SHF_WRITE,
+                     value=4, size=0, data=b"\x00"*4+b"\x01\x00\x00\x00",
+                     duplicate_symbol=False):
+    section = elf.ElfSection(".data", elf.SHT_PROGBITS, flags, 4, data)
+    symbol = elf.ElfSymbol(symbol_name, section_index, value if section_index else 0,
+                           size, binding, symbol_type)
+    symbols = (elf.ElfSymbol.null(), symbol) + ((symbol,) if duplicate_symbol else ())
+    return elf.emit_relocatable(elf.ElfObject((section,), symbols, machine=machine))
+
+
+@pytest.mark.parametrize("case,options,message", [
+    ("missing", {"symbol_name": "another"}, "exactly one required symbol"),
+    ("duplicate", {"duplicate_symbol": True}, "exactly one required symbol"),
+    ("undefined", {"section_index": 0}, "section-defined"),
+    ("weak", {"binding": elf.STB_WEAK}, "strong global definition"),
+    ("wrong-type", {"symbol_type": elf.STT_NOTYPE}, "must be an object"),
+    ("wrong-machine", {"machine": elf.EM_X86_64}, "ELF machine differs"),
+    ("readonly", {"flags": elf.SHF_ALLOC}, "allocated writable data"),
+    ("exec", {"flags": elf.SHF_ALLOC | elf.SHF_WRITE | elf.SHF_EXECINSTR}, "allocated writable data"),
+    ("wrong-value", {"data": b"\x00"*8}, "initial data differs"),
+    ("out-of-bounds", {"value": 8}, "outside provider section"),
+    ("wrong-size", {"size": 1}, "object extent differs"),
+])
+def test_gc_state_provider_rejects_wrong_identity_and_value(tmp_path, case, options, message):
+    from tests.freestanding_archive_provider import require_elf_archive_object
+    member = "freestanding_gc_state.o"
+    path = tmp_path / "libpcc_freestanding_c.a"
+    path.write_bytes(_archive([(member, _gc_state_object(**options))]))
+    with pytest.raises(AssertionError, match=message):
+        require_elf_archive_object(path, member_name=member, symbol_name="py_gc_enabled",
+                                   machine=elf.EM_AARCH64, expected_data=b"\x01\x00\x00\x00")

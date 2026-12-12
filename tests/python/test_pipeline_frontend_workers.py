@@ -170,6 +170,40 @@ def test_chunking_is_balanced_stable_and_native_workers_are_one_module_each(
     ) == 111
 
 
+@pytest.mark.parametrize('sizes', ((0, 0), (0, 0, 9), (9, 0, 0, 4), (0, 0, 0, 0)))
+@pytest.mark.parametrize('spare_chunks', (0, 3))
+def test_singleton_codegen_chunks_preserve_empty_sources_and_weighted_order(
+    tmp_path: Path, sizes, spare_chunks,
+):
+    # CI obligation for the unchanged Stage1 host indexed-split guard. This
+    # planner test executes no compiler or child; full Stage1 and the existing
+    # real split/unsplit parity gate remain independent, required CI evidence.
+    sources = []
+    for index, size in enumerate(sizes):
+        source = tmp_path / ('module_' + str(index) + '.py')
+        source.write_text('x' * size, encoding='utf-8')
+        sources.append(str(source))
+    singleton_count = pipeline_frontend_workers.codegen_chunk_count(
+        len(sources), 1, ['python3'], native_predicate=lambda _path: False,
+    )
+    assert singleton_count == len(sources)
+    chunks = pipeline_frontend_workers.codegen_chunks(sources, singleton_count + spare_chunks)
+    expected_order = sorted(range(len(sizes)), key=lambda index: (-sizes[index], index))
+    assert chunks == [[index] for index in expected_order]
+    assert sorted(index for chunk in chunks for index in chunk) == list(range(len(sources)))
+    assert all(len(chunk) == 1 for chunk in chunks)
+    assert chunks == pipeline_frontend_workers.codegen_chunks(sources, singleton_count + spare_chunks)
+
+
+def test_empty_sources_do_not_change_explicit_grouped_codegen_mode(tmp_path: Path):
+    sources = []
+    for index in range(3):
+        source = tmp_path / ('module_' + str(index) + '.py')
+        source.write_text('', encoding='utf-8')
+        sources.append(str(source))
+    assert pipeline_frontend_workers.codegen_chunks(sources, 1) == [[0, 1, 2]]
+
+
 def test_codegen_lanes_extract_oversized_sources_largest_first(tmp_path: Path):
     sizes = (20, 220_000, 210_000, 30)
     sources = []
@@ -272,7 +306,6 @@ def test_worker_manifest_v4_round_trips_and_rejects_truncation(tmp_path: Path):
         [1],
         entry_module="pkg.a",
         sibling_inits=("pkg.b",),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         verbose=True,
         job_kind="export",
@@ -382,19 +415,26 @@ def test_summary_batches_split_before_one_batch_exceeds_available_bytes():
     assert workers._summary_memory_chunks([1] * 17, 0, 0, -1) == [list(range(8)), list(range(8, 16)), [16]]
 
 
-def test_summary_plan_uses_native_collector_projection_and_measured_driver(monkeypatch):
+def test_summary_plan_uses_the_one_collector_and_measured_driver(monkeypatch):
+    # pcc has one collector, 0: a stale PCC_GC_BACKEND selects nothing. The
+    # largest batch's GC0 sample (summary_worker_memory_samples.json) peaked
+    # at 677199872 bytes; collector 1's 1252589568 no longer applies.
     workers = pipeline_frontend_workers
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: 4425498624)
-    monkeypatch.setattr(workers, "_worker_collector", lambda: 1)
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")  # must not override the sampled selector
+    monkeypatch.setenv("PCC_GC_BACKEND", "1")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     batch = [3253019] * 7 + [3253021]
     chunks, jobs, receipt = workers.compiled_native_summary_plan(10, batch * 10, 2381604)
     assert chunks == [list(range(i, i + 8)) for i in range(0, 80, 8)]
-    assert jobs == 2
-    assert receipt["collector"] == 1
+    # Driver reserve: 4425498624 + 128 MiB = 4559716352 of 8 GiB leaves
+    # 4030218240. One batch: 128 MiB + 20 B per AST/export byte
+    # (26024154 + 2381604), plus 25% and 128 MiB, is 1012133838: three fit.
+    assert receipt["worker_peak_reservation_bytes"] == 1012133838
+    assert receipt["worker_peak_reservation_bytes"] >= (677199872 * 5 + 3) // 4 + 128 * 1024**2
+    assert jobs == 3
+    assert receipt["collector"] == 0 and receipt["worker_env"] == "PCC_GC_BACKEND=0"
     assert receipt["coordinator_rss_bytes"] == 4425498624
-    assert receipt["worker_peak_reservation_bytes"] >= (1252589568 * 5 + 3) // 4 + 128 * 1024**2
+    assert receipt["coordinator_reserve_bytes"] == 4559716352
     assert receipt["pool"] == "fixed-width"
 
 
@@ -414,14 +454,14 @@ def test_summary_command_environment_uses_the_admission_snapshot(monkeypatch):
     from pcc.frontends.python.worker_process_pool import _command_spec
     workers = pipeline_frontend_workers
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
-    monkeypatch.setattr(workers, "_worker_collector", lambda: 1)
     monkeypatch.setenv("PCC_GC_BACKEND", "0")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     _chunks, _jobs, admission = workers.compiled_native_summary_plan(1, [1024], 1024)
-    monkeypatch.setattr(workers, "_worker_collector", lambda: 4)
-    argv, vector = _command_spec("PCC_GC_BACKEND=4 " + admission["worker_env"] + " child")
+    monkeypatch.setenv("PCC_GC_BACKEND", "4")
+    argv, vector = _command_spec(admission["worker_env"] + " child")
     assert argv == ["child"]
-    assert dict(item.split("=", 1) for item in vector)["PCC_GC_BACKEND"] == "1"
+    assert admission["collector"] == 0
+    assert dict(item.split("=", 1) for item in vector)["PCC_GC_BACKEND"] == "0"
 
 
 @pytest.mark.parametrize("root_count", [0, 1, 15])
@@ -459,23 +499,34 @@ def _assert_preload_without_spawn(monkeypatch, tmp_path, root_count, no_work_dir
     assert actual == expected
 
 
-def test_departing_coordinator_and_empty_safe_lane_do_not_reserve_workers(monkeypatch):
+@pytest.mark.parametrize("tree_budget", [None, "1073741824"], ids=["unbudgeted", "budgeted"])
+def test_departing_coordinator_and_empty_safe_lane_do_not_reserve_workers(monkeypatch, tree_budget):
     from pcc.frontends.python import pipeline_frontend_parallel as parallel
+    # Pure planning model: choose its input, not the enclosing guard's budget.
+    if tree_budget is None:
+        monkeypatch.delenv(pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, raising=False)
+    else:
+        monkeypatch.setenv(pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, tree_budget)
     def forbidden(_jobs):
         raise AssertionError("no child co-resides with this owner")
     monkeypatch.setattr(parallel, "_compiled_native_auto_jobs", forbidden)
-    assert parallel._codegen_safe_worker_jobs(10, True, 3, "/new/plan") == 2
+    assert parallel._codegen_safe_worker_jobs(10, True, 3, "/new/plan") == (10 if tree_budget else 2)
     assert parallel._codegen_safe_worker_jobs(2, True, 0, "") == 2
     assert parallel._codegen_safe_worker_jobs(2, True, 0, "/new/plan") == 2
     assert parallel._codegen_safe_worker_jobs(10, False, 3, "") == 10
 
 
-def test_direct_safe_workers_still_reserve_from_their_actual_owner(monkeypatch):
+@pytest.mark.parametrize("tree_budget", [None, "1073741824"], ids=["unbudgeted", "budgeted"])
+def test_direct_safe_workers_still_reserve_from_their_actual_owner(monkeypatch, tree_budget):
     from pcc.frontends.python import pipeline_frontend_parallel as parallel
+    if tree_budget is None:
+        monkeypatch.delenv(pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, raising=False)
+    else:
+        monkeypatch.setenv(pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, tree_budget)
     called = []
     monkeypatch.setattr(parallel, "_compiled_native_auto_jobs", lambda jobs: called.append(jobs) or 1)
-    assert parallel._codegen_safe_worker_jobs(2, True, 3, "") == 1
-    assert called == [2]
+    assert parallel._codegen_safe_worker_jobs(2, True, 3, "") == (2 if tree_budget else 1)
+    assert called == ([] if tree_budget else [2])
 
 
 def test_deferred_execution_samples_driver_after_input_preparation(monkeypatch):
@@ -556,6 +607,5 @@ def test_worker_only_summary_still_rejects_insufficient_memory(monkeypatch):
     workers = pipeline_frontend_workers
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(3 * 1024**3))
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
-    monkeypatch.setattr(workers, "_worker_collector", lambda: 1)
     with pytest.raises(workers.FrontendWorkerContractError, match="cannot admit one module"):
         workers.compiled_native_summary_plan(10, [1024], 1024)

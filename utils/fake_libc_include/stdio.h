@@ -26,6 +26,7 @@ int getc_unlocked(FILE *stream);
 void flockfile(FILE *stream);
 void funlockfile(FILE *stream);
 int printf(const char *restrict format, ...);
+int fprintf(FILE *restrict stream, const char *restrict format, ...);
 int vprintf(const char *restrict format, va_list ap);
 int vfprintf(FILE *restrict stream, const char *restrict format, va_list ap);
 int vsprintf(char *restrict buffer, const char *restrict format, va_list ap);

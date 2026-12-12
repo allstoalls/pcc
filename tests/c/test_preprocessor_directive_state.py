@@ -27,6 +27,17 @@ def test_gnu_linemarker_and_escaped_filename():
     assert result == '42 "dir\\\\name\\\".c"'
 
 
+@pytest.mark.parametrize("filename", [
+    r'"/build/src/common/templ_common.h.src"',
+    r'"dir\\\"quoted\"\\file.h"',
+    r'"dir\\\\tail\\"',
+])
+def test_generated_line_directives_keep_the_filename(filename):
+    # C17 6.10.4. A later line-only directive retains the presumed filename.
+    result = preprocess(f'#line 1 {filename}\n#line 20\n__LINE__ __FILE__\n')
+    assert result == f'20 {filename}'
+
+
 def test_splicing_keeps_physical_line_numbers():
     result = preprocess('#define VALUE \\\n  3\nint line = __LINE__;\n')
     assert 'int line = 3;' in result

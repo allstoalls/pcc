@@ -159,8 +159,14 @@ class CLexer(object):
     keyword_map['__alignof'] = '_ALIGNOF'
     keyword_map['__alignof__'] = '_ALIGNOF'
     keyword_map['__builtin_va_arg'] = 'BUILTIN_VA_ARG'
+    keyword_map['__builtin_offsetof'] = 'OFFSETOF'
     keyword_map['__thread'] = '_THREAD_LOCAL'
     keyword_map.pop('int128', None)
+    keyword_map['__attribute__'] = '__ATTRIBUTE__'
+    keyword_map['__attribute'] = '__ATTRIBUTE__'
+    keyword_map['asm'] = 'ASM'
+    keyword_map['__asm'] = 'ASM'
+    keyword_map['__asm__'] = 'ASM'
 
     ##
     ## All the tokens recognized by the lexer
@@ -174,6 +180,11 @@ class CLexer(object):
         # types with typedef)
         'TYPEID',
         'TYPEOF',
+
+        # GNU attribute specifier keyword (__attribute__ / __attribute)
+        '__ATTRIBUTE__',
+        # GNU asm keyword (asm / __asm / __asm__)
+        'ASM',
 
         # constants
         'INT_CONST_DEC', 'INT_CONST_OCT', 'INT_CONST_HEX', 'INT_CONST_BIN',

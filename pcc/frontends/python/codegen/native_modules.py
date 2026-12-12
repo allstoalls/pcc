@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.symbol_names import identifier_symbol
+
 import os
 from typing import Optional
 
@@ -15,7 +17,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_expr_binding,
-    live_import_global_slot,
+    live_import_name_binding,
 )
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_call
@@ -27,6 +29,10 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 )
 from pcc.frontends.python.codegen.hoist_boxing import (
     function_import_conflict_names,
+)
+from pcc.frontends.python.codegen.self_module_contracts import (
+    PY_AST_FIELD_CONSTRUCTOR_CONTRACT,
+    module_has_contract,
 )
 from pcc.frontends.python.codegen.vthread_effect_analysis import (
     vthread_proven_suspension_module_alias,
@@ -171,6 +177,7 @@ def _is_virtual_thread_export(name: str) -> bool:
         or name == "yield_now"
         or name == "sleep_current"
         or name == "block_current_on_fd"
+        or name == "wait_current_on_fd"
         or name == "readable"
         or name == "writable"
         or name == "tcp_listen"
@@ -210,6 +217,15 @@ _NATIVE_TIME_CALLS = (
 )
 # ``from time import ...`` names resolved natively (``sleep`` only as ``time.sleep``).
 _NATIVE_TIME_IMPORTS = tuple(name for name in _NATIVE_TIME_CALLS if name != "sleep")
+# ``from abc import ...`` names class lowering and the runtime own.
+_ABC_OWNED_NAMES = (
+    "ABC",
+    "ABCMeta",
+    "abstractmethod",
+    "abstractclassmethod",
+    "abstractstaticmethod",
+    "abstractproperty",
+)
 
 class NativeModuleAliasMixin:
     def _extern_user_function_return_ir_type(
@@ -267,7 +283,29 @@ class NativeModuleAliasMixin:
         local_name: str,
         value_kind: str,
     ) -> None:
+        if self._import_stores_compile_time_value(value_kind, local_name):
+            # A module global the import writes, which a later statement
+            # may rebind; reads load it instead of the aliased value.
+            return
         self._native_builtin_value_aliases[local_name] = value_kind
+
+    def _import_stores_compile_time_value(self, qualified: str, local_name: str) -> bool:
+        """Whether a typing or abc import stores ``qualified`` in ``local_name``.
+
+        typing's Generic, Protocol, TypeVar and TYPE_CHECKING, and abc's
+        ABC and ABCMeta have run-time values. When a module-level statement also binds the
+        name, it is a module global rather than a compile-time alias of the
+        value.
+        """
+        if qualified not in ("typing.Generic", "typing.Protocol", "typing.TypeVar", "typing.TYPE_CHECKING",
+                             "abc.ABC", "abc.ABCMeta"):
+            return False
+        return self._compile_time_import_name_is_assigned(local_name)
+
+    def _compile_time_import_name_is_assigned(self, local_name: str) -> bool:
+        """Whether a module-level statement other than the typing or abc
+        import binds ``local_name`` with a computed value."""
+        return hasattr(self, "class_lowering") and local_name in self.class_lowering.module_value_names()
 
     def _clear_native_builtin_value_alias(self, local_name: str) -> None:
         aliases = self._native_builtin_value_aliases
@@ -462,7 +500,7 @@ class NativeModuleAliasMixin:
             return "time." + expr.name
         if (
             isinstance(expr, Attr)
-            and expr.name in ("exit", "getrecursionlimit", "setrecursionlimit")
+            and expr.name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info")
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "sys"
         ):
@@ -484,10 +522,8 @@ class NativeModuleAliasMixin:
         expr: Call,
     ) -> Optional[ir.Value]:
         if builtin_value == "builtins.range":
-            if kwargs:
-                return None
             span = args[0].span if args else None
-            return self._emit_range_value_call(
+            return self._emit_range_object_call(
                 Call(
                     span=span,
                     ty=DynType(name="dyn"),
@@ -498,6 +534,7 @@ class NativeModuleAliasMixin:
                     ),
                     args=args,
                     kwargs=kwargs,
+                    builtin_callee=True,
                 )
             )
         if (
@@ -575,13 +612,6 @@ class NativeModuleAliasMixin:
         if not isinstance(attr.obj, Name):
             return None
         module_name = self._native_builtin_module_for_name(attr.obj.ident)
-        if (
-            module_name is None
-            and attr.name in ("partial", "reduce")
-            and attr.obj.ident == "functools"
-            and attr.obj.ident in getattr(self, "_cpy_module_env", {})
-        ):
-            module_name = "functools"
         if module_name == "time" and attr.name in _NATIVE_TIME_CALLS:
             return self._emit_native_time_call(
                 "time." + attr.name,
@@ -632,6 +662,21 @@ class NativeModuleAliasMixin:
             "math",
             "sys",
         )
+
+    def _native_export_module_in_program(self, module_name: str) -> bool:
+        """Whether ``module_name`` is a module this program compiles.
+
+        The export table can also carry modules that only give a codegen
+        mixin's host class its type context (pipeline_exports' contextual
+        host exports). The program does not contain them, so an import of
+        one is an import of a module the closure leaves out, not a compiled
+        sibling whose initializer the image registers.
+        """
+        native_table = self._native_module_exports
+        if native_table is None or module_name not in native_table:
+            return False
+        program = self._program_module_names
+        return not program or module_name in program
 
     def _is_native_dynamic_module(self, module_name: str) -> bool:
         if self._is_native_builtin_dynamic_module(module_name):
@@ -729,6 +774,8 @@ class NativeModuleAliasMixin:
                 return self._emit_native_module_constant({"value_kind": "int", "value": flag})
         if module_name == "tempfile" and attr_name == "TemporaryDirectory":
             return self._emit_owned_namespace_runtime_value("py_tempdir_type", ())
+        if module_name == "re" and attr_name in ("error", "PatternError"):
+            return self._emit_owned_namespace_runtime_value("py_re_error_type", ())
         if module_name == "tempfile" and attr_name == "mkdtemp":
             return self._emit_owned_namespace_runtime_value("py_tempfile_mkdtemp_function", ())
         if module_name == "tempfile" and attr_name == "NamedTemporaryFile":
@@ -1268,7 +1315,7 @@ class NativeModuleAliasMixin:
         if import_module == "sys":
             return all(
                 attr_name
-                in ("exit", "getrecursionlimit", "setrecursionlimit", "stdin", "stdout", "stderr", "prefix", "base_prefix")
+                in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info", "stdin", "stdout", "stderr", "prefix", "base_prefix")
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "os":
@@ -1413,6 +1460,8 @@ class NativeModuleAliasMixin:
                 attr_name in ("Enum", "IntEnum", "auto")
                 for attr_name, _as_name in stmt.names
             )
+        if import_module == "abc":
+            return all(attr_name in _ABC_OWNED_NAMES for attr_name, _as_name in stmt.names)
         if import_module == "typing":
             return all(
                 attr_name
@@ -1438,6 +1487,18 @@ class NativeModuleAliasMixin:
             stmt,
             import_module,
         ):
+            if import_module == "dataclasses":
+                # A mixed import (``from dataclasses import dataclass,
+                # replace``) keeps its ordinary lowering, which binds no
+                # run-time value for ``replace``
+                # (_filter_runtime_import_from_names); its calls lower
+                # natively like those of a lone import.
+                for attr_name, as_name in stmt.names:
+                    if attr_name == "replace":
+                        self._register_native_builtin_value_alias(
+                            as_name or attr_name,
+                            "dataclasses.replace",
+                        )
             return False
         for attr_name, as_name in stmt.names:
             local_name = as_name or attr_name
@@ -1514,7 +1575,7 @@ class NativeModuleAliasMixin:
                     },
                 )
                 continue
-            if attr_name in ("exit", "getrecursionlimit", "setrecursionlimit") and import_module == "sys":
+            if attr_name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info") and import_module == "sys":
                 self._register_native_builtin_value_alias(local_name, "sys." + attr_name)
                 continue
             if attr_name == "replace" and import_module == "dataclasses":
@@ -1728,6 +1789,12 @@ class NativeModuleAliasMixin:
                     "sys." + attr_name,
                 )
                 continue
+            if attr_name in _ABC_OWNED_NAMES and import_module == "abc":
+                # abc never runs: ABC and ABCMeta are runtime classes; the rest are
+                # consumed by class lowering. Binding the provider's export
+                # instead read a class global its module never initialized.
+                self._register_native_builtin_value_alias(local_name, "abc." + attr_name)
+                continue
             if attr_name in ("Enum", "IntEnum", "auto") and import_module == "enum":
                 self._register_native_builtin_value_alias(
                     local_name,
@@ -1773,7 +1840,7 @@ class NativeModuleAliasMixin:
         func_defs = self._cross_module_func_defs
         extension_modules = self._native_extension_modules()
         identity = self._cross_module_identity_decorators
-        generators = getattr(self, "_generator_func_names", None)
+        generators = self._generator_func_names
         undo.append((
             local_name,
             local_name in self.functions,
@@ -1786,7 +1853,7 @@ class NativeModuleAliasMixin:
             extension_modules.get(local_name),
             local_name in identity,
             identity.get(local_name),
-            generators is not None and local_name in generators,
+            local_name in generators,
         ))
 
     def _restore_function_import_aliases(self, undo: list) -> None:
@@ -1807,12 +1874,11 @@ class NativeModuleAliasMixin:
             _restore_alias_entry(
                 self._cross_module_identity_decorators, name, entry[9], entry[10],
             )
-            generators = getattr(self, "_generator_func_names", None)
-            if generators is not None:
-                if entry[11]:
-                    generators.add(name)
-                else:
-                    generators.discard(name)
+            generators = self._generator_func_names
+            if entry[11]:
+                generators.add(name)
+            else:
+                generators.discard(name)
 
     def _bind_native_cross_module_export(
         self,
@@ -1842,7 +1908,7 @@ class NativeModuleAliasMixin:
                 return True
             semantic_functions.pop(local_name, None)
             sanitised = self._module_symbol_suffix(owning_module)
-            sym = f"user_{sanitised}_{export_name}"
+            sym = f"user_{sanitised}_{identifier_symbol(export_name)}"
             existing = self.module.globals.get(sym)
             if isinstance(existing, ir.Function):
                 fn = existing
@@ -2080,10 +2146,7 @@ class NativeModuleAliasMixin:
         full_name = f"{src_module}.{attr_name}"
         if full_name == getattr(self.ast_module, "name", None):
             return full_name
-        native_table = self._native_module_exports
-        if native_table is None:
-            return None
-        if full_name in native_table:
+        if self._native_export_module_in_program(full_name):
             return full_name
         return None
 
@@ -2094,10 +2157,9 @@ class NativeModuleAliasMixin:
     ) -> bool:
         """Whether ``from src import ...`` touches any native sibling
         export or native sibling submodule."""
-        native_table = self._native_module_exports
-        if native_table is None:
+        if self._native_module_exports is None:
             return False
-        if src_module in native_table:
+        if self._native_export_module_in_program(src_module):
             return True
         for attr_name, _ in stmt.names:
             if self._native_import_from_submodule(src_module, attr_name):
@@ -2120,12 +2182,23 @@ class NativeModuleAliasMixin:
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
                 for export_name, export_info in _native_star_export_items(exports):
-                    self._bind_native_cross_module_export(
+                    bound = self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,
                         attr_name=export_name,
                         info=export_info,
                     )
+                    if (
+                        bound
+                        and self.builder is not None
+                        and export_info.get("kind") == "module_global"
+                    ):
+                        # A star import binds each name to the value the
+                        # module holds when the import runs, as a from-import
+                        # of that name does.
+                        self._copy_native_module_global_import(
+                            export_name, src_module, export_name, export_info,
+                        )
                 if self.builder is not None:
                     self._emit_compiled_module_import_star(src_module)
                 continue
@@ -2150,18 +2223,16 @@ class NativeModuleAliasMixin:
                         full_submodule,
                     )
                     continue
-                if src_module in (self._native_module_exports or {}):
+                if self._native_export_module_in_program(src_module):
                     self._emit_compiled_module_import_from(
                         src_module,
                         [(attr_name, as_name)],
                     )
-                else:
-                    self._import_from_cpython_single(
-                        stmt,
-                        src_module,
-                        attr_name,
-                        as_name,
-                    )
+                    continue
+                if self._emit_unprovided_import_from(
+                    stmt, src_module, [(attr_name, as_name)],
+                ):
+                    return
                 continue
             if self.current_func_def is not None and (
                 info.get("kind") in ("module_global", "constant")
@@ -2190,49 +2261,8 @@ class NativeModuleAliasMixin:
                     self.current_func_def is None
                     and info.get("kind") == "module_global"
                 ):
-                    value_ty = decode_type(
-                        info.get("value_ty", ("dyn",))
-                    ) or DynType(name="dyn")
-                    provider_boxes_int = bool(
-                        info.get("box_int_abi", self._should_box_python_ints())
-                    )
-                    if isinstance(value_ty, IntType):
-                        source_ir_ty = self._abi_ir_type(value_ty, box_int_abi=provider_boxes_int)
-                    elif self._is_object(value_ty):
-                        source_ir_ty = _CSTR
-                    else:
-                        source_ir_ty = self._storage_ir_type(value_ty)
-                    source_symbol = self._module_global_symbol_name(
-                        info.get("owning_module", src_module),
-                        info.get("export_name", attr_name),
-                    )
-                    source_gv = self.module.globals.get(source_symbol)
-                    if not isinstance(source_gv, ir.GlobalVariable):
-                        source_gv = ir.GlobalVariable(
-                            self.module,
-                            source_ir_ty,
-                            name=source_symbol,
-                        )
-                        source_gv.linkage = "external"
-                    local_gv, local_ty = self._module_globals[local_name]
-                    imported_value = self.builder.load(
-                        source_gv,
-                        name=self._fresh("native.import.global." + local_name),
-                    )
-                    if not self._ir_type_matches(
-                        local_gv.value_type,
-                        source_gv.value_type,
-                    ):
-                        imported_value = self._bridge_cross_module_int_global(
-                            imported_value,
-                            local_gv.value_type,
-                            src_module,
-                            attr_name,
-                        )
-                    self._store_module_global_root_value(
-                        local_gv,
-                        imported_value,
-                        declared_ty=local_ty,
+                    self._copy_native_module_global_import(
+                        local_name, src_module, attr_name, info,
                     )
                 if (
                     self.current_func_def is None
@@ -2248,18 +2278,76 @@ class NativeModuleAliasMixin:
                         [(attr_name, as_name)],
                     )
                 continue
-            if src_module in (self._native_module_exports or {}):
+            if self._native_export_module_in_program(src_module):
                 self._emit_compiled_module_import_from(
                     src_module,
                     [(attr_name, as_name)],
                 )
-            else:
-                self._import_from_cpython_single(
-                    stmt,
-                    src_module,
-                    attr_name,
-                    as_name,
-                )
+                continue
+            if self._emit_unprovided_import_from(
+                stmt, src_module, [(attr_name, as_name)],
+            ):
+                return
+
+    def _copy_native_module_global_import(
+        self,
+        local_name: str,
+        src_module: str,
+        attr_name: str,
+        info: dict,
+    ) -> None:
+        """Store a sibling's module-global value in this module's binding of
+        ``local_name`` where the import statement runs.
+
+        The provider's own storage is the extern ``.modvar`` global of its
+        export. An int it stores in the other representation (raw ``i64``
+        versus boxed object) is bridged here
+        (_bridge_cross_module_int_global).
+        """
+        value_ty = decode_type(
+            info.get("value_ty", ("dyn",))
+        ) or DynType(name="dyn")
+        provider_boxes_int = bool(
+            info.get("box_int_abi", self._should_box_python_ints())
+        )
+        if isinstance(value_ty, IntType):
+            source_ir_ty = self._abi_ir_type(value_ty, box_int_abi=provider_boxes_int)
+        elif self._is_object(value_ty):
+            source_ir_ty = _CSTR
+        else:
+            source_ir_ty = self._storage_ir_type(value_ty)
+        source_symbol = self._module_global_symbol_name(
+            info.get("owning_module", src_module),
+            info.get("export_name", attr_name),
+        )
+        source_gv = self.module.globals.get(source_symbol)
+        if not isinstance(source_gv, ir.GlobalVariable):
+            source_gv = ir.GlobalVariable(
+                self.module,
+                source_ir_ty,
+                name=source_symbol,
+            )
+            source_gv.linkage = "external"
+        local_gv, local_ty = self._module_globals[local_name]
+        imported_value = self.builder.load(
+            source_gv,
+            name=self._fresh("native.import.global." + local_name),
+        )
+        if not self._ir_type_matches(
+            local_gv.value_type,
+            source_gv.value_type,
+        ):
+            imported_value = self._bridge_cross_module_int_global(
+                imported_value,
+                local_gv.value_type,
+                src_module,
+                attr_name,
+            )
+        self._store_module_global_root_value(
+            local_gv,
+            imported_value,
+            declared_ty=local_ty,
+        )
 
     def _register_native_module_constant(
         self,
@@ -2448,10 +2536,7 @@ class NativeModuleAliasMixin:
         module_name: str,
         attr_name: str,
     ) -> ir.GlobalVariable:
-        slots = getattr(self, "_native_module_attr_globals", None)
-        if slots is None:
-            self._native_module_attr_globals = {}
-            slots = self._native_module_attr_globals
+        slots = self._native_module_attr_globals
         key = (module_name, attr_name)
         existing = slots.get(key)
         if existing is not None:
@@ -2473,10 +2558,7 @@ class NativeModuleAliasMixin:
         module_name: str,
         attr_name: str,
     ) -> Optional[ir.GlobalVariable]:
-        slots = getattr(self, "_native_module_attr_globals", None)
-        if slots is None:
-            return None
-        return slots.get((module_name, attr_name))
+        return self._native_module_attr_globals.get((module_name, attr_name))
 
     def _emit_native_module_attr_load(
         self,
@@ -2568,7 +2650,7 @@ class NativeModuleAliasMixin:
         """Return ``(module_name, export_info)`` for ``alias.attr`` when
         ``alias`` names a native sibling submodule or a literal dynamic
         import of one."""
-        if not for_guard and live_import_global_slot(self, alias_name) is not None:
+        if not for_guard and live_import_name_binding(self, alias_name):
             return None
         module_name = self._native_module_aliases.get(alias_name)
         if module_name is None:
@@ -2687,14 +2769,36 @@ class NativeModuleAliasMixin:
         return None
 
     def _native_literal_dunder_import_module(self, expr: Expr) -> Optional[str]:
-        """Return the native module named by literal one-arg ``__import__``."""
+        """Return the native module named by literal one-arg ``__import__``.
+
+        A module the program compiles is not one: see
+        _dunder_import_runs_compiled_module.
+        """
         if not isinstance(expr, Call) or expr.kwargs or len(expr.args) != 1:
             return None
         if isinstance(expr.func, Name) and expr.func.ident == "__import__":
             arg = expr.args[0]
-            if isinstance(arg, StrLit) and self._is_native_dynamic_module(arg.value):
+            if (
+                isinstance(arg, StrLit)
+                and self._is_native_dynamic_module(arg.value)
+                and not self._dunder_import_runs_compiled_module(arg.value)
+            ):
                 return arg.value
         return None
+
+    def _dunder_import_runs_compiled_module(self, module_name: str) -> bool:
+        """Whether literal ``__import__(module_name)`` imports at run time.
+
+        A module this program compiles has an initializer the image
+        registers.  The runtime import (py_builtin_import) runs it once and
+        returns the module object, as CPython's ``__import__`` does.  The
+        compile-time module shortcut skipped the initializer, and as a value
+        it was the module's name, a str.
+        """
+        if self._is_native_builtin_dynamic_module(module_name):
+            return False
+        program = self._program_module_names
+        return bool(program) and module_name in program
 
     def _native_module_name_for_object_expr(self, expr: Expr) -> Optional[str]:
         if live_import_expr_binding(self, expr):
@@ -2780,10 +2884,12 @@ class NativeModuleAliasMixin:
                     f".pcc.compiled.value.module.{module_name}",
                 )
             )
-            value = self.builder.call(
-                self.runtime["py_module_attr_get"],
-                [module_name_ptr, self._attr_name_ptr(attr_name)],
-                name=self._fresh(f"compiled.module.value.{attr_name}"),
+            value = self._emit_module_attr_get(
+                module_name,
+                attr_name,
+                module_name_ptr,
+                self._attr_name_ptr(attr_name),
+                self._fresh(f"compiled.module.value.{attr_name}"),
             )
             self._emit_attribute_error_if_null(value, attr_name, None)
             return value
@@ -2834,10 +2940,12 @@ class NativeModuleAliasMixin:
                     f".hasattr.module.{module_name}",
                 )
             )
-            value = self.builder.call(
-                self.runtime["py_module_attr_get"],
-                [module_name_ptr, self._attr_name_ptr(attr_name)],
-                name=self._fresh("hasattr.module.value"),
+            value = self._emit_module_attr_get(
+                module_name,
+                attr_name,
+                module_name_ptr,
+                self._attr_name_ptr(attr_name),
+                self._fresh("hasattr.module.value"),
             )
             # Do not rebind the earlier Python ``bool`` named ``present`` to
             # an LLVM ``i1`` value.  The host compiler tolerates that mixed
@@ -3129,40 +3237,32 @@ class NativeModuleAliasMixin:
         if attr_name == "getmro":
             return self._emit_inspect_getmro(expr)
         if attr_name in ("isfunction", "isclass", "ismethod"):
-            target = expr.args[0]
-            if attr_name == "isfunction":
-                is_func = self._inspect_funcdef_for_expr(target) is not None
-                if not is_func and isinstance(target, Attr):
+            # Answer at compile time only what the source proves: a def of
+            # this module, a native module's exported function or a class
+            # of this module. Any other value (an imported module's
+            # function, a builtin type, a bound method) is asked at run
+            # time through the inspect module's own predicate.
+            target = expr.args[0] if len(expr.args) == 1 else None
+            known = None
+            if attr_name == "isfunction" and target is not None:
+                if self._inspect_funcdef_for_expr(target) is not None:
+                    known = True
+                elif isinstance(target, Attr):
                     export = self._native_module_object_export_info(
                         target.obj,
                         target.name,
                     )
-                    is_func = export is not None and export[1].get("kind") == "function"
-                return self.builder.call(
-                    self.runtime["py_bool_from_bit"],
-                    [
-                        ir.Constant(
-                            _I32,
-                            1 if is_func else 0,
-                        )
-                    ],
-                    name=self._fresh("inspect.isfunction"),
-                )
-            if attr_name == "isclass":
-                is_cls = (
-                    isinstance(target, Name)
-                    and target.ident in self.class_lowering.classes
-                )
-                return self.builder.call(
-                    self.runtime["py_bool_from_bit"],
-                    [ir.Constant(_I32, 1 if is_cls else 0)],
-                    name=self._fresh("inspect.isclass"),
-                )
-            is_method = isinstance(target, Attr) and not isinstance(target.obj, Name)
+                    if export is not None:
+                        known = export[1].get("kind") == "function"
+            elif attr_name == "isclass" and target is not None:
+                if isinstance(target, Name) and target.ident in self.class_lowering.classes:
+                    known = True
+            if known is None:
+                return None
             return self.builder.call(
                 self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 1 if is_method else 0)],
-                name=self._fresh("inspect.ismethod"),
+                [ir.Constant(_I32, 1 if known else 0)],
+                name=self._fresh("inspect." + attr_name),
             )
         if attr_name not in ("getdoc", "isfunction"):
             return None
@@ -3254,7 +3354,7 @@ class NativeModuleAliasMixin:
             ".class."
             + self._module_symbol_suffix(owning_module)
             + "."
-            + export_name
+            + identifier_symbol(export_name)
         )
 
         # We need to find if this class is already registered under ANY key.
@@ -3416,11 +3516,8 @@ class NativeModuleAliasMixin:
                 "py_instance_new", (cls,), result_slot=output, span=span,
             )
             if init_fn is not None:
-                token = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_acquire"],
-                    [self._as_gc_ptr(output)],
-                    name=self._fresh("native.constructor.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 self._slot_call_check_status(token, "constructor receiver lease", span)
                 self._try_err_block = self._slot_call_cleanup_block(
                     tuple(roots), target, ((output, token),),
@@ -3434,11 +3531,8 @@ class NativeModuleAliasMixin:
                 self._emit_direct_method_call(
                     init_fn, receiver, init_info, "__init__", args,
                 )
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"],
-                    [self._as_gc_ptr(output), token],
-                    name=self._fresh("native.constructor.release"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 self._slot_call_check_status(released, "constructor receiver lease release", span)
@@ -3564,7 +3658,7 @@ class NativeModuleAliasMixin:
         owning_module = info.get("owning_module", owning_module)
         func_name = info.get("export_name", func_name)
         sanitised = self._module_symbol_suffix(owning_module)
-        sym = f"user_{sanitised}_{func_name}"
+        sym = f"user_{sanitised}_{identifier_symbol(func_name)}"
         existing = self.module.globals.get(sym)
         if isinstance(existing, ir.Function):
             fn = existing
@@ -3657,6 +3751,10 @@ class NativeModuleAliasMixin:
             if (builtin_module is not None
                     and native_builtin_dispatch_owns(builtin_module, attr.name)):
                 owned = self._emit_native_builtin_module_call(expr)
+                if owned is None and builtin_module == "weakref":
+                    owned = self._emit_native_weakref_call(expr)
+                if owned is None and builtin_module == "shutil":
+                    owned = self._emit_native_shutil_call(expr)
                 if owned is not None:
                     return owned
         if live_import_expr_binding(self, attr.obj):
@@ -3801,7 +3899,7 @@ class NativeModuleAliasMixin:
                 + "\n"
             )
         if (
-            module_name == "pcc.frontends.python.py_ast"
+            module_has_contract(module_name, PY_AST_FIELD_CONSTRUCTOR_CONTRACT)
             and len(expr.args) + len(expr.kwargs)
             >= len(tuple(class_info.field_names))
         ):
@@ -3875,7 +3973,7 @@ class NativeModuleAliasMixin:
         alias_name = attr.obj.ident
         export = self._native_builtin_compiled_export_info(alias_name, attr.name)
         if export is None:
-            return None
+            return self._maybe_emit_own_builtin_provider_call(expr)
         module_name, _info = export
         aliases = self._native_module_aliases
         had_old = alias_name in aliases
@@ -3888,6 +3986,39 @@ class NativeModuleAliasMixin:
                 aliases[alias_name] = old_module
             else:
                 aliases.pop(alias_name, None)
+
+    def _maybe_emit_own_builtin_provider_call(self, expr: Call) -> Optional[ir.Value]:
+        """``alias.f(...)`` in a builtin's own provider, as its own ``f``.
+
+        Inside pcc/stdlib/shutil.py ``import shutil as _native_shutil`` binds
+        the native builtin, not the provider's module object
+        (_imports_own_native_builtin), and builtin dispatch lowers only the
+        calls it owns. Under pcc the module that alias names is this provider,
+        so a call no native lowering takes runs the provider's own top-level
+        definition. Its hosted-CPython fallbacks
+        (``if _hosted(): return _native_shutil.copyfile(...)``) then compile to
+        that never-taken native call rather than to a libpython bridge, which
+        would turn the whole function into a no-libpython stub.
+        """
+        attr = expr.func
+        module_name = self._native_builtin_module_for_name(attr.obj.ident)
+        if module_name is None or not self._imports_own_native_builtin(module_name):
+            return None
+        fd = None
+        for stmt in self.ast_module.body:
+            if isinstance(stmt, FuncDef) and stmt.name == attr.name:
+                fd = stmt
+        fn = self.functions.get(attr.name)
+        if (fd is None or fn is None or fd.is_async or fd.decorators
+                or fd.name in self._generator_func_names):
+            return None
+        return self._emit_direct_user_function_call(
+            display_name=attr.name,
+            fn=fn,
+            ast_func_def=fd,
+            args=expr.args,
+            kwargs=expr.kwargs,
+        )
 
 
 __all__ = ["NativeModuleAliasMixin"]

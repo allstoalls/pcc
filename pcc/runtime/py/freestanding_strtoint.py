@@ -1,4 +1,4 @@
-"""Freestanding C-locale ``strtol``/``strtoul`` owners.
+"""Freestanding 64-bit C-locale integer conversion owners.
 
 The production Python runtime exposes these names to C-API consumers, but a
 Linux zero-libc artifact cannot delegate them to glibc.  This module owns the
@@ -140,4 +140,14 @@ def strtol(text, endptr, base: i64) -> i64:
 
 @c_abi_typed_export("strtoul", "i64", ("ptr", "ptr", "i32"))
 def strtoul(text, endptr, base: i64) -> i64:
+    return _parse(text, endptr, base, 1)
+
+
+@c_abi_typed_export("strtoll", "i64", ("ptr", "ptr", "i32"))
+def strtoll(text, endptr, base: i64) -> i64:
+    return _parse(text, endptr, base, 0)
+
+
+@c_abi_typed_export("strtoull", "i64", ("ptr", "ptr", "i32"))
+def strtoull(text, endptr, base: i64) -> i64:
     return _parse(text, endptr, base, 1)

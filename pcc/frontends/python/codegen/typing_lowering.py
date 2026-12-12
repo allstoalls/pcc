@@ -35,12 +35,30 @@ _TYPING_METADATA_ALIAS_VALUES = frozenset(
 
 
 class TypingProtocolMixin:
+    def _emit_typing_runtime_value(self, qualified, expr):
+        """typing.Generic, typing.Protocol or typing.TypeVar as a value: the
+        owned _typing module's object (py_typing_attr), a new reference.
+        typing is resolved at compile time and its provider never runs."""
+        return self._emit_owned_namespace_runtime_value(
+            "py_typing_attr", (self._attr_name_ptr(qualified[len("typing."):]),), expr,
+        )
+
     def _typing_type_alias_annotation(self, annotation: object) -> bool:
         return (
             getattr(annotation, "name", None) == "TypeAlias"
             and self._native_builtin_value_aliases.get("TypeAlias")
             == "typing.TypeAlias"
         )
+
+    def _typing_compile_time_typevar(self, target_ident: str, expr: Expr) -> bool:
+        """Whether ``target = TypeVar(...)`` stays compile-time only: its
+        bound, constraints or default name a typing form without a run-time
+        value (pipeline_exports.compile_time_typevar_names)."""
+        if not isinstance(expr, Call):
+            return False
+        if self.class_lowering._typing_marker(expr.func) != "typing.TypeVar":
+            return False
+        return target_ident in self.class_lowering._typing_compile_time_names()[2]
 
     def _typing_typevar_name(self, expr: Expr) -> Optional[str]:
         if not isinstance(expr, Call) or len(expr.args) != 1:

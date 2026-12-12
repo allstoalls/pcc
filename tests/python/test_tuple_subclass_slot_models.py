@@ -34,6 +34,7 @@ class TupleMemory(Memory):
             'pcc_gc_note_relocation_read':lambda obj:obj,
             'pcc_capi_is_cext_type_tag':lambda tag:0,
             'pcc_gc_pin':self.pin, 'pcc_gc_take_pinned_slot':self.take,
+            'pcc_gc_take_slot':self.take_slot,
             'py_tuple_new':self.new_tuple, 'py_tuple_len':lambda obj:self.read(obj,16),
             'py_tuple_set_item':self.tuple_set,
             'py_list_new':self.new_list, 'py_list_append':self.list_append,
@@ -102,6 +103,13 @@ class TupleMemory(Memory):
     def pin(self,obj):
         if isinstance(obj,Object):
             assert obj.alive;obj.leases+=1;obj.fields[12]=(obj.fields.get(12) or 0)|64
+
+    def take_slot(self,slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        value=self.read(slot,0);self.write(slot,0,None)
+        if isinstance(value,Object):
+            assert value.alive
+        return value
 
     def take(self,slot,prior):
         value=self.read(slot,0);self.write(slot,0,None)
@@ -434,8 +442,13 @@ class SelectionMemory(TupleViewMemory):
         return bound
 
     def builtin_type(self,tag):
-        assert tag==abi.PY_TYPE_TUPLE
-        result=self.global_value('pcc_type_cls_tuple');self.retain(result);return result
+        # An int, bool or float receiver (a foreign __new__ result) resolves
+        # to its own builtin class as well; the model makes each on demand.
+        name={abi.PY_TYPE_TUPLE:'tuple',abi.PY_TYPE_INT:'int',
+              abi.PY_TYPE_BOOL:'bool',abi.PY_TYPE_FLOAT:'float'}[tag]
+        if self.global_value('pcc_type_cls_'+name) is None:
+            self.global_addr('pcc_type_cls_'+name).fields[0]=self.klass(name,[])
+        result=self.global_value('pcc_type_cls_'+name);self.retain(result);return result
 
     def issubclass(self,child,parent):
         assert child.alive and parent.alive
@@ -710,11 +723,12 @@ def test_canonical_tuple_failure_never_publishes_partial_class(failure):
     assert memory.error is not None and not memory.locked and not memory.frame_handles
 
 
-def test_canonical_tuple_warm_read_occurs_after_moving_mutex_acquisition():
+def test_canonical_tuple_warm_read_occurs_after_mutex_acquisition():
     memory=CanonicalTupleMemory('mutex_lock',warm=True)
     old=memory.global_value('pcc_type_cls_tuple')
     result=memory.ns['py_tuple_type_new']()
-    assert memory.moves>0 and result is not old and result.alive
+    # One collector: the mutex's collection point moves nothing (item 2 (d)).
+    assert memory.collections>0 and memory.moves==0 and result is old and result.alive
     assert result is memory.global_value('pcc_type_cls_tuple') and memory.initializations==0
     assert not memory.locked and not memory.frame_handles
 

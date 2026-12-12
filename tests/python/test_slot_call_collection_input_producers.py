@@ -51,8 +51,11 @@ def test_dynamic_dictionary_view_preserves_override_dispatch(method):
     text = _function(_emit('def probe(item):\n    return list(item.' + method + '())\n'))
     assert '@py_obj_type_tag(' in text
     assert '@py_dict_' + method + '(' in text
-    assert '@py_obj_getattr(' in text
-    assert '@py_obj_call_slots(' in text
+    # Since b69540947 the generic arm loads the method, as CPython's
+    # LOAD_ATTR method form does, instead of binding it with getattr.
+    assert '@py_obj_load_method(' in text
+    assert '@py_obj_call_loaded_method(' in text
+    assert '@py_obj_getattr(' not in text
     assert '@py_obj_call_method(' not in text
 
 

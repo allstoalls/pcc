@@ -177,23 +177,25 @@ typedef struct bufferinfo {
  * sets it. PyTypeObject embeds PyVarObject ob_base, so tp_* shift one pointer —
  * the PyTypeObject layout mirror in py_capi_shim.c is kept in sync. Validated:
  * import-critical 10/10, hand-written 98%, type bridge 25 passed, self-host
- * bootstrap fixpoint (see investigation). */
+ * bootstrap fixpoint (see investigation).
+ * As in CPython, PyObject_HEAD is one `PyObject ob_base` member, so extensions
+ * spell `self->ob_base.ob_type` and `&self->ob_base` (a PyObject *); the
+ * layout is unchanged (pcc header, then ob_type). */
 #ifndef PyObject_HEAD
-#define PyObject_HEAD PyObjectHeader ob_base; struct _typeobject *ob_type;
+#define PyObject_HEAD PyObject ob_base;
 #endif
 typedef struct {
-    PyObjectHeader ob_base;
-    struct _typeobject *ob_type;
+    PyObject ob_base;
     Py_ssize_t ob_size;
 } PyVarObject;
 #ifndef PyObject_VAR_HEAD
 #define PyObject_VAR_HEAD PyVarObject ob_base;
 #endif
 #ifndef PyObject_HEAD_INIT
-#define PyObject_HEAD_INIT(type) { 1, 0, 0 }, (type),
+#define PyObject_HEAD_INIT(type) { { 1, 0, 0 }, (type) },
 #endif
 #ifndef PyVarObject_HEAD_INIT
-#define PyVarObject_HEAD_INIT(type, size) { { 1, 0, 0 }, (type), (size) },
+#define PyVarObject_HEAD_INIT(type, size) { PyObject_HEAD_INIT(type) (size) },
 #endif
 
 typedef struct PyMethodDef {
@@ -429,11 +431,22 @@ typedef struct PyType_Spec {
     PyType_Slot *slots;
 } PyType_Spec;
 
+/* CPython 3.14 typeslots.h values; PyType_FromSpec and PyType_GetSlot in
+ * pcc/runtime/py/py_capi_type_runtime.py key on these numbers. */
+#define Py_mp_ass_subscript 3
+#define Py_mp_length 4
+#define Py_mp_subscript 5
+#define Py_sq_ass_item 39
+#define Py_sq_contains 41
+#define Py_sq_item 44
+#define Py_sq_length 45
 #define Py_tp_base 48
+#define Py_tp_bases 49
 #define Py_tp_call 50
 #define Py_tp_clear 51
 #define Py_tp_dealloc 52
 #define Py_tp_doc 56
+#define Py_tp_getattro 58
 #define Py_tp_hash 59
 #define Py_tp_init 60
 #define Py_tp_iter 62
@@ -442,10 +455,13 @@ typedef struct PyType_Spec {
 #define Py_tp_new 65
 #define Py_tp_repr 66
 #define Py_tp_richcompare 67
+#define Py_tp_setattro 69
 #define Py_tp_str 70
 #define Py_tp_traverse 71
 #define Py_tp_members 72
 #define Py_tp_getset 73
+#define Py_tp_free 74
+#define Py_tp_finalize 80
 
 #define METH_VARARGS 0x0001
 /* PyInit must stay EXPORTED so the no-libpython loader's dlsym finds it. numpy
@@ -565,7 +581,7 @@ extern PyTypeObject PyType_Type, PyBaseObject_Type, PyTuple_Type, PyList_Type,
     PyBytes_Type, PyByteArray_Type, PySet_Type, PyFrozenSet_Type, PySlice_Type,
     PyComplex_Type, PyModule_Type, PyFunction_Type, PyCFunction_Type,
     PyMemberDescr_Type, PyGetSetDescr_Type, PyMethodDescr_Type,
-    PyDictProxy_Type, PyMemoryView_Type;
+    PyDictProxy_Type, PyMemoryView_Type, PyEllipsis_Type;
 
 /* --- numpy full-core long-tail C-API decls (B-P0-PKG, 2026-05-29). */
 PyObject *_PyDict_GetItem_KnownHash(PyObject *mp, PyObject *key, Py_hash_t hash);
@@ -577,12 +593,17 @@ int PySlice_GetIndices(PyObject *r, Py_ssize_t length,
                        Py_ssize_t *start, Py_ssize_t *stop, Py_ssize_t *step);
 int PySlice_GetIndicesEx(PyObject *r, Py_ssize_t length, Py_ssize_t *start,
                          Py_ssize_t *stop, Py_ssize_t *step, Py_ssize_t *slicelen);
+int PySlice_Unpack(PyObject *slice, Py_ssize_t *start, Py_ssize_t *stop, Py_ssize_t *step);
 PyObject *PyUnicode_Format(PyObject *format, PyObject *args);
 PyObject *PyUnicode_AsLatin1String(PyObject *unicode);
 PyObject *PyContextVar_New(const char *name, PyObject *def);
 PyObject *PyModuleDef_Init(PyModuleDef *def);
 double PyOS_string_to_double(const char *s, char **endptr, PyObject *overflow_exc);
 unsigned long PyType_GetFlags(PyTypeObject *type);
+/* CPython's non-limited object.h defines this inline; there is no symbol. */
+static inline int PyType_HasFeature(PyTypeObject *type, unsigned long feature) {
+    return (PyType_GetFlags(type) & feature) != 0;
+}
 void *PyType_GetSlot(PyTypeObject *type, int slot);
 int PyArg_UnpackTuple(PyObject *args, const char *name, Py_ssize_t min,
                        Py_ssize_t max, ...);
@@ -590,6 +611,9 @@ PyObject *_PyObject_GC_New(PyTypeObject *type);
 void PyObject_GC_Track(void *op);
 void PyObject_GC_UnTrack(void *op);
 void PyObject_GC_Del(void *op);
+void PyObject_CallFinalizer(PyObject *self);
+int PyObject_CallFinalizerFromDealloc(PyObject *self);
+int PyObject_GC_IsFinalized(PyObject *op);
 #ifndef PyObject_GC_New
 #define PyObject_GC_New(type, typeobj) ((type *)_PyObject_GC_New(typeobj))
 #endif
@@ -648,6 +672,8 @@ void PyEval_RestoreThread(PyThreadState *tstate);
 #define Py_UNBLOCK_THREADS _save = PyEval_SaveThread();
 
 PyObject *PyImport_Import(PyObject *name);
+PyObject *PyImport_ImportModuleLevel(const char *name, PyObject *globals, PyObject *locals,
+                                     PyObject *fromlist, int level);
 /* 'O&' arg-parse converter return code requesting cleanup (CPython value). */
 #ifndef Py_CLEANUP_SUPPORTED
 #define Py_CLEANUP_SUPPORTED 0x20000
@@ -663,6 +689,7 @@ int PyObject_AsFileDescriptor(PyObject *o);
 int PyType_Ready(PyTypeObject *type);
 void PyType_Modified(PyTypeObject *type);
 PyObject *PyType_FromSpec(PyType_Spec *spec);
+PyObject *PyType_FromSpecWithBases(PyType_Spec *spec, PyObject *bases);
 PyObject *PyType_FromModuleAndSpec(
     PyObject *module,
     PyType_Spec *spec,
@@ -675,6 +702,8 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 
 /* tp_flags bits (CPython values) */
 #define Py_TPFLAGS_DEFAULT 0UL
+/* Ignored since 3.8: tp_finalize is used whenever it is set. */
+#define Py_TPFLAGS_HAVE_FINALIZE (1UL << 0)
 #define Py_TPFLAGS_SEQUENCE (1UL << 5)
 #define Py_TPFLAGS_HEAPTYPE (1UL << 9)
 #define Py_TPFLAGS_BASETYPE (1UL << 10)
@@ -795,6 +824,7 @@ PyObject *PyMethod_New(PyObject *func, PyObject *self);
 PyObject *PySeqIter_New(PyObject *seq);
 int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 PyObject *PyContextVar_Set(PyObject *var, PyObject *value);
+PyObject *PyBytes_FromFormat(const char *format, ...);
 PyObject *PyBytes_FromFormatV(const char *format, va_list vargs);
 long PyOS_strtol(const char *str, char **ptr, int base);
 unsigned long PyOS_strtoul(const char *str, char **ptr, int base);
@@ -1005,6 +1035,7 @@ PyObject *PyUnicode_FromObject(PyObject *obj);
 PyObject *PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar);
 PyObject *PyUnicode_FromFormat(const char *format, ...);
 PyObject *PyUnicode_FromFormatV(const char *format, va_list vargs);
+PyObject *PyUnicode_Join(PyObject *separator, PyObject *seq);
 PyObject *PyUnicode_InternFromString(const char *value);
 PyObject *PyUnicode_FromKindAndData(int kind, const void *buffer, Py_ssize_t size);
 PyObject *PyUnicode_FromOrdinal(int ordinal);
@@ -1098,6 +1129,7 @@ int PyObject_HasAttrStringWithError(PyObject *obj, const char *attr);
 int PyObject_IsTrue(PyObject *obj);
 int PyObject_Not(PyObject *obj);
 Py_hash_t PyObject_Hash(PyObject *obj);
+Py_hash_t PyObject_HashNotImplemented(PyObject *obj);
 int PyCallable_Check(PyObject *obj);
 PyObject *PyObject_Str(PyObject *obj);
 PyObject *PyObject_Repr(PyObject *obj);
@@ -1223,6 +1255,9 @@ int PySet_Check(PyObject *obj);
 int PySet_CheckExact(PyObject *obj);
 int PyAnySet_Check(PyObject *obj);
 int PyAnySet_CheckExact(PyObject *obj);
+PyObject *PyFrozenSet_New(PyObject *iterable);
+int PyFrozenSet_Check(PyObject *obj);
+int PyFrozenSet_CheckExact(PyObject *obj);
 #define PySet_GET_SIZE(obj) PySet_Size((obj))
 
 PyObject *PyBytes_FromString(const char *value);
@@ -1234,6 +1269,14 @@ int PyBytes_Check(PyObject *obj);
 int PyBytes_CheckExact(PyObject *obj);
 #define PyBytes_AS_STRING(obj) PyBytes_AsString((obj))
 #define PyBytes_GET_SIZE(obj) PyBytes_Size((obj))
+PyObject *PyBytes_FromObject(PyObject *obj);
+
+int PyByteArray_Check(PyObject *obj);
+int PyByteArray_CheckExact(PyObject *obj);
+char *PyByteArray_AsString(PyObject *obj);
+Py_ssize_t PyByteArray_Size(PyObject *obj);
+#define PyByteArray_AS_STRING(obj) PyByteArray_AsString((obj))
+#define PyByteArray_GET_SIZE(obj) PyByteArray_Size((obj))
 
 int PyArg_ParseTuple(PyObject *args, const char *format, ...);
 int PyArg_ParseTupleAndKeywords(
@@ -1315,6 +1358,8 @@ PyObject *PySequence_Tuple(PyObject *obj);
 PyObject *PyModule_Create2(PyModuleDef *def, int api_version);
 PyObject *PyModule_GetDict(PyObject *module);
 void *PyModule_GetState(PyObject *module);
+PyModuleDef *PyModule_GetDef(PyObject *module);
+PyObject *PyState_FindModule(PyModuleDef *def);
 int PyModule_AddObject(PyObject *module, const char *name, PyObject *value);
 int PyModule_AddObjectRef(PyObject *module, const char *name, PyObject *value);
 int PyModule_Add(PyObject *module, const char *name, PyObject *value);

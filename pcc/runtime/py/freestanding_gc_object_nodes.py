@@ -3,10 +3,14 @@
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i64,
+    atomic_rmw_i64,
+    define_thread_local_i32,
     free,
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -15,6 +19,7 @@ from pcc.unsafe import (
     null,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     store_i32,
     store_i64,
     store_ptr,
@@ -28,27 +33,58 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 # Internal object-node tail: i64 foreign-address lease count at byte 80.
 # This is not a PyObjectHeader field. Live promotion state never resets it.
+# freeing@32: 0 active, 1 retired, negative = scalar-sweep batch token owner.
+# Pending scalar nodes are detached/indexed; next@16, prev@40 and young-next@64
+# belong to their retirement chain. Their first-death live debit already ran.
+#
+# An object-family cell's node is its record in the slab's record array
+# (pcc_allocator_object_node_record_ensure), with the index key just past the node
+# (freestanding_gc_index_table). A record is never pooled or freed: release
+# returns it to its cell, which registers the next object allocated there.
+# Records are not on the object list: word 24 of a record names its span
+# (NODE_RECORD_SPAN), and walks reach records through the allocator's
+# record spans. Every other object's node comes from the pool below or from
+# malloc, has word 24 NULL and is on the object list.
+NODE_RECORD_SPAN = 24
+# The allocator's OBJECT_NODE_RECORD_BYTES.
+OBJECT_NODE_RECORD_BYTES = 96
+# The record's index key (freestanding_gc_index_table RECORD_INDEX_KEY).
+RECORD_INDEX_KEY = 88
+# The allocator's object span descriptor (freestanding_allocator): its cell
+# count, its record array (SPAN_NODE_RECORDS_OFFSET) and the next span with
+# records (SPAN_RECORD_NEXT_OFFSET). A walk reads them directly: every step
+# of every collector pass used to call the allocator three times for them.
+SPAN_CELL_COUNT = 24
+SPAN_NODE_RECORDS = 48
+SPAN_RECORD_NEXT = 56
 
-pcc_gc_object_index_find = extern("pcc_gc_object_index_find", (c_ptr,), c_ptr)
-pcc_gc_object_node_is_active = extern(
-    "pcc_gc_object_node_is_active", (c_ptr,), c_int64
-)
-
-
-@c_abi_export("pcc_gc_object_list_head")
-def pcc_gc_object_list_head() -> c_ptr:
-    return global_load_ptr("pcc_gc_object_head")
 
 
 @c_abi_export("pcc_gc_object_set_list_head")
 def pcc_gc_object_set_list_head(head: c_ptr) -> None:
     global_store_ptr("pcc_gc_object_head", head)
-    revision: i64 = load_i64(global_addr("pcc_gc_object_list_revision"), 0)
-    if revision == 9223372036854775807:
-        revision = 1
-    else:
-        revision = revision + 1
-    store_i64(global_addr("pcc_gc_object_list_revision"), 0, revision)
+    pcc_gc_object_list_revision_bump()
+
+
+@c_abi_export("pcc_gc_object_list_revision_bump")
+def pcc_gc_object_list_revision_bump() -> None:
+    """Note that the set of walked objects changed: a node was linked or
+    unlinked, or a cell record registered or retired. Resumable walks and
+    remap contexts compare this revision to detect a freed (and possibly
+    reused) object, so records bump it exactly as list nodes do. A record
+    registers without the graph lock, so the bump is atomic; readers only
+    compare it for equality.
+
+    Only GC4's remap and retirement contexts and the promotion worklist's
+    cursor read it: GC1-GC3 skip the bump, which every allocating thread
+    paid on one shared line, while no promotion is queued."""
+    if (
+        ptr_is_null(global_load_ptr('pcc_gc_backend3_promotion_head')) != 0
+    ):
+        return
+    atomic_rmw_i64(
+        "add", global_addr("pcc_gc_object_list_revision"), 0, 1, "relaxed"
+    )
 
 
 @c_abi_export("pcc_gc_trace_cursor_load")
@@ -86,11 +122,6 @@ def pcc_gc_object_node_set_next(node: c_ptr, nxt: c_ptr) -> None:
     store_ptr(node, 16, nxt)
 
 
-@c_abi_export("pcc_gc_object_node_minor_block")
-def pcc_gc_object_node_minor_block(node: c_ptr) -> c_ptr:
-    return load_ptr(node, 24)
-
-
 @c_abi_export("pcc_gc_object_node_freeing")
 def pcc_gc_object_node_freeing(node: c_ptr) -> i64:
     return load_i64(node, 32)
@@ -114,21 +145,6 @@ def pcc_gc_object_node_set_prev(node: c_ptr, prev: c_ptr) -> None:
 @c_abi_export("pcc_gc_object_node_zpage")
 def pcc_gc_object_node_zpage(node: c_ptr) -> c_ptr:
     return load_ptr(node, 48)
-
-
-@c_abi_export("pcc_gc_object_node_set_zpage")
-def pcc_gc_object_node_set_zpage(node: c_ptr, zpage_node: c_ptr) -> None:
-    store_ptr(node, 48, zpage_node)
-
-
-@c_abi_export("pcc_gc_object_node_gc_refs")
-def pcc_gc_object_node_gc_refs(node: c_ptr) -> i64:
-    return load_i64(node, 56)
-
-
-@c_abi_export("pcc_gc_object_node_set_gc_refs")
-def pcc_gc_object_node_set_gc_refs(node: c_ptr, value: i64) -> None:
-    store_i64(node, 56, value)
 
 
 @c_abi_export("pcc_gc_object_node_young_next")
@@ -189,63 +205,15 @@ def _promotion_unlink(node: c_ptr) -> None:
     _clear_promotion_state(node)
 
 
-@c_abi_export("pcc_gc_object_node_alloc")
-def pcc_gc_object_node_alloc() -> c_ptr:
-    head = global_load_ptr("pcc_gc_object_node_free_head")
-    if ptr_is_null(head) == 0:
-        global_store_ptr("pcc_gc_object_node_free_head", load_ptr(head, 16))
-        count: i64 = load_i32(global_addr("pcc_gc_object_node_free_count"), 0)
-        if count > 0:
-            store_i32(global_addr("pcc_gc_object_node_free_count"), 0, count - 1)
-        if load_i64(head, 80) != 0:
-            pcc_platform_abort()
-            return null()
-        _clear_promotion_state(head)
-        return head
-    node = malloc(88)
-    if ptr_is_null(node) == 0:
-        store_i64(node, 80, 0)
-    _clear_promotion_state(node)
-    return node
-
-
-@c_abi_export("pcc_gc_object_node_prepare")
-def pcc_gc_object_node_prepare() -> c_ptr:
-    node = malloc(88)
-    if ptr_is_null(node) == 0:
-        store_i64(node, 80, 0)
-    return node
-
-
-@c_abi_export("pcc_gc_object_node_plan_requires_prepare")
-def pcc_gc_object_node_plan_requires_prepare() -> i64:
-    if ptr_is_null(global_load_ptr("pcc_gc_object_node_free_head")) != 0:
-        return 1
-    return 0
-
-
-@c_abi_export("pcc_gc_object_node_take_prepared")
-def pcc_gc_object_node_take_prepared(prepared_io: c_ptr) -> c_ptr:
-    if ptr_is_null(prepared_io) != 0:
-        return null()
-    head = global_load_ptr("pcc_gc_object_node_free_head")
-    if ptr_is_null(head) == 0:
-        global_store_ptr("pcc_gc_object_node_free_head", load_ptr(head, 16))
-        count: i64 = load_i32(global_addr("pcc_gc_object_node_free_count"), 0)
-        if count > 0:
-            store_i32(global_addr("pcc_gc_object_node_free_count"), 0, count - 1)
-        if load_i64(head, 80) != 0:
-            pcc_platform_abort()
-            return null()
-        _clear_promotion_state(head)
-        return head
-    node = load_ptr(prepared_io, 0)
-    store_ptr(prepared_io, 0, null())
-    if ptr_is_null(node) == 0 and load_i64(node, 80) != 0:
-        pcc_platform_abort()
-        return null()
-    _clear_promotion_state(node)
-    return node
+@c_abi_export("pcc_gc_object_node_is_record")
+def pcc_gc_object_node_is_record(node: c_ptr) -> i64:
+    """1 when ``node`` is a cell record: registration names its span in
+    word NODE_RECORD_SPAN, which every other node keeps NULL."""
+    if ptr_is_null(node) != 0:
+        return 0
+    if ptr_is_null(load_ptr(node, NODE_RECORD_SPAN)) != 0:
+        return 0
+    return 1
 
 
 @c_abi_export("pcc_gc_object_node_release")
@@ -256,6 +224,8 @@ def pcc_gc_object_node_release(node: c_ptr) -> None:
         pcc_platform_abort()
         return
     _clear_promotion_state(node)
+    if pcc_gc_object_node_is_record(node) != 0:
+        return
     count: i64 = load_i32(global_addr("pcc_gc_object_node_free_count"), 0)
     if count >= 8192:
         free(node)
@@ -263,30 +233,6 @@ def pcc_gc_object_node_release(node: c_ptr) -> None:
     store_ptr(node, 16, global_load_ptr("pcc_gc_object_node_free_head"))
     global_store_ptr("pcc_gc_object_node_free_head", node)
     store_i32(global_addr("pcc_gc_object_node_free_count"), 0, count + 1)
-
-
-@c_abi_export("pcc_gc_object_node_finish_detached")
-def pcc_gc_object_node_finish_detached(nodes: c_ptr) -> None:
-    while ptr_is_null(nodes) == 0:
-        node = nodes
-        nodes = load_ptr(node, 16)
-        if load_i64(node, 80) != 0:
-            pcc_platform_abort()
-            return
-        store_ptr(node, 16, null())
-        free(node)
-
-
-@c_abi_export("pcc_gc_backend3_young_link_head")
-def pcc_gc_backend3_young_link_head(node: c_ptr) -> None:
-    if ptr_is_null(node) != 0:
-        return
-    head = pcc_gc_backend3_young_list_head()
-    pcc_gc_object_node_set_young_prev(node, null())
-    pcc_gc_object_node_set_young_next(node, head)
-    if ptr_is_null(head) == 0:
-        pcc_gc_object_node_set_young_prev(head, node)
-    pcc_gc_backend3_young_set_head(node)
 
 
 @c_abi_export("pcc_gc_backend3_young_unlink")
@@ -311,6 +257,13 @@ def pcc_gc_backend3_young_unlink(node: c_ptr) -> None:
 
 @c_abi_export("pcc_gc_object_node_unlink")
 def pcc_gc_object_node_unlink(node: c_ptr) -> None:
+    if ptr_is_null(load_ptr(node, NODE_RECORD_SPAN)) == 0:
+        # A cell record is not on the object list, and a walk standing on it
+        # continues from its cell.
+        _promotion_unlink(node)
+        pcc_gc_backend3_young_unlink(node)
+        pcc_gc_object_list_revision_bump()
+        return
     prev = pcc_gc_object_node_prev(node)
     nxt = pcc_gc_object_node_next(node)
     if ptr_eq(pcc_gc_trace_cursor_load(), node) != 0:
@@ -319,58 +272,52 @@ def pcc_gc_object_node_unlink(node: c_ptr) -> None:
         global_load_ptr("pcc_gc_backend4_reset_object_cursor"), node
     ) != 0:
         global_store_ptr("pcc_gc_backend4_reset_object_cursor", nxt)
-    if ptr_eq(
-        global_load_ptr("pcc_gc_backend3_remembered_scan_cursor"), node
-    ) != 0:
-        global_store_ptr("pcc_gc_backend3_remembered_scan_cursor", nxt)
     _promotion_unlink(node)
     pcc_gc_backend3_young_unlink(node)
     if ptr_is_null(prev) != 0:
         pcc_gc_object_set_list_head(nxt)
     else:
         pcc_gc_object_node_set_next(prev, nxt)
-        revision: i64 = load_i64(
-            global_addr("pcc_gc_object_list_revision"), 0
-        )
-        if revision == 9223372036854775807:
-            revision = 1
-        else:
-            revision = revision + 1
-        store_i64(global_addr("pcc_gc_object_list_revision"), 0, revision)
+        pcc_gc_object_list_revision_bump()
     if ptr_is_null(nxt) == 0:
         pcc_gc_object_node_set_prev(nxt, prev)
 
 
-@c_abi_export("pcc_gc_backend3_young_rebuild")
-def pcc_gc_backend3_young_rebuild() -> None:
-    pcc_gc_backend3_young_set_head(null())
-    node = pcc_gc_object_list_head()
-    while ptr_is_null(node) == 0:
-        pcc_gc_object_node_set_young_next(node, null())
-        pcc_gc_object_node_set_young_prev(node, null())
-        if pcc_gc_object_node_is_active(node) != 0:
-            obj = load_ptr(node, 0)
-            if (load_i32(obj, 12) & 128) != 0:
-                pcc_gc_backend3_young_link_head(node)
-        node = pcc_gc_object_node_next(node)
+# Each thread publishes its live-byte changes to pcc_gc_live_bytes in batches
+# of at least this many bytes either way, as it publishes allocation debt
+# (freestanding_gc_incremental_concurrent_scheduler): one atomic add per batch
+# instead of an atomic update per registration and per free on a line every
+# allocating thread and the sweeper write. The shared total lags by at most a
+# batch per thread, and reads below zero while a thread's frees are published
+# before another thread's allocations of the same bytes; its reader (the
+# idle-step exit) only compares it with the marked bytes.
+LIVE_BYTES_BATCH = 32768
+define_thread_local_i32("pcc_gc_tls_live_bytes_delta", 0)
 
 
-@c_abi_export("pcc_gc_object_known_size")
-def pcc_gc_object_known_size(obj: c_ptr) -> i64:
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return 0
-    node = pcc_gc_object_index_find(obj)
-    if ptr_is_null(node) == 0 and pcc_gc_object_node_freeing(node) == 0:
-        return pcc_gc_object_node_size(node)
-    return 0
+@c_abi_export("pcc_gc_live_bytes_note")
+def pcc_gc_live_bytes_note(delta: i64) -> None:
+    pending: i64 = load_i32(global_addr("pcc_gc_tls_live_bytes_delta"), 0) + delta
+    if pending < LIVE_BYTES_BATCH and pending > 0 - LIVE_BYTES_BATCH:
+        store_i32(global_addr("pcc_gc_tls_live_bytes_delta"), 0, pending)
+        return
+    store_i32(global_addr("pcc_gc_tls_live_bytes_delta"), 0, 0)
+    atomic_rmw_i64("add", global_addr("pcc_gc_live_bytes"), 0, pending, "relaxed")
+
+
+@c_abi_export("pcc_gc_live_bytes_flush")
+def pcc_gc_live_bytes_flush() -> None:
+    """Publish this thread's unpublished live-byte change now (telemetry
+    reads, thread exit)."""
+    pending: i64 = load_i32(global_addr("pcc_gc_tls_live_bytes_delta"), 0)
+    if pending == 0:
+        return
+    store_i32(global_addr("pcc_gc_tls_live_bytes_delta"), 0, 0)
+    atomic_rmw_i64("add", global_addr("pcc_gc_live_bytes"), 0, pending, "relaxed")
 
 
 @c_abi_export("pcc_gc_live_bytes_subtract")
 def pcc_gc_live_bytes_subtract(size: i64) -> None:
     if size <= 0:
         return
-    live: i64 = load_i64(global_addr("pcc_gc_live_bytes"), 0)
-    if size >= live:
-        store_i64(global_addr("pcc_gc_live_bytes"), 0, 0)
-    else:
-        store_i64(global_addr("pcc_gc_live_bytes"), 0, live - size)
+    pcc_gc_live_bytes_note(0 - size)

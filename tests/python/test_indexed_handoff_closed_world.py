@@ -19,11 +19,22 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "pcc.frontends.python.pipeline_indexed_handoff"
 SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
-EXPECTED_CLOSURE_MODULES = {PROVIDER, "hashlib", "json", "os", "warnings"}
+EXPECTED_CLOSURE_MODULES = {
+    PROVIDER, "hashlib", "json", "os", "warnings", "types",
+    "pcc.stdlib._structseq",
+}
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
 DEFINITION = re.compile(r'^define[^\n]*@"?([A-Za-z_][\w.$]*)"?\(', re.M)
 CPY_CALL = re.compile(r'\b(?:call|invoke)\b[^\n]*@"?py_cpy_')
 NOT_IMPLEMENTED = re.compile(r'@"?py_exc_new"?\(\s*i64\s+11\s*,')
+
+
+def _provider_source(name):
+    if name == PROVIDER:
+        return SOURCE
+    if name == "pcc.stdlib._structseq":
+        return ROOT / "pcc/stdlib/_structseq.py"
+    return ROOT / "pcc/stdlib" / (name + ".py")
 
 
 def _sha256(data):
@@ -75,14 +86,17 @@ def test_handoff_owned_import_census_source_policy():
     expected_imports = {
         PROVIDER: {"hashlib", "json", "os"},
         "hashlib": {"__future__", "pcc.extern", "pcc.unsafe"},
-        "json": {"__future__"},
-        "os": {"__future__", "os", "sys", "pcc.extern", "pcc.unsafe", "warnings"},
+        "json": {"__future__", "sys", "pcc.extern"},
+        "os": {"__future__", "os", "sys", "pcc.extern", "pcc.stdlib",
+               "pcc.unsafe", "warnings"},
         "warnings": {"__future__", "re", "sys"},
+        "pcc.stdlib._structseq": {"pcc.extern"},
+        "types": {"__future__", "sys", "pcc.extern"},
     }
     assert set(expected_imports) == EXPECTED_CLOSURE_MODULES
     trees = {}
     for name, expected in expected_imports.items():
-        path = SOURCE if name == PROVIDER else ROOT / "pcc/stdlib" / (name + ".py")
+        path = _provider_source(name)
         tree = ast.parse(path.read_bytes(), filename=str(path))
         trees[name] = tree
         imports = set()
@@ -97,6 +111,15 @@ def test_handoff_owned_import_census_source_policy():
                  if isinstance(node, ast.FunctionDef) and node.name == "fsync")
     assert any(isinstance(node, ast.Import) and any(alias.name == "warnings" for alias in node.names)
                for node in ast.walk(fsync)), "owned os.fsync must retain its warnings provider edge"
+    # os.stat_result owns a tuple payload plus a hidden-field provider.
+    # Keep the exact child import, not a broad approval of pcc.stdlib.
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "pcc.stdlib"
+               and [alias.name for alias in node.names] == ["_structseq"]
+               for node in ast.walk(trees["os"]))
+    # The source scanner admits types implicitly for builtin generic aliases
+    # (e.g. json's list[str]); it is a real provider, not a literal import.
+    assert any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+               and node.value.id == "list" for node in ast.walk(trees["json"]))
     # Read literal policy tables without importing PCC or invoking discovery.
     path = ROOT / "pcc/frontends/python/pipeline_import_policy.py"
     tree = ast.parse(path.read_bytes(), filename=str(path))
@@ -106,6 +129,7 @@ def test_handoff_owned_import_census_source_policy():
             target = node.targets[0]
             if isinstance(target, ast.Name) and target.id in {
                 "NATIVE_BUILTIN_IMPORTS", "REQUIRED_COMPILED_STDLIB_PROVIDERS",
+                "SCAFFOLD_IMPORT_MODULES",
             }:
                 value = node.value
                 assert isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
@@ -113,11 +137,18 @@ def test_handoff_owned_import_census_source_policy():
                 tables[target.id] = ast.literal_eval(value.args[0])
     native = tables["NATIVE_BUILTIN_IMPORTS"]
     required = tables["REQUIRED_COMPILED_STDLIB_PROVIDERS"]
+    scaffold = tables["SCAFFOLD_IMPORT_MODULES"]
     assert {"os", "json"} <= required
-    assert {"hashlib", "warnings"}.isdisjoint(native)
+    assert {"hashlib", "warnings", "types", "pcc.stdlib._structseq"}.isdisjoint(native)
+    assert {"types", "pcc.stdlib._structseq"}.isdisjoint(scaffold)
     assert {"re", "sys"} <= native and {"re", "sys"}.isdisjoint(required)
+    # The JSON native fast path adds an extern declaration, not a provider.
+    assert "pcc.extern" in scaffold and "pcc.extern" not in required
+    assert "pcc.extern" not in EXPECTED_CLOSURE_MODULES
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert sys.platform == "darwin" and platform.machine() == "arm64", (
         "this independent gate requires the Darwin arm64 CI runner")
@@ -126,7 +157,7 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline_targets import host_target_triple
     from pcc.frontends.python import pipeline_import_policy as policy
     from pcc.tools.runtime_archive_provenance import codegen_checksum
-    from tests.owned_ir_validation import verify_ir_text
+    from tests.owned_ir_validation import verify_ir_bundle, verify_ir_text
 
     source = SOURCE.read_bytes()
     tree = ast.parse(source, filename=str(SOURCE))
@@ -140,15 +171,17 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert {"json", "os"} <= policy.REQUIRED_COMPILED_STDLIB_PROVIDERS
     assert {"json", "os"} <= policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
     assert "hashlib" not in policy.NATIVE_BUILTIN_IMPORTS
-    sources = {PROVIDER: SOURCE, **{name: ROOT / "pcc/stdlib" / (name + ".py")
+    sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
-    # The owned-provider queue also scans function bodies: os.fsync imports warnings.
-    sources["warnings"] = ROOT / "pcc/stdlib/warnings.py"
+    # Whole provider closure includes os.fsync's warnings, os.stat_result's
+    # hidden fields, and json's implicit builtin-generic-alias provider.
+    for name in ("warnings", "pcc.stdlib._structseq", "types"):
+        sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}
     target = host_target_triple()
     assert target.startswith(("arm64-apple-darwin", "aarch64-apple-darwin")), target
-    options = dict(emit_llvm_only=True, target_triple=target, libpython_mode="off",
+    options = dict(emit_llvm_only=True, target_triple=target,
                    ir_scaffold_mode="on", backend="self", recursive_stdlib=False)
     # One in-process frontend path, with owned default passes. These are env
     # settings only: no fake exports, private reassembly, or compiler patching.
@@ -175,36 +208,42 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         # all owned providers itself; nothing is reconstructed by the test.
         compile_python_multi([str(SOURCE)], str(output), module_names=[PROVIDER],
                              entry_module=PROVIDER, **options)
+        with output.open("rb") as stream:
+            receipt["ir_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         text = output.read_text(encoding="utf-8")
-        receipt["ir_sha256"] = _sha256(output.read_bytes())
         receipt["phase"] = "closure-and-bodies"
         markers = list(SECTION.finditer(text))
         assert markers and not text[:markers[0].start()].strip()
         names = [match.group(1) for match in markers]
         assert len(names) == len(set(names)), "duplicate provider sections"
         assert set(names) == set(sources), ("unexpected/missing owned provider", names)
-        sections = {match.group(1): text[match.end():markers[index + 1].start()
-                    if index + 1 < len(markers) else len(text)]
-                    for index, match in enumerate(markers)}
         receipt["closure_modules"] = names
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain
         # legal; NotImplementedError rejection is specific to helper bodies.
         assert "strict.nolib.stub" not in text, "closure contains native fallback stub"
         assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
-        provider_text = sections[PROVIDER]
+        receipt["phase"] = "owned-whole-output-verification"
+        verified_names, definitions = verify_ir_bundle(text, target=target)
+        assert tuple(names) == verified_names, "owned verifier omitted a provider section"
+        assert definitions == Counter(DEFINITION.findall(text)), (
+            "owned parser omitted or duplicated a definition")
+        receipt["verified_closure_definition_count"] = sum(definitions.values())
+        receipt["verified_closure_modules"] = list(verified_names)
+        # Only the helper needs subsequent machine emission. The bundle
+        # verifier has already checked every independent provider in turn.
+        provider_index = names.index(PROVIDER)
+        provider_end = (markers[provider_index + 1].start()
+                        if provider_index + 1 < len(markers) else len(text))
+        provider_text = text[markers[provider_index].end():provider_end]
+        del markers, text
+        receipt["phase"] = "closure-and-bodies"
         for name in declared:
             symbol = "user_" + PROVIDER.replace(".", "_") + "_" + name
             _function(provider_text, symbol)
             receipt["verified_functions"].append(name)
         receipt["body_guard_negative_controls"] = _check_body_guard(
             provider_text, "user_" + PROVIDER.replace(".", "_") + "_" + declared[0])
-        receipt["phase"] = "owned-whole-output-verification"
-        whole = verify_ir_text(text)
-        assert Counter(function.name for function in whole.functions) == Counter(
-            DEFINITION.findall(text)), "owned parser omitted or duplicated a definition"
-        receipt["verified_closure_definition_count"] = len(whole.functions)
-        del whole
         receipt["phase"] = "indexed-aarch64-emission"
         provider_module = verify_ir_text(provider_text)
         assert provider_module.triple == target
@@ -220,6 +259,23 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         (tmp_path / "indexed-handoff-closure.s").write_text(assembly, encoding="utf-8")
         receipt["assembly_sha256"] = _sha256(assembly.encode("utf-8"))
         receipt["provider_ir_sha256"] = _sha256(provider_text.encode("utf-8"))
+        # Reuse this exact existing real provider producer. No second frontend
+        # or bootstrap; freeze the same verified module for independent arms.
+        from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
+        from tests.python.test_aarch64_indexed_production_differential import (
+            assert_indexed_production_differential,
+        )
+        pidx = tmp_path / "indexed-handoff-provider.pidx"
+        # The ASM path may retire/mutate native tables: obtain a fresh decode
+        # from the exact same checked source, rather than reusing its owner.
+        differential_module = verify_ir_text(provider_text)
+        encode_indexed_module_file(str(pidx), differential_module)
+        function_count = len(differential_module.functions)
+        del differential_module
+        receipt["production_differential"] = assert_indexed_production_differential(
+            pidx, function_count,
+        )
+        assert receipt["production_differential"]["functions"] == function_count
         assert source_hashes == {name: _sha256(path.read_bytes()) for name, path in sources.items()}
         assert receipt["verified_functions"] == declared
         receipt.update(status="PASS", phase="complete")

@@ -1,0 +1,176 @@
+# Repository map
+
+Where each part of the tree lives and what reads it. `tests/test_repository_map.py`
+fails when a tracked top-level directory, a `pcc/`, `pcc/frontends/`, `tests/` or
+`scripts/` subdirectory, a top-level `pcc/` module or a `projects/` entry is
+missing from this page, or when an entry here no longer exists.
+
+## Finding things
+
+- Everything tracked, `projects/` included, shows up in `git ls-files` and `rg`.
+  `rg` skips gitignored outputs (`build/`, `dist/`, `output/`); pass
+  `--no-ignore` or list them directly.
+- Empty search output is evidence only when the command ran. Check that the tool
+  exists and read its exit status before calling a source or artifact missing;
+  `2>/dev/null` also hides `command not found`.
+- Before calling an upstream source missing, list `projects/`.
+
+## Top level
+
+- `pcc/`: the compiler, its runtime and its libraries (below).
+- `tests/`: every test suite (below).
+- `projects/`: unchanged upstream projects. Frontend, integration, package and
+  NumPy work compiles and tests them here (below).
+- `scripts/`: build, measurement, CI and gate tooling;
+  [tool index](development-tools.md).
+- `docs/`: status, contracts, plans, investigations and knowledge base.
+- `benchmarks/`: benchmark programs and drivers (`bench.py`, `bench_pcc1.py`,
+  `ci_ab/`, DataSketches workloads).
+- `books/`: the book *The Design and Implementation of pcc*, English (`en/`) and
+  Chinese (`cn/`).
+- `experimental/`: measured experiments kept with their inputs
+  (`aarch64_measured_assembly/`, `frame_root_union_eligibility/`,
+  `record_scope_lifetime/`).
+- `specs/`: conformance and feature specifications (`conformance/`,
+  `features/`) and TLA+ models (`tla/`).
+- `utils/`: `fake_libc_include/` headers, `internal/` helpers and the NumPy
+  C-API provider `pcc_numpy_capi_provider/`.
+- `docker/`: the Linux x86-64 self-backend image.
+- `.github/`: CI workflows.
+- Root files: `AGENTS.md`, `CONTEXT.md` (glossary), `README.md`,
+  `pyproject.toml`, `uv.lock`, `.python-version`, `conftest.py`,
+  `hatch_build.py`, `run.py`.
+- Untracked outputs: `build/` (runtime archives, caches,
+  `build/.pcc-performance.lock`), `dist/`, `output/`, and the bootstrap stage
+  binaries `pcc1`, `pcc2`, `pcc3`.
+
+## `pcc/`
+
+- `pcc/__main__.py`: native and host command entry; `pcc/driver/` dispatches
+  commands and orchestrates builds.
+- `pcc/api.py`: the `import pcc` Python API. `pcc/__init__.py`: package exports.
+- `pcc/frontends/`: language frontends lowering into PCC IR.
+  - `pcc/frontends/c/`: C preprocessing, parsing, semantic lowering and
+    evaluation.
+  - `pcc/frontends/cpp/`: owned C++ frontend; [C++ frontend](cpp-frontend.md).
+  - `pcc/frontends/python/`: the Python frontend and compile pipeline.
+  - `pcc/frontends/rust/`: Rust scalar/aggregate frontend.
+  - `pcc/frontends/java/`: Java source frontend and the frozen bytecode
+    experiment.
+  - `pcc/frontends/go/`: typed Go frontend.
+- `pcc/ir/`: shared PCC IR construction, optimization and capture.
+- `pcc/backend/`: the self backend: instruction selection, assemblers, object
+  writers, linkers and archivers.
+- `pcc/runtime/`: the runtime. `py/` holds the pcc-Python runtime modules,
+  `include/` the C ABI headers, `src/` the internal C headers; `Makefile` and
+  `shared_managed_build.py` build the archives.
+- `pcc/stdlib/`: self-host standard-library replacements.
+- `pcc/package/`: package inspection, install manifests and the NumPy array
+  model.
+- `pcc/library/`: ordinary Python helper libraries.
+- `pcc/analysis/`: language-independent analyses (ownership).
+- `pcc/support/`: shared compiler helpers.
+- `pcc/tools/`: small harness command-line helpers (compiler identity, IR
+  reduction).
+- `pcc/diagnostics/`: structured diagnostics and profile reports.
+- `pcc/bootstrap/`: bootstrap-stage helpers (drift classifier).
+- `pcc/extern/`: `pcc.extern` C FFI declarations.
+- `pcc/unsafe/`: compiler-recognized unsafe intrinsics for runtime code.
+- `pcc/value_model.py`: value-class markers for the Python frontend.
+- `pcc/virtual_thread.py` and `pcc/vthread/`: virtual-thread helpers and CPU-only
+  scheduling oracles.
+- `pcc/gpu.py`, `pcc/gpu_runtime/`, `pcc/kernel_ir/`, `pcc/kernel_assets/`,
+  `pcc/gpu_gc/`: GPU kernel markers, device host runtimes, Kernel IR, foreign
+  Metal kernels and the GPU collector research oracle.
+  The separate `pcc-llm` project owns the inference engine and model tests.
+- `pcc/dist/`: local distributed-runtime metadata oracles.
+- `pcc/proof/`: dependent type checker for a total Python fragment.
+
+## `tests/`
+
+- `tests/python/`: Python frontend, runtime, collector and pcc1 tests; shared
+  fixtures in its `conftest.py`.
+- `tests/c/`, `tests/cpp/`, `tests/rust/`, `tests/java/`, `tests/go/`: language
+  frontend suites; many compile `projects/` sources.
+- `tests/integration/`: end-to-end builds of real programs and packages from
+  `projects/` (SQLite, PostgreSQL, nginx, PCRE, readline, zstd, NumPy) and
+  installed-pcc1 scenarios.
+- `tests/c_cases/`, `tests/c_files/`, `tests/c_parse_oracle/`, `tests/corpus/`:
+  C inputs, parse oracles and the LLVM single-source corpus.
+- `tests/py_corpus/`: Python programs with expected output and status.
+- `tests/runtime_oracle/`, `tests/runtime_shared/`: runtime behaviour oracles and
+  shared-runtime tests.
+- `tests/multilanguage/`: cross-frontend component gates.
+- `tests/security/`: low-level software security tests.
+- `tests/proof/`: proof checker tests.
+- `tests/vthread/`: virtual-thread oracle tests.
+- `tests/kernel/`, `tests/gpu_hardware/`, `tests/gpu_packages/`,
+  `tests/gpu_gc/`: GPU kernel, device, package and collector tests.
+- `tests/ds4/`, `tests/ds4_oracle/`: DS4 inference tests and oracles.
+- `tests/dist/`: distributed-runtime oracle tests.
+- `tests/benchmarks/`: benchmark harness tests.
+- `tests/research/`: research-only checks (confined JDK).
+- `tests/fixtures/`, `tests/data/`: shared inputs and recorded data.
+- Loose files: `test_ci_*` (CI workflow and gate contracts), `test_elf_*`,
+  `elf_*_preimage.py` and `*_reference.py` (pinned backend references),
+  `test_runtime_*` (runtime archive build), `*_manifest.json` and
+  `*_cases.py` (corpus manifests), and harness helpers.
+
+## `scripts/`
+
+- Top-level scripts: build, measurement (`pcc_perf.py`), CI and gate drivers.
+- `scripts/cpython_conformance/`: CPython conformance runner.
+- `scripts/data/`: CI validation inputs and import-scan cases.
+- `scripts/one_collector/`: one-collector fold and sweep tools.
+- `scripts/qualification/`: qualification drivers (async gateway, CPython
+  replacement).
+- `scripts/release_stats/`: release statistics and charts.
+- `scripts/research/`: research experiments with their READMEs.
+
+## `projects/`
+
+Upstream sources are kept unchanged; tests and scripts read them in place.
+
+- `projects/numpy-2.4.4`: NumPy source for the package, Meson, C-API and
+  native frontier gates (`scripts/numpy_*`, `tests/integration/test_numpy_*`,
+  `tests/test_numpy_*`).
+- `projects/c-testsuite`: `tests/c/test_c_testsuite.py`.
+- `projects/clang-c-tests`: `tests/c/test_clang_c.py`.
+- `projects/gcc-torture-execute`: `tests/c/test_gcc_torture_execute.py`,
+  `tests/c/test_gcc_torture_self.py`.
+- `projects/lua-5.5.0`: `tests/c/test_lua.py`, `tests/c/test_project.py`.
+- `projects/lz4-1.10.0`: `tests/c/test_lz4.py`.
+- `projects/zlib-1.3.1`: `tests/c/test_zlib.py`, PostgreSQL integration.
+- `projects/openssl-3.4.1`: `tests/c/test_openssl.py`.
+- `projects/sqlite-amalgamation-3490100`: `tests/integration/test_sqlite.py`.
+- `projects/postgresql-17.4`: `tests/integration/test_postgres.py`.
+- `projects/readline-8.2`: `tests/integration/test_readline.py`, PostgreSQL
+  integration.
+- `projects/pcre-8.45`: `tests/integration/test_pcre.py`.
+- `projects/zstd-1.5.6`: `tests/integration/test_zstd.py`.
+- `projects/nginx-1.28.3`: `tests/integration/test_nginx.py`.
+- `projects/tinyxml2-11.0.0`: C++ frontend suite in `tests/cpp/`.
+- `projects/fallible-streaming-iterator-0.1.9`, `projects/orjson-3.13.0`,
+  `projects/orjson-3.13.0-build-sources`, `projects/uv-0.13.7`: Rust frontend
+  suite in `tests/rust/`.
+- `projects/openjdk-jdk8u512-ga`, `projects/commons-numbers-1.2`,
+  `projects/zxing-3.5.4`: Java source frontend suite in `tests/java/`.
+- `projects/go-enry-2.9.6`: `tests/go/test_go_enry_tokenizer_project.py`.
+- `projects/datasketches-cpp-5.2.0`, `projects/datasketches-go-0.3.0`,
+  `projects/datasketches-java-9.1.0`, `projects/datasketches-python-5.2.0`,
+  `projects/datasketches-rust-0.6.0`: cross-language DataSketches projects
+  (`tests/test_datasketches_projects.py`, `scripts/datasketches_*`).
+- `projects/python-proxy`: `tests/python/test_project_python_proxy.py` and the
+  pure-Python service replacement gate.
+- `projects/protobuf-5.29.6`: protobuf's Python sdist. Its upb extension
+  (`google._upb._message`, built from `python/`, `upb/` and `utf8_range/`) is
+  the real C extension the no-libpython C API is checked against; no test reads
+  it yet.
+- Drivers: `projects/test_lz4_main.c`, `projects/test_openssl_main.c`,
+  `projects/test_pcre_main.c`, `projects/test_postgres_main.c`,
+  `projects/test_postgres_query_main.c`, `projects/test_readline_main.c`,
+  `projects/test_readline_history_main.c`, `projects/test_sqlite_main.c`,
+  `projects/test_zlib_main.c`, `projects/test_zstd_main.c` are the `main`
+  programs of the tests named above.
+- No consumer found: `projects/_tmp_sqlite_stage.c`,
+  `projects/test_postgres_version_main.c`.

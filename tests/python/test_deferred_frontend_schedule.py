@@ -42,10 +42,10 @@ def test_call_node_score_executes_natively_under_all_collectors(
     )
     binary = tmp_path / "ast_score"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         run = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=20,
             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
@@ -78,8 +78,11 @@ def test_every_admitted_window_fits_the_budget(budget_gib, cpus, phase):
 
 
 def test_small_frontend_jobs_are_not_limited_by_combined_emit_estimates():
+    # 896 MiB + 0.1 MB x 0.26 GiB = 967441383 bytes per job; 7 GiB after the
+    # driver reserve holds seven, not the four a combined emit estimate allowed.
+    assert scheduler.indexed_frontend_floor_bytes(100000) == 967441383
     groups = scheduler.frontend_groups([100000] * 30, 8 * 1073741824, 12)
-    assert groups == [(list(range(30)), 9)]
+    assert groups == [(list(range(30)), 7)]
     assert scheduler.frontend_groups([100000] * 30, 8 * 1073741824, 2) == [(list(range(30)), 2)]
 
 
@@ -147,7 +150,7 @@ def _frontend_commands(tmp_path, sizes, exports=None):
         worker_policy.write_worker_manifest(
             str(path), str(tmp_path / (str(index) + ".result")),
             str(tmp_path / "ir"), str(exports), str(tmp_path), sources, names, [index],
-            entry_module=names[0], sibling_inits=(), libpython_mode="off",
+            entry_module=names[0], sibling_inits=(),
             ir_scaffold_mode="on", verbose=False,
         )
         manifests.append(str(path))
@@ -180,8 +183,21 @@ def test_budgeted_frontend_rejects_unknown_commands_before_launch(tmp_path, monk
     assert not calls
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "1", "2", "3", "4", "unknown"])
-def test_auto_pco_describes_lazy_inputs_and_preserves_command_ownership(tmp_path, monkeypatch, gc_backend):
+# The runtime no longer reads PCC_GC_BACKEND and neither does the scheduler
+# (item 2 (d), one collector): a stale value, or none, leaves the one
+# collector's costs and class keys.
+_STALE_COLLECTOR_ENV = [None, "0", "3", "unknown"]
+
+
+def _set_stale_collector_env(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("PCC_GC_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("PCC_GC_BACKEND", value)
+
+
+@pytest.mark.parametrize("stale_env", _STALE_COLLECTOR_ENV)
+def test_auto_pco_describes_lazy_inputs_and_preserves_command_ownership(tmp_path, monkeypatch, stale_env):
     sizes = [1000000, 60000000, 14000000, 1000000]
     sidecars = []
     for index, size in enumerate(sizes):
@@ -190,7 +206,7 @@ def test_auto_pco_describes_lazy_inputs_and_preserves_command_ownership(tmp_path
             stream.truncate(size)
         sidecars.append(str(path))
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "auto")
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
+    _set_stale_collector_env(monkeypatch, stale_env)
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(6 * 1073741824))
     monkeypatch.setattr(scheduler, "parallel_cpu_budget", lambda: 12)
     calls = _capture_resource_pool(monkeypatch)
@@ -202,11 +218,11 @@ def test_auto_pco_describes_lazy_inputs_and_preserves_command_ownership(tmp_path
     assert [task["input_path"] for task in tasks] == sidecars
     assert all(not task["input_ready"] and task["depends_on"] == -1 for task in tasks)
     assert all(task["report_path"] == path + ".pco-rss" for task, path in zip(tasks, sidecars))
-    expected_cost = ([scheduler._PCO_BASE, scheduler._PCO_PER_SIDECAR_MB]
-                     if gc_backend == "0" else
-                     [scheduler._PCO_LEGACY_BASE, scheduler._PCO_LEGACY_PER_SIDECAR_MB])
+    expected_cost = [scheduler._PCO_BASE, scheduler._PCO_PER_SIDECAR_MB]
     assert all(task["input_cost"] == expected_cost for task in tasks)
-    assert all(task["class"].endswith("|" + gc_backend) for task in tasks)
+    # The declared cost is each task's own prior; completed samples scale it.
+    assert all(task["startup_prior_model"] == "input-cost-v1" for task in tasks)
+    assert all(task["class"].endswith("|0") for task in tasks)
     calls.clear()
     with pytest.raises(ValueError, match="inventory mismatch"):
         scheduler.run_pco_commands(["a"], sidecars, 0, 1)
@@ -255,6 +271,25 @@ def test_gc0_frontend_reservations_cover_all_392_system_peak_measurements():
         assert scheduler.indexed_frontend_floor_bytes(row["input_bytes"]) >= required, row["index"]
 
 
+def test_gc0_frontend_reservations_cover_the_current_native_stage2_workers():
+    # The 392-worker corpus is an older compiler. At 002aeff9d its 766 native
+    # frontend workers exceeded that calibration (0.1 GiB per AST MB) by up
+    # to 1.56x, with export closures driving 5 KB ASTs to 676 MB peaks.
+    import json
+    from pathlib import Path
+
+    corpus = json.loads(
+        (Path(__file__).parents[1] / "data/frontend_native_stage2_002aeff9d_peaks.json").read_text()
+    )
+    assert corpus["gc_backend"] == 0
+    assert len(corpus["workers"]) == 766
+    assert [row["index"] for row in corpus["workers"]] == list(range(766))
+    for row in corpus["workers"]:
+        assert row["peak_rss_bytes"] >= row["current_rss_bytes"] > 0
+        required = (row["peak_rss_bytes"] * 5 + 3) // 4 + 128 * 1048576
+        assert scheduler.indexed_frontend_floor_bytes(row["ast_bytes"]) >= required, row["module"]
+
+
 def test_gc0_closure_reservations_cover_all_392_system_peak_measurements():
     import json
     from pathlib import Path
@@ -271,14 +306,33 @@ def test_gc0_closure_reservations_cover_all_392_system_peak_measurements():
         )
         assert floor >= required, row["index"]
         # The closure term only ever tightens the AST-only reservation's
-        # 768 MiB base; it is not a second budget.
+        # 896 MiB base; it is not a second budget.
         assert floor <= scheduler.indexed_frontend_floor_bytes(row["input_bytes"]) * 2
+
+
+def test_gc0_closure_reservations_cover_the_current_native_stage2_workers():
+    # At 002aeff9d the 482 MiB + 125 MiB/AST MB + 17 MiB/closure MB fit of
+    # the 392-worker corpus left 28 of 766 native workers uncovered (worst
+    # 1.61x): large ASTs with moderate closures, and a 13 KB AST peaking at
+    # 508 MB.
+    import json
+    from pathlib import Path
+
+    corpus = json.loads(
+        (Path(__file__).parents[1] / "data/frontend_native_stage2_002aeff9d_peaks.json").read_text()
+    )
+    for row in corpus["workers"]:
+        assert row["closure_bytes"] >= 0
+        required = (row["peak_rss_bytes"] * 5 + 3) // 4 + 128 * 1048576
+        floor = scheduler.indexed_frontend_floor_bytes(row["ast_bytes"], 0, row["closure_bytes"])
+        assert floor >= required, row["module"]
 
 
 def test_closure_floor_applies_to_gc0_only():
     assert scheduler.indexed_frontend_floor_bytes(1000000, 0, 0) == (
-        482 * 1048576 + 125 * 1048576
+        744 * 1048576 + 344 * 1048576
     )
+    assert scheduler.indexed_frontend_floor_bytes(0, 0, 1000000) == 744 * 1048576 + 3 * 1048576
     for gc_backend in (1, 2, 3, 4, -1):
         assert scheduler.indexed_frontend_floor_bytes(1000000, gc_backend, 0) == (
             scheduler.indexed_frontend_floor_bytes(1000000, gc_backend)
@@ -317,8 +371,8 @@ def test_export_closure_bytes_follow_dependency_closure(tmp_path):
     assert scheduler.export_closure_bytes(str(legacy), ["a"]) is None
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "3"])
-def test_legacy_frontend_cost_model_reads_export_closure(tmp_path, monkeypatch, gc_backend):
+@pytest.mark.parametrize("stale_env", _STALE_COLLECTOR_ENV)
+def test_frontend_cost_model_reads_export_closure(tmp_path, monkeypatch, stale_env):
     exports = tmp_path / "native_exports.json"
     names = ["root", "leaf"]
     _write_indexed_exports(
@@ -339,24 +393,21 @@ def test_legacy_frontend_cost_model_reads_export_closure(tmp_path, monkeypatch, 
             + ["1", str(index)]
         ) + "\n")
         manifests.append(str(manifest))
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
+    _set_stale_collector_env(monkeypatch, stale_env)
     floors, _order = scheduler._frontend_floors_and_order(["a", "b"], manifests)
-    if gc_backend == "0":
-        expected = [
-            scheduler.indexed_frontend_floor_bytes(sizes[0], 0, 5000000),
-            scheduler.indexed_frontend_floor_bytes(sizes[1], 0, 2000000),
-        ]
-    else:
-        expected = [scheduler.indexed_frontend_floor_bytes(size, -1) for size in sizes]
+    expected = [
+        scheduler.indexed_frontend_floor_bytes(sizes[0], 0, 5000000),
+        scheduler.indexed_frontend_floor_bytes(sizes[1], 0, 2000000),
+    ]
     assert sorted(floors) == sorted(expected)
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "1", "2", "3", "4", "unknown"])
-def test_auto_describes_each_assigned_ast_for_measured_pool(tmp_path, monkeypatch, gc_backend):
+@pytest.mark.parametrize("stale_env", _STALE_COLLECTOR_ENV)
+def test_auto_describes_each_assigned_ast_for_measured_pool(tmp_path, monkeypatch, stale_env):
     sizes = [1400, 700, 10, 10]
     commands, manifests = _frontend_commands(tmp_path, sizes)
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "auto")
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
+    _set_stale_collector_env(monkeypatch, stale_env)
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", "8589934592")
     monkeypatch.setattr(scheduler, "parallel_cpu_budget", lambda: 12)
     calls = _capture_resource_pool(monkeypatch)
@@ -368,7 +419,7 @@ def test_auto_describes_each_assigned_ast_for_measured_pool(tmp_path, monkeypatc
     for index, task in enumerate(tasks):
         assert task["inputs"][2:4] == [sizes[index], sizes[index]]
         assert task["inputs"][-2:] == [(tmp_path / "exports.json").stat().st_size, 1]
-        assert "|module-indexed|" + gc_backend + "|" in task["class"]
+        assert "|module-indexed|0|" in task["class"]
         assert task["estimate_bytes"] == 0 and task["source_identity"]
         assert task["report_path"] == manifests[index] + ".rss"
 
@@ -387,7 +438,7 @@ def test_frontend_and_pco_admission_execute_natively_under_all_collectors(
     for budget_gib in (1, 6, 8):
         for cpus in (1, 12, 64):
             budget = budget_gib * 1073741824
-            for gc_backend in range(5):
+            for gc_backend in (0,):
                 cases.append((budget, cpus, gc_backend, scheduler.pco_groups(sizes, budget, cpus, gc_backend)))
                 frontend_cases.append((
                     budget, cpus, gc_backend,
@@ -397,6 +448,7 @@ def test_frontend_and_pco_admission_execute_natively_under_all_collectors(
     constants = "\n".join(
         name + " = " + repr(getattr(scheduler, name))
         for name in ("_GIB", "_MIB", "_DRIVER_RESERVE", "_FRONTEND_BASE",
+                     "_FRONTEND_GC0_BASE",
                      "_FRONTEND_GC0_PER_AST_MB", "_FRONTEND_LEGACY_PER_AST_MB",
                      "_FRONTEND_GC0_CLOSURE_BASE", "_FRONTEND_GC0_CLOSURE_PER_AST_MB",
                      "_FRONTEND_GC0_PER_CLOSURE_MB",
@@ -418,9 +470,9 @@ def main():
 main()
 ''')
     binary = tmp_path / "pco_admission"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=20,
             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
@@ -429,16 +481,16 @@ main()
         assert result.stdout.strip() == "admission-ok"
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "3"])
+@pytest.mark.parametrize("stale_env", _STALE_COLLECTOR_ENV)
 @pytest.mark.parametrize("raw,width", [("auto", 12), ("2", 2)])
 def test_budgeted_chain_keeps_each_pco_dependent_on_its_frontend(
-    tmp_path, monkeypatch, gc_backend, raw, width,
+    tmp_path, monkeypatch, stale_env, raw, width,
 ):
     """A missing PCO input remains deferred until its own producer completes."""
     commands, manifests = _frontend_commands(tmp_path, [100, 1400, 700])
     sidecars = [str(tmp_path / ("s" + str(index) + ".pidx")) for index in range(3)]
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", raw)
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
+    _set_stale_collector_env(monkeypatch, stale_env)
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", "8589934592")
     monkeypatch.setattr(scheduler, "parallel_cpu_budget", lambda: 12)
     calls = _capture_resource_pool(monkeypatch)
@@ -454,7 +506,8 @@ def test_budgeted_chain_keeps_each_pco_dependent_on_its_frontend(
     assert [task["depends_on"] for task in tasks[3:]] == [0, 1, 2]
     assert [task["input_path"] for task in tasks[3:]] == sidecars
     assert all(not task["input_ready"] for task in tasks[3:])
-    assert all(task["class"].endswith("|" + gc_backend) for task in tasks[3:])
+    assert all(task["startup_prior_model"] == "input-cost-v1" for task in tasks[3:])
+    assert all(task["class"].endswith("|0") for task in tasks[3:])
 
 
 def test_unbudgeted_chained_call_keeps_the_two_phases_in_order(monkeypatch):

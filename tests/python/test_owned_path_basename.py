@@ -166,7 +166,6 @@ def test_path_name_uses_compiled_os_provider_and_owned_basename(tmp_path, target
         module = infer_module(modules[index], external_exports=external, derived_class_map=derived)
         generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
         generator._target_triple = target
-        generator._strict_no_libpython = True
         generator._prefer_native_callable_values = True
         generator._skip_program_main = True
         generator._sibling_module_inits = names
@@ -177,7 +176,7 @@ def test_path_name_uses_compiled_os_provider_and_owned_basename(tmp_path, target
         emitted[name] = text
     name_body = function_body(emitted["pathlib"], "user_pathlib_PurePath_name")
     assert "@py_compiled_module_import_by_name(" in emitted["pathlib"]
-    assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get)\(", name_body)
+    assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(", name_body)
     assert re.search(r"call[^\n]*@py_obj_call_slots\(", name_body)
     assert "@py_os_path_basename(" not in name_body
     basename = function_body(emitted["os"], "user_os__path_basename")

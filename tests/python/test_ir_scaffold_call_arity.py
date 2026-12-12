@@ -62,7 +62,6 @@ def _scaffold_ir(tmp_path, monkeypatch, arity):
     typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
     codegen._native_module_exports = exports
-    codegen._strict_no_libpython = True
     return str(codegen.generate(typed))
 
 

@@ -20,9 +20,20 @@ Anything outside this slice still raises ``BackendUnavailable`` instead of
 guessing.
 """
 
+import os
+import sys
+import time
+
 from . import BackendUnavailable
+from .indexed_phase_timing import (
+    begin_x86_backend_progress, complete_x86_backend_progress,
+    worker_owned_phase_timing_is_stable, worker_owned_finalize_timing_is_stable,
+    _ORIGINAL_MODULE_PHASE_ADD,
+)
 from .code_profile import apply_function_order_profile
 from .precise_stackmap import precise_stackmap_tables_enabled
+from .self_backend_dynamic_alloca import X86_DYNAMIC_ARRAY
+from .self_backend_x86_dynamic_stack import emit_checked_dynamic_array, has_checked_dynamic_stack
 from .self_backend_emit import emit_function_blocks
 from .self_backend_float_bits import (
     float32_to_bits,
@@ -71,17 +82,34 @@ from .self_backend_x86_64_linux_data import (
     validate_x86_tls_globals,
 )
 from .x86_64_frame_registers import (
+    expand_pointer_retirements,
     CALLEE_SAVED_AREA_SIZE,
     keep_frame_slots_in_registers,
 )
-from .x86_64_register_copies import forward_register_copies
+from .x86_64_register_copies import retarget_and_forward_register_copies
 
 _WINDOWS_ABI = False
 _WINDOWS_SCRATCH_BASE = 0
 # Instruction-selection tests read the selector's own text with this off;
 # emission always runs the register, jump and copy passes over it.
 _POST_SELECTION_PASSES = True
+_X86_TYPED_MIR = False
+_X86_TYPED_MIR_COMPACT = False
 _X86_EMISSION_ACTIVE = False
+
+
+def _x86_typed_mir_compiler_name() -> str:
+    import sys
+    return sys.implementation.name
+
+
+def _require_x86_typed_mir_host() -> None:
+    # The owned output and runtime semantics are qualified using the host
+    # compiler. Native pcc1 executing this allocator, including its wide
+    # liveness masks, is not yet qualified. Fail before cache or emission.
+    if _x86_typed_mir_compiler_name() == "pcc":
+        raise BackendUnavailable("x64 typed MIR is currently host compiler only")
+
 
 _MODULE_SYMBOLS = PreparedModuleSymbols(
     internal_prefix="",
@@ -185,9 +213,63 @@ _FRAME_TRANSFER_REG_SIZES = {
 }
 
 
-def _parse_frame_transfer(line: str):
-    """``(is_store, width, offset, register)`` of a GP ``mov`` to or from
-    ``[rbp - N]``, or None."""
+# A register code occupies six bits; bit zero distinguishes store from
+# load. Generated frame offsets fit the bounded signed tagged-int lane.
+_FRAME_TRANSFER_CODE_REGS = ("", *tuple(_FRAME_TRANSFER_REG_SIZES))
+_FRAME_TRANSFER_CODE_BY_REG = {
+    register: index for index, register in enumerate(_FRAME_TRANSFER_CODE_REGS) if index
+}
+_FRAME_TRANSFER_CODE_WIDTHS = tuple(
+    _FRAME_TRANSFER_REG_SIZES.get(register, 0) for register in _FRAME_TRANSFER_CODE_REGS
+)
+
+
+def _parse_frame_transfer_code(line: str) -> int:
+    """Canonical scalar fact: 0=no match, -1=legacy route, positive=packed."""
+    # Owned emission supplies canonical two-space rows. Parse the original
+    # string by bounded offsets: no stripped copy, operand-tail copy, or
+    # two whole operand strings before we know which direction can match.
+    if type(line) is str and line.startswith("  mov ") and not line[-1].isspace():
+        begin = 6
+        comma = line.find(", ", begin)
+        if comma < 0:
+            return 0
+        marker = line.find(" PTR [rbp - ", begin, comma)
+        if marker > begin and line[comma - 1] == "]":
+            width = _FRAME_TRANSFER_WIDTHS.get(line[begin:marker], 0)
+            if width:
+                offset = line[marker + 12:comma - 1]
+                register = line[comma + 2:]
+                code = _FRAME_TRANSFER_CODE_BY_REG.get(register, 0)
+                if offset.isdecimal() and _FRAME_TRANSFER_CODE_WIDTHS[code] == width:
+                    value = int(offset)
+                    # Huge diagnostic offsets retain the legacy tuple route.
+                    if value >= (1 << 50):
+                        return -1
+                    return (value << 7) | (code << 1) | 1
+        second_begin = comma + 2
+        marker = line.find(" PTR [rbp - ", second_begin)
+        if marker > second_begin and line.endswith("]"):
+            width = _FRAME_TRANSFER_WIDTHS.get(line[second_begin:marker], 0)
+            if width:
+                offset = line[marker + 12:-1]
+                register = line[begin:comma]
+                code = _FRAME_TRANSFER_CODE_BY_REG.get(register, 0)
+                if offset.isdecimal() and _FRAME_TRANSFER_CODE_WIDTHS[code] == width:
+                    value = int(offset)
+                    # Huge diagnostic offsets retain the legacy tuple route.
+                    if value >= (1 << 50):
+                        return -1
+                    return (value << 7) | (code << 1)
+        return 0
+
+    return -1
+
+
+def _parse_frame_transfer_legacy(line: str):
+    # The public diagnostic/text helper retains its exact arbitrary-whitespace
+    # and str-subclass behavior. Only compiler-owned canonical rows take the
+    # range parser above.
     text = line.strip()
     if not text.startswith("mov "):
         return None
@@ -197,15 +279,34 @@ def _parse_frame_transfer(line: str):
         return None
     first = operands[:comma]
     second = operands[comma + 2:]
-    for is_store, memory, register in ((True, first, second), (False, second, first)):
+    # The two directions don't need a tuple-of-tuples for each emitted
+    # instruction. Keep the same ordered tests and returned tuple contract.
+    is_store = True
+    memory = first
+    register = second
+    while True:
         marker = memory.find(" PTR [rbp - ")
-        if marker <= 0 or not memory.endswith("]"):
-            continue
-        width = _FRAME_TRANSFER_WIDTHS.get(memory[:marker], 0)
-        offset = memory[marker + 12:-1]
-        if width and offset.isdecimal() and _FRAME_TRANSFER_REG_SIZES.get(register, 0) == width:
-            return is_store, width, int(offset), register
-    return None
+        if marker > 0 and memory.endswith("]"):
+            width = _FRAME_TRANSFER_WIDTHS.get(memory[:marker], 0)
+            offset = memory[marker + 12:-1]
+            if width and offset.isdecimal() and _FRAME_TRANSFER_REG_SIZES.get(register, 0) == width:
+                return is_store, width, int(offset), register
+        if not is_store:
+            return None
+        is_store = False
+        memory = second
+        register = first
+
+
+def _parse_frame_transfer(line: str):
+    """Keep the diagnostic tuple contract; production consumes scalar facts."""
+    code = _parse_frame_transfer_code(line)
+    if code < 0:
+        return _parse_frame_transfer_legacy(line)
+    if not code:
+        return None
+    reg = (code >> 1) & 63
+    return bool(code & 1), _FRAME_TRANSFER_CODE_WIDTHS[reg], code >> 7, _FRAME_TRANSFER_CODE_REGS[reg]
 
 
 def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
@@ -224,15 +325,38 @@ def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
     while index < count:
         line = lines[index]
         out.append(line)
-        if index + 1 < count:
-            store = _parse_frame_transfer(line)
-            if store is not None and store[0]:
-                load = _parse_frame_transfer(lines[index + 1])
-                if load is not None and not load[0] and load[1] == store[1] and load[2] == store[2]:
-                    if load[3] != store[3]:
-                        out.append("  mov " + load[3] + ", " + store[3])
-                    index += 2
-                    continue
+        if index + 1 < count and " PTR [rbp - " in line:
+            store_code = _parse_frame_transfer_code(line)
+            if store_code > 0 and store_code & 1:
+                load_code = _parse_frame_transfer_code(lines[index + 1])
+                if load_code > 0 and not load_code & 1:
+                    store_reg = (store_code >> 1) & 63
+                    load_reg = (load_code >> 1) & 63
+                    if (store_code >> 7 == load_code >> 7
+                            and _FRAME_TRANSFER_CODE_WIDTHS[store_reg] == _FRAME_TRANSFER_CODE_WIDTHS[load_reg]):
+                        if store_reg != load_reg:
+                            out.append("  mov " + _FRAME_TRANSFER_CODE_REGS[load_reg] + ", " + _FRAME_TRANSFER_CODE_REGS[store_reg])
+                        index += 2
+                        continue
+                elif load_code < 0:
+                    load = _parse_frame_transfer(lines[index + 1])
+                    store_reg = (store_code >> 1) & 63
+                    if (load is not None and not load[0] and load[1] == _FRAME_TRANSFER_CODE_WIDTHS[store_reg]
+                            and load[2] == store_code >> 7):
+                        store_name = _FRAME_TRANSFER_CODE_REGS[store_reg]
+                        if load[3] != store_name:
+                            out.append("  mov " + load[3] + ", " + store_name)
+                        index += 2
+                        continue
+            elif store_code < 0:
+                store = _parse_frame_transfer(line)
+                if store is not None and store[0]:
+                    load = _parse_frame_transfer(lines[index + 1])
+                    if load is not None and not load[0] and load[1] == store[1] and load[2] == store[2]:
+                        if load[3] != store[3]:
+                            out.append("  mov " + load[3] + ", " + store[3])
+                        index += 2
+                        continue
         index += 1
     return out
 
@@ -285,6 +409,12 @@ def _fuse_x86_compare_branches(lines: list[str]) -> list[str]:
     count = len(lines)
     while index < count:
         line = lines[index]
+        # Only these opcode families can start either rewrite. All other
+        # canonical rows pass through without constructing stripped strings.
+        if "r11" not in line and "set" not in line:
+            out.append(line)
+            index += 1
+            continue
         text = line.strip()
         if index + 2 < count and (text.startswith("mov r11") or text.startswith("xor r11")):
             fused_compare = _immediate_compare(
@@ -382,7 +512,13 @@ def _thread_x86_jumps(lines: list[str]) -> list[str]:
     index = 0
     while index < count:
         line = lines[index]
-        mnemonic, target = _local_jump(line.strip()) if line.startswith("  j") else ("", "")
+        # Most assembly rows are not jumps. Preserve them without creating
+        # the two-element empty sentinel tuple on every row.
+        if not line.startswith("  j"):
+            out.append(line)
+            index += 1
+            continue
+        mnemonic, target = _local_jump(line.strip())
         if mnemonic and mnemonic != "jmp" and mnemonic in _BRANCH_INVERSES and index + 1 < count:
             follow_mnemonic, follow_target = _local_jump(lines[index + 1].strip())
             if follow_mnemonic == "jmp" and _has_label_before_next_instruction(lines, index + 1, target):
@@ -1722,6 +1858,45 @@ def _emit_indexed_pointer_add(func: ParsedFunction, index_value: str, elem_size:
     return lines
 
 
+def _gep_constant_byte_offset(
+    base_type: TypeDesc,
+    indices: tuple[tuple[TypeDesc, str], ...],
+) -> int | None:
+    """Total byte offset of a GEP whose every index is a constant, or None.
+
+    Walks the indices as _emit_gep_instruction does; index constants are
+    sign-extended to pointer width, so only i32-range spellings fold, and
+    the total must fit lea's signed 32-bit displacement.
+    """
+    total = 0
+    current = base_type
+    position = 0
+    for _index_type, index_value in indices:
+        if len(index_value) > 11:
+            return None
+        value = const_int_from_value(index_value)
+        if value is None or value < -2147483648 or value > 2147483647:
+            return None
+        if position == 0:
+            total += value * current.slot_size
+        elif current.is_array:
+            if current.elem is None:
+                return None
+            current = current.elem
+            total += value * current.slot_size
+        elif current.is_struct:
+            if value < 0:
+                return None
+            total += current.field_offset(value)
+            current = current.field_type(value)
+        else:
+            return None
+        position += 1
+    if not indices or total < -2147483648 or total > 2147483647:
+        return None
+    return total
+
+
 def _emit_gep_instruction(
     func: ParsedFunction,
     dest: str,
@@ -1735,6 +1910,13 @@ def _emit_gep_instruction(
         raise BackendUnavailable("x86_64 self backend getelementptr requires at least one index")
     ptr_type = func.value_types.get(ptr_name, TypeDesc("ptr", pointee=base_type))
     lines = _materialize_value(func, ptr_name, ptr_type, "r11")
+    constant_offset = _gep_constant_byte_offset(base_type, indices)
+    if constant_offset is not None:
+        # Every index is a constant: one lea of the total byte offset.
+        lines.extend(_emit_add_immediate_to_r11(constant_offset))
+        dest_type = func.value_types.get(dest, TypeDesc("ptr"))
+        lines.extend(_store_reg_to_slot("r11", func.value_slots[dest].offset, dest_type))
+        return lines
     current = base_type
     lines.extend(_emit_indexed_pointer_add(func, indices[0][1], current.slot_size))
     for _index_type, index_value in indices[1:]:
@@ -1762,15 +1944,21 @@ def _emit_gep_instruction(
     return lines
 
 
-def _emit_prologue(func: ParsedFunction) -> list[str]:
+def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
+    from .definition_linkage import checked_function_definition_linkage
+    linkage = checked_function_definition_linkage(
+        func, "x86_64-pc-windows-msvc" if _WINDOWS_ABI else "x86_64-unknown-linux-gnu"
+    )
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import prologue
-        return prologue(func)
+        return prologue(func, padding=padding)
     is_process_entry = _is_linux_process_entry(func)
     symbol = _asm_symbol(func.name)
     lines = ["", ".text", ".p2align 4, 0x90"]
     if func.is_global:
         lines.append(f".globl {symbol}")
+    if linkage == "external_odr":
+        lines.append(f".weak {symbol}")
     lines.append(f".type {symbol}, @function")
     lines.append(f"{symbol}:")
     if is_process_entry:
@@ -1793,6 +1981,13 @@ def _emit_prologue(func: ParsedFunction) -> list[str]:
             lines.append(f"  mov QWORD PTR [rsp + {index * 8}], {register}")
         for index in range(8):
             lines.append(f"  movdqu XMMWORD PTR [rsp + {48 + index * 16}], xmm{index}")
+    from .self_backend_x86_frame import emit_fixed_frame_padding
+    lines.extend(emit_fixed_frame_padding(padding))
+    # The nearbyint MXCSR pair is write-before-read compiler scratch, not
+    # a saved input or a managed value. Unused reservations must not retain
+    # object-looking words from a previous activation's stack.
+    mxcsr = saved_rbx + 8
+    lines.append(f"  mov QWORD PTR [rsp + {mxcsr}], 0")
     gp_start = 0
     if func.hidden_sret_slot is not None:
         lines.extend(_store_reg_to_slot("rdi", func.hidden_sret_slot.offset, func.hidden_sret_slot.type))
@@ -2016,8 +2211,13 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
         # x86-TSO: every aligned mov load is already an acquire load; a
         # seq_cst load needs no fence because seq_cst stores lower to
         # the implicitly locked xchg below.
-        lines = _materialize_value(func, ptr_name, ptr_type, "r11")
-        lines.extend(_load_from_address("r11", _reg_name(value_type, 10), value_type))
+        if ptr_name.startswith("@") and not _WINDOWS_ABI and _tls_global(ptr_name) is None:
+            # Use the same RIP-relative access as an ordinary global load.
+            # TLS and other pointer forms retain their address lowering.
+            lines = _load_global_to_reg(ptr_name, _reg_name(value_type, 10), value_type)
+        else:
+            lines = _materialize_value(func, ptr_name, ptr_type, "r11")
+            lines.extend(_load_from_address("r11", _reg_name(value_type, 10), value_type))
         lines.extend(
             _store_reg_to_slot(
                 _reg_name(value_type, 10), func.value_slots[dest].offset, value_type
@@ -2889,9 +3089,11 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend intrinsic not translated yet in {func.name!r}: {callee}"
             )
+        if not is_indirect and not _WINDOWS_ABI and callee == X86_DYNAMIC_ARRAY:
+            return emit_checked_dynamic_array(func, dest, ret_type, args)
         if not is_indirect and callee == "llvm.pcc.dynamic.alloca":
-            # Frame slots are addressed from RSP here, so moving RSP at run
-            # time would shift every slot; refuse instead of miscompiling.
+            # Legacy byte-only records cannot verify count-times-stride
+            # overflow. Windows has a different stack/unwind contract.
             raise BackendUnavailable(
                 "x86_64 self backend does not support run-time sized stack "
                 f"allocation (VLA or alloca) in {func.name!r}"
@@ -3063,8 +3265,12 @@ def _emit_epilogue(func: ParsedFunction) -> list[str]:
         return ["  ud2"]
     lines: list[str] = []
     saved_rbx = 176 if func.is_vararg else 0
-    lines.append(f"  mov rbx, QWORD PTR [rsp + {saved_rbx}]")
     total_frame = func.frame_size + func.platform_frame_extra
+    if func.x86_dynamic_stack:
+        # Restore the true fixed-frame base before the register-allocation
+        # postpass's preserved-register restore anchor and saved RBX.
+        lines.append(f"  lea rsp, [rbp - {total_frame}]")
+    lines.append(f"  mov rbx, QWORD PTR [rsp + {saved_rbx}]")
     if total_frame:
         lines.append(f"  add rsp, {total_frame}")
     lines.append("  pop rbp")
@@ -3396,23 +3602,304 @@ def _emit_exact_indexed_instruction_parts(
     )
 
 
+# Separate bounded receipt: never change the existing sixteen phase totals or
+# their inclusive relationships. All children below count completed boundary
+# visits (including no-op checks) and non-overlapping timed intervals within
+# function_emit_inclusive. The dedicated opt-in is separate from regular
+# worker telemetry: detailed clock calls perturb that measured interval.
+_X86_FUNCTION_EMIT_DETAIL_NAMES = (
+    "initial_setup",           # 0
+    "typed_mir_direct",        # 1: optional attempt
+    "prologue",                # 2
+    "control_flow_materialize",# 3
+    "instruction_select_emit", # 4
+    "control_flow_release",    # 5
+    "post_forward_fuse",       # 6
+    "post_frame_register",     # 7: optional
+    "post_jump_thread",        # 8: optional two original rounds
+    "post_copy_retarget",       # 9: optional
+    "post_pointer_retire",      # 10: optional
+    "function_tail",           # 11
+    "typed_mir_compact",       # 12: optional attempt
+    "builder_append",          # 13
+    "kernel_mapping_retire",   # 14
+)
+
+
+# This observation counts submitted canonical rows, not inner-loop work.
+# A pass can return early, visit a row more than once, or reach a CFG fixed
+# point; these counters never identify those visits with its input size.
+_X86_LINE_CENSUS_NAMES = (
+    "forward_frame", "fuse_compare", "frame_register", "jump_thread_first",
+    "jump_thread_second", "copy_retarget", "pointer_retire",
+)
+_X86_LINE_CENSUS_MAX_ROWS = 262144
+_X86_LINE_CENSUS_MAX_CHARS = 16777216
+
+
+class _X86FunctionLineCensus:
+    """Optional, bounded observation of the unchanged canonical pass chain.
+
+    Exact ordered equality classifies unchanged pass calls. Multiset deltas
+    count retired/introduced row spellings with multiplicity, NOT aligned
+    rewrites or instructions removed (labels and blank rows count too).
+    A private snapshot before each pass protects the observation from an
+    in-place change. No snapshot is handed to the production pass or builder.
+    """
+
+    def __init__(self) -> None:
+        self.failed: bool = False
+        self.calls: list[int] = [0] * 7
+        self.input_rows: list[int] = [0] * 7
+        self.output_rows: list[int] = [0] * 7
+        self.changed_calls: list[int] = [0] * 7
+        self.retired_rows: list[int] = [0] * 7
+        self.introduced_rows: list[int] = [0] * 7
+        self.input_instruction_rows: list[int] = [0] * 7
+        self.input_frame_rows: list[int] = [0] * 7
+        self.builder_calls: int = 0
+        self.builder_rows: int = 0
+        self.builder_instruction_rows: int = 0
+        self.builder_label_rows: int = 0
+        self.builder_directive_rows: int = 0
+        self.builder_blank_rows: int = 0
+        # Real owner counters, separate from the submitted row inventory.
+        self.frame_owner: list[int] = [0] * 9
+        self.copy_owner: list[int] = [0] * 8
+
+    def bounded(self, rows: list[str]) -> bool:
+        if type(rows) is not list or len(rows) > _X86_LINE_CENSUS_MAX_ROWS:
+            return False
+        chars = 0
+        for row in rows:
+            if type(row) is not str:
+                return False
+            chars += len(row)
+            if chars > _X86_LINE_CENSUS_MAX_CHARS:
+                return False
+        return True
+
+    def snapshot(self, rows: list[str]) -> list[str] | None:
+        if self.failed:
+            return None
+        try:
+            if not self.bounded(rows):
+                self.failed = True
+                return None
+            return list(rows)
+        except BaseException:
+            self.failed = True
+            return None
+
+    def record(self, phase: int, before: list[str] | None, after: list[str]) -> None:
+        if self.failed:
+            return
+        try:
+            if before is None or not self.bounded(after):
+                self.failed = True
+                return
+            instruction_rows = 0
+            frame_rows = 0
+            for row in before:
+                if row.startswith("  ") and not row.startswith("  ."):
+                    instruction_rows += 1
+                    if "[rbp - " in row:
+                        frame_rows += 1
+            changed = len(before) != len(after)
+            if not changed:
+                for index in range(len(before)):
+                    if before[index] != after[index]:
+                        changed = True
+                        break
+            retired = 0
+            introduced = 0
+            if changed:
+                delta: dict[str, int] = {}
+                for row in before:
+                    delta[row] = delta[row] + 1 if row in delta else 1
+                for row in after:
+                    delta[row] = delta[row] - 1 if row in delta else -1
+                for count in delta.values():
+                    if count > 0:
+                        retired += count
+                    elif count < 0:
+                        introduced -= count
+            self.calls[phase] += 1
+            self.input_rows[phase] += len(before)
+            self.output_rows[phase] += len(after)
+            self.changed_calls[phase] += int(changed)
+            self.retired_rows[phase] += retired
+            self.introduced_rows[phase] += introduced
+            self.input_instruction_rows[phase] += instruction_rows
+            self.input_frame_rows[phase] += frame_rows
+        except BaseException:
+            self.failed = True
+
+    def builder_input(self, rows: list[str]) -> None:
+        if self.failed:
+            return
+        try:
+            if not self.bounded(rows):
+                self.failed = True
+                return
+            for raw_line in rows:
+                line = raw_line.strip()
+                if not line:
+                    self.builder_blank_rows += 1
+                elif line.endswith(":"):
+                    self.builder_label_rows += 1
+                elif line.startswith("."):
+                    self.builder_directive_rows += 1
+                else:
+                    self.builder_instruction_rows += 1
+            self.builder_calls += 1
+            self.builder_rows += len(rows)
+        except BaseException:
+            self.failed = True
+
+    def report(self, module_name: str) -> None:
+        try:
+            from .indexed_phase_timing import _bounded_module_name
+            fields = ["pcc x86 function line census",
+                      "module=" + _bounded_module_name(module_name),
+                      "complete=" + str(int(not self.failed)),
+                      "timing_perturbed=1"]
+            if not self.failed:
+                for index, name in enumerate(_X86_LINE_CENSUS_NAMES):
+                    fields.append(name + "_calls=" + str(self.calls[index]))
+                    fields.append(name + "_input_rows=" + str(self.input_rows[index]))
+                    fields.append(name + "_output_rows=" + str(self.output_rows[index]))
+                    fields.append(name + "_changed_calls=" + str(self.changed_calls[index]))
+                    fields.append(name + "_retired_rows=" + str(self.retired_rows[index]))
+                    fields.append(name + "_introduced_rows=" + str(self.introduced_rows[index]))
+                    fields.append(name + "_input_instruction_rows=" + str(self.input_instruction_rows[index]))
+                    fields.append(name + "_input_frame_rows=" + str(self.input_frame_rows[index]))
+                frame_names = (
+                    "scan_calls", "scan_rows", "cfg_builds", "cfg_blocks",
+                    "solve_calls", "solve_initial_blocks", "solve_requeues",
+                    "register_discovery_calls", "register_discovery_input_rows",
+                )
+                for index, name in enumerate(frame_names):
+                    fields.append("frame_owner_" + name + "=" + str(self.frame_owner[index]))
+                copy_names = (
+                    "scratch_lookahead_calls", "scratch_lookahead_rows",
+                    "cfg_builds", "cfg_blocks", "solve_block_visits",
+                    "solve_row_visits", "final_selection_rows", "scratch_retargeted",
+                )
+                for index, name in enumerate(copy_names):
+                    fields.append("copy_owner_" + name + "=" + str(self.copy_owner[index]))
+                fields.append("builder_calls=" + str(self.builder_calls))
+                fields.append("builder_rows=" + str(self.builder_rows))
+                fields.append("builder_instruction_rows=" + str(self.builder_instruction_rows))
+                fields.append("builder_label_rows=" + str(self.builder_label_rows))
+                fields.append("builder_directive_rows=" + str(self.builder_directive_rows))
+                fields.append("builder_blank_rows=" + str(self.builder_blank_rows))
+            sys.stderr.write(" ".join(fields) + "\n")
+            sys.stderr.flush()
+        except BaseException:
+            pass
+
+
+class _X86FunctionEmitDetail:
+    def __init__(self) -> None:
+        self.totals_ns: list[int] = [0] * 15
+        self.counts: list[int] = [0] * 15
+        self.failed: bool = False
+        self.direct_success: int = 0
+        self.compact_success: int = 0
+        self.line_census: _X86FunctionLineCensus | None = None
+
+    def start(self) -> int:
+        if self.failed:
+            return 0
+        try:
+            started: int = time.perf_counter_ns()
+            if started <= 0:
+                self.failed = True
+                return 0
+            return started
+        except BaseException:
+            self.failed = True
+            return 0
+
+    def finish(self, phase: int, started: int) -> None:
+        # A clock failure must not mutate the original ModulePhaseTiming.
+        # Count successful operation boundaries even if timing is unavailable.
+        try:
+            self.counts[phase] += 1
+            if self.failed or started <= 0:
+                self.failed = True
+                return
+            elapsed: int = time.perf_counter_ns() - started
+            if elapsed < 0:
+                self.failed = True
+                return
+            self.totals_ns[phase] += elapsed
+        except BaseException:
+            self.failed = True
+
+    def report(self, module_name: str) -> None:
+        try:
+            from .indexed_phase_timing import _bounded_module_name
+            fields = ["pcc x86 function emit subphases",
+                      "module=" + _bounded_module_name(module_name),
+                      "clock_ok=" + str(int(not self.failed)),
+                      "functions=" + str(self.counts[14]),
+                      "typed_mir_direct_success=" + str(self.direct_success),
+                      "typed_mir_compact_success=" + str(self.compact_success)]
+            for index, name in enumerate(_X86_FUNCTION_EMIT_DETAIL_NAMES):
+                fields.append(name + "_count=" + str(self.counts[index]))
+                if not self.failed:
+                    fields.append(name + "_ns=" + str(self.totals_ns[index]))
+            sys.stderr.write(" ".join(fields) + "\n")
+            sys.stderr.flush()
+        except BaseException:
+            # This optional receipt cannot replace an emission outcome.
+            pass
+
+
 def _emit_function(
     func: ParsedFunction,
     stack_map_plan: FunctionStackMapPlan,
     *,
     phase_timing=None,
+    _detail: _X86FunctionEmitDetail | None = None,
 ) -> list[str]:
     global _WINDOWS_SCRATCH_BASE
+    if _detail is not None:
+        detail_started = _detail.start()
     if phase_timing is not None:
         phase_start = phase_timing.start()
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import outgoing_size
         _WINDOWS_SCRATCH_BASE = outgoing_size(func)
-    symbol = _asm_symbol(func.name)
-    lines = _emit_prologue(func)
     kernel = get_indexed_function_kernel(func)
+    func.x86_dynamic_stack = not _WINDOWS_ABI and has_checked_dynamic_stack(func, kernel)
+    if _detail is not None:
+        _detail.finish(0, detail_started)
+    if _X86_TYPED_MIR and not _X86_TYPED_MIR_COMPACT and not _WINDOWS_ABI:
+        if _detail is not None:
+            detail_started = _detail.start()
+        from .self_backend_x86_mir_emit import emit_x86_mir_function
+        typed_lines = emit_x86_mir_function(func, stack_map_plan)
+        if _detail is not None:
+            _detail.finish(1, detail_started)
+        if typed_lines is not None:
+            if _detail is not None:
+                _detail.direct_success += 1
+            return typed_lines
+    if _detail is not None:
+        detail_started = _detail.start()
+    symbol = _asm_symbol(func.name)
+    from .self_backend_x86_frame import fixed_frame_padding
+    lines = _emit_prologue(
+        func, padding=fixed_frame_padding(func, stack_map_plan),
+    )
     if phase_timing is not None:
         phase_timing.add(12, phase_start)
+    if _detail is not None:
+        _detail.finish(2, detail_started)
+        detail_started = _detail.start()
     # Indexed input owns no legacy block graph. Keep the compatibility view
     # alive only while this function emits; retaining it on every function
     # duplicates the whole module's instructions alongside the indexed arenas.
@@ -3446,6 +3933,9 @@ def _emit_function(
                     projected.append(kernel.diagnostic_phi(block_id, phi_index))
                     phi_index += 1
                 block.phis = tuple(projected)
+        if _detail is not None:
+            _detail.finish(3, detail_started)
+            detail_started = _detail.start()
         lines.extend(
             emit_function_blocks(
                 func,
@@ -3456,24 +3946,98 @@ def _emit_function(
                 indexed_kernel=kernel,
                 emit_indexed_instruction=indexed_instruction_emitter,
                 emit_indexed_error_edge=_emit_indexed_error_edge,
+                _indexed_x86_routes=(
+                    indexed_instruction_emitter is _emit_exact_indexed_instruction_parts
+                ),
             )
         )
+        if _detail is not None:
+            _detail.finish(4, detail_started)
     finally:
+        if _detail is not None:
+            detail_started = _detail.start()
         if not original_blocks:
             func.blocks = original_blocks
             func.block_map = original_block_map
-    lines = _fuse_x86_compare_branches(_forward_adjacent_frame_store_load(lines))
+        if _detail is not None:
+            _detail.finish(5, detail_started)
+    if _detail is not None:
+        detail_started = _detail.start()
+    line_census = _detail.line_census if _detail is not None else None
+    before = None
+    if line_census is None:
+        lines = _fuse_x86_compare_branches(_forward_adjacent_frame_store_load(lines))
+    else:
+        before = line_census.snapshot(lines)
+        lines = _forward_adjacent_frame_store_load(lines)
+        line_census.record(0, before, lines)
+        before = line_census.snapshot(lines)
+        lines = _fuse_x86_compare_branches(lines)
+        line_census.record(1, before, lines)
+        before = None
+    if _detail is not None:
+        _detail.finish(6, detail_started)
     if _POST_SELECTION_PASSES:
-        lines = keep_frame_slots_in_registers(lines, func, stack_map_plan, windows=_WINDOWS_ABI)
+        if _detail is not None:
+            detail_started = _detail.start()
+        if line_census is None:
+            lines = keep_frame_slots_in_registers(lines, func, stack_map_plan, windows=_WINDOWS_ABI)
+        else:
+            before = line_census.snapshot(lines)
+            lines = keep_frame_slots_in_registers(
+                lines, func, stack_map_plan, windows=_WINDOWS_ABI,
+                _observed=line_census.frame_owner,
+            )
+            line_census.record(2, before, lines)
+            before = None
+        if _detail is not None:
+            _detail.finish(7, detail_started)
+            detail_started = _detail.start()
         # A second round drops the jumps the first one left falling into
         # their own target.
-        lines = _thread_x86_jumps(_thread_x86_jumps(lines))
-        lines = forward_register_copies(lines)
+        if line_census is None:
+            lines = _thread_x86_jumps(_thread_x86_jumps(lines))
+        else:
+            before = line_census.snapshot(lines)
+            lines = _thread_x86_jumps(lines)
+            line_census.record(3, before, lines)
+            before = line_census.snapshot(lines)
+            lines = _thread_x86_jumps(lines)
+            line_census.record(4, before, lines)
+            before = None
+        if _detail is not None:
+            _detail.finish(8, detail_started)
+            detail_started = _detail.start()
+        if line_census is None:
+            lines = retarget_and_forward_register_copies(lines)
+        else:
+            before = line_census.snapshot(lines)
+            lines = retarget_and_forward_register_copies(lines, line_census.copy_owner)
+            line_census.record(5, before, lines)
+            before = None
+        if _detail is not None:
+            _detail.finish(9, detail_started)
+            detail_started = _detail.start()
+        if line_census is not None:
+            before = line_census.snapshot(lines)
+        lines = expand_pointer_retirements(lines)
+        if line_census is not None:
+            line_census.record(6, before, lines)
+            before = None
+        if _detail is not None:
+            _detail.finish(10, detail_started)
+    if _detail is not None:
+        detail_started = _detail.start()
     lines.append(stack_map_plan.end_label + ":")
     lines.append(f".size {symbol}, .-{symbol}")
     if _WINDOWS_ABI:
         lines.append(".seh_endproc")
+    if _detail is not None:
+        _detail.finish(11, detail_started)
     return lines
+
+
+_ORIGINAL_X86_DETAIL_EMITTER = _emit_function
 
 
 def _emit_x86_64_module(
@@ -3482,12 +4046,16 @@ def _emit_x86_64_module(
     phase_timing=None,
     builder=None,
 ) -> str:
-    global _WINDOWS_ABI, _X86_EMISSION_ACTIVE
+    global _WINDOWS_ABI, _X86_EMISSION_ACTIVE, _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT
     if _X86_EMISSION_ACTIVE:
         raise BackendUnavailable("x86 emission is already active")
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
+    _X86_TYPED_MIR = not windows and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
+    _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
+        if _X86_TYPED_MIR:
+            _require_x86_typed_mir_host()
         if module is None:
             prepared = prepare_module_for_target(
                 ir_text,
@@ -3505,7 +4073,11 @@ def _emit_x86_64_module(
         valid = is_x86_64_windows_triple(prepared.triple) if windows else is_x86_64_linux_triple(prepared.triple)
         if not valid:
             raise BackendUnavailable("x86 emitter target mismatch: " + prepared.triple)
+        if phase_timing is not None:
+            progress_start = begin_x86_backend_progress(phase_timing, "target_memory_passes")
         prepared = run_self_target_memory_pass_pipeline(prepared, "self-x86_64-linux-v0")
+        if phase_timing is not None:
+            complete_x86_backend_progress(phase_timing, "target_memory_passes", progress_start)
         return _emit_prepared_x86_64_module(
             prepared, ir_text, stack_map_plans_out=stack_map_plans_out,
             phase_timing=phase_timing,
@@ -3513,6 +4085,8 @@ def _emit_x86_64_module(
             builder=builder,
         )
     finally:
+        _X86_TYPED_MIR = False
+        _X86_TYPED_MIR_COMPACT = False
         _WINDOWS_ABI = False
         _X86_EMISSION_ACTIVE = False
 
@@ -3557,6 +4131,8 @@ def _emit_prepared_x86_64_module(
     as the function is finished, and no module text is joined.
     """
     global _MODULE_SYMBOLS, _VARARG_FUNCTIONS, _TLS_GLOBALS
+    if phase_timing is not None:
+        progress_start = begin_x86_backend_progress(phase_timing, "module_setup")
     triple = prepared.triple
     validate_x86_tls_globals(prepared.globals_)
     _MODULE_SYMBOLS = prepared.module_symbols
@@ -3600,14 +4176,35 @@ def _emit_prepared_x86_64_module(
         else:
             builder.append_lines(_split_assembly_entries(global_lines))
     del global_lines
-    # The public entry owns prepared.globals_: preparation copied the input,
-    # and ordinary emission never mutates that list. Direct prepared callers
-    # and timing callbacks may expose/mutate it, so retain their original
-    # per-function indexing. Even the owned timer's methods and clock can be
-    # replaced by callers. The planner additionally rejects custom records.
+    if phase_timing is not None:
+        complete_x86_backend_progress(phase_timing, "module_setup", progress_start)
+        progress_start = begin_x86_backend_progress(phase_timing, "function_loop")
+    # Preparation owns its copied globals. Untimed ordinary emission and
+    # the isolated worker's unchanged private observer never mutate them.
+    # Public/direct prepared callers and custom timing callbacks retain
+    # their per-function view. Check after the coarse progress callbacks;
+    # the planner additionally rejects custom records.
     globals_index = (
-        [] if _share_globals_index and phase_timing is None else None
+        [] if _share_globals_index and (
+            phase_timing is None or worker_owned_phase_timing_is_stable(phase_timing)
+        ) else None
     )
+    emit_detail = None
+    if phase_timing is not None and _emit_function is _ORIGINAL_X86_DETAIL_EMITTER:
+        try:
+            if (str(os.environ.get("PCC_X86_FUNCTION_EMIT_DETAIL", "") or "").strip().lower()
+                    in ("1", "true", "yes", "on")
+                    and (worker_owned_phase_timing_is_stable(phase_timing)
+                         or worker_owned_finalize_timing_is_stable(phase_timing)
+                         and getattr(type(phase_timing), "add", None) is _ORIGINAL_MODULE_PHASE_ADD
+                         and "add" not in phase_timing.__dict__)):
+                emit_detail = _X86FunctionEmitDetail()
+                if (str(os.environ.get("PCC_X86_FUNCTION_LINE_CENSUS", "") or "").strip().lower()
+                        in ("1", "true", "yes", "on") and not _X86_TYPED_MIR):
+                    emit_detail.line_census = _X86FunctionLineCensus()
+        except Exception:
+            # Optional diagnostic configuration/allocation cannot block ordinary emission.
+            emit_detail = None
     try:
         for func in functions:
             if phase_timing is not None:
@@ -3624,13 +4221,36 @@ def _emit_prepared_x86_64_module(
             stack_map_plans[func.name] = plan
             if phase_timing is not None:
                 phase_start = phase_timing.start()
+            emitted_lines = None
+            if _X86_TYPED_MIR_COMPACT:
+                if emit_detail is not None:
+                    detail_started = emit_detail.start()
+                from .self_backend_x86_mir_emit import emit_x86_mir_compacted
+                compacted = emit_x86_mir_compacted(func, plan, prepared.globals_, globals_index)
+                if emit_detail is not None:
+                    emit_detail.finish(12, detail_started)
+                if compacted is not None:
+                    emitted_lines, plan = compacted
+                    stack_map_plans[func.name] = plan
+                    if emit_detail is not None:
+                        emit_detail.compact_success += 1
+            if emitted_lines is None:
+                if emit_detail is None:
+                    emitted_lines = _emit_function(func, plan, phase_timing=phase_timing)
+                else:
+                    emitted_lines = _emit_function(func, plan, phase_timing=phase_timing,
+                                                   _detail=emit_detail)
+            if emit_detail is not None:
+                detail_started = emit_detail.start()
             if builder is None:
-                _append_assembly_chunk(
-                    chunks, label_lines,
-                    _emit_function(func, plan, phase_timing=phase_timing),
-                )
+                _append_assembly_chunk(chunks, label_lines, emitted_lines)
             else:
-                builder.append_lines(_emit_function(func, plan, phase_timing=phase_timing))
+                if emit_detail is not None and emit_detail.line_census is not None:
+                    emit_detail.line_census.builder_input(emitted_lines)
+                builder.append_lines(emitted_lines)
+            if emit_detail is not None:
+                emit_detail.finish(13, detail_started)
+                detail_started = emit_detail.start()
             # The stack-map plan retains scalar/root metadata, never the IR.
             # Release completed functions before the next body adds assembly.
             get_indexed_function_kernel(func).close_native_tables()
@@ -3645,6 +4265,8 @@ def _emit_prepared_x86_64_module(
                 clear_text_key_mapping(func.alloca_slots)
                 func.alloca_slot_buckets.clear()
                 clear_text_key_mapping(func.value_types)
+            if emit_detail is not None:
+                emit_detail.finish(14, detail_started)
             if phase_timing is not None:
                 phase_timing.add(6, phase_start)
     finally:
@@ -3655,6 +4277,12 @@ def _emit_prepared_x86_64_module(
                 globals_index[0].clear()
             globals_index.clear()
     if phase_timing is not None:
+        complete_x86_backend_progress(phase_timing, "function_loop", progress_start)
+        if emit_detail is not None:
+            emit_detail.report(phase_timing.module_name)
+            if emit_detail.line_census is not None:
+                emit_detail.line_census.report(phase_timing.module_name)
+        progress_start = begin_x86_backend_progress(phase_timing, "finalize")
         phase_start = phase_timing.start()
     if functions and precise_stackmap_tables_enabled("x86_64-unknown-linux-gnu"):
         plans = tuple(stack_map_plans[func.name] for func in functions)
@@ -3676,6 +4304,7 @@ def _emit_prepared_x86_64_module(
         reset_operand_intern()
         if phase_timing is not None:
             phase_timing.add(7, phase_start)
+            complete_x86_backend_progress(phase_timing, "finalize", progress_start)
         return ""
     chunks.append('.section .note.GNU-stack,"",@progbits')
     # The empty final chunk supplies the newline without copying the full text.
@@ -3684,4 +4313,5 @@ def _emit_prepared_x86_64_module(
     result = "\n".join(chunks)
     if phase_timing is not None:
         phase_timing.add(7, phase_start)
+        complete_x86_backend_progress(phase_timing, "finalize", progress_start)
     return result

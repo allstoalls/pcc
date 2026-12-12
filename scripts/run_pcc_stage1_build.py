@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import signal
 import sys
+import subprocess
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -166,6 +167,8 @@ def _snapshot_producer_tools(output_dir: Path, ab) -> tuple[dict[str, Any], dict
     for name, source in (
         ("run_pcc_stage1_build.py", Path(__file__).resolve(strict=True)),
         ("run_pcc_compile_ab.py", AB_TOOL.resolve(strict=True)),
+        ("file_lock.py", (REPO_ROOT / "scripts/file_lock.py").resolve(strict=True)),
+        ("run_process_tree_sample.py", (REPO_ROOT / "scripts/run_process_tree_sample.py").resolve(strict=True)),
     ):
         target = root / name
         live_receipts[name] = ab._copy_frozen(source, target, "build producer tool")
@@ -192,13 +195,31 @@ def _set_stage1_build_modes(
     *,
     with_threads: int,
     direct_indexed_emit: bool = False,
+    host_indexed_process_split: bool = False,
+    host_indexed_prior_v4: bool = False,
     python_ir_passes: str = "default",
+    python_ir_pass_jobs: int | None = None,
 ) -> None:
+    if host_indexed_process_split and not direct_indexed_emit:
+        raise ValueError("--host-indexed-process-split requires --direct-indexed-emit")
+    if host_indexed_prior_v4 and not host_indexed_process_split:
+        raise ValueError("--host-indexed-prior-v4 requires --host-indexed-process-split")
+    if "PCC_HOST_INDEXED_PROCESS_SPLIT" in env:
+        raise ValueError("ambient host indexed process split leaked into measurement environment")
+    if "PCC_HOST_INDEXED_PRIOR_V4" in env:
+        raise ValueError("ambient host indexed prior v4 leaked into measurement environment")
     # Every runtime (and so pcc1 itself) is threaded.
     if with_threads != 1:
         raise ValueError("stage1 thread mode must be 1: the single-thread runtime was removed")
     env["PCC_WITH_THREADS"] = "1"
     env["PCC_PYTHON_IR_PASSES"] = python_ir_passes
+    if python_ir_pass_jobs is not None:
+        if python_ir_pass_jobs < 1:
+            raise ValueError("python IR pass jobs must be positive")
+        # The base measurement environment pins one pass job. Bootstrap runs
+        # the byte-identical pass pool, so enabled passes take the backend width.
+        if python_ir_passes != "off":
+            env["PCC_PYTHON_IR_PASS_JOBS"] = str(python_ir_pass_jobs)
     if direct_indexed_emit:
         env.update(
             {
@@ -209,6 +230,47 @@ def _set_stage1_build_modes(
                 "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
             }
         )
+
+    if host_indexed_process_split:
+        env["PCC_HOST_INDEXED_PROCESS_SPLIT"] = "1"
+    if host_indexed_prior_v4:
+        env["PCC_HOST_INDEXED_PRIOR_V4"] = "1"
+
+
+def _stage1_execution_route(*, requested: bool, env: dict[str, str],
+                            requested_prior_v4: bool = False) -> dict:
+    """Bind the configured host route, not a claim of backend execution proof."""
+    effective = env.get("PCC_HOST_INDEXED_PROCESS_SPLIT") == "1"
+    if type(requested) is not bool or effective != requested:
+        raise ValueError("Stage1 requested/effective host split mismatch")
+    if not requested and "PCC_HOST_INDEXED_PROCESS_SPLIT" in env:
+        raise ValueError("unexpected host split selector in Stage1 environment")
+    selected_prior_v4 = env.get("PCC_HOST_INDEXED_PRIOR_V4") == "1"
+    if (type(requested_prior_v4) is not bool or selected_prior_v4 != requested_prior_v4
+            or (requested_prior_v4 and not requested)
+            or (not requested_prior_v4 and "PCC_HOST_INDEXED_PRIOR_V4" in env)):
+        raise ValueError("Stage1 requested/configured host indexed prior v4 mismatch")
+    direct = all(env.get(key) == "1" for key in (
+        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+        "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
+        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES",
+        "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND",
+    ))
+    if requested and not direct:
+        raise ValueError("host split requires the complete direct indexed mode")
+    route = {
+        "owner": "host-python",
+        "host_indexed_process_split_requested": requested,
+        "host_indexed_process_split_effective": effective,
+        "configured_route": ("host-indexed-process-split" if effective else
+                             "host-direct-indexed" if direct else "host-default"),
+    }
+    if requested_prior_v4:
+        # A baseline source may predate this diagnostic model; this records
+        # the configured selector, not a claim about its actual execution.
+        route["host_indexed_prior_v4_requested"] = True
+        route["host_indexed_prior_v4_configured"] = True
+    return route
 
 
 def run_function_smoke(
@@ -233,8 +295,6 @@ def run_function_smoke(
             str(compiler),
             "--backend",
             "self",
-            "--python-libpython",
-            "off",
             "--ir-scaffold",
             "on",
             str(source),
@@ -300,6 +360,10 @@ def _validate_source_root(path: str, ab) -> Path:
 
 
 def _run_build(args: argparse.Namespace, ab, *, run_token: str) -> dict[str, Any]:
+    if getattr(args, "host_indexed_process_split", False) and not args.direct_indexed_emit:
+        raise ValueError("--host-indexed-process-split requires --direct-indexed-emit")
+    if getattr(args, "host_indexed_prior_v4", False) and not getattr(args, "host_indexed_process_split", False):
+        raise ValueError("--host-indexed-prior-v4 requires --host-indexed-process-split")
     ab.require_claim_platform()
     source_root = _validate_source_root(args.source_root, ab)
     runtime_archive = ab._absolute_existing(args.runtime_archive)
@@ -365,7 +429,14 @@ def _run_build(args: argparse.Namespace, ab, *, run_token: str) -> dict[str, Any
         env,
         with_threads=args.with_threads,
         direct_indexed_emit=args.direct_indexed_emit,
+        host_indexed_process_split=getattr(args, "host_indexed_process_split", False),
+        host_indexed_prior_v4=getattr(args, "host_indexed_prior_v4", False),
         python_ir_passes=args.python_ir_passes,
+        python_ir_pass_jobs=args.self_backend_jobs,
+    )
+    execution_route = _stage1_execution_route(
+        requested=getattr(args, "host_indexed_process_split", False), env=env,
+        requested_prior_v4=getattr(args, "host_indexed_prior_v4", False),
     )
     output = output_dir / "pcc1"
     time_path = output_dir / "stage1.time"
@@ -383,8 +454,6 @@ def _run_build(args: argparse.Namespace, ab, *, run_token: str) -> dict[str, Any
         "--ir-scaffold=on",
         "--backend",
         "self",
-        "--python-libpython",
-        "off",
         str(source_snapshot_root / "pcc" / "__main__.py"),
         "-o",
         str(output),
@@ -395,12 +464,32 @@ def _run_build(args: argparse.Namespace, ab, *, run_token: str) -> dict[str, Any
         "stage1 source snapshot",
         require_read_only=True,
     )
+    measured_command = command
+    if getattr(args, "measure_compile_window", False):
+        evidence = output_dir / "compile-process"
+        evidence.mkdir()
+        measured_command = [
+            str(host_python), str(output_dir / "producer-tools/run_process_tree_sample.py"),
+            "--result", str(evidence / "result.json"),
+            "--samples", str(evidence / "samples.tsv"),
+            "--stdout", str(evidence / "target.stdout"),
+            "--stderr", str(evidence / "target.stderr"),
+            "--cwd", str(source_snapshot_root), "--timeout", str(args.timeout),
+            "--interval", "0.25", "--max-tree-rss-bytes", str(args.memory_budget_bytes),
+            "--no-performance-lock", "--preserve-worker-budget", "--", *command,
+        ]
     result = ab._run_process(
-        command,
-        timeout=args.timeout,
-        env=env,
-        cwd=source_snapshot_root,
+        measured_command, timeout=args.timeout, env=env, cwd=source_snapshot_root,
     )
+    if getattr(args, "measure_compile_window", False):
+        # Preserve the legacy compiler diagnostics, not the observer's progress.
+        result = subprocess.CompletedProcess(
+            command, result.returncode,
+            (evidence / "target.stdout").read_text(encoding="utf-8")
+            if (evidence / "target.stdout").is_file() else result.stdout,
+            (evidence / "target.stderr").read_text(encoding="utf-8")
+            if (evidence / "target.stderr").is_file() else result.stderr,
+        )
     (output_dir / "stage1.stdout").write_text(result.stdout, encoding="utf-8")
     (output_dir / "stage1.stderr").write_text(result.stderr, encoding="utf-8")
     if result.returncode != 0:
@@ -524,6 +613,7 @@ def _run_build(args: argparse.Namespace, ab, *, run_token: str) -> dict[str, Any
     manifest.update(
         {
             "status": "SUCCEEDED",
+            "execution_route": execution_route,
             "completed_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "runtime_bundle": runtime_bundle,
             "memory_budget_selection": getattr(args, "memory_budget_selection", {
@@ -577,6 +667,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--with-threads", type=int, default=1, choices=(1,))
     parser.add_argument("--direct-indexed-emit", action="store_true")
     parser.add_argument(
+        "--host-indexed-process-split", action="store_true",
+        help="split host Stage1 frontend/backend processes; requires --direct-indexed-emit",
+    )
+    parser.add_argument(
+        "--host-indexed-prior-v4", action="store_true",
+        help="experimental Darwin host split admission model; requires --host-indexed-process-split",
+    )
+    parser.add_argument(
         "--python-ir-passes", choices=("default", "off"), default="default",
         help="owned IR pass policy for the compiler being built; off is an explicit diagnostic control",
     )
@@ -591,6 +689,7 @@ def _parser() -> argparse.ArgumentParser:
         dest="performance_lock",
         action="store_false",
     )
+    parser.add_argument("--measure-compile-window", action="store_true")
     parser.set_defaults(performance_lock=True)
     return parser
 

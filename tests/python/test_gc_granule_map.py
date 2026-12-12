@@ -10,6 +10,8 @@ real ``pcc_thread_start`` pthread ABI instead.
 
 from __future__ import annotations
 
+import ast
+
 import hashlib
 import os
 from pathlib import Path
@@ -55,9 +57,10 @@ def test_granule_cache_survives_raw_address_reuse(
         extern void pcc_allocator_lock_acquire(void);
         extern void pcc_allocator_lock_release(void);
         extern int64_t pcc_allocator_exact_object_cache[8192];
+        extern int64_t pcc_allocator_legacy_exact_object_cache[256];
 
         int main(void) {
-            if (pcc_gc_set_backend(atoi(getenv("PCC_GC_BACKEND"))) != 0) return 10;
+
             void *base = mmap(NULL, 65536, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANON, -1, 0);
             if (base == MAP_FAILED) return 1;
@@ -78,6 +81,10 @@ def test_granule_cache_survives_raw_address_reuse(
                 __atomic_store_n(&pcc_allocator_exact_object_cache[slot],
                                  0, __ATOMIC_RELAXED);
             }
+            for (int slot = 0; slot < 256; slot++) {
+                __atomic_store_n(&pcc_allocator_legacy_exact_object_cache[slot],
+                                 0, __ATOMIC_RELAXED);
+            }
             int64_t granule = pcc_gc_granule_is_object_start(object);
             int64_t managed = pcc_gc_pointer_is_managed(object);
             printf("granule=%lld managed=%lld\n",
@@ -92,7 +99,7 @@ def test_granule_cache_survives_raw_address_reuse(
         capture_output=True, text=True, timeout=60,
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(output)], capture_output=True, text=True, timeout=10,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
@@ -192,13 +199,12 @@ def _run_python_probe(
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         runtime_archive=str(runtime_archive),
     )
     outputs: list[list[str]] = []
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         done = subprocess.run(
             [str(exe)],
@@ -300,20 +306,25 @@ def test_granule_object_raw_preflight_and_exact_set_fallback(
             print(pointer_register(a), exact_contains(a))
             print(retire_obj(a), is_obj(a), pointer_is_managed(a))
             free(b)
-            print(is_obj(b))
+            freed_is_obj = is_obj(b)
 
             # A freed object cell stays in the object-family list.  A raw
             # allocation in the SAME size class cannot steal it, while the
             # next object allocation reuses it deterministically (locked LIFO).
+            # Nothing prints in between: GC1-GC4 free no print temporary
+            # before a collection, so one would take the freed cell first.
             raw_same = malloc(56)
             raw_stole_object = 0
             if ptr_diff(raw_same, b) == 0:
                 raw_stole_object = 1
-            print(raw_stole_object, kind(raw_same), is_obj(raw_same))
+            raw_kind = kind(raw_same)
+            raw_is_obj = is_obj(raw_same)
             reused = alloc_obj(56)
             object_reused = 0
             if ptr_diff(reused, b) == 0:
                 object_reused = 1
+            print(freed_is_obj)
+            print(raw_stole_object, raw_kind, raw_is_obj)
             print(object_reused, kind(reused), is_obj(reused))
 
             # The public registration path must publish the completed header
@@ -377,7 +388,7 @@ def test_granule_object_raw_preflight_and_exact_set_fallback(
                 exact_contains(managed_corrupt),
                 pointer_is_managed(managed_corrupt),
             )
-            store_i64(managed_corrupt, -48, 123)
+            store_i64(managed_corrupt, -8, 123)
             py_object_free(managed_corrupt)
             after_managed_corrupt = alloc_obj(72)
             managed_corrupt_was_quarantined = 0
@@ -395,7 +406,7 @@ def test_granule_object_raw_preflight_and_exact_set_fallback(
             # The unmanaged branch must likewise fail closed instead of
             # recycling a corrupted RESERVED object-family cell.
             corrupt = alloc_obj(56)
-            store_i64(corrupt, -48, 123)
+            store_i64(corrupt, -8, 123)
             print(
                 pointer_unregister(corrupt),
                 is_obj(corrupt),
@@ -591,50 +602,22 @@ def test_granule_grow_preserves_all_sixteen_keys_per_slab(
     assert out == ["0", "9600", "9600"]
 
 
-def test_gc_alloc_fallback_tails_preserve_publication_order_by_runtime_mode() -> None:
-    """Lock semantic order without conflating C calloc and pcc-Py slabs."""
+def py_fallback_alloc_index(py_alloc: str) -> int:
+    return py_alloc.index("obj = pcc_allocator_alloc_object(size)")
 
-    c_tokens = [
-        "h = (PyObjectHeader *)pcc_gc_try_minor_alloc(size)",
-        "pcc_gc_backend4_try_zpage_alloc(size, flags)",
-        "if (h == NULL)",
-        "calloc(1, (size_t)size)",
-        "h->refcount = 1",
-        "h->type_tag = type_tag",
-        "h->flags = stored_flags",
-        "pcc_debug_note_alloc_size(h, size)",
-        "pcc_gc_pointer_register((PyObject *)h)",
-        "pcc_gc_note_object_allocated_sized((PyObject *)h, size)",
-    ]
 
-    py_source = (RUNTIME_DIR / "py" / "py_obj.py").read_text(encoding="utf-8")
-    py_alloc = py_source.split('@c_abi_export("pcc_gc_alloc")', 1)[1].split(
-        '@c_abi_export("pcc_gc_retain")', 1
-    )[0]
-    py_tokens = [
-        "obj = pcc_gc_try_minor_alloc(size)",
-        "pcc_gc_backend4_try_zpage_alloc(size, flags)",
-        "if ptr_is_null(obj) != 0:",
-        "obj = pcc_allocator_alloc_object(size)",
-        "memset(obj, 0, size)",
-        "store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)",
-        "store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)",
-        "store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, stored_flags)",
-        "pcc_debug_note_alloc_size(obj, size)",
-        "pcc_gc_pointer_register(obj)",
-        "pcc_gc_note_object_allocated_sized(obj, size)",
-    ]
-    py_positions = [py_alloc.index(token) for token in py_tokens]
-    assert py_positions == sorted(py_positions)
-    py_fallback_alloc = py_alloc.index("obj = pcc_allocator_alloc_object(size)")
-    py_header_publish = py_alloc.index(
-        "store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)"
-    )
-    for flag_transition in (
-        "(stored_flags & ~65536) | 262144",
-        "(stored_flags & ~4096) | 262144",
-    ):
-        assert py_fallback_alloc < py_alloc.index(flag_transition) < py_header_publish
+def test_gc_alloc_publishes_initialized_header_before_exact_fallback():
+    tree = ast.parse((RUNTIME_DIR / "py/py_obj.py").read_text())
+    owner = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "pcc_gc_alloc")
+    calls = [c for c in ast.walk(owner) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+    def line(name):
+        return min(c.lineno for c in calls if c.func.id == name)
+    assert line("pcc_allocator_alloc_object") < line("memset")
+    header = [c.lineno for c in calls if c.func.id in ("store_i32", "store_i64")
+              and isinstance(c.args[1], ast.Name) and c.args[1].id.startswith("PYOBJECTHEADER_")]
+    assert len(header) == 3
+    assert line("memset") < min(header) <= max(header) < line("pcc_allocator_object_publish_fresh")
+    assert line("pcc_allocator_object_publish_fresh") < line("pcc_gc_pointer_register")
 
 
 def _build_threaded_object_publication_harness(
@@ -864,7 +847,7 @@ def test_granule_live_publication_exposes_complete_header_to_real_pthreads(
     exe = _build_threaded_object_publication_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in range(5):
+    for backend in (0,):
         done = subprocess.run(
             [str(exe)],
             capture_output=True,
@@ -1179,7 +1162,7 @@ def test_granule_object_lifecycle_races_real_pthread_readers(
     exe = _build_threaded_object_lifecycle_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         done = subprocess.run(
             [str(exe)],
@@ -1198,559 +1181,6 @@ def test_granule_object_lifecycle_races_real_pthread_readers(
         assert values["reuse"] == "255"
         assert int(values["live_windows"]) >= 256
         assert int(values["negative_windows"]) >= 768
-
-
-def _build_gc3_minor_forwarded_source_retirement_harness(
-    tmp_path: Path,
-    runtime_archive: Path,
-) -> Path:
-    """Build a GC3 minor-arena STR oldification and retirement probe."""
-
-    src = tmp_path / "granule_gc3_minor_forwarded_source_retirement.c"
-    exe = tmp_path / "granule_gc3_minor_forwarded_source_retirement.out"
-    src.write_text(
-        textwrap.dedent(
-            r'''
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-
-            extern int64_t pcc_gc_managed_pointer_index_contains(PyObject *obj);
-            extern int64_t pcc_gc_object_known_size(PyObject *obj);
-
-            int main(void) {
-                if (
-                    pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR)
-                    != 0
-                ) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                /* STR is one of the scalar tags that production GC3 can
-                 * oldify.  It comes from the real minor arena, whose backing
-                 * block is a raw-family allocator slab: kind=2 and no LIVE
-                 * object-cell marker.  The tracing object index, not exact
-                 * provenance, makes this address managed. */
-                PyObject *source = py_str_new("x", 1);
-                if (source == NULL) return 3;
-                int64_t origin_kind = pcc_gc_granule_kind(source);
-                int64_t origin_live = pcc_gc_granule_is_object_start(source);
-                int64_t origin_managed = pcc_gc_pointer_is_managed(source);
-                int64_t origin_exact = pcc_gc_managed_pointer_index_contains(
-                    source
-                );
-                int64_t origin_size = pcc_gc_object_known_size(source);
-                int32_t origin_flags = ((PyObjectHeader *)source)->flags;
-                PyStrObject *source_str = (PyStrObject *)source;
-                int64_t source_payload = (
-                    source_str->h.type_tag == PY_TYPE_STR
-                    && source_str->byte_len == 1
-                    && source_str->data[0] == 'x'
-                    && source_str->data[1] == '\0'
-                ) ? 1 : 0;
-                if (
-                    origin_kind != 2
-                    || origin_live != -1
-                    || origin_managed != 1
-                    || origin_exact != 0
-                    || origin_size <= 0
-                    || (origin_flags & PY_FLAG_GC_MINOR_ARENA) == 0
-                    || (origin_flags & PY_FLAG_GC_MALLOC_ALLOC) != 0
-                    || source_payload != 1
-                ) {
-                    return 4;
-                }
-
-                (void)pcc_gc_step(1024);
-                PyObject *target = pcc_gc_note_relocation_read(source);
-                if (target == NULL || target == source) return 5;
-                int64_t active_entries = pcc_gc_backend4_forwarding_entries();
-                int64_t active_managed = pcc_gc_pointer_is_managed(source);
-                int64_t active_exact = pcc_gc_managed_pointer_index_contains(
-                    source
-                );
-                PyStrObject *target_str = (PyStrObject *)target;
-                int64_t active_payload = (
-                    target_str->h.type_tag == PY_TYPE_STR
-                    && target_str->byte_len == 1
-                    && target_str->data[0] == 'x'
-                    && target_str->data[1] == '\0'
-                ) ? 1 : 0;
-                if (
-                    active_entries != 1
-                    || active_managed != 1
-                    || active_exact != 0
-                    || active_payload != 1
-                ) {
-                    return 6;
-                }
-                int64_t blocked_switch = pcc_gc_set_backend(
-                    PCC_GC_KIND_REFCOUNT_CYCLE
-                );
-                PyObject *after_gc0_target = pcc_gc_note_relocation_read(
-                    source
-                );
-                int64_t blocked_switch_gc4 = pcc_gc_set_backend(
-                    PCC_GC_KIND_COLORED_RELOCATING
-                );
-                int64_t blocked_backend = pcc_gc_backend();
-                int64_t blocked_entries = pcc_gc_backend4_forwarding_entries();
-                int64_t blocked_managed = pcc_gc_pointer_is_managed(source);
-                PyObject *blocked_target = pcc_gc_note_relocation_read(source);
-                if (
-                    blocked_switch != -1
-                    || blocked_switch_gc4 != -1
-                    || blocked_backend != PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR
-                    || blocked_entries != 1
-                    || blocked_managed != 1
-                    || after_gc0_target != target
-                    || blocked_target != target
-                ) {
-                    return 7;
-                }
-
-                py_incref(target);
-                pcc_gc_release(source);
-                int64_t retired_entries = pcc_gc_backend4_forwarding_entries();
-                int64_t stale_live = pcc_gc_granule_is_object_start(source);
-                int64_t stale_managed = pcc_gc_pointer_is_managed(source);
-                int64_t stale_exact = pcc_gc_managed_pointer_index_contains(
-                    source
-                );
-                int64_t stale_size = pcc_gc_object_known_size(source);
-                int64_t target_refcount = ((PyObjectHeader *)target)->refcount;
-                int32_t target_type = ((PyObjectHeader *)target)->type_tag;
-                int64_t retired_payload = (
-                    target_str->byte_len == 1
-                    && target_str->data[0] == 'x'
-                    && target_str->data[1] == '\0'
-                ) ? 1 : 0;
-                int64_t completed_switch = pcc_gc_set_backend(
-                    PCC_GC_KIND_REFCOUNT_CYCLE
-                );
-                int64_t completed_backend = pcc_gc_backend();
-                printf(
-                    "origin %lld %lld %lld %lld known %d minor %d malloc %d "
-                    "payload %lld moved %d active %lld %lld %lld %lld "
-                    "blocked %lld %lld %lld %lld %lld "
-                    "retired %lld %lld %lld %lld %lld target %lld %d %lld "
-                    "switched %lld %lld\n",
-                    (long long)origin_kind,
-                    (long long)origin_live,
-                    (long long)origin_managed,
-                    (long long)origin_exact,
-                    origin_size > 0,
-                    (origin_flags & PY_FLAG_GC_MINOR_ARENA) != 0,
-                    (origin_flags & PY_FLAG_GC_MALLOC_ALLOC) != 0,
-                    (long long)source_payload,
-                    target != source,
-                    (long long)active_entries,
-                    (long long)active_managed,
-                    (long long)active_exact,
-                    (long long)active_payload,
-                    (long long)blocked_switch,
-                    (long long)blocked_switch_gc4,
-                    (long long)blocked_backend,
-                    (long long)blocked_entries,
-                    (long long)blocked_managed,
-                    (long long)retired_entries,
-                    (long long)stale_live,
-                    (long long)stale_managed,
-                    (long long)stale_exact,
-                    (long long)stale_size,
-                    (long long)target_refcount,
-                    target_type,
-                    (long long)retired_payload,
-                    (long long)completed_switch,
-                    (long long)completed_backend
-                );
-
-                pcc_gc_release(target);
-                return retired_entries == 0
-                        && stale_live == -1
-                        && stale_managed == 0
-                        && stale_exact == 0
-                        && stale_size == 0
-                        && target_refcount == 1
-                        && target_type == PY_TYPE_STR
-                        && retired_payload == 1
-                        && completed_switch == 0
-                        && completed_backend == PCC_GC_KIND_REFCOUNT_CYCLE
-                    ? 0
-                    : 8;
-            }
-            '''
-        ).lstrip(),
-        encoding="utf-8",
-    )
-    cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
-        [
-            cc,
-            "-std=c11",
-            f"-I{runtime_archive.parent / 'include'}",
-            f"-I{runtime_archive.parent / 'src'}",
-            str(src),
-            str(runtime_archive),
-            "-pthread",
-            "-lm",
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    return exe
-
-
-def test_granule_gc3_minor_forwarded_source_is_stale_after_retirement(
-    tmp_path: Path,
-    granule_runtime_archives: dict[str, Path],
-) -> None:
-    exe = _build_gc3_minor_forwarded_source_retirement_harness(
-        tmp_path, granule_runtime_archives["default"]
-    )
-    done = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        env=dict(
-            os.environ,
-            PCC_GC_BACKEND="3",
-            PCC_GC_MINOR_HEAP_SIZE="1024",
-            PCC_GC_MINOR_ALLOC_MAX="128",
-        ),
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout == (
-        "origin 2 -1 1 0 known 1 minor 1 malloc 0 payload 1 "
-        "moved 1 active 1 1 0 1 blocked -1 -1 3 1 1 "
-        "retired 0 -1 0 0 0 target 1 4 1 switched 0 0\n"
-    )
-
-
-def _build_gc4_downstream_fallback_tail_harness(
-    tmp_path: Path,
-    runtime_archive: Path,
-) -> Path:
-    """Build a production-equivalent tail probe after a zpage miss."""
-
-    src = tmp_path / "granule_gc4_downstream_fallback_tail.c"
-    exe = tmp_path / "granule_gc4_downstream_fallback_tail.out"
-    src.write_text(
-        textwrap.dedent(
-            r'''
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-            #include <string.h>
-
-            extern void *pcc_allocator_alloc_object(int64_t size);
-            extern void pcc_debug_note_alloc_size(void *ptr, int64_t size);
-            extern int64_t pcc_gc_managed_pointer_index_contains(PyObject *obj);
-            extern int64_t pcc_gc_object_known_size(PyObject *obj);
-
-            int main(void) {
-                if (
-                    pcc_gc_set_backend(PCC_GC_KIND_COLORED_RELOCATING) != 0
-                ) {
-                    return 2;
-                }
-
-                /* Scheme B starts exactly after a hypothetical zpage NULL.
-                 * The remainder is the production pcc-Python fallback tail:
-                 * allocation accounting, object-family allocation, zeroing,
-                 * complete header, debug size, publication, then tracking.
-                 * This does not claim a real OOM/fault-injected zpage miss. */
-                int64_t object_size = (int64_t)sizeof(PyListObject);
-                pcc_gc_note_alloc(object_size);
-                PyListObject *source = (PyListObject *)
-                    pcc_allocator_alloc_object(object_size);
-                if (source == NULL) return 3;
-                memset(source, 0, (size_t)object_size);
-                source->h.refcount = 1;
-                source->h.type_tag = PY_TYPE_LIST;
-                source->h.flags = PY_FLAG_GC_MALLOC_ALLOC;
-                pcc_debug_note_alloc_size(source, object_size);
-                if (pcc_gc_pointer_register((PyObject *)source) != 0) return 4;
-                pcc_gc_note_object_allocated_sized(
-                    (PyObject *)source, object_size
-                );
-
-                int64_t source_kind = pcc_gc_granule_kind(source);
-                int64_t source_live = pcc_gc_granule_is_object_start(source);
-                int64_t source_managed = pcc_gc_pointer_is_managed(
-                    (PyObject *)source
-                );
-                int64_t source_exact = pcc_gc_managed_pointer_index_contains(
-                    (PyObject *)source
-                );
-                int64_t known_size = pcc_gc_object_known_size(
-                    (PyObject *)source
-                );
-                int32_t source_flags = source->h.flags;
-                if (
-                    source_kind != 1
-                    || source_live != 1
-                    || source_managed != 1
-                    || source_exact != 0
-                    || known_size != object_size
-                    || (source_flags & PY_FLAG_GC_MALLOC_ALLOC) == 0
-                    || (source_flags & PY_FLAG_GC_ZPAGE_ALLOC) != 0
-                    || source->length != 0
-                    || source->capacity != 0
-                    || source->items != NULL
-                ) {
-                    return 5;
-                }
-
-                /* Finish the legal empty-LIST constructor payload, including
-                 * the same external-span registration used by py_list_new,
-                 * then populate through the real list API. */
-                source->capacity = 4;
-                source->items = (PyObject **)malloc(4 * sizeof(PyObject *));
-                if (source->items == NULL) return 6;
-                memset(source->items, 0, 4 * sizeof(PyObject *));
-                (void)pcc_gc_backend4_zpage_register_owner_payload_span(
-                    (PyObject *)source,
-                    source->items,
-                    4 * (int64_t)sizeof(PyObject *)
-                );
-                py_gc_track((PyObject *)source);
-                PyObject *child = py_str_new("child", 5);
-                if (child == NULL) return 7;
-                py_list_append((PyObject *)source, child);
-                int64_t child_before_copy = ((PyObjectHeader *)child)->refcount;
-                if (
-                    source->length != 1
-                    || source->capacity < 1
-                    || source->items == NULL
-                    || source->items[0] != child
-                    || child_before_copy != 2
-                ) {
-                    return 8;
-                }
-
-                PyObject *root = NULL;
-                pcc_gc_scheduler_root_register(&root);
-                pcc_gc_store_root(&root, (PyObject *)source);
-                pcc_gc_release((PyObject *)source);
-
-                pcc_gc_reset_relocation_set();
-                int64_t selected = pcc_gc_select_relocation_set(1);
-                if (
-                    selected != 1
-                    || pcc_gc_relocation_set_contains((PyObject *)source) != 1
-                ) {
-                    return 9;
-                }
-                int64_t moved = pcc_gc_backend4_evacuation_page_drain(1);
-                if (moved != 1) return 10;
-                int64_t quarantined_live = pcc_gc_granule_is_object_start(
-                    source
-                );
-                int64_t quarantined_managed = pcc_gc_pointer_is_managed(
-                    (PyObject *)source
-                );
-                int64_t quarantined_exact =
-                    pcc_gc_managed_pointer_index_contains((PyObject *)source);
-                int64_t quarantined_size = pcc_gc_object_known_size(
-                    (PyObject *)source
-                );
-                if (
-                    quarantined_live != 1
-                    || quarantined_managed != 1
-                    || quarantined_exact != 0
-                    || quarantined_size <= 0
-                ) {
-                    return 11;
-                }
-                PyObject *first_target = pcc_gc_note_relocation_read(
-                    (PyObject *)source
-                );
-                if (
-                    first_target == NULL
-                    || first_target == (PyObject *)source
-                    || pcc_gc_backend4_forwarding_entries() != 1
-                ) {
-                    return 12;
-                }
-                PyListObject *moved_list = (PyListObject *)first_target;
-                int64_t first_target_refcount = moved_list->h.refcount;
-                int64_t child_after_copy = ((PyObjectHeader *)child)->refcount;
-                if (
-                    moved_list->h.type_tag != PY_TYPE_LIST
-                    || moved_list->length != 1
-                    || moved_list->capacity < 1
-                    || moved_list->items == NULL
-                    || moved_list->items[0] != child
-                    || first_target_refcount != 2
-                    || child_after_copy != 3
-                ) {
-                    return 13;
-                }
-
-                /* The drain performs the first real remap epoch.  Three
-                 * scheduler steps then exercise retirement and two idle
-                 * epochs without calling an unlocked helper from the test. */
-                (void)pcc_gc_step(256);
-                (void)pcc_gc_step(256);
-                (void)pcc_gc_step(256);
-                PyObject *final_root = root;
-                int64_t healed = (
-                    final_root != NULL
-                    && final_root != (PyObject *)source
-                ) ? 1 : 0;
-                int64_t forwarding = pcc_gc_backend4_forwarding_entries();
-                int64_t old_live = pcc_gc_granule_is_object_start(source);
-                int64_t old_managed = pcc_gc_pointer_is_managed(
-                    (PyObject *)source
-                );
-                int64_t old_exact = pcc_gc_managed_pointer_index_contains(
-                    (PyObject *)source
-                );
-                int64_t old_size = pcc_gc_object_known_size(
-                    (PyObject *)source
-                );
-                int64_t final_managed = pcc_gc_pointer_is_managed(final_root);
-                int64_t final_exact = pcc_gc_managed_pointer_index_contains(
-                    final_root
-                );
-                int64_t payload_ok = 0;
-                int64_t final_root_refcount = 0;
-                if (final_root != NULL) {
-                    PyListObject *final_list = (PyListObject *)final_root;
-                    final_root_refcount = final_list->h.refcount;
-                    if (
-                        final_list->h.type_tag == PY_TYPE_LIST
-                        && final_list->length == 1
-                        && final_list->capacity >= 1
-                        && final_list->items != NULL
-                        && final_list->items[0] == child
-                    ) {
-                        payload_ok = 1;
-                    }
-                }
-                int64_t no_old = pcc_gc_backend4_verify_no_old_addresses();
-                int64_t child_after_quarantine =
-                    ((PyObjectHeader *)child)->refcount;
-                int64_t ok = healed == 1
-                    && forwarding == 0
-                    && old_live == -1
-                    && old_managed == 0
-                    && old_exact == 0
-                    && old_size == 0
-                    && final_managed == 1
-                    && final_exact == 0
-                    && payload_ok == 1
-                    && no_old == 1;
-                pcc_gc_store_root(&root, NULL);
-                pcc_gc_scheduler_root_unregister(&root);
-                int64_t child_after_root_cleanup =
-                    ((PyObjectHeader *)child)->refcount;
-                int64_t counts_ok = first_target_refcount == 2
-                    && final_root_refcount == 1
-                    && child_before_copy == 2
-                    && child_after_copy == 3
-                    && child_after_quarantine == 2
-                    && child_after_root_cleanup == 1;
-                pcc_gc_release(child);
-                printf(
-                    "source %lld %lld %lld %lld size %lld malloc %d zpage %d "
-                    "selected %lld moved %lld healed %lld forwarding %lld "
-                    "quarantine %lld %lld %lld %lld "
-                    "old %lld %lld %lld %lld final %lld %lld payload %lld "
-                    "refs %lld %lld child %lld %lld %lld %lld counts %lld "
-                    "no_old %lld\n",
-                    (long long)source_kind,
-                    (long long)source_live,
-                    (long long)source_managed,
-                    (long long)source_exact,
-                    (long long)known_size,
-                    (source_flags & PY_FLAG_GC_MALLOC_ALLOC) != 0,
-                    (source_flags & PY_FLAG_GC_ZPAGE_ALLOC) != 0,
-                    (long long)selected,
-                    (long long)moved,
-                    (long long)healed,
-                    (long long)forwarding,
-                    (long long)quarantined_live,
-                    (long long)quarantined_managed,
-                    (long long)quarantined_exact,
-                    (long long)quarantined_size,
-                    (long long)old_live,
-                    (long long)old_managed,
-                    (long long)old_exact,
-                    (long long)old_size,
-                    (long long)final_managed,
-                    (long long)final_exact,
-                    (long long)payload_ok,
-                    (long long)first_target_refcount,
-                    (long long)final_root_refcount,
-                    (long long)child_before_copy,
-                    (long long)child_after_copy,
-                    (long long)child_after_quarantine,
-                    (long long)child_after_root_cleanup,
-                    (long long)counts_ok,
-                    (long long)no_old
-                );
-                return ok && counts_ok ? 0 : 14;
-            }
-            '''
-        ).lstrip(),
-        encoding="utf-8",
-    )
-    cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
-        [
-            cc,
-            "-std=c11",
-            f"-I{runtime_archive.parent / 'include'}",
-            f"-I{runtime_archive.parent / 'src'}",
-            str(src),
-            str(runtime_archive),
-            "-pthread",
-            "-lm",
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    return exe
-
-
-def test_granule_gc4_downstream_fallback_tail_retires_object_slab_source(
-    tmp_path: Path,
-    granule_runtime_archives: dict[str, Path],
-) -> None:
-    # Production-equivalent from the zpage-NULL branch onward.  This proves
-    # downstream publication/tracking/moving semantics, not an actual zpage
-    # OOM or injected allocation failure, and it makes no C-oracle claim.
-    exe = _build_gc4_downstream_fallback_tail_harness(
-        tmp_path, granule_runtime_archives["default"]
-    )
-    done = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        env=dict(os.environ, PCC_GC_BACKEND="4"),
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout == (
-        "source 1 1 1 0 size 40 malloc 1 zpage 0 "
-        "selected 1 moved 1 healed 1 forwarding 0 quarantine 1 1 0 40 "
-        "old -1 0 0 0 final 1 0 payload 1 refs 2 1 "
-        "child 2 3 2 1 counts 1 no_old 1\n"
-    )
 
 
 def _build_threaded_granule_harness(
@@ -1815,6 +1245,16 @@ def _build_threaded_granule_harness(
                 if (index == 256) return 327680;
                 if (index == 512) return 589824;
                 return 0;
+            }
+
+            /* The table capacity after ``slab_count`` registrations: 256,
+             * doubled at each grow index already registered. */
+            static int64_t expected_table_capacity(int64_t slab_count) {
+                int64_t capacity = 256;
+                for (int64_t index = 8; index <= 512; index *= 2) {
+                    if (slab_count > index) capacity *= 2;
+                }
+                return capacity;
             }
 
             static int64_t expected_metadata_total(
@@ -2059,10 +1499,14 @@ def _build_threaded_granule_harness(
                 int64_t initial_capacity = pcc_allocator_granule_table == NULL
                     ? 0
                     : *(int64_t *)pcc_allocator_granule_table;
+                /* The runtime registers its own slabs before main (eleven
+                 * at this writing, so the table already grew once): derive
+                 * the capacity from them instead of assuming none grew it. */
                 if (
-                    initial_capacity != 256
-                    || initial_keys <= 0
+                    initial_keys <= 0
                     || initial_keys % GRANULES != 0
+                    || initial_capacity
+                        != expected_table_capacity(initial_keys / GRANULES)
                 ) {
                     __atomic_add_fetch(&errors, 1, __ATOMIC_ACQ_REL);
                 }
@@ -2220,6 +1664,16 @@ def _build_threaded_granule_harness(
     return exe
 
 
+def _expected_granule_table_capacity(slab_count: int) -> int:
+    """The granule table capacity after ``slab_count`` slab registrations:
+    256, doubled at each grow index (8, 16, ..., 512) already registered."""
+    capacity = 256
+    for grow_index in (8, 16, 32, 64, 128, 256, 512):
+        if slab_count > grow_index:
+            capacity *= 2
+    return capacity
+
+
 def test_granule_single_writer_races_real_pthread_readers_through_grow(
     tmp_path: Path,
     granule_runtime_archives: dict[str, Path],
@@ -2227,7 +1681,7 @@ def test_granule_single_writer_races_real_pthread_readers_through_grow(
     exe = _build_threaded_granule_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         done = subprocess.run(
             [str(exe)],
@@ -2243,10 +1697,16 @@ def test_granule_single_writer_races_real_pthread_readers_through_grow(
         assert tokens[:2] == ["backend", str(backend)]
         values = dict(zip(tokens[2::2], tokens[3::2], strict=True))
         assert values["threads"] == "1"
-        assert values["starting_cap"] == "256"
+        # The runtime's own slabs registered before main set the capacity:
+        # 256, doubled at each grow index they passed.
+        assert int(values["starting_cap"]) == _expected_granule_table_capacity(
+            int(values["starting_slabs"])
+        )
         assert int(values["starting_slabs"]) > 0
         assert int(values["starting_metadata"]) >= 2 * 65536
-        assert values["initial_cap"] == "256"
+        assert int(values["initial_cap"]) == _expected_granule_table_capacity(
+            int(values["initial_slabs"])
+        )
         assert int(values["initial_slabs"]) >= int(values["starting_slabs"])
         assert int(values["bootstrap_capacity"]) >= 0
         assert int(values["bootstrap_metadata"]) >= 0

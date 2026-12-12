@@ -13,6 +13,7 @@ import time
 
 TREE_STATE_ENV = "PCC_WORKER_TREE_STATE_PATH"
 TREE_RECOVERY_ENV = "PCC_WORKER_TREE_RECOVERY"
+TREE_ADMISSION_STATE_ENV = "PCC_WORKER_POOL_ADMISSION_STATE"
 # v1 timestamps use the same-machine CPython monotonic clock (Python >=3.13):
 # Darwin mach_absolute_time / CLOCK_UPTIME_RAW, Linux CLOCK_MONOTONIC, and
 # Windows QueryPerformanceCounter. The native platform clock must share both
@@ -23,6 +24,8 @@ RESOURCE_REPORT_ENV = "PCC_WORKER_RESOURCE_REPORT"
 RESOURCE_TOKEN_ENV = "PCC_WORKER_RESOURCE_TOKEN"
 RESOURCE_REPORT_SCHEMA = "pcc.worker-resource.v2"
 RSS_HEADROOM_BYTES = 134217728
+# Existing 64 MiB base with the existing 5/4 margin and RSS headroom.
+_INDEXED_BACKEND_FIXED_BYTES = 218103808
 STATE_MAX_AGE_SECONDS = 2.0
 
 
@@ -30,9 +33,76 @@ class WorkerMemoryError(ValueError):
     pass
 
 
+def acquire_shared_pool_slot(tree_path: str, tree_budget: int):
+    """Coordinate independent pools inside one explicitly selected guard.
+
+    The state-path binding is run-local: an unrelated or deliberately nested
+    measurement has its own state and does not inherit this scheduling lease.
+    The outer watchdog still accounts all descendants and enforces the same
+    memory/deadline. No memory forecast or freshness check is bypassed.
+    """
+    if not tree_path or os.environ.get(TREE_ADMISSION_STATE_ENV, "") != tree_path:
+        return None
+    if not os.path.isabs(tree_path):
+        raise WorkerMemoryError("shared pool admission requires the absolute guard state path")
+    raw_budget = os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", "")
+    raw_recovery = os.environ.get(TREE_RECOVERY_ENV, "")
+    try:
+        fields = raw_recovery.split("\t")
+        if (len(fields) != 4 or fields[0] != "pcc.worker-tree-recovery.v1"
+                or int(raw_budget) != tree_budget):
+            raise ValueError("shared pool guard identity differs")
+        # This is only the already selected absolute deadline. The ordinary
+        # host/native resource loop continues to own recovery semantics.
+        deadline = float(fields[3])
+        if not 0.0 < deadline < float("inf"):
+            raise ValueError("invalid shared pool guard deadline")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise WorkerMemoryError("invalid shared pool guard budget/deadline") from exc
+    if time.monotonic() >= deadline:
+        raise WorkerMemoryError("shared pool admission exhausted original guard deadline")
+    # Never lock the sampled state inode: the guard atomically replaces it.
+    # Never unlink this sibling rendezvous file while contenders may use it.
+    stream = open(tree_path + ".pool-admission.lock", "a+b")
+    try:
+        if os.name == "nt":
+            stream.seek(0)
+            if stream.read(1) == b"":
+                stream.write(b"0")
+                stream.flush()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise WorkerMemoryError("shared pool admission exhausted original guard deadline")
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return stream
+            except (BlockingIOError, InterruptedError):
+                pass
+            except PermissionError:
+                # Windows' nonblocking file-region lock reports a competing
+                # owner as access denied. Opening/other POSIX errors still
+                # fail; contention can only wait until the original deadline.
+                if os.name != "nt":
+                    raise
+            time.sleep(min(0.02, remaining))
+    except BaseException:
+        stream.close()
+        raise
+
+
 def is_indexed_backend_prior_model(model) -> bool:
-    """Backend priors sized from a sealed PIDX handoff (v1 bytes, v2 shape)."""
-    return model == "host-indexed-backend-v1" or model == "host-indexed-backend-v2"
+    """Backend priors sized from a sealed PIDX handoff (v1 bytes, v2/v3 shape)."""
+    return (model == "host-indexed-backend-v1" or model == "host-indexed-backend-v2"
+            or model == "host-indexed-backend-v3" or model == "host-indexed-backend-v4")
 
 
 def peak_reservation(peak_bytes: int) -> int:
@@ -90,7 +160,41 @@ def task_startup_prior_bytes(task) -> int:
         if (len(shape) < 5 or len(shape) % 2 == 0
                 or any(type(value) is not int or value < 0 for value in shape)):
             raise WorkerMemoryError("indexed worker prior needs the sealed kernel shape")
-        return peak_reservation(64 * mib + 40 * sum(shape[3::2]) + 48 * sum(shape[4::2]))
+        if model == "host-indexed-backend-v4":
+            # Experimental Darwin CPython shape model. Separate retained wire
+            # metadata, total scalar arenas and the largest function instead
+            # of scaling the entire v2 projection by one exceptional ratio.
+            # Fit #661-663 completed peaks with upward-rounded 10% coefficient
+            # margin; independent #673/#674 held-out completions were covered.
+            variable = 78 * shape[0] + 123 * sum(shape[3::2]) + 119 * sum(shape[4::2])
+            return peak_reservation(64 * mib + variable)
+        variable = 40 * sum(shape[3::2]) + 48 * sum(shape[4::2])
+        if model == "host-indexed-backend-v3":
+            # CPython Darwin split backends: #661 max variable-only ratio
+            # 5.81; round up to six. Both #662/#663 held-out runs covered
+            # all 632 padded completion peaks. This is a soft forecast.
+            variable *= 6
+        return peak_reservation(64 * mib + variable)
+    if model == "input-cost-v1":
+        # The task's declared [fixed, per input MB] cost, charged on the size
+        # of its one input once that input exists: the reservation the pool
+        # already records as estimate_bytes. Without a model, completed
+        # samples used the covering envelope, which charged the largest
+        # completed input's padded peak to every smaller one. Native Stage2
+        # PCO at 002aeff9d: the 100 MB sidecar's 2.44 GB to each later
+        # sidecar (median 14x its own peak), three workers in an 11 GB
+        # budget. The cost covered all 523 completed padded peaks within
+        # 1.07x; completed samples scale the rest.
+        if not task.get("input_ready", False):
+            return 0
+        cost = task.get("input_cost", [])
+        inputs = task["inputs"]
+        if (type(cost) is not list or len(cost) != 2 or len(inputs) != 1
+                or type(cost[0]) is not int or type(cost[1]) is not int
+                or type(inputs[0]) is not int
+                or cost[0] < 0 or cost[1] < 0 or inputs[0] < 0):
+            raise WorkerMemoryError("input-cost prior needs one measured input and a [fixed, per-MB] cost")
+        return cost[0] + inputs[0] * cost[1] // 1000000
     inputs = task["inputs"]
     if len(inputs) != 6 or any(type(value) is not int or value < 0 for value in inputs):
         raise WorkerMemoryError("host worker prior needs nonnegative source/AST/export bytes")
@@ -99,6 +203,20 @@ def task_startup_prior_bytes(task) -> int:
         working_bytes = 160 * mib + 160 * source_bytes
     elif model == "host-summary-v1":
         working_bytes = 192 * mib + 5 * (ast_bytes + export_bytes)
+    elif model == "host-codegen-module-v1":
+        # One module on a CPython or native pcc worker. Its export view is the root's
+        # dependency closure, not the whole graph that v1 charges at 43 B
+        # per export byte. A macOS Stage1 (445 completed workers, 30.7 MB
+        # exports file, which every worker then decoded in full): peaks
+        # 0.28-2.3 GB against v1 reservations of 2.1-6.9 GB, so 3-4
+        # workers ran where 6 fit. Source bytes do not bound every peak:
+        # pcc.frontends.python.py_ast (10 KB) reached 1.68 times its padded
+        # forecast, and completed samples raise the scale as for v1.
+        # Replaying that run's admission with its durations, the codegen
+        # phase takes 1506 s under this model and 1823 s under v1.
+        if inputs[5] != 1:
+            raise WorkerMemoryError("module codegen prior needs exactly one module")
+        working_bytes = 256 * mib + 256 * (source_bytes + ast_bytes) + 4 * export_bytes
     elif model == "host-codegen-v1":
         if inputs[5] > 1:
             # Bounded host batches reserve the SUM of singleton forecasts.
@@ -110,6 +228,11 @@ def task_startup_prior_bytes(task) -> int:
         working_bytes = 128 * mib + 224 * (source_bytes + ast_bytes) + 43 * export_bytes
     elif model == "host-indexed-frontend-v1":
         working_bytes = 128 * mib + 80 * (source_bytes + ast_bytes) + 11 * export_bytes
+    elif model == "host-indexed-frontend-v2":
+        # Experimental Darwin CPython module reader. A larger fixed and
+        # source/AST term keeps rare large frontends covered without charging
+        # eleven copies of the shared export bytes to every small module.
+        working_bytes = 224 * mib + 180 * (source_bytes + ast_bytes) + 3 * export_bytes
     else:
         raise WorkerMemoryError("unknown worker startup prior model: " + model)
     return peak_reservation(working_bytes)
@@ -159,7 +282,23 @@ def estimated_task_bytes(task, observations) -> int:
                 raise WorkerMemoryError("worker observation prior binding differs")
             # Arbitrary-precision integer ceil avoids float precision loss,
             # division by zero, and fixed-width intermediate overflow.
-            scaled = (prior * peak_reservation(peak) + fitted[1] - 1) // fitted[1]
+            if model == "host-indexed-backend-v3" or model == "host-indexed-backend-v4":
+                if fitted[1] < _INDEXED_BACKEND_FIXED_BYTES:
+                    raise WorkerMemoryError("worker observation prior binding differs")
+                padded = peak_reservation(peak)
+                if prior == 0:
+                    scaled = 0
+                elif fitted[1] == _INDEXED_BACKEND_FIXED_BYTES:
+                    # Zero-variable observations cannot define a variable slope.
+                    # An excess uses the conservative original whole ratio.
+                    scaled = (prior * padded + fitted[1] - 1) // fitted[1]
+                else:
+                    variable_prior = prior - _INDEXED_BACKEND_FIXED_BYTES
+                    variable_fit = fitted[1] - _INDEXED_BACKEND_FIXED_BYTES
+                    variable_peak = max(0, padded - _INDEXED_BACKEND_FIXED_BYTES)
+                    scaled = _INDEXED_BACKEND_FIXED_BYTES + (variable_prior * variable_peak + variable_fit - 1) // variable_fit
+            else:
+                scaled = (prior * peak_reservation(peak) + fitted[1] - 1) // fitted[1]
             estimate = max(estimate, scaled)
         elif input_envelope_covers(inputs, task["inputs"]):
             estimate = max(estimate, peak_reservation(peak))
@@ -169,8 +308,8 @@ def estimated_task_bytes(task, observations) -> int:
 def _modeled_observation_ratio(observations, execution_class, model):
     """Fold a plain modeled snapshot, or defer all validation to the reader.
 
-    This is only an acceleration hint while computing one sort's keys. Never
-    reject here: legacy envelopes, malformed rows and non-builtin objects
+    This is only an acceleration hint for one sort or callback-free fit scan.
+    Never reject here: legacy envelopes, malformed rows and non-builtin objects
     retain the original estimator's lazy validation and exception ordering.
     Only immutable class/model/peak/prior fields participate in the ratio;
     modeled observations do not read their mutable input-envelope list.
@@ -196,9 +335,19 @@ def _modeled_observation_ratio(observations, execution_class, model):
                 or type(peak) is not int or peak <= 0):
             return None
         padded = peak_reservation(peak)
-        if padded * denominator > numerator * fitted[1]:
+        fit = fitted[1]
+        if model == "host-indexed-backend-v3" or model == "host-indexed-backend-v4":
+            if fit < _INDEXED_BACKEND_FIXED_BYTES:
+                return None
+            if fit == _INDEXED_BACKEND_FIXED_BYTES:
+                if padded > fit:
+                    return None  # Whole-ratio fallback cannot share this fold.
+                continue
+            fit -= _INDEXED_BACKEND_FIXED_BYTES
+            padded = max(0, padded - _INDEXED_BACKEND_FIXED_BYTES)
+        if padded * denominator > numerator * fit:
             numerator = padded
-            denominator = fitted[1]
+            denominator = fit
     return numerator, denominator
 
 
@@ -241,6 +390,8 @@ def _choose_task_estimate(task, observations, ratio_cache) -> int:
     # ceil is monotone, so max(ceil(P * each ratio)) equals this one ceil.
     # Keep arbitrary-precision cross products and the existing raw/fixed floors.
     numerator, denominator = ratio
+    if (model == "host-indexed-backend-v3" or model == "host-indexed-backend-v4") and prior > 0:
+        return max(estimate, _INDEXED_BACKEND_FIXED_BYTES + ((prior - _INDEXED_BACKEND_FIXED_BYTES) * numerator + denominator - 1) // denominator)
     return max(estimate, (prior * numerator + denominator - 1) // denominator)
 
 
@@ -261,6 +412,36 @@ def _sort_modeled_tasks(pending, tasks, observations):
     return sorted(pending, key=lambda index: (
         -_choose_task_estimate(tasks[index], observations, ratio_cache), index,
     ))
+
+
+def _foldable_fit_estimate(task, observations, ratio_cache):
+    """Return a callback-free estimate, or leave the original call untouched.
+
+    Unlike the sort helper, this probe never invokes an unsupported fallback.
+    The caller must deoptimize its whole remaining scan before a callback can
+    replace tasks/indices/history or retain custom comparison state.
+    """
+    if type(task) is not dict or any(type(key) is not str for key in task):
+        return None
+    model = task.get("startup_prior_model", "")
+    execution_class = task.get("class")
+    inputs = task.get("inputs")
+    if (type(model) is not str or not model
+            or type(execution_class) is not str
+            or (type(inputs) is not list and type(inputs) is not tuple)
+            or any(type(value) is not int for value in inputs)
+            or type(task.get("estimate_bytes")) is not int
+            or type(task.get("incomplete_peak_bytes", 0)) is not int
+            or type(task.get("input_ready", False)) is not bool
+            or type(task.get("prior_input_bytes", 0)) is not int):
+        return None
+    key = execution_class, model
+    if key not in ratio_cache:
+        ratio = _modeled_observation_ratio(observations, execution_class, model)
+        if ratio is None:
+            return None
+        ratio_cache[key] = ratio
+    return _choose_task_estimate(task, observations, ratio_cache)
 
 
 def minimum_task_bytes(task) -> int:
@@ -476,8 +657,197 @@ def validate_handoff_slots(tasks):
             raise WorkerMemoryError("invalid resource handoff slot release")
 
 
+def indexed_adaptive_prior_bytes(model: str, inputs: list[int]) -> int:
+    """Recent measured indexed-worker shape forecast, not an RSS bound.
+
+    Fit #686/#689 completed peaks with nonnegative size coefficients and
+    upward-rounded 10% coefficient margin; #691 is an independent held-out
+    inventory. The older #682 backend has counterexamples, so this forecast
+    is never used solely because the model was requested. The common live
+    scheduler first requires two current completed covering observations.
+    """
+    if type(model) is not str or type(inputs) is not list or any(type(v) is not int or v < 0 for v in inputs):
+        return 0
+    mib = 1024 * 1024
+    if model == "host-indexed-frontend-v1":
+        if len(inputs) != 6 or inputs[0] != inputs[1] or inputs[2] != inputs[3] or inputs[5] != 1:
+            return 0
+        return peak_reservation(141 * mib + 194 * (inputs[0] + inputs[2]) + 6 * inputs[4])
+    if model == "host-indexed-backend-v4":
+        if len(inputs) != 47:
+            return 0
+        return peak_reservation(71 * mib + 15 * inputs[0] + 82 * sum(inputs[3::2]) + 137 * sum(inputs[4::2]))
+    return 0
+
+
+def _indexed_cover_digest(value):
+    return type(value) is str and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+class CompletedIndexedPriorCover:
+    """One invocation-local ledger of actual verified completed handoffs.
+
+    The original calibrated scheduler owns every launch. A lower soft
+    forecast is authorized only for a sealed ready task with two distinct
+    same-class complete input envelopes. Every original cap, headroom,
+    explicit floor and bounded live-growth cancellation remains in force.
+    Neither external/preexisting observations nor incomplete/live RSS can
+    authorize a lower reservation. An observed candidate excess disables the
+    exact class for the rest of this invocation; any retry revokes the owner.
+    """
+
+    def __init__(self, tasks):
+        self.tasks = tasks
+        self.valid = True
+        self.signatures = {}
+        self.cursors = {}
+        self.completed = set()
+        self.records = {}
+        self.bad = set()
+
+    @classmethod
+    def create(cls, tasks, observations):
+        if (type(tasks) is not list or not 4 <= len(tasks) <= 4096 or len(tasks) % 2
+                or type(observations) is not list):
+            return None
+        frontend_classes = set()
+        backend_classes = set()
+        for index in range(len(tasks)):
+            task = tasks[index]
+            if (type(task) is not dict or any(type(key) is not str for key in task)
+                    or task.get("adaptive_indexed_prior") is not True
+                    or type(task.get("class")) is not str
+                    or type(task.get("startup_prior_model")) is not str
+                    or type(task.get("diagnostic_phase")) is not str
+                    or task.get("restartable") is not True
+                    or type(task.get("estimate_bytes")) is not int or task["estimate_bytes"] != 0
+                    or task.get("retry_calibration", False)
+                    or task.get("incomplete_peak_bytes", 0) != 0):
+                return None
+            if index % 2 == 0:
+                if (task.get("diagnostic_phase") != "indexed-frontend"
+                        or task.get("startup_prior_model") != "host-indexed-frontend-v1"
+                        or task.get("handoff_slot") != index or task.get("depends_on") != -1
+                        or task.get("handoff_request", "")):
+                    return None
+                frontend_classes.add(task["class"])
+            else:
+                if (task.get("diagnostic_phase") != "indexed-backend"
+                        or task.get("startup_prior_model") != "host-indexed-backend-v4"
+                        or task.get("handoff_slot") != index - 1 or task.get("depends_on") != index - 1
+                        or not task.get("handoff_request", "")
+                        or task.get("input_ready") is not False):
+                    return None
+                backend_classes.add(task["class"])
+        # The new downward permission cannot borrow prior samples, even from
+        # the same textual execution owner. Keep the ordinary upward history.
+        for sample in observations:
+            if type(sample) is not tuple or len(sample) not in (3, 4) or type(sample[0]) is not str:
+                return None
+            if sample[0] in frontend_classes or any(sample[0].startswith(key + "|indexed-handoff|") for key in backend_classes):
+                return None
+        cover = cls(tasks)
+        sources = set()
+        for index in range(0, len(tasks), 2):
+            task = tasks[index]
+            signature = cover._signature(index, task)
+            if signature is None or signature[3] in sources:
+                return None
+            sources.add(signature[3])
+            backend = tasks[index + 1]
+            if (type(backend.get("handoff_request")) is not str
+                    or backend.get("handoff_source_identity") != task["source_identity"]):
+                return None
+        return cover
+
+    def _signature(self, index, task):
+        if (not self.valid or type(index) is not int or not 0 <= index < len(self.tasks)
+                or self.tasks[index] is not task or type(task) is not dict
+                or task.get("adaptive_indexed_prior") is not True
+                or task.get("retry_calibration", False) or task.get("incomplete_peak_bytes", 0) != 0
+                or type(task.get("class")) is not str or type(task.get("source_identity")) is not str
+                or type(task.get("estimate_bytes")) is not int or task["estimate_bytes"] != 0):
+            return None
+        model = task.get("startup_prior_model", "")
+        inputs = task.get("inputs")
+        forecast = indexed_adaptive_prior_bytes(model, inputs)
+        if not forecast:
+            return None
+        if index % 2 == 0:
+            if (task.get("diagnostic_phase") != "indexed-frontend"
+                    or model != "host-indexed-frontend-v1"
+                    or task.get("handoff_slot") != index or task.get("depends_on") != -1):
+                return None
+            source = task["source_identity"].split("|")
+            if len(source) != 4 or any(not _indexed_cover_digest(value) for value in source):
+                return None
+            seal = ""
+        else:
+            if (task.get("diagnostic_phase") != "indexed-backend"
+                    or model != "host-indexed-backend-v4" or task.get("input_ready") is not True
+                    or task.get("handoff_slot") != index - 1 or task.get("depends_on") != index - 1
+                    or task.get("handoff_source_identity") != self.tasks[index - 1].get("source_identity")
+                    or type(task.get("prior_input_bytes")) is not int or task["prior_input_bytes"] <= 0
+                    or not _indexed_cover_digest(task["source_identity"])):
+                return None
+            seal = task.get("handoff_seal_sha256", "")
+            if not _indexed_cover_digest(seal) or "|indexed-handoff|" not in task["class"]:
+                return None
+        signature = (task["class"], model, tuple(inputs), task["source_identity"], seal, forecast)
+        before = self.signatures.get(index)
+        if before is not None and before != signature:
+            return None
+        self.signatures[index] = signature
+        return signature
+
+    def record(self, index, task, peak):
+        # Only the process pool's fresh PID/token-bound successful retire path
+        # invokes this method. Repeated identities cannot count twice.
+        if not self.valid:
+            return
+        signature = self._signature(index, task)
+        if signature is None or index in self.completed or type(peak) is not int or peak <= 0:
+            self.valid = False
+            return
+        self.completed.add(index)
+        execution_class, _model, inputs, _source, _seal, forecast = signature
+        if peak_reservation(peak) > forecast:
+            self.bad.add(execution_class)
+            return
+        self.records.setdefault(execution_class, []).append(inputs)
+
+    def overrides(self, ready, tasks):
+        if not self.valid or tasks is not self.tasks or type(ready) is not list:
+            return {}
+        result = {}
+        for index in ready:
+            if type(index) is not int or not 0 <= index < len(tasks):
+                self.valid = False
+                return {}
+            signature = self._signature(index, tasks[index])
+            if signature is None or index in self.completed:
+                self.valid = False
+                return {}
+            execution_class, _model, inputs, _source, _seal, forecast = signature
+            if execution_class in self.bad:
+                continue
+            records = self.records.get(execution_class, [])
+            cursor, covered = self.cursors.get(index, (0, 0))
+            # Each ready task examines each new completed envelope only
+            # once; after two witnesses it need not scan history again.
+            while covered < 2 and cursor < len(records):
+                if input_envelope_covers(records[cursor], inputs):
+                    covered += 1
+                cursor += 1
+            self.cursors[index] = (cursor, covered)
+            if covered >= 2:
+                result[index] = forecast
+        return result
+
+
 def choose_task(pending, tasks, observations, active_reservations,
-                width: int, available: int, guarded_calibration: bool = False):
+                width: int, available: int, guarded_calibration: bool = False,
+                _indexed_cover: CompletedIndexedPriorCover | None = None):
     """Pick a fitting task or reserve idle capacity for a calibration.
 
     Modeled host tasks use empirical byte priors, refreshed for each ready
@@ -494,18 +864,35 @@ def choose_task(pending, tasks, observations, active_reservations,
             if active_reservations:
                 return -1, 0, False
             return index, max(available, estimated_task_bytes(tasks[index], observations)), True
+    covered_demands = None
+    if guarded_calibration and type(_indexed_cover) is CompletedIndexedPriorCover:
+        overrides = _indexed_cover.overrides(pending, tasks)
+        if overrides:
+            # One common decision path: lower only the proven soft forecast;
+            # never lower explicit reservations or an incomplete task floor.
+            covered_demands = {}
+            ratio_cache = {}
+            for index in pending:
+                demand = _choose_task_estimate(tasks[index], observations, ratio_cache)
+                if index in overrides:
+                    demand = max(minimum_task_bytes(tasks[index]), min(demand, overrides[index]))
+                covered_demands[index] = demand
     if any(tasks[index].get("startup_prior_model", "") for index in pending):
         # Re-evaluate after dependency/input preparation and after every live
         # observation. Select the largest fitting ready forecast, not a stale
         # initial ordering with zero-sized backend placeholders.
-        pending = _sort_modeled_tasks(pending, tasks, observations)
-        if (pending and guarded_calibration and available > 0
-                and tasks[pending[0]].get("startup_prior_model", "")
-                and estimated_task_bytes(tasks[pending[0]], observations) > available):
-            if active_reservations:
-                return -1, 0, False
+        if covered_demands is None:
+            pending = _sort_modeled_tasks(pending, tasks, observations)
+        else:
+            pending = sorted(pending, key=lambda index: (-covered_demands[index], index))
+        if pending and guarded_calibration and available > 0 and tasks[pending[0]].get("startup_prior_model", ""):
             index = pending[0]
-            return index, estimated_task_bytes(tasks[index], observations), True
+            head = (estimated_task_bytes(tasks[index], observations) if covered_demands is None
+                    else covered_demands[index])
+            if head > available:
+                if active_reservations:
+                    return -1, 0, False
+                return index, head, True
     # Split dependency heads must not wait behind an indefinitely refilled
     # known-work lane. Only ready, explicitly marked, genuinely unknown tasks
     # participate; retry calibration above keeps its original priority.
@@ -520,10 +907,31 @@ def choose_task(pending, tasks, observations, active_reservations,
             return -1, 0, False
         return calibration, available, True
     remaining = available - sum(active_reservations)
+    # Calibration hooks and reservation arithmetic may mutate observations.
+    # Start a separate snapshot only after both have completed. Keep custom
+    # sequences, indices and comparison controls on the original lazy path.
+    fit_ratio_cache = None
+    if ((type(tasks) is list or type(tasks) is tuple)
+            and (type(pending) is list or type(pending) is tuple)
+            and all(type(index) is int for index in pending)
+            and type(remaining) is int and type(available) is int
+            and type(guarded_calibration) is bool):
+        fit_ratio_cache = {}
     unknown = -1
     forecast_only = -1
     for index in pending:
-        demand = estimated_task_bytes(tasks[index], observations)
+        if type(index) is not int:
+            fit_ratio_cache = None
+        demand = None
+        if covered_demands is not None:
+            demand = covered_demands[index]
+        elif fit_ratio_cache is not None:
+            demand = _foldable_fit_estimate(tasks[index], observations, fit_ratio_cache)
+        if demand is None:
+            # Deoptimize permanently before any fallback callback. Retain the
+            # original expression and temporary lifetime, not a task alias.
+            fit_ratio_cache = None
+            demand = estimated_task_bytes(tasks[index], observations)
         if demand == 0:
             if unknown < 0:
                 unknown = index
@@ -554,17 +962,120 @@ def _open_worker_resource(path: str):
     return open(path, "r", encoding="utf-8")
 
 
-def read_worker_resource(path: str, expected_pid: int, expected_token: str = ""):
+def worker_resource_diagnostics(path):
+    """Explicit synthetic-fixture journal; never enabled by an environment key."""
+    return {"path": path, "records": 0, "bytes": 0, "incomplete": ""}
+
+
+def _diagnostic_integer(value):
+    return type(value) is int and -9223372036854775808 <= value <= 9223372036854775807
+
+
+def _diagnostic_text(value, limit):
+    return type(value) is str and len(value) <= limit
+
+
+def _diagnostic_payload_fits(event, payload):
+    # Check exact builtin types and lengths BEFORE repr/encode. This journal
+    # is deliberately limited to the small synthetic fixture protocol, not
+    # arbitrary production task inputs or user-defined representation methods.
+    if type(event) is not str or type(payload) is not tuple:
+        return False
+    if event == "published":
+        return (len(payload) in (4, 5) and _diagnostic_text(payload[0], 384)
+                and all(_diagnostic_integer(value) for value in payload[1:]))
+    if event == "accepted":
+        return (len(payload) == 6 and _diagnostic_integer(payload[0])
+                and _diagnostic_text(payload[1], 64) and _diagnostic_text(payload[2], 32)
+                and _diagnostic_integer(payload[3]) and _diagnostic_integer(payload[4])
+                and _diagnostic_text(payload[5], 384))
+    if event != "observation" or len(payload) != 4:
+        return False
+    if (not _diagnostic_integer(payload[0]) or not _diagnostic_integer(payload[1])
+            or not _diagnostic_text(payload[2], 64)):
+        return False
+    sample = payload[3]
+    if type(sample) is not tuple or len(sample) not in (3, 4):
+        return False
+    if (not _diagnostic_text(sample[0], 256) or type(sample[1]) is not list
+            or len(sample[1]) > 8 or not all(_diagnostic_integer(value) for value in sample[1])
+            or not _diagnostic_integer(sample[2])):
+        return False
+    if len(sample) == 3:
+        return True
+    binding = sample[3]
+    return (type(binding) is tuple and len(binding) == 2
+            and _diagnostic_text(binding[0], 64) and _diagnostic_integer(binding[1]))
+
+
+def record_worker_resource_diagnostic(diagnostics, event, payload):
+    """Bounded best-effort evidence, with no sampling or scheduler decisions.
+
+    A missing final status or a nonempty incomplete reason means the journal
+    is not a complete history. The fixture owns a fresh private path per PID
+    and one driver path; production callers never construct this state.
+    """
+    if diagnostics["incomplete"]:
+        return
+    try:
+        if diagnostics["records"] >= 256 or diagnostics["bytes"] >= 262144:
+            diagnostics["incomplete"] = "limit"
+            return
+        if not _diagnostic_payload_fits(event, payload):
+            diagnostics["incomplete"] = "shape-limit"
+            return
+        line = repr((event, payload)) + "\n"
+        encoded = line.encode("utf-8")
+        size = len(encoded)
+        if size > 1024 or diagnostics["bytes"] + size > 262144:
+            diagnostics["incomplete"] = "limit"
+            return
+        # Binary append writes exactly the bytes just bounded, including on
+        # Windows. Native py_file_write accepts bytes and uses raw fwrite.
+        with open(diagnostics["path"], "ab") as stream:
+            stream.write(encoded)
+        diagnostics["records"] += 1
+        diagnostics["bytes"] += size
+    except Exception:
+        # Ordinary evidence failure must not change the report outcome.
+        # KeyboardInterrupt/SystemExit retain their cancellation semantics.
+        diagnostics["incomplete"] = "write-error"
+
+
+def finish_worker_resource_diagnostics(diagnostics, preserve_error=False):
+    # Missing/unreadable status is incomplete too, including a killed child.
+    try:
+        with open(diagnostics["path"] + ".status", "wb") as stream:
+            stream.write((repr((diagnostics["records"], diagnostics["bytes"],
+                                diagnostics["incomplete"])) + "\n").encode("utf-8"))
+    except Exception:
+        pass
+    except BaseException:
+        if not preserve_error:
+            raise
+
+
+def read_worker_resource(path: str, expected_pid: int, expected_token: str = "",
+                         diagnostics=None):
     if not path:
         return None
     try:
         with _open_worker_resource(path) as stream:
-            rows = stream.read().splitlines()
+            if diagnostics is None:
+                rows = stream.read().splitlines()
+            else:
+                report_text = stream.read()
+                rows = report_text.splitlines()
         if len(rows) != 6 or rows[0] != RESOURCE_REPORT_SCHEMA or rows[5] != expected_token:
             return None
         pid, current, peak = int(rows[1]), int(rows[3]), int(rows[4])
         if pid != expected_pid or current <= 0 or peak < current:
             return None
+        if diagnostics is not None:
+            record_worker_resource_diagnostic(
+                diagnostics, "accepted",
+                (expected_pid, expected_token, rows[2], current, peak, report_text),
+            )
         return rows[2], current, peak
     except (OSError, ValueError):
         return None
@@ -792,7 +1303,35 @@ def _replace_worker_resource(temporary: str, path: str) -> None:
     del result
 
 
-def publish_worker_resource(phase: str) -> None:
+def _previous_worker_resource_peak(path: str, expected_pid: int, expected_token: str) -> int:
+    # Each attempt has one writer. The coordinator removes the old report
+    # before spawning a new attempt, and readers only observe atomic snapshots.
+    # Retain committed high water, not uncommitted samples or another attempt.
+    # Do not use the public reader: its tolerant None would hide an unreadable
+    # or damaged previous publication and allow this attempt's peak to fall.
+    try:
+        stream = _open_worker_resource(path)
+    except OSError as error:
+        if error.errno == 2:
+            return 0
+        raise
+    with stream:
+        report_text = stream.read()
+    rows = report_text.splitlines()
+    if not report_text.endswith("\n") or len(rows) != 6 or rows[0] != RESOURCE_REPORT_SCHEMA:
+        raise WorkerMemoryError("previous worker RSS publication is malformed")
+    try:
+        pid, current, peak = int(rows[1]), int(rows[3]), int(rows[4])
+    except ValueError:
+        raise WorkerMemoryError("previous worker RSS publication is malformed")
+    if pid <= 0 or current <= 0 or peak < current:
+        raise WorkerMemoryError("previous worker RSS publication is malformed")
+    if pid != expected_pid or rows[5] != expected_token:
+        return 0
+    return peak
+
+
+def publish_worker_resource(phase: str, diagnostics=None) -> None:
     """Publish self high-water RSS at existing worker phase boundaries."""
     path = str(os.environ.get(RESOURCE_REPORT_ENV, "") or "")
     if not path:
@@ -802,16 +1341,32 @@ def publish_worker_resource(phase: str) -> None:
     )
 
     current = _coordinator_rss_bytes()
-    peak = max(current, _worker_peak_rss_bytes())
+    if diagnostics is None:
+        peak = max(current, _worker_peak_rss_bytes())
+    else:
+        raw_peak = _worker_peak_rss_bytes()
+        peak = max(current, raw_peak)
     if current <= 0 or peak <= 0:
         raise WorkerMemoryError("worker RSS observation is unavailable")
+    pid = os.getpid()
+    token = str(os.environ.get(RESOURCE_TOKEN_ENV, "") or "")
+    previous_peak = _previous_worker_resource_peak(path, pid, token)
+    peak = max(peak, previous_peak)
     temporary = path + ".tmp"
     with open(temporary, "w", encoding="utf-8") as stream:
-        stream.write(
-            RESOURCE_REPORT_SCHEMA + "\n" + str(os.getpid()) + "\n" + phase
-            + "\n" + str(current) + "\n" + str(peak)
-            + "\n" + str(os.environ.get(RESOURCE_TOKEN_ENV, "") or "") + "\n"
-        )
+        if diagnostics is None:
+            stream.write(
+                RESOURCE_REPORT_SCHEMA + "\n" + str(pid) + "\n" + phase
+                + "\n" + str(current) + "\n" + str(peak)
+                + "\n" + token + "\n"
+            )
+        else:
+            report_text = (
+                RESOURCE_REPORT_SCHEMA + "\n" + str(pid) + "\n" + phase
+                + "\n" + str(current) + "\n" + str(peak)
+                + "\n" + token + "\n"
+            )
+            stream.write(report_text)
     # CPython's Windows reader can deny delete sharing while reading the old
     # snapshot. Keep that valid snapshot until atomic replacement succeeds;
     # never truncate it or treat a failed final publication as completion.
@@ -846,3 +1401,7 @@ def publish_worker_resource(phase: str) -> None:
         except OSError:
             pass
         raise
+    if diagnostics is not None:
+        record_worker_resource_diagnostic(
+            diagnostics, "published", (report_text, current, raw_peak, peak, previous_peak),
+        )

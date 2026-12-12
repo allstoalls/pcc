@@ -1,21 +1,21 @@
 """pcc-Python owners for the no-libpython buffer/memoryview surface.
 
 Replaces the PyObject_CheckBuffer / PyObject_GetBuffer / PyMemoryView_*
-block of py_capi_shim.c.  The buffer-data probe (bytes/bytearray/memoryview
-layout) is duplicated here; PyBuffer_Release already lives in
-py_capi_misc_runtime.py.
+block of the removed py_capi_shim.c. The buffer probe follows whole views
+to a borrowed bytes/bytearray leaf; PyBuffer_Release lives in py_capi_misc_runtime.py.
 
 Py_buffer layout (CPython): buf@0, obj@8, len@16, itemsize@24,
 readonly@32 (i32), ndim@36 (i32), format@40, shape@48, strides@56,
 suboffsets@64, internal@72.
 PccBufferMeta: shape@0 (i64), strides@8 (i64).
-PyBytesObject/PyByteArrayObject: byte_len@16, data@24.
+Bytes/bytearray payloads use the shared py_bytes_data_ptr accessor.
 PyMemoryViewObject: base@16, owned Py_buffer allocation@24.
 
 The owned allocation is 96 bytes: the public 80-byte Py_buffer followed by
 inline shape@80 and strides@88 words.  Py_buffer.obj is a derived borrowed
 alias of the memoryview's owned base reference; the GC visits base@16 and the
-refresh hook rewrites obj/buf after relocation.
+refresh hook rewrites obj/buf. The opaque internal@72 word stays NULL: the
+one collector never moves the payload, so no exporter record exists.
 
 Owned surface (stable C ABI names):
 
@@ -30,14 +30,21 @@ Private buffer flags remain owned here:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_MEMORYVIEW
+from pcc.runtime.py.py_abi_constants import (
+    PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
+    PY_TYPE_MEMORYVIEW,
+)
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
     cstr,
+    define_global_i32,
     define_global_ptr_null,
+    global_addr,
     global_load_ptr,
     global_store_ptr,
     int_to_ptr,
@@ -46,9 +53,9 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     memcpy,
+    memset,
     null,
     ptr_add,
-    ptr_eq,
     ptr_is_null,
     ptr_to_int,
     stack_alloc,
@@ -60,6 +67,7 @@ from pcc.unsafe import (
 
 py_type_of = extern("pcc_py_type_of", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -71,17 +79,41 @@ PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+py_bytearray_payload_lock = extern("py_bytearray_payload_lock", (c_ptr,), c_void)
+py_bytearray_payload_unlock = extern("py_bytearray_payload_unlock", (c_ptr,), c_void)
 pcc_gc_memoryview_initialize_owned_buffer = extern(
     "pcc_gc_memoryview_initialize_owned_buffer", (c_ptr, c_ptr), c_int64
 )
 pcc_gc_memoryview_refresh_owned_buffer = extern(
     "pcc_gc_memoryview_refresh_owned_buffer", (c_ptr,), c_int64
 )
+pcc_gc_note_frame_enter_local_checked = extern(
+    "pcc_gc_note_frame_enter_local_checked", (c_ptr, c_ptr), c_int64
+)
+pcc_gc_note_frame_leave_local = extern("pcc_gc_note_frame_leave_local", (c_ptr,), c_void)
+pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
+pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
+pcc_gc_resolve_borrowed_root_slot_unlocked = extern(
+    "pcc_gc_resolve_borrowed_root_slot_unlocked", (c_ptr, c_int64), c_ptr
+)
 
 define_global_ptr_null("pcc_capi_buffer_lease_head")
+
+# Private temporary borrowed roots, never part of either public record.
+_GET_ORIGINAL = 0
+_GET_LEAF = 8
+_GET_ROOT_BYTES = 16
+_GET_UNSUPPORTED = -1
+_GET_READONLY = -2
+_GET_NO_ROOTS = -3
+define_global_i32("pcc_capi_buffer_get_borrowed_map", -2)
+
+# The public Py_buffer and its inline shape/stride stay exactly 96 bytes.
+# Its opaque internal word stays NULL (no exporter record).
+_OWNED_BUFFER_INTERNAL = 72
+_OWNED_BUFFER_BYTES = 96
 
 
 def _type_error(message) -> None:
@@ -96,51 +128,41 @@ def _value_error(message) -> None:
     py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
 
 
-def _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) -> int:
+def _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) -> c_ptr:
+    # Return the borrowed leaf that owns these bytes, or NULL on failure.
+    # This is the existing data walk, not a root or an address lease.
     if ptr_is_null(obj) or is_tagged_int(obj):
-        return -1
+        return null()
     tag: int = load_i32(obj, 8)
-    if tag == PY_TYPE_BYTES:  # PY_TYPE_BYTES
-        store_ptr(buf_ptr, 0, ptr_add(obj, 24))
-        store_i64(len_ptr, 0, load_i64(obj, 16))
-        store_i32(ro_ptr, 0, 1)
-        return 0
-    if tag == PY_TYPE_BYTEARRAY:  # PY_TYPE_BYTEARRAY
-        store_ptr(buf_ptr, 0, ptr_add(obj, 24))
-        store_i64(len_ptr, 0, load_i64(obj, 16))
-        store_i32(ro_ptr, 0, 0)
-        return 0
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        # GetBuffer's validation-only walk needs the terminal, not an address
+        # or a length from before its record allocation.
+        if not ptr_is_null(buf_ptr):
+            store_ptr(buf_ptr, 0, py_bytes_data_ptr(obj))
+            store_i64(len_ptr, 0, load_i64(obj, 16))
+            store_i32(ro_ptr, 0, 1 if tag == PY_TYPE_BYTES else 0)
+        return obj
     if tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
         base = pcc_gc_load_ptr(
             obj, ptr_add(obj, 16)
         )  # view->base
         return _buffer_data(base, buf_ptr, len_ptr, ro_ptr)
-    return -1
-
-
-def _buffer_lease_owner(obj):
-    depth: int = 0
-    while depth < 16:
-        if ptr_is_null(obj) or is_tagged_int(obj):
-            return null()
-        if load_i32(obj, 8) != PY_TYPE_MEMORYVIEW:
-            return obj
-        obj = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
-        depth = depth + 1
     return null()
 
 
 def _bytearray_from_memory(data, length: int) -> c_ptr:
     if length < 0:
         length = 0
-    total: int = 48 + length + 1  # sizeof(PyByteArrayObject) + len + 1
+    # Preserve this C factory's allocation size; 48 is not the payload offset.
+    total: int = 48 + length + 1
     obj = pcc_gc_alloc(total, PY_TYPE_BYTEARRAY, 0)  # PY_TYPE_BYTEARRAY
     if ptr_is_null(obj):
         return null()
-    store_i64(obj, 16, length)
+    store_i64(obj, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, length)
+    payload = py_bytes_data_ptr(obj)
     if length > 0 and not ptr_is_null(data):
-        memcpy(ptr_add(obj, 24), data, length)
-    store_i8(obj, 24 + length, 0)
+        memcpy(payload, data, length)
+    store_i8(payload, length, 0)
     return obj
 
 
@@ -152,9 +174,47 @@ def PyObject_CheckBuffer(obj) -> int:
     store_ptr(buf_ptr, 0, null())
     store_i64(len_ptr, 0, 0)
     store_i32(ro_ptr, 0, 1)
-    if _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) == 0:
+    if not ptr_is_null(_buffer_data(obj, buf_ptr, len_ptr, ro_ptr)):
         return 1
     return 0
+
+
+def _buffer_get_open_roots(obj, flags: int, roots) -> int:
+    # The C caller keeps its input alive. A whole view owns its immediate
+    # base; no release/rebinding happens to an active view's chain here.
+    # Caller has already entered no-park. Validate and initialize both
+    # borrowed cells before that guard's first exit. Invalid native inputs
+    # are never registered, and flag errors precede fallible registration.
+    pcc_py_gc_minor_graph_lock()
+    leaf = _buffer_data(obj, null(), null(), null())
+    status: int = 0
+    if ptr_is_null(leaf):
+        status = _GET_UNSUPPORTED
+    elif (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
+        status = _GET_READONLY
+    else:
+        store_ptr(roots, _GET_ORIGINAL, obj)
+        store_ptr(roots, _GET_LEAF, leaf)
+    pcc_py_gc_minor_graph_unlock()
+    # The outer no-park still protects the initialized pair. Frame arena
+    # allocation, when needed, stays outside the graph transaction.
+    if status == 0:
+        if pcc_gc_note_frame_enter_local_checked(
+            global_addr("pcc_capi_buffer_get_borrowed_map"), roots
+        ) != 1:
+            store_ptr(roots, _GET_ORIGINAL, null())
+            store_ptr(roots, _GET_LEAF, null())
+            status = _GET_NO_ROOTS
+        else:
+            status = 1
+    return status
+
+
+def _buffer_get_close_roots(roots, registered: int) -> None:
+    store_ptr(roots, _GET_ORIGINAL, null())
+    store_ptr(roots, _GET_LEAF, null())
+    if registered == 1:
+        pcc_gc_note_frame_leave_local(roots)
 
 
 @c_abi_typed_export("PyObject_GetBuffer", "i32", ("ptr", "ptr", "i32"))
@@ -162,54 +222,42 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     if ptr_is_null(view):
         _runtime_error(cstr("NULL Py_buffer"))
         return -1
-    # memset(view, 0, sizeof(Py_buffer)) — 80 bytes
-    i: int = 0
-    while i < 80:
-        store_i8(view, i, 0)
-        i += 1
-    buf_ptr = stack_alloc(8)
-    len_ptr = stack_alloc(8)
-    ro_ptr = stack_alloc(4)
-    store_ptr(buf_ptr, 0, null())
-    store_i64(len_ptr, 0, 0)
-    store_i32(ro_ptr, 0, 1)
-    if _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) != 0:
+    pcc_thread_no_park_enter()
+    memset(view, 0, 80)
+    roots = stack_alloc(_GET_ROOT_BYTES)
+    memset(roots, 0, _GET_ROOT_BYTES)
+    registered: int = _buffer_get_open_roots(obj, flags, roots)
+    pcc_thread_no_park_exit()
+    if registered == _GET_UNSUPPORTED:
         _type_error(cstr("object does not support buffer protocol"))
         return -1
-    buf = load_ptr(buf_ptr, 0)
-    length: int = load_i64(len_ptr, 0)
-    readonly: int = load_i32(ro_ptr, 0)
-    if (flags & 0x0001) != 0 and readonly != 0:  # PyBUF_WRITABLE
+    if registered == _GET_READONLY:
         _type_error(cstr("object is not writable"))
         return -1
-    lease_owner = _buffer_lease_owner(obj)
-    meta = PyMem_Malloc(40)
-    if ptr_is_null(lease_owner) or ptr_is_null(meta):
-        if not ptr_is_null(meta):
-            PyMem_Free(meta)
+    if registered == _GET_NO_ROOTS:
         _runtime_error(cstr("out of memory creating buffer view"))
         return -1
+    meta = PyMem_Malloc(40)
+    if ptr_is_null(meta):
+        _buffer_get_close_roots(roots, registered)
+        _runtime_error(cstr("out of memory creating buffer view"))
+        return -1
+    pcc_py_gc_minor_graph_lock()
+    obj = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_ORIGINAL)
+    lease_owner = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_LEAF)
+    # Sample once, at registration, never across the metadata allocation.
+    # A bytearray's pointer and length are one pair under its payload lock.
+    py_bytearray_payload_lock(lease_owner)
+    buf = py_bytes_data_ptr(lease_owner)
+    length: int = load_i64(lease_owner, 16)
+    py_bytearray_payload_unlock(lease_owner)
+    readonly: int = 1 if load_i32(lease_owner, 8) == PY_TYPE_BYTES else 0
     store_i64(meta, 0, length)  # shape
     store_i64(meta, 8, 1)  # strides
     store_ptr(meta, 16, lease_owner)
     store_ptr(meta, 24, obj)
-    pcc_py_gc_minor_graph_lock()
-    scan = global_load_ptr("pcc_capi_buffer_lease_head")
-    owner_already_leased: int = 0
-    view_already_leased: int = 0
-    while not ptr_is_null(scan):
-        if ptr_eq(load_ptr(scan, 16), lease_owner) or ptr_eq(load_ptr(scan, 24), lease_owner):
-            owner_already_leased = 1
-        if ptr_eq(load_ptr(scan, 16), obj) or ptr_eq(load_ptr(scan, 24), obj):
-            view_already_leased = 1
-        scan = load_ptr(scan, 32)
     store_ptr(meta, 32, global_load_ptr("pcc_capi_buffer_lease_head"))
     global_store_ptr("pcc_capi_buffer_lease_head", meta)
-    if owner_already_leased == 0:
-        pcc_gc_pin(lease_owner)
-    if ptr_eq(obj, lease_owner) == 0 and view_already_leased == 0:
-        pcc_gc_pin(obj)
-    pcc_py_gc_minor_graph_unlock()
     store_ptr(view, 0, buf)  # buf
     store_ptr(view, 8, obj)  # obj
     store_i64(view, 16, length)  # len
@@ -234,7 +282,9 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
         store_ptr(view, 56, null())
     store_ptr(view, 64, null())  # suboffsets
     store_ptr(view, 72, meta)  # internal
-    py_incref(obj)
+    pcc_py_gc_minor_graph_unlock()
+    py_incref(obj)  # The installed record pins the original across this call.
+    _buffer_get_close_roots(roots, registered)
     return 0
 
 
@@ -255,7 +305,7 @@ def PyMemoryView_FromObject(obj) -> c_ptr:
     store_ptr(buf_ptr, 0, null())
     store_i64(len_ptr, 0, 0)
     store_i32(ro_ptr, 0, 1)
-    if _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) != 0:
+    if ptr_is_null(_buffer_data(obj, buf_ptr, len_ptr, ro_ptr)):
         _type_error(cstr("object does not support buffer protocol"))
         return null()
     return py_memoryview_new(obj)
@@ -284,6 +334,16 @@ def PyMemoryView_FromMemory(mem, size: int, flags: int) -> c_ptr:
 # --- pcc_PyMemoryView_GET_BASE ---------------------------------------
 
 
+@c_abi_typed_export("pcc_memoryview_free_owned_buffer", "void", ("ptr",))
+def pcc_memoryview_free_owned_buffer(buffer_view) -> None:
+    # Only the memoryview-owned cache uses this record. PyObject_GetBuffer
+    # has a different internal layout and must still use PyBuffer_Release.
+    if ptr_is_null(buffer_view):
+        return
+    store_ptr(buffer_view, _OWNED_BUFFER_INTERNAL, null())
+    PyMem_Free(buffer_view)
+
+
 def _memoryview_owned_buffer(obj) -> c_ptr:
     bits: int = atomic_load_i64(
         obj, 24, "acquire"
@@ -302,8 +362,10 @@ def _memoryview_owned_buffer(obj) -> c_ptr:
     if ptr_is_null(candidate):
         _runtime_error(cstr("out of memory creating memoryview buffer"))
         return null()
+    # Validation can fail before the initializer writes any public field.
+    store_ptr(candidate, _OWNED_BUFFER_INTERNAL, null())
     if pcc_gc_memoryview_initialize_owned_buffer(obj, candidate) == 0:
-        PyMem_Free(candidate)
+        pcc_memoryview_free_owned_buffer(candidate)
         _type_error(cstr("memoryview base does not support buffer protocol"))
         return null()
 
@@ -317,7 +379,7 @@ def _memoryview_owned_buffer(obj) -> c_ptr:
         "acquire",
     )
     if installed != 0:
-        PyMem_Free(candidate)
+        pcc_memoryview_free_owned_buffer(candidate)
         pcc_gc_memoryview_refresh_owned_buffer(obj)
         return int_to_ptr(installed)
     return candidate

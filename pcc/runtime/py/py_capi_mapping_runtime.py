@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API mapping surface.
 
-Replaces the PyMapping_* block of py_capi_shim.c.  All functions delegate to
+Replaces the PyMapping_* block of the removed py_capi_shim.c.  All functions delegate to
 the migrated C-API siblings (PyObject_GetItem/SetItem/Size, PyUnicode_FromString,
 PyDict_Keys/Values/Check, PyErr_*) or the pcc-Python object ABIs
 (py_obj_getattr).
@@ -52,7 +52,9 @@ PyObject_Size = extern("PyObject_Size", (c_ptr,), c_int64)
 PyObject_GetItem = extern("PyObject_GetItem", (c_ptr, c_ptr), c_ptr)
 PyObject_SetItem = extern("PyObject_SetItem", (c_ptr, c_ptr, c_ptr), c_int64)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
-PyDict_Check = extern("PyDict_Check", (c_ptr,), c_int32)
+# CPython reads an exact dict directly and asks anything else, a dict
+# subclass instance included, for its own keys(), values() or items().
+PyDict_CheckExact = extern("PyDict_CheckExact", (c_ptr,), c_int32)
 PyDict_Keys = extern("PyDict_Keys", (c_ptr,), c_ptr)
 PyDict_Values = extern("PyDict_Values", (c_ptr,), c_ptr)
 PyDict_Items = extern("PyDict_Items", (c_ptr,), c_ptr)
@@ -124,21 +126,21 @@ def _mapping_noarg(obj, method) -> c_ptr:
 
 @c_abi_typed_export("PyMapping_Keys", "ptr", ("ptr",))
 def PyMapping_Keys(obj) -> c_ptr:
-    if PyDict_Check(obj) != 0:
+    if PyDict_CheckExact(obj) != 0:
         return PyDict_Keys(obj)
     return _mapping_noarg(obj, cstr("keys"))
 
 
 @c_abi_typed_export("PyMapping_Values", "ptr", ("ptr",))
 def PyMapping_Values(obj) -> c_ptr:
-    if PyDict_Check(obj) != 0:
+    if PyDict_CheckExact(obj) != 0:
         return PyDict_Values(obj)
     return _mapping_noarg(obj, cstr("values"))
 
 
 @c_abi_typed_export("PyMapping_Items", "ptr", ("ptr",))
 def PyMapping_Items(obj) -> c_ptr:
-    if PyDict_Check(obj) != 0:
+    if PyDict_CheckExact(obj) != 0:
         return PyDict_Items(obj)
     return _mapping_noarg(obj, cstr("items"))
 

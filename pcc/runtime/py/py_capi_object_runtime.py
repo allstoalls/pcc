@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API object basics.
 
-Replaces the simple PyObject_* block of py_capi_shim.c: type, truth, str,
+Replaces the simple PyObject_* block of the removed py_capi_shim.c: type, truth, str,
 repr, bytes, format, hash, size, item access, iteration, rich comparison,
 isinstance, weakref invalidation, GC-track no-ops, file-descriptor coercion,
 and length hinting.  Every function delegates to the existing pcc-Python
@@ -37,14 +37,19 @@ from pcc.extern import (
     extern,
 )
 from pcc.unsafe import (
+    atomic_rmw_i32,
+    call_void_ptr1,
     cstr,
     is_tagged_int,
     load_i32,
     load_i64,
+    load_i8,
+    load_ptr,
     null,
     ptr_is_null,
     stack_alloc,
     store_i64,
+    store_i8,
 )
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -56,6 +61,9 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -91,6 +99,12 @@ def PyObject_Type(obj):
     if ptr_is_null(obj):
         _type_error(cstr("NULL object"))
         return null()
+    # C code reads the result as a PyTypeObject (tp_name, tp_flags), so it
+    # gets the type object Py_TYPE gives, as a new reference.
+    found = pcc_capi_type(obj)
+    if not ptr_is_null(found):
+        py_incref(found)
+        return found
     return py_type_builtin(obj)
 
 
@@ -152,6 +166,45 @@ def PyObject_Hash(obj) -> int:
         _type_error(cstr("NULL object"))
         return -1
     return py_obj_hash(obj)
+
+
+def _append_cstr_bounded(out, at: int, text, limit: int) -> int:
+    count: int = 0
+    while count < limit and load_i8(text, count) != 0:
+        store_i8(out, at + count, load_i8(text, count))
+        count = count + 1
+    return at + count
+
+
+@c_abi_typed_export("pcc_capi_raise_type_named", "void", ("i64", "ptr", "ptr", "ptr"))
+def pcc_capi_raise_type_named(exc_code: int, prefix, obj, suffix) -> None:
+    """Raise ``prefix + Py_TYPE(obj)->tp_name[:200] + suffix`` (CPython's
+    ``%.200s`` of tp_name); prefix and suffix stay under 64 bytes each."""
+    name_obj = null()
+    name = null()
+    type_obj = pcc_capi_type(obj)
+    if not ptr_is_null(type_obj):
+        name = load_ptr(type_obj, 32)  # tp_name
+    if ptr_is_null(name):
+        name_obj = py_obj_type_name(obj)
+        if not ptr_is_null(name_obj):
+            name = py_str_utf8(name_obj)
+    if ptr_is_null(name):
+        name = cstr("object")
+    message = stack_alloc(336)
+    at: int = _append_cstr_bounded(message, 0, prefix, 64)
+    at = _append_cstr_bounded(message, at, name, 200)
+    at = _append_cstr_bounded(message, at, suffix, 64)
+    store_i8(message, at, 0)
+    if not ptr_is_null(name_obj):
+        py_decref(name_obj)
+    py_raise_owned(py_exc_new(exc_code, message))
+
+
+@c_abi_typed_export("PyObject_HashNotImplemented", "i64", ("ptr",))
+def PyObject_HashNotImplemented(obj) -> int:
+    pcc_capi_raise_type_named(3, cstr("unhashable type: '"), obj, cstr("'"))  # TypeError
+    return -1
 
 
 @c_abi_typed_export("PyObject_Size", "i64", ("ptr",))
@@ -301,14 +354,163 @@ def PyObject_ClearWeakRefs(obj) -> None:
         py_weakref_invalidate(obj)
 
 
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
+py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_type_is_gc = extern("pcc_capi_type_is_gc", (c_ptr,), c_int64)
+
+
+def _cext_object(op) -> int:
+    if ptr_is_null(op) or is_tagged_int(op):
+        return 0
+    return pcc_capi_is_cext_type_tag(load_i32(op, 8))
+
+
 @c_abi_typed_export("PyObject_GC_Track", "void", ("ptr",))
 def PyObject_GC_Track(op) -> None:
-    return
+    """Track an extension object of a GC type, so the cycle collector finds
+    cycles through it (PyObject_GC_New leaves it untracked). pcc's own
+    objects track themselves; the call leaves them alone."""
+    if _cext_object(op) == 0:
+        return
+    if (load_i32(op, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
+        return
+    if pcc_capi_type_is_gc(load_ptr(op, 16)) == 0:  # ob_type
+        return
+    py_gc_track(op)
 
 
 @c_abi_typed_export("PyObject_GC_UnTrack", "void", ("ptr",))
 def PyObject_GC_UnTrack(op) -> None:
-    return
+    """Stop tracking an extension object (its tp_dealloc does this first).
+    Untracking an untracked object does nothing, as in CPython."""
+    if _cext_object(op) == 0:
+        return
+    if (load_i32(op, 12) & 2) == 0:  # PY_FLAG_GC_TRACKED
+        return
+    py_gc_untrack(op)
+
+
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
+pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
+pcc_refcount_decref = extern("pcc_refcount_decref", (c_ptr,), c_int64)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+
+
+def _cext_finalizer(op):
+    """The extension object's tp_finalize, or NULL."""
+    type_obj = load_ptr(op, 16)  # ob_type
+    if ptr_is_null(type_obj):
+        return null()
+    return load_ptr(type_obj, 400)  # tp_finalize
+
+
+def _cext_type_has_gc_flag(op) -> int:
+    type_obj = load_ptr(op, 16)  # ob_type
+    if ptr_is_null(type_obj):
+        return 0
+    if (load_i64(type_obj, 176) & 16384) == 0:  # Py_TPFLAGS_HAVE_GC
+        return 0
+    return 1
+
+
+@c_abi_typed_export("PyObject_CallFinalizer", "void", ("ptr",))
+def PyObject_CallFinalizer(op) -> None:
+    """Run an extension object's tp_finalize (PEP 442). An object of a GC
+    type is then marked finalized and never finalized again, as in CPython.
+    pcc's own objects finalize through __del__; the call leaves them alone."""
+    if _cext_object(op) == 0:
+        return
+    finalize = _cext_finalizer(op)
+    if ptr_is_null(finalize):
+        return
+    gc: int = _cext_type_has_gc_flag(op)
+    if gc != 0 and (load_i32(op, 12) & 4) != 0:  # PY_FLAG_FINALIZED
+        return
+    call_void_ptr1(finalize, op)
+    if gc != 0:
+        atomic_rmw_i32("or", op, 12, 4, "acq_rel")
+
+
+@c_abi_typed_export("PyObject_CallFinalizerFromDealloc", "i32", ("ptr",))
+def PyObject_CallFinalizerFromDealloc(op) -> int:
+    """tp_dealloc's call to its finalizer: the object is alive again (count
+    1) while tp_finalize runs, as in CPython. -1 means the finalizer
+    resurrected it: tp_dealloc returns at once, and pcc keeps the object
+    (pcc_capi_dealloc_cext_object sees the count). The temporary owner
+    follows __del__'s (py_dunder _finalizer_owner_enter/leave): the dying
+    bit is off while the finalizer runs and comes back only if the object
+    dies. A resurrected object of a GC type is tracked again, since pcc
+    untracks an extension object before its tp_dealloc runs and CPython
+    leaves it tracked."""
+    if _cext_object(op) == 0:
+        return 0
+    if load_i64(op, 0) != 0:  # only a dying object
+        return 0
+    dying: int = load_i32(op, 12) & 524288  # PY_FLAG_GC_DEALLOCATING
+    pcc_py_gc_minor_graph_lock()
+    pcc_refcount_incref(op)
+    atomic_rmw_i32("and", op, 12, ~524288, "acq_rel")
+    pcc_py_gc_minor_graph_unlock()
+    PyObject_CallFinalizer(op)
+    # Not Py_DECREF: reaching zero must not free the object a second time.
+    pcc_py_gc_minor_graph_lock()
+    remaining: int = pcc_refcount_decref(op)
+    if dying != 0 and remaining == 0:
+        atomic_rmw_i32("or", op, 12, 524288, "acq_rel")
+    pcc_py_gc_minor_graph_unlock()
+    if remaining == 0:
+        return 0
+    if (load_i32(op, 12) & 2) == 0 and pcc_capi_type_is_gc(load_ptr(op, 16)) != 0:
+        py_gc_track(op)
+    return -1
+
+
+@c_abi_typed_export("PyObject_GC_IsFinalized", "i32", ("ptr",))
+def PyObject_GC_IsFinalized(op) -> int:
+    if ptr_is_null(op) or is_tagged_int(op):
+        return 0
+    if (load_i32(op, 12) & 4) != 0:  # PY_FLAG_FINALIZED
+        return 1
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_cext_finalize_pending", "i64", ("ptr",))
+def pcc_capi_cext_finalize_pending(op) -> int:
+    """1 when op is an extension object whose tp_finalize has not run: the
+    collector then resumes the world to run it, as for __del__."""
+    if _cext_object(op) == 0:
+        return 0
+    if ptr_is_null(_cext_finalizer(op)):
+        return 0
+    if (load_i32(op, 12) & 4) != 0:  # PY_FLAG_FINALIZED
+        return 0
+    return 1
+
+
+@c_abi_typed_export("pcc_capi_finalize_cext_object", "i64", ("ptr",))
+def pcc_capi_finalize_cext_object(op) -> int:
+    """The collector's tp_finalize call for an unreachable extension object
+    (CPython's finalize_garbage): marked finalized first, so its tp_dealloc
+    and any later collection do not run it again. The collector's hold keeps
+    the object alive, and a resurrection shows when reachability is
+    recomputed. As for __del__, the caller's exception is set aside and one
+    the finalizer leaves behind is dropped."""
+    if pcc_capi_cext_finalize_pending(op) == 0:
+        return 0
+    atomic_rmw_i32("or", op, 12, 4, "acq_rel")  # PY_FLAG_FINALIZED
+    saved = py_current_exception()
+    if not ptr_is_null(saved):
+        py_incref(saved)
+        py_tls_exc_set(null())
+    call_void_ptr1(_cext_finalizer(op), op)
+    py_clear_exception()
+    if not ptr_is_null(saved):
+        py_tls_exc_set(saved)
+        py_decref(saved)
+    return 1
 
 
 @c_abi_typed_export("PyObject_GC_Del", "void", ("ptr",))

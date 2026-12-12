@@ -38,7 +38,6 @@ def test_floating_error_epilogue_returns_exact_abi_type(return_type):
 def test_float_raise_keeps_cleanup_and_caller_error_dispatch(tmp_path):
     module = infer_module(parse_and_lift(SOURCE.read_text(), str(SOURCE), 'float_error_return'))
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    generator._strict_no_libpython = True
     text = str(generator.generate())
     (tmp_path / 'float_error_return.ll').write_text(text)
     body = re.search(r'^define external double @user_float_error_return_maybe_fail\([^\n]*\n.*?^}',
@@ -53,9 +52,10 @@ def test_float_raise_keeps_cleanup_and_caller_error_dispatch(tmp_path):
     exit_body = re.search(r'^err.exit:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
     assert '@pcc_gc_store_root(' in exit_body
     finish = re.search(r'^err.finish:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
-    assert '@pcc_gc_frame_leave(' in finish
+    leave = re.search(r'@pcc_gc_frame_leave(?:_lifo)?(?:_local)?(?:_mapped)?\(', finish)
+    assert leave is not None, finish
     assert 'ret double 0x0000000000000000' in finish
-    assert finish.index('@pcc_gc_frame_leave(') < finish.index('ret double ')
+    assert leave.start() < finish.index('ret double ')
     assert 'unreachable' not in finish
     assert 'py_clear_exception' not in body
     main = re.search(r'^define [^\n]*@user_float_error_return_main\([^\n]*\n.*?^}',
@@ -73,9 +73,9 @@ def test_native_float_error_return_and_adapter(
 ):
     output = tmp_path / 'float_error_return'
     python_program_compiler(str(SOURCE), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)

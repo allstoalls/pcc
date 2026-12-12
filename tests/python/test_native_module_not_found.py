@@ -47,12 +47,44 @@ def test_missing_module_raises_module_not_found_error_on_five_collectors(
     )
     binary = tmp_path / "missing_module"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
         assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
         assert ran.stdout == expected.stdout, f"GC{backend}: {ran.stdout}"
+
+
+# The pkg_resources namespace idiom (protobuf's google/__init__.py): a method
+# call on ``__import__`` of a module the program does not have.  The raise is
+# unconditional, so codegen lowered the call on an unreachable NULL and
+# refused it ("slot-call operand has no authoritative source").
+DUNDER_IMPORT_PROGRAM = r'''
+try:
+    __import__('_pcc_absent_provider').declare_namespace(__name__)
+except ImportError:
+    print("no provider")
+try:
+    print(__import__('_pcc_absent_other').value)
+except ModuleNotFoundError as error:
+    print(type(error).__name__, error)
+'''
+
+
+def test_dunder_import_of_a_missing_module_as_a_receiver(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "dunder_import.py"
+    source.write_text(DUNDER_IMPORT_PROGRAM, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.stdout == "no provider\nModuleNotFoundError No module named '_pcc_absent_other'\n"
+    binary = tmp_path / "dunder_import"
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout == expected.stdout

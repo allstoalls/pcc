@@ -18,10 +18,9 @@ def _run_on_five_collectors(tmp_path, stem, source, expected):
         str(src),
         str(exe),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
-    for backend in range(5):
+    for backend in (0,):
         run_env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         result = subprocess.run(
             [str(exe)],
@@ -283,6 +282,46 @@ def test_builtin_base_members_by_class_and_instance_match_cpython(tmp_path, monk
     _run_on_five_collectors(tmp_path, "builtin_base_members", source, expected)
 
 
+def test_object_members_through_the_class_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
+    # object.__repr__(x) and its siblings resolve on the native object type,
+    # for an instance with its own __repr__, one without, and builtin values.
+    # The native pipeline refused the program: object.<member>(...) loaded
+    # object from CPython's builtins (PCC-PY-COMPILE-001), and once it did
+    # not, object.__repr__(3) returned NULL without an exception.
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+
+    source = textwrap.dedent(
+        """
+        class P:
+            def __repr__(self):
+                return "P!"
+
+
+        class Q:
+            pass
+
+
+        p = P()
+        q = Q()
+        print(repr(p), object.__repr__(p) == "<__main__.P object at " + hex(id(p)) + ">")
+        print(object.__repr__(q) == "<__main__.Q object at " + hex(id(q)) + ">")
+        print([object.__repr__(v) == "<" + type(v).__name__ + " object at " + hex(id(v)) + ">"
+               for v in (3, "s", [1], None, 2.5, (1, 2), {"a": 1})])
+        print(object.__str__(p), object.__eq__(p, p), object.__eq__(p, q), object.__ne__(p, q))
+        print(object.__hash__(q) == hash(q), object.__format__(q, "") == str(q))
+        """
+    )
+    expected = (
+        "P! True\n"
+        "True\n"
+        "[True, True, True, True, True, True, True]\n"
+        "P! True NotImplemented NotImplemented\n"
+        "True True\n"
+    )
+    assert _cpython_output(source) == expected
+    _run_on_five_collectors(tmp_path, "object_members", source, expected)
+
+
 def test_codegen_member_tables_match_the_runtime_namespaces():
     # A call through a builtin type name (dict.get, Exception.__str__) takes
     # the native type object only for members its namespace provides; the
@@ -293,17 +332,33 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     from pcc.frontends.python.codegen.unary_call_lowering import (
         NATIVE_DICT_NAMESPACE_MEMBERS,
         NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
+        NATIVE_OBJECT_NAMESPACE_MEMBERS,
     )
     from tests.python import pcc1_gate
 
     source = (pcc1_gate.repo_root() / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _builtin_namespace_names(index: int):", 1)[1].split("\ndef ", 1)[0]
-    tables = re.findall(r"cstr\('([^']*)'\)", body)
-    assert len(tables) == 3
+    # Namespace 0 is BaseException's, 1 KeyError's, 3 list's and 4 set's
+    # (_builtin_namespace_index); the final return serves dict's, 2.
+    tables = {
+        int(index): names
+        for index, names in re.findall(
+            r"if index == (\d+):\s*return cstr\('([^']*)'\)", body,
+        )
+    }
+    default = re.findall(r"\n    return cstr\('([^']*)'\)", body)
+    assert sorted(tables) == [0, 1, 3, 4] and len(default) == 1
+    tables[2] = default[0]
     assert set(tables[0].split()) == NATIVE_EXCEPTION_NAMESPACE_MEMBERS
     assert set(tables[2].split()) == NATIVE_DICT_NAMESPACE_MEMBERS
     ordinary = {name for name in NATIVE_DICT_NAMESPACE_MEMBERS if not name.startswith("__")}
     assert set(ClassLowering._DICT_SUBCLASS_RUNTIME_METHODS) == ordinary
+    # object's namespace is built entry by entry; every one but __doc__ is
+    # callable, and ``object.__repr__(x)`` resolves there.
+    body = source.split("def _object_namespace_build():", 1)[1].split("\ndef ", 1)[0]
+    entries = re.findall(r'_object_namespace_add\(namespace, cstr\("([^"]+)"\)', body)
+    assert "__repr__" in entries and "__doc__" in entries
+    assert set(entries) - {"__doc__"} == NATIVE_OBJECT_NAMESPACE_MEMBERS
 
 
 def test_builtin_base_members_survive_collection_pressure(tmp_path, monkeypatch, pcc_runtime_archive):

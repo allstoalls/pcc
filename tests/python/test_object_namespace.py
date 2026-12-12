@@ -18,10 +18,9 @@ def _run_on_five_collectors(tmp_path, stem, source, expected):
         str(src),
         str(exe),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
-    for backend in range(5):
+    for backend in (0,):
         run_env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         result = subprocess.run(
             [str(exe)],
@@ -301,9 +300,10 @@ def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime
 
 def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runtime_archive):
     # CPython answers these from BaseException's and dict's own namespaces,
-    # where pcc has no native with_traceback or fromkeys yet. The walk must
+    # where pcc has no native __reduce__ or fromkeys yet. The walk must
     # stop at the builtin base with an explicit error rather than continue
-    # to object's namespace or report a plain AttributeError.
+    # to object's namespace or report a plain AttributeError. A member the
+    # base's native namespace has, with_traceback, resolves there.
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
 
     source = textwrap.dedent(
@@ -311,6 +311,9 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
         class Traced(ValueError):
             def retrace(self):
                 return super().with_traceback(None)
+
+            def reduce(self):
+                return super().__reduce__()
 
 
         class Keys(dict):
@@ -326,7 +329,8 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
 
 
         def main():
-            show("exc", lambda: Traced("boom").retrace())
+            show("trace", lambda: Traced("boom").retrace())
+            show("exc", lambda: Traced("boom").reduce())
             show("dict", lambda: Keys().build())
 
 
@@ -334,7 +338,8 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
         """
     )
     expected = (
-        "exc NotImplementedError super(): attribute 'with_traceback' of builtin"
+        "trace Traced('boom')\n"
+        "exc NotImplementedError super(): attribute '__reduce__' of builtin"
         " base 'BaseException' is not implemented natively\n"
         "dict NotImplementedError super(): attribute 'fromkeys' of builtin base"
         " 'dict' is not implemented natively\n"

@@ -55,10 +55,11 @@ def test_ordinary_binding_classifier_is_pure(signature, arguments, runtime):
     assert not codegen._ordinary_call_needs_runtime_binding(call, fd)
 
 
-def _emit(source):
+def _emit(source, target=""):
     module = infer_module(parse_and_lift(source, "binding.py", "binding"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
+    if target:
+        codegen._target_triple = target
     codegen._prefer_native_callable_values = True
     return str(codegen.generate(module))
 
@@ -72,7 +73,7 @@ def test_runtime_binding_preserves_return_projection(annotation, value):
     assert body is not None
     assert len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body.group(0))) == 1
     assert not re.search(r"\bcall [^\n]*@user_binding_target\(", body.group(0))
-    assert "@pcc_gc_foreign_lease_acquire(" in body.group(0)
+    assert "@pcc_gc_foreign_lease_acquire(" not in body.group(0)
 
 
 def _function(text, symbol="user_binding_probe"):
@@ -104,9 +105,21 @@ def test_method_descriptor_routes_keep_original_call(kind, formal, receiver):
               "        return value\nreceiver = Holder()\ndef probe():\n"
               "    return " + receiver + ".target(" + args + ")\n")
     body = _function(_emit(source))
-    assert len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body)) == 1
-    assert len(re.findall(r"\bcall [^\n]*@py_obj_getattr\(", body)) == 1
-    assert not re.search(r"\bcall [^\n]*@user_binding_Holder_target\(", body)
+
+    def calls(name):
+        return len(re.findall(r"\bcall [^\n]*@" + name + r"\(", body))
+
+    assert calls("py_obj_call_slots") == 1
+    if not kind and receiver == "receiver":
+        # 417649f73: an instance's method called with keywords is loaded
+        # from the receiver (py_obj_load_method) instead of bound; the call
+        # goes through py_obj_call_method_kwargs, or py_obj_call_slots when
+        # the loaded attribute is not a plain function.
+        assert (calls("py_obj_load_method"), calls("py_obj_getattr")) == (1, 0)
+        assert calls("py_obj_call_method_kwargs") == 1
+    else:
+        assert (calls("py_obj_load_method"), calls("py_obj_getattr")) == (0, 1)
+    assert not calls("user_binding_Holder_target")
 
 
 def test_method_operand_publishes_before_outer_keyword_merge():
@@ -145,7 +158,6 @@ def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
     for module in modules:
         typed = infer_module(module, external_exports={key: value for key, value in exports.items() if key != module.name})
         codegen = L1CodeGen(typed, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         emitted[module.name] = str(codegen.generate(typed))
@@ -155,7 +167,7 @@ def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
     assert len(invocations) == 2
     assert len(merges) == 1
     assert invocations[0].start() < merges[0].start() < invocations[1].start()
-    assert len(re.findall(r"\bcall [^\n]*@py_module_attr_get\(", body)) == 2
+    assert len(re.findall(r"\bcall [^\n]*@py_module_attr_get(?:_site)?\(", body)) == 2
     assert not re.search(r"\bcall [^\n]*@user_producer_(?:make|target)\(", body)
 
 
@@ -163,7 +175,6 @@ def _provider_module_ir(source):
     module = infer_module(parse_and_lift(source, "provider.py", "provider"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     codegen._skip_program_main = True
-    codegen._strict_no_libpython = True
     return str(codegen.generate(module))
 
 
@@ -195,7 +206,8 @@ def test_function_metadata_uses_defining_namespace_and_rooted_setters():
     assert calls
     first_argument = calls[0].split(",", 1)[0].split()[-1]
     assert resolve(first_argument) == resolve(constructor.group(1))
-    assert "@pcc_gc_foreign_lease_acquire(" in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not re.search(r'\bcall\b[^\n]*@pcc_gc_foreign_lease_acquire\(', text)
 
 
 def test_static_definition_metadata_uses_defining_namespace():
@@ -204,15 +216,19 @@ def test_static_definition_metadata_uses_defining_namespace():
     text = _provider_module_ir("def target(value):\n    return value\npublished = target\n")
     call = re.search(r"call [^\n]*@py_func_new_static_def\(([^\n]*)\)", text)
     assert call is not None
-    names = re.findall(r"ptr (@\.pyfunc\.module\.\d+|@\.tb\.func\.\d+|@\.pyfunc\.qualname\.\d+)", call.group(1))
-    assert len(names) == 2, call.group(1)
-    for symbol, value in zip(names, ("provider", "target")):
+    # Interning may share either string with a traceback frame. Check
+    # constructor arguments 4 and 5, not which consumer named the pool entry.
+    arguments = call.group(1).rsplit(", ", 6)
+    assert len(arguments) == 7, call.group(1)
+    for argument, value in zip(arguments[1:3], ("provider", "target")):
+        assert argument.startswith("ptr @"), argument
+        symbol = argument[4:]
         definition = re.search(r"(?m)^" + re.escape(symbol) + r" = [^\n]+", text)
         assert definition is not None and _encoded_cstring(value) in definition.group(0), symbol
 
 
 def test_shared_call_method_registry_matches_live_signatures():
-    from inspect import signature
+    from inspect import Parameter, signature
     from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_METHODS
     from pcc.frontends.python.codegen._l1_codegen_static_methods import L1_CODEGEN_STATIC_METHODS
     from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
@@ -228,7 +244,22 @@ def test_shared_call_method_registry_matches_live_signatures():
                  "_emit_slot_call_kwargs_object", "_emit_slot_call_conditional"):
         assert name in L1_CODEGEN_HOST_METHODS
         assert static[name] == native[name]
-        assert tuple(item["name"] for item in static[name]["call_sig"]) == tuple(signature(getattr(L1CodeGen, name)).parameters)
+        expected = []
+        keyword_marker = False
+        for parameter in signature(getattr(L1CodeGen, name)).parameters.values():
+            # inspect.signature has no synthetic bare-star parameter; the
+            # native call schema encodes that boundary explicitly. As in a
+            # source FuncDef, the parameters after it are kw_only, so a
+            # direct call never binds them by position.
+            if parameter.kind is Parameter.KEYWORD_ONLY and not keyword_marker:
+                expected.append(("", "kw_only", False))
+                keyword_marker = True
+            kind = ("*args" if parameter.kind is Parameter.VAR_POSITIONAL else
+                    "**kwargs" if parameter.kind is Parameter.VAR_KEYWORD else
+                    "kw_only" if parameter.kind is Parameter.KEYWORD_ONLY else "pos")
+            expected.append((parameter.name, kind, parameter.default is not Parameter.empty))
+        actual = [(item["name"], item["kind"], item["has_default"]) for item in static[name]["call_sig"]]
+        assert actual == expected, name
 
 
 # The tuple default keeps target() with the signature binder, whose slot-call

@@ -55,7 +55,7 @@ def test_tripwire_source_covers_named_runtime_boundaries():
     assert "#define PCC_RT_TRIPWIRE(cond, msg) ((void)0)" in internal
 
 
-def test_armed_tripwires_accept_valid_roots_zpage_forwarding_and_native_handle(
+def test_armed_tripwires_accept_registered_roots_and_native_handle(
     tmp_path: Path,
     armed_runtime: Path,
 ):
@@ -76,7 +76,6 @@ def test_armed_tripwires_accept_valid_roots_zpage_forwarding_and_native_handle(
         }
 
         int main(void) {
-            if (pcc_gc_set_backend(PCC_GC_KIND_COLORED_RELOCATING) != 0) return 2;
 
             py_cpy_handle_set_release_fn(release_foreign);
             PyObject *handle = py_cpy_handle_new((void *)(uintptr_t)0x2000);
@@ -84,13 +83,8 @@ def test_armed_tripwires_accept_valid_roots_zpage_forwarding_and_native_handle(
             py_decref(handle);
             if (release_hits != 1) return 4;
 
-            /* A zero-length list-shaped object is non-leaf, so backend 4
-             * places it on a zpage and the relocation selector can choose it. */
-            PyObject *root = pcc_gc_alloc(64, PY_TYPE_LIST, 0);
-            if (root == 0) return 5;
-            /* A relocatable tag stays unpublished, and the selector skips it,
-             * until its constructor publishes the initialized object. */
-            pcc_gc_publish_initialized(root);
+            PyObject *root = py_list_new(0);
+            if (!root) return 5;
             pcc_gc_scheduler_root_register(&root);
             if (pcc_gc_scheduler_root_count() != 1) return 6;
 
@@ -98,15 +92,12 @@ def test_armed_tripwires_accept_valid_roots_zpage_forwarding_and_native_handle(
             pcc_gc_register_continuation_root(frame_map, &root);
             if (pcc_gc_continuation_root_slot_count() != 1) return 7;
 
-            if (pcc_gc_select_relocation_set(8) <= 0) return 8;
-            if (!pcc_gc_relocation_set_contains(root)) return 9;
-            PyObject *old = root;
-            PyObject *moved = pcc_gc_relocate_copy(old, 64);
-            if (moved == 0 || moved == old) return 10;
-            if (pcc_gc_note_relocation_read(old) != moved) return 11;
-
+            PyObject *original = root;
+            py_gc_collect();
+            if (original != root || py_list_len(root) != 0) return 8;
             pcc_gc_unregister_continuation_root(&root);
             pcc_gc_scheduler_root_unregister(&root);
+            py_decref(root);
             return 0;
         }
         ''',
@@ -160,14 +151,16 @@ def test_armed_deferred_graph_tripwire_aborts_after_outer_unlock(
         #include "py_runtime.h"
         #include "py_internal.h"
 
+        #include <stdio.h>
+        extern int pcc_gc_tripwire_defer_or_fail(const char *, const char *, int);
         int main(void) {
-            if (pcc_gc_set_backend(
-                    PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR
-                ) != 0) return 2;
-            PyObject *obj = pcc_gc_alloc(4096, PY_TYPE_LIST, 0);
-            if (obj == 0) return 3;
-            py_header_flags_or(py_header(obj), PY_FLAG_GC_OLD);
-            (void)pcc_gc_step(1);
+            pcc_py_gc_minor_graph_lock();
+            pcc_py_gc_minor_graph_lock();
+            if (pcc_gc_tripwire_defer_or_fail("deferred graph invariant", __FILE__, __LINE__) != 1) return 2;
+            pcc_py_gc_minor_graph_unlock();
+            puts("inner unlock returned");
+            fflush(stdout);
+            pcc_py_gc_minor_graph_unlock();
             return 4;
         }
         ''',
@@ -181,7 +174,8 @@ def test_armed_deferred_graph_tripwire_aborts_after_outer_unlock(
     )
     assert result.returncode != 0
     assert "TRIPWIRE" in result.stderr
-    assert "promoting a YOUNG object already marked OLD" in result.stderr
+    assert "inner unlock returned" in result.stdout
+    assert "deferred graph invariant" in result.stderr
 
 
 def test_armed_cpy_violation_defers_until_unlock_under_graph_lock(
@@ -317,24 +311,34 @@ def test_strict_port_routes_locked_fatal_logs_through_deferred_slot():
     unlock = substrate.split("def pcc_py_gc_minor_graph_unlock()", 1)[1].split(
         "@c_abi_export", 1
     )[0]
-    # Exactly two finish sites: the threads-off exit and the outermost
-    # threaded release, with the report strictly after the physical store.
-    assert unlock.count("_finish_deferred_tripwire()") == 2
-    release = unlock.index('"release",')
-    assert unlock.index("_finish_deferred_tripwire()", release) > release
-    shallow = unlock.split("if depth <= 0:", 1)[1].split("return", 1)[0]
-    assert "_finish_deferred_tripwire" not in shallow
+    # The kernel's pcc_thread_graph_lock_release owns depth and the physical
+    # release; it answers 1 only after the outermost release stored (or
+    # handed off) the word with a tripwire deferred. One finish site: on
+    # that answer, before this caller leaves no-park.
+    assert unlock.count("_finish_deferred_tripwire()") == 1
+    reported = unlock.split(
+        'if pcc_thread_graph_lock_release(global_addr("g_pcc_py_gc_minor_graph_lock")) != 0:', 1
+    )[1]
+    assert reported.index("_finish_deferred_tripwire()") < reported.index(
+        "pcc_thread_no_park_exit()"
+    )
+    kernel = (RUNTIME_DIR / "py" / "freestanding_thread_kernel_pthread.py").read_text(
+        encoding="utf-8"
+    )
+    release_fn = kernel.split("def pcc_thread_graph_lock_release(lock_word) -> int:", 1)[1].split(
+        "@c_abi_export", 1
+    )[0]
+    nested = release_fn.index("if (state & 281474959933440) != 0:")
+    physical = release_fn.index('atomic_store_i32(lock_word, 0, 0, "release")')
+    handoff = release_fn.index("_graph_wait_release(lock_word)")
+    deferred = release_fn.index("return 1")
+    # A nested level returns before any release; the report follows both
+    # the physical store and the hand-off to a waiter.
+    assert nested < handoff < deferred and nested < physical < deferred
 
-    for name, calls in (
-        # Forwarding retirement also refuses a source that still holds a
-        # foreign-address lease, through the same deferred slot.
-        ("freestanding_gc_forwarding_retirement.py", 4),
-        ("freestanding_gc_relocation_payload.py", 1),
-        ("py_gc_backend.py", 1),
-    ):
-        body = (RUNTIME_DIR / "py" / name).read_text(encoding="utf-8")
-        assert 'extern(\n    "pcc_runtime_tripwire_fail"' not in body, name
-        assert body.count("pcc_py_gc_defer_tripwire(") == calls, name
+    promotion = (RUNTIME_DIR / "py/freestanding_gc_generational_promotion.py").read_text()
+    assert "pcc_py_gc_defer_tripwire(" in promotion
+    assert "pcc_runtime_tripwire_fail(" not in promotion
 
     # Deallocation runs outside the graph lock and keeps immediate fatals.
     dealloc = (RUNTIME_DIR / "py" / "py_obj_dealloc.py").read_text(

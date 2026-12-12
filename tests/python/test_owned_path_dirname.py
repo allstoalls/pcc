@@ -118,7 +118,6 @@ def test_path_parents_use_compiled_provider_and_owned_dirname(tmp_path, target):
                              ir_scaffold_mode="on")
         generator._module_source_path = paths[index]
         generator._target_triple = target
-        generator._strict_no_libpython = True
         generator._prefer_native_callable_values = True
         generator._skip_program_main = True
         generator._sibling_module_inits = names
@@ -133,7 +132,7 @@ def test_path_parents_use_compiled_provider_and_owned_dirname(tmp_path, target):
     bodies = [dirname]
     for method in ("parent", "_parent_raw_paths"):
         body = function_body(emitted["pathlib"], "user_pathlib_PurePath_" + method)
-        assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get)\(", body)
+        assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(", body)
         assert re.search(r"call[^\n]*@py_obj_call_slots\(", body)
         assert "@py_os_path_dirname(" not in body
         bodies.append(body)

@@ -29,6 +29,7 @@ from pcc.unsafe import (
     realloc,
     store_i64,
     store_i32,
+    store_i8,
     write as raw_write,
 )
 from pcc.extern import c_int64, c_ptr, extern, c_obj
@@ -106,6 +107,8 @@ class CompilerIntArena:
         self._capacity = capacity
 
     def __len__(self) -> int:
+        # Hot backend readers read _length directly: on CPython len() runs
+        # this method as a Python frame, about 15% of a codegen worker.
         return self._length
 
     @property
@@ -417,6 +420,79 @@ class CompilerIntArena:
         while index < count:
             self._values[index] = source._values[source_start + index]
             index += 1
+
+    def extend_from(self, source: CompilerIntArena, start: int, count: int) -> None:
+        """Append ``source[start:start + count]`` with one bulk copy."""
+
+        if start < 0 or count < 0 or start + count > len(source):
+            raise IndexError("compiler int arena extension span out of range")
+        if self._address != 0:
+            if source._address == 0:
+                raise RuntimeError("compiler arena storage projections disagree")
+            required = self._length + count
+            if required > self._capacity:
+                self._grow(required)
+            if count:
+                # Read the source address after growth: it may be this arena.
+                memcpy(
+                    ptr_add(int_to_ptr(self._address), self._length * 8),
+                    ptr_add(int_to_ptr(source._address), start * 8),
+                    count * 8,
+                )
+        else:
+            if self._closed:
+                raise RuntimeError("compiler int arena is closed")
+            if source._address != 0:
+                raise RuntimeError("compiler arena storage projections disagree")
+            # A complete built-in run already is the sequence to extend.
+            # list.extend handles self-extension; retain slicing for partial
+            # ranges and any custom lookup, arithmetic, or container hooks.
+            if (type(self) is CompilerIntArena and type(source) is CompilerIntArena
+                    and type(start) is int and type(count) is int and start == 0
+                    and type(self._values) is list and type(source._values) is list
+                    and count == len(source._values)):
+                self._values.extend(source._values)
+            else:
+                self._values.extend(source._values[start:start + count])
+        self._length += count
+
+    def extend_list(self, values: list[int]) -> None:
+        """Append every scalar of one proven ``list[int]`` in order."""
+
+        count = len(values)
+        if self._address != 0:
+            required = self._length + count
+            if required > self._capacity:
+                self._grow(required)
+            address = int_to_ptr(self._address)
+            index = 0
+            while index < count:
+                store_i64(address, (self._length + index) * 8, values[index])
+                index += 1
+        else:
+            if self._closed:
+                raise RuntimeError("compiler int arena is closed")
+            self._values.extend(values)
+        self._length += count
+
+    def min_from(self, start: int, count: int) -> int:
+        """Smallest scalar of one nonempty proven in-range span."""
+
+        if start < 0 or count <= 0 or start + count > self._length:
+            raise IndexError("compiler int arena minimum span out of range")
+        if self._address != 0:
+            address = int_to_ptr(self._address)
+            smallest = load_i64(address, start * 8)
+            index = start + 1
+            while index < start + count:
+                value = load_i64(address, index * 8)
+                if value < smallest:
+                    smallest = value
+                index += 1
+            return smallest
+        if self._closed:
+            raise RuntimeError("compiler int arena is closed")
+        return min(self._values[start:start + count])
 
     def or_prefix_from_unchecked(
         self,
@@ -761,6 +837,102 @@ class CompilerIntArena:
             offset += consumed
         self._length = count
 
+    def sleb_size(self) -> int:
+        """Exact signed LEB128 size for the logical i64 column."""
+        size = 0
+        index = 0
+        while index < self._length:
+            value = self.get_unchecked(index)
+            while True:
+                byte = value & 127
+                value >>= 7
+                size += 1
+                if (value == 0 and byte & 64 == 0) or (value == -1 and byte & 64 != 0):
+                    break
+            index += 1
+        return size
+
+    def pack_sleb_bytes(self) -> bytes:
+        size = self.sleb_size()
+        if size == 0:
+            return b""
+        if self._address == 0:
+            data = bytearray()
+            index = 0
+            while index < self._length:
+                value = self.get_unchecked(index)
+                while True:
+                    byte = value & 127
+                    value >>= 7
+                    done = (value == 0 and byte & 64 == 0) or (value == -1 and byte & 64 != 0)
+                    data.append(byte if done else byte | 128)
+                    if done:
+                        break
+                index += 1
+            return bytes(data)
+        allocation = malloc(size)
+        if ptr_is_null(allocation):
+            raise MemoryError("compiler arena compact allocation failed")
+        try:
+            index = 0
+            offset = 0
+            while index < self._length:
+                value = self.get_unchecked(index)
+                while True:
+                    byte = value & 127
+                    value >>= 7
+                    done = (value == 0 and byte & 64 == 0) or (value == -1 and byte & 64 != 0)
+                    store_i8(allocation, offset, byte if done else byte | 128)
+                    offset += 1
+                    if done:
+                        break
+                index += 1
+            result = _py_bytes_new(allocation, size)
+            if ptr_is_null(result):
+                raise MemoryError("compiler arena compact bytes allocation failed")
+            return result
+        finally:
+            free(allocation)
+
+    def read_sleb_bytes(self, raw: bytes, count: int) -> None:
+        """Read exactly count canonical signed i64 values."""
+        if count < 0 or self._length != 0 or self._closed:
+            raise ValueError("compiler arena compact read requires empty arena")
+        size = len(raw)
+        if size < count or size > count * 10:
+            raise ValueError("compiler arena compact size mismatch")
+        index = 0
+        offset = 0
+        while index < count:
+            value = 0
+            shift = 0
+            previous = 0
+            while True:
+                if offset >= size:
+                    raise ValueError("compiler arena compact payload is truncated")
+                byte = raw[offset]
+                offset += 1
+                if shift == 63:
+                    if byte != 0 and byte != 127:
+                        raise ValueError("compiler arena compact integer out of range")
+                    if byte == 127:
+                        value |= -9223372036854775808
+                else:
+                    value |= (byte & 127) << shift
+                if byte & 128 == 0:
+                    if shift > 0 and ((byte == 0 and previous & 64 == 0)
+                                      or (byte == 127 and previous & 64 != 0)):
+                        raise ValueError("compiler arena compact integer is not canonical")
+                    if shift < 63 and byte & 64:
+                        value |= -1 << (shift + 7)
+                    break
+                previous = byte
+                shift += 7
+            self.append(value)
+            index += 1
+        if offset != size:
+            raise ValueError("compiler arena compact payload has trailing bytes")
+
     def pack_u32_bytes(self) -> bytes:
         """Pack proven uint32 words into one bytes allocation."""
 
@@ -842,6 +1014,16 @@ class CompilerRecordSpanArena:
     snapshots the source root, so later source appends and self-extension have
     ordinary sequence semantics. Nodes and traversal state contain only scalar
     IDs; the normal replay API never constructs Python per-record containers.
+
+    Node triples are a leaf ``(-1, record_id, 1)``, a concatenation
+    ``(left, right, 0)`` or a run ``(-2, start, count)`` of ``count`` record
+    IDs stored contiguously in ``runs``. A whole sequence appended at once is
+    one run: one node and one scalar per record instead of two node triples.
+    A checked run ``(-3, start, count)`` is identical except that its producer
+    validated every ID against the arena's owner before publication; the
+    arena itself never interprets that mark.
+    A cursor holds pending node IDs and, for a run being replayed, the pair
+    ``(end, -(position + 1))``; node IDs are never negative.
     """
 
     def __init__(self) -> None:
@@ -851,9 +1033,18 @@ class CompilerRecordSpanArena:
         except Exception:
             self.nodes.close()
             raise
+        try:
+            self.runs: CompilerIntArena = CompilerIntArena()
+        except Exception:
+            self.spans.close()
+            self.nodes.close()
+            raise
         self.generation: int = 1
         self.closed: bool = False
         self.projection_count: int = 0
+        self.host_tail_runs: bool = False
+        self.host_tail_span: int = -1
+        self.host_tail_node: int = -1
 
     def _require_open(self) -> None:
         if self.closed:
@@ -863,7 +1054,7 @@ class CompilerRecordSpanArena:
         self._require_open()
         if span.second != self.generation:
             raise RuntimeError("compiler record span handle is stale")
-        if span.first < 0 or span.first >= len(self.spans) // 2:
+        if span.first < 0 or span.first >= self.spans._length // 2:
             raise IndexError("compiler record span handle is out of range")
         return self.spans.get2_unchecked(span.first)
 
@@ -883,15 +1074,48 @@ class CompilerRecordSpanArena:
             raise ValueError("compiler record id must be nonnegative")
         if root.second >= 0x7FFFFFFF:
             raise OverflowError("compiler record span exceeds its length limit")
-        leaf = len(self.nodes) // 3
+        if self.host_tail_runs:
+            if self.host_tail_span == span.first and self.host_tail_node >= 0:
+                tail = self.host_tail_node
+                # The tail node has not been shared by an extend or cursor.
+                tail_count = self.nodes.get_unchecked(tail * 3 + 2)
+                old_runs = self.runs._length
+                next_count = tail_count + 1
+                next_length = root.second + 1
+                try:
+                    self.runs.append(record_id)
+                    self.nodes.set_unchecked(tail * 3 + 2, next_count)
+                    self.spans.set_unchecked(span.first * 2 + 1, next_length)
+                except Exception:
+                    self.runs.truncate(old_runs)
+                    self.nodes.set_unchecked(tail * 3 + 2, tail_count)
+                    self.spans.set_unchecked(span.first * 2 + 1, root.second)
+                    raise
+                return
+            start = self.runs._length
+            self.runs.append(record_id)
+            try:
+                self._publish_run(span, root, start, 1, -2)
+            except Exception:
+                self.runs.truncate(start)
+                raise
+            self.host_tail_span = span.first
+            self.host_tail_node = self.nodes._length // 3 - (2 if root.first >= 0 else 1)
+            return
+        leaf = self.nodes._length // 3
         self.nodes.append3(-1, record_id, 1)
         next_root = leaf
         if root.first >= 0:
-            next_root = len(self.nodes) // 3
-            self.nodes.append3(root.first, leaf, root.second + 1)
+            next_root = self.nodes._length // 3
+            # Concat traversal reads only child IDs. Length belongs to the
+            # mutable span header; do not retain duplicate count objects.
+            self.nodes.append3(root.first, leaf, 0)
         self.spans.set2_unchecked(span.first * 2, next_root, root.second + 1)
 
     def extend(self, destination: CompilerInt2, source: CompilerInt2) -> None:
+        if self.host_tail_runs:
+            self.host_tail_span = -1
+            self.host_tail_node = -1
         left: CompilerInt2 = self._root(destination)
         right: CompilerInt2 = self._root(source)
         if right.second == 0:
@@ -900,13 +1124,111 @@ class CompilerRecordSpanArena:
             raise OverflowError("compiler record span exceeds its length limit")
         next_root = right.first
         if left.first >= 0:
-            next_root = len(self.nodes) // 3
-            self.nodes.append3(left.first, right.first, left.second + right.second)
+            next_root = self.nodes._length // 3
+            self.nodes.append3(left.first, right.first, 0)
         self.spans.set2_unchecked(
             destination.first * 2, next_root, left.second + right.second,
         )
 
+    def append_ids(self, span: CompilerInt2, ids: CompilerIntArena, checked: bool = False) -> None:
+        """Append every record ID of ``ids`` in order as one run node."""
+        if self.host_tail_runs:
+            self.host_tail_span = -1
+            self.host_tail_node = -1
+
+        root: CompilerInt2 = self._root(span)
+        count = len(ids)
+        if count == 0:
+            return
+        if root.second > 0x7FFFFFFF - count:
+            raise OverflowError("compiler record span exceeds its length limit")
+        start = self.runs._length
+        self.runs.extend_from(ids, 0, count)
+        self._publish_run(span, root, start, count, -3 if checked else -2)
+
+    def append_id_list(self, span: CompilerInt2, records: list[int]) -> None:
+        """Append every record ID of one ``list[int]`` in order as one run node."""
+        if self.host_tail_runs:
+            self.host_tail_span = -1
+            self.host_tail_node = -1
+
+        root: CompilerInt2 = self._root(span)
+        count = len(records)
+        if count == 0:
+            return
+        if root.second > 0x7FFFFFFF - count:
+            raise OverflowError("compiler record span exceeds its length limit")
+        start = self.runs._length
+        self.runs.extend_list(records)
+        self._publish_run(span, root, start, count, -2)
+
+    def _publish_run(self, span: CompilerInt2, root: CompilerInt2, start: int, count: int, kind: int) -> None:
+        # The copied payload is unreachable until the root commit below, so a
+        # rejected sequence leaves every published span unchanged.
+        try:
+            if self.runs.min_from(start, count) < 0:
+                raise ValueError("compiler record id must be nonnegative")
+            run = self.nodes._length // 3
+            self.nodes.append3(kind, start, count)
+            next_root = run
+            if root.first >= 0:
+                next_root = self.nodes._length // 3
+                self.nodes.append3(root.first, run, 0)
+        except Exception:
+            self.runs.truncate(start)
+            raise
+        self.spans.set2_unchecked(span.first * 2, next_root, root.second + count)
+
+    def is_checked_run(self, span: CompilerInt2) -> bool:
+        """Whether the span is exactly one checked run (a snapshot shares it)."""
+
+        root: CompilerInt2 = self._root(span)
+        if root.first < 0 or root.first >= self.nodes._length // 3:
+            return False
+        node: CompilerInt3 = self.nodes.get3_unchecked(root.first)
+        return node.first == -3 and node.third == root.second
+
+    def copy_ids(self, span: CompilerInt2, out: CompilerIntArena) -> None:
+        """Append the span's record IDs to ``out``; runs are copied in bulk."""
+
+        if self.host_tail_runs:
+            self.host_tail_span = -1
+            self.host_tail_node = -1
+        root: CompilerInt2 = self._root(span)
+        if root.first < 0:
+            return
+        pending = CompilerIntArena()
+        try:
+            pending.append(root.first)
+            while pending._length > 0:
+                index = pending._length - 1
+                node_id = pending.get_unchecked(index)
+                pending.truncate(index)
+                if node_id < 0 or node_id >= self.nodes._length // 3:
+                    raise RuntimeError("compiler record span node is out of range")
+                node: CompilerInt3 = self.nodes.get3_unchecked(node_id)
+                if node.first == -1:
+                    if node.second < 0 or node.third != 1:
+                        raise RuntimeError("compiler record span leaf is invalid")
+                    out.append(node.second)
+                elif node.first == -2 or node.first == -3:
+                    if node.second < 0 or node.third < 1 or node.second + node.third > self.runs._length:
+                        raise RuntimeError("compiler record span run is invalid")
+                    out.extend_from(self.runs, node.second, node.third)
+                else:
+                    if (
+                        node.first < 0 or node.first >= node_id
+                        or node.second < 0 or node.second >= node_id
+                    ):
+                        raise RuntimeError("compiler record span tree is not acyclic")
+                    pending.append2(node.second, node.first)
+        finally:
+            pending.close()
+
     def start_cursor(self, span: CompilerInt2, cursor: CompilerIntArena) -> None:
+        if self.host_tail_runs:
+            self.host_tail_span = -1
+            self.host_tail_node = -1
         root: CompilerInt2 = self._root(span)
         cursor.clear()
         cursor.append(self.generation)
@@ -915,19 +1237,38 @@ class CompilerRecordSpanArena:
 
     def next_record(self, cursor: CompilerIntArena) -> int:
         self._require_open()
-        if len(cursor) < 1 or cursor.get_unchecked(0) != self.generation:
+        if cursor._length < 1 or cursor.get_unchecked(0) != self.generation:
             raise RuntimeError("compiler record span cursor is stale")
-        while len(cursor) > 1:
-            index = len(cursor) - 1
+        while cursor._length > 1:
+            index = cursor._length - 1
             node_id = cursor.get_unchecked(index)
+            if node_id < 0:
+                # A run in progress: (end, -(position + 1)) above the generation.
+                position = -node_id - 1
+                if index < 2:
+                    raise RuntimeError("compiler record span cursor is invalid")
+                end = cursor.get_unchecked(index - 1)
+                if position >= end or end > self.runs._length:
+                    raise RuntimeError("compiler record span run is invalid")
+                if position + 1 < end:
+                    cursor.set_unchecked(index, -(position + 2))
+                else:
+                    cursor.truncate(index - 1)
+                return self.runs.get_unchecked(position)
             cursor.truncate(index)
-            if node_id < 0 or node_id >= len(self.nodes) // 3:
+            if node_id >= self.nodes._length // 3:
                 raise RuntimeError("compiler record span node is out of range")
             node: CompilerInt3 = self.nodes.get3_unchecked(node_id)
             if node.first == -1:
                 if node.second < 0 or node.third != 1:
                     raise RuntimeError("compiler record span leaf is invalid")
                 return node.second
+            if node.first == -2 or node.first == -3:
+                if node.second < 0 or node.third < 1 or node.second + node.third > self.runs._length:
+                    raise RuntimeError("compiler record span run is invalid")
+                if node.third > 1:
+                    cursor.append2(node.second + node.third, -(node.second + 2))
+                return self.runs.get_unchecked(node.second)
             if (
                 node.first < 0 or node.first >= node_id
                 or node.second < 0 or node.second >= node_id
@@ -942,6 +1283,9 @@ class CompilerRecordSpanArena:
             raise OverflowError("compiler record span generation limit reached")
         self.nodes.clear()
         self.spans.clear()
+        self.runs.clear()
+        self.host_tail_span = -1
+        self.host_tail_node = -1
         self.generation += 1
 
     def close(self) -> None:
@@ -949,6 +1293,7 @@ class CompilerRecordSpanArena:
             return
         self.nodes.close()
         self.spans.close()
+        self.runs.close()
         self.closed = True
 
     def diagnostic_values(self, span: CompilerInt2) -> list[int]:

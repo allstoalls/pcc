@@ -20,6 +20,7 @@ Supported slice today:
 Unsupported shapes still raise ``BackendUnavailable`` instead of guessing.
 """
 from . import BackendUnavailable
+from .indexed_phase_timing import begin_aarch64_prepare_progress, complete_aarch64_prepare_progress
 from . import worker_phase_observer as _worker_phase_observer
 from .arm64_asm_driver import (
     AArch64ModuleBuilder,
@@ -33,9 +34,20 @@ from .arm64_encode import (
     EMITTED_INSTRUCTION_MOVE,
     EMITTED_INSTRUCTION_SCALAR,
     EMITTED_INSTRUCTION_UNSCALED,
+    EncodeError,
+    STRUCTURED_FIXUP_BRANCH19,
+    STRUCTURED_FIXUP_BRANCH14,
+    STRUCTURED_FIXUP_BRANCH26,
     STRUCTURED_FIXUP_CALL,
+    STRUCTURED_RELOCATION_PAGE21,
+    STRUCTURED_RELOCATION_PAGEOFF12,
+    STRUCTURED_RELOCATION_GOT_LOAD_PAGE21,
+    STRUCTURED_RELOCATION_GOT_LOAD_PAGEOFF12,
+    _validate_text_fixup_word,
     append_emitted_instruction_record,
     intern_emitted_symbol,
+    lse_atomic_kind,
+    validate_emitted_label_name,
 )
 from .code_profile import apply_function_order_profile
 from .precise_stackmap import precise_stackmap_tables_enabled
@@ -52,14 +64,17 @@ from .self_backend_aarch64_darwin_flow import (
 )
 from .self_backend_aarch64_darwin_memory import (
     adjacent_gep_memory_address,
+    adjacent_gep_register_address,
     emit_memory_instruction_by_id as _memory_emit_instruction,
 )
 from .self_backend_aarch64_darwin_mem import (
     DIRECT_CALL_INSTRUCTION_PLACEHOLDER,
+    DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER,
     DIRECT_INSTRUCTION_PLACEHOLDER,
     begin_direct_instruction_capture,
     borrow_direct_instruction_records,
     borrow_direct_instruction_symbol_names,
+    borrow_direct_instruction_semantics, bind_direct_module_capture,
     end_direct_instruction_capture,
     direct_instruction_capture_active,
     require_direct_instruction_capture_idle,
@@ -76,8 +91,10 @@ from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block,
     plan_aarch64_tail_calls,
 )
+from .self_backend_aarch64_frame import compact_aarch64_frame
 from .self_backend_aarch64_darwin_regalloc import (
     note_aarch64_reload_destinations,
+    allocate_aarch64_block_registers,
 )
 from .self_backend_aarch64_darwin_terminators import (
     emit_branch_terminator as _terms_emit_branch_terminator,
@@ -164,7 +181,23 @@ from .self_backend_value_arena import (
 from .self_backend_aarch64_fragments import (
     AArch64EmissionFragments,
     EMISSION_RECORD_LABEL,
+    EMISSION_RECORD_MEMORY_PAIR_BARRIER,
+    EMISSION_RECORD_EMPTY,
+    EMISSION_RECORD_DIRECTIVE,
+    EMISSION_DIRECTIVE_P2ALIGN,
+    EMISSION_DIRECTIVE_GLOBAL,
+    EMISSION_DIRECTIVE_PRIVATE_EXTERN,
+    EMISSION_DIRECTIVE_WEAK_DEFINITION,
+    EMISSION_DIRECTIVE_TEXT_SECTION,
+    EMISSION_DIRECTIVE_METADATA,
+    EMISSION_DIRECTIVE_SUBSECTIONS,
 )
+from .self_backend_aarch64_semantics import (
+    TOKEN_SYMBOL, append_semantic_instruction, append_semantic_event,
+    append_copied_semantic_instruction, AArch64InstructionSemantics,
+    FORM_CANONICAL, OPCODE_NAMES,
+)
+from .self_backend_aarch64_darwin_tlv import elide_dead_tlv_resolver_saves
 
 _MODULE_SYMBOLS = PreparedModuleSymbols(
     internal_prefix="",
@@ -174,15 +207,57 @@ _MODULE_SYMBOLS = PreparedModuleSymbols(
 )
 
 
+def _owned_publish_semantics_can_retire(sink, phase_timing) -> bool:
+    # The production driver consumes this private sink even when publication
+    # fails. Public sinks and observable timing callbacks keep their owners.
+    from .self_backend_aarch64_typed_peepholes import _owned_timer_is_canonical
+    from .self_backend_aarch64_semantics import AArch64InstructionSemantics
+    if not _owned_timer_is_canonical(phase_timing):
+        return False
+    if type(sink) is not _NativeAArch64Emission or type(sink.builder) is not AArch64ModuleBuilder:
+        return False
+    if type(sink.fragments) is not AArch64EmissionFragments:
+        return False
+    semantics = sink.fragments.semantics
+    if type(semantics) is not AArch64InstructionSemantics:
+        return False
+    for arena in (semantics.headers, semantics.tokens):
+        if type(arena) is not CompilerIntArena or arena._address != 0:
+            return False
+        if sys.implementation.name == "cpython":
+            from .self_backend_aarch64_host_flat_sequence import is_packed_host_lane
+            if is_packed_host_lane(arena._values):
+                continue
+        if type(arena._values) is not list:
+            return False
+        # Releasing user-defined integer subclasses can run finalizers. This
+        # bounded host-only scan excludes that observable lifecycle change.
+        for value in arena._values:
+            if type(value) is not int:
+                return False
+    return True
+
+
+from .self_backend_aarch64_typed_peepholes import _SpanOwnerTransfer, _PeepholeBoundaryRetirement
+
+
 class _NativeAArch64Emission:
     """One module emission scope over the canonical incremental assembler.
 
-    Producer helpers still return per-function/fragments lists in this slice.
-    This owner consumes them immediately, reusing the captured word arena per
-    function and retaining no module instruction slots or coordinate remaps.
+    Unoptimized emission retains the incremental per-function route.
+    Optimized emission records one complete module event sequence and one
+    packed provenance owner, retires transient function captures after copying,
+    then runs all target passes before replay and final layout. No instruction
+    text is retained or parsed on that route; peak memory still needs CI proof.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, optimize: bool = False, owned_stack_windows: bool = False) -> None:
+        self._owned_stack_windows = owned_stack_windows
+        self._owns_window_mask: bool = False
+        self._shared_direct_capture: bool = False
+        self._span_owner_transfer: _SpanOwnerTransfer | None = None
+        self._peephole_boundary_retirement: _PeepholeBoundaryRetirement | None = None
+        direct_semantics = borrow_direct_instruction_semantics() if optimize else None
         self.symbol_names: list[str] = []
         self.symbol_ids: dict[str, int] = {}
         self.builder = AArch64ModuleBuilder(self.symbol_names)
@@ -191,7 +266,11 @@ class _NativeAArch64Emission:
         try:
             self.scratch: CompilerIntArena = CompilerIntArena()
             try:
-                self.fragments: AArch64EmissionFragments = AArch64EmissionFragments()
+                self.fragments: AArch64EmissionFragments = AArch64EmissionFragments(capture_semantics=optimize)
+                if (optimize and owned_stack_windows and sys.implementation.name == "cpython"
+                        and self.fragments.semantics is not None
+                        and not self.fragments.semantics.verify_each):
+                    self.fragments.spans.host_tail_runs = True
             except Exception:
                 self.scratch.close()
                 raise
@@ -207,12 +286,22 @@ class _NativeAArch64Emission:
         self.barrier_depth: int = 0
         self.fragment_record_count: int = 0
         self.fallback_lines: list[str] = []
+        self.collecting_optimized: bool = optimize
+        try:
+            self.module_span: CompilerInt2 = self.fragments.new_fragment() if optimize else CompilerInt2(-1, 0)
+        except Exception:
+            self.close()
+            raise
+        self.direct_semantics = direct_semantics
+        self.metadata_lines: list[str] = []
+        self.metadata_prefix_open: bool = optimize
         # Imported names are live module bindings under pcc1; read them once
         # per emission scope instead of on every emitted line (a third of
         # append's samples).
         self._family_fallback = EMITTED_INSTRUCTION_FALLBACK
         self._direct_placeholder = DIRECT_INSTRUCTION_PLACEHOLDER
         self._direct_call_placeholder = DIRECT_CALL_INSTRUCTION_PLACEHOLDER
+        self._direct_indirect_call_placeholder = DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER
         self._family_call = EMITTED_INSTRUCTION_CALL
         self._fixup_call = STRUCTURED_FIXUP_CALL
         self._barrier_begin = AARCH64_MEMORY_PAIR_BARRIER_BEGIN
@@ -222,43 +311,496 @@ class _NativeAArch64Emission:
         self._family_scalar = EMITTED_INSTRUCTION_SCALAR
 
     def close(self) -> None:
+        if self._peephole_boundary_retirement is not None:
+            self._peephole_boundary_retirement.revoke()
+        if self._span_owner_transfer is not None:
+            self._span_owner_transfer.revoke()
         self.builder.close()
         self.scratch.close()
         self.fragments.close()
 
+    def _capture_event(self, event: CompilerInt4) -> None:
+        semantics = self.fragments.semantics
+        if semantics is None:
+            raise BackendUnavailable("optimized AArch64 semantics owner is missing")
+        append_semantic_event(self.fragments, semantics, self.module_span, event)
+        if event.second == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+            self.barrier_depth = advance_aarch64_memory_pair_barrier(self.barrier_depth, event.first == 1)
+
+    def append_empty(self) -> None:
+        if self.collecting_optimized:
+            self._capture_event(CompilerInt4(0, EMISSION_RECORD_EMPTY, 0, -1))
+
+    def append_label(self, name: str) -> None:
+        if not self.collecting_optimized:
+            self.builder.append_label(name)
+            return
+        validate_emitted_label_name(name)
+        symbol_id = intern_emitted_symbol(name, self.fragments.symbol_ids, self.fragments.symbol_names)
+        self._capture_event(CompilerInt4(symbol_id, EMISSION_RECORD_LABEL, 0, -1))
+
+    def append_code_directive(self, kind: int, argument: int = 0, symbol: str = "") -> None:
+        if not self.collecting_optimized:
+            raise BackendUnavailable("typed code directive requires optimized event capture")
+        symbol_id = -1
+        if symbol:
+            validate_emitted_label_name(symbol)
+            symbol_id = intern_emitted_symbol(symbol, self.fragments.symbol_ids, self.fragments.symbol_names)
+        self._capture_event(CompilerInt4(kind, EMISSION_RECORD_DIRECTIVE, argument, symbol_id))
+        if kind == EMISSION_DIRECTIVE_TEXT_SECTION:
+            self.metadata_prefix_open = False
+
+    def extend_metadata(self, lines: list[str]) -> None:
+        if not self.collecting_optimized:
+            self.extend(lines)
+            return
+        if not self.metadata_prefix_open:
+            raise BackendUnavailable("global/data metadata cannot enter the code event stream")
+        # Only the existing owned global/data prefix enters this boundary.
+        # Never disguise a machine instruction or text-section data as metadata.
+        allowed = (
+            ".section", ".p2align", ".globl", ".private_extern", ".weak_definition",
+            ".quad", ".long", ".short", ".byte", ".space", ".float", ".double",
+            ".ascii", ".asciz", ".subsections_via_symbols",
+        )
+        for line in lines:
+            if not line:
+                self.append_empty()
+            elif line.endswith(":") and not line.startswith((" ", ".")):
+                self.append_label(line[:-1])
+            else:
+                # A global initializer is one original optimizer event even
+                # when it contains several data directives. Validate each
+                # adapter line but retain that single event position.
+                for part in line.splitlines():
+                    directive = part.split(None, 1)[0] if part.strip() else ""
+                    unsupported_metadata = bool(directive) and directive not in allowed
+                    if part.startswith(".") and part.endswith(":"):
+                        # ELF data symbols keep their leading dot. Validate
+                        # the ordinary symbol tail, then retain this metadata
+                        # event for the existing section driver's label path.
+                        # Do not widen the typed code-label/operand grammar.
+                        unsupported_metadata = True
+                        try:
+                            validate_emitted_label_name(part[1:-1])
+                        except EncodeError:
+                            pass
+                        else:
+                            unsupported_metadata = False
+                    # Raise outside the validator's except suite: retaining
+                    # its unbounded label error as __context__ would leak it.
+                    if unsupported_metadata:
+                        # Clip before repr: initializers may be large and
+                        # rejected text must not inject control characters.
+                        raise BackendUnavailable(
+                            "instruction or unsupported directive in metadata adapter: "
+                            f"token_prefix={directive[:64]!r}, "
+                            f"line_prefix={part[:160]!r}"
+                        )
+                    if directive == ".section":
+                        section_name = "".join(part.split()[1:])
+                        if section_name.startswith("__TEXT,__text"):
+                            raise BackendUnavailable("code section cannot enter metadata adapter")
+                index = len(self.metadata_lines)
+                self.metadata_lines.append(line)
+                self._capture_event(CompilerInt4(EMISSION_DIRECTIVE_METADATA, EMISSION_RECORD_DIRECTIVE, index, -1))
+
+
+    def _bind_shared_direct_capture(self) -> None:
+        if (not self.collecting_optimized or self.direct_semantics is None
+                or self.fragments.semantics is None or self._shared_direct_capture):
+            raise BackendUnavailable("optimized direct module capture is unavailable")
+        fragments = self.fragments
+        bind_direct_module_capture(
+            fragments.records, fragments.semantics, fragments.symbol_names, fragments.symbol_ids,
+        )
+        self._shared_direct_capture = True
+
+    def _publish_shared_direct(self, line: str) -> None:
+        if self.direct_index >= self.direct_records._length:
+            raise BackendUnavailable("direct instruction transport is truncated")
+        record_id = self.direct_records.get_unchecked(self.direct_index)
+        fragments = self.fragments
+        records = fragments.records
+        if record_id < 0 or record_id >= records._length // 4:
+            raise BackendUnavailable("emission fragment record ID is invalid")
+        family = records.get_unchecked(record_id * 4 + 1)
+        if line == DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER:
+            _require_indirect_call_record(records.get4_unchecked(record_id))
+        if (line == DIRECT_CALL_INSTRUCTION_PLACEHOLDER) != (family == EMITTED_INSTRUCTION_CALL):
+            raise BackendUnavailable("direct call marker does not match record family")
+        fragments.append_existing_record_id(self.module_span, record_id)
+        self.direct_index += 1
+
+
+    def _capture_direct_host(self, line: str) -> bool:
+        """Copy the next direct instruction as integers on the CPython host.
+
+        The isel appended it to the direct owner through append_header, which
+        validated its operands, so the copy re-interns symbol IDs and appends
+        the same integers without per-operand records or a second operand
+        walk (append_copied_semantic_instruction). False leaves every other
+        case, PCC_DEBUG_AARCH64_VERIFY_EACH and every error to the checked
+        copy in _capture_line.
+        """
+        source = self.direct_semantics
+        fragments = self.fragments
+        target = fragments.semantics
+        records = self.direct_records
+        if (type(source) is not AArch64InstructionSemantics
+                or type(target) is not AArch64InstructionSemantics
+                or source.verify_each or target.verify_each or source.closed
+                or records._address != 0 or source.headers._address != 0
+                or source.tokens._address != 0 or type(records._values) is not list
+                or type(source.headers._values) is not list or type(source.tokens._values) is not list):
+            return False
+        index = self.direct_index
+        offset = index * 4
+        if (offset + 4 > records._length or offset + 4 > source.headers._length
+                or source.headers._length % 4 or source.tokens._length % 4):
+            return False
+        values = records._values
+        word, family, kind, symbol_id = values[offset], values[offset + 1], values[offset + 2], values[offset + 3]
+        headers = source.headers._values
+        opcode, form, first_token, count = headers[offset], headers[offset + 1], headers[offset + 2], headers[offset + 3]
+        if (opcode <= 0 or opcode >= len(OPCODE_NAMES) or form != FORM_CANONICAL
+                or first_token < 0 or count < 0 or (first_token + count) * 4 > source.tokens._length):
+            return False
+        if line == DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER:
+            _require_indirect_call_record(CompilerInt4(word, family, kind, symbol_id))
+        if (line == DIRECT_CALL_INSTRUCTION_PLACEHOLDER) != (family == EMITTED_INSTRUCTION_CALL):
+            raise BackendUnavailable("direct call marker does not match record family")
+        if family == EMITTED_INSTRUCTION_CALL:
+            word, kind = 0x94000000, STRUCTURED_FIXUP_CALL
+        direct_symbols = self.direct_symbols
+        if kind != 0:
+            if symbol_id < 0 or symbol_id >= len(direct_symbols):
+                raise BackendUnavailable("direct instruction relocation symbol is invalid")
+            symbol_id = intern_emitted_symbol(direct_symbols[symbol_id], fragments.symbol_ids, fragments.symbol_names)
+        tokens = source.tokens._values[first_token * 4:(first_token + count) * 4]
+        position = 0
+        while position < len(tokens):
+            if tokens[position] == TOKEN_SYMBOL:
+                symbol = tokens[position + 1]
+                if symbol < 0 or symbol >= len(direct_symbols):
+                    raise BackendUnavailable("direct semantic symbol is invalid")
+                tokens[position + 1] = intern_emitted_symbol(direct_symbols[symbol], fragments.symbol_ids, fragments.symbol_names)
+            position += 4
+        append_copied_semantic_instruction(
+            fragments, target, self.module_span,
+            CompilerInt4(word, family, kind, symbol_id), opcode, form, tokens,
+        )
+        self.direct_index += 1
+        return True
+
+    def _capture_line(self, line: str) -> None:
+        if line in (DIRECT_INSTRUCTION_PLACEHOLDER, DIRECT_CALL_INSTRUCTION_PLACEHOLDER, DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER):
+            if self.direct_semantics is None or self.fragments.semantics is None:
+                raise BackendUnavailable("optimized instruction provenance is missing")
+            if self._shared_direct_capture:
+                self._publish_shared_direct(line)
+                return
+            if self._capture_direct_host(line):
+                return
+            if self.direct_index * 4 >= len(self.direct_records):
+                raise BackendUnavailable("direct instruction transport is truncated")
+            record: CompilerInt4 = self.direct_records.get4_unchecked(self.direct_index)
+            header: CompilerInt4 = self.direct_semantics.require_header(self.direct_index)
+            if line == DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER:
+                _require_indirect_call_record(record)
+            if (line == DIRECT_CALL_INSTRUCTION_PLACEHOLDER) != (record.second == EMITTED_INSTRUCTION_CALL):
+                raise BackendUnavailable("direct call marker does not match record family")
+            word, family, kind, symbol_id = record.first, record.second, record.third, record.fourth
+            if family == EMITTED_INSTRUCTION_CALL:
+                word, kind = 0x94000000, STRUCTURED_FIXUP_CALL
+            if kind != 0:
+                if symbol_id < 0 or symbol_id >= len(self.direct_symbols):
+                    raise BackendUnavailable("direct instruction relocation symbol is invalid")
+                symbol_id = intern_emitted_symbol(self.direct_symbols[symbol_id], self.fragments.symbol_ids, self.fragments.symbol_names)
+            operands = []
+            index = 0
+            while index < header.fourth:
+                token: CompilerInt4 = self.direct_semantics.operand(self.direct_index, index)
+                if token.first == TOKEN_SYMBOL:
+                    if token.second < 0 or token.second >= len(self.direct_symbols):
+                        raise BackendUnavailable("direct semantic symbol is invalid")
+                    target = intern_emitted_symbol(self.direct_symbols[token.second], self.fragments.symbol_ids, self.fragments.symbol_names)
+                    token = CompilerInt4(token.first, target, token.third, token.fourth)
+                operands.append(token)
+                index += 1
+            append_semantic_instruction(
+                self.fragments, self.fragments.semantics, self.module_span,
+                CompilerInt4(word, family, kind, symbol_id), header.first, header.second, operands,
+            )
+            self.direct_index += 1
+            return
+        if line == AARCH64_MEMORY_PAIR_BARRIER_BEGIN or line == AARCH64_MEMORY_PAIR_BARRIER_END:
+            self._capture_event(CompilerInt4(1 if line == AARCH64_MEMORY_PAIR_BARRIER_BEGIN else 0, EMISSION_RECORD_MEMORY_PAIR_BARRIER, 0, -1))
+            return
+        if not line:
+            self.append_empty()
+            return
+        if line.endswith(":") and not line.startswith((" ", ".")):
+            self.append_label(line[:-1])
+            return
+        raise BackendUnavailable("optimized native instruction lacks typed producer provenance")
+
+    def finish_optimized_instructions(self, metadata_labels, cold_fallthrough_edges, phase_timing=None) -> None:
+        if phase_timing is not None:
+            prepare_progress = begin_aarch64_prepare_progress(phase_timing, "typed_prepare")
+        from .self_backend_aarch64_typed_peepholes import _run_aarch64_typed_peepholes, run_aarch64_typed_peepholes, _owned_timer_is_canonical, _observe_peephole_boundary_permission, _retire_owned_peephole_span
+        from .self_backend_aarch64_typed_cfg import run_aarch64_typed_cfg_passes
+        from .self_backend_aarch64_window_mask import NecessaryWindowMask
+        from .self_backend_aarch64_typed_peepholes import _observe_window_mask
+        cfg_midpoint_retirement: _PeepholeBoundaryRetirement | None = None
+        window_mask: NecessaryWindowMask | None = None
+        try:
+            boundary_retirement = self._peephole_boundary_retirement
+            _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
+            if not self.collecting_optimized or self.fragments.semantics is None:
+                raise BackendUnavailable("optimized module capture is not active")
+            if self._span_owner_transfer is not None and not _owned_timer_is_canonical(phase_timing):
+                self._span_owner_transfer.revoke()
+            if phase_timing is not None:
+                complete_aarch64_prepare_progress(phase_timing, "typed_prepare", prepare_progress)
+                _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
+                started = phase_timing.begin_backend_finalize("typed_validate")
+                _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
+            if self._span_owner_transfer is not None and not _owned_timer_is_canonical(phase_timing):
+                self._span_owner_transfer.revoke()
+            require_closed_aarch64_memory_pair_barrier(self.barrier_depth)
+            self.fragments.semantics.require_complete(self.fragments.records, len(self.fragments.symbol_names))
+            if self._span_owner_transfer is not None and not _owned_timer_is_canonical(phase_timing):
+                self._span_owner_transfer.revoke()
+            if phase_timing is not None:
+                _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
+                phase_timing.complete_backend_finalize("typed_validate", started)
+                _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
+            if self._owns_window_mask and not self.fragments.semantics.verify_each:
+                window_mask = _observe_window_mask(NecessaryWindowMask(), phase_timing)
+            if self._owned_stack_windows:
+                if window_mask is not None:
+                    span = _run_aarch64_typed_peepholes(
+                        self.fragments, self.fragments.semantics, self.module_span,
+                        phase_timing=phase_timing, owned_stack_windows=True,
+                        span_owner_transfer=self._span_owner_transfer,
+                        boundary_retirement=boundary_retirement, window_mask=window_mask,
+                    )
+                else:
+                    span = _run_aarch64_typed_peepholes(
+                        self.fragments, self.fragments.semantics, self.module_span,
+                        phase_timing=phase_timing, owned_stack_windows=True,
+                        span_owner_transfer=self._span_owner_transfer,
+                        boundary_retirement=boundary_retirement,
+                    )
+            elif window_mask is not None:
+                span = _run_aarch64_typed_peepholes(
+                    self.fragments, self.fragments.semantics, self.module_span,
+                    phase_timing=phase_timing, window_mask=window_mask,
+                )
+            else:
+                span = run_aarch64_typed_peepholes(
+                    self.fragments, self.fragments.semantics, self.module_span,
+                    phase_timing=phase_timing,
+                )
+            prior_generation = -1
+            if (boundary_retirement is not None and boundary_retirement.valid
+                    and type(self.fragments.spans) is CompilerRecordSpanArena):
+                current_generation = self.fragments.spans.generation
+                if type(current_generation) is int:
+                    prior_generation = current_generation
+            span = _retire_owned_peephole_span(
+                self.fragments, span, boundary_retirement, phase_timing,
+            )
+            # Only a successful private peephole retirement can grant the
+            # next boundary. Public sinks, an earlier observer revocation,
+            # and malformed/no-history fallbacks receive no CFG authority.
+            if (prior_generation >= 1
+                    and type(self.fragments.spans) is CompilerRecordSpanArena
+                    and self.fragments.spans.generation == prior_generation + 1
+                    and _owned_timer_is_canonical(phase_timing)):
+                cfg_midpoint_retirement = _PeepholeBoundaryRetirement(self.fragments)
+            window_mask = _observe_window_mask(window_mask, phase_timing)
+            if window_mask is not None:
+                span = run_aarch64_typed_cfg_passes(
+                    self.fragments, self.fragments.semantics, span, metadata_labels,
+                    cold_fallthrough_edges, phase_timing=phase_timing,
+                    _midpoint_retirement=cfg_midpoint_retirement, _window_mask=window_mask,
+                )
+            elif cfg_midpoint_retirement is None:
+                span = run_aarch64_typed_cfg_passes(
+                    self.fragments, self.fragments.semantics, span, metadata_labels,
+                    cold_fallthrough_edges, phase_timing=phase_timing,
+                )
+            else:
+                span = run_aarch64_typed_cfg_passes(
+                    self.fragments, self.fragments.semantics, span, metadata_labels,
+                    cold_fallthrough_edges, phase_timing=phase_timing,
+                    _midpoint_retirement=cfg_midpoint_retirement,
+                )
+            if phase_timing is not None:
+                started = phase_timing.begin_backend_finalize("typed_publish")
+            self.collecting_optimized = False
+            if sys.implementation.name == "cpython":
+                from .self_backend_aarch64_host_flat_sequence import seal_flat_publication
+                seal_flat_publication(span)
+            if self._owned_stack_windows and _owned_publish_semantics_can_retire(self, phase_timing):
+                self.fragments.semantics.close()
+            self.publish_fragment(span)
+            if sys.implementation.name == "cpython":
+                from .self_backend_aarch64_host_flat_sequence import close_flat_publication
+                close_flat_publication(span)
+            require_closed_aarch64_memory_pair_barrier(self.barrier_depth)
+            # The builder now owns words, fixups and symbols. Retire module
+            # provenance storage before final layout and PC-based metadata allocate.
+            self.fragments.close()
+            self.metadata_lines.clear()
+            if phase_timing is not None:
+                phase_timing.complete_backend_finalize("typed_publish", started)
+        finally:
+            if cfg_midpoint_retirement is not None:
+                cfg_midpoint_retirement.revoke()
+            if self._peephole_boundary_retirement is not None:
+                self._peephole_boundary_retirement.revoke()
+            if self._span_owner_transfer is not None:
+                self._span_owner_transfer.revoke()
+    def _publish_directive(self, record: CompilerInt4) -> None:
+        kind = record.first
+        if kind == EMISSION_DIRECTIVE_TEXT_SECTION and record.third == 0 and record.fourth == -1:
+            self.builder.begin_text_section()
+        elif kind == EMISSION_DIRECTIVE_P2ALIGN and record.fourth == -1:
+            self.builder.append_text_alignment(record.third)
+        elif kind in (EMISSION_DIRECTIVE_GLOBAL, EMISSION_DIRECTIVE_PRIVATE_EXTERN, EMISSION_DIRECTIVE_WEAK_DEFINITION):
+            if record.third != 0 or record.fourth < 0 or record.fourth >= len(self.fragments.symbol_names):
+                raise BackendUnavailable("typed visibility event is invalid")
+            name = self.fragments.symbol_names[record.fourth]
+            visibility = "global"
+            if kind == EMISSION_DIRECTIVE_PRIVATE_EXTERN:
+                visibility = "private_extern"
+            elif kind == EMISSION_DIRECTIVE_WEAK_DEFINITION:
+                visibility = "weak_definition"
+            self.builder.append_symbol_visibility(name, visibility)
+        elif kind == EMISSION_DIRECTIVE_METADATA:
+            if record.fourth != -1 or record.third < 0 or record.third >= len(self.metadata_lines):
+                raise BackendUnavailable("metadata event payload is invalid")
+            self.builder.append_chunk(self.metadata_lines[record.third])
+        elif kind == EMISSION_DIRECTIVE_SUBSECTIONS and record.third == 0 and record.fourth == -1:
+            pass
+        else:
+            raise BackendUnavailable("typed code directive is unsupported")
+
     def publish_fragment(self, fragment: CompilerInt2) -> None:
+        if self.collecting_optimized:
+            self.fragments.start_cursor(fragment)
+            record_id = self.fragments.next_record_id()
+            while record_id >= 0:
+                if record_id >= len(self.fragments.records) // 4:
+                    raise BackendUnavailable("emission fragment record ID is invalid")
+                record: CompilerInt4 = self.fragments.records.get4_unchecked(record_id)
+                if record.second == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+                    self.barrier_depth = advance_aarch64_memory_pair_barrier(self.barrier_depth, record.first == 1)
+                record_id = self.fragments.next_record_id()
+            self.fragments.extend_fragment(self.module_span, fragment)
+            return
         fragments: AArch64EmissionFragments = self.fragments
         records: CompilerIntArena = fragments.records
-        fragments.start_cursor(fragment)
+        flat_ids = None
+        if sys.implementation.name == "cpython":
+            from .self_backend_aarch64_host_flat_sequence import flat_publication_ids
+            flat_ids = flat_publication_ids(fragments, fragment)
+        flat_index = 0
+        if flat_ids is None:
+            fragments.start_cursor(fragment)
+            record_id = fragments.next_record_id()
+        else:
+            record_id = flat_ids[0] if flat_ids else -1
         record_count = len(records) // 4
-        record_id = fragments.next_record_id()
         while record_id >= 0:
             if record_id >= record_count:
                 raise BackendUnavailable("emission fragment record ID is invalid")
             record: CompilerInt4 = records.get4_unchecked(record_id)
             family = record.second
-            if family == EMISSION_RECORD_LABEL:
+            if family == EMISSION_RECORD_EMPTY:
+                if record.first != 0 or record.third != 0 or record.fourth != -1:
+                    raise BackendUnavailable("empty emission event is invalid")
+            elif family == EMISSION_RECORD_DIRECTIVE:
+                self._publish_directive(record)
+            elif family == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+                if record.first not in (0, 1) or record.third != 0 or record.fourth != -1:
+                    raise BackendUnavailable("emission fragment memory barrier is invalid")
+                self.barrier_depth = advance_aarch64_memory_pair_barrier(
+                    self.barrier_depth, record.first == 1,
+                )
+            elif family == EMISSION_RECORD_LABEL:
+                if record.third != 0 or record.fourth != -1:
+                    raise BackendUnavailable("emission fragment label metadata is invalid")
                 if record.first < 0 or record.first >= len(fragments.symbol_names):
                     raise BackendUnavailable("emission fragment label ID is invalid")
                 self.builder.append_label(fragments.symbol_names[record.first])
             else:
-                if record.third != 0 or record.fourth != -1:
-                    raise BackendUnavailable("emission fragment relocation is unsupported")
+                kind = record.third
+                symbol_id = record.fourth
                 if family not in (
                     EMITTED_INSTRUCTION_SCALAR,
                     EMITTED_INSTRUCTION_MOVE,
                     EMITTED_INSTRUCTION_UNSCALED,
+                    EMITTED_INSTRUCTION_CALL,
                 ):
                     raise BackendUnavailable("emission fragment instruction family is invalid")
-                self.builder.append_encoded(record.first, 0, -1)
+                if kind == 0:
+                    if symbol_id != -1 or family == EMITTED_INSTRUCTION_CALL:
+                        raise BackendUnavailable("emission fragment relocation is invalid")
+                else:
+                    if kind not in (
+                        STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH26,
+                        STRUCTURED_FIXUP_BRANCH14,
+                        STRUCTURED_FIXUP_CALL, 1, 2, 3, 4, 5,
+                    ):
+                        raise BackendUnavailable("emission fragment relocation is unsupported")
+                    if (family == EMITTED_INSTRUCTION_CALL) != (kind == STRUCTURED_FIXUP_CALL):
+                        raise BackendUnavailable("emission fragment call family is invalid")
+                    if family not in (EMITTED_INSTRUCTION_SCALAR, EMITTED_INSTRUCTION_CALL):
+                        raise BackendUnavailable("emission fragment branch family is invalid")
+                    if symbol_id < 0 or symbol_id >= len(fragments.symbol_names):
+                        raise BackendUnavailable("emission fragment symbol ID is invalid")
+                    if record.first < 0 or record.first > 0xFFFFFFFF:
+                        raise BackendUnavailable("emission fragment word is outside uint32")
+                    if kind < 0:
+                        _validate_text_fixup_word(record.first, kind)
+                    symbol = fragments.symbol_names[symbol_id]
+                    if kind in (
+                        STRUCTURED_RELOCATION_PAGE21, STRUCTURED_RELOCATION_PAGEOFF12,
+                        STRUCTURED_RELOCATION_GOT_LOAD_PAGE21,
+                        STRUCTURED_RELOCATION_GOT_LOAD_PAGEOFF12,
+                    ) and symbol.startswith("."):
+                        # Page-address relocations can reference the dotted
+                        # data symbols already admitted by extend_metadata.
+                        # Validate only their tail; retain the full symbol for
+                        # Mach-O/ELF relocation ownership. Code labels and
+                        # call/branch fixups keep their existing grammar.
+                        validate_emitted_label_name(symbol[1:])
+                    else:
+                        validate_emitted_label_name(symbol)
+                    symbol_id = intern_emitted_symbol(
+                        symbol, self.symbol_ids, self.symbol_names,
+                    )
+                # The builder validates unpatched fixup words and resolves all
+                # branch displacements only after the rewritten final layout.
+                self.builder.append_encoded(record.first, kind, symbol_id)
                 self.structured_count += 1
                 self.direct_count += 1
                 if family == EMITTED_INSTRUCTION_MOVE:
                     self.move_count += 1
                 elif family == EMITTED_INSTRUCTION_UNSCALED:
                     self.unscaled_count += 1
+                elif family == EMITTED_INSTRUCTION_CALL:
+                    self.call_count += 1
             self.fragment_record_count += 1
-            record_id = fragments.next_record_id()
+            if flat_ids is None:
+                record_id = fragments.next_record_id()
+            else:
+                flat_index += 1
+                record_id = flat_ids[flat_index] if flat_index < len(flat_ids) else -1
 
     def extend(self, lines: list[str]) -> None:
         for raw in lines:
@@ -270,18 +812,34 @@ class _NativeAArch64Emission:
 
     def release_captured_function(self) -> None:
         require_closed_aarch64_memory_pair_barrier(self.barrier_depth)
+        if self._shared_direct_capture:
+            if self.direct_index != self.direct_records._length:
+                raise BackendUnavailable("direct instruction transport has trailing records")
+            self.direct_records.clear()
+            self.direct_index = 0
+            return
         if self.direct_index * 4 != len(self.direct_records):
             raise BackendUnavailable("direct instruction transport has trailing records")
         self.direct_records.clear()
         self.direct_index = 0
-        self.fragments.reset()
+        if self.collecting_optimized:
+            if self.direct_semantics is None:
+                raise BackendUnavailable("optimized direct semantics owner is missing")
+            self.direct_semantics.reset()
+        else:
+            self.fragments.reset()
 
     def append(self, line: str) -> None:
+        if self.collecting_optimized:
+            self._capture_line(line)
+            return
         family = self._family_fallback
-        if line == self._direct_placeholder or line == self._direct_call_placeholder:
+        if line in (self._direct_placeholder, self._direct_call_placeholder, self._direct_indirect_call_placeholder):
             if self.direct_index * 4 >= len(self.direct_records):
                 raise BackendUnavailable("direct instruction transport is truncated")
             record: CompilerInt4 = self.direct_records.get4_unchecked(self.direct_index)
+            if line == self._direct_indirect_call_placeholder:
+                _require_indirect_call_record(record)
             if (line == self._direct_call_placeholder) != (
                 record.second == self._family_call
             ):
@@ -345,6 +903,15 @@ class _NativeAArch64Emission:
             self.call_count += 1
         elif family != self._family_scalar:
             raise BackendUnavailable("direct memory instruction family is invalid")
+
+
+def _require_indirect_call_record(record: CompilerInt4) -> None:
+    if (
+        record.second != EMITTED_INSTRUCTION_SCALAR or record.third != 0 or record.fourth != -1
+        or record.first < 0 or record.first > 0xFFFFFFFF
+        or record.first & 0xFFFFFC1F != 0xD63F0000
+    ):
+        raise BackendUnavailable("direct indirect-call marker does not match a BLR word")
 
 
 def _function_symbol(name: str) -> str:
@@ -531,10 +1098,22 @@ def emit_aarch64_darwin_indexed_transport(
     optimize: bool = True,
     structured_instructions: bool = True,
     *,
+    profile_ir_text: str = "",
     phase_timing=None,
+    _canonical_differential: bool = False,
 ) -> StructuredAArch64Module:
-    """Emit indexed code plus final structured section payloads."""
+    """Emit indexed code plus final structured section payloads.
 
+    ``profile_ir_text`` is the module's IR text when it was parsed from text;
+    the code-profile function order reads it exactly as the text route does.
+
+    The private test-only canonical differential switch withholds the
+    fresh owner capability, never disables optimization or semantic checks.
+    The ordinary default remains the real production dispatch.
+    """
+
+    if _canonical_differential and (not optimize or not structured_instructions):
+        raise BackendUnavailable("canonical differential requires optimized indexed object emission")
     prepared = prepare_parsed_module_for_target(
         module,
         aggregate_returned_indirect=_aggregate_returned_indirect,
@@ -546,9 +1125,13 @@ def emit_aarch64_darwin_indexed_transport(
         phase_timing=phase_timing,
     )
     if has_source_debug(prepared.functions):
+        if _canonical_differential:
+            for func in prepared.functions:
+                get_indexed_function_kernel(func).close_native_tables()
+            raise BackendUnavailable("canonical differential requires optimized indexed object emission")
         optimize = False
     structured_sections = []
-    native_text = structured_instructions and not optimize
+    native_text = structured_instructions
     encoded_line_records = None if native_text else CompilerIntArena()
     structured_symbol_names: list[str] = []
     structured_counts: list[int] = []
@@ -557,7 +1140,7 @@ def emit_aarch64_darwin_indexed_transport(
     lines = _emit_prepared_aarch64_darwin_lines(
         prepared,
         optimize,
-        profile_ir_text="",
+        profile_ir_text=profile_ir_text,
         structured_sections=structured_sections,
         encoded_line_records=(
             encoded_line_records if structured_instructions else None
@@ -571,6 +1154,7 @@ def emit_aarch64_darwin_indexed_transport(
         native_undefined=native_undefined if native_text else None,
         native_fallback_lines=native_fallback_lines if native_text else None,
         phase_timing=phase_timing,
+        _canonical_differential=_canonical_differential,
     )
     if not structured_instructions:
         structured_counts = [0, 0, 0, 0, 0, 0, 0]
@@ -622,13 +1206,16 @@ def _emit_prepared_aarch64_darwin_lines(
     native_undefined: list[str] | None = None,
     native_fallback_lines: list[str] | None = None,
     phase_timing=None,
+    _canonical_differential: bool = False,
 ) -> list[str]:
     global _AARCH64_EMISSION_ACTIVE
-    if has_source_debug(prepared.functions):
+    # A malformed module reaches the nesting and target checks below, which
+    # report it, instead of failing here on the missing attribute.
+    if has_source_debug(getattr(prepared, "functions", ())):
         optimize = False
     direct_instruction_capture = (
-        encoded_line_records is not None or native_undefined is not None
-    ) and not optimize
+        encoded_line_records is not None and not optimize
+    ) or native_undefined is not None
     # A nested entry must fail before it can close or contaminate its caller's
     # arena. The ordinary ASM path must not inherit a structured caller either.
     if _AARCH64_EMISSION_ACTIVE:
@@ -637,12 +1224,47 @@ def _emit_prepared_aarch64_darwin_lines(
     native_sink: _NativeAArch64Emission | None = None
     try:
         if direct_instruction_capture:
-            begin_direct_instruction_capture()
+            begin_direct_instruction_capture(capture_semantics=optimize)
         else:
             require_direct_instruction_capture_idle()
         try:
             if native_undefined is not None:
-                native_sink = _NativeAArch64Emission()
+                from .self_backend_aarch64_typed_peepholes import _owned_timer_is_canonical
+                native_sink = _NativeAArch64Emission(optimize=optimize, owned_stack_windows=_owned_timer_is_canonical(phase_timing))
+                # Only this factory owns the complete private live event stream.
+                # Public sinks and arbitrary timer observers retain every pass.
+                if optimize:
+                    from .indexed_phase_timing import worker_owned_finalize_timing_is_stable
+                    native_sink._owns_window_mask = (
+                        phase_timing is None or worker_owned_finalize_timing_is_stable(phase_timing)
+                    )
+                # Only this factory owns the entire fresh capture lifecycle.
+                # Public sink construction and native scalar storage never grant
+                # permission to consume the old span-owner after mode1.
+                if (optimize and native_sink._owned_stack_windows
+                        and not _canonical_differential
+                        and native_sink.fragments.spans.nodes._address == 0
+                        and native_sink.fragments.spans.spans._address == 0):
+                    native_sink._span_owner_transfer = _SpanOwnerTransfer(native_sink.fragments.spans)
+                    if sys.implementation.name == "cpython":
+                        native_sink._span_owner_transfer.flat_sequence = native_sink._owns_window_mask
+                        if native_sink._span_owner_transfer.flat_sequence:
+                            from .self_backend_aarch64_host_flat_sequence import initialize_private_packed_lanes, begin_private_module_ids
+                            if initialize_private_packed_lanes(native_sink.fragments):
+                                begin_private_module_ids(native_sink)
+                    native_sink._peephole_boundary_retirement = _PeepholeBoundaryRetirement(native_sink.fragments)
+                if (optimize and native_sink._owns_window_mask and not _canonical_differential
+                        and native_sink.fragments.semantics is not None
+                        and not native_sink.fragments.semantics.verify_each):
+                    # Same capture/commit algorithm on native and host. Only
+                    # host's monkeypatch-capable callback route can revoke the
+                    # private producer authority before binding.
+                    capture_owner_safe = True
+                    if sys.implementation.name == "cpython":
+                        from .self_backend_aarch64_host_flat_sequence import flat_methods_stable
+                        capture_owner_safe = flat_methods_stable()
+                    if capture_owner_safe:
+                        native_sink._bind_shared_direct_capture()
             return _emit_prepared_aarch64_darwin_lines_active(
                 prepared,
                 optimize,
@@ -717,6 +1339,15 @@ def _emit_prepared_aarch64_darwin_lines_active(
     _emit_trace("stack map plans begin funcs=" + str(len(functions)))
     if phase_timing is not None:
         phase_start = phase_timing.start()
+    reuse_frame_plan = False
+    if sys.implementation.name == "cpython":
+        from .self_backend_aarch64_host_flat_sequence import flat_methods_stable
+        if (type(native_sink) is _NativeAArch64Emission and native_sink._owns_window_mask
+                and native_sink._span_owner_transfer is not None
+                and native_sink.fragments.semantics is not None
+                and not native_sink.fragments.semantics.verify_each):
+            transfer = native_sink._span_owner_transfer
+            reuse_frame_plan = transfer.valid and transfer.flat_sequence and flat_methods_stable()
     stack_map_plans = {
         plan.function_name: plan
         for plan in build_stack_map_plans(
@@ -733,7 +1364,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
     _emit_trace("stack map plans end")
     lines = _emit_globals(globals_, _MODULE_SYMBOLS)
     if native_sink is not None:
-        native_sink.extend(lines)
+        native_sink.extend_metadata(lines)
         lines = []
     _emit_trace("globals end")
     debug_plans: list[DebugFunctionPlan] = []
@@ -742,7 +1373,10 @@ def _emit_prepared_aarch64_darwin_lines_active(
         if native_sink is None:
             lines.append(".section __TEXT,__text,regular,pure_instructions")
         else:
-            native_sink.append(".section __TEXT,__text,regular,pure_instructions")
+            if native_sink.collecting_optimized:
+                native_sink.append_code_directive(EMISSION_DIRECTIVE_TEXT_SECTION)
+            else:
+                native_sink.append(".section __TEXT,__text,regular,pure_instructions")
         for func in functions:
             # Plan before the prologue invokes block-local allocation.  The
             # allocator extends the delayed multiply operands through the
@@ -776,34 +1410,67 @@ def _emit_prepared_aarch64_darwin_lines_active(
                         _block_label(func.name, success_block),
                     )
                 )
-            if phase_timing is not None:
-                phase_start = phase_timing.start()
-            debug_plan = None
-            source_info = function_debug(func)
-            if source_info is not None:
-                debug_plan = DebugFunctionPlan(
-                    func.type_context.debug_info, source_info,
-                    _function_symbol(func.name), stack_map_plans[func.name].end_label,
-                )
-                debug_plans.append(debug_plan)
-            if native_sink is None:
-                lines.extend(_emit_function(
-                    func, stack_map_plans[func.name], debug_plan=debug_plan, phase_timing=phase_timing,
-                ))
+            note_aarch64_reload_destinations(func, stack_map_plans[func.name])
+            allocate_aarch64_block_registers(func)
+            if sys.implementation.name == "cpython":
+                if reuse_frame_plan and flat_methods_stable():
+                    frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name], _capture_remaps=True)
+                else:
+                    frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name])
             else:
-                _emit_function(
-                    func, stack_map_plans[func.name], native_sink=native_sink,
-                    debug_plan=debug_plan, phase_timing=phase_timing,
-                )
-                native_sink.release_captured_function()
-                if close_native_tables:
-                    # Final words and deferred error stubs are published. Plans
-                    # own their scalar tables; unwind only needs function names.
-                    get_indexed_function_kernel(func).close_native_tables()
+                frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name])
+            try:
+                if frame_layout.moved:
+                    previous_plan = stack_map_plans[func.name]
+                    remapped = None
+                    if sys.implementation.name == "cpython":
+                        if reuse_frame_plan and flat_methods_stable():
+                            from .self_backend_aarch64_frame import try_remap_owned_stack_map_plan
+                            remapped = try_remap_owned_stack_map_plan(func, previous_plan, frame_layout)
+                    if remapped is None:
+                        stack_map_plans[func.name] = build_function_stack_map_plan(
+                            func, globals_, target="aarch64-darwin",
+                            identity_name=_function_symbol(func.name),
+                        )
+                        if previous_plan.packed_records is not None:
+                            previous_plan.packed_records.close()
+                    else:
+                        stack_map_plans[func.name] = remapped
+                note_aarch64_reload_destinations(func, stack_map_plans[func.name])
+                if phase_timing is not None:
+                    phase_start = phase_timing.start()
+                debug_plan = None
+                source_info = function_debug(func)
+                if source_info is not None:
+                    debug_plan = DebugFunctionPlan(
+                        func.type_context.debug_info, source_info,
+                        _function_symbol(func.name), stack_map_plans[func.name].end_label,
+                    )
+                    debug_plans.append(debug_plan)
+                if native_sink is None:
+                    lines.extend(_emit_function(
+                        func, stack_map_plans[func.name], debug_plan=debug_plan, phase_timing=phase_timing,
+                        frame_padding=frame_layout.padding,
+                    ))
+                else:
+                    _emit_function(
+                        func, stack_map_plans[func.name], native_sink=native_sink,
+                        debug_plan=debug_plan, phase_timing=phase_timing,
+                        frame_padding=frame_layout.padding,
+                    )
+                    native_sink.release_captured_function()
+            finally:
+                frame_layout.restore(func)
+            if native_sink is not None and close_native_tables:
+                # Final machine words and stackmap records own their offsets.
+                get_indexed_function_kernel(func).close_native_tables()
             if phase_timing is not None:
                 phase_timing.add(6, phase_start)
     if phase_timing is not None:
         phase_start = phase_timing.start()
+        if native_sink is not None:
+            finalize_phase_start = phase_timing.begin_backend_finalize("prepare")
+            prepare_progress = begin_aarch64_prepare_progress(phase_timing, "retire_emission")
     # All function bodies and native captures have finished. Retire only the
     # private plans' emission storage before final layout/metadata allocate.
     # Keep the eager planning and callback order: callbacks or repeated names
@@ -813,13 +1480,40 @@ def _emit_prepared_aarch64_darwin_lines_active(
         if plan.packed_records is not None:
             plan.packed_records.retire_emission_state()
     if native_sink is not None:
+        if phase_timing is not None:
+            complete_aarch64_prepare_progress(phase_timing, "retire_emission", prepare_progress)
         if (
-            optimize or structured_sections is None or structured_counts is None
+            structured_sections is None or structured_counts is None
             or native_undefined is None or native_fallback_lines is None
         ):
             raise BackendUnavailable("native text emission sinks are incomplete")
+        if optimize:
+            if phase_timing is not None:
+                prepare_progress = begin_aarch64_prepare_progress(phase_timing, "metadata_labels")
+            metadata_labels: set[str] = set()
+            for func in functions:
+                plan = stack_map_plans[func.name]
+                packed = plan.packed_records
+                if packed is not None:
+                    exceptional_blocks = packed.exceptional_blocks
+                else:
+                    exceptional_blocks = [record.exceptional_block for record in plan.records]
+                for exceptional_block in exceptional_blocks:
+                    if exceptional_block:
+                        metadata_labels.add(_block_label(func.name, exceptional_block))
+            if phase_timing is not None:
+                complete_aarch64_prepare_progress(phase_timing, "metadata_labels", prepare_progress)
+            native_sink.finish_optimized_instructions(
+                metadata_labels, cold_fallthrough_edges, phase_timing=phase_timing,
+            )
+        if phase_timing is not None:
+            phase_timing.complete_backend_finalize("prepare", finalize_phase_start)
+            finalize_phase_start = phase_timing.begin_backend_finalize("layout")
         native_sink.builder.finalize_text_layout()
         target_offsets = native_sink.builder.text_label_offsets()
+        if phase_timing is not None:
+            phase_timing.complete_backend_finalize("layout", finalize_phase_start)
+            finalize_phase_start = phase_timing.begin_backend_finalize("stackmaps")
         if functions:
             if emit_stack_map_tables:
                 ordered_native_plans = tuple(stack_map_plans[func.name] for func in functions)
@@ -836,12 +1530,23 @@ def _emit_prepared_aarch64_darwin_lines_active(
             if close_native_tables:
                 for func in functions:
                     get_indexed_function_kernel(func).close_native_tables()
+        if phase_timing is not None:
+            phase_timing.complete_backend_finalize("stackmaps", finalize_phase_start)
         if not is_aarch64_linux_triple(triple):
+            if phase_timing is not None:
+                finalize_phase_start = phase_timing.begin_backend_finalize("unwind")
             native_sink.extend(_append_compact_unwind(
                 [], functions, _MODULE_SYMBOLS, target_offsets,
                 native_sink.builder.text_size(),
             ))
+            if phase_timing is not None:
+                phase_timing.complete_backend_finalize("unwind", finalize_phase_start)
+        if phase_timing is not None:
+            finalize_phase_start = phase_timing.begin_backend_finalize("dwarf")
         structured_sections.extend(build_dwarf_sections(debug_plans, target_offsets))
+        if phase_timing is not None:
+            phase_timing.complete_backend_finalize("dwarf", finalize_phase_start)
+            finalize_phase_start = phase_timing.begin_backend_finalize("sections")
         native_sink.append(".subsections_via_symbols")
         sections, undefined = native_sink.builder.finish(structured_sections)
         structured_sections.clear()
@@ -855,6 +1560,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
             native_sink.fragment_record_count,
         ])
         if phase_timing is not None:
+            phase_timing.complete_backend_finalize("sections", finalize_phase_start)
             phase_timing.add(7, phase_start)
         return []
     if optimize:
@@ -872,6 +1578,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
         lines = _fold_forwarded_cset_branch(lines)
         lines = _fold_cset_zero_branch(lines)
         lines = _drop_dead_cset_branch_stores(lines)
+        lines = _fold_sign_extending_load(lines)
         metadata_labels: set[str] = set()
         for func in functions:
             plan = stack_map_plans[func.name]
@@ -884,16 +1591,30 @@ def _emit_prepared_aarch64_darwin_lines_active(
                 if exceptional_block:
                     metadata_labels.add(_block_label(func.name, exceptional_block))
         lines = _thread_trampoline_branches(lines, metadata_labels)
-        lines = _fold_cond_branch_to_fallthrough(
-            lines,
-            cold_fallthrough_edges,
-        )
+        # This fresh proof list is owned by this ordinary emission. The
+        # public/direct helper and custom timers keep their ordered search.
+        from .indexed_phase_timing import worker_owned_finalize_timing_is_stable
+        if (_fold_cond_branch_to_fallthrough is _ORIGINAL_LEGACY_COND_FALLTHROUGH
+                and (phase_timing is None or worker_owned_finalize_timing_is_stable(phase_timing))):
+            lines = _fold_cond_branch_to_fallthrough_owned(
+                lines, cold_fallthrough_edges,
+            )
+        else:
+            lines = _fold_cond_branch_to_fallthrough(
+                lines,
+                cold_fallthrough_edges,
+            )
         lines = _drop_fallthrough_uncond_branches(lines)
         lines = _drop_unreferenced_empty_local_labels(lines, metadata_labels)
+        # Last: liveness needs the final branches and labels of each function.
+        lines = elide_dead_tlv_resolver_saves(lines)
     # Run after register allocation and every instruction-deleting peephole,
     # but before compact-unwind sizing.  Even with optimization disabled this
     # finalizer removes the source-semantics barrier pseudo-directives.
     lines = pair_adjacent_aarch64_64bit_memory_ops(lines, enabled=optimize)
+    if optimize:
+        # Last: needs the final instruction before each loop record label.
+        lines = _drop_loop_separator_nops(lines)
     direct_instruction_records = None
     direct_instruction_symbols = None
     if direct_instruction_capture:
@@ -917,6 +1638,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
                 direct_instruction_records is not None
                 and line in (
                     DIRECT_INSTRUCTION_PLACEHOLDER, DIRECT_CALL_INSTRUCTION_PLACEHOLDER,
+                    DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER,
                 )
             ):
                 if direct_instruction_index * 4 >= len(direct_instruction_records):
@@ -926,6 +1648,8 @@ def _emit_prepared_aarch64_darwin_lines_active(
                 direct_record = direct_instruction_records.get4_unchecked(
                     direct_instruction_index
                 )
+                if line == DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER:
+                    _require_indirect_call_record(direct_record)
                 if (line == DIRECT_CALL_INSTRUCTION_PLACEHOLDER) != (
                     direct_record.second == EMITTED_INSTRUCTION_CALL
                 ):
@@ -1123,7 +1847,11 @@ def _parse_stack_transfer(line: str, opcode: str) -> tuple[str, str] | None:
 
 
 def _forward_move(dest_reg: str, src_reg: str) -> str | None:
-    if dest_reg == src_reg:
+    # No MOV encoding transfers directly between WSP and WZR.
+    if (dest_reg == "wsp" and src_reg == "wzr") or (dest_reg == "wzr" and src_reg == "wsp"):
+        return None
+    # W writes zero-extend into X even when the low 32 bits are unchanged.
+    if dest_reg == src_reg and not dest_reg.startswith("w"):
         return ""
     if len(dest_reg) < 2 or len(src_reg) < 2 or dest_reg[0] != src_reg[0]:
         return None
@@ -1214,6 +1942,7 @@ def _forward_one_intervening_stack_store_load(lines: list[str]) -> list[str]:
                     if (
                         store_offset == load_offset
                         and middle_offset != store_offset
+                        and middle_reg not in ("x29", "w29", "fp")
                         and _register_alias_key(middle_reg)
                         != _register_alias_key(store_reg)
                         and move is not None
@@ -1299,6 +2028,7 @@ def _fold_forwarded_cset_branch(lines: list[str]) -> list[str]:
                 if (
                     store_reg == cset_reg
                     and forwarded_src == cset_reg
+                    and forwarded_reg == cset_reg
                     and branch_reg == forwarded_reg
                 ):
                     out.append(lines[index])
@@ -1399,6 +2129,12 @@ def _line_defines_reg(line: str, reg: str) -> bool:
     opcode, sep, rest = stripped.partition(" ")
     if not sep:
         return False
+    lse_kind = lse_atomic_kind(opcode)
+    if lse_kind:
+        # LD<op>/SWP write their second register; CAS writes its first.
+        first, _sep, after = rest.partition(", ")
+        second, _sep2, _address = after.partition(", ")
+        return (second if lse_kind == 1 else first) == reg
     if opcode in (
         "cmp",
         "cmn",
@@ -1436,6 +2172,13 @@ def _line_uses_reg(line: str, reg: str) -> bool:
     opcode, sep, rest = stripped.partition(" ")
     if not sep:
         return reg in _tokens_for_reg_scan(stripped)
+    lse_kind = lse_atomic_kind(opcode)
+    if lse_kind:
+        # LD<op>/SWP read Rs and the address, never their Rt; CAS reads all.
+        first, _sep, after = rest.partition(", ")
+        _second, _sep2, address = after.partition(", ")
+        used = first + " " + address if lse_kind == 1 else rest
+        return reg in _tokens_for_reg_scan(used)
     # These partial writes preserve bits from the previous destination.  They
     # define it and use it, including when the scan observes its W/X alias.
     # Treating the destination as write-only can delete its initialization.
@@ -1496,24 +2239,33 @@ def _line_reg_alias_effect(line: str, reg: str) -> int:
 
     defines = False
     tail = ""
-    # Exactly the definition predicate of _line_defines_reg, including its
-    # conservative treatment of branch prefixes and release stores.
-    if (
-        stripped
-        and not stripped.startswith(("b ", "b.", "bl ", "cbz ", "cbnz "))
-        and opcode not in (
-            "cmp", "cmn", "tst", "fcmp", "ret", "br", "blr", "tbz", "tbnz",
-            "stur", "str", "stlr", "sturb", "strb", "stlrb", "sturh", "strh",
-            "stlrh", "stp",
-        )
-    ):
-        dest, sep2, tail = rest.partition(", ")
-        defines = dest in aliases
-        if not sep2:
-            tail = ""
-    # A defining first operand equals exactly one alias, so removing it
-    # cannot hide the other alias. Partial writes must still read it.
-    source = tail if defines and opcode not in ("movk", "bfi", "bfxil") else rest
+    lse_kind = lse_atomic_kind(opcode)
+    if lse_kind:
+        # Exactly _line_uses_reg/_line_defines_reg for the LSE operand roles:
+        # LD<op>/SWP read Rs and the address and write Rt; CAS reads all.
+        first, _sep, after = rest.partition(", ")
+        second, _sep2, address = after.partition(", ")
+        defines = (second if lse_kind == 1 else first) in aliases
+        source = first + " " + address if lse_kind == 1 else rest
+    else:
+        # Exactly the definition predicate of _line_defines_reg, including its
+        # conservative treatment of branch prefixes and release stores.
+        if (
+            stripped
+            and not stripped.startswith(("b ", "b.", "bl ", "cbz ", "cbnz "))
+            and opcode not in (
+                "cmp", "cmn", "tst", "fcmp", "ret", "br", "blr", "tbz", "tbnz",
+                "stur", "str", "stlr", "sturb", "strb", "stlrb", "sturh", "strh",
+                "stlrh", "stp",
+            )
+        ):
+            dest, sep2, tail = rest.partition(", ")
+            defines = dest in aliases
+            if not sep2:
+                tail = ""
+        # A defining first operand equals exactly one alias, so removing it
+        # cannot hide the other alias. Partial writes must still read it.
+        source = tail if defines and opcode not in ("movk", "bfi", "bfxil") else rest
     tokens = _tokens_for_reg_scan(source)
     for alias in aliases:
         if alias in tokens:
@@ -1546,6 +2298,21 @@ def _can_drop_zero_mov_after_store(
     return True
 
 
+def _store_address_uses_reg(address: str, reg: str) -> bool:
+    tokens = _tokens_for_reg_scan(address)
+    return any(alias in tokens for alias in _reg_aliases(reg))
+
+
+def _store_replacement_safe(address: str, reg: str) -> bool:
+    if reg in ("sp", "wsp"):
+        return False
+    if address.endswith("!") or "]," in address:
+        tokens = _tokens_for_reg_scan(address)
+        if tokens and tokens[0] in _reg_aliases(reg):
+            return False
+    return True
+
+
 def _fold_zero_store_source(lines: list[str]) -> list[str]:
     out: list[str] = []
     index = 0
@@ -1560,6 +2327,7 @@ def _fold_zero_store_source(lines: list[str]) -> list[str]:
                     replacement_reg is not None
                     and store_reg == zero_reg
                     and _is_aarch64_scratch_reg(zero_reg)
+                    and not _store_address_uses_reg(_addr, zero_reg)
                     and _can_drop_zero_mov_after_store(lines, index + 2, zero_reg)
                 ):
                     out.append(
@@ -1601,6 +2369,8 @@ def _fold_mov_store_source(lines: list[str]) -> list[str]:
                 if (
                     store_reg == dest_reg
                     and _is_aarch64_scratch_reg(dest_reg)
+                    and not _store_address_uses_reg(_addr, dest_reg)
+                    and _store_replacement_safe(_addr, src_reg)
                     and _can_drop_zero_mov_after_store(lines, index + 2, dest_reg)
                 ):
                     out.append(
@@ -1647,6 +2417,7 @@ def _fold_zero_compare_immediate(lines: list[str]) -> list[str]:
                 if (
                     rhs == zero_reg
                     and lhs != zero_reg
+                    and lhs not in ("xzr", "wzr")
                     and _can_drop_zero_mov_after_store(lines, index + 2, zero_reg)
                 ):
                     out.append(f"  cmp {lhs}, #0")
@@ -1670,6 +2441,7 @@ def _fold_mov_compare_source(lines: list[str]) -> list[str]:
                 if (
                     _is_aarch64_scratch_reg(dest_reg)
                     and (lhs == dest_reg or rhs == dest_reg)
+                    and not (rhs == dest_reg and src_reg == "wsp")
                     and _can_drop_zero_mov_after_store(lines, index + 2, dest_reg)
                 ):
                     if lhs == dest_reg:
@@ -1707,9 +2479,11 @@ def _fold_mov_zero_branch_source(lines: list[str]) -> list[str]:
                     branch_reg == dest_reg
                     and dest_reg.startswith("w")
                     and src_reg.startswith("w")
+                    and src_reg != "wsp"
                     and _is_aarch64_scratch_reg(dest_reg)
                     and _branch_false_path_does_not_use_reg(lines, index + 2)
                 ):
+                    out.append(lines[index])
                     out.append(f"  {opcode} {src_reg}, {target}")
                     index += 2
                     continue
@@ -1825,6 +2599,64 @@ def _rename_destination(line: str, reg: str, new_reg: str) -> str | None:
     return "  " + opcode + " " + new_reg + ", " + tail
 
 
+def _register_number(text: str, prefix: str) -> int:
+    """``prefix`` + decimal register number (``w3`` -> 3), else -1."""
+    if len(text) < 2 or not text.startswith(prefix) or not text[1:].isdigit():
+        return -1
+    return int(text[1:])
+
+
+def _plain_memory_operand(text: str) -> bool:
+    """``[xB]`` or ``[xB, #imm]`` with a decimal immediate, nothing else."""
+    if not text.startswith("[x") or not text.endswith("]"):
+        return False
+    inner = text[1:-1]
+    base, sep, offset = inner.partition(", ")
+    if _register_number(base, "x") < 0:
+        return False
+    if not sep:
+        return True
+    if not offset.startswith("#"):
+        return False
+    digits = offset[2:] if offset.startswith("#-") else offset[1:]
+    return digits.isdigit()
+
+
+def _fold_sign_extending_load(lines: list[str]) -> list[str]:
+    """``ldr wN, [xB{, #imm}]`` + ``sxtw xM, wN`` -> ``ldrsw xM, [...]``.
+
+    ``ldur`` becomes ``ldursw``. With M == N the register state is the same;
+    otherwise wN must be a scratch register dead after the pair. The typed
+    counterpart is ``fold_sign_extending_load``; both admit only an x base
+    with a plain immediate (no relocated offset, no writeback, no sp)."""
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if index + 1 < len(lines) and line.startswith(("  ldr w", "  ldur w")):
+            opcode, _sep, rest = line[2:].partition(" ")
+            narrow_text, _sep2, memory = rest.partition(", ")
+            narrow = _register_number(narrow_text, "w")
+            following = lines[index + 1]
+            if narrow >= 0 and _plain_memory_operand(memory) and following.startswith("  sxtw x"):
+                wide_text, _sep3, source_text = following[len("  sxtw "):].partition(", ")
+                wide = _register_number(wide_text, "x")
+                if wide >= 0 and source_text == narrow_text and (
+                    narrow == wide
+                    or (
+                        _is_aarch64_scratch_reg(narrow_text)
+                        and _scratch_dead_after(lines, index + 2, narrow_text)
+                    )
+                ):
+                    signed = "ldrsw" if opcode == "ldr" else "ldursw"
+                    out.append("  " + signed + " " + wide_text + ", " + memory)
+                    index += 2
+                    continue
+        out.append(line)
+        index += 1
+    return out
+
+
 def _fold_scratch_def_into_move(lines: list[str]) -> list[str]:
     """``op x9, ...`` + ``mov xD, x9`` -> ``op xD, ...`` when x9 is dead after.
 
@@ -1846,7 +2678,7 @@ def _fold_scratch_def_into_move(lines: list[str]) -> list[str]:
             ):
                 renamed = _rename_destination(out[-1], src_reg, dest_reg)
                 if renamed is not None:
-                    if renamed == "  mov " + dest_reg + ", " + dest_reg:
+                    if dest_reg.startswith("x") and renamed == "  mov " + dest_reg + ", " + dest_reg:
                         out.pop()
                     else:
                         out[-1] = renamed
@@ -1894,6 +2726,7 @@ def _fold_zero_test_branch(lines: list[str]) -> list[str]:
                 opcode, branch_reg, target = branch
                 if branch_reg == zero_reg:
                     if opcode == "cbz":
+                        out.append(lines[index])
                         out.append(f"  b {target}")
                     else:
                         out.append(lines[index])
@@ -1922,6 +2755,153 @@ def _invert_aarch64_cc(cond: str) -> str | None:
         "vc": "vs",
     }
     return mapping.get(cond)
+
+
+# Byte reach of a conditional branch's signed word offset: tbz/tbnz carry
+# 14 bits, b.cond/cbz/cbnz 19.  An offset reaches [-reach, reach - 4].
+_TEST_BRANCH_REACH = 1 << 15
+_CONDITIONAL_BRANCH_REACH = 1 << 20
+
+
+def _text_line_size_bound(stripped: str) -> int:
+    """At most how many bytes one assembly line places in its section."""
+    if not stripped or stripped.endswith(":"):
+        return 0
+    if not stripped.startswith("."):
+        return 4
+    parts = stripped.split(None, 1)
+    directive = parts[0]
+    argument = parts[1] if len(parts) > 1 else ""
+    items = argument.count(",") + 1
+    if directive in (".quad", ".8byte", ".xword"):
+        return 8 * items
+    if directive in (".long", ".4byte", ".word", ".inst"):
+        return 4 * items
+    if directive in (".short", ".2byte", ".hword"):
+        return 2 * items
+    if directive == ".byte":
+        return items
+    if directive in (".ascii", ".asciz", ".string"):
+        return len(argument)
+    if directive in (".p2align", ".align", ".space", ".zero", ".skip"):
+        word = argument.split(",", 1)[0].strip()
+        if not word.isdigit():
+            return 1 << 16
+        value = int(word)
+        if directive in (".p2align", ".align"):
+            return 1 << min(value, 16)
+        return value
+    return 0
+
+
+def _text_section_switch(stripped: str) -> int:
+    """1 entering an instruction section, 0 entering another, -1 neither."""
+    if stripped == ".text":
+        return 1
+    if stripped.startswith(".section "):
+        return 1 if stripped[len(".section "):].startswith("__TEXT,__text") else 0
+    if stripped in (".data", ".const", ".cstring", ".const_data", ".bss"):
+        return 0
+    return -1
+
+
+def _far_branch_rewrite(
+    stripped: str, label: str,
+) -> tuple[str, str] | None:
+    """``(opposite branch over the next word, target)`` for a conditional
+    branch to a label, else None.  ``b.al`` has no opposite and is left."""
+    head = stripped.split(None, 1)
+    if len(head) != 2:
+        return None
+    opcode, operand_text = head
+    operands = [operand.strip() for operand in operand_text.split(",")]
+    target = operands[-1]
+    if opcode in ("tbz", "tbnz") and len(operands) == 3:
+        inverse = "tbnz" if opcode == "tbz" else "tbz"
+        return f"  {inverse} {operands[0]}, {operands[1]}, {label}", target
+    if opcode in ("cbz", "cbnz") and len(operands) == 2:
+        inverse = "cbnz" if opcode == "cbz" else "cbz"
+        return f"  {inverse} {operands[0]}, {label}", target
+    if opcode.startswith("b.") and len(operands) == 1:
+        inverse = _invert_aarch64_cc(opcode[2:])
+        if inverse is None:
+            return None
+        return f"  b.{inverse} {label}", target
+    return None
+
+
+def relax_far_branches_for_system_assembler(asm_text: str) -> str:
+    """Rewrite conditional branches the system assembler cannot encode.
+
+    pcc's own assembler relaxes a conditional branch whose local target is
+    out of reach (arm64_encode._relax_conditional_branches).  The system
+    assembler of the PCC_SELF_LINK=cc and PCC_SELF_OBJ=system-as routes does
+    not: it stops with "fixup value out of range".  A protobuf decoder
+    function placed a ``tbz`` slow path 40 KiB away, past the 32 KiB reach.
+    Such a branch becomes the opposite condition over an unconditional
+    ``b``, which reaches 128 MiB:
+
+        tbz x5, #0, L_far    ->    tbnz x5, #0, L_pcc_far_branch_0
+                                   b L_far
+                                 L_pcc_far_branch_0:
+
+    Distances are upper bounds (_text_line_size_bound), so a branch left
+    alone is in reach; one rewritten without need costs a word.  Each
+    rewrite moves later code, so the scan repeats until nothing changes.
+    """
+    if "  tb" not in asm_text and "  cb" not in asm_text and "  b." not in asm_text:
+        return asm_text
+    lines = asm_text.split("\n")
+    labels: set[str] = set()
+    for line in lines:
+        if line.endswith(":") and not line.startswith((" ", "\t")):
+            labels.add(line[:-1])
+    serial = 0
+    changed = True
+    while changed:
+        changed = False
+        offsets: dict[str, int] = {}
+        line_offsets: list[int] = []
+        in_text = False
+        offset = 0
+        for line in lines:
+            stripped = line.strip()
+            switch = _text_section_switch(stripped)
+            if switch >= 0:
+                in_text = switch == 1
+            line_offsets.append(offset if in_text else -1)
+            if not in_text:
+                continue
+            if stripped.endswith(":") and not line.startswith((" ", "\t")):
+                offsets[stripped[:-1]] = offset
+            offset += _text_line_size_bound(stripped)
+        out: list[str] = []
+        for index, line in enumerate(lines):
+            at = line_offsets[index]
+            stripped = line.strip()
+            if at < 0 or not stripped or stripped[0] not in "tcb":
+                out.append(line)
+                continue
+            while "L_pcc_far_branch_" + str(serial) in labels:
+                serial += 1
+            label = "L_pcc_far_branch_" + str(serial)
+            rewrite = _far_branch_rewrite(stripped, label)
+            if rewrite is None or rewrite[1] not in offsets:
+                out.append(line)
+                continue
+            reach = _TEST_BRANCH_REACH if stripped.startswith("tb") else _CONDITIONAL_BRANCH_REACH
+            distance = offsets[rewrite[1]] - at
+            if -reach < distance < reach - 4:
+                out.append(line)
+                continue
+            labels.add(label)
+            serial += 1
+            out.append(rewrite[0])
+            out.append("  b " + rewrite[1])
+            out.append(label + ":")
+            changed = True
+        lines = out
+    return "\n".join(lines)
 
 
 def _fold_cset_zero_branch(lines: list[str]) -> list[str]:
@@ -1974,10 +2954,29 @@ def _parse_uncond_branch(line: str) -> str | None:
     return target
 
 
+def _parse_test_branch(line: str) -> tuple[str, str, str, str] | None:
+    """``  tbz|tbnz reg, #bit, target`` -> (opcode, reg, bit, target)."""
+    if line.startswith("  tbz "):
+        opcode = "tbz"
+        rest = line[len("  tbz "):]
+    elif line.startswith("  tbnz "):
+        opcode = "tbnz"
+        rest = line[len("  tbnz "):]
+    else:
+        return None
+    parts = rest.split(", ")
+    if len(parts) != 3 or not parts[0].startswith(("w", "x")) or not parts[1].startswith("#"):
+        return None
+    return opcode, parts[0], parts[1], parts[2]
+
+
 def _branch_target(line: str) -> str | None:
     zero_branch = _parse_cond_zero_branch(line)
     if zero_branch is not None:
         return zero_branch[2]
+    test_branch = _parse_test_branch(line)
+    if test_branch is not None:
+        return test_branch[3]
     target = _parse_uncond_branch(line)
     if target is not None:
         return target
@@ -1995,6 +2994,10 @@ def _retarget_branch(line: str, target: str) -> str:
         opcode_text = str(zero_branch[0])
         reg_text = str(zero_branch[1])
         return "  " + opcode_text + " " + reg_text + ", " + target_text
+    test_branch = _parse_test_branch(line)
+    if test_branch is not None:
+        return ("  " + str(test_branch[0]) + " " + str(test_branch[1]) + ", "
+                + str(test_branch[2]) + ", " + target_text)
     if _parse_uncond_branch(line) is not None:
         return "  b " + target_text
     parsed_cond = _parse_direct_cond_branch(line)
@@ -2032,6 +3035,8 @@ def _drop_dead_cset_branch_stores_in_function(lines: list[str]) -> list[str]:
                 store_reg, store_offset = store
                 if store_reg == cset_reg and store_offset not in loaded_offsets:
                     out.append(lines[index])
+                    out.append(lines[index + 1])
+                    out.append(lines[index + 2])
                     out.append(lines[index + 3])
                     index += 4
                     continue
@@ -2160,16 +3165,16 @@ def _thread_trampoline_branches(
         if resolved == target:
             rewritten.append(line)
             continue
-        # Range guard: cbz/cbnz reach +/-32KB (8192 instructions) and
-        # b.cond +/-1MB; threading a short trampoline hop into a direct
-        # far branch overflows the fixup in huge functions ("fixup value
-        # out of range"). Line distance conservatively over-approximates
-        # instruction distance (labels/directives are 0 bytes), so skip
-        # the rewrite and keep the trampoline when the resolved target is
-        # too far. Unconditional `b` reaches +/-128MB and never needs the
-        # guard.
+        # Range guard: cbz/cbnz and tbz/tbnz reach +/-32KB (8192
+        # instructions) and b.cond +/-1MB; threading a short trampoline hop
+        # into a direct far branch overflows the fixup in huge functions
+        # ("fixup value out of range"). Line distance conservatively
+        # over-approximates instruction distance (labels/directives are 0
+        # bytes), so skip the rewrite and keep the trampoline when the
+        # resolved target is too far. Unconditional `b` reaches +/-128MB and
+        # never needs the guard. The typed pass applies the same limits.
         limit = 0
-        if _parse_cond_zero_branch(line) is not None:
+        if _parse_cond_zero_branch(line) is not None or _parse_test_branch(line) is not None:
             limit = 6000
         elif _parse_direct_cond_branch(line) is not None:
             limit = 200000
@@ -2214,6 +3219,12 @@ def _thread_trampoline_branches(
 
 
 def _drop_fallthrough_uncond_branches(lines: list[str]) -> list[str]:
+    """Drop ``b L_x`` when ``L_x`` labels the next instruction.
+
+    Blank lines and plain local labels between the branch and ``L_x`` emit no
+    code, so they do not block. Stack-map labels (their PCs must stay apart),
+    function labels, directives and instructions do.
+    """
     out: list[str] = []
     index = 0
     while index < len(lines):
@@ -2223,9 +3234,21 @@ def _drop_fallthrough_uncond_branches(lines: list[str]) -> list[str]:
             index += 1
             continue
         j = index + 1
-        while j < len(lines) and not lines[j]:
-            j += 1
-        if j < len(lines) and _local_label_name(lines[j]) == target:
+        found = False
+        scanning = True
+        while scanning and j < len(lines):
+            if not lines[j]:
+                j += 1
+                continue
+            label = _local_label_name(lines[j])
+            if label == target:
+                found = True
+                scanning = False
+            elif label is None or label.startswith("L_pcc_smap"):
+                scanning = False
+            else:
+                j += 1
+        if found:
             index += 1
             continue
         out.append(lines[index])
@@ -2233,9 +3256,67 @@ def _drop_fallthrough_uncond_branches(lines: list[str]) -> list[str]:
     return out
 
 
+def _is_call_mnemonic(mnemonic: str) -> bool:
+    return mnemonic == "bl" or mnemonic == "blr" or mnemonic.startswith("blra")
+
+
+def _drop_loop_separator_nops(lines: list[str]) -> list[str]:
+    """Drop a loop safepoint's separator ``nop`` after an ordinary instruction.
+
+    The stack-map planner emits ``nop`` before each loop record label so the
+    label never shares a PC with an earlier record, such as a call's return
+    address. When the line before the ``nop`` is an instruction other than a
+    call, the label already has its own PC, and the ``nop`` would only run on
+    every backedge. After a label, a directive or a call it stays. Runs after
+    every instruction-deleting pass; the stack-map encoder still rejects any
+    two records at one PC.
+    """
+    out: list[str] = []
+    previous_is_instruction = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line == "  nop" and previous_is_instruction:
+            j = index + 1
+            while j < len(lines) and not lines[j]:
+                j += 1
+            if (
+                j < len(lines)
+                and lines[j].startswith("L_pcc_smap_")
+                and not lines[j].startswith("L_pcc_smap_end_")
+                and lines[j].endswith(":")
+            ):
+                index += 1
+                continue
+        out.append(line)
+        if line:
+            previous_is_instruction = False
+            if line.startswith("  ") and not line.startswith("  ."):
+                mnemonic = line[2:].split(" ", 1)[0]
+                previous_is_instruction = not _is_call_mnemonic(mnemonic)
+        index += 1
+    return out
+
+
+def _first_cold_fallthrough_edge_ordinals(
+    eligible_edges: list[tuple[str, str, str]],
+) -> dict[str, int]:
+    """Index the private ordered producer list without copying its triples."""
+    first: dict[str, int] = {}
+    edge_index = 0
+    while edge_index < len(eligible_edges):
+        source_label, _error_target, _success_target = eligible_edges[edge_index]
+        if source_label not in first:
+            first[source_label] = edge_index
+        edge_index += 1
+    return first
+
+
 def _fold_cond_branch_to_fallthrough(
     lines: list[str],
     eligible_edges: list[tuple[str, str, str]],
+    *,
+    _owned_proof_index: dict[str, int] | None = None,
 ) -> list[str]:
     """Invert only IR-proven canonical error checks around a next block.
 
@@ -2262,11 +3343,16 @@ def _fold_cond_branch_to_fallthrough(
             if not local_label.startswith("L_pcc_smap"):
                 current_error_target = ""
                 current_success_target = ""
-                for source_label, error_target, success_target in eligible_edges:
-                    if local_label == source_label:
-                        current_error_target = error_target
-                        current_success_target = success_target
-                        break
+                if _owned_proof_index is None:
+                    for source_label, error_target, success_target in eligible_edges:
+                        if local_label == source_label:
+                            current_error_target = error_target
+                            current_success_target = success_target
+                            break
+                else:
+                    edge_index = _owned_proof_index.get(local_label, -1)
+                    if edge_index >= 0:
+                        _source_label, current_error_target, current_success_target = eligible_edges[edge_index]
         elif _is_function_label(lines[index]):
             current_error_target = ""
             current_success_target = ""
@@ -2274,9 +3360,11 @@ def _fold_cond_branch_to_fallthrough(
             else_target = _parse_uncond_branch(lines[index + 1])
             direct_branch = _parse_direct_cond_branch(lines[index])
             zero_branch = _parse_cond_zero_branch(lines[index])
+            test_branch = _parse_test_branch(lines[index])
             if (
                 else_target is not None
-                and (direct_branch is not None or zero_branch is not None)
+                and (direct_branch is not None or zero_branch is not None
+                     or test_branch is not None)
             ):
                 then_target = ""
                 replacement = ""
@@ -2291,6 +3379,13 @@ def _fold_cond_branch_to_fallthrough(
                     opcode, reg, then_target = zero_branch
                     inverse_opcode = "cbnz" if opcode == "cbz" else "cbz"
                     replacement = f"  {inverse_opcode} {reg}, {else_target}"
+                    range_limit = 200000
+                elif test_branch is not None:
+                    # Same guard as the typed pass; the encoder relaxes a
+                    # tbz/tbnz beyond +/-32 KiB.
+                    opcode, reg, bit_text, then_target = test_branch
+                    inverse_opcode = "tbnz" if opcode == "tbz" else "tbz"
+                    replacement = f"  {inverse_opcode} {reg}, {bit_text}, {else_target}"
                     range_limit = 200000
                 j = index + 2
                 while j < len(lines) and not lines[j]:
@@ -2320,6 +3415,19 @@ def _fold_cond_branch_to_fallthrough(
         out.append(lines[index])
         index += 1
     return out
+
+
+_ORIGINAL_LEGACY_COND_FALLTHROUGH = _fold_cond_branch_to_fallthrough
+
+
+def _fold_cond_branch_to_fallthrough_owned(
+    lines: list[str],
+    eligible_edges: list[tuple[str, str, str]],
+) -> list[str]:
+    return _fold_cond_branch_to_fallthrough(
+        lines, eligible_edges,
+        _owned_proof_index=_first_cold_fallthrough_edge_ordinals(eligible_edges),
+    )
 
 
 def _drop_unreferenced_empty_local_labels(
@@ -2369,11 +3477,14 @@ def _emit_function(
     *,
     debug_plan: DebugFunctionPlan | None = None,
     phase_timing=None,
+    frame_padding=(),
 ) -> list[str]:
     if phase_timing is not None:
         phase_start = phase_timing.start()
-    note_aarch64_reload_destinations(func, stack_map_plan)
-    lines = _prologue_emit_function_prologue(func, _MODULE_SYMBOLS)
+    lines = _prologue_emit_function_prologue(
+        func, _MODULE_SYMBOLS, registers_prepared=True, padding=frame_padding,
+        native_events=native_sink if native_sink is not None and native_sink.collecting_optimized else None,
+    )
     if native_sink is not None:
         native_sink.extend(lines)
         lines = []
@@ -2478,9 +3589,14 @@ def _emit_indexed_instruction_core(
     pointer_override_ref = -1
     pointer_override_type = -1
     memory_offset = 0
+    memory_index_ref = -1
+    memory_index_shift = 0
     if kind_id == PARSED_INSTRUCTION_KIND_GEP:
         address: CompilerInt4 = adjacent_gep_memory_address(indexed_kernel, block_id, instruction_index)
         if address.first >= 0:
+            return []
+        register_address: CompilerInt4 = adjacent_gep_register_address(indexed_kernel, block_id, instruction_index)
+        if register_address.third >= 0:
             return []
     elif kind_id in (PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE) and not is_volatile:
         address: CompilerInt4 = adjacent_gep_memory_address(indexed_kernel, block_id, instruction_index - 1)
@@ -2488,6 +3604,15 @@ def _emit_indexed_instruction_core(
             pointer_override_ref = address.second
             pointer_override_type = address.third
             memory_offset = address.fourth
+        else:
+            register_address: CompilerInt4 = adjacent_gep_register_address(
+                indexed_kernel, block_id, instruction_index - 1,
+            )
+            if register_address.third >= 0:
+                pointer_override_ref = register_address.first
+                pointer_override_type = register_address.second
+                memory_index_ref = register_address.third
+                memory_index_shift = register_address.fourth
     lines = _memory_emit_instruction(
         func,
         kind_id,
@@ -2500,6 +3625,8 @@ def _emit_indexed_instruction_core(
         pointer_override_ref=pointer_override_ref,
         pointer_override_type=pointer_override_type,
         memory_offset=memory_offset,
+        memory_index_ref=memory_index_ref,
+        memory_index_shift=memory_index_shift,
     )
     if lines is None:
         lines = _compute_emit_instruction(
@@ -2558,7 +3685,7 @@ def _after_last_call_part(parts: list[str]) -> int:
     index = len(parts) - 1
     while index >= 0:
         if (
-            parts[index] == DIRECT_CALL_INSTRUCTION_PLACEHOLDER
+            parts[index] in (DIRECT_CALL_INSTRUCTION_PLACEHOLDER, DIRECT_INDIRECT_CALL_INSTRUCTION_PLACEHOLDER)
             or parts[index].lstrip().startswith(("bl ", "blr "))
         ):
             return index + 1
@@ -2869,11 +3996,13 @@ def _emit_dense_indexed_function_blocks(
     block_count = layout_count if layout_count else len(kernel.block_names)
     # The native owner consumes labels, not assembly formatting. Keep their
     # existing typed path instead of rendering and reparsing a label line at
-    # every block; inter-block blank lines have no native representation.
+    # every block in the unoptimized path. Optimized module passes require
+    # inter-block EMPTY events for their original event-distance semantics.
     # Custom sinks/builders retain their append callbacks and exact text.
     native_block_labels = (
         type(native_sink) is _NativeAArch64Emission
         and type(native_sink.builder) is AArch64ModuleBuilder
+        and not native_sink.collecting_optimized
     )
     direct_targets = _direct_branch_targets_in_range(kernel)
     while block_position < block_count:
@@ -3116,3 +4245,22 @@ def _emit_dense_indexed_function_blocks(
                 edge_offset += 1
             block_position += 1
     return lines
+
+
+if sys.implementation.name == "cpython":
+    from .self_backend_aarch64_host_flat_sequence import register_flat_methods, install_private_sink_bulk
+    install_private_sink_bulk(_NativeAArch64Emission)
+    register_flat_methods(_NativeAArch64Emission, (
+        "__init__", "finish_optimized_instructions", "publish_fragment", "close",
+        "_capture_direct_host", "_capture_line", "_capture_event", "append",
+        "_bind_shared_direct_capture", "_publish_shared_direct", "release_captured_function",
+        "append_empty", "append_label", "append_code_directive",
+    ))
+    register_flat_methods(sys.modules[__name__], (
+        "_emit_prepared_aarch64_darwin_lines_active",
+        "_emit_prepared_aarch64_darwin_lines", "emit_aarch64_darwin_indexed_transport",
+        "append_copied_semantic_instruction", "append_semantic_event",
+        "compact_aarch64_frame", "build_stack_map_plans", "build_function_stack_map_plan",
+        "plan_aarch64_tail_calls", "note_aarch64_reload_destinations", "allocate_aarch64_block_registers",
+        "plan_aarch64_madd_fusions", "plan_aarch64_canonical_error_fallthroughs", "_emit_function",
+    ))

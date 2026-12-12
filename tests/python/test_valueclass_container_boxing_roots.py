@@ -36,16 +36,17 @@ def _verify_roots(text, target):
 
 
 @pytest.mark.parametrize("target", ("x86_64-linux", "aarch64-darwin"))
-@pytest.mark.parametrize("threads", (False, True), ids=("lexical", "threaded"))
 @pytest.mark.parametrize("literal,conversion_cleanup", (
     ("[Packet(Leaf([7]), True)]", True),
     ("(Packet(Leaf([7]), True),)", True),
     ("{'value': Packet(Leaf([7]), True)}", False),
 ), ids=("list", "tuple", "dict-value"))
 def test_payload_boxing_retires_literal_roots_on_all_error_edges(
-    literal, conversion_cleanup, threads, target, monkeypatch,
+    literal, conversion_cleanup, target, monkeypatch,
 ):
-    monkeypatch.setenv("PCC_WITH_THREADS", "1" if threads else "0")
+    # Every native runtime is threaded (thread_runtime_config); the removed
+    # single-thread runtime is rejected, so the default is the only shape.
+    monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     text = _emit(_PREFIX + "def probe():\n    result = " + literal + "\n    return result\n")
     assert "@py_valuebox_new(" in text
     # Native dicts already scope operand evaluation around their container;
@@ -59,11 +60,8 @@ def test_payload_boxing_retires_literal_roots_on_all_error_edges(
 
 
 @pytest.mark.parametrize("target", ("x86_64-linux", "aarch64-darwin"))
-@pytest.mark.parametrize("threads", (False, True), ids=("lexical", "threaded"))
-def test_boxing_unwind_root_balances_early_return_loop_and_handler(
-    threads, target, monkeypatch,
-):
-    monkeypatch.setenv("PCC_WITH_THREADS", "1" if threads else "0")
+def test_boxing_unwind_root_balances_early_return_loop_and_handler(target, monkeypatch):
+    monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     text = _emit(_PREFIX + '''
 def probe(stop):
     if stop:
@@ -89,21 +87,20 @@ def probe(stop):
         swaps = [match.start() for match in re.finditer(r"@py_tls_exc_swap_slot\(", block)]
         assert len(swaps) == 2
         clear = block.index("@py_clear_exception(")
-        unpin = block.index("@pcc_gc_unpin(")
+        # The literal's own fresh container clears its root (and its pin,
+        # outside container mode) in one call before the terminal decref.
+        unroot = block.index("@pcc_gc_temp_root_leave_fresh(")
         release = block.index("@pcc_gc_release(")
-        assert swaps[0] < unpin < release < clear < swaps[1]
-        if threads:
-            # The persistent frame leaves at function exit; this edge only
-            # clears the container owner and pin before terminal decref.
-            assert "@pcc_gc_frame_leave_lifo(" not in block
-            assert swaps[0] < block.index("@pcc_gc_store_root(") < unpin
-        else:
-            assert swaps[0] < block.index("@pcc_gc_frame_leave_lifo(") < unpin
+        assert swaps[0] < unroot < release < clear < swaps[1]
+        assert "@pcc_gc_store_root(" not in block[swaps[0]:release]
+        # The persistent frame leaves at function exit; this edge only
+        # clears the container's root before terminal decref.
+        assert "@pcc_gc_frame_leave_lifo(" not in block
 
 
 @pytest.mark.parametrize("target", ("x86_64-linux", "aarch64-darwin"))
 def test_module_payload_boxing_keeps_its_error_owner_registered(target, monkeypatch):
-    monkeypatch.setenv("PCC_WITH_THREADS", "0")
+    monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     text = _emit(_PREFIX + "result = [Packet(Leaf([7]), True)]\n")
     assert "value.box.unwind.cleanup" in text
     _verify_roots(text, target)

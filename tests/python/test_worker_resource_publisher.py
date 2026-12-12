@@ -203,6 +203,129 @@ def test_rename_failure_preserves_original_error_and_closes_once(monkeypatch, co
     assert calls[-1] == ("close", handle)
 
 
+@pytest.mark.parametrize("outcome", ["supported", "unsupported", "query_error",
+                                      "query_exception", "private_name", "unicode_name",
+                                      "missing_api", "note_failure"])
+@pytest.mark.parametrize("cleanup", ["success", "false"])
+def test_unsupported_rename_records_only_same_handle_volume_capability(monkeypatch, outcome, cleanup):
+    host = _load_leaf(HOST_PATH)
+    failure = _error(50)
+    closing = _error(6) if cleanup == "false" else None
+    calls, state, kernel, ctypes, handle = _fake_kernel(
+        monkeypatch, host, rename_error=failure, close_failure=closing,
+    )
+    ctypes.c_uint32 = lambda: SimpleNamespace(value=0)
+    ctypes.create_unicode_buffer = lambda count: SimpleNamespace(value="", count=count)
+    ctypes.byref = lambda value: value
+    if outcome == "note_failure":
+        def unavailable(_note):
+            raise OSError("private note failure")
+        failure.add_note = unavailable
+
+    def volume(opened, label, label_count, serial, component, flags, name, name_count):
+        calls.append(("volume", opened))
+        assert opened == handle and label is serial is component is None
+        assert label_count == 0 and name_count == name.count == 261
+        # The original WinError must already be owned, not read after this query.
+        state.last_error = _error(87)
+        if outcome == "query_exception":
+            raise OSError("private volume path C:\\private\\volume")
+        if outcome == "query_error":
+            return 0
+        flags.value = 0x400 if outcome == "supported" else 0
+        name.value = ("C:\\private\\volume" if outcome == "private_name"
+                      else "NTFſ" if outcome == "unicode_name" else "ReFS")
+        return 1
+
+    if outcome != "missing_api":
+        kernel.GetVolumeInformationByHandleW = volume
+    with pytest.raises(OSError) as caught:
+        host.replace_worker_resource("worker.rss.tmp", "worker.rss")
+    assert caught.value is failure and caught.value.winerror == 50
+    assert caught.value.publication_committed is False and not state.committed
+    assert caught.value.handle_close_attempted
+    assert caught.value.handle_close_confirmed is (cleanup == "success")
+    if closing is not None:
+        assert caught.value.handle_cleanup_error is closing
+    else:
+        assert not hasattr(caught.value, "handle_cleanup_error")
+    expected = ["buffer", "create", "rename"]
+    if outcome != "missing_api":
+        expected.append("volume")
+        assert volume.argtypes == [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_wchar_p, ctypes.c_uint32,
+        ]
+        assert volume.restype is ctypes.c_int32
+    expected.append("close")
+    assert [row[0] for row in calls] == expected
+    assert calls[-1] == ("close", handle)
+    if outcome == "note_failure":
+        assert not getattr(caught.value, "__notes__", ())
+        return
+    [note] = caught.value.__notes__
+    from traceback import format_exception
+    assert note in "".join(format_exception(caught.value))
+    assert "rename_winerror=50" in note
+    assert "private" not in note and "C:" not in note and len(note) <= 160
+    if outcome in ("supported", "unsupported", "private_name", "unicode_name"):
+        assert "fs_name=" + ("unknown" if outcome in ("private_name", "unicode_name") else "ReFS") in note
+        assert "posix_unlink_rename=" + ("true" if outcome == "supported" else "false") in note
+    else:
+        assert "fs_name=unknown" in note and "posix_unlink_rename=unknown" in note
+        if outcome == "query_error":
+            assert "query_winerror=87" in note
+
+
+@pytest.mark.parametrize("code", [5, 32, 87, None])
+def test_volume_diagnostic_is_not_requested_for_other_rename_results(monkeypatch, code):
+    host = _load_leaf(HOST_PATH)
+    failure = None if code is None else _error(code)
+    calls, state, kernel, ctypes, _ = _fake_kernel(monkeypatch, host, rename_error=failure)
+    ctypes.c_uint32 = lambda: SimpleNamespace(value=0)
+    ctypes.create_unicode_buffer = lambda count: SimpleNamespace(value="", count=count)
+    ctypes.byref = lambda value: value
+
+    def unexpected(*args):
+        calls.append(("volume", args))
+        pytest.fail("volume capability query outside the unsupported-rename path")
+
+    kernel.GetVolumeInformationByHandleW = unexpected
+    if failure is None:
+        assert host.replace_worker_resource("worker.rss.tmp", "worker.rss") is None
+        assert state.committed
+    else:
+        with pytest.raises(OSError) as caught:
+            host.replace_worker_resource("worker.rss.tmp", "worker.rss")
+        assert caught.value is failure
+        assert not getattr(caught.value, "__notes__", ())
+    assert [row[0] for row in calls] == ["buffer", "create", "rename", "close"]
+
+
+def test_unsupported_error_during_unknown_commit_never_queries_volume(monkeypatch):
+    host = _load_leaf(HOST_PATH)
+    failure = _error(50)
+    calls, state, kernel, ctypes, _ = _fake_kernel(
+        monkeypatch, host, rename_error=failure, interrupt_after_commit=True,
+    )
+    ctypes.c_uint32 = lambda: SimpleNamespace(value=0)
+    ctypes.create_unicode_buffer = lambda count: SimpleNamespace(value="", count=count)
+    ctypes.byref = lambda value: value
+
+    def unexpected(*args):
+        calls.append(("volume", args))
+        pytest.fail("unknown commit outcome cannot request a capability diagnostic")
+
+    kernel.GetVolumeInformationByHandleW = unexpected
+    with pytest.raises(RuntimeError, match="rename outcome unknown") as caught:
+        host.replace_worker_resource("worker.rss.tmp", "worker.rss")
+    assert caught.value.__cause__ is failure and state.committed
+    assert caught.value.publication_committed is None and caught.value.handle_close_confirmed
+    assert not getattr(failure, "__notes__", ())
+    assert [row[0] for row in calls] == ["buffer", "create", "rename", "close"]
+
+
 @pytest.mark.parametrize("committed", [False, True])
 @pytest.mark.parametrize("kind", ["interrupt", "permission"])
 def test_rename_interruption_keeps_outcome_unknown_and_closes_once(monkeypatch, committed, kind):

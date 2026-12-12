@@ -111,7 +111,9 @@ def test_file_receiver_is_copied_before_limit_callback_and_reloaded_for_read():
     ))
     call = body.index("@user_binding_limit(")
     read = body.index("@py_file_read(")
-    assert "@pcc_gc_root_copy_lease(" in body[:call]
+    # One collector: the receiver is copied into its own root, no lease.
+    assert re.search(r"@pcc_gc_root_copy(?:_local)?\(", body[:call])
+    assert "@pcc_gc_root_copy_lease(" not in body
     assert call < body.index("@py_index_i64_checked(") < read
     _assert_immediate_publication(body, "py_file_read")
 
@@ -264,11 +266,24 @@ def test_regex_helper_native_exports_and_callers(name, parameters, defaults):
               + "    return codegen." + name + "(" + args + ")\n")
     module = infer_module(parse_and_lift(source, "binding.py", "binding"), external_exports=exports)
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = exports
     body = _function(str(codegen.generate(module)))
+    assert_external_annotation_method_call(body, name, len(parameters))
+    assert "@py_cpy_" not in body
+
+
+def assert_external_annotation_method_call(body, name, arity):
+    """A call of L1CodeGen.NAME through a `codegen: L1CodeGen` annotation.
+
+    An annotation is no proof of the runtime receiver (a91caaafa): a boxed
+    result binds NAME live (getattr, then a pcc call), never through
+    py_cpy_. A direct call of the method body keeps the static arity.
+    """
     symbol = "user_pcc_frontends_python_codegen_layer1_L1CodeGen_" + name
     call = re.search(r"call [^\n]*@" + symbol + r"\(([^\n]*)\)", body)
-    assert call and len(call.group(1).split(",")) == len(parameters)
-    assert "@py_cpy_" not in body
+    if call is not None:
+        assert len(call.group(1).split(",")) == arity
+        return
+    assert re.search(r"@py_obj_(?:load_method|getattr)\([^\n]*@\.pyattr\." + re.escape(name) + r"\b", body), name
+    assert re.search(r"@py_obj_call", body), name

@@ -293,6 +293,49 @@ def _expr_is_lambda(expr: Expr, kind: str) -> bool:
     )
 
 
+def _lambda_rejection_detail(expr: Expr, rejection: list) -> str:
+    # Only source-owned finite codes reach the diagnostic. Do not stringify
+    # the caught body exception, capture values, AST nodes or arbitrary spans.
+    code = rejection[0] if rejection else "unknown"
+    if type(code) is not str:
+        return ""
+    stage = "unknown"
+    reason = "unknown"
+    exception = "unknown"
+    adapter_ir = "unknown"
+    if code in ("arity", "parameter-name", "free-variable"):
+        stage = "preflight"
+        reason = code
+        exception = "none"
+        adapter_ir = "none"
+    elif code in ("slot-body", "legacy-body"):
+        stage = code
+        reason = "unknown-body-rejection"
+        exception = "NotImplementedError"
+        adapter_ir = "partial"
+    location = "unknown"
+    span = getattr(expr, "span", None)
+    if span is not None:
+        file = getattr(span, "file", None)
+        line = getattr(span, "line", None)
+        col = getattr(span, "col", None)
+        if (type(file) is str and type(line) is int
+                and type(col) is int and 0 <= line <= 2147483647
+                and 0 <= col <= 2147483647):
+            # Bound both work and output; keep the filename for long paths,
+            # and prevent a source path from injecting another log record.
+            tail = file[-240:]
+            clean = "..." if len(file) > 240 else ""
+            for char in tail:
+                clean += char if " " <= char <= "~" else "?"
+            location = f"{clean}:{line}:{col}"
+    return (
+        f" [lambda source={location} native-stage={stage}"
+        f" native-reason={reason} native-exception={exception}"
+        f" native-ir={adapter_ir} fallbacks=exhausted]"
+    )
+
+
 class ExprDispatchLoweringMixin:
     def _emit_dynamic_binary_dunder_call(
         self,
@@ -314,9 +357,7 @@ class ExprDispatchLoweringMixin:
         span = getattr(lhs_expr, "span", None)
         lhs = self._emit_as_object(lhs_expr)
         lhs_owned = self._pcc_pointer_source_is_owned(lhs_expr)
-        # The rhs may allocate or raise: keep the lhs in place meanwhile and
-        # let the rhs error edge unpin (and release) it.
-        self._gc_pin(lhs)
+        # The rhs may allocate or raise: its error edge releases an owned lhs.
         rhs = self._emit_expr_with_cpy_operand_cleanup(
             rhs_expr,
             (),
@@ -325,7 +366,6 @@ class ExprDispatchLoweringMixin:
             as_object=True,
         )
         rhs_owned = self._pcc_pointer_source_is_owned(rhs_expr)
-        self._gc_pin(rhs)
         if op == "%":
             result = self.builder.call(
                 self.runtime["py_obj_mod"],
@@ -354,18 +394,10 @@ class ExprDispatchLoweringMixin:
             span,
             pinned_release_on_error=((lhs, lhs_owned), (rhs, rhs_owned)),
         )
-        # Releasing an owned operand can run a finalizer or a collection.
-        result_pin = lhs_owned or rhs_owned
-        if result_pin:
-            self._gc_pin(result)
-        self._gc_unpin(lhs)
         if lhs_owned:
             self._gc_release(lhs)
-        self._gc_unpin(rhs)
         if rhs_owned:
             self._gc_release(rhs)
-        if result_pin:
-            self._gc_unpin(result)
         return result
 
     def _emit_owned_complex_constant(self, expr, real, imag) -> ir.Value:
@@ -596,17 +628,17 @@ class ExprDispatchLoweringMixin:
                 else self._emit_expr(expr.lhs)
             )
             lhs_cpy_owned = False
-            if lhs in getattr(self, "_cpy_values", ()):
+            if lhs in self._cpy_values:
                 self._guard_cpy_value_not_null(lhs)
                 lhs_cpy_owned = self._cpy_value_is_owned(lhs)
             lhs_release_owned = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.lhs)
             )
             lhs_pin = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
             )
             # A GC-quiet rhs (literal, bound name, slot read) cannot allocate,
             # raise or move anything, so the lhs needs no pin across its
@@ -622,12 +654,6 @@ class ExprDispatchLoweringMixin:
                 )
             )
             lhs_pinned_early = lhs_pin and not rhs_quiet and not defer_pins
-            if lhs_pinned_early:
-                # The RHS is evaluated before binary dispatch.  Pin even a
-                # borrowed native lhs: a moving collector updates its rooted
-                # slot, not this already-loaded SSA pointer.  Cleanup releases
-                # only fresh values; borrowed pointers are merely unpinned.
-                self._gc_pin(lhs)
             lhs_pinned_cleanup = (
                 ((lhs, lhs_release_owned),) if lhs_pinned_early else ()
             )
@@ -650,7 +676,7 @@ class ExprDispatchLoweringMixin:
                         if rhs_as_exact_object
                         else self._emit_expr(expr.rhs)
                     )
-            if rhs in getattr(self, "_cpy_values", ()):
+            if rhs in self._cpy_values:
                 self._guard_cpy_value_not_null(
                     rhs,
                     (lhs,) if lhs_cpy_owned else (),
@@ -659,14 +685,14 @@ class ExprDispatchLoweringMixin:
                 )
             rhs_release_owned = (
                 isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
+                and rhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.rhs)
             )
             rhs_pin = (
                 isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
+                and rhs not in self._cpy_values
             )
-            if defer_pins and rhs in getattr(self, "_cpy_values", ()):
+            if defer_pins and rhs in self._cpy_values:
                 defer_pins = False
             slow_pins: tuple[ir.Value, ...] = ()
             if defer_pins:
@@ -674,11 +700,6 @@ class ExprDispatchLoweringMixin:
                     slow_pins = slow_pins + (lhs,)
                 if rhs_pin:
                     slow_pins = slow_pins + (rhs,)
-            else:
-                if lhs_pin and not lhs_pinned_early:
-                    self._gc_pin(lhs)
-                if rhs_pin:
-                    self._gc_pin(rhs)
             pinned_pcc_on_error: tuple[tuple[ir.Value, bool], ...] = ()
             if lhs_pin:
                 pinned_pcc_on_error = pinned_pcc_on_error + ((lhs, lhs_release_owned),)
@@ -686,42 +707,31 @@ class ExprDispatchLoweringMixin:
                 pinned_pcc_on_error = pinned_pcc_on_error + (
                     (rhs, rhs_release_owned),
                 )
-            result = self._emit_binop_value(
-                expr.op,
-                lhs,
-                expr.lhs.ty,
-                rhs,
-                expr.rhs.ty,
-                result_ty=expr.ty,
-                pinned_pcc_on_error=pinned_pcc_on_error,
-                slow_pins=slow_pins,
-            )
-            # The result pin guards the fresh result only while an owned
-            # operand is released below (a release may run a finalizer or a
-            # collection); without a release there is nothing to guard.
-            result_pin = False
-            if (
-                (lhs_release_owned or rhs_release_owned)
-                and isinstance(result.type, ir.PointerType)
-                and result not in getattr(self, "_cpy_values", ())
-                and self._pcc_pointer_source_is_owned(expr)
-            ):
-                self._gc_pin(result)
-                result_pin = True
-            if lhs_pin and not defer_pins:
-                self._gc_unpin(lhs)
+            # Both operands are lowered: an augmented assignment's own
+            # operation (not one nested in its value) names its operator.
+            previous_inplace = self._binop_inplace_code
+            self._binop_inplace_code = self._inplace_binop_code(expr)
+            try:
+                result = self._emit_binop_value(
+                    expr.op,
+                    lhs,
+                    expr.lhs.ty,
+                    rhs,
+                    expr.rhs.ty,
+                    result_ty=expr.ty,
+                    pinned_pcc_on_error=pinned_pcc_on_error,
+                    slow_pins=slow_pins,
+                )
+            finally:
+                self._binop_inplace_code = previous_inplace
             if lhs_release_owned:
                 self._gc_release(lhs)
             elif not lhs_pin:
                 self._gc_release_if_owned(lhs, expr.lhs)
-            if rhs_pin and not defer_pins:
-                self._gc_unpin(rhs)
             if rhs_release_owned:
                 self._gc_release(rhs)
             elif not rhs_pin:
                 self._gc_release_if_owned(rhs, expr.rhs)
-            if result_pin:
-                self._gc_unpin(result)
             return result
         if _expr_is_unary(expr, expr_kind):
             if self._int_expr_needs_exact_object_boundary(expr):
@@ -730,6 +740,13 @@ class ExprDispatchLoweringMixin:
                     return exact_result
             return self._emit_unary(expr)
         if _expr_is_compare(expr, expr_kind):
+            if (
+                isinstance(expr, Compare)
+                and isinstance(expr.ty, DynType)
+                and expr.op in ("==", "!=", "<", "<=", ">", ">=")
+            ):
+                # The selected method's object (type inference typed it).
+                return self._emit_compare_object(expr)
             return self._emit_compare(expr)
         if _expr_is_bool(expr, expr_kind):
             return self._emit_boolexpr(expr)
@@ -785,7 +802,7 @@ class ExprDispatchLoweringMixin:
         # keys).
         #
         # The native function object is tried FIRST when native callables are
-        # preferred (``libpython_mode="off"``).  Otherwise the operator
+        # preferred (always, in the native pipeline).  Otherwise the operator
         # shortcut claims the shape and imports CPython's ``operator`` module:
         # ``pcc/frontends/c/passes/base.py`` builds a module-scope dict of ten
         # ``lambda pm: pm.add_<x>_pass()`` values, which became ten
@@ -793,18 +810,19 @@ class ExprDispatchLoweringMixin:
         # top-level code -- and module-level code is outside the strict
         # no-libpython stub projection, so it failed the whole compile.
         if _expr_is_lambda(expr, expr_kind):
+            native_rejection: list = []
             prefer_native = bool(
                 getattr(self, "_prefer_native_callable_values", False)
             )
             if prefer_native:
-                native = self._maybe_emit_native_lambda_func(expr)
+                native = self._maybe_emit_native_lambda_func(expr, native_rejection)
                 if native is not None:
                     return native
             simple = self._maybe_emit_simple_lambda(expr)
             if simple is not None:
                 return simple
             if not prefer_native:
-                native = self._maybe_emit_native_lambda_func(expr)
+                native = self._maybe_emit_native_lambda_func(expr, native_rejection)
                 if native is not None:
                     return native
             # Fall back to the general lambda-wrap path: hoist the
@@ -814,6 +832,14 @@ class ExprDispatchLoweringMixin:
             wrapped = self._maybe_emit_lambda_wrap(expr)
             if wrapped is not None:
                 return wrapped
+            message = f"Layer 1 does not handle expression {type(expr).__name__}"
+            try:
+                message += _lambda_rejection_detail(expr, native_rejection)
+            except Exception:
+                # Diagnostics must not replace the original failure class or
+                # prevent a supported alternative from returning above.
+                pass
+            raise NotImplementedError(message)
         raise NotImplementedError(
             f"Layer 1 does not handle expression {type(expr).__name__}"
         )

@@ -1,0 +1,8 @@
+// PCC-owned C++17 <cstdarg>, N4659 [cstdarg.syn].
+// The frontend checks builtin operand/type contracts before reusing the owned
+// C ABI intrinsic path. No fake void* va_list, erased parmN, or source rewrite.
+#ifndef _PCC_CXX_CSTDARG
+#define _PCC_CXX_CSTDARG
+#include "stdarg.h"
+namespace std { using ::va_list; }
+#endif

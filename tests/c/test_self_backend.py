@@ -116,6 +116,7 @@ from pcc.backend.self_backend_aarch64_darwin import (
     _fold_mov_zero_branch_source,
     _fold_mov_arith_self_update,
     _fold_mov_mov_chain,
+    _fold_cset_zero_branch,
     _fold_zero_test_branch,
     _fold_cond_branch_to_fallthrough,
     _drop_fallthrough_uncond_branches,
@@ -279,6 +280,7 @@ def _compile_native_helper(source: str, obj_path):
     )
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_emits_aarch64_darwin_asm_for_const_return(tmp_path):
     ev, compiled_units = _compile_units(
         "int main(void) { return 42; }\n",
@@ -297,6 +299,7 @@ def test_self_backend_emits_aarch64_darwin_asm_for_const_return(tmp_path):
     assert run.returncode == 42
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_phi_parallel_copy_swap_stages_through_temp(tmp_path):
     """Regression: paired phis on a back-edge form a parallel-copy swap.
 
@@ -341,6 +344,7 @@ def test_self_backend_phi_parallel_copy_swap_stages_through_temp(tmp_path):
     assert run.returncode == 35
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_smin_against_zero_keeps_zero_register(tmp_path):
     """Regression: ``llvm.smin(x, 0)`` lowers to ``movz w10,#0; cmp w9,w10;
     csel w11,w9,w10,le``. The ``_fold_zero_compare_immediate`` peephole used to
@@ -1770,8 +1774,7 @@ entry:
 
 # Darwin executable
 # AArch64 execution
-@pytest.mark.pcc_gate(probe=lambda: not (platform.machine() != "arm64"))
-@pytest.mark.pcc_gate(probe=lambda: not (sys.platform != "darwin"))
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("optimize", [False, True])
 def test_self_backend_small_zero_memset_preserves_every_byte_and_guards(tmp_path, optimize):
     import platform
@@ -3083,10 +3086,10 @@ def test_self_backend_aarch64_op_helpers_cover_binop_cast_and_condition_selectio
         "  udiv x11, x9, x10",
         "  msub x11, x11, x10, x9",
     ]
-    assert emit_fbinop("fsub", f64) == ["  fsub d11, d9, d10"]
+    assert emit_fbinop("fsub", f64) == ["  fsub d19, d17, d18"]
     assert emit_cast("zext", TypeDesc("int", 1), i64) == ["  and w10, w9, #1"]
     assert emit_cast("ptrtoint", ptr, i32) == ["  mov w10, w9"]
-    assert emit_cast("fptosi", f64, i64) == ["  fcvtzs x10, d9"]
+    assert emit_cast("fptosi", f64, i64) == ["  fcvtzs x10, d17"]
     assert aarch64_cc("uge") == "hs"
     assert emit_fcmp_result("ord") == ["  cset w11, vc"]
     assert emit_fcmp_result("ueq") == [
@@ -4251,6 +4254,12 @@ entry:
         fields=(TypeDesc("int", 32), TypeDesc("int", 32), TypeDesc("int", 32)),
     )
 
+    pair = TypeDesc("struct", name="pair", fields=(TypeDesc("fp", 32),) * 2)
+    for value in ("zeroinitializer", "undef", "poison"):
+        assert materialize_value(func, value, pair, 10, symbols) == [
+            "  fmov s18, wzr",
+            "  fmov s19, wzr",
+        ]
     assert materialize_value(func, "{ i32 1, i32 2, i32 3 }", triple, 9, symbols) == [
         "  movz x9, #1, lsl #0",
         "  movk x9, #2, lsl #32",
@@ -5411,7 +5420,7 @@ entry:
 
     assert f"  sub x15, x29, #{func.value_slots['src'].offset}" in lines
     assert f"  sub x17, x29, #{func.value_slots['bits'].offset}" in lines
-    assert lines.count("  fmov x10, d9") == 4
+    assert lines.count("  fmov x10, d17") == 4
     assert sum(line.startswith("  str x10, [") for line in lines) == 4
 
 
@@ -5550,15 +5559,15 @@ entry:
     call_instr = func.blocks[0].instructions[0]
 
     lines = emit_call_instruction(func, *call_instr.data, symbols)
-    assert f"  ldur d9, [x29, #-{func.value_slots['x'].offset}]" in lines
-    assert f"  ldur d10, [x29, #-{func.value_slots['y'].offset}]" in lines
-    assert "  fmov x11, d9" in lines
-    assert "  fmov x12, d10" in lines
+    assert f"  ldur d17, [x29, #-{func.value_slots['x'].offset}]" in lines
+    assert f"  ldur d18, [x29, #-{func.value_slots['y'].offset}]" in lines
+    assert "  fmov x11, d17" in lines
+    assert "  fmov x12, d18" in lines
     assert "  and x11, x11, #0x7fffffffffffffff" in lines
     assert "  and x12, x12, #0x8000000000000000" in lines
     assert "  orr x11, x11, x12" in lines
-    assert "  fmov d11, x11" in lines
-    assert f"  stur d11, [x29, #-{func.value_slots['r'].offset}]" in lines
+    assert "  fmov d19, x11" in lines
+    assert f"  stur d19, [x29, #-{func.value_slots['r'].offset}]" in lines
 
 
 def test_self_backend_aarch64_call_helper_supports_fabs_intrinsic():
@@ -5581,9 +5590,9 @@ entry:
     call_instr = func.blocks[0].instructions[0]
 
     lines = emit_call_instruction(func, *call_instr.data, symbols)
-    assert f"  ldur d9, [x29, #-{func.value_slots['x'].offset}]" in lines
-    assert "  fabs d11, d9" in lines
-    assert f"  stur d11, [x29, #-{func.value_slots['r'].offset}]" in lines
+    assert f"  ldur d17, [x29, #-{func.value_slots['x'].offset}]" in lines
+    assert "  fabs d19, d17" in lines
+    assert f"  stur d19, [x29, #-{func.value_slots['r'].offset}]" in lines
 
 
 def test_self_backend_aarch64_call_helper_supports_floor_intrinsic():
@@ -5606,9 +5615,9 @@ entry:
     call_instr = func.blocks[0].instructions[0]
 
     lines = emit_call_instruction(func, *call_instr.data, symbols)
-    assert f"  ldur d9, [x29, #-{func.value_slots['x'].offset}]" in lines
-    assert "  frintm d11, d9" in lines
-    assert f"  stur d11, [x29, #-{func.value_slots['r'].offset}]" in lines
+    assert f"  ldur d17, [x29, #-{func.value_slots['x'].offset}]" in lines
+    assert "  frintm d19, d17" in lines
+    assert f"  stur d19, [x29, #-{func.value_slots['r'].offset}]" in lines
 
 
 def test_self_backend_aarch64_call_helper_supports_sqrt_intrinsic():
@@ -5631,9 +5640,9 @@ entry:
     call_instr = func.blocks[0].instructions[0]
 
     lines = emit_call_instruction(func, *call_instr.data, symbols)
-    assert f"  ldur d9, [x29, #-{func.value_slots['x'].offset}]" in lines
-    assert "  fsqrt d11, d9" in lines
-    assert f"  stur d11, [x29, #-{func.value_slots['r'].offset}]" in lines
+    assert f"  ldur d17, [x29, #-{func.value_slots['x'].offset}]" in lines
+    assert "  fsqrt d19, d17" in lines
+    assert f"  stur d19, [x29, #-{func.value_slots['r'].offset}]" in lines
 
 
 def test_self_backend_aarch64_call_helper_supports_fpclass_zero_masks():
@@ -5656,8 +5665,8 @@ entry:
     call_instr = func.blocks[0].instructions[0]
 
     lines = emit_call_instruction(func, *call_instr.data, symbols)
-    assert f"  ldur d9, [x29, #-{func.value_slots['x'].offset}]" in lines
-    assert "  fmov x12, d9" in lines
+    assert f"  ldur d17, [x29, #-{func.value_slots['x'].offset}]" in lines
+    assert "  fmov x12, d17" in lines
     assert "  cmp x12, x13" in lines
     assert "  cmp x12, #0" in lines
     assert f"  sturb w11, [x29, #-{func.value_slots['r'].offset}]" in lines
@@ -6570,17 +6579,17 @@ entry:
         f"  adrp x9, {asm_symbol('gd', symbols)}@PAGE",
         f"  add x9, x9, {asm_symbol('gd', symbols)}@PAGEOFF",
         "  movz x12, #0",
-        "  fmov d10, x12",
+        "  fmov d18, x12",
         "  movz x12, #16368, lsl #48",
-        "  fmov d11, x12",
+        "  fmov d19, x12",
         "  movz x12, #16384, lsl #48",
-        "  fmov d12, x12",
+        "  fmov d20, x12",
         "  movz x12, #16392, lsl #48",
-        "  fmov d13, x12",
-        "  str d10, [x9]",
-        "  str d11, [x9, #8]",
-        "  str d12, [x9, #16]",
-        "  str d13, [x9, #24]",
+        "  fmov d21, x12",
+        "  str d18, [x9]",
+        "  str d19, [x9, #8]",
+        "  str d20, [x9, #16]",
+        "  str d21, [x9, #24]",
     ]
 
 
@@ -6611,11 +6620,12 @@ entry:
     assert fcmp_instr.kind == "fcmp"
     lines = emit_compute_instruction(func, fcmp_instr.kind, fcmp_instr.data, symbols)
 
-    assert any(line == "  fcmp s9, s10" for line in lines)
+    assert any(line == "  fcmp s17, s18" for line in lines)
     assert lines.count("  cset w11, eq") == 4
     assert any(line == "  strb w11, [x17]" for line in lines)
 
 
+@pytest.mark.usefixtures("branch_protection_on")
 def test_self_backend_aarch64_prologue_helper_covers_arg_spills_and_hidden_sret():
     stack_arg_ir = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -6715,10 +6725,10 @@ entry:
     ) == [
         f"  ldur w9, [x29, #-{func.value_slots['x'].offset}]",
         "  mov w10, w9",
-        "  fmov d10, x10",
-        "  cnt v10.8b, v10.8b",
-        "  addv b10, v10.8b",
-        "  umov w11, v10.b[0]",
+        "  fmov d18, x10",
+        "  cnt v18.8b, v18.8b",
+        "  addv b18, v18.8b",
+        "  umov w11, v18.b[0]",
         f"  stur w11, [x29, #-{func.value_slots['r'].offset}]",
     ]
 
@@ -6860,11 +6870,69 @@ loop:
     )
     # x10 cannot hold a double: a floating-point cycle keeps the buffer.
     assert lines[0] == "  sub sp, sp, #16"
-    assert "  str d9, [x13]" in lines
-    assert "  ldr d9, [x13]" in lines
-    assert f"  stur d9, [x29, #-{func.value_slots['a'].offset}]" in lines
-    assert f"  stur d9, [x29, #-{func.value_slots['b'].offset}]" in lines
+    assert "  str d17, [x13]" in lines
+    assert "  ldr d17, [x13]" in lines
+    assert f"  stur d17, [x29, #-{func.value_slots['a'].offset}]" in lines
+    assert f"  stur d17, [x29, #-{func.value_slots['b'].offset}]" in lines
     assert lines[-1] == "  add sp, sp, #16"
+
+
+# native Darwin arm64 execution
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_self_backend_aarch64_float_cycle_after_ready_copies_keeps_direct_records(tmp_path):
+    """An edge whose integer copies are ready before its floating-point swap.
+
+    The copy order used to be chosen while emitting: the ready ``%k <- %i``
+    and ``%i <- %i1`` copies were generated (each recording its direct
+    instruction), then the ``%a``/``%b`` cycle sent the whole edge to the
+    stack-buffer path and the generated lines were dropped, leaving their
+    records behind: "direct call marker does not match record family" at
+    the next call. The order is now planned before any copy is generated.
+    """
+    from pcc.backend.macho_exec import link_executable
+    from pcc.backend.owned_object_emit import emit_owned_object
+
+    ir_text = """target triple = "arm64-apple-darwin"
+define i64 @absval(i64 %x) {
+entry:
+  %neg = icmp slt i64 %x, 0
+  %flip = sub i64 0, %x
+  %r = select i1 %neg, i64 %flip, i64 %x
+  ret i64 %r
+}
+define i32 @main() {
+entry:
+  br label %loop
+loop:
+  %a = phi double [ 1.0, %entry ], [ %b, %loop ]
+  %b = phi double [ 2.0, %entry ], [ %a, %loop ]
+  %i = phi i64 [ 0, %entry ], [ %i1, %loop ]
+  %k = phi i64 [ 7, %entry ], [ %i, %loop ]
+  %i1 = add i64 %i, 1
+  %done = icmp eq i64 %i1, 5
+  br i1 %done, label %exit, label %loop
+exit:
+  %neg = sub i64 0, %k
+  %abs = call i64 @absval(i64 %neg)
+  %ai = fptosi double %a to i64
+  %bi = fptosi double %b to i64
+  %r1 = mul i64 %abs, 100
+  %r2 = mul i64 %ai, 10
+  %r3 = add i64 %r1, %r2
+  %r4 = add i64 %r3, %bi
+  %t = trunc i64 %r4 to i32
+  %m = and i32 %t, 255
+  ret i32 %m
+}
+"""
+    executable = tmp_path / "fp_cycle"
+    executable.write_bytes(link_executable([emit_owned_object(ir_text, "arm64-apple-darwin")],
+                                           entry="_main"))
+    executable.chmod(0o755)
+    ran = subprocess.run([str(executable)], capture_output=True, timeout=30)
+    # Four back-edges before the exit: (a, b) is back to (1, 2) and k holds
+    # the previous i, 3: 3*100 + 1*10 + 2.
+    assert ran.returncode == (300 + 10 + 2) & 255
 
 
 def test_self_backend_aarch64_phi_assignments_support_large_aggregate_literals():
@@ -6955,6 +7023,7 @@ step:
     assert lines.count("  stur x9, [x15]") == 39
 
 
+@pytest.mark.usefixtures("branch_protection_on")
 def test_self_backend_aarch64_terminator_helpers_cover_epilogue_branch_and_switch():
     branch_ir = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7071,6 +7140,7 @@ switch_case.1:
     assert emit_unreachable_terminator() == ["  brk #0"]
 
 
+@pytest.mark.usefixtures("branch_protection_on")
 def test_self_backend_aarch64_return_helper_covers_scalar_and_hidden_sret_paths():
     scalar_ir = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7176,6 +7246,7 @@ bb0:
     assert "  movz x14, #3, lsl #0" in literal_lines
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_emits_direct_call_subset(tmp_path):
     source = "int helper(void) { return 5; }\n" "int main(void) { return helper(); }\n"
     ev, compiled_units = _compile_units(source, tmp_path)
@@ -7186,13 +7257,15 @@ def test_self_backend_emits_direct_call_subset(tmp_path):
     asm_text = asm_path.read_text(encoding="utf-8")
     assert "_helper:" in asm_text
     assert "_main:" in asm_text
-    assert "bl _helper" in asm_text
-    assert "stp x29, x30, [sp, #-16]!" in asm_text
+    # main may call helper or transfer to it as a sibling call, and both
+    # functions may run without a frame record; the result is the contract.
+    assert ("bl _helper" in asm_text) or ("  b _helper" in asm_text), asm_text
 
     run = _assemble_and_run(asm_path, tmp_path)
     assert run.returncode == 5
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_emits_i32_arg_arithmetic_and_call(tmp_path):
     source = (
         "int add(int a, int b) { return a + b; }\n"
@@ -7214,6 +7287,7 @@ def test_self_backend_emits_i32_arg_arithmetic_and_call(tmp_path):
     assert run.returncode == 5
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_emits_branch_phi_subset(tmp_path):
     source = (
         "int max2(int a, int b) { if (a < b) return b; return a; }\n"
@@ -7232,13 +7306,14 @@ def test_self_backend_emits_branch_phi_subset(tmp_path):
     # result"; accept either to keep this test focused on the
     # presence of a real conditional branch rather than the exact
     # mnemonic.
-    assert ("cbz w9" in asm_text) or ("b.eq " in asm_text), asm_text
-    assert "bl _max2" in asm_text
+    assert re.search(r"^  (cbz|cbnz|tbz|tbnz|b\.[a-z]{2}) ", asm_text, re.M), asm_text
+    assert ("bl _max2" in asm_text) or ("  b _max2" in asm_text), asm_text
 
     run = _assemble_and_run(asm_path, tmp_path)
     assert run.returncode == 7
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_emits_object_file(tmp_path):
     ev, compiled_units = _compile_units(
         "int main(void) { return 11; }\n",
@@ -7253,6 +7328,7 @@ def test_self_backend_emits_object_file(tmp_path):
     assert run.returncode == 11
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_can_execute_via_evaluate(tmp_path):
     source = (
         "int max2(int a, int b) { if (a < b) return b; return a; }\n"
@@ -7269,6 +7345,7 @@ def test_self_backend_can_execute_via_evaluate(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 @pytest.mark.parametrize("optimize", [0, 1])
 def test_self_backend_layout_aware_branches_keep_semantics(tmp_path, optimize):
     # Conditional branches fall through to whichever edge is laid out next;
@@ -7327,6 +7404,7 @@ def _deny_external_compiler_owners(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", checked_popen)
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_evaluate_does_not_publish_llvm_native_cache(
     tmp_path, monkeypatch
 ):
@@ -7399,6 +7477,7 @@ def test_self_backend_emitter_failure_does_not_fallback_to_llvm(tmp_path, monkey
         )
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_emit_obj_failure_does_not_fallback_to_llvm(tmp_path, monkeypatch):
     import pcc.frontends.c.evaluator.c_evaluator as c_evaluator
 
@@ -7419,6 +7498,7 @@ def test_self_backend_emit_obj_failure_does_not_fallback_to_llvm(tmp_path, monke
     assert not obj_path.exists()
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_multi_tu_internal_symbol_collisions(tmp_path):
     ev, compiled_units = _compile_multi_units(
         [
@@ -7444,6 +7524,7 @@ def test_self_backend_supports_multi_tu_internal_symbol_collisions(tmp_path):
     assert run.returncode == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_i64_call_and_casts(tmp_path):
     source = (
         "long addl(long a, long b) { return a + b; }\n"
@@ -7460,6 +7541,7 @@ def test_self_backend_supports_i64_call_and_casts(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_void_call_and_pointer_store(tmp_path):
     source = (
         "void setp(int *p) { *p = 9; }\n"
@@ -7476,6 +7558,7 @@ def test_self_backend_supports_void_call_and_pointer_store(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_pointer_return_and_load(tmp_path):
     source = (
         "int *id(int *p) { return p; }\n"
@@ -7492,6 +7575,7 @@ def test_self_backend_supports_pointer_return_and_load(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_keeps_byte_local_store_from_corrupting_neighbor_pointer_slot(
     tmp_path,
 ):
@@ -7514,6 +7598,7 @@ def test_self_backend_keeps_byte_local_store_from_corrupting_neighbor_pointer_sl
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_simple_global_scalar(tmp_path):
     source = "int g = 7; int main(void) { return g - 7; }\n"
 
@@ -7527,6 +7612,7 @@ def test_self_backend_supports_simple_global_scalar(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_local_array_indexing(tmp_path):
     source = "int main(void) { int a[2]; a[1] = 4; return a[1] - 4; }\n"
 
@@ -7540,6 +7626,7 @@ def test_self_backend_supports_local_array_indexing(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_simple_struct_field(tmp_path):
     source = (
         "struct S { int x; }; int main(void) { struct S s; s.x = 3; return s.x - 3; }\n"
@@ -7555,6 +7642,7 @@ def test_self_backend_supports_simple_struct_field(tmp_path):
     assert result == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_aarch64_aligned_fixed_block_simd_runtime(tmp_path):
     def copy_probe(size: int) -> str:
         tail_offset = size - 8
@@ -7642,6 +7730,7 @@ entry:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_resolves_forward_referenced_named_types_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7741,6 +7830,7 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
     assert asm_text == "\n"
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_struct_pointer_stride_gep_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7811,8 +7901,9 @@ bb0:
 
     assert "_probe:" in asm_text
     # [53 x [2 x ptr]] index (0, 1, 0) is byte offset 16 from the base; the
-    # destination register is an allocation choice.
-    assert re.search(r"add x\d+, x9, #16", asm_text)
+    # base is read in its argument register and the destination register is
+    # an allocation choice.
+    assert re.search(r"add x\d+, x\d+, #16", asm_text)
 
 
 def test_self_backend_supports_zero_length_external_array_decay_gep_in_ir():
@@ -7838,6 +7929,7 @@ bb0:
     assert re.search(r"add x\d+, x9, x10", asm_text)
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_struct_field_gep_offset_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7866,6 +7958,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_array_global_initializers_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7892,6 +7985,7 @@ bb0:
     assert run.returncode == 6
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_aggregate_zeroinitializer_store_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7914,6 +8008,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_by_value_aggregate_args_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -7954,6 +8049,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_aggregate_return_and_by_value_arg_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8005,6 +8101,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_aggregate_phi_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8085,6 +8182,7 @@ merge:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_literal_aggregate_phi_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8149,6 +8247,7 @@ merge:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_aggregate_zeroinitializer_return_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8180,6 +8279,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_small_aggregate_variadic_stack_arg_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8212,6 +8312,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_inline_gep_call_arg_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8238,6 +8339,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_small_aggregate_fixed_stack_arg_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8279,6 +8381,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_ctlz_cttz_intrinsics_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8312,6 +8415,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_ctpop_intrinsics_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8338,6 +8442,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_copysign_intrinsic_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8361,6 +8466,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_array_alloca_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8385,6 +8491,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_aggregate_zeroinitializer_store_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8405,6 +8512,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_large_aggregate_zero_store_beyond_addr_imm_range_in_ir(
     tmp_path,
 ):
@@ -8427,6 +8535,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_gep_with_large_element_size_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -8452,6 +8561,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_global_ptr_initializer_with_nonzero_gep_offset_in_ir(
     tmp_path,
 ):
@@ -8565,7 +8675,7 @@ bb0:
     asm_text = emit_aarch64_darwin_asm(ir_text)
 
     assert "_probe:" in asm_text
-    assert "fneg d11, d9" in asm_text
+    assert "fneg d19, d17" in asm_text
 
 
 def test_self_backend_aarch64_forwards_adjacent_fp_stack_store_load():
@@ -8584,10 +8694,10 @@ bb0:
     asm_text = emit_aarch64_darwin_asm(ir_text)
     lines = asm_text.splitlines()
 
-    assert "  fmov d9, d11" in lines
+    assert "  fmov d17, d19" in lines
     assert not any(
-        lines[index].startswith("  stur d11, [x29, #-")
-        and lines[index + 1].startswith("  ldur d9, [x29, #-")
+        lines[index].startswith("  stur d19, [x29, #-")
+        and lines[index + 1].startswith("  ldur d17, [x29, #-")
         for index in range(len(lines) - 1)
     )
 
@@ -8651,6 +8761,25 @@ no:
     assert any(line.startswith("  sturb w11, [x29, #-") for line in lines)
     assert any(line.startswith("  ldurb w9, [x29, #-") for line in lines)
     assert any(line.startswith("  b.ge ") for line in lines)
+    # The condition is also used on the yes edge. Keep the store, its
+    # later load, and the scratch definition while branching on CMP's NZCV.
+    compare = lines.index("  cmp x0, x1")
+    store = lines[compare + 2]
+    assert store.startswith("  sturb w11, [x29, #-")
+    assert lines[compare + 1:compare + 5] == [
+        "  cset w11, lt", store, "  and w9, w11, #0xff", "  b.ge L_main_no",
+    ]
+    yes, no = lines.index("L_main_yes:"), lines.index("L_main_no:")
+    assert compare + 4 < yes < no
+    assert store.replace("sturb w11", "ldurb w9") in lines[yes:no]
+    # The returned zext is computed straight into w0 (returned values hold x0).
+    assert "  and w0, w9, #1" in lines[yes:no]
+    assert "  movz w0, #0" in lines[no:]
+
+    # A genuinely direct test of the CSET register still gets b.ge,
+    # without sacrificing the store needed by the second use.
+    direct = ["  cmp x0, x1", "  cset w11, lt", store, "  cbz w11, L_main_no"]
+    assert _fold_cset_zero_branch(direct) == [*direct[:3], "  b.ge L_main_no"]
 
 
 def test_self_backend_aarch64_forwards_one_intervening_stack_store_load(monkeypatch):
@@ -8804,9 +8933,14 @@ next:
     assert "L_main_next:" in drop_lines
     assert "  b L_main_next" not in drop_lines
 
+    # Plain local labels emit no code: the branch still targets the next
+    # instruction. A stack-map label in between keeps it.
     assert _drop_fallthrough_uncond_branches(
         ["  b L_target", "L_other:", "L_target:"]
-    ) == ["  b L_target", "L_other:", "L_target:"]
+    ) == ["L_other:", "L_target:"]
+    assert _drop_fallthrough_uncond_branches(
+        ["  b L_target", "L_pcc_smap_1_2:", "L_target:"]
+    ) == ["  b L_target", "L_pcc_smap_1_2:", "L_target:"]
 
 
 def test_self_backend_aarch64_folds_conditional_branch_to_fallthrough_pair():
@@ -9251,6 +9385,8 @@ def test_self_backend_aarch64_folds_dead_mov_compare_source():
 
 
 def test_self_backend_aarch64_folds_dead_mov_zero_branch_source():
+    # The branch can read the original source, but its absent target might
+    # read x10. Scratch-register ABI status does not imply dead at an edge.
     assert _fold_mov_zero_branch_source(
         [
             "  mov w10, w9",
@@ -9258,6 +9394,7 @@ def test_self_backend_aarch64_folds_dead_mov_zero_branch_source():
             "  b L_true",
         ]
     ) == [
+        "  mov w10, w9",
         "  cbz w9, L_false",
         "  b L_true",
     ]
@@ -9269,6 +9406,7 @@ def test_self_backend_aarch64_folds_dead_mov_zero_branch_source():
             "  ret",
         ]
     ) == [
+        "  mov w10, w9",
         "  cbnz w9, L_true",
         "  ret",
     ]
@@ -9371,6 +9509,8 @@ def test_self_backend_aarch64_folds_dead_mov_mov_chain():
             "  movz w10, #5, lsl #0",
         ]
     ) == [
+        # Unlike MOV X9, X9 this 32-bit write clears X9[63:32].
+        "  mov w9, w9",
         "  movz w10, #5, lsl #0",
     ]
 
@@ -9423,6 +9563,8 @@ def test_self_backend_aarch64_folds_zero_test_branch():
             "L_fallthrough:",
         ]
     ) == [
+        # The taken target is not in this fragment. It may observe x10.
+        "  movz w10, #0",
         "  b L_done",
         "L_fallthrough:",
     ]
@@ -9459,6 +9601,7 @@ def test_self_backend_aarch64_folds_zero_test_branch():
     ]
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_unordered_fcmp_semantics_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9509,6 +9652,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_ordered_fcmp_semantics_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9535,6 +9679,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_narrow_negative_constant_zext_and_switch_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9573,6 +9718,7 @@ fail_switch:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_signed_narrow_icmp_after_load_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9602,6 +9748,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_signed_narrow_division_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9692,6 +9839,7 @@ bb0:
     assert "movz x0, #0" in asm_text
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_runs_simple_varargs_stack_lowering_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9734,6 +9882,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_local_string_literal(tmp_path):
     source = 'int main(void) { char *s = "hi"; return s[0] - 104; }\n'
 
@@ -9747,6 +9896,7 @@ def test_self_backend_supports_local_string_literal(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_global_string_pointer_init(tmp_path):
     source = 'char *s = "hi"; int main(void) { return s[1] - 105; }\n'
 
@@ -9760,6 +9910,7 @@ def test_self_backend_supports_global_string_pointer_init(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_double_call_and_int_casts(tmp_path):
     source = (
         "double sum2(int a, int b) { return (double)a + (double)b; }\n"
@@ -9776,6 +9927,7 @@ def test_self_backend_supports_double_call_and_int_casts(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_float_call_and_int_casts(tmp_path):
     source = (
         "float sum2f(int a, int b) { return (float)a + (float)b; }\n"
@@ -9792,6 +9944,7 @@ def test_self_backend_supports_float_call_and_int_casts(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_double_compare(tmp_path):
     source = (
         "int gt2(int a, int b) { double da = (double)a; double db = (double)b; return da > db; }\n"
@@ -9808,6 +9961,7 @@ def test_self_backend_supports_double_compare(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_indirect_function_pointer_call(tmp_path):
     source = (
         "typedef int (*binop_t)(int, int);\n"
@@ -9826,6 +9980,7 @@ def test_self_backend_supports_indirect_function_pointer_call(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_fixed_stack_args_beyond_x7(tmp_path):
     source = (
         "int pick9(int a, int b, int c, int d, int e, int f, int g, int h, int i) { return i; }\n"
@@ -9842,6 +9997,7 @@ def test_self_backend_supports_fixed_stack_args_beyond_x7(tmp_path):
     assert result == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_materializes_large_local_stack_slots_in_ir(tmp_path):
     ir_text = """
 target triple = "arm64-apple-darwin23.6.0"
@@ -9865,6 +10021,7 @@ entry:
     assert run.returncode == 42
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_large_struct_assignment_by_memory_copy(tmp_path):
     source = (
         "struct Triple { long a; long b; long c; };\n"
@@ -9887,6 +10044,8 @@ def test_self_backend_supports_large_struct_assignment_by_memory_copy(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_global_data_symbol(tmp_path):
     helper_obj = tmp_path / "helper_global.o"
     _compile_native_helper("int extg = 7;\n", helper_obj)
@@ -9910,6 +10069,7 @@ def test_self_backend_supports_external_global_data_symbol(tmp_path):
     assert run.returncode == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_small_struct_argument_by_value(tmp_path):
     source = (
         "struct Pair { int a; int b; };\n"
@@ -9927,6 +10087,7 @@ def test_self_backend_supports_small_struct_argument_by_value(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_small_struct_return_by_value(tmp_path):
     source = (
         "struct Pair { int a; int b; };\n"
@@ -9944,6 +10105,7 @@ def test_self_backend_supports_small_struct_return_by_value(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_single_word_struct_return_by_value(tmp_path):
     source = (
         "struct One { int a; };\n"
@@ -9961,6 +10123,7 @@ def test_self_backend_supports_single_word_struct_return_by_value(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_two_register_struct_argument_by_value(tmp_path):
     source = (
         "struct Pair64 { long a; long b; };\n"
@@ -9978,6 +10141,7 @@ def test_self_backend_supports_two_register_struct_argument_by_value(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_two_register_struct_return_by_value(tmp_path):
     source = (
         "struct Quad { int a; int b; int c; int d; };\n"
@@ -9995,6 +10159,7 @@ def test_self_backend_supports_two_register_struct_return_by_value(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_partial_tail_two_register_struct_argument_by_value(
     tmp_path,
 ):
@@ -10014,6 +10179,7 @@ def test_self_backend_supports_partial_tail_two_register_struct_argument_by_valu
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_supports_partial_tail_two_register_struct_return_by_value(
     tmp_path,
 ):
@@ -10033,6 +10199,8 @@ def test_self_backend_supports_partial_tail_two_register_struct_return_by_value(
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_mixed_aggregate_and_scalar_call_boundary(
     tmp_path,
 ):
@@ -10062,6 +10230,8 @@ def test_self_backend_supports_external_mixed_aggregate_and_scalar_call_boundary
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_mixed_aggregate_and_fp_call_boundary(tmp_path):
     helper_obj = tmp_path / "helper_fp.o"
     _compile_native_helper(
@@ -10089,6 +10259,8 @@ def test_self_backend_supports_external_mixed_aggregate_and_fp_call_boundary(tmp
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_two_aggregate_call_boundary(tmp_path):
     helper_obj = tmp_path / "helper_two_agg.o"
     _compile_native_helper(
@@ -10116,6 +10288,8 @@ def test_self_backend_supports_external_two_aggregate_call_boundary(tmp_path):
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_aggregate_then_pointer_call_boundary(tmp_path):
     helper_obj = tmp_path / "helper_agg_ptr.o"
     _compile_native_helper(
@@ -10143,6 +10317,8 @@ def test_self_backend_supports_external_aggregate_then_pointer_call_boundary(tmp
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_partial_tail_aggregate_return_boundary(
     tmp_path,
 ):
@@ -10172,6 +10348,8 @@ def test_self_backend_supports_external_partial_tail_aggregate_return_boundary(
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_two_register_aggregate_return_boundary(
     tmp_path,
 ):
@@ -10201,6 +10379,8 @@ def test_self_backend_supports_external_two_register_aggregate_return_boundary(
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_heterogeneous_aggregate_call_boundary(tmp_path):
     helper_obj = tmp_path / "helper_pair_triple.o"
     _compile_native_helper(
@@ -10230,6 +10410,8 @@ def test_self_backend_supports_external_heterogeneous_aggregate_call_boundary(tm
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_external_aggregate_return_to_external_call_chain(
     tmp_path,
 ):
@@ -10261,6 +10443,8 @@ def test_self_backend_supports_external_aggregate_return_to_external_call_chain(
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_external_partial_tail_return_to_external_call(
     tmp_path,
 ):
@@ -10292,6 +10476,8 @@ def test_self_backend_supports_nested_external_partial_tail_return_to_external_c
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_external_mixed_shape_aggregate_transition(
     tmp_path,
 ):
@@ -10327,6 +10513,8 @@ def test_self_backend_supports_nested_external_mixed_shape_aggregate_transition(
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_external_partial_tail_return_to_fp_boundary(
     tmp_path,
 ):
@@ -10358,6 +10546,8 @@ def test_self_backend_supports_nested_external_partial_tail_return_to_fp_boundar
     assert result == 0
 
 
+@pytest.mark.xdist_group(name="darwin-external-abi-compiler")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_supports_nested_external_partial_tail_return_to_pointer_boundary(
     tmp_path,
 ):
@@ -10407,6 +10597,7 @@ bb0:
     assert "  csel x13, x10, x11, ne" in asm_text
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_self_backend_float_nan_constant_keeps_nan_bits_in_ir(tmp_path):
     # LLVM writes a floating constant with no exact decimal form as the DOUBLE
     # bit pattern even for a `float` operand. The indexed materializer used to
@@ -10442,6 +10633,7 @@ bb0:
     assert run.returncode == 0
 
 
+@pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_runs_c_float_nan_builtin_as_math_h_nan(tmp_path):
     # `NAN` in utils/fake_libc_include/math.h expands to `__builtin_nanf("")`
     # and `isnan` to `__builtin_isnan`; the own preprocessor drops system

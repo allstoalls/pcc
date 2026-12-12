@@ -80,21 +80,9 @@ class BuiltinTypeAttrLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
             pending = self._new_slot_call_root("getattr.exception")
             roots.append(pending)
-            attribute_error = None
-            if default is not None:
-                attribute_error = self._new_slot_call_root("getattr.attribute_error")
-                roots.append(attribute_error)
             cleanup = self._slot_call_cleanup_block(tuple(roots), target)
             self._try_err_block = cleanup
             self._cpy_operand_cleanup_block = cleanup
-            if attribute_error is not None:
-                # Copy the authoritative builtin cache, independent of a
-                # user's binding named AttributeError. Prime before lookup
-                # so cache allocation cannot replace its pending exception.
-                self.builder.call(self.runtime["py_exc_builtin_class"], [ir.Constant(_I64, 6)])
-                self._emit_post_call_err_check(expr.span)
-                cache = self.builder.call(self.runtime["py_subs_exc_cache_slot"], [ir.Constant(_I64, 6)])
-                self._slot_call_copy_source(attribute_error, cache, span=expr.span)
             if name_root is not None:
                 # Validate only after every source argument has run. A name
                 # is a native string value, never an implicit str() coercion.
@@ -119,10 +107,8 @@ class BuiltinTypeAttrLoweringMixin:
                 # The C string is an interior pointer. Keep its string owner
                 # leased through lookup, including receiver lease acquisition,
                 # user callbacks and publication of the returned object.
-                name_token = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_acquire"],
-                    [self._as_gc_ptr(name_root)], name=self._fresh("getattr.name.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                name_token = ir.Constant(_I64, 0)
                 self._slot_call_check_status(name_token, "getattr name lease", expr.span)
                 self._try_err_block = self._slot_call_cleanup_block(
                     (), cleanup, ((name_root, name_token),),
@@ -135,16 +121,22 @@ class BuiltinTypeAttrLoweringMixin:
             # The shared producer immediately stores the NEW result in the
             # output root, then transfers TLS into pending before releasing
             # argument leases. No raw result crosses a check or finalizer.
-            self._slot_call_runtime_call(
-                "py_obj_getattr", (receiver,), result_slot=output,
-                suffix_args=(name_ptr,), span=expr.span, exception_slot=pending,
-            )
-            if name_root is not None:
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"],
-                    [self._as_gc_ptr(name_root), name_token],
-                    name=self._fresh("getattr.name.release"),
+            if default is not None:
+                # A proven ordinary miss returns a new reference to the
+                # already evaluated default, without manufacturing an
+                # AttributeError. Real user exceptions still use pending.
+                self._slot_call_runtime_call(
+                    "py_obj_getattr_with_default", (receiver, default), result_slot=output,
+                    suffix_args=(name_ptr,), span=expr.span, exception_slot=pending,
                 )
+            else:
+                self._slot_call_runtime_call(
+                    "py_obj_getattr", (receiver,), result_slot=output,
+                    suffix_args=(name_ptr,), span=expr.span, exception_slot=pending,
+                )
+            if name_root is not None:
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 self._try_err_block = cleanup
                 self._cpy_operand_cleanup_block = cleanup
                 self._slot_call_check_status(released, "getattr name lease release", expr.span)
@@ -159,8 +151,19 @@ class BuiltinTypeAttrLoweringMixin:
             )
             self.builder.position_at_end(failed)
             if default is not None:
+                # A real AttributeError or subclass can only exist after its
+                # immortal builtin class has been published. Read the
+                # authoritative cache slot only on this error edge, without
+                # lazily creating a class while the selecting error is live.
+                # A NULL cache is a nonmatch, as py_exc_matches specifies.
+                cache = self.builder.call(
+                    self.runtime["py_subs_exc_cache_slot"], [ir.Constant(_I64, 6)],
+                )
+                cache_slot = self.builder.bitcast(
+                    cache, _CSTR.as_pointer(), name=self._fresh("getattr.error.cache"),
+                )
                 matched = self._slot_call_runtime_call(
-                    "py_exc_matches", (pending, attribute_error), span=expr.span,
+                    "py_exc_matches", (pending, cache_slot), span=expr.span,
                 )
                 use_default = self.current_function.append_basic_block(self._fresh("getattr.use_default"))
                 propagate = self.current_function.append_basic_block(self._fresh("getattr.propagate"))
@@ -186,6 +189,11 @@ class BuiltinTypeAttrLoweringMixin:
             self.builder.call(
                 self.module.globals["py_tls_exc_swap_slot"], [self._as_gc_ptr(pending)],
             )
+            # The parked error left the runtime call without this frame.
+            frame_exc = self.builder.call(
+                self.runtime["py_current_exception"], [], name=self._fresh("getattr.frame.exc"),
+            )
+            self._emit_exception_frame(frame_exc, expr.span)
             self.builder.branch(cleanup)
             self.builder.position_at_end(present)
             invalid_result = self.current_function.append_basic_block(self._fresh("getattr.invalid_result"))
@@ -197,8 +205,8 @@ class BuiltinTypeAttrLoweringMixin:
                 invalid_result, valid_result,
             )
             self.builder.position_at_end(invalid_result)
-            # We use the raising lookup ABI for both arities. NULL without a
-            # pending exception is a broken producer, not an attribute miss.
+            # Both ABIs return an owned object for an admitted result.
+            # Bare NULL without an exception is still a broken producer.
             self._emit_builtin_exception_and_branch(
                 "RuntimeError", "getattr returned NULL without setting an exception", expr.span,
             )
@@ -343,10 +351,15 @@ class BuiltinTypeAttrLoweringMixin:
             expr.args[1],
             "delattr.name",
         )
-        self.builder.call(
+        status = self.builder.call(
             self.runtime["py_obj_delattr"],
             [obj, name_ptr],
             name=self._fresh("delattr.rc"),
+        )
+        self._emit_attribute_error_if_status_failed(
+            status,
+            "attribute",
+            expr.span,
         )
         return self._emit_none_literal()
 
@@ -364,7 +377,7 @@ class BuiltinTypeAttrLoweringMixin:
             # exact NEW-reference ABI before any user attribute override.
             return self._emit_owned_unary_runtime_call(expr, "py_type_builtin")
         obj_val = self._emit_as_object(expr.args[0])
-        if obj_val in getattr(self, "_cpy_values", ()):
+        if obj_val in self._cpy_values:
             self._guard_cpy_value_not_null(obj_val)
             obj_owned = self._cpy_value_is_owned(obj_val)
             cpy_name = self._ptr_to_cstr(
@@ -407,7 +420,7 @@ class BuiltinTypeAttrLoweringMixin:
             return dunder
         obj = self._emit_expr(arg)
         # CPython-backed value: dispatch through py_cpy_len (PyObject_Length).
-        if obj in getattr(self, "_cpy_values", ()):
+        if obj in self._cpy_values:
             self._guard_cpy_value_not_null(obj)
             result = self.builder.call(
                 self.runtime["py_cpy_len"],
@@ -477,7 +490,7 @@ class BuiltinTypeAttrLoweringMixin:
             return self._emit_owned_text_conversion(expr, "py_obj_str")
         if isinstance(arg.ty, StrType):
             v = self._emit_expr(arg)
-            if v in getattr(self, "_cpy_values", ()):
+            if v in self._cpy_values:
                 self._guard_cpy_value_not_null(v)
                 result = self.builder.call(
                     self.runtime["py_cpy_to_pcc_str"],
@@ -495,7 +508,7 @@ class BuiltinTypeAttrLoweringMixin:
             return self._gc_retain(v, name=self._fresh("str.retain"))
         if self._expr_looks_cpython(arg):
             v = self._emit_expr(arg)
-            if v in getattr(self, "_cpy_values", ()):
+            if v in self._cpy_values:
                 self._guard_cpy_value_not_null(v)
                 result = self.builder.call(
                     self.runtime["py_cpy_to_pcc_str"],
@@ -523,82 +536,13 @@ class BuiltinTypeAttrLoweringMixin:
             name=self._fresh("obj.str.resolve"),
         )
 
-    def _emit_enumerate_builtin(self, expr: Call) -> Optional[ir.Value]:
-        """Value-position ``enumerate(iterable[, start])`` -> eager
-        (index, item) tuple list via the C-only ``py_enumerate_list``
-        helper (the for-loop form never reaches here — for
-        normalization desugars it to a counter). Returns None for
-        shapes this lowering does not cover so the caller falls
-        through unchanged.
-
-        The list is published straight into the caller's output root (or a
-        root of its own) and the iterable is an owned slot-call operand, as
-        in ``_emit_reversed_builtin``: ``list(enumerate(xs))`` hands its
-        operand slot to this producer, and an owned temporary iterable is
-        released with the operand roots."""
-        start_expr = None
-        if len(expr.args) == 1 and not expr.kwargs:
-            pass
-        elif len(expr.args) == 2 and not expr.kwargs:
-            start_expr = expr.args[1]
-        elif (
-            len(expr.args) == 1
-            and len(expr.kwargs) == 1
-            and expr.kwargs[0][0] == "start"
-        ):
-            start_expr = expr.kwargs[0][1]
-        else:
-            return None
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        sink = self._slot_call_result_sink(expr)
-        output = sink
-        roots = []
-        if output is None:
-            output = self._new_slot_call_root("enumerate.result")
-            roots.append(output)
-        try:
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            source = self._emit_slot_call_operand(expr.args[0], "enumerate.source")
-            roots.append(source)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            if start_expr is not None:
-                start_val = self._emit_expr_as_i64(start_expr)
-            else:
-                start_val = ir.Constant(_I64, 0)
-            # py_obj_iter raises TypeError for non-iterables; iteration can
-            # propagate pending exceptions.
-            self._slot_call_runtime_call(
-                "py_enumerate_list", (source,), result_slot=output,
-                suffix_args=(start_val,), span=getattr(expr, "span", None),
-            )
-            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
-            if sink is None:
-                return self._take_slot_call_root(output)
-            return self.builder.load(output, name=self._fresh("enumerate.current"))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
-
-    # Encoding-name sets mirror the ``str.encode`` lowering in
-    # ``string_method_lowering.py`` so the two-arg ``bytes``/``bytearray``
-    # constructors accept exactly the encodings the encode helpers already
-    # cover natively; every other encoding falls through to libpython.
-    _UTF8_ENCODING_NAMES = ("utf-8", "utf8", "UTF-8", "UTF8")
-    _LATIN1_ENCODING_NAMES = ("latin-1", "latin1")
-
     def _bytes_encoding_helper_for_arg(self, encoding_expr: Expr) -> Optional[str]:
-        """Return the runtime encode helper name for a ``bytes(str, encoding)``
-        encoding literal, or ``None`` when the encoding is dynamic / unsupported
-        (caller then falls through to the libpython fallback)."""
+        """Select a direct encoder for literal bytes/bytearray constructor arguments."""
         if not isinstance(encoding_expr, StrLit):
             return None
-        if encoding_expr.value in self._UTF8_ENCODING_NAMES:
+        if encoding_expr.value in ("utf-8", "utf8", "UTF-8", "UTF8"):
             return "py_str_utf8_encode"
-        if encoding_expr.value in self._LATIN1_ENCODING_NAMES:
+        if encoding_expr.value in ("latin-1", "latin1"):
             return "py_str_latin1_encode"
         return None
 
@@ -627,7 +571,7 @@ class BuiltinTypeAttrLoweringMixin:
             )
             self._emit_post_call_err_check(str_expr.span)
             if as_bytearray:
-                encoded_root = self._encode_capture_result_root(result, roots, label + ".encoded")
+                encoded_root = self._encode_capture_result_root(result, label + ".encoded")
                 roots.append(encoded_root)
                 leases = self._encode_acquire_root_leases(
                     roots, target, str_expr.span, tuple(leases), 1,
@@ -637,7 +581,7 @@ class BuiltinTypeAttrLoweringMixin:
                     name=self._fresh(label + ".bytearray"),
                 )
                 self._emit_post_call_err_check(str_expr.span)
-            result_root = self._encode_capture_result_root(result, roots, label + ".result")
+            result_root = self._encode_capture_result_root(result, label + ".result")
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = previous_cpy

@@ -11,6 +11,7 @@ from .self_backend_aarch64_darwin_materialize import materialize_value
 from .self_backend_aarch64_darwin_materialize import materialize_scalar_value_indexed
 from .self_backend_aarch64_darwin_mem import (
     emitted_branch_line,
+    emitted_test_branch_line,
     emitted_compare_register_line,
     emitted_fixed_instruction_line,
     emitted_frame_pair_line,
@@ -18,19 +19,19 @@ from .self_backend_aarch64_darwin_mem import (
 from .self_backend_aarch64_darwin_regalloc import (
     aarch64_zero_test_operand,
     allocated_scalar_register_indexed,
+    callee_saved_registers_enabled,
     callee_saved_area_size,
-    emit_callee_saved_loads,
+    emit_callee_saved_frame,
 )
 from .self_backend_aarch64_darwin_ops import aarch64_cc, aarch64_inverse_cc
 from .self_backend_aarch64_darwin_regs import (
     emit_add_offset,
     emit_const_to_reg,
     emit_const_to_reg_bits,
-    emit_stack_adjust,
 )
 from .self_backend_aarch64_darwin_symbols import block_edge_label, block_label
-from .self_backend_ir import I1, ParsedFunction, TypeDesc
-from .self_backend_kernel import IndexedFunctionKernel
+from .self_backend_ir import I1, PARSED_INSTRUCTION_KIND_ICMP, ParsedFunction, TypeDesc
+from .self_backend_kernel import TYPE_KIND_INT, IndexedFunctionKernel
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_value_arena import CompilerInt2, CompilerInt4, CompilerIntArena
 
@@ -47,9 +48,7 @@ def emit_epilogue(func: ParsedFunction) -> list[str]:
         return [emitted_fixed_instruction_line("ret")]
     total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
     lines = _restore_fixed_frame_sp(func, total_frame)
-    lines.extend(emit_callee_saved_loads(func))
-    if total_frame:
-        lines.extend(emit_stack_adjust(total_frame))
+    lines.extend(emit_callee_saved_frame(func, True))
     lines.append(emitted_frame_pair_line(True))
     # Reverse-edge protection: authenticate the signed LR before returning. When
     # branch protection is on this emits ``autiasp`` + ``ret`` (SP is the same
@@ -68,9 +67,7 @@ def emit_tail_epilogue(func: ParsedFunction, target: str) -> list[str]:
         return [emitted_branch_line("b", target)]
     total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
     lines = _restore_fixed_frame_sp(func, total_frame)
-    lines.extend(emit_callee_saved_loads(func))
-    if total_frame:
-        lines.extend(emit_stack_adjust(total_frame))
+    lines.extend(emit_callee_saved_frame(func, True))
     lines.append(emitted_frame_pair_line(True))
     if branch_protection_enabled():
         lines.append(emitted_fixed_instruction_line("autiasp"))
@@ -140,6 +137,45 @@ def emit_cond_branch_terminator(
     return lines
 
 
+def _spilled_terminal_icmp_flags(
+    func: ParsedFunction, kernel: IndexedFunctionKernel, block_id: int, condition_ref: int,
+) -> str:
+    """NZCV for an immediately preceding scalar compare with a live i1 spill.
+
+    This does not grant the exclusive-use optimization: keep the original
+    CSET, byte spill, and condition load (including its register write).
+    The small frame-slot form uses only STURB/LDURB; neither changes flags.
+    An inline edge or a different last instruction is never evidence.
+    """
+    if condition_ref < 0 or not func.indexed_slot_projection or func.is_vararg:
+        return ""
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    if block.second < 1:
+        return ""
+    last = block.first + block.second - 1
+    metadata: CompilerInt4 = kernel.instruction_metadata_by_id(last)
+    if metadata.first != PARSED_INSTRUCTION_KIND_ICMP:
+        return ""
+    fact: CompilerInt4 = kernel.instruction_fact_by_id(last)
+    if fact.first != condition_ref:
+        return ""
+    edges: CompilerInt2 = kernel.inline_error_edge_span(block_id)
+    if edges.second or not callee_saved_registers_enabled():
+        return ""
+    # Scope the proof to the production scalar spill form, not register,
+    # rematerialized, alloca, or synthesized large-offset addressing.
+    slot = kernel.value_slot_id(condition_ref)
+    if slot < 0 or kernel.value_register(condition_ref) is not None:
+        return ""
+    if kernel.alloca_offset(condition_ref) >= 0 or not 0 <= kernel.slot_offset(slot) <= 255:
+        return ""
+    cmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+    kind: CompilerInt4 = kernel.type_header(cmp.second)
+    if kind.first != TYPE_KIND_INT or kind.second not in (32, 64):
+        return ""
+    return kernel.call_texts[cmp.first]
+
+
 def emit_cond_branch_terminator_indexed(
     func: ParsedFunction,
     *,
@@ -177,6 +213,7 @@ def emit_cond_branch_terminator_indexed(
     false_prep = block_edge_label(func.name, block_name, false_target)
     fused_predicate = ""
     zero_register = ""
+    test_bit = -1
     if condition_ref >= 0 and condition_ref in func.aarch64_fused_branch_values:
         # The block ends with the compare that defines the condition; it left
         # its result in the flags (see _fusable_branch_conditions).
@@ -187,6 +224,20 @@ def emit_cond_branch_terminator_indexed(
         icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
         fused_predicate = kernel.call_texts[icmp.first]
         zero_operand = aarch64_zero_test_operand(kernel, icmp)
+        if condition_ref in func.aarch64_test_predicates:
+            # The compare emitted ``tst``: branch on Z, not on a register.
+            fused_predicate = func.aarch64_test_predicates[condition_ref]
+            zero_operand = -1
+            test_mask = func.aarch64_test_masks[condition_ref]
+            if (test_mask & (test_mask - 1)) == 0:
+                # One bit: the compare left the tested value in its
+                # register and the branch is ``tbz``/``tbnz`` on that bit.
+                test_source = func.aarch64_test_sources[condition_ref]
+                test_register = allocated_scalar_register_indexed(kernel, test_source, icmp.second)
+                if test_register < 0:
+                    test_register = 9
+                zero_register = reg_name_indexed(kernel, icmp.second, test_register)
+                test_bit = test_mask.bit_length() - 1
         if zero_operand >= 0:
             register = allocated_scalar_register_indexed(kernel, zero_operand, icmp.second)
             if register < 0:
@@ -203,6 +254,10 @@ def emit_cond_branch_terminator_indexed(
             module_symbols,
             value_id=condition_ref,
         )
+        if len(lines) == 1:
+            fused_predicate = _spilled_terminal_icmp_flags(
+                func, kernel, block_id, condition_ref,
+            )
     # Direct instruction capture records each emitted instruction when its
     # helper is called and the native sink consumes those records in line
     # order, so every helper below is called in output order.  The shape is
@@ -228,15 +283,15 @@ def emit_cond_branch_terminator_indexed(
         return lines
     if direct_targets and not true_has_phis and not false_has_phis:
         if true_target_id == next_block_id:
-            lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register))
+            lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register, test_bit))
         elif false_target_id == next_block_id:
-            lines.append(_cond_branch_line(fused_predicate, True, true_label, zero_register))
+            lines.append(_cond_branch_line(fused_predicate, True, true_label, zero_register, test_bit))
         else:
-            lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register))
+            lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register, test_bit))
             lines.append(emitted_branch_line("b", true_label))
         return lines
     if direct_targets and not false_has_phis:
-        lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register))
+        lines.append(_cond_branch_line(fused_predicate, False, false_label, zero_register, test_bit))
         lines.extend(
             emit_phi_assignments(
                 func,
@@ -249,7 +304,7 @@ def emit_cond_branch_terminator_indexed(
             lines.append(emitted_branch_line("b", true_label))
         return lines
     if direct_targets and not true_has_phis:
-        lines.append(_cond_branch_line(fused_predicate, True, true_label, zero_register))
+        lines.append(_cond_branch_line(fused_predicate, True, true_label, zero_register, test_bit))
         lines.extend(
             emit_phi_assignments(
                 func,
@@ -266,7 +321,7 @@ def emit_cond_branch_terminator_indexed(
         # conditional branch targets the local edge label right after the
         # false edge, which is in range for a function of any size.
         true_prep = block_edge_label(func.name, block_name, true_target)
-        lines.append(_cond_branch_line(fused_predicate, True, true_prep, zero_register))
+        lines.append(_cond_branch_line(fused_predicate, True, true_prep, zero_register, test_bit))
         lines.extend(
             emit_phi_assignments(
                 func,
@@ -286,7 +341,7 @@ def emit_cond_branch_terminator_indexed(
             )
         )
         return lines
-    lines.append(_cond_branch_line(fused_predicate, False, false_prep, zero_register))
+    lines.append(_cond_branch_line(fused_predicate, False, false_prep, zero_register, test_bit))
     lines.extend(
         emit_phi_assignments(
             func,
@@ -310,12 +365,17 @@ def emit_cond_branch_terminator_indexed(
     return lines
 
 
-def _cond_branch_line(fused_predicate: str, branch_when: bool, label: str, zero_register: str = "") -> str:
+def _cond_branch_line(fused_predicate: str, branch_when: bool, label: str,
+                      zero_register: str = "", test_bit: int = -1) -> str:
     """Branch to ``label`` when the condition equals ``branch_when``.
 
     A fused compare left its predicate in the flags; otherwise the i1 was
-    materialized in w9.
+    materialized in w9.  With ``test_bit`` the condition is that one bit of
+    ``zero_register``: "eq" holds when it is clear (``tbz``).
     """
+    if zero_register and test_bit >= 0:
+        mnemonic = "tbz" if branch_when == (fused_predicate == "eq") else "tbnz"
+        return emitted_test_branch_line(mnemonic, label, zero_register, test_bit)
     if zero_register:
         mnemonic = "cbz" if branch_when == (fused_predicate == "eq") else "cbnz"
         return emitted_branch_line(mnemonic, label, zero_register)
@@ -403,6 +463,7 @@ def emit_inline_error_stub_indexed(
         kernel.alloca_offset(landing_slot),
         9,
         store=True,
+        func=func,
     ))
     lines.append(emitted_branch_line("b", block_label(func.name, target_name)))
     return lines
@@ -542,4 +603,4 @@ def emit_switch_terminator_indexed(
 
 
 def emit_unreachable_terminator() -> list[str]:
-    return ["  brk #0"]
+    return [emitted_fixed_instruction_line("brk #0")]

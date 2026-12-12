@@ -1,0 +1,44 @@
+"""Do not change any historical reference hashes when adding scalar decoding."""
+from pathlib import Path
+import hashlib
+import pytest
+from tests.elf_direct_rela_preimage import (
+    BASE_SHA256 as DIRECT_BASE, OWNER_SHA256 as DIRECT_OWNER,
+    GUARD, ROW_SENTINEL, CURSOR_SETUP, CURSOR_CLEANUP, without_direct_rela_span,
+)
+from tests.elf_scalar_validation_preimage import (
+    BASE_OWNER_SHA256, OWNER_SHA256, REVERSE_EDITS, without_scalar_validation,
+)
+from tests.elf_staged_link_preimage import OWNER_SHA256 as STAGED_OWNER
+
+
+def _live_owner():
+    return (Path(__file__).resolve().parents[1] / "pcc/backend/elf_x86_64.py").read_text()
+
+
+def test_direct_rela_inverse_exact():
+    live = _live_owner()
+    assert hashlib.sha256(live.encode()).hexdigest() == DIRECT_OWNER
+    prior = without_direct_rela_span(live)
+    assert hashlib.sha256(prior.encode()).hexdigest() == DIRECT_BASE == OWNER_SHA256
+    assert without_direct_rela_span(prior) == prior
+    for changed in (GUARD, ROW_SENTINEL, CURSOR_SETUP, CURSOR_CLEANUP):
+        assert live.count(changed) == 1
+        with pytest.raises(AssertionError):
+            without_direct_rela_span(live.replace(changed, changed + "\n# drift\n"))
+    with pytest.raises(AssertionError):
+        without_direct_rela_span(live + "\n# unrelated drift\n")
+
+
+def test_scalar_validation_inverse_exact():
+    live = without_direct_rela_span(_live_owner())
+    assert hashlib.sha256(live.encode()).hexdigest() == OWNER_SHA256
+    original = without_scalar_validation(live)
+    assert hashlib.sha256(original.encode()).hexdigest() == BASE_OWNER_SHA256 == STAGED_OWNER
+    assert without_scalar_validation(original) == original
+    for changed, _ in REVERSE_EDITS:
+        assert live.count(changed) == 1
+        with pytest.raises(AssertionError):
+            without_scalar_validation(live.replace(changed, changed + "# drift\n"))
+    with pytest.raises(AssertionError):
+        without_scalar_validation(live + "\n# unrelated drift\n")

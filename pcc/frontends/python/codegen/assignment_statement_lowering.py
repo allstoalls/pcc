@@ -56,6 +56,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.hoist_boxing import _names_read_in_lambdas
 from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 
@@ -206,7 +207,8 @@ def _assign_list_elem(ty):
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
     code = _INPLACE_OP_CODES.get(op)
-    set_update = (isinstance(declared, SetType)
+    # A frozenset has no in-place operators: ``f |= s`` rebinds f to f | s.
+    set_update = (isinstance(declared, SetType) and declared.name != "frozenset"
                   and isinstance(stmt.value.ty, (SetType, DynType))
                   and op in ("|", "&", "-", "^"))
     if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
@@ -317,10 +319,8 @@ def _emit_bounded_tuple_unpack(host, source, items, span, ready):
     """
     previous = host._current_try_err_block()
     saved_cpy = host._cpy_operand_cleanup_block
-    token = host.builder.call(
-        host.runtime["pcc_gc_foreign_lease_acquire"], [host._as_gc_ptr(source)],
-        name=host._fresh("unpack.tuple.lease"),
-    )
+    # One collector: an address lease is token 0 and its release answers 0.
+    token = ir.Constant(_I64, 0)
     host._slot_call_check_status(token, "tuple unpack lease", span)
     try:
         host._try_err_block = host._slot_call_cleanup_block((), previous, ((source, token),))
@@ -363,10 +363,8 @@ def _emit_bounded_tuple_unpack(host, source, items, span, ready):
         matched.add_incoming(ir.Constant(_I1, 0), tagged)
         matched.add_incoming(ir.Constant(_I1, 0), sized)
         matched.add_incoming(ir.Constant(_I1, 1), extracted)
-        released = host.builder.call(
-            host.runtime["pcc_gc_foreign_lease_release"], [host._as_gc_ptr(source), token],
-            name=host._fresh("unpack.tuple.unlease"),
-        )
+        # One collector: an address lease is token 0 and its release answers 0.
+        released = ir.Constant(_I64, 0)
         # The source lease is consumed on both edges. Never release it again
         # if the release status or pending Python exception needs cleanup.
         host._try_err_block = previous
@@ -462,7 +460,7 @@ def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
             )
         host.builder.branch(generic_ready)
         host.builder.position_at_end(iterate)
-        host._slot_call_runtime_call("py_obj_iter", (source,), result_slot=iterator, span=stmt.span)
+        host._slot_call_runtime_call("py_obj_unpack_iter", (source,), result_slot=iterator, span=stmt.span)
         host.builder.call(host.runtime["py_exc_builtin_class"], [ir.Constant(_I64, _STOP_ITERATION_TAG)])
         host._emit_post_call_err_check(stmt.span)
         cache = host.builder.call(host.runtime["py_subs_exc_cache_slot"], [ir.Constant(_I64, _STOP_ITERATION_TAG)])
@@ -627,11 +625,7 @@ class AssignmentStatementLoweringMixin:
         )
         self.env[target.ident] = (alloca, _CSTR, target_ty)
         self.builder.store(ir.Constant(_CSTR, None), alloca)
-        virtual = getattr(self, "_virtual_literal_dict_expr_bindings", None)
-        if virtual is None:
-            self._virtual_literal_dict_expr_bindings = set()
-            virtual = self._virtual_literal_dict_expr_bindings
-        virtual.add(target.ident)
+        self._virtual_literal_dict_expr_bindings.add(target.ident)
         self._cpy_env_flags.pop(target.ident, None)
         self._weak_dict_env_flags.pop(target.ident, None)
         self._weakref_env_flags.pop(target.ident, None)
@@ -866,9 +860,38 @@ class AssignmentStatementLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
+    def _assignment_binds_only_once(self, ident: str) -> bool:
+        """Whether the assignment being lowered is the only statement of its
+        scope that binds ``ident``: only then is a compile-time alias of the
+        assigned value sound."""
+        from pcc.frontends.python.pipeline_exports import scope_binding_counts
+
+        current = self.current_func_def
+        if current is None or ident in self._current_global_names:
+            if hasattr(self, "class_lowering"):
+                counts = self.class_lowering.module_binding_counts()
+            else:
+                counts = scope_binding_counts(self.ast_module.body)
+            return counts.get(ident, 0) <= 1
+        params = [arg.name for arg in current.args]
+        return scope_binding_counts(current.body, params, False).get(ident, 0) <= 1
+
     def _emit_assign_unchecked(self, stmt: Assign) -> None:
+        """Lower ``stmt``; a store or unpack that fails is located at its
+        target, as CPython locates STORE_* and UNPACK_* (the value's own
+        expressions carry their spans)."""
         if len(stmt.targets) != 1:
             return self._emit_chained_assign(stmt)
+        previous_span = self._error_expr_span
+        span = getattr(stmt.targets[0], "span", None)
+        if span is not None and not isinstance(stmt.targets[0], Name):
+            self._error_expr_span = span
+        try:
+            return self._emit_assign_unchecked_lowered(stmt)
+        finally:
+            self._error_expr_span = previous_span
+
+    def _emit_assign_unchecked_lowered(self, stmt: Assign) -> None:
         target = stmt.targets[0]
 
         if len(self._generator_ctx_stack) > 0:
@@ -914,7 +937,7 @@ class AssignmentStatementLoweringMixin:
                             )
                 elif target.obj.ident in self._literal_dict_expr_bindings:
                     self._literal_dict_expr_bindings = {}
-                getattr(self, "_virtual_literal_dict_expr_bindings", set()).discard(
+                self._virtual_literal_dict_expr_bindings.discard(
                     target.obj.ident
                 )
             self._emit_subscript_store(target, stmt.value)
@@ -945,7 +968,7 @@ class AssignmentStatementLoweringMixin:
         elif isinstance(stmt.value, Name):
             literal_dict_expr = self._literal_dict_expr_bindings.get(stmt.value.ident)
         self._literal_dict_expr_bindings.pop(target.ident, None)
-        getattr(self, "_virtual_literal_dict_expr_bindings", set()).discard(
+        self._virtual_literal_dict_expr_bindings.discard(
             target.ident
         )
         if literal_dict_expr is not None:
@@ -960,9 +983,11 @@ class AssignmentStatementLoweringMixin:
             return
 
         typevar_name = self._typing_typevar_name(stmt.value)
-        if typevar_name is not None:
+        if self._typing_compile_time_typevar(target.ident, stmt.value):
+            # A TypeVar over a typing form without a run-time value
+            # (bound=Callable) cannot be built and binds nothing.
             target_ident = target.ident
-            self._typing_typevar_aliases[target_ident] = typevar_name
+            self._typing_typevar_aliases[target_ident] = typevar_name or target_ident
             self._native_builtin_value_aliases.pop(target_ident, None)
             self._native_module_object_aliases.pop(target_ident, None)
             self.env.pop(target_ident, None)
@@ -972,6 +997,10 @@ class AssignmentStatementLoweringMixin:
             self._weak_dict_env_flags.pop(target_ident, None)
             self._weakref_env_flags.pop(target_ident, None)
             return
+        if typevar_name is not None:
+            # ``T = TypeVar("T")`` binds a run-time TypeVar (the owned _typing
+            # module's); the ordinary assignment below stores it.
+            self._typing_typevar_aliases[target.ident] = typevar_name
 
         optional_arg_name = self._typing_optional_arg_name(stmt.value)
         if optional_arg_name is not None:
@@ -1022,8 +1051,7 @@ class AssignmentStatementLoweringMixin:
             self.env.pop(target.ident, None)
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
-            if hasattr(self, "_cpy_env_flags"):
-                self._cpy_env_flags.pop(target.ident, None)
+            self._cpy_env_flags.pop(target.ident, None)
             self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             return
@@ -1031,6 +1059,11 @@ class AssignmentStatementLoweringMixin:
         self._clear_native_builtin_module_alias(target.ident)
 
         builtin_alias_kind = self._native_builtin_value_kind_for_expr(stmt.value)
+        if builtin_alias_kind is not None and not self._assignment_binds_only_once(target.ident):
+            # Another binding (a second branch, an import, a handler's
+            # fallback) can hold a different value when a later read runs,
+            # so the name stays an ordinary variable.
+            builtin_alias_kind = None
         if builtin_alias_kind is not None:
             self._register_native_builtin_value_alias(
                 target.ident,
@@ -1039,8 +1072,7 @@ class AssignmentStatementLoweringMixin:
             self.env.pop(target.ident, None)
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
-            if hasattr(self, "_cpy_env_flags"):
-                self._cpy_env_flags.pop(target.ident, None)
+            self._cpy_env_flags.pop(target.ident, None)
             self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             module_global_alias = target.ident in self._module_globals and (
@@ -1060,10 +1092,7 @@ class AssignmentStatementLoweringMixin:
 
         if getattr(self, "current_func_def", None) is None:
             static_re_flags = self._native_re_static_flags_value(stmt.value)
-            re_flag_aliases = getattr(self, "_native_re_static_flag_aliases", None)
-            if re_flag_aliases is None:
-                self._native_re_static_flag_aliases = {}
-                re_flag_aliases = self._native_re_static_flag_aliases
+            re_flag_aliases = self._native_re_static_flag_aliases
             if static_re_flags is None:
                 re_flag_aliases.pop(target.ident, None)
             else:
@@ -1095,35 +1124,22 @@ class AssignmentStatementLoweringMixin:
                 re_scope_body,
             ):
                 if current_func is None:
-                    re_aliases = getattr(self, "_native_re_compile_aliases", None)
-                    if re_aliases is None:
-                        self._native_re_compile_aliases = {}
-                        re_aliases = self._native_re_compile_aliases
-                    re_aliases[target.ident] = re_compile_alias
+                    self._native_re_compile_aliases[target.ident] = re_compile_alias
                 else:
-                    re_aliases = getattr(
-                        self,
-                        "_native_re_compile_local_aliases",
-                        None,
-                    )
-                    if re_aliases is None:
-                        self._native_re_compile_local_aliases = {}
-                        re_aliases = self._native_re_compile_local_aliases
-                    re_aliases[(id(current_func), target.ident)] = re_compile_alias
+                    self._native_re_compile_local_aliases[
+                        (id(current_func), target.ident)
+                    ] = re_compile_alias
                 self.env.pop(target.ident, None)
                 self.env_class_hint.pop(target.ident, None)
                 self.env_class_object_hint.pop(target.ident, None)
-                if hasattr(self, "_cpy_env_flags"):
-                    self._cpy_env_flags.pop(target.ident, None)
+                self._cpy_env_flags.pop(target.ident, None)
                 self._weak_dict_env_flags.pop(target.ident, None)
                 self._weakref_env_flags.pop(target.ident, None)
                 return
         if current_func is None:
-            getattr(self, "_native_re_compile_aliases", {}).pop(target.ident, None)
+            self._native_re_compile_aliases.pop(target.ident, None)
         else:
-            re_aliases = getattr(self, "_native_re_compile_local_aliases", None)
-            if re_aliases is not None:
-                re_aliases[(id(current_func), target.ident)] = None
+            self._native_re_compile_local_aliases[(id(current_func), target.ident)] = None
 
         if not hasattr(self, "_ir_builder_env_flags"):
             self._ir_builder_env_flags = {}
@@ -1232,7 +1248,7 @@ class AssignmentStatementLoweringMixin:
         forced_exact_int_target = (
             isinstance(target_ty, IntType) and target_ty.name == "int"
         ) and bool(
-            getattr(self, "_exact_int_env_flags", {}).get(target.ident, False)
+            self._exact_int_env_flags.get(target.ident, False)
             or target.ident
             in getattr(self, "_planned_exact_int_local_names", set())
         )
@@ -1259,7 +1275,34 @@ class AssignmentStatementLoweringMixin:
             valueclass_target_ty
         ) and self._is_valueclass_payload_type(stmt.value.ty):
             valueclass_target_ty = stmt.value.ty
-        valueclass_payload = self._emit_valueclass_payload_expr(stmt.value, valueclass_target_ty)
+        # Only a source-annotated local valueclass assignment requests the
+        # guarded native-result join. Inferred valueclass intermediates
+        # (including object slots and object returns) retain the old boxed
+        # import route. The intent is scoped to this exact RHS identity.
+        payload_sinks = getattr(self, "_slot_call_payload_sinks", None)
+        explicit_payload_result = (
+            payload_sinks is not None
+            and self.current_func_def is not None
+            and isinstance(target, Name)
+            and target.ident not in self._current_global_names
+            and stmt.has_value
+            and isinstance(stmt.value, Call)
+            and isinstance(stmt.annotation, ClassType)
+            and isinstance(target_ty, ClassType)
+            and stmt.annotation.valueclass
+            and target_ty.valueclass
+            and stmt.annotation.module == target_ty.module
+            and stmt.annotation.name == target_ty.name
+            and stmt.annotation.fields == target_ty.fields
+            and self._is_valueclass_payload_type(target_ty)
+        )
+        if explicit_payload_result:
+            payload_sinks.append((stmt.value, target_ty))
+        try:
+            valueclass_payload = self._emit_valueclass_payload_expr(stmt.value, valueclass_target_ty)
+        finally:
+            if explicit_payload_result:
+                payload_sinks.pop()
         if valueclass_payload is not None:
             value = valueclass_payload
             local_target_ty = valueclass_target_ty
@@ -1290,6 +1333,23 @@ class AssignmentStatementLoweringMixin:
             value = self._emit_expr(stmt.value)
             local_target_ty = target_ty
 
+        if (
+            value in self._cpy_values
+            and self.current_func_def is not None
+            and target.ident not in self._current_global_names
+        ):
+            lambda_reads = []
+            _names_read_in_lambdas(self.current_func_def.body, (), False, lambda_reads)
+            if target.ident in lambda_reads:
+                # A lambda copies a local bound once when it is created
+                # (hoist_boxing.definitely_bound_capture_locals) and keeps
+                # only native values. Bridge the foreign result here, as the
+                # cell store of a boxed local does, and dispose of its
+                # CPython reference: the local then holds a native owner.
+                value = self._emit_value_as_pcc_object_or_bridge(
+                    value, stmt.value.ty, "lambda.capture.bridge",
+                )
+                self._note_owned_object_value(value)
         rhs_native_file_is_owned = value in self._native_file_values
         if rhs_native_file_is_owned:
             self._native_file_env_flags[target.ident] = True
@@ -1303,14 +1363,10 @@ class AssignmentStatementLoweringMixin:
         # Track "this local holds a CPython PyObject*" so subsequent
         # loads of the variable keep the tag, letting _to_int64 /
         # print / compare dispatch via the libpython helpers.
-        if not hasattr(self, "_cpy_env_flags"):
-            self._cpy_env_flags = {}
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             self._cpy_env_flags[target.ident] = True
         else:
             self._cpy_env_flags.pop(target.ident, None)
-        if not hasattr(self, "_exact_int_env_flags"):
-            self._exact_int_env_flags = {}
 
         # If this is a module-level global (seeded in the first pass),
         # write into the module variable and skip the local alloca
@@ -1343,7 +1399,7 @@ class AssignmentStatementLoweringMixin:
                     )
             else:
                 value = self._coerce(value, stmt.value.ty, declared_ty, stmt.value)
-            if value in getattr(self, "_cpy_values", ()):
+            if value in self._cpy_values:
                 self._cpy_module_flags[target.ident] = True
                 is_cpy_value = True
             else:
@@ -1457,7 +1513,13 @@ class AssignmentStatementLoweringMixin:
                 )
             self._exact_int_env_flags[target.ident] = True
         elif (
-            target.ident in getattr(self, "_planned_object_local_names", set())
+            (target.ident in getattr(self, "_planned_object_local_names", set())
+             # An explicitly object-typed local may already have an owning
+             # frame-map slot without being a mixed-type planner local. The
+             # native float box is NEW here, not a borrowed coerced object.
+             or (isinstance(stmt.value.ty, FloatType)
+                 and not isinstance(value.type, ir.PointerType)
+                 and is_preplanned_owned_local(self, target.ident, alloca)))
             and isinstance(ir_ty, ir.PointerType)
             and self._ir_type_matches(ir_ty, _CSTR)
         ):
@@ -1540,7 +1602,7 @@ class AssignmentStatementLoweringMixin:
             and isinstance(stmt.value, Name)
             and exact_int_name_source_is_borrowed
             and isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
         )
         operand_root_name_copy = False
         if isinstance(stmt.value, Name):
@@ -1553,13 +1615,13 @@ class AssignmentStatementLoweringMixin:
             isinstance(stmt.value, Name)
             and (
                 stmt.value.ident in getattr(self, "_owned_local_names", set())
-                or stmt.value.ident in getattr(self, "_except_binding_names", set())
+                or stmt.value.ident in self._except_binding_names
                 or exact_int_name_copy
                 or operand_root_name_copy
             )
             and isinstance(value.type, ir.PointerType)
             and self._ir_type_matches(ir_ty, _CSTR)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
         ):
             # `except ... as e` stores a retained handler exception but does
             # not register `e` as a normal owned local because handler cleanup
@@ -1595,7 +1657,7 @@ class AssignmentStatementLoweringMixin:
             and is_preplanned_owned_local(self, target.ident, alloca)
             and isinstance(value.type, ir.PointerType)
             and self._ir_type_matches(ir_ty, _CSTR)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
             and not self._expr_returns_unsafe_raw_pointer(stmt.value)
             and not getattr(self, "_suppress_implicit_gc_roots", False)
         ):
@@ -1632,7 +1694,7 @@ class AssignmentStatementLoweringMixin:
                 or (
                     bool(self.loop_stack)
                     and not getattr(self, "_suppress_implicit_gc_roots", False)
-                    and value not in getattr(self, "_cpy_values", ())
+                    and value not in self._cpy_values
                     and self._is_object(stmt.value.ty)
                     and not self._expr_returns_unsafe_raw_pointer(stmt.value)
                 )
@@ -1649,11 +1711,9 @@ class AssignmentStatementLoweringMixin:
             # assignment. store_root_take releases the previous slot value
             # unconditionally; that would consume the caller's reference.
             # Such locals need the normal ownership-flag-guarded replacement.
-            and target.ident not in getattr(
-                self, "_borrowed_gc_rooted_local_names", set()
-            )
+            and target.ident not in self._borrowed_gc_rooted_local_names
             and isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
             and self._ir_type_matches(ir_ty, _CSTR)
         )
         # exact_root_store transfers the fresh value's reference into the slot
@@ -1670,7 +1730,7 @@ class AssignmentStatementLoweringMixin:
                 not rhs_returns_owned_object
                 and isinstance(value.type, ir.PointerType)
                 and self._ir_type_matches(ir_ty, _CSTR)
-                and value not in getattr(self, "_cpy_values", ())
+                and value not in self._cpy_values
             ):
                 incoming = value
             owned_alias_kept = self._emit_release_owned_local_if_flagged(
@@ -1684,26 +1744,12 @@ class AssignmentStatementLoweringMixin:
             and not exact_root_store
             and isinstance(value.type, ir.PointerType)
             and self._ir_type_matches(ir_ty, _CSTR)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
         ):
             value = self.builder.call(
                 self.runtime["pcc_gc_resolve_owned_ptr"],
                 [value],
                 name=self._fresh(target.ident + ".owned.resolve"),
-            )
-        if (
-            not exact_root_store
-            and
-            (
-                manages_owned_local
-                or target.ident in getattr(self, "_gc_rooted_local_names", set())
-            )
-            and isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
-        ):
-            self.builder.call(
-                self.runtime["pcc_gc_note_write_barrier"],
-                [ir.Constant(_CSTR, None), value],
             )
         if (
             isinstance(value.type, ir.IntType)
@@ -1769,7 +1815,7 @@ class AssignmentStatementLoweringMixin:
             self._owned_local_has_value.discard(target.ident)
             if (
                 isinstance(stmt.value, Name)
-                and stmt.value.ident in getattr(self, "_except_binding_names", set())
+                and stmt.value.ident in self._except_binding_names
                 and isinstance(ir_ty, ir.PointerType)
                 and self._ir_type_matches(ir_ty, _CSTR)
                 and target.ident not in getattr(self, "_current_param_names", set())
@@ -1786,7 +1832,7 @@ class AssignmentStatementLoweringMixin:
                 not getattr(self, "_suppress_implicit_gc_roots", False)
                 and isinstance(value.type, ir.PointerType)
                 and self._ir_type_matches(ir_ty, _CSTR)
-                and value not in getattr(self, "_cpy_values", ())
+                and value not in self._cpy_values
                 and self._is_object(stmt.value.ty)
                 and not self._expr_returns_unsafe_raw_pointer(stmt.value)
             ):
@@ -1820,11 +1866,11 @@ class AssignmentStatementLoweringMixin:
         value = self._emit_expr(elem)
         if not isinstance(value.type, ir.PointerType):
             return value, None
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return value, None
         if isinstance(elem, Name) and (
             elem.ident in getattr(self, "_owned_local_names", set())
-            or elem.ident in getattr(self, "_except_binding_names", set())
+            or elem.ident in self._except_binding_names
         ):
             return (
                 self._gc_retain(
@@ -1834,6 +1880,29 @@ class AssignmentStatementLoweringMixin:
                 True,
             )
         return value, None
+
+    def _emit_raw_runtime_unpack_source(self, rhs: Expr, targets):
+        # Raw runtime ports normally own their pointer ABI by hand. In an
+        # immediate flat unpack there is no named owner for the temporary
+        # result; let the *actual* local direct-call emitter establish one
+        # only for a total fresh-tuple producer. Do not change ordinary
+        # binding, imported/dynamic calls, or pointer results by name.
+        if (not getattr(self, "_runtime_port_module", False)
+                or not self._module_has_c_abi_export
+                or self.current_func_def is None
+                or not isinstance(rhs, Call) or not isinstance(rhs.func, Name)
+                or not targets):
+            return self._emit_expr(rhs)
+        for lhs in targets:
+            if (not isinstance(lhs, Name)
+                    or lhs.ident in self._current_global_names):
+                return self._emit_expr(rhs)
+        sinks = self._raw_runtime_unpack_sinks
+        sinks.append((rhs, len(targets)))
+        try:
+            return self._emit_expr(rhs)
+        finally:
+            sinks.pop()
 
     def _emit_tuple_unpack_assign(
         self,
@@ -1974,7 +2043,7 @@ class AssignmentStatementLoweringMixin:
         rhs_ty = rhs.ty
         rhs_elems = _assign_tuple_elems(rhs_ty)
         if _assign_is_tuple_type(rhs_ty) and len(rhs_elems) == len(target.elems):
-            tup_val = self._emit_expr(rhs)
+            tup_val = self._emit_raw_runtime_unpack_source(rhs, target.elems)
             tup_obj = marshal.marshal_to_object(
                 self.builder,
                 self.module,
@@ -2111,7 +2180,7 @@ class AssignmentStatementLoweringMixin:
         if _assign_is_tuple_type(rhs_ty) and len(rhs_elems) != len(target.elems):
             rhs_ty = DynType(name="dyn")
         if _assign_is_dyn_type(rhs_ty) or _assign_is_list_type(rhs_ty):
-            tup_val = self._emit_expr(rhs)
+            tup_val = self._emit_raw_runtime_unpack_source(rhs, target.elems)
             elem_ty = (
                 _assign_list_elem(rhs_ty)
                 if _assign_is_list_type(rhs_ty)
@@ -2172,84 +2241,9 @@ class AssignmentStatementLoweringMixin:
             )
         rhs = stmt.value
         rhs_ty = rhs.ty
-        if not isinstance(rhs_ty, (DynType, ListType, TupleType)):
-            raise NotImplementedError(
-                "Layer 1 starred unpack assignment requires a list, tuple, "
-                "or dynamic sequence RHS"
-            )
         star_i = star_indices[0]
         before = star_i
         after = len(target.elems) - star_i - 1
-        seq = self._emit_expr(rhs)
-        if isinstance(rhs_ty, ListType):
-            n_val = self.builder.call(
-                self.runtime["py_list_len"],
-                [seq],
-                name=self._fresh("unpack.star.len"),
-            )
-            elem_ty: Type = rhs_ty.elem
-        elif isinstance(rhs_ty, TupleType):
-            n_val = self.builder.call(
-                self.runtime["py_tuple_len"],
-                [seq],
-                name=self._fresh("unpack.star.len"),
-            )
-            elem_ty = DynType(name="dyn")
-        else:
-            n_val = self.builder.call(
-                self.runtime["py_obj_len"],
-                [seq],
-                name=self._fresh("unpack.star.len"),
-            )
-            elem_ty = DynType(name="dyn")
-
-        def load_elem(idx_val: ir.Value, label: str) -> ir.Value:
-            if isinstance(rhs_ty, ListType):
-                return self.builder.call(
-                    self.runtime["py_list_get"],
-                    [seq, idx_val],
-                    name=self._fresh(label),
-                )
-            if isinstance(rhs_ty, TupleType):
-                return self.builder.call(
-                    self.runtime["py_tuple_get"],
-                    [seq, idx_val],
-                    name=self._fresh(label),
-                )
-            idx_box = self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [idx_val],
-                name=self._fresh(label + ".idx"),
-            )
-            return self.builder.call(
-                self.runtime["py_obj_getitem"],
-                [seq, idx_box],
-                name=self._fresh(label),
-            )
-
-        i = 0
-        while i < before:
-            elem = load_elem(
-                ir.Constant(_I64, i),
-                f"unpack.star.pre.{i}",
-            )
-            native_val = elem
-            if _assign_unpack_needs_unbox(elem_ty):
-                native_val = marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    elem,
-                    elem_ty,
-                )
-            self._store_unpack_target(
-                target.elems[i],
-                native_val,
-                elem_ty,
-                value_is_owned=True,
-            )
-            i += 1
-
         rest_target = target.elems[star_i]
         assert isinstance(rest_target, Call)
         rest_inner = rest_target.args[0]
@@ -2259,103 +2253,88 @@ class AssignmentStatementLoweringMixin:
             raise NotImplementedError(
                 "Layer 1 starred unpack target must be a name, subscript or attribute"
             )
-        lo_obj = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [ir.Constant(_I64, before)],
-            name=self._fresh("unpack.star.lo"),
+        elem_ty: Type = DynType(name="dyn")
+        if isinstance(rhs_ty, ListType):
+            elem_ty = rhs_ty.elem
+        # CPython's UNPACK_EX iterates the value once into the leading items,
+        # a list of the middle ones and the trailing items. A non-iterable
+        # value raises TypeError and too few items ValueError.
+        seq = self._emit_as_object(rhs)
+        parts = self.builder.call(
+            self.runtime["py_obj_unpack_ex"],
+            [seq, ir.Constant(_I64, before), ir.Constant(_I64, after)],
+            name=self._fresh("unpack.star.parts"),
         )
-        hi_i64 = self.builder.sub(
-            n_val,
-            ir.Constant(_I64, after),
-            name=self._fresh("unpack.star.hi.i64"),
-        )
-        hi_obj = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [hi_i64],
-            name=self._fresh("unpack.star.hi"),
-        )
-        rest_list = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh("unpack.star.rest"),
-        )
-
-        fn = self.current_function
-        rest_idx_slot = self._alloca_in_entry(
-            _I64,
-            name="unpack.star.rest.idx.addr",
-        )
-        self.builder.store(ir.Constant(_I64, before), rest_idx_slot)
-        rest_cond_bb = fn.append_basic_block(name=self._fresh("unpack.star.cond"))
-        rest_body_bb = fn.append_basic_block(name=self._fresh("unpack.star.body"))
-        rest_end_bb = fn.append_basic_block(name=self._fresh("unpack.star.end"))
-        self.builder.branch(rest_cond_bb)
-        self.builder.position_at_end(rest_cond_bb)
-        rest_cur = self.builder.load(
-            rest_idx_slot,
-            name=self._fresh("unpack.star.idx"),
-        )
-        rest_keep = self.builder.icmp_signed(
-            "<",
-            rest_cur,
-            hi_i64,
-            name=self._fresh("unpack.star.keep"),
-        )
-        self.builder.cbranch(rest_keep, rest_body_bb, rest_end_bb)
-        self.builder.position_at_end(rest_body_bb)
-        rest_elem = load_elem(rest_cur, "unpack.star.rest.elem")
-        self.builder.call(
-            self.runtime["py_list_append"],
-            [rest_list, rest_elem],
-            name=self._fresh("unpack.star.append"),
-        )
-        rest_next = self.builder.add(
-            rest_cur,
-            ir.Constant(_I64, 1),
-            name=self._fresh("unpack.star.next"),
-        )
-        self.builder.store(rest_next, rest_idx_slot)
-        self.builder.branch(rest_cond_bb)
-        self.builder.position_at_end(rest_end_bb)
-
-        # Keep the boxed bounds alive until after the dynamic rest loop; the
-        # generic path above may still need them for GC-rooted temporaries.
-        self._gc_release(lo_obj)
-        self._gc_release(hi_obj)
-        self._store_unpack_target(
-            rest_inner,
-            rest_list,
-            ListType(name="list", elem=elem_ty),
-            value_is_owned=True,
-        )
-
-        j = 0
-        while j < after:
-            target_idx = star_i + 1 + j
-            src_idx = self.builder.add(
-                hi_i64,
-                ir.Constant(_I64, j),
-                name=self._fresh(f"unpack.star.post.idx.{j}"),
-            )
-            elem = load_elem(src_idx, f"unpack.star.post.{j}")
-            native_val = elem
-            if _assign_unpack_needs_unbox(elem_ty):
-                native_val = marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    elem,
-                    elem_ty,
-                )
-            self._store_unpack_target(
-                target.elems[target_idx],
-                native_val,
-                elem_ty,
-                value_is_owned=True,
-            )
-            j += 1
-
         self._gc_release_if_owned(seq, rhs)
+        self._emit_post_call_err_check(stmt.span)
+        # Pinned and rooted while the targets are stored; a failing target
+        # store releases it with the pending exception preserved.
+        parts_root = self._enter_container_temp_root(parts, self._fresh("unpack.star.parts"))
+        outer_err = getattr(self, "_try_err_block", None)
+        parts_err = self.current_function.append_basic_block(name=self._fresh("unpack.star.error"))
+        self._try_err_block = parts_err
+        index = 0
+        while index < len(target.elems):
+            elem = self.builder.call(
+                self.runtime["py_list_get"],
+                [parts, ir.Constant(_I64, index)],
+                name=self._fresh("unpack.star.item"),
+            )
+            if index == star_i:
+                self._store_unpack_target(
+                    rest_inner,
+                    elem,
+                    ListType(name="list", elem=elem_ty),
+                    value_is_owned=True,
+                )
+            else:
+                native_val = elem
+                if _assign_unpack_needs_unbox(elem_ty):
+                    native_val = marshal.marshal_from_object(
+                        self.builder,
+                        self.module,
+                        self.runtime,
+                        elem,
+                        elem_ty,
+                    )
+                self._store_unpack_target(
+                    target.elems[index],
+                    native_val,
+                    elem_ty,
+                    value_is_owned=True,
+                )
+            index += 1
+        self._try_err_block = outer_err
+        done_block = self.builder._block
+        if not self._builder_block_is_terminated():
+            self._leave_container_temp_root(parts_root)
+            self._gc_release(parts)
+            done_block = self.builder._block
+
+        self.builder.position_at_end(parts_err)
+        pending = self.builder.call(
+            self.runtime["py_current_exception"],
+            [],
+            name=self._fresh("unpack.star.exception"),
+        )
+        exception_slot = self._exception_selection_owner_slot(
+            pending, "unpack.star.exception"
+        )
+        self.builder.call(self.runtime["py_clear_exception"], [])
+        self._leave_container_temp_root(parts_root)
+        self._gc_release(parts)
+        self.builder.call(self.runtime["py_clear_exception"], [])
+        pending = self.builder.call(
+            self.runtime["pcc_gc_load_ptr"],
+            [ir.Constant(_CSTR, None), self._as_gc_ptr(exception_slot)],
+            name=self._fresh("unpack.star.exception.restore"),
+        )
+        self.builder.call(self.runtime["py_raise"], [pending])
+        self._clear_exception_selection_owner_slot(exception_slot)
+        self.builder.branch(
+            outer_err if outer_err is not None else self._ensure_fn_err_exit()
+        )
+        self.builder.position_at_end(done_block)
 
     def _emit_augassign(self, stmt: AugAssign) -> None:
         from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
@@ -2370,7 +2349,7 @@ class AssignmentStatementLoweringMixin:
                 return
             if (
                 isinstance(stmt.target.ty, IntType)
-                and getattr(self, "_exact_int_env_flags", {}).get(
+                and self._exact_int_env_flags.get(
                     stmt.target.ident,
                     False,
                 )
@@ -2391,14 +2370,31 @@ class AssignmentStatementLoweringMixin:
                     lhs=stmt.target,
                     rhs=stmt.value,
                 )
-                self._emit_assign(
-                    Assign(
-                        span=stmt.span,
-                        targets=(stmt.target,),
-                        value=combined,
-                        annotation=stmt.target.ty,
-                    )
+                # An operand that can fail falls back as ``x <op>= y`` does,
+                # so its TypeError names ``<op>=``; int with int and str
+                # with str keep the exact binary helper.
+                previous_inplace = self._inplace_binop
+                code = _INPLACE_OP_CODES.get(op_bare)
+                value_ty = getattr(stmt.value, "ty", None)
+                operands_exact = (
+                    isinstance(stmt.target.ty, IntType)
+                    and isinstance(value_ty, (IntType, BoolType))
+                ) or (
+                    isinstance(stmt.target.ty, StrType) and isinstance(value_ty, StrType)
                 )
+                if code is not None and not operands_exact:
+                    self._inplace_binop = (combined, code)
+                try:
+                    self._emit_assign(
+                        Assign(
+                            span=stmt.span,
+                            targets=(stmt.target,),
+                            value=combined,
+                            annotation=stmt.target.ty,
+                        )
+                    )
+                finally:
+                    self._inplace_binop = previous_inplace
                 return
             slot = self.env.get(stmt.target.ident)
             module_global_target = stmt.target.ident in self._module_globals and (
@@ -2455,8 +2451,6 @@ class AssignmentStatementLoweringMixin:
             if self._expr_looks_cpython(stmt.target) and isinstance(
                 cur.type, ir.PointerType
             ):
-                if not hasattr(self, "_cpy_values"):
-                    self._cpy_values = set()
                 self._cpy_values.add(cur)
             rhs = self._emit_expr(stmt.value)
             # CPython augmented assignment tries type(a).__iop__ FIRST;
@@ -2468,6 +2462,7 @@ class AssignmentStatementLoweringMixin:
             _inplace_code = _INPLACE_OP_CODES.get(op_bare)
             if (
                 isinstance(declared_ty, SetType)
+                and declared_ty.name != "frozenset"
                 and isinstance(stmt.value.ty, (SetType, DynType))
                 and op_bare in ("|", "&", "-", "^")
             ):
@@ -2489,7 +2484,7 @@ class AssignmentStatementLoweringMixin:
                 _inplace_code is not None
                 and isinstance(declared_ty, (DynType, ClassType, FuncType, ListType, DictType, SetType))
                 and isinstance(cur.type, ir.PointerType)
-                and cur not in getattr(self, "_cpy_values", ())
+                and cur not in self._cpy_values
             ):
                 rhs_obj = marshal.marshal_to_object(
                     self.builder,
@@ -2507,14 +2502,19 @@ class AssignmentStatementLoweringMixin:
                 # pending exception skips enclosing try/except blocks
                 self._emit_post_call_err_check(getattr(stmt, "span", None))
             else:
-                result = self._emit_binop_value(
-                    op_bare,
-                    cur,
-                    declared_ty,
-                    rhs,
-                    stmt.value.ty,
-                    result_ty=declared_ty,
-                )
+                previous_inplace = self._binop_inplace_code
+                self._binop_inplace_code = _inplace_code
+                try:
+                    result = self._emit_binop_value(
+                        op_bare,
+                        cur,
+                        declared_ty,
+                        rhs,
+                        stmt.value.ty,
+                        result_ty=declared_ty,
+                    )
+                finally:
+                    self._binop_inplace_code = previous_inplace
             result = self._coerce(result, declared_ty, declared_ty)
             self._store_value_at_name(
                 stmt.target,
@@ -2522,7 +2522,7 @@ class AssignmentStatementLoweringMixin:
                 declared_ty,
                 value_is_owned=(
                     isinstance(result.type, ir.PointerType)
-                    and result not in getattr(self, "_cpy_values", ())
+                    and result not in self._cpy_values
                 ),
             )
             return
@@ -2550,6 +2550,7 @@ class AssignmentStatementLoweringMixin:
                     [obj_as_obj, lo_obj, hi_obj, step_obj],
                     name=self._fresh("augassign.slice.cur"),
                 )
+                self._emit_post_call_err_check(stmt.target.span)
                 rhs = self._emit_expr(stmt.value)
                 rhs_obj = marshal.marshal_to_object(
                     self.builder,
@@ -2578,7 +2579,7 @@ class AssignmentStatementLoweringMixin:
                     self.runtime["py_obj_set_slice"],
                     [obj_as_obj, lo_obj, hi_obj, step_obj, result_raw],
                 )
-                self._emit_post_call_err_check(getattr(stmt, "span", None))
+                self._emit_post_call_err_check(stmt.target.span)
                 return
             # Exact list receivers use the raising typed accessors with a
             # single i64 index evaluation; everything else keeps the generic
@@ -2607,15 +2608,17 @@ class AssignmentStatementLoweringMixin:
                 )
             else:
                 cur_obj = self.builder.call(
-                    self.runtime["py_obj_getitem"],
+                    self.runtime["py_obj_subscript"],
                     [obj_as_obj, idx_obj],
                     name=self._fresh("augassign.cur"),
                 )
             # The load raises for out-of-range/missing keys (IndexError /
             # KeyError) BEFORE the RHS is evaluated (CPython aug-assign
             # order); without this check the pending exception skips the
-            # enclosing try/except and the inplace op runs on NULL.
-            self._emit_post_call_err_check(getattr(stmt, "span", None))
+            # enclosing try/except and the inplace op runs on NULL. Like
+            # the store back, it is located at the target, the operator at
+            # the statement.
+            self._emit_post_call_err_check(stmt.target.span)
             rhs = self._emit_expr(stmt.value)
             rhs_obj = marshal.marshal_to_object(
                 self.builder,
@@ -2661,13 +2664,13 @@ class AssignmentStatementLoweringMixin:
                 )
             else:
                 self.builder.call(
-                    self.runtime["py_obj_setitem"],
+                    self.runtime["py_obj_assign_subscript"],
                     [obj_as_obj, idx_obj, result_raw],
                 )
             # The store-back shares the raising user-visible contract
             # (out-of-range list store -> IndexError, user __setitem__ can
-            # raise).
-            self._emit_post_call_err_check(getattr(stmt, "span", None))
+            # raise, an immutable container cannot be assigned to).
+            self._emit_post_call_err_check(stmt.target.span)
             return
         if isinstance(stmt.target, Attr):
             target = stmt.target
@@ -2754,14 +2757,20 @@ class AssignmentStatementLoweringMixin:
                 return
 
             # Dynamic/object attribute augmented assignment keeps Python's
-            # get/in-place-op/set protocol (including descriptors).
+            # get/in-place-op/set protocol (including descriptors). A
+            # private name is the class body's mangled spelling (Language
+            # Reference 6.2.1), and a failed read or write raises its own
+            # error instead of passing NULL on to the operator.
             obj_val = self._emit_expr(target.obj)
-            name_ptr = self._attr_name_ptr(target.name)
+            name_ptr = self._attr_name_ptr(
+                self.class_lowering.private_field_key(target.name)
+            )
             cur_obj = self.builder.call(
                 self.runtime["py_obj_getattr"],
                 [obj_val, name_ptr],
                 name=self._fresh("augassign.attr.cur"),
             )
+            self._emit_attribute_error_if_null(cur_obj, target.name, target.span)
             rhs = self._emit_expr(stmt.value)
             rhs_obj = marshal.marshal_to_object(
                 self.builder,
@@ -2798,9 +2807,15 @@ class AssignmentStatementLoweringMixin:
                     result_raw,
                     IntType(name="int"),
                 )
-            self.builder.call(
+            status = self.builder.call(
                 self.runtime["py_obj_setattr"],
                 [obj_val, name_ptr, result_raw],
+                name=self._fresh("augassign.setattr.rc"),
+            )
+            self._emit_attribute_error_if_status_failed(
+                status,
+                target.name,
+                target.span,
             )
             return
         raise NotImplementedError(

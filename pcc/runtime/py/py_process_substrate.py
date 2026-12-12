@@ -1,4 +1,4 @@
-"""pcc-Python port of py_process_substrate.c.
+"""pcc-Python runtime ported from the removed C file py_process_substrate.c.
 
 Linux/Windows subprocess helpers pass owned argv/environment vectors directly to
 the platform process ABI. Directory operations use owned platform primitives.
@@ -14,10 +14,6 @@ from pcc.extern import (
     c_ptr,
     c_size_t,
     c_void,
-)
-from pcc.runtime.py.py_abi_constants import (
-    PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
 )
 from pcc.unsafe import (
     define_global_i32,
@@ -507,7 +503,7 @@ def py_subprocess_run_env(argv, capture_output: int, env_map) -> int:
 
     ``run_runtime_make`` -- the only way pcc1 can rebuild its own runtime
     archive -- passes ``env=``, so without this the archive rebuild could
-    never run under ``--python-libpython=off``.
+    never run in the native pipeline.
     """
     if ptr_is_null(env_map):
         return py_subprocess_run(argv, capture_output)
@@ -1043,16 +1039,8 @@ define_global_i32("pcc_listdir_owned_map", 5)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 
@@ -1063,39 +1051,27 @@ def _listdir_error(kind: int, message) -> int:
     return -1
 
 
-def _listdir_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * _LISTDIR_BYTES)
-    token: int = load_i64(tokens, index * _LISTDIR_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
-            return
-    store_i64(tokens, index * _LISTDIR_BYTES, -1)
-    pcc_gc_store_root(slot, null())
+def _listdir_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * _LISTDIR_BYTES), null())
 
 
-def _listdir_adopt(slots, tokens, index: int) -> int:
+def _listdir_adopt(slots, index: int) -> int:
     slot = ptr_add(slots, index * _LISTDIR_BYTES)
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         return _listdir_error(19, cstr("listdir: out of memory"))
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    store_i64(tokens, index * _LISTDIR_BYTES, token)
-    if token < 0:
-        return _listdir_error(19, cstr("listdir: cannot lease owner"))
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
     if py_err_occurred() != 0:
         return -1
     return 0
 
 
-def _listdir_read(slots, tokens) -> int:
+def _listdir_read(slots) -> int:
     path = ptr_add(slots, _LISTDIR_PATH * _LISTDIR_BYTES)
     text = ptr_add(slots, _LISTDIR_TEXT * _LISTDIR_BYTES)
     result = ptr_add(slots, _LISTDIR_RESULT * _LISTDIR_BYTES)
     item = ptr_add(slots, _LISTDIR_ITEM * _LISTDIR_BYTES)
     error = ptr_add(slots, _LISTDIR_ERROR * _LISTDIR_BYTES)
     store_ptr(text, 0, py_obj_str(load_ptr(path, 0)))
-    if _listdir_adopt(slots, tokens, _LISTDIR_TEXT) != 0:
+    if _listdir_adopt(slots, _LISTDIR_TEXT) != 0:
         return -1
     raw = py_str_utf8(load_ptr(text, 0))
     if py_err_occurred() != 0:
@@ -1104,7 +1080,7 @@ def _listdir_read(slots, tokens) -> int:
     if ptr_is_null(stream) != 0:
         return _listdir_error(14, cstr("could not open directory"))
     store_ptr(result, 0, py_list_new(0))
-    status: int = _listdir_adopt(slots, tokens, _LISTDIR_RESULT)
+    status: int = _listdir_adopt(slots, _LISTDIR_RESULT)
     while status == 0:
         entry = directory_next(stream)
         if ptr_is_null(entry) != 0:
@@ -1115,13 +1091,13 @@ def _listdir_read(slots, tokens) -> int:
             if load_i8(entry, 1) == 46 and load_i8(entry, 2) == 0:
                 continue
         store_ptr(item, 0, py_str_new(entry, strlen(entry)))
-        status = _listdir_adopt(slots, tokens, _LISTDIR_ITEM)
+        status = _listdir_adopt(slots, _LISTDIR_ITEM)
         if status == 0:
             py_list_append(load_ptr(result, 0), load_ptr(item, 0))
             if py_err_occurred() != 0:
                 status = -1
         if status == 0:
-            _listdir_drop(slots, tokens, _LISTDIR_ITEM)
+            _listdir_drop(slots, _LISTDIR_ITEM)
     if status == 0 and directory_error(stream) < 0:
         status = _listdir_error(14, cstr("could not read directory"))
     # Preserve any primary error and keep the partial list authoritative
@@ -1138,48 +1114,27 @@ def _listdir_owned(path):
     store_ptr(borrowed, 0, path)
     pcc_gc_frame_enter(global_addr("pcc_listdir_borrowed_map"), borrowed)
     slots = stack_alloc(_LISTDIR_COUNT * _LISTDIR_BYTES)
-    tokens = stack_alloc(_LISTDIR_COUNT * _LISTDIR_BYTES)
     memset(slots, 0, _LISTDIR_COUNT * _LISTDIR_BYTES)
-    index: int = 0
-    while index < _LISTDIR_COUNT:
-        store_i64(tokens, index * _LISTDIR_BYTES, -1)
-        index = index + 1
     pcc_gc_frame_enter(global_addr("pcc_listdir_owned_map"), slots)
-    token: int = pcc_gc_root_copy_borrowed_lease(
-        ptr_add(slots, _LISTDIR_PATH * _LISTDIR_BYTES), borrowed,
-    )
-    store_i64(tokens, _LISTDIR_PATH * _LISTDIR_BYTES, token)
     status: int = -1
-    if token < 0:
+    if pcc_gc_root_copy_borrowed(ptr_add(slots, _LISTDIR_PATH * _LISTDIR_BYTES), borrowed) < 0:
         status = _listdir_error(19, cstr("listdir: cannot retain path"))
     else:
-        status = _listdir_read(slots, tokens)
+        status = _listdir_read(slots)
     result = ptr_add(slots, _LISTDIR_RESULT * _LISTDIR_BYTES)
     error = ptr_add(slots, _LISTDIR_ERROR * _LISTDIR_BYTES)
     py_tls_exc_swap_slot(error)
     store_ptr(borrowed, 0, null())
     if status != 0:
-        _listdir_drop(slots, tokens, _LISTDIR_RESULT)
-    _listdir_drop(slots, tokens, _LISTDIR_ITEM)
-    _listdir_drop(slots, tokens, _LISTDIR_TEXT)
-    _listdir_drop(slots, tokens, _LISTDIR_PATH)
+        _listdir_drop(slots, _LISTDIR_RESULT)
+    _listdir_drop(slots, _LISTDIR_ITEM)
+    _listdir_drop(slots, _LISTDIR_TEXT)
+    _listdir_drop(slots, _LISTDIR_PATH)
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    token = load_i64(tokens, _LISTDIR_RESULT * _LISTDIR_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(result, token) < 0:
-            pcc_platform_abort()
-            return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
 @c_abi_export("py_os_listdir")

@@ -256,11 +256,12 @@ def test_prepared_namespace_reference_and_ir(tmp_path, monkeypatch, source_text,
     output = tmp_path / "prepared_control.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
     assert "class.definition.namespace.prepared" in text
-    assert "namespace.body.lease" in text
-    assert "namespace.body.release" in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "namespace.body.lease" not in text
+    assert "namespace.body.release" not in text
 
 
 def _inherited_signature_program(frozen, factory):
@@ -328,9 +329,9 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
     output = tmp_path / "class_defaults.ll"
     source.write_text(PROGRAM)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
-    initializer = _body(text, "_pcc_py_module_init_class_defaults")
+    initializer = _body(text, "main")
     probe = _body(text, "user_class_defaults_probe")
     factory_calls = list(re.finditer(r"call ptr[^\n]*@user_class_defaults_mark\(", initializer))
     assert len(factory_calls) == 3
@@ -370,9 +371,10 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
             r"%(?:ctor\.unpack\.result|Private\.method\.bound\.callable\.receiver)\.operand\.",
             original(operands[3]),
         ), operands[3]
-    # Only NewOnly(value=...) still binds keywords at run time.
-    assert len(re.findall(r"call ptr[^\n]*@py_call_merge_kwargs_for_call\(", probe)) == 1
-    assert "@pcc_gc_root_copy_lease" in probe
+    # NewOnly(value=...) binds its keyword at run time through the rooted
+    # slots ABI above; no separate kwargs merge call remains.
+    assert not re.findall(r"call ptr[^\n]*@py_call_merge_kwargs_for_call\(", probe)
+    assert "@pcc_gc_root_copy(" in probe
     assert "@py_obj_call_method(" in probe
 
 
@@ -382,9 +384,9 @@ def test_prepared_namespace_reuses_method_signatures(tmp_path, monkeypatch):
     output = tmp_path / "prepared_defaults.ll"
     source.write_text(PREPARED)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
-    for symbol in ("main", "_pcc_py_module_init_prepared_defaults"):
+    for symbol in ("main",):
         body = _body(text, symbol)
         assert len(re.findall(r"call ptr[^\n]*@user_prepared_defaults_factory\(", body)) == 1
         # Each namespace method is constructed once through the rooted callable
@@ -414,7 +416,7 @@ def captured(builder: Builder):
     return builder.opaque()
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
     direct = _body(text, "user_direct_defaults_direct")
     assert "@user_direct_defaults_Builder_publish" in direct
@@ -438,7 +440,7 @@ def test_definition_default_leases_reach_owned_object_emitter(tmp_path, monkeypa
     output = tmp_path / "lease_joins.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     object_bytes = emit_owned_object(output.read_text(), "arm64-apple-darwin23.6.0")
     assert object_bytes[:4] == b"\xcf\xfa\xed\xfe"
 
@@ -469,7 +471,7 @@ except ValueError:
     print("DEFAULT_FAILED")
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     ir_text = output.read_text()
     # The partial signature tuples and the class body unwind before the
     # handler joins. Only a prepared namespace still pins its method objects;
@@ -488,7 +490,7 @@ def test_failed_signature_releases_partial_default_owners_at_emitter(tmp_path, m
     output = tmp_path / "failed_default_owners.ll"
     source.write_text(FAILED_DEFAULTS)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on",
+                   backend="self", ir_scaffold_mode="on",
                    target_triple="arm64-apple-darwin23.6.0")
     ir_text = output.read_text()
     assert "func.signature.tuples.unwind" in ir_text
@@ -507,10 +509,10 @@ def test_inherited_signature_null_guard_retires_nested_roots(tmp_path, monkeypat
     output = tmp_path / "inherited_signatures.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on",
+                   backend="self", ir_scaffold_mode="on",
                    target_triple="x86_64-unknown-linux-gnu")
     ir_text = output.read_text()
-    initializer = _body(ir_text, "_pcc_py_module_init_inherited_signatures")
+    initializer = _body(ir_text, "main")
     # Each inherited default is copied from the base declaration into a rooted
     # slot. That copy's error edge must retire both inherited-metadata roots,
     # declaration (entered last) first, before the signature unwind. A
@@ -527,7 +529,8 @@ def test_inherited_signature_null_guard_retires_nested_roots(tmp_path, monkeypat
             seen.add(name)
             body = blocks.get(name, "")
             leaves += re.findall(
-                r"@pcc_gc_frame_leave_lifo\(ptr %(dataclass\.base(?:\.declaration)?)\.operand", body,
+                r"@pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?\(ptr %(dataclass\.base(?:\.declaration)?)\.operand",
+                body,
             )
             successors = re.findall(r"br label %([\w.$]+)", body)
             name = successors[-1] if successors else None
@@ -557,7 +560,7 @@ def test_inherited_signature_roots_reach_direct_object_worker(tmp_path, monkeypa
     workers.write_worker_manifest(
         str(manifest), str(result), str(tmp_path), "", "", [str(source)],
         ["inherited_signatures"], [0], entry_module="inherited_signatures",
-        sibling_inits=(), libpython_mode="off", ir_scaffold_mode="on", verbose=False,
+        sibling_inits=(), ir_scaffold_mode="on", verbose=False,
     )
     assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
     object_path = tmp_path / "module_0.direct.pco"
@@ -578,8 +581,8 @@ def test_native_class_definition_defaults(tmp_path, pcc_runtime_archive, python_
     binary = tmp_path / "class_defaults"
     source.write_text(source_text)
     python_program_compiler(str(source), str(binary), backend="self",
-                            libpython_mode="off", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+                            runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)
         result = subprocess.run([str(binary)], capture_output=True, text=True,

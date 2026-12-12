@@ -249,27 +249,70 @@ def check_call(args, **kwargs) -> int:
 
 
 class Popen:
+    """Support live unbuffered Darwin pipes and the legacy command-only form."""
+
     def __init__(self, args, **kwargs) -> None:
-        if kwargs:
-            raise NotImplementedError(
-                "subprocess.Popen keyword options are not implemented"
-            )
         self.args = args
-        self.returncode = py_subprocess_run(args, 0)
+        self.stdin = None
+        self.stdout = None
+        self.stderr = None
+        self.pid = None
+        self._wait_lock = None
+        if not kwargs:
+            self.returncode = py_subprocess_run(args, 0)
+            return
+        import sys
+        if (sys.platform != "darwin" or kwargs.get("stdin") != DEVNULL
+                or kwargs.get("stdout") != PIPE or kwargs.get("stderr") != PIPE
+                or kwargs.get("bufsize") != 0 or kwargs.get("close_fds", True) is not True):
+            raise NotImplementedError("unsupported Popen stream or buffering options")
+        for name in kwargs:
+            if name not in ("env", "cwd", "stdin", "stdout", "stderr", "bufsize", "close_fds"):
+                raise NotImplementedError("unsupported Popen option: " + name)
+        import threading
+        import _darwin_popen
+        self._wait_lock = threading.Lock()
+        self.returncode = None
+        self.pid, self.stdout, self.stderr = _darwin_popen.start(
+            args, kwargs.get("env"), kwargs.get("cwd")
+        )
 
     def wait(self, timeout=None):
         if timeout is not None:
-            raise NotImplementedError(
-                "subprocess.Popen.wait timeout is not implemented"
-            )
+            raise NotImplementedError("subprocess.Popen.wait timeout is not implemented")
+        if self.returncode is not None:
+            return self.returncode
+        # Never hold the lock while waiting. A second owner may need to
+        # terminate a still-running process before joining the reader threads.
+        import time
+        while self.poll() is None:
+            time.sleep(0.01)
         return self.returncode
 
     def communicate(self, input=None, timeout=None):
-        if input is not None or timeout is not None:
-            raise NotImplementedError(
-                "subprocess.Popen.communicate options are not implemented"
-            )
+        if self.stdout is not None or input is not None or timeout is not None:
+            raise NotImplementedError("communicate with pipes or options is not implemented")
         return (None, None)
 
     def poll(self):
+        if self.returncode is None:
+            import _darwin_popen
+            with self._wait_lock:
+                if self.returncode is None:
+                    self.returncode = _darwin_popen.poll(self.pid)
         return self.returncode
+
+    def _signal(self, number):
+        if self.returncode is None:
+            import _darwin_popen
+            with self._wait_lock:
+                if self.returncode is None:
+                    self.returncode = _darwin_popen.poll(self.pid)
+                    if self.returncode is None:
+                        _darwin_popen.signal_child(self.pid, number)
+
+    def terminate(self):
+        self._signal(15)
+
+    def kill(self):
+        self._signal(9)

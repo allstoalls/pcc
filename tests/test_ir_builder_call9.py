@@ -42,7 +42,6 @@ def _codegen(source, module_name):
 
     module = infer_module(parse_and_lift(source, "call9.py", module_name))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._skip_program_main = True
     return codegen, module

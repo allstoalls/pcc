@@ -9,9 +9,10 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_exception_constructor_roots import _Object, _Slots
 from test_runtime_getter_roots import _GetterMemory
+from tests.python.runtime_collector_contract_model import ConfiguredConsumer
 
 
-class _TupleMemory(_GetterMemory):
+class _TupleMemory(ConfiguredConsumer, _GetterMemory):
     def __init__(self, backend=4, phase="unregister", after_unlink=False,
                  prior_pin=False, fail="", fail_register=0, count=2):
         super().__init__(backend=backend, phase=phase, prior_pin=prior_pin,
@@ -54,6 +55,7 @@ class _TupleMemory(_GetterMemory):
             return original_get(lst, index)
 
         self.namespace["py_list_get"] = get
+        self.configure_consumer()
 
     def zero(self, slot, _byte, size):
         for offset in range(0, size, 8):
@@ -147,26 +149,7 @@ class _TupleMemory(_GetterMemory):
         assert self.resolve(self.lst).references == 1
 
 
-@pytest.mark.parametrize("backend", (3, 4))
-@pytest.mark.parametrize("phase", ("unregister", "graph_lock", "graph_unlock", "retain_finish",
-                                    "allocation", "store", "publish", "decref",
-                                    "register_before", "register_after"))
-@pytest.mark.parametrize("after_unlink", (False, True))
-def test_tuple_from_list_reloads_owners_at_each_moving_gate(backend, phase, after_unlink):
-    memory = _TupleMemory(backend, phase, after_unlink)
-    result = memory.convert()
-    assert result is memory.resolve(memory.out) and result.alive
-    assert result.references == 1
-    assert memory.read(result, abi.PYTUPLEOBJECT_LEN_OFFSET) == 2
-    assert memory.read(result, abi.PYTUPLEOBJECT_ITEMS_OFFSET) is memory.item
-    assert memory.read(result, abi.PYTUPLEOBJECT_ITEMS_OFFSET + 8) is memory.item
-    assert memory.item.references == 4
-    assert memory.error is None
-    assert memory.moves > 0
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("prior_pin", (False, True))
 @pytest.mark.parametrize("count", (0, 1, 3))
 def test_tuple_conversion_keeps_ownership_and_existing_pins(backend, prior_pin, count):
@@ -181,7 +164,7 @@ def test_tuple_conversion_keeps_ownership_and_existing_pins(backend, prior_pin, 
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 def test_tuple_conversion_accepts_tagged_elements_and_null_input(backend):
     memory = _TupleMemory(backend=backend)
     memory.items.fields.update({0: 85, 8: 87})
@@ -192,7 +175,7 @@ def test_tuple_conversion_accepts_tagged_elements_and_null_input(backend):
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("fail", ("allocation", "get", "set"))
 @pytest.mark.parametrize("phase", ("unregister", "graph_unlock", "decref"))
 def test_tuple_conversion_releases_partial_output_and_preserves_error(backend, fail, phase):
@@ -207,19 +190,7 @@ def test_tuple_conversion_releases_partial_output_and_preserves_error(backend, f
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (3, 4))
-@pytest.mark.parametrize("failed_root", (1, 2, 3, 4))
-@pytest.mark.parametrize("prior_pin", (False, True))
-def test_tuple_conversion_registration_failure_balances_borrow_and_pins(backend, failed_root, prior_pin):
-    memory = _TupleMemory(backend=backend, fail_register=failed_root, prior_pin=prior_pin)
-    assert memory.convert() is None
-    assert memory.out is None and memory.item.references == 2
-    assert memory.error is not None and memory.error.references == 1
-    assert bool(memory.lst.flags & abi.PY_FLAG_GC_PINNED) == prior_pin
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("prior_pin", (False, True))
 @pytest.mark.parametrize("resurrect", (False, True))
 def test_tuple_conversion_release_transfers_owner_before_finalizer(backend, prior_pin, resurrect):
@@ -251,7 +222,7 @@ def test_tuple_conversion_release_transfers_owner_before_finalizer(backend, prio
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 def test_tuple_conversion_error_survives_reentrant_cleanup(backend):
     memory = _TupleMemory(backend=backend, phase="decref", fail="get")
     memory.cleanup_error = True
@@ -262,7 +233,7 @@ def test_tuple_conversion_error_survives_reentrant_cleanup(backend):
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 def test_tuple_conversion_owned_return_restores_preexisting_output_pin(backend):
     memory = _TupleMemory(backend=backend)
     original_new = memory.namespace["py_tuple_new"]
@@ -331,9 +302,9 @@ def test_tuple_conversion_executes_all_collectors(tmp_path, monkeypatch,
     binary = tmp_path / "tuple_conversion_roots"
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     python_program_compiler(str(source), str(binary), backend="self",
-        libpython_mode="off", ir_scaffold_mode="on",
+        ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True,
             timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend),
                                  PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))

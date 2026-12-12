@@ -14,7 +14,12 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     RawPointerType,
     Arg,
+    Assign,
+    ExprStmt,
+    If,
+    Pass,
     Attr,
+    BinOp,
     BoolLit,
     BoolType,
     Call,
@@ -32,12 +37,14 @@ from pcc.frontends.python.py_ast import (
     Name,
     NoneLit,
     NoneType,
+    Return,
     Slice,
     StrLit,
     StrType,
     Subscript,
     TupleExpr,
     TupleType,
+    UnaryOp,
     ValueArrayType,
 )
 from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
@@ -49,8 +56,20 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     pin_rooted_direct_call_arguments,
 )
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
+from pcc.frontends.python.codegen.builtin_exceptions import (
+    BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
+    builtin_call_is_rebound,
+)
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.return_lowering import (
+    boxed_int_direct_forward_has_owner,
+    boxed_int_formal_conversion_has_owner,
+    boxed_int_instance_field_has_owner,
+    boxed_int_native_getitem_has_owner,
+    boxed_int_literal_parse_has_owner,
+    boxed_int_mixed_return_uses_owner_slot,
+)
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_call, emit_generator_may_park_sync, funcdef_has_source_yield
 from pcc.frontends.python.codegen.guarded_loop_lowering import emit_guarded_i64_dot, emit_guarded_loop_counter, emit_i64_buffer_constructor
 
@@ -79,6 +98,104 @@ _CPY_BUILTIN_FALLBACK = frozenset(
         "locals",
     }
 )
+
+
+def _runtime_unpack_tuple_block(host, statements, arity: int) -> int:
+    """-1 unsupported/ambiguous, 0 may fall through, 1 total tuple return.
+
+    The only admitted return producer is the existing managed tuple literal
+    emitter. Restrict control-flow proof to flat statements/if arms: loops,
+    finally, hidden nested scopes and all other return shapes stay manual.
+    """
+    for stmt in statements:
+        if isinstance(stmt, Return):
+            value = stmt.value
+            if not isinstance(value, TupleExpr) or len(value.elems) != arity:
+                return -1
+            for elem in value.elems:
+                if host._is_starred_unpack_expr(elem):
+                    return -1
+            return 1
+        if isinstance(stmt, If):
+            left = _runtime_unpack_tuple_block(host, stmt.body, arity)
+            right = _runtime_unpack_tuple_block(host, stmt.else_body, arity)
+            if left < 0 or right < 0:
+                return -1
+            if left == 1 and right == 1:
+                return 1
+        elif not isinstance(stmt, (Assign, ExprStmt, Pass)):
+            return -1
+    return 0
+
+
+def _runtime_unpack_direct_result_is_owned(host, expr, fn, fd, result) -> bool:
+    if not getattr(host, "_runtime_port_module", False):
+        return False
+    sinks = host._raw_runtime_unpack_sinks
+    if not sinks or sinks[-1][0] is not expr:
+        return False
+    if (not isinstance(fn, ir.Function)
+            or host._native_symbol_funcdefs.get(fn.name) is not fd
+            or fd.is_async or fd.decorators
+            or fd.name in host._cross_module_func_defs
+            or host._func_c_abi_export_symbol(fd) is not None
+            or isinstance(fd.return_ty, RawPointerType)
+            or funcdef_has_source_yield(fd)
+            or not isinstance(result.type, ir.PointerType)):
+        return False
+    return _runtime_unpack_tuple_block(host, fd.body, sinks[-1][1]) == 1
+
+
+def _direct_boxed_int_returns_owned(host, fd, fn) -> bool:
+    """Recognize only ordinary boxed int returns with a proven producer.
+
+    Binary returns, unary plus and a proven mixed conditional use registered
+    output slots in return_lowering. The exact negation/invert kernels and the
+    builtin conversion for a string literal, string formal or dynamic formal
+    returns one owner. An output annotation or the name `int` is not that proof.
+    """
+    ty = fd.return_ty
+    if (not isinstance(ty, IntType) or ty.name != "int"
+            or not isinstance(fn.function_type.return_type, ir.PointerType)
+            or fd.is_async or fd.decorators or len(fd.body) != 1
+            or not host._funcdef_uses_boxed_int_abi(fd, c_abi_sym=None)):
+        return False
+    ret = fd.body[0]
+    if not isinstance(ret, Return):
+        return False
+    value = ret.value
+    if boxed_int_mixed_return_uses_owner_slot(fd, value):
+        return True
+    if boxed_int_instance_field_has_owner(host, fd, fn, value):
+        return True
+    if boxed_int_native_getitem_has_owner(host, fd, fn, value):
+        return True
+    if isinstance(value, Call):
+        return (boxed_int_literal_parse_has_owner(host, fd, value)
+                or boxed_int_formal_conversion_has_owner(host, fd, value)
+                or boxed_int_direct_forward_has_owner(host, fd, value))
+    if isinstance(value, BinOp):
+        if value.op not in ("+", "-") or not isinstance(value.lhs, Name):
+            return False
+        operands = (value.lhs, value.rhs)
+    elif isinstance(value, UnaryOp):
+        if value.op not in ("+", "-", "~") or not isinstance(value.operand, Name):
+            return False
+        operands = (value.operand,)
+    else:
+        return False
+    types = (value.ty,) + tuple(operand.ty for operand in operands)
+    for item in types:
+        if not isinstance(item, IntType) or item.name != "int" or item.width != 64 or not item.signed:
+            return False
+    for operand in operands:
+        if isinstance(operand, IntLit):
+            continue
+        if not isinstance(operand, Name):
+            return False
+        if not any(arg.name == operand.ident and arg.annotation == operand.ty for arg in fd.args):
+            return False
+    return True
 
 
 def _ascii_decimal_digit(ch: str) -> int:
@@ -331,11 +448,7 @@ class CallExpressionLoweringMixin:
         if not resolved:
             return None
 
-        is_virtual = sub.obj.ident in getattr(
-            self,
-            "_virtual_literal_dict_expr_bindings",
-            set(),
-        )
+        is_virtual = sub.obj.ident in self._virtual_literal_dict_expr_bindings
         key_obj = self._emit_as_object(sub.idx)
         merge_bb = self.builder.function.append_basic_block(
             name=self._fresh("method.dict.dispatch.end")
@@ -613,7 +726,7 @@ class CallExpressionLoweringMixin:
                 arg, tuple(cpy_owned), pinned_pcc=tuple(pinned),
                 as_pcc_object=isinstance(arg.ty, IntType),
             )
-            is_cpy = raw in getattr(self, "_cpy_values", ())
+            is_cpy = raw in self._cpy_values
             if is_cpy:
                 if not self._cpy_value_is_owned(raw):
                     self.builder.call(self.runtime["py_cpy_incref"], [raw])
@@ -626,7 +739,6 @@ class CallExpressionLoweringMixin:
                 if provenance[1]:
                     if not provenance[3]:
                         raw = self._gc_retain(raw, name=self._fresh("ctor.arg.retain"))
-                    self._gc_pin(raw)
                     pinned.append((raw, True))
             name = self._fresh("__pcc_ctor_arg")
             alloca = self._alloca_in_entry(
@@ -663,14 +775,11 @@ class CallExpressionLoweringMixin:
             self._cpy_operand_cleanup_block = old_cpy
         # Releasing an argument can run a finalizer that collects. The new
         # instance has not reached its caller's rooted assignment yet.
-        self._gc_pin(result)
         for value, _owned in reversed(pinned):
-            self._gc_unpin(value)
             self._gc_release(value)
         for value in reversed(cpy_owned):
             self.builder.call(self.runtime["py_cpy_decref"], [value])
             self._forget_owned_cpy_value(value)
-        self._gc_unpin(result)
         return result
 
     def _maybe_emit_known_dunder_class_constructor(self, expr: Call):
@@ -727,142 +836,28 @@ class CallExpressionLoweringMixin:
             )
         )
 
-    def _emit_range_value_call(self, expr: Call) -> ir.Value:
-        if expr.kwargs:
-            raise NotImplementedError("Layer 1 range() has no keyword args")
-        if len(expr.args) == 1:
-            start_val: ir.Value = ir.Constant(_I64, 0)
-            stop_val = self._emit_expr_as_i64(expr.args[0])
-            step_val: ir.Value = ir.Constant(_I64, 1)
-        elif len(expr.args) == 2:
-            start_val = self._emit_expr_as_i64(expr.args[0])
-            stop_val = self._emit_expr_as_i64(expr.args[1])
-            step_val = ir.Constant(_I64, 1)
-        elif len(expr.args) == 3:
-            start_val = self._emit_expr_as_i64(expr.args[0])
-            stop_val = self._emit_expr_as_i64(expr.args[1])
-            step_val = self._emit_expr_as_i64(expr.args[2])
-        else:
-            raise L1CodegenError(f"range() takes 1-3 args; got {len(expr.args)}")
-
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        sink = self._slot_call_result_sink(expr)
-        output = sink
-        roots = []
-        if output is None:
-            output = self._new_slot_call_root("range.result")
-            roots.append(output)
-        item = self._new_slot_call_root("range.item")
-        roots.append(item)
-        try:
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-
-            self._slot_call_runtime_call(
-                "py_list_new", (), result_slot=output,
-                suffix_args=(ir.Constant(_I64, 0),), span=expr.span,
-            )
-            idx_slot = self._alloca_in_entry(_I64, name="range.value.idx.addr")
-            self.builder.store(start_val, idx_slot)
-
-            fn = self.current_function
-            cond_bb = fn.append_basic_block(name=self._fresh("range.value.cond"))
-            body_bb = fn.append_basic_block(name=self._fresh("range.value.body"))
-            step_bb = fn.append_basic_block(name=self._fresh("range.value.step"))
-            end_bb = fn.append_basic_block(name=self._fresh("range.value.end"))
-            self.builder.branch(cond_bb)
-
-            self.builder.position_at_end(cond_bb)
-            cur = self.builder.load(idx_slot, name=self._fresh("range.value.i"))
-            zero64 = ir.Constant(_I64, 0)
-            step_pos = self.builder.icmp_signed(
-                ">", step_val, zero64, name=self._fresh("range.value.step.pos")
-            )
-            cond_pos = self.builder.icmp_signed(
-                "<", cur, stop_val, name=self._fresh("range.value.fwd")
-            )
-            cond_neg = self.builder.icmp_signed(
-                ">", cur, stop_val, name=self._fresh("range.value.bwd")
-            )
-            keep = self.builder.select(
-                step_pos, cond_pos, cond_neg, name=self._fresh("range.value.keep")
-            )
-            self.builder.cbranch(keep, body_bb, end_bb)
-
-            self.builder.position_at_end(body_bb)
-            self._slot_call_runtime_call(
-                "py_int_from_i64", (), result_slot=item,
-                suffix_args=(cur,), span=expr.span,
-            )
-            self._slot_call_runtime_call("py_list_append", (output, item), span=expr.span)
-            # The item frame spans the loop. Clear this iteration's owner,
-            # but keep the registered empty slot on the condition backedge.
-            self.builder.call(
-                self.runtime["pcc_gc_store_root"],
-                [self._as_gc_ptr(item), ir.Constant(_CSTR, None)],
-            )
-            self.builder.branch(step_bb)
-
-            self.builder.position_at_end(step_bb)
-            next_val = self.builder.add(
-                cur,
-                step_val,
-                name=self._fresh("range.value.next"),
-            )
-            self.builder.store(next_val, idx_slot)
-            self.builder.branch(cond_bb)
-
-            self.builder.position_at_end(end_bb)
-            self._release_slot_call_roots((item,))
-            if sink is None:
-                return self._take_slot_call_root(output)
-            return self.builder.load(output, name=self._fresh("range.current"))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
-
-    def _name_binds_cpy_returning_callable(self, name: str) -> bool:
-        """True if ``name`` is bound (in the current function or module scope)
-        to a callable — e.g. a lambda or a function ref — whose body returns a
-        CPython object. The indirect ``py_obj_call`` of such a value must tag
-        its result cpy (mirrors the direct-funcdef path)."""
-        bodies = []
-        cur = getattr(self, "current_func_def", None)
-        if cur is not None and getattr(cur, "body", None):
-            bodies.append(cur.body)
-        mod = getattr(self, "ast_module", None)
-        if mod is not None and getattr(mod, "body", None):
-            bodies.append(mod.body)
-        for body in bodies:
-            for stmt in body:
-                targets = getattr(stmt, "targets", None)
-                if (
-                    targets
-                    and len(targets) == 1
-                    and isinstance(targets[0], Name)
-                    and targets[0].ident == name
-                    and hasattr(stmt, "value")
-                ):
-                    try:
-                        if self._callable_expr_returns_cpython(stmt.value):
-                            return True
-                    except Exception:
-                        pass
-        return False
+    def _emit_range_object_call(self, expr: Call) -> ir.Value:
+        """range(...) as a value: the range class called with the call's
+        arguments, a lazy range object (loops over range(...) keep their
+        native induction lowering and never come here)."""
+        return self._emit_builtin_class_call(
+            expr, "py_iter_adapter_type",
+            (ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"]),), "range",
+        )
 
     def _call_needs_runtime_keyword_binding(self, expr: Call, ast_func_def) -> bool:
         """Compatibility entry for the shared, side-effect-free classifier."""
         return self._ordinary_call_needs_runtime_binding(expr, ast_func_def)
 
-    def _emit_runtime_bound_user_call(self, expr: Call, name: str, fn) -> ir.Value:
+    def _emit_runtime_bound_user_call(self, expr: Call, name: str, fn, return_type=None, *, loaded_positional_method=False) -> ir.Value:
         """Bind once from the original Call, retaining the direct return ABI."""
         # An enclosing object consumer owns its output slot and deliberately
         # wants the boxed callable ABI, even when the native body is scalar.
         if self._slot_call_result_sink(expr) is not None:
-            return self._emit_slot_call_object(expr, name + ".bound")
-        ret_ty = fn.function_type.return_type
+            return self._emit_slot_call_object(expr, name + ".bound", loaded_positional_method=loaded_positional_method)
+        ret_ty = return_type
+        if ret_ty is None:
+            ret_ty = fn.function_type.return_type
         scalar_ty = None
         if isinstance(ret_ty, ir.DoubleType):
             scalar_ty = FloatType(name="float")
@@ -871,7 +866,7 @@ class CallExpressionLoweringMixin:
         elif isinstance(ret_ty, ir.IntType):
             scalar_ty = IntType(name="int")
         if scalar_ty is None:
-            result = self._emit_slot_call_object(expr, name + ".bound")
+            result = self._emit_slot_call_object(expr, name + ".bound", loaded_positional_method=loaded_positional_method)
             self._note_owned_dynamic_call_value(result)
             return result
         output = self._new_slot_call_root(name + ".bound.scalar")
@@ -884,7 +879,7 @@ class CallExpressionLoweringMixin:
             self._slot_call_result_sinks = []
         self._slot_call_result_sinks.append((expr, output, False))
         try:
-            self._emit_slot_call_object(expr, name + ".bound")
+            self._emit_slot_call_object(expr, name + ".bound", loaded_positional_method=loaded_positional_method)
             if isinstance(scalar_ty, FloatType):
                 value = self._slot_call_runtime_call("py_float_to_f64", (output,), span=expr.span)
             elif isinstance(scalar_ty, BoolType):
@@ -919,6 +914,66 @@ class CallExpressionLoweringMixin:
         if expr.kwargs and name != "dict":
             return True
         return not (arity[0] <= len(expr.args) <= arity[1])
+
+    def _dead_dunder_import_value(self):
+        """The value of ``__import__("name")`` after its unconditional raise.
+
+        The code that follows is unreachable, but it is still lowered: a
+        method call on the result (``__import__("pkg_resources").f()``,
+        protobuf's google/__init__.py) publishes it into a call operand
+        slot, which accepts only owned or never-collected values.  NULL is
+        never a collected object."""
+        value = ir.Constant(_CSTR, None)
+        self._note_never_gc_object(value)
+        return value
+
+    def _emit_builtin_class_call(self, expr: Call, type_runtime, type_args, label):
+        """Call a builtin class the runtime owns (slice, range, map, ...)
+        with the call's arguments: the class checks them as CPython's
+        constructor does, after they are evaluated. The NEW result goes into
+        the consumer's operand root, or into a root of its own that the
+        caller takes, before any cleanup runs."""
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = ()
+        if output is None:
+            output = self._new_slot_call_root(f"{label}.value")
+            roots = (output,)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(roots, target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            cls = self.builder.call(
+                self.runtime[type_runtime], list(type_args), name=self._fresh(f"{label}.type"),
+            )
+            kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
+            arg_exprs = expr.args
+            kwargs_expr = None
+            if kwdict_unpack is not None:
+                arg_exprs, kwargs_expr = kwdict_unpack
+            args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
+            kwargs_obj = self._emit_dynamic_call_kwargs_object(
+                expr.kwargs, kwargs_expr, self._expr_span_or_none(expr),
+            )
+            result = self.builder.call(
+                self.runtime["py_obj_call"],
+                [cls, args_tuple, kwargs_obj],
+                name=self._fresh(f"{label}.obj.call"),
+            )
+            self._publish_slot_call_owned(output, result, label=f"{label} call")
+            self._gc_release(args_tuple)
+            if expr.kwargs or kwargs_expr is not None:
+                self._gc_release(kwargs_obj)
+            self._gc_release(cls)
+            self._emit_post_call_err_check(self._expr_span_or_none(expr))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(sink, name=self._fresh(f"{label}.call.current"))
+        return self._take_slot_call_root(output)
 
     def _emit_call(self, expr: Call) -> ir.Value:
         if expr.is_set_literal:
@@ -960,6 +1015,15 @@ class CallExpressionLoweringMixin:
         if i64_buffer is not None:
             return i64_buffer
         func_expr = expr.func
+        if builtin_call_is_rebound(self, expr):
+            # A binding of the builtin's name is called, never the builtin's
+            # own lowering: ``list = f`` then ``list(x)`` calls f, as does
+            # ``def len(x)`` or a parameter named ``len``. A module binding
+            # calls the builtin only while it is unbound (Language Reference
+            # 4.2.2).
+            return self._emit_runtime_bound_user_call(
+                expr, func_expr.ident, None, self._storage_ir_type(expr.ty),
+            )
         func_name = _call_name_ident(func_expr)
         func_attr_name = _call_attr_name(func_expr)
         func_attr_obj = _call_attr_obj(func_expr)
@@ -1044,8 +1108,7 @@ class CallExpressionLoweringMixin:
                 return literal_dispatch
             current_function = self.current_function
             if (
-                self._strict_no_libpython
-                and not getattr(self, "_freestanding_module", False)
+                not getattr(self, "_freestanding_module", False)
                 and not getattr(self, "_runtime_port_module", False)
                 and not self._expr_looks_cpython(func_expr)
                 and not self._expr_returns_unsafe_raw_pointer(func_expr)
@@ -1060,7 +1123,7 @@ class CallExpressionLoweringMixin:
                 # and let the runtime publish directly into the caller's sink.
                 return self._emit_slot_call_object(expr, "expr.obj.call")
             fn_val = self._emit_expr(func_expr)
-            if fn_val in getattr(self, "_cpy_values", ()):
+            if fn_val in self._cpy_values:
                 if expr.kwargs:
                     return self._finish_cpy_call_kw(
                         fn_val,
@@ -1087,6 +1150,12 @@ class CallExpressionLoweringMixin:
                 name=self._fresh("obj.call"),
             )
             self._note_owned_dynamic_call_value(result)
+            sink = self._slot_call_result_sink(expr)
+            if sink is not None:
+                # A waiting slot-call root takes the NEW result before the
+                # argument and callee releases (finalizers may run) and the
+                # error check. NULL on error is an empty root, as before.
+                self._publish_slot_call_owned(sink, result, label="dynamic call")
             self._gc_release(args_tuple)
             if expr.kwargs:
                 self._gc_release(kwargs_obj)
@@ -1098,7 +1167,16 @@ class CallExpressionLoweringMixin:
             self._emit_post_call_err_check(self._expr_span_or_none(expr))
             return result
         name = func_name
-        if live_import_name_slot(self, name) is not None:
+        # A raw-pointer provider function is called natively below; its
+        # import binding has no callable form that could take the operands.
+        raw_pointer_import = (
+            not expr.builtin_callee
+            and name not in self.env
+            and live_import_name_slot(self, name) is not None
+            and self._import_call_uses_raw_pointer_abi(name)
+        )
+        if (not expr.builtin_callee and live_import_name_slot(self, name) is not None
+                and not raw_pointer_import):
             parked = self._emit_may_park_import_call(expr, name)
             if parked is not None:
                 return parked
@@ -1163,27 +1241,30 @@ class CallExpressionLoweringMixin:
             imported = self._native_literal_dunder_import_module(expr)
             if imported is not None:
                 return self._emit_native_module_placeholder(imported)
-            if isinstance(expr.args[0], StrLit):
+            # A compiled module imports at run time (the general form below).
+            if isinstance(expr.args[0], StrLit) and not self._dunder_import_runs_compiled_module(
+                expr.args[0].value
+            ):
                 if expr.args[0].value == "":
                     self._emit_builtin_exception_and_branch(
                         "ValueError",
                         "Empty module name",
                         self._expr_span_or_none(expr),
                     )
-                    return ir.Constant(_CSTR, None)
+                    return self._dead_dunder_import_value()
                 if "\x00" in expr.args[0].value:
                     self._emit_builtin_exception_and_branch(
                         "ValueError",
                         "module name contains a null character",
                         self._expr_span_or_none(expr),
                     )
-                    return ir.Constant(_CSTR, None)
+                    return self._dead_dunder_import_value()
                 self._emit_builtin_exception_and_branch(
                     "ModuleNotFoundError",
                     f"No module named {expr.args[0].value!r}",
                     self._expr_span_or_none(expr),
                 )
-                return ir.Constant(_CSTR, None)
+                return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
             if len(expr.args) == 5:
                 level = expr.args[4]
@@ -1234,10 +1315,11 @@ class CallExpressionLoweringMixin:
         if native_fileinput is not None:
             return native_fileinput
         if name == "slice":
-            if expr.kwargs or len(expr.args) < 1 or len(expr.args) > 3:
-                raise NotImplementedError(
-                    "Layer 1 builtin slice() supports 1 to 3 positional args"
-                )
+            if (expr.kwargs or len(expr.args) < 1 or len(expr.args) > 3
+                    or self._has_starred_unpack(expr.args)):
+                # Through the class value: its call checks the arguments as
+                # CPython's slice_new does, after they are evaluated.
+                return self._emit_builtin_class_call(expr, "py_slice_type", (), "slice")
             # Owned bounds and the NEW slice published before cleanup, as a
             # subscript's slice key: ``f(slice(0, 10, 0))``.
             none = NoneLit(span=expr.span, ty=NoneType(name="None"))
@@ -1247,16 +1329,20 @@ class CallExpressionLoweringMixin:
                 bounds = (expr.args[0], expr.args[1], expr.args[2] if len(expr.args) == 3 else none)
             return self._emit_owned_operand_runtime_call(expr, "py_slice_new", 3, operand_exprs=bounds)
         # Builtins below don't support kwargs — reject early.
-        if expr.kwargs and name in ("range", "xrange", "len", "str", "isinstance"):
+        if expr.kwargs and name in ("len", "str", "isinstance"):
             raise NotImplementedError(
                 f"Layer 1 builtin {name}() does not accept keyword args"
             )
         if name in ("range", "xrange"):
-            return self._emit_range_value_call(expr)
+            return self._emit_range_object_call(expr)
         if name in ("_walrus", "__walrus__"):
             return self._emit_walrus(expr)
         if name == "__pcc_kwargs_merge__":
             return self._emit_kwargs_merge(expr)
+        if name == "__pcc_fstring_concat" and len(expr.args) == 2 and not expr.kwargs:
+            # Two f-string parts, each a str or a str subclass: concatenate
+            # by value into an exact str, as CPython's BUILD_STRING does.
+            return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
         if name == "__pcc_format_spec":
             result = self._emit_format_spec_builtin(expr)
             if result is not None:
@@ -1301,6 +1387,7 @@ class CallExpressionLoweringMixin:
                 builtin_value,
                 expr.args,
                 expr.kwargs,
+                expr,
             )
             if result is not None:
                 return result
@@ -1383,10 +1470,13 @@ class CallExpressionLoweringMixin:
             return self._emit_owned_set_constructor(expr)
         if name == "tuple" and not expr.args and not expr.kwargs:
             return self._maybe_emit_tuple_builtin(expr)
-        if name == "enumerate":
-            result = self._emit_enumerate_builtin(expr)
-            if result is not None:
-                return result
+        if name in BUILTIN_CLASS_KINDS:
+            # map, filter, zip, enumerate and reversed make lazy iterators:
+            # the runtime class checks the arguments as CPython does.
+            return self._emit_builtin_class_call(
+                expr, "py_iter_adapter_type",
+                (ir.Constant(_I64, BUILTIN_CLASS_KINDS[name]),), name,
+            )
         if name == "isinstance":
             return self._emit_isinstance_call(expr)
         # Dataclass expansion carries its factory semantics explicitly. A
@@ -1494,17 +1584,19 @@ class CallExpressionLoweringMixin:
             # ``py_cpy_wrap_pcc_*`` PyCFunction wrap — the cpy wrap drags
             # libpython back in and strict --python-libpython=off rejects
             # the whole compile ("generated IR still calls py_cpy_*").
+            # The argument is an owned operand released after the call
+            # (``callable(C())`` frees its temporary); the answer goes to the
+            # caller's result slot, as a lambda's result needs.
             old_prefer_native = self._prefer_native_callable_values
             self._prefer_native_callable_values = True
             try:
-                arg_obj = self._emit_as_object(expr.args[0])
+                answer = self._emit_owned_operand_runtime_call(expr, "py_builtin_callable", 1)
             finally:
                 self._prefer_native_callable_values = old_prefer_native
-            return self.builder.call(
-                self.runtime["py_builtin_callable"],
-                [arg_obj],
-                name=self._fresh("callable"),
-            )
+            # py_builtin_callable answers py_bool_from_bit's immortal
+            # singletons: no release of the answer does anything.
+            self._note_never_gc_object(answer)
+            return answer
         if name in ("any", "all") and len(expr.args) == 1:
             result = self._maybe_emit_any_all_literal(expr, name)
             if result is not None:
@@ -1517,10 +1609,6 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
-        if name == "zip":
-            result = self._maybe_emit_zip_builtin(expr)
-            if result is not None:
-                return result
         if (name == "globals" and not expr.args and not expr.kwargs
                 and not self._iterator_builtin_is_shadowed(name)
                 and name not in self._native_builtin_value_aliases):
@@ -1664,7 +1752,7 @@ class CallExpressionLoweringMixin:
             if isinstance(ty, DynType):
                 v = self._emit_expr(arg)
                 if isinstance(v.type, ir.PointerType):
-                    if v in getattr(self, "_cpy_values", ()):
+                    if v in self._cpy_values:
                         return self._to_double(v, ty)
                     result = self.builder.call(
                         self.runtime["py_float_value_of"],
@@ -1690,11 +1778,15 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_round1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_round", 2)
-        if name in ("set", "frozenset") and len(expr.args) <= 1:
-            # pcc has no distinct ``frozenset`` runtime type; treat
-            # as ``set`` — immutable vs mutable doesn't matter for
-            # the compile-free pcc path since we don't mutate the
-            # constant containers declared as module globals.
+        if (name == "frozenset" and len(expr.args) <= 1 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
+            # A set object carrying the frozen bit: its own type, hash and
+            # repr, and none of set's mutators. An exact frozenset argument
+            # comes back itself, as in CPython.
+            if not expr.args:
+                return self._emit_owned_operand_runtime_call(expr, "py_frozenset_new", 0)
+            return self._emit_owned_operand_runtime_call(expr, "py_frozenset_from_iterable", 1)
+        if name == "set" and len(expr.args) <= 1:
             result = self._maybe_emit_set_builtin(expr)
             if result is not None:
                 return result
@@ -1790,8 +1882,6 @@ class CallExpressionLoweringMixin:
                     )
                 self._note_owned_object_value(result)
                 return result
-        if name == "reversed" and len(expr.args) == 1 and not expr.kwargs:
-            return self._emit_reversed_builtin(expr)
         if name == "repr" and len(expr.args) == 1:
             if not self._expr_looks_cpython(expr.args[0]):
                 return self._emit_owned_text_conversion(expr, "py_obj_repr")
@@ -1799,6 +1889,9 @@ class CallExpressionLoweringMixin:
             result = self.builder.call(
                 self.runtime["py_obj_repr"], [arg_obj], name=self._fresh("repr"),
             )
+            # py_obj_repr returns a NEW reference. Record it: a module on the
+            # raw-int scaffold does not infer call ownership from the AST.
+            self._note_owned_object_value(result)
             self._gc_release_if_owned(arg_obj, expr.args[0])
             return result
         if name == "ascii" and len(expr.args) == 1:
@@ -1808,6 +1901,8 @@ class CallExpressionLoweringMixin:
             result = self.builder.call(
                 self.runtime["py_obj_ascii"], [arg_obj], name=self._fresh("ascii"),
             )
+            # A NEW reference, as for repr above.
+            self._note_owned_object_value(result)
             self._gc_release_if_owned(arg_obj, expr.args[0])
             return result
         if name == "hash" and len(expr.args) == 1:
@@ -2045,7 +2140,11 @@ class CallExpressionLoweringMixin:
             # BaseException.__new__ keeps the positional arguments as ``args``
             # before __init__ runs, so an __init__ that never calls
             # super().__init__ still leaves them; the runtime class call owns
-            # that protocol for every exception class.
+            # that protocol for every exception class. A class whose bases
+            # only its class statement's execution knows (dynamic_layout,
+            # inherited by its subclasses) may inherit __new__ or __init__
+            # from them, so the runtime class call resolves both along the
+            # MRO the statement built.
             constructor_unpacks = (
                 classmethod_constructor
                 or ordinary_constructor_binding
@@ -2057,6 +2156,11 @@ class CallExpressionLoweringMixin:
                 or any(key == "**" for key, _value in expr.kwargs)
                 or (class_info is not None
                     and self.class_lowering._class_subclasses_exception(class_info))
+                or getattr(class_info, "dynamic_layout", False)
+                # Calling a metaclass makes a class (type.__new__), which
+                # only the runtime class call builds.
+                or (class_info is not None
+                    and self.class_lowering.class_derives_builtin_type(class_info))
             )
             constructor_meta_info = None
             if class_info is not None and not classmethod_constructor:
@@ -2351,14 +2455,16 @@ class CallExpressionLoweringMixin:
             {},
         )
         if (
-            name in self.env
-            or name in getattr(self, "_module_globals", {})
-            or semantic_cross_module
+            not raw_pointer_import
+            and (
+                name in self.env
+                or name in getattr(self, "_module_globals", {})
+                or semantic_cross_module
+            )
         ):
             if (not semantic_cross_module
-                    and not getattr(self, "_cpy_env_flags", {}).get(name, False)
-                    and not getattr(self, "_cpy_module_flags", {}).get(name, False)
-                    and not self._name_binds_cpy_returning_callable(name)):
+                    and not self._cpy_env_flags.get(name, False)
+                    and not getattr(self, "_cpy_module_flags", {}).get(name, False)):
                 return self._emit_slot_call_object(expr, name + ".obj.call")
             if semantic_cross_module:
                 semantic_gv = self._native_extension_modules().get(name)
@@ -2379,8 +2485,8 @@ class CallExpressionLoweringMixin:
                     ),
                 )
             is_cpy_local = (
-                fn_val in getattr(self, "_cpy_values", ())
-                or getattr(self, "_cpy_env_flags", {}).get(name, False)
+                fn_val in self._cpy_values
+                or self._cpy_env_flags.get(name, False)
                 or getattr(self, "_cpy_module_flags", {}).get(name, False)
             )
             if is_cpy_local:
@@ -2413,20 +2519,10 @@ class CallExpressionLoweringMixin:
             if expr.kwargs:
                 self._gc_release(kwargs_obj)
             self._emit_post_call_err_check(self._expr_span_or_none(expr))
-            # If ``name`` is bound to a callable (e.g. a lambda) that returns a
-            # CPython object, tag the indirect-call result cpy so downstream
-            # attribute/op lowering uses py_cpy_* (a native getattr on a raw
-            # PyObject* segfaults). Mirrors the direct-funcdef path below.
-            if self._name_binds_cpy_returning_callable(name):
-                # Every callable result crosses this ABI as a new reference.
-                # Downstream CPython consumers therefore own and must consume
-                # it, just like the direct user-function call path.
-                self._mark_owned_cpy_value(result)
-            else:
-                # The native callable ABI returns a new reference even when
-                # a parameter's default (for example None) hid its return
-                # type from source-level ownership inference.
-                self._note_owned_dynamic_call_value(result)
+            # The native callable ABI returns a new reference even when a
+            # parameter's default (for example None) hid its return type
+            # from source-level ownership inference.
+            self._note_owned_dynamic_call_value(result)
             return result
 
         fn = self.functions.get(name)
@@ -2456,36 +2552,6 @@ class CallExpressionLoweringMixin:
                 self._gc_release(native_star_val)
                 self._emit_post_call_err_check(self._expr_span_or_none(expr))
                 return result
-            # CPython-backed callable (e.g. a ``from .sibling import
-            # foo`` where ``foo`` isn't a native-sibling FuncDef)
-            # dispatches via PyObject_Call. Pulls libpython but is
-            # correct for the import route.
-            cpy_gv = getattr(self, "_cpy_module_env", {}).get(name)
-            if cpy_gv is not None:
-                fn_val = self.builder.load(
-                    cpy_gv,
-                    name=self._fresh(f"cpy.fn.{name}"),
-                )
-                if expr.kwargs:
-                    return self._finish_cpy_call_kw(
-                        fn_val,
-                        name,
-                        expr.args,
-                        expr.kwargs,
-                        expr.operand_order,
-                    )
-                return self._emit_cpy_func_call(fn_val, name, expr.args)
-            star_val = self._load_from_cpy_star_imports(name)
-            if star_val is not None:
-                if expr.kwargs:
-                    return self._finish_cpy_call_kw(
-                        star_val,
-                        name,
-                        expr.args,
-                        expr.kwargs,
-                        expr.operand_order,
-                    )
-                return self._emit_cpy_func_call(star_val, name, expr.args)
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython
@@ -2521,8 +2587,8 @@ class CallExpressionLoweringMixin:
                     ),
                 )
                 is_cpy_local = (
-                    fn_val in getattr(self, "_cpy_values", ())
-                    or getattr(self, "_cpy_env_flags", {}).get(name, False)
+                    fn_val in self._cpy_values
+                    or self._cpy_env_flags.get(name, False)
                     or getattr(self, "_cpy_module_flags", {}).get(name, False)
                 )
                 if is_cpy_local:
@@ -2565,8 +2631,7 @@ class CallExpressionLoweringMixin:
             # machinery can still be called.
             current_function = self.current_function
             if (
-                self._strict_no_libpython
-                and not getattr(self, "_freestanding_module", False)
+                not getattr(self, "_freestanding_module", False)
                 and not getattr(self, "_runtime_port_module", False)
                 and (current_function is None or (
                     current_function.name not in self._manual_pointer_abi_functions
@@ -2622,15 +2687,6 @@ class CallExpressionLoweringMixin:
                 expr.args,
                 expr.kwargs,
             )
-        cached_result = self._maybe_emit_lru_cached_user_function_call(
-            name=name,
-            fn=fn,
-            ast_func_def=ast_func_def,
-            args=expr.args,
-            kwargs=expr.kwargs,
-        )
-        if cached_result is not None:
-            return cached_result
         if self._decorators_are_native_functions(ast_func_def):
             return self._emit_decorated_user_function_call(
                 name=name,
@@ -2638,6 +2694,7 @@ class CallExpressionLoweringMixin:
                 ast_func_def=ast_func_def,
                 args=expr.args,
                 kwargs=expr.kwargs,
+                call_expr=expr,
             )
         # Click-decorated entry functions (``@click.command``,
         # ``@click.pass_context``) expose params like
@@ -2766,7 +2823,6 @@ class CallExpressionLoweringMixin:
                         and direct_call_argument_reads_stable_root(self, ast_arg, target_ty)):
                     rooted_arg_values.append(v)
                 else:
-                    self._gc_pin(v)
                     pinned_arg_temps.append((v, owned))
             args_ir.append(v)
             i += 1
@@ -2775,14 +2831,8 @@ class CallExpressionLoweringMixin:
             if isinstance(fn.function_type.return_type, ir.VoidType)
             else self._fresh(f"{name}_ret")
         )
-        returns_cpython = self._user_func_returns_cpython(
-            ast_func_def,
-            runtime_formals,
-            resolved_args,
-        )
         synchronous_park_result = (
-            not returns_cpython
-            and id(ast_func_def) in getattr(self, "_vthread_may_park_func_ids", set())
+            id(ast_func_def) in getattr(self, "_vthread_may_park_func_ids", set())
             and not funcdef_has_source_yield(ast_func_def)
         )
         output_sink = self._slot_call_result_sink(expr)
@@ -2796,8 +2846,7 @@ class CallExpressionLoweringMixin:
         # exports run without error checks, raw-pointer results may be NULL,
         # and parking or CPython-bridged callees keep the thread-state check.
         null_signals_error = (
-            not returns_cpython
-            and not synchronous_park_result
+            not synchronous_park_result
             and not may_park_callee
             and name not in self._cross_module_func_defs
             and self._func_c_abi_export_symbol(ast_func_def) is None
@@ -2814,15 +2863,14 @@ class CallExpressionLoweringMixin:
             args_ir,
             call_name,
             span=self._expr_span_or_none(expr),
-            root_result=self._is_object(ast_func_def.return_ty) and not returns_cpython,
+            root_result=self._is_object(ast_func_def.return_ty)
+                        or (null_signals_error and _direct_boxed_int_returns_owned(self, ast_func_def, fn)),
             pinned_arg_temps=tuple(pinned_arg_temps),
-            result_slot=(None if returns_cpython or synchronous_park_result
-                         else output_sink),
+            result_slot=(None if synchronous_park_result else output_sink),
             aggregate_result_ty=ast_func_def.return_ty,
             null_signals_error=null_signals_error,
         )
         for arg_value, owned in pinned_arg_temps:
-            self._gc_unpin(arg_value)
             if owned:
                 self._gc_release(
                     arg_value,
@@ -2833,9 +2881,10 @@ class CallExpressionLoweringMixin:
             # resumable): run the child here rather than hand user code the
             # callee's generator as the call's value.
             return emit_generator_may_park_sync(self, expr, name, result)
-        if returns_cpython:
-            # Python/C-API call convention: a successful function result is
-            # a new reference owned by the caller.  The callee promotes any
-            # borrowed CPython return before returning it.
-            self._mark_owned_cpy_value(result)
+        if _runtime_unpack_direct_result_is_owned(self, expr, fn, ast_func_def, result):
+            # The temporary tuple owner cannot be consumed by a named
+            # manual caller because this exact call is the unpack source.
+            # Element reads each acquire their own refs; normal unpack
+            # cleanup now consumes the distinct container owner once.
+            self._note_owned_object_value(result)
         return result

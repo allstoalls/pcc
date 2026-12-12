@@ -127,7 +127,7 @@ def _method_pointer_provenance(
     """
     if not isinstance(value.type, ir.PointerType):
         return (value, False, False, False)
-    if value in getattr(host, "_cpy_values", ()):
+    if value in host._cpy_values:
         return (value, False, False, False)
     if host._value_is_never_gc_object(value):
         # Tagged immediates, immortal singletons and static literals: there is
@@ -163,7 +163,7 @@ def _method_managed_receiver_provenance(host, value: ir.Value):
     """Class receivers are managed even in modules that also use raw pointers."""
     if not isinstance(value.type, ir.PointerType):
         return (value, False, False, False)
-    if value in getattr(host, "_cpy_values", ()):
+    if value in host._cpy_values:
         return (value, False, False, False)
     return (value, True, False, False)
 
@@ -176,8 +176,6 @@ def _method_pin_arg_provenance(host, provenance):
         raise L1CodegenError("raw method argument cannot carry pcc ownership")
     if owned and not managed:
         raise L1CodegenError("owned method argument must be GC-managed")
-    if managed:
-        host.builder.call(host.runtime["pcc_gc_pin"], [value])
     return (value, managed, raw, owned)
 
 
@@ -262,10 +260,6 @@ def _method_emit_ast_args(
 def _method_release_arg_provenance(host, provenance) -> None:
     for value, managed, raw, owned in provenance:
         if managed:
-            host.builder.call(
-                host.runtime["pcc_gc_unpin"],
-                [host._value_available_at_insertion_point(value)],
-            )
             if owned:
                 host._gc_release(
                     value,
@@ -1026,50 +1020,27 @@ class MethodCallLoweringMixin:
                 if isinstance(ret_ty, ir.VoidType)
                 else self._fresh(f"{slot_prefix}.ret")
             )
-            publication_roots = ()
-            previous = self._current_try_err_block()
-            saved_cpy = self._cpy_operand_cleanup_block
-            if result_slot is not None and isinstance(ret_ty, ir.PointerType):
-                # The runtime callable and raw method branches share the
-                # consumer's already-registered result root. Keep the temporary
-                # binder inputs pinned until that NEW result is published.
-                args_root = self._enter_container_temp_root(full_args, slot_prefix + ".args")
-                publication_roots = ((full_args, args_root),)
-                if kwargs_obj is not None:
-                    kwargs_root = self._enter_container_temp_root(kwargs_obj, slot_prefix + ".kwargs")
-                    publication_roots = ((kwargs_obj, kwargs_root),) + publication_roots
-                target = previous if previous is not None else self._ensure_fn_err_exit()
-                self._try_err_block = self._make_cpy_operand_cleanup_block(
-                    (), publication_roots, target, "super.publication.arguments.cleanup",
-                    _method_pinned_arg_cleanup(arg_provenance),
+            # The binder inputs are owned references held until the call
+            # returns; the one collector needs no temporary root for them.
+            # Publication is a store and cannot raise: the error check below
+            # releases the pinned argument temporaries.
+            if kwargs_obj is None:
+                func_result = self.builder.call(
+                    self.runtime["py_func_call"],
+                    [method_ptr, full_args],
+                    name=func_ret_name,
                 )
-                self._cpy_operand_cleanup_block = self._try_err_block
-            try:
-                if kwargs_obj is None:
-                    func_result = self.builder.call(
-                        self.runtime["py_func_call"],
-                        [method_ptr, full_args],
-                        name=func_ret_name,
-                    )
-                else:
-                    func_result = self.builder.call(
-                        self.runtime["py_func_call_kwargs"],
-                        [method_ptr, full_args, kwargs_obj],
-                        name=func_ret_name,
-                    )
-                if result_slot is not None and isinstance(ret_ty, ir.PointerType):
-                    self._publish_slot_call_owned(result_slot, func_result, label="super call")
-            finally:
-                self._try_err_block = previous
-                self._cpy_operand_cleanup_block = saved_cpy
-            if publication_roots:
-                for value, root in publication_roots:
-                    self._leave_container_temp_root(root)
-                    self._gc_release(value)
             else:
-                if kwargs_obj is not None:
-                    self._gc_release(kwargs_obj)
-                self._gc_release(full_args)
+                func_result = self.builder.call(
+                    self.runtime["py_func_call_kwargs"],
+                    [method_ptr, full_args, kwargs_obj],
+                    name=func_ret_name,
+                )
+            if result_slot is not None and isinstance(ret_ty, ir.PointerType):
+                self._publish_slot_call_owned(result_slot, func_result, label="super call")
+            if kwargs_obj is not None:
+                self._gc_release(kwargs_obj)
+            self._gc_release(full_args)
             self._emit_post_call_err_check(
                 None,
                 pinned_release_on_error=_method_pinned_arg_cleanup(

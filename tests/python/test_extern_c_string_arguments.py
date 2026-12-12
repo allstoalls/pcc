@@ -6,8 +6,15 @@ import re
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
+from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+from pcc.backend.self_backend_parse import parse_self_backend_module
 from tests.owned_ir_validation import verify_ir_text
+from tests.python.root_copy_ir import root_copy_calls
+from tests.python.root_slot_contract import RootSlotContract
 
+
+# A lease call, lease status label or lease cleanup helper, not ``release``.
+_LEASE = re.compile(r"[._]leases?[._]")
 
 HEADER = '''from pcc.extern import extern, c_str, c_ptr, c_rawptr, c_obj, c_int64, c_abi_export
 pair = extern("c_string_pair_probe", (c_str, c_str, c_int64), c_int64)
@@ -20,7 +27,7 @@ def _compile(tmp_path, body, directive=""):
     output = tmp_path / "string_args.ll"
     source.write_text(directive + HEADER + body)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   python_library=True, backend="self", libpython_mode="off",
+                   python_library=True, backend="self",
                    ir_scaffold_mode="on")
     text = output.read_text()
     verify_ir_text(text)
@@ -33,6 +40,116 @@ def _body(text, name):
     return match[1]
 
 
+def _probe_roots(text):
+    module = parse_self_backend_module(text)
+    function = next(fn for fn in module.functions if fn.name == "user_string_args_probe")
+    blocks = get_indexed_function_kernel(function).materialize_legacy_blocks(function)
+    return RootSlotContract(blocks, module.globals_)
+
+
+def _paths_to_consumer(roots, producer_block, offset, is_consumer):
+    """Every CFG path reaching this producer's exact successful handoff."""
+    by_name = {block.name: block for block in roots.blocks}
+    successors = {}
+    for block in roots.blocks:
+        term = block.terminator
+        if term.kind == "br":
+            successors[block.name] = term.data[:1]
+        elif term.kind == "br_cond":
+            successors[block.name] = term.data[1:]
+        else:
+            assert term.kind in ("ret", "ret_void", "unreachable"), term.kind
+            successors[block.name] = ()
+    reaching = {block.name for block in roots.blocks
+                if any(is_consumer(ins) for ins in block.instructions)}
+    assert reaching, "published result has no consumer"
+    while True:
+        previous = set(reaching)
+        reaching.update(name for name, targets in successors.items()
+                        if name != producer_block.name and any(target in reaching for target in targets))
+        if previous == reaching:
+            break
+    pending = [(producer_block, offset, [], frozenset())]
+    paths = []
+    while pending:
+        block, start, path, visited = pending.pop()
+        assert block.name not in visited, "handoff must not cross another producer iteration"
+        visited = visited | {block.name}
+        for ins in block.instructions[start:]:
+            path.append(ins)
+            if is_consumer(ins):
+                paths.append(path)
+                break
+        else:
+            targets = [name for name in successors[block.name]
+                       if name in reaching and name != producer_block.name]
+            assert targets, "producer does not reach its successful handoff"
+            pending.extend((by_name[name], 0, list(path), visited) for name in targets)
+    assert paths
+    return paths
+
+
+def _assert_independent_extern_result(text, symbol, argument_count):
+    roots = _probe_roots(text)
+    slot, called, args = roots.slot, roots.called, roots.args
+    invocations = [(block, index, ins) for block, index, ins in roots.rows if called(ins, symbol)]
+    assert len(invocations) == 1
+    block, index, invoke = invocations[0]
+    published = block.instructions[index + 1]
+    assert published.kind == "store" and published.data[1] == invoke.data[0], (
+        "foreign result needs an immediate first store before any parking cleanup"
+    )
+    output = slot(published.data[3])
+    output_frame = roots.require_owning(output, allow_lifo=True)[:2]
+    # One collector (22d737106): the object never moves, so the call takes
+    # no address lease; an owning root keeps each operand alive instead.
+    assert not any(ins.kind == "call" and _LEASE.search(ins.data[2]) for _, _, ins in roots.rows)
+
+    # The foreign arguments, followed only through a fresh managed-root read
+    # and the optional UTF-8 projection, not through arbitrary SSA names.
+    origins = {}
+    for _, _, ins in roots.rows:
+        source = roots.root_read(ins)
+        if source is not None:
+            origins[ins.data[0]] = slot(source)
+    for _, _, ins in roots.rows:
+        if called(ins, "py_str_utf8"):
+            origins[ins.data[0]] = origins[args(ins)[0]]
+    operands = [origins[value] for value in args(invoke) if value in origins]
+    assert len(operands) == argument_count
+    assert len(set(operands + [output])) == argument_count + 1
+    for operand in operands:
+        roots.require_owning(operand)
+
+    def consumes(ins):
+        return called(ins, "pcc_gc_take_slot") and slot(args(ins)[0]) == output
+
+    for path in _paths_to_consumer(roots, block, index + 2, consumes):
+        retired = False
+        for ins in path:
+            if ins.kind == "store":
+                assert slot(ins.data[3]) != output, "result overwritten before handoff"
+            if called(ins, "pcc_gc_store_root"):
+                assert slot(args(ins)[0]) != output, "result cleared before handoff"
+            if called(ins, "pcc_gc_frame_leave") or called(ins, "pcc_gc_frame_leave_lifo"):
+                if slot(args(ins)[0]) == output_frame:
+                    assert not retired
+                    retired = True
+                    continue
+            if retired and ins.kind == "call":
+                assert consumes(ins), "result registration retired before the final take"
+        takes = [ins for ins in path if called(ins, "pcc_gc_take_slot")]
+        assert [slot(args(ins)[0]) for ins in takes] == list(reversed(operands)) + [output]
+        reloads = [position for position, ins in enumerate(path) if ins.kind == "load"
+                   and ins.data[0].startswith("extern.result.current") and slot(ins.data[3]) == output]
+        assert len(reloads) == 1 and reloads[0] > max(path.index(ins) for ins in takes[:-1])
+    # No stale raw return pointer may be reused after cleanup; consumers must
+    # reload/take the independent output slot even when the object aliases an input.
+    body = _body(text, "probe")
+    assert len(re.findall(r"%" + re.escape(invoke.data[0]) + r"(?![\w.$])", body)) == 2
+    roots.assert_frame_exits()
+
+
 def test_c_string_projection_follows_all_argument_evaluation(tmp_path):
     text = _compile(tmp_path, '''
 def probe(left: str, make, collect) -> int:
@@ -40,13 +157,23 @@ def probe(left: str, make, collect) -> int:
 ''')
     body = _body(text, "probe")
     foreign = body.index("@c_string_pair_probe(")
-    callbacks = [m.start() for m in re.finditer("@py_obj_call\\(", body)]
+    callback_calls = list(re.finditer(r"@py_obj_call_slots\(([^)]*)\)", body))
+    callbacks = [match.start() for match in callback_calls]
     projections = [m.start() for m in re.finditer("@py_str_utf8\\(", body)]
     assert len(projections) == 2
-    assert callbacks and max(callbacks) < min(projections) < foreign
+    assert len(callbacks) == 2 and max(callbacks) < min(projections) < foreign
+    roots = _probe_roots(text)
+    for name, callback in zip(("make", "collect"), callback_calls):
+        slots = re.findall(r"ptr (%[\w.$]+)", callback[1])
+        assert len(slots) == 4 and len({roots.slot(value[1:]) for value in slots}) == 4
+        for value in slots:
+            roots.require_owning(value[1:], allow_lifo=True)
+        copies = [copy for copy in root_copy_calls(body) if copy.destination == slots[0]]
+        assert len(copies) == 1 and copies[0].source.startswith("%" + name + ".addr.")
     assert "extern.argument.cleanup" in body
-    assert "extern.pin.prior" in body
-    assert "@pcc_gc_take_pinned_slot(" in body
+    # One collector: no prior pin is read before the take (item 2 (d)).
+    assert "extern.pin.prior" not in body
+    assert "@pcc_gc_take_slot(" in body
     assert "@pcc_gc_store_root(" in body[:min(callbacks)]
 
 
@@ -67,11 +194,35 @@ def test_c_string_managed_result_survives_alias_cleanup(tmp_path):
 def probe(value: str):
     return identity(value, value)
 ''')
-    body = _body(text, "probe")
-    foreign = body.index("@c_string_identity_probe(")
-    assert "extern.result.alias.prior" in body[foreign:]
-    assert "extern.result.root" in body[foreign:]
-    assert body[foreign:].count("@pcc_gc_take_pinned_slot(") >= 3
+    _assert_independent_extern_result(text, "c_string_identity_probe", 2)
+
+
+@pytest.mark.parametrize("mutation", ["missing-publication", "late-publication", "aliased-output", "early-clear"])
+def test_extern_result_contract_rejects_unprotected_handoffs(tmp_path, mutation):
+    text = _compile(tmp_path, '''
+def probe(value: str):
+    return identity(value, value)
+''')
+    _assert_independent_extern_result(text, "c_string_identity_probe", 2)
+    publication = re.search(
+        r"^  (%[\w.$]+) = call ptr [^\n]*@c_string_identity_probe\([^\n]*\)\n"
+        r"(  store ptr \1, ptr (%[\w.$]+)\n)", text, re.M,
+    )
+    assert publication
+    stored = publication[2]
+    if mutation == "missing-publication":
+        replacement = ""
+    elif mutation == "late-publication":
+        replacement = "  call void () @pcc_gc_safepoint()\n" + stored
+    elif mutation == "aliased-output":
+        argument = re.search(r"@pcc_gc_store_root\(ptr (%extern\.argument[^,]+),", text)
+        assert argument
+        replacement = stored.replace(publication[3], argument[1])
+    else:
+        replacement = stored + "  store ptr null, ptr " + publication[3] + "\n"
+    damaged = text.replace(stored, replacement, 1)
+    with pytest.raises(AssertionError):
+        _assert_independent_extern_result(damaged, "c_string_identity_probe", 2)
 
 
 @pytest.mark.parametrize("directive", ["__pcc_freestanding__", "__pcc_runtime_port__"])
@@ -117,7 +268,7 @@ def probe(value: str) -> int:
     assert "extern.argument.cleanup" in body
     assert body.index("@user_string_args_fail(") < body.index("@py_str_utf8(")
     cleanups = re.findall(r"(?ms)^extern.argument.cleanup[^:]*:\n(.*?)(?=^[\w.]+:|\Z)", body)
-    assert any(part.count("@pcc_gc_take_pinned_slot(") == 2 for part in cleanups)
+    assert any(part.count("@pcc_gc_take_slot(") == 2 for part in cleanups)
 
 
 _NATIVE_SOURCE = '''from pcc import i64
@@ -169,20 +320,21 @@ def check():
     print(returned is tracked)
     try:
         object_error(tracked, error_callback)
-    except ValueError:
-        print("foreign")
+    except ValueError as error:
+        print(error)
+    # One collector: pins are inert, so compare with the flag the pin left.
     pin(left)
-    print(state(left) == 64)
+    pinned = state(left)
     print(pair(left, left, later()))
-    print(state(left) == 64)
+    print(state(left) == pinned)
     result = identity(left, left)
     print(result == left)
-    print(state(left) == 64)
+    print(state(left) == pinned)
     try:
         pair(left, right, failing())
     except ValueError:
         print("later")
-    print(state(left) == 64)
+    print(state(left) == pinned)
     unpin(left)
     before = state(left)
     result = identity(left, left)
@@ -200,9 +352,6 @@ check()
 _NATIVE_CALLEES = '''
 declare i64 @strlen(ptr)
 declare void @py_incref(ptr)
-declare i64 @pcc_gc_object_is_address_pinned(ptr)
-declare void @pcc_py_gc_minor_graph_lock()
-declare void @pcc_py_gc_minor_graph_unlock()
 define ptr @test_obj_callback_error(ptr %owner, ptr %callback) {
 entry:
   %ignore = call i64 %callback(ptr %owner)
@@ -213,17 +362,11 @@ entry:
 }
 define ptr @test_obj_callback_identity(ptr %owner, ptr %callback) {
 entry:
+  ; The callback collects. One collector: the caller's root, not a pin,
+  ; keeps the owner alive, so the caller gets the same object back.
   %ignore = call i64 %callback(ptr %owner)
-  call void @pcc_py_gc_minor_graph_lock()
-  %pin = call i64 @pcc_gc_object_is_address_pinned(ptr %owner)
-  call void @pcc_py_gc_minor_graph_unlock()
-  %protected = icmp ne i64 %pin, 0
-  br i1 %protected, label %good, label %bad
-good:
   call void @py_incref(ptr %owner)
   ret ptr %owner
-bad:
-  ret ptr null
 }
 define i64 @test_cstr_pair(ptr %a, ptr %b, i64 %c) {
 entry:
@@ -263,11 +406,11 @@ def test_c_string_native_regression_shape_compiles_to_verified_ir(tmp_path):
     output = tmp_path / "string_native.ll"
     source.write_text(_NATIVE_SOURCE)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
     verify_ir_text(text)
     assert "@test_cstr_callback_read(" in text
-    assert "@pcc_gc_take_pinned_slot(" in text
+    assert "@pcc_gc_take_slot(" in text
 
 
 @pytest.mark.integration
@@ -283,11 +426,11 @@ def test_c_string_arguments_execute_all_collectors(tmp_path, pcc_runtime_archive
     source.write_text(_NATIVE_SOURCE)
     target = host_target_triple()
     callee.write_bytes(emit_owned_object('target triple = "' + target + '"\n' + _NATIVE_CALLEES, target))
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
-                   link_args=(str(callee),))
-    expected = "5\n13\n7\n1\nTrue\nforeign\nTrue\n13\nTrue\nTrue\nTrue\nlater\nTrue\nTrue\nTrue\n" + "type\n" * 5 + "4\n"
-    for gc in range(5):
+                   object_inputs=(str(callee),))
+    expected = "5\n13\n7\n1\nTrue\nforeign\n13\nTrue\nTrue\nTrue\nlater\nTrue\nTrue\nTrue\n" + "type\n" * 5 + "4\n"
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
             env=dict(os.environ, PCC_GC_BACKEND=str(gc), PCC_GC_MINOR_ALLOC_MAX="4096", PATH="", PCC_HOST_PYTHON="/nonexistent/host-python"))
         (tmp_path / ("gc" + str(gc) + ".stdout")).write_text(result.stdout)
@@ -298,21 +441,24 @@ def test_c_string_arguments_execute_all_collectors(tmp_path, pcc_runtime_archive
 
 
 class _PinModel:
-    """Run actual extern release methods against a moving-root/pin model."""
+    """Run actual extern release methods against a root and pin-flag model.
+
+    One collector (item 2 (d)): code generation emits no pin or unpin, and
+    the fused runtime's take drops its unpin, so the model has neither; a
+    call to either fails with AttributeError.
+    """
     def __init__(self):
         from pcc.frontends.python.codegen.extern_lowering import ExternScaffoldMixin
-        self._extern_repin_root = ExternScaffoldMixin._extern_repin_root.__get__(self)
         self._extern_load_root = ExternScaffoldMixin._extern_load_root.__get__(self)
         self._extern_take_root = ExternScaffoldMixin._extern_take_root.__get__(self)
         self._extern_release_roots = ExternScaffoldMixin._extern_release_roots.__get__(self)
         self.current_func_def = None
         self.runtime = {name: name for name in (
-            "pcc_gc_load_ptr", "pcc_gc_take_pinned_slot",
+            "pcc_gc_load_ptr", "pcc_gc_take_slot",
             "pcc_py_gc_minor_graph_lock", "pcc_py_gc_minor_graph_unlock")}
         self.builder = self
         self.slots = {}
         self.events = []
-        self.metric = 0
 
     def _fresh(self, name):
         return name
@@ -320,18 +466,7 @@ class _PinModel:
     def _as_gc_ptr(self, slot):
         return slot
 
-    def _gc_pin(self, value):
-        if value is not None:
-            value["pinned"] = True
-            self.metric += 1
-
-    def _gc_unpin(self, value):
-        if value is not None:
-            value["pinned"] = False
-            self.metric -= 1
-
     def _emit_gc_frame_leave_lifo_for_slot(self, slot):
-        assert self.slots[slot] is None or self.slots[slot]["pinned"]
         self.events.append(("leave", slot))
 
     def _gc_release(self, value, known_object):
@@ -342,37 +477,31 @@ class _PinModel:
     def call(self, function, args, name=None):
         if function == "pcc_gc_load_ptr":
             return self.slots[args[1]]
-        if function == "pcc_gc_take_pinned_slot":
-            slot, prior = args
+        if function == "pcc_gc_take_slot":
+            # One collector: transfer the owner; no pin state to restore.
+            slot, = args
             value = self.slots[slot]
             self.slots[slot] = None
-            self._gc_unpin(value)
-            if value is not None and prior:
-                value["pinned"] = True
             self.events.append(("take", slot))
             return value
-        assert function in ("pcc_py_gc_minor_graph_lock", "pcc_py_gc_minor_graph_unlock")
+        raise AssertionError("unexpected runtime call " + function)
 
     def acquire(self, slot, value, owned=False):
-        prior = 64 if value["pinned"] else 0
-        self._gc_pin(value)
         value["refs"] += 1  # pcc_gc_store_root retains its own reference
         self.slots[slot] = value
-        return (slot, owned, prior)
+        return (slot, owned)
 
 
 @pytest.mark.parametrize("initial_pin", [False, True])
-def test_extern_root_cleanup_restores_alias_lease_and_metric(initial_pin):
+def test_extern_root_cleanup_leaves_alias_pin_flag_alone(initial_pin):
     model = _PinModel()
     obj = {"name": "object", "pinned": initial_pin, "refs": 2}
     first = model.acquire("first", obj)
     second = model.acquire("second", obj, owned=True)
-    # A nested operand clears the header flag but balances its own metric.
-    obj["pinned"] = False
     model._extern_release_roots((first, second))
+    # One collector: cleanup neither reads nor restores a pin (item 2 (d)).
     assert obj["pinned"] is initial_pin
     assert obj["refs"] == 1  # caller's borrowed owner survives; temporary is consumed
-    assert model.metric == 0
     assert model.slots == {"first": None, "second": None}
     assert [item for item in model.events if item[0] == "take"] == [("take", "second"), ("take", "first")]
     assert ("release", "object") in model.events
@@ -387,7 +516,6 @@ def test_extern_root_cleanup_uses_relocated_slot_value():
     model._extern_release_roots((root,))
     assert ("release", "moved") in model.events
     assert ("release", "old") not in model.events
-    assert model.metric == 0
     assert moved["pinned"] is False
     assert moved["refs"] == 0
 
@@ -400,9 +528,10 @@ def probe(value: str, later) -> int:
 ''')
     body = _body(text, "probe")
     assert "extern.argument.root" in body
-    assert "@pcc_gc_frame_enter(" in body
-    assert "@pcc_gc_take_pinned_slot(" in body
-    assert "extern.pin.prior" in body
+    assert re.search(r"@pcc_gc_frame_enter(?:_local)?(?:_mapped)?\(", body)
+    assert "@pcc_gc_take_slot(" in body
+    # One collector: no prior pin is read (item 2 (d)).
+    assert "extern.pin.prior" not in body
 
 
 def test_c_string_native_callees_emit_owned_object():
@@ -415,22 +544,15 @@ def test_c_string_native_callees_emit_owned_object():
 
 
 @pytest.mark.parametrize("value", ['"hello"', '1.5'])
-def test_extern_pin_header_offset_is_bytes_for_typed_constants(tmp_path, value):
+def test_extern_typed_constants_read_no_pin_header(tmp_path, value):
     body = _body(_compile(tmp_path, '''
 def probe() -> int:
     return pair(''' + value + ''', "other", 0)
 '''), "probe")
-    headers = re.findall(r"(?ms)^extern.pin.header[^:]*:\n(.*?)(?=^[\w.]+:|\Z)", body)
-    if value.startswith('"'):
-        # A str literal is a static immortal object: nothing is pinned, so
-        # no header is read. The float constant still reaches the header.
-        assert headers == []
-        assert not re.search(r"@pcc_gc_pin\(ptr @\.pystr\.obj\.", body)
-        return
-    assert headers
-    for header in headers:
-        assert re.search(r"getelementptr i8, ptr [^\n]+, i64 12", header), header
-        assert "getelementptr {" not in header
+    # One collector: no extern argument reads its header's pin bit, for a
+    # static str literal or a heap float (item 2 (d)).
+    assert not re.search(r"(?m)^extern\.pin\.header", body)
+    assert not re.search(r"\bcall\b[^\n]*@pcc_gc_pin\(", body)
 
 
 @pytest.mark.parametrize("owned", [False, True])
@@ -441,7 +563,6 @@ def test_extern_operand_releases_root_reference_and_only_owned_source(owned):
     assert obj["refs"] == 2
     model._extern_release_roots((root,))
     assert obj["refs"] == (0 if owned else 1)
-    assert model.metric == 0
 
 
 @pytest.mark.parametrize("alias", [False, True])
@@ -453,51 +574,55 @@ def test_extern_managed_result_transfers_exactly_one_reference(alias):
     result["refs"] += 1  # Foreign c_obj return is an owned reference.
     result_root = model.acquire("result", result, owned=True)
     if alias:
-        result_root = (result_root[0], True, argument_root[2])
+        result_root = (result_root[0], True)
     model._extern_release_roots((argument_root,))
     transferred = model._extern_take_root(result_root)
     assert transferred is result
     assert result["refs"] == (2 if alias else 1)
     assert argument["refs"] == (2 if alias else 1)
-    assert model.metric == 0
     assert result["pinned"] is False
     model._gc_release(transferred, known_object=True)
     assert result["refs"] == (1 if alias else 0)
 
 
-def test_callback_alias_shape_exercises_legacy_unpin_before_collection(tmp_path):
+def test_callback_alias_shape_roots_value_before_collection(tmp_path):
     """Keep the independent review's callback reproducer in the native gate.
 
-    This is reachability evidence, not a claim that the foreign pointer is
-    safe: counted foreign-address leases are still required across this call.
+    The callback stores its borrowed argument in a rooted list and collects.
+    One collector (4b2cc8f04): code generation emits no pin or unpin, so the
+    list's root, entered before the collection, keeps the value reachable.
     """
     source = tmp_path / "callback_alias.py"
     output = tmp_path / "callback_alias.ll"
     source.write_text(_NATIVE_SOURCE)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on")
     text = output.read_text()
     verify_ir_text(text)
     match = re.search(r"^define[^\n]*@test_cstr_callback\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
     assert match
     body = match[1]
-    assert re.search(r"@pcc_gc_unpin\(ptr %value\)", body)
-    assert body.index("@pcc_gc_unpin(") < body.index("@pcc_gc_collect(")
+    assert not re.search(r"@pcc_gc_(?:un)?pin\(", body)
+    collect = body.index("@pcc_gc_collect(")
+    assert body.index("@py_list_append(ptr %list.new") < collect
+    assert re.search(r"@pcc_gc_frame_enter(?:_local)?(?:_mapped)?\([^\n]*, ptr %values\.addr", body[:collect])
+    stored = re.search(r"store ptr %values\.owned\.resolve[^\n]*, ptr %values\.addr", body)
+    assert stored and stored.start() < collect
 
 
-def test_c_string_counted_leases_cover_projection_call_and_partial_failure(tmp_path):
+def test_c_string_projection_call_and_partial_failure_take_no_lease(tmp_path):
     body = _body(_compile(tmp_path, '''
 def probe(left: str, right: str) -> int:
     return pair(left, right, 0)
 '''), "probe")
-    foreign=body.index("@c_string_pair_probe(")
-    assert body.index("@pcc_gc_foreign_lease_acquire(") < body.index("@py_str_utf8(") < foreign
-    assert "@pcc_gc_foreign_lease_release(" in body[foreign:]
-    assert "extern.lease.acquire.error" in body
-    assert "extern.lease.overflow" in body
-    assert "extern.lease.cleanup.error" in body
-    assert "@py_err_occurred(" in body[foreign:]
-    assert "@pcc_gc_take_pinned_slot(" in body[foreign:]
+    foreign = body.index("@c_string_pair_probe(")
+    projections = [match.start() for match in re.finditer(r"@py_str_utf8\(", body)]
+    assert len(projections) == 2 and max(projections) < foreign
+    # One collector (22d737106): no lease call, lease status branch or lease
+    # cleanup. A failure after the first operand still releases it.
+    assert not _LEASE.search(body)
+    assert "extern.argument.cleanup" in body
+    assert "@pcc_gc_take_slot(" in body[foreign:]
 
 
 def test_foreign_lease_helpers_match_native_host_method_signatures():
@@ -508,13 +633,15 @@ def test_foreign_lease_helpers_match_native_host_method_signatures():
         "_extern_release_foreign_leases":("self","leases"),
         "_extern_check_lease_cleanup":("self","failed","roots"),
         "_extern_cleanup_block":("self","roots","target","leases"),
+        "_extern_raise_pending":("self","error_block","owned_result"),
     }
     static={item['name']:item for item in L1_CODEGEN_STATIC_METHODS}
     exports=_default_native_module_exports('pcc.frontends.python.codegen.layer1')
     methods=exports['pcc.frontends.python.codegen.layer1']['L1CodeGen']['methods']
     native={item['name']:item for item in methods}
-    assert len(static) == len(L1_CODEGEN_STATIC_METHODS) == 366
+    assert len(static) == len(L1_CODEGEN_STATIC_METHODS) == len(L1_CODEGEN_HOST_METHODS)
     assert tuple(item['name'] for item in L1_CODEGEN_STATIC_METHODS) == L1_CODEGEN_HOST_METHODS
+    assert len(native) == len(methods) and set(static) <= set(native)
     for name,parameters in expected.items():
         assert name in L1_CODEGEN_HOST_METHODS
         assert tuple(p['name'] for p in static[name]['call_sig']) == parameters
@@ -529,20 +656,64 @@ def probe(text: str, raw: c_ptr) -> int:
     return mixed(text, raw)
 '''), "probe")
     assert "@c_string_raw_probe(" in body
-    assert body.count("@pcc_gc_foreign_lease_acquire(") == 1
+    assert body.count("@py_str_utf8(") == 1
+    assert not _LEASE.search(body)
     assert not re.search(r"ptrtoint ptr %raw",body)
     assert not re.search(r"@pcc_gc_store_root\([^\n]*, ptr %raw",body)
 
 
-def test_c_obj_only_extern_counts_owner_across_callback(tmp_path):
-    body=_body(_compile(tmp_path, '''
+def _block(body, label):
+    match = re.search(r"(?ms)^" + re.escape(label) + r":\n(.*?)(?=^[\w.]+:|\Z)", body)
+    assert match, label
+    return match[1]
+
+
+def test_foreign_call_raises_the_exception_it_left_pending(tmp_path):
+    """A c_abi_export callback that raised, or a runtime helper that failed,
+    leaves its exception pending when the foreign function returns. The call
+    raises it there, after releasing its operand roots, as a Python call
+    would; the code after the call does not run with it pending."""
+    text = _compile(tmp_path, '''
+only_object = extern("c_obj_callback_probe", (c_obj, c_ptr), c_obj)
+counted = extern("c_int_callback_probe", (c_ptr,), c_int64)
+def probe(value, callback: c_ptr):
+    return only_object(value, callback)
+def count(callback: c_ptr) -> int:
+    return counted(callback)
+def measure(left: str, right: str) -> int:
+    return pair(left, right, 0)
+''')
+    for name, symbol, rooted in (
+        ("probe", "c_obj_callback_probe", True),
+        ("count", "c_int_callback_probe", False),
+        ("measure", "c_string_pair_probe", True),
+    ):
+        body = _body(text, name)
+        foreign = body.index("@" + symbol + "(")
+        check = re.search(
+            r"%(extern\.raised[\w.]*) = icmp ne i64 %extern\.pending[\w.]*, 0\n"
+            r"\s*br i1 %\1, label %([\w.]+), label %([\w.]+)",
+            body[foreign:],
+        )
+        assert check, name
+        assert "@py_err_occurred(" in body[foreign:foreign + check.start()], name
+        if rooted:
+            # The raised edge releases each operand root before it leaves.
+            assert foreign + check.start() < body.index("@pcc_gc_take_slot(", foreign), name
+            assert "@pcc_gc_take_slot(" in _block(body, check[2]), name
+    _assert_independent_extern_result(text, "c_obj_callback_probe", 1)
+
+
+def test_c_obj_only_extern_roots_owner_across_callback(tmp_path):
+    text = _compile(tmp_path, '''
 only_object = extern("c_obj_callback_probe", (c_obj, c_ptr), c_obj)
 def probe(value, callback: c_ptr):
     return only_object(value, callback)
-'''),"probe")
-    foreign=body.index("@c_obj_callback_probe(")
-    assert body.count("@pcc_gc_foreign_lease_acquire(") == 1
-    assert body.index("@pcc_gc_foreign_lease_acquire(") < foreign
-    assert "@pcc_gc_foreign_lease_release(" in body[foreign:]
-    assert "extern.result.alias.prior" in body[foreign:]
+''')
+    body = _body(text, "probe")
+    assert "@c_obj_callback_probe(" in body
+    assert not _LEASE.search(body)
+    _assert_independent_extern_result(text, "c_obj_callback_probe", 1)
+    assert not re.search(r"ptrtoint ptr %callback\b", body)
+    assert not re.search(r"@pcc_gc_store_root\([^\n]*, ptr %callback\)", body)
     assert "@py_str_utf8(" not in body

@@ -5,6 +5,9 @@ from __future__ import annotations
 from . import BackendUnavailable
 from .aarch64_fp_immediates import direct_fp_immediate_literal
 from .self_backend_aarch64_darwin_mem import (
+    emitted_fp_immediate_line,
+    emitted_scalar_register_line,
+    emitted_scalar_immediate_line,
     emitted_addsub_immediate_line,
     emitted_addsub_register_line,
     emitted_move_register_line,
@@ -54,6 +57,30 @@ def emit_const_to_reg(value_type: TypeDesc, reg: str, value: int) -> list[str]:
     return emit_const_to_reg_bits(bits, reg, value)
 
 
+def _movn_chunk_indexes(bits: int, reg: str, chunks: list[int]) -> list[int] | None:
+    """The non-0xFFFF chunk indexes when MOVN takes fewer moves than MOVZ.
+
+    MOVN sets every bit of its register outside the inverted chunk, so it
+    is used only when the register is exactly the constant's width: an i32
+    built in an X register must keep its upper half zero. None selects the
+    MOVZ sequence; an empty list is all ones (a single ``movn reg, #0``).
+    """
+    if not ((bits == 64 and reg.startswith("x")) or (bits == 32 and reg.startswith("w"))):
+        return None
+    if len(chunks) * 16 != bits:
+        return None
+    nonzero = 0
+    inverted: list[int] = []
+    for index, chunk in enumerate(chunks):
+        if chunk != 0:
+            nonzero += 1
+        if chunk != 0xFFFF:
+            inverted.append(index)
+    if len(inverted) >= max(nonzero, 1):
+        return None
+    return inverted
+
+
 def emit_const_to_reg_bits(bits: int, reg: str, value: int) -> list[str]:
     # Arithmetic right shift plus a 16-bit mask produces the desired two's
     # complement chunks for negative values without constructing ``1 << 64``.
@@ -66,6 +93,20 @@ def emit_const_to_reg_bits(bits: int, reg: str, value: int) -> list[str]:
             chunk_width = 16
         chunk_mask = (1 << chunk_width) - 1
         chunks.append((value >> shift) & chunk_mask)
+    inverted = _movn_chunk_indexes(bits, reg, chunks)
+    if inverted is not None:
+        if not inverted:
+            return [emitted_movewide_instruction_line("movn", reg, 0)]
+        lines = [
+            emitted_movewide_instruction_line(
+                "movn", reg, ~chunks[inverted[0]] & 0xFFFF, inverted[0] * 16, True,
+            )
+        ]
+        for index in inverted[1:]:
+            lines.append(
+                emitted_movewide_instruction_line("movk", reg, chunks[index], index * 16, True)
+            )
+        return lines
     first_index = 0
     while first_index < len(chunks) and chunks[first_index] == 0:
         first_index += 1
@@ -121,6 +162,36 @@ def append_const_to_reg_bits(
     value: int,
 ) -> None:
     """Publish immediate chunks directly without an intermediate sequence."""
+    # The same MOVN choice as _movn_chunk_indexes, counted in place: the
+    # register is exactly the constant's width and fewer chunks differ from
+    # 0xFFFF than from zero.
+    if (bits == 64 and reg.startswith("x")) or (bits == 32 and reg.startswith("w")):
+        nonzero = 0
+        inverted = 0
+        shift = 0
+        while shift < bits:
+            chunk = (value >> shift) & 0xFFFF
+            if chunk != 0:
+                nonzero += 1
+            if chunk != 0xFFFF:
+                inverted += 1
+            shift += 16
+        if inverted < max(nonzero, 1):
+            if inverted == 0:
+                owner.append_movewide(fragment, "movn", reg, 0)
+                return
+            emitted_first = False
+            shift = 0
+            while shift < bits:
+                chunk = (value >> shift) & 0xFFFF
+                if chunk != 0xFFFF:
+                    if emitted_first:
+                        owner.append_movewide(fragment, "movk", reg, chunk, shift)
+                    else:
+                        owner.append_movewide(fragment, "movn", reg, ~chunk & 0xFFFF, shift)
+                        emitted_first = True
+                shift += 16
+            return
     shift = 0
     emitted_first = False
     while shift < bits:
@@ -149,16 +220,16 @@ def emit_fp_hex_constant(value_type: TypeDesc, reg: str, token: str) -> list[str
         as_double = bits_to_float64(bits)
         immediate = direct_fp_immediate_literal(float(as_double))
         if immediate is not None:
-            return [f"  fmov {reg}, #{immediate}"]
+            return [emitted_fp_immediate_line(reg, immediate)]
         fp_bits = float32_to_bits(float(as_double))
         lines = emit_const_to_reg(TypeDesc("int", 32), "w12", fp_bits)
-        lines.append(f"  fmov {reg}, w12")
+        lines.append(emitted_scalar_register_line('fmov', reg, 'w12'))
         return lines
     immediate = direct_fp_immediate_literal(bits_to_float64(bits))
     if immediate is not None:
-        return [f"  fmov {reg}, #{immediate}"]
+        return [emitted_fp_immediate_line(reg, immediate)]
     lines = emit_const_to_reg(TypeDesc("int", 64), "x12", u64_as_i64(bits))
-    lines.append(f"  fmov {reg}, x12")
+    lines.append(emitted_scalar_register_line('fmov', reg, 'x12'))
     return lines
 
 
@@ -171,15 +242,15 @@ def emit_fp_constant(value_type: TypeDesc, reg: str, token: str) -> list[str]:
         )
     immediate = direct_fp_immediate_literal(float(token))
     if immediate is not None:
-        return [f"  fmov {reg}, #{immediate}"]
+        return [emitted_fp_immediate_line(reg, immediate)]
     if value_type.width <= 32:
         bits = float32_to_bits(float(token))
         lines = emit_const_to_reg(TypeDesc("int", 32), "w12", bits)
-        lines.append(f"  fmov {reg}, w12")
+        lines.append(emitted_scalar_register_line('fmov', reg, 'w12'))
         return lines
     bits = float64_to_bits(float(token))
     lines = emit_const_to_reg(TypeDesc("int", 64), "x12", u64_as_i64(bits))
-    lines.append(f"  fmov {reg}, x12")
+    lines.append(emitted_scalar_register_line('fmov', reg, 'x12'))
     return lines
 
 

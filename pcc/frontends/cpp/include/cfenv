@@ -1,0 +1,38 @@
+// C++17 [cfenv.syn], C11 7.6.2. Exception masks are target ABI values.
+// The functions require a real provider at link time.
+#ifndef _PCC_CXX_CFENV
+#define _PCC_CXX_CFENV
+#if defined(__PCC_LINUX_GNU__) && defined(__x86_64__)
+#define FE_INVALID   0x01
+#define FE_DIVBYZERO 0x04
+#define FE_OVERFLOW  0x08
+#define FE_UNDERFLOW 0x10
+#define FE_INEXACT   0x20
+#define FE_ALL_EXCEPT 0x3d
+#elif defined(__aarch64__) && (defined(__PCC_LINUX_GNU__) || defined(__APPLE__))
+#define FE_INVALID   0x01
+#define FE_DIVBYZERO 0x02
+#define FE_OVERFLOW  0x04
+#define FE_UNDERFLOW 0x08
+#define FE_INEXACT   0x10
+#ifdef __APPLE__
+// Darwin includes the input denormal exception in the aggregate mask.
+#define FE_ALL_EXCEPT 0x9f
+#else
+#define FE_ALL_EXCEPT 0x1f
+#endif
+#else
+#error "PCC C++ floating-point exception masks require a supported target ABI"
+#endif
+
+extern "C" {
+int feclearexcept(int);
+int feraiseexcept(int);
+int fetestexcept(int);
+}
+namespace std {
+using ::feclearexcept;
+using ::feraiseexcept;
+using ::fetestexcept;
+}
+#endif

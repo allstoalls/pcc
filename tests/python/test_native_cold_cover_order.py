@@ -243,9 +243,19 @@ def test_live_growth_keeps_cancelled_attempt_out_of_completed_samples(tmp_path, 
     assert len(cancelled) == 1 and attempts[cancelled[0]] == 2
     assert all(count == 1 for index, count in attempts.items() if index != cancelled[0])
     assert tasks[cancelled[0]]["incomplete_peak_bytes"] == 64 * MIB
-    retry = [i for i, row in enumerate(rows) if row[:2] == ["start", str(cancelled[0])]][-1]
+    # A peer stopped only to make room is requeued with its original
+    # forecast. The grown worker's completed observation can nevertheless
+    # force this retry to calibrate exclusively. Count both launch events,
+    # and require the actual retry (not the original start) after retirement.
+    launch_rows = [i for i, row in enumerate(rows)
+                   if row[0] in ("start", "calibrate") and row[1] == str(cancelled[0])]
+    assert len(launch_rows) == 2
+    cancel_row = next(i for i, row in enumerate(rows) if row[:2] == ["cancel", str(cancelled[0])])
     grown_retire = next(i for i, row in enumerate(rows) if row[:2] == ["retire", "4"])
-    assert retry > grown_retire
+    first, retry = launch_rows
+    assert first < cancel_row < grown_retire < retry
+    assert rows[retry][0] == "calibrate"
+    assert int(rows[retry][3]) >= policy.peak_reservation(400 * MIB) > int(rows[retry][4])
     assert policy.estimated_task_bytes(tasks[0], observations) >= policy.peak_reservation(400 * MIB)
 
 

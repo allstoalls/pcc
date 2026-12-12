@@ -44,7 +44,7 @@ PY_AST_FIELD_NAME_OVERRIDES = {
     "UnaryOp": ("span", "ty", "op", "operand"),
     "Compare": ("span", "ty", "op", "lhs", "rhs"),
     "BoolExpr": ("span", "ty", "op", "left", "right"),
-    "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal"),
+    "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee"),
     "Attr": ("span", "ty", "obj", "name"),
     "Subscript": ("span", "ty", "obj", "idx"),
     "Slice": ("span", "ty", "lo", "hi", "step"),
@@ -85,7 +85,8 @@ PY_AST_FIELD_NAME_OVERRIDES = {
         "is_async",
         "has_return_annotation",
         "manual_pointer_abi",
+        "source_name",
     ),
-    "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators"),
+    "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators", "source_name"),
     "Module": ("name", "body", "docstring"),
 }

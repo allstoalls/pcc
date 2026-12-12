@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import os
 import sys
 
+from pcc.frontends.python import py_lex as _py_lex
 from pcc.frontends.python.py_lex import Lexer, Token
 
 # Keep these token-kind strings local to avoid pulling sibling-module
@@ -114,30 +115,55 @@ class _Num:
     text: str
     line: int
     is_int: bool
+    # Source range, as CPython's ast gives it (lineno, col_offset,
+    # end_lineno, end_col_offset: 0-based columns, the end exclusive);
+    # col -1 when the parser did not record one. ``line`` keeps the
+    # parser's own convention (some nodes take a later token's line).
+    # Every expression node below has the same four fields.
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _ComplexNum:
     text: str
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _Str:
     parts: tuple[tuple[str, bool], ...]
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _Bytes:
     parts: tuple[tuple[str, bool], ...]
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _Name:
     ident: str
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -146,6 +172,10 @@ class _BinOp:
     lhs: object
     rhs: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -153,6 +183,10 @@ class _Call:
     func: object
     args: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -172,12 +206,34 @@ class _FuncDef:
     decorators: list = None
     returns: object = None
     is_async: bool = False
+    type_params: list = None
+
+
+@dataclass
+class _TypeParam:
+    name: str
+    kind: str
+    bound: object
+    default_value: object
+    line: int
+
+
+@dataclass
+class _TypeAlias:
+    name: str
+    type_params: list
+    value: object
+    line: int
 
 
 @dataclass
 class _Await:
     value: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -187,6 +243,10 @@ class _Assign:
     annotation: "object | None"
     line: int
     has_value: bool = True
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -246,6 +306,7 @@ class _ClassDef:
     body: list
     decorators: list
     line: int
+    type_params: list = None
 
 
 @dataclass
@@ -269,6 +330,10 @@ class _Attr:
     obj: object
     name: str
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -276,6 +341,10 @@ class _Subscript:
     obj: object
     idx: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -284,18 +353,30 @@ class _Slice:
     hi: object
     step: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _List:
     elems: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _Tuple:
     elems: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -303,6 +384,10 @@ class _UnaryOp:
     op: str
     operand: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -310,6 +395,10 @@ class _BoolOp:
     op: str  # "and" / "or"
     values: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 def _extend_boolop(lhs, op: str, rhs, line: int) -> _BoolOp:
@@ -326,17 +415,29 @@ class _Compare:
     lhs: object
     rhs: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _Bool:
     value: bool
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
 class _None:
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -344,6 +445,10 @@ class _Dict:
     keys: list
     values: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -357,6 +462,10 @@ class _DictCompElt:
 class _Set:
     elems: list
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -364,6 +473,10 @@ class _Lambda:
     params: list  # same shape as _FuncDef.params
     body: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -378,6 +491,10 @@ class _Ternary:
     cond: object
     else_expr: object
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -386,6 +503,10 @@ class _Comp:
     elt: object  # _DictCompElt for dict comprehensions
     generators: list  # list of (target, iter, [ifs])
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -393,6 +514,10 @@ class _Yield:
     value: "object | None"
     is_from: bool
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -400,6 +525,10 @@ class _Starred:
     value: object
     is_kw: bool  # ``*x`` vs ``**x``
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -447,6 +576,10 @@ class _FStringText:
 class _FString:
     parts: list  # mix of _FStringText and embedded expr nodes
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -471,10 +604,21 @@ class Parser:
     :mod:`pcc.frontends.python.py_ast` nodes.
     """
 
+    # Direct/public Parser use (including subclasses and manually supplied
+    # token streams) keeps the original recursive-descent hook chain.
+    _owned_binary_precedence = False
+
     def __init__(self, src: str, filename: str = "<input>") -> None:
+        self._owned_binary_precedence = False
         self.filename = filename
         lexer = Lexer(src, filename)
         self.tokens: list[Token] = Lexer.tokenize(lexer)
+        self.token_start_lines: list[int] = lexer.token_start_lines
+        self.token_end_lines: list[int] = lexer.token_end_lines
+        self.token_end_cols: list[int] = lexer.token_end_cols
+        # Expression nodes get source ranges unless this is cleared (an
+        # f-string's embedded expression is parsed on its own).
+        self._track_positions = True
         self.pos = 0
         self._match_counter = 0
         # Entered while parsing single-line suites produced by
@@ -513,6 +657,8 @@ class Parser:
             return None
         if text is not None and t.text != text:
             return None
+        if text is not None and kind == TK_NAME and t.raw_text and t.raw_text != text:
+            return None
         self._advance()
         return t
 
@@ -546,6 +692,23 @@ class Parser:
     def _skip_newlines(self) -> None:
         while self._accept(TK_NEWLINE) is not None:
             pass
+
+    def _pos(self, node, start: int):
+        """``node``, given the source range of the tokens from index
+        ``start`` through the last one consumed. A node that has a range
+        keeps it."""
+        return self._pos_tokens(node, start, self.pos - 1)
+
+    def _pos_tokens(self, node, start: int, last: int):
+        if node.end_line != 0 or not self._track_positions:
+            return node
+        if start < 0 or last < start or last >= len(self.token_end_lines):
+            return node
+        node.start_line = self.token_start_lines[start]
+        node.col = self.tokens[start].col - 1
+        node.end_line = self.token_end_lines[last]
+        node.end_col = self.token_end_cols[last] - 1
+        return node
 
     # --------------------------------------------------- entry
 
@@ -636,7 +799,8 @@ class Parser:
                 return self._parse_with()
             if t.text == "assert":
                 return self._parse_assert()
-        if t.kind == TK_NAME and t.text == "match" and self._looks_like_match_stmt():
+        if (t.kind == TK_NAME and t.text == "match"
+                and not t.raw_text and self._looks_like_match_stmt()):
             return self._parse_match()
         if t.kind == TK_OP and t.text == "@":
             # Decorator chain — followed by either ``def`` or ``class``.
@@ -853,37 +1017,7 @@ class Parser:
                 )
             ]
         if isinstance(pattern, _Call) and self._is_match_class_pattern(pattern):
-            conds: list = [
-                _Call(
-                    func=_Name("isinstance", line),
-                    args=[subject, pattern.func],
-                    line=line,
-                )
-            ]
-            bindings: list = []
-            if len(pattern.args) == 1:
-                arg = pattern.args[0]
-                elem_cond, elem_bindings = self._match_pattern_condition_bindings(
-                    subject,
-                    arg,
-                    line,
-                )
-                if elem_cond is not None:
-                    conds.append(elem_cond)
-                bindings.extend(elem_bindings)
-            elif len(pattern.args) > 1:
-                tuple_pattern = _Tuple(elems=pattern.args, line=line)
-                elem_cond, elem_bindings = self._match_pattern_condition_bindings(
-                    subject,
-                    tuple_pattern,
-                    line,
-                )
-                if elem_cond is not None:
-                    conds.append(elem_cond)
-                bindings.extend(elem_bindings)
-            if len(conds) == 1:
-                return conds[0], bindings
-            return _BoolOp(op="and", values=conds, line=line), bindings
+            return self._match_class_condition_bindings(subject, pattern, line)
         if isinstance(pattern, (_Tuple, _List)):
             conds: list = [
                 _Compare(
@@ -920,10 +1054,103 @@ class Parser:
     def _is_match_class_pattern(self, pattern: _Call) -> bool:
         return isinstance(pattern.func, (_Name, _Attr))
 
+    def _match_class_condition_bindings(
+        self,
+        subject,
+        pattern: _Call,
+        line: int,
+    ) -> tuple[object | None, list]:
+        """Lower ``case C(p0, ..., k=q)`` (Python reference 8.6.4.9).
+
+        The subject must be an instance of ``C``.  Positional sub-pattern
+        ``i`` reads ``getattr(subject, C.__match_args__[i])``; keyword
+        sub-pattern ``k`` reads ``subject.k`` and fails the match when the
+        attribute is missing.  The built-in types that match themselves take
+        one positional sub-pattern matched against the subject itself.  A
+        class without ``__match_args__`` does the same for a single
+        positional sub-pattern, which is what subclasses of those built-ins
+        do; for any other class CPython rejects that pattern with TypeError.
+        """
+        positional: list = []
+        keywords: list = []
+        for arg in pattern.args:
+            if isinstance(arg, tuple) and len(arg) == 4 and arg[0] == "__pcc_kwarg__":
+                keywords.append((arg[1], arg[2]))
+            else:
+                positional.append(arg)
+        cls = pattern.func
+        conds: list = [_Call(func=_Name("isinstance", line), args=[subject, cls], line=line)]
+        items: list = []
+        self_matching = (
+            isinstance(cls, _Name)
+            and cls.ident in (
+                "bool", "bytearray", "bytes", "dict", "float", "frozenset",
+                "int", "list", "set", "str", "tuple",
+            )
+            and len(positional) == 1
+        )
+        for index in range(len(positional)):
+            if self_matching:
+                items.append(subject)
+                continue
+            name = _Subscript(
+                obj=_Attr(obj=cls, name="__match_args__", line=line),
+                idx=_Num(str(index), line, True),
+                line=line,
+            )
+            attribute = _Call(func=_Name("getattr", line), args=[subject, name], line=line)
+            conds.append(_Call(func=_Name("hasattr", line), args=[subject, name], line=line))
+            if len(positional) == 1:
+                has_match_args = _Call(
+                    func=_Name("hasattr", line),
+                    args=[cls, _Str(parts=(("__match_args__", False),), line=line)],
+                    line=line,
+                )
+                conds[-1] = _BoolOp(
+                    op="or",
+                    values=[_UnaryOp(op="not", operand=has_match_args, line=line), conds[-1]],
+                    line=line,
+                )
+                attribute = _Ternary(
+                    then_expr=attribute,
+                    cond=has_match_args,
+                    else_expr=subject,
+                    line=line,
+                )
+            items.append(attribute)
+        for name, _ in keywords:
+            conds.append(
+                _Call(
+                    func=_Name("hasattr", line),
+                    args=[subject, _Str(parts=((name, False),), line=line)],
+                    line=line,
+                )
+            )
+            items.append(_Attr(obj=subject, name=name, line=line))
+        bindings: list = []
+        sub_patterns = positional + [value for _, value in keywords]
+        for index in range(len(sub_patterns)):
+            elem_cond, elem_bindings = self._match_pattern_condition_bindings(
+                items[index],
+                sub_patterns[index],
+                line,
+            )
+            if elem_cond is not None:
+                conds.append(elem_cond)
+            bindings.extend(elem_bindings)
+        if len(conds) == 1:
+            return conds[0], bindings
+        return _BoolOp(op="and", values=conds, line=line), bindings
+
     def _parse_simple_stmt(self):
         """Expression statement OR ``name (: ann)? = value`` assign OR
         ``target op= value`` augmented assign. Also handles tuple
         unpacking on the LHS: ``a, b = pair``."""
+        first = self._peek()
+        if (first.kind == TK_NAME and first.text == "type" and not first.raw_text
+                and self._peek(1).kind == TK_NAME
+                and self._peek(2).kind == TK_OP and self._peek(2).text in ("[", "=")):
+            return self._parse_type_alias()
         start = self.pos
         if self._peek().kind == TK_OP and self._peek().text == "*":
             lhs = self._parse_list_item()
@@ -941,7 +1168,7 @@ class Parser:
                     break
                 elems.append(self._parse_list_item())
             line = self._peek().line
-            lhs = _Tuple(elems=elems, line=line)
+            lhs = self._pos(_Tuple(elems=elems, line=line), start)
         t = self._peek()
         if t.kind == TK_OP and t.text == ":":
             # Annotation. Consume ``: type`` and optional ``= value``.
@@ -963,6 +1190,7 @@ class Parser:
             )
         if t.kind == TK_OP and t.text == "=":
             self._advance()
+            value_start = self.pos
             value = self._parse_list_item()
             # Support ``a, b = 1, 2``: tuple RHS without parens.
             if self._peek().kind == TK_OP and self._peek().text == ",":
@@ -971,11 +1199,12 @@ class Parser:
                     if self._peek().kind == TK_NEWLINE:
                         break
                     elems.append(self._parse_list_item())
-                value = _Tuple(elems=elems, line=t.line)
+                value = self._pos(_Tuple(elems=elems, line=t.line), value_start)
             # Chained assignment ``a = b = c`` is parsed as repeated
             # ``= rhs`` — fold extras into nested assigns.
             while self._peek().kind == TK_OP and self._peek().text == "=":
                 self._advance()
+                next_start = self.pos
                 nxt = self._parse_list_item()
                 if self._peek().kind == TK_OP and self._peek().text == ",":
                     elems = [nxt]
@@ -983,7 +1212,7 @@ class Parser:
                         if self._peek().kind == TK_NEWLINE:
                             break
                         elems.append(self._parse_list_item())
-                    nxt = _Tuple(elems=elems, line=t.line)
+                    nxt = self._pos(_Tuple(elems=elems, line=t.line), next_start)
                 # Rewrite ``a = b = c`` as ``a = (b := c)`` — model
                 # with a nested _Assign on the RHS.
                 value = _Assign(
@@ -1036,6 +1265,7 @@ class Parser:
         kw = self._expect(TK_KEYWORD, "for")
         target = self._parse_for_target()
         self._expect(TK_KEYWORD, "in")
+        iter_start = self.pos
         it = self._parse_expr()
         # ``for a in b, c, d:`` — implicit tuple iterable.
         if self._peek().kind == TK_OP and self._peek().text == ",":
@@ -1044,7 +1274,7 @@ class Parser:
                 if self._peek().text == ":":
                     break
                 elems.append(self._parse_expr())
-            it = _Tuple(elems=elems, line=kw.line)
+            it = self._pos(_Tuple(elems=elems, line=kw.line), iter_start)
         self._expect(TK_OP, ":")
         body = self._parse_block()
         else_body: list = []
@@ -1066,6 +1296,7 @@ class Parser:
 
     def _parse_for_target(self):
         """Loop variable: NAME, ``*name``, tuple ``(a, b)``, or comma-list ``a, b``."""
+        start = self.pos
         first = self._parse_for_target_atom()
         if self._peek().kind == TK_OP and self._peek().text == ",":
             elems = [first]
@@ -1081,31 +1312,42 @@ class Parser:
             line = 0
             if hasattr(first, "line"):
                 line = first.line
-            return _Tuple(elems=elems, line=line)
+            return self._pos(_Tuple(elems=elems, line=line), start)
         return first
 
     def _parse_for_target_atom(self):
         t = self._peek()
+        start = self.pos
         if t.kind == TK_OP and t.text == "(":
             self._advance()
             inner = self._parse_for_target()
             self._expect(TK_OP, ")")
+            if isinstance(inner, _Tuple):
+                # A parenthesized tuple's range takes in its parentheses.
+                inner.end_line = 0
+                self._pos(inner, start)
             return inner
         if t.kind == TK_OP and t.text == "[":
             self._advance()
             inner = self._parse_for_target()
             self._expect(TK_OP, "]")
-            return inner
+            if isinstance(inner, _Tuple):
+                # ``[a, b]`` is a list target, its range its brackets'.
+                inner = _List(elems=inner.elems, line=inner.line)
+            return self._pos(inner, start)
         if t.kind == TK_OP and t.text == "*":
             self._advance()
             name = self._expect(TK_NAME)
-            return _Starred(
-                value=_Name(name.text, name.line),
-                is_kw=False,
-                line=t.line,
+            return self._pos(
+                _Starred(
+                    value=self._pos(_Name(name.text, name.line), start + 1),
+                    is_kw=False,
+                    line=t.line,
+                ),
+                start,
             )
         name = self._expect(TK_NAME)
-        node = _Name(name.text, name.line)
+        node = self._pos(_Name(name.text, name.line), start)
         # Allow dotted attr or subscript (rare but legal): ``for obj.x in ...``.
         while True:
             p = self._peek()
@@ -1113,12 +1355,12 @@ class Parser:
                 self._advance()
                 attr_tok = self._expect(TK_NAME)
                 attr = attr_tok.text
-                node = _Attr(node, attr, p.line)
+                node = self._pos(_Attr(node, attr, p.line), start)
             elif p.kind == TK_OP and p.text == "[":
                 self._advance()
                 idx = self._parse_subscript()
                 self._expect(TK_OP, "]")
-                node = _Subscript(obj=node, idx=idx, line=p.line)
+                node = self._pos(_Subscript(obj=node, idx=idx, line=p.line), start)
             else:
                 break
         return node
@@ -1265,6 +1507,7 @@ class Parser:
         kw = self._expect(TK_KEYWORD, "class")
         name_tok = self._expect(TK_NAME)
         name = name_tok.text
+        type_params = self._parse_type_parameters()
         bases: list = []
         if self._accept(TK_OP, "("):
             if self._peek().text != ")":
@@ -1277,8 +1520,55 @@ class Parser:
         self._expect(TK_OP, ":")
         body = self._parse_block()
         return _ClassDef(
-            name=name, bases=bases, body=body, decorators=list(decorators), line=kw.line
+            name=name, bases=bases, body=body, decorators=list(decorators), line=kw.line,
+            type_params=type_params,
         )
+
+    def _parse_type_parameters(self) -> list:
+        if not self._accept(TK_OP, "["):
+            return []
+        parameters = []
+        names = []
+        default_seen = False
+        while True:
+            kind = "TypeVar"
+            if self._accept(TK_OP, "**"):
+                kind = "ParamSpec"
+            elif self._accept(TK_OP, "*"):
+                kind = "TypeVarTuple"
+            token = self._expect(TK_NAME)
+            if token.text in names:
+                raise ParseError(f"{self.filename}:{token.line}: duplicate type parameter {token.text!r}")
+            names.append(token.text)
+            bound = None
+            if self._accept(TK_OP, ":"):
+                if kind != "TypeVar":
+                    raise ParseError(f"{self.filename}:{token.line}: cannot use bound with {kind}")
+                bound = self._parse_expr()
+            default = None
+            if self._accept(TK_OP, "="):
+                default_seen = True
+                if kind == "TypeVarTuple" and self._accept(TK_OP, "*"):
+                    default = _Starred(self._parse_expr(), False, token.line)
+                else:
+                    default = self._parse_expr()
+            elif default_seen:
+                raise ParseError(
+                    f"{self.filename}:{token.line}: non-default type parameter {token.text!r} follows default type parameter"
+                )
+            parameters.append(_TypeParam(token.text, kind, bound, default, token.line))
+            if self._accept(TK_OP, "]"):
+                return parameters
+            self._expect(TK_OP, ",")
+            if self._accept(TK_OP, "]"):
+                return parameters
+
+    def _parse_type_alias(self) -> _TypeAlias:
+        keyword = self._expect(TK_NAME, "type")
+        name = self._expect(TK_NAME)
+        parameters = self._parse_type_parameters()
+        self._expect(TK_OP, "=")
+        return _TypeAlias(name.text, parameters, self._parse_expr(), keyword.line)
 
     def _parse_async_stmt(self, decorators: list | None = None):
         kw = self._expect(TK_KEYWORD, "async")
@@ -1308,6 +1598,7 @@ class Parser:
             phase = "name"
             name_tok = self._expect(TK_NAME)
             name = name_tok.text
+            type_params = self._parse_type_parameters()
             if _debug_parse_enabled():
                 _debug_parse("func_start name=" + name + " line=" + str(kw.line))
             phase = "open_paren"
@@ -1385,6 +1676,7 @@ class Parser:
                 decorators=decorators_list,
                 returns=returns,
                 is_async=is_async,
+                type_params=type_params,
             )
         except Exception as ex:
             raise ParseError(
@@ -1438,107 +1730,24 @@ class Parser:
         return ("pos", pname, ann, default)
 
     def _parse_type_expr(self):
-        """Parse a type expression and return it as an expression AST
-        node. Accepts Names, singletons (``None`` / ``True`` / ``False``),
-        chained ``a.b``, string forward refs, tuple shorthand, ``[X]``
-        subscripts, and PEP 604 union ``A | B``."""
-        lhs = self._parse_type_atom()
-        while self._accept(TK_OP, "|"):
-            rhs = self._parse_type_atom()
-            line = 0
-            try:
-                line = lhs.line
-            except AttributeError:
-                line = self._peek().line
-            lhs = _BinOp(op="|", lhs=lhs, rhs=rhs, line=line)
-        return lhs
+        """Parse an annotation and return it as an expression AST node.
 
-    def _parse_type_atom(self):
+        An annotation is any expression (Language Reference 8.7,
+        ``annotation: ':' expression``); a ``*args`` annotation may also be
+        starred (PEP 646, ``*args: *Ts``).
+        """
         t = self._peek()
-        if t.kind == TK_OP and t.text == "...":
-            # Ellipsis — ``Callable[..., T]`` / ``tuple[T, ...]``.
+        if t.kind == TK_OP and t.text == "*":
             self._advance()
-            node = _Name(ident="...", line=t.line)
-            return node
-        if t.kind == TK_KEYWORD and t.text in ("None", "True", "False"):
-            self._advance()
-            if t.text == "None":
-                node = _None(line=t.line)
-            else:
-                is_true = t.text == "True"
-                node = _Bool(value=is_true, line=t.line)
-        elif t.kind == TK_OP and t.text == "(":
-            self._advance()
-            elems: list = []
-            if not self._accept(TK_OP, ")"):
-                elems.append(self._parse_type_expr())
-                while self._accept(TK_OP, ","):
-                    if self._peek().text == ")":
-                        break
-                    elems.append(self._parse_type_expr())
-                self._expect(TK_OP, ")")
-            node = _Tuple(elems=elems, line=t.line)
-        elif t.kind == TK_NAME:
-            self._advance()
-            node = _Name(ident=t.text, line=t.line)
-            while self._accept(TK_OP, "."):
-                attr_tok = self._expect(TK_NAME)
-                node = _Attr(node, attr_tok.text, attr_tok.line)
-        elif t.kind == TK_STRING:
-            self._advance()
-            piece = self._string_piece(t.text)
-            node = _Str(parts=(piece,), line=t.line)
-        elif t.kind == TK_NUMBER:
-            self._advance()
-            clean = t.text.replace("_", "")
-            low = clean.lower()
-            is_int = (
-                low.startswith("0x")
-                or low.startswith("0o")
-                or low.startswith("0b")
-                or ("." not in clean and "e" not in low and not low.endswith("j"))
-            )
-            node = _Num(text=clean, line=t.line, is_int=is_int)
-        elif t.kind == TK_OP and t.text == "*":
-            self._advance()
-            inner = self._parse_type_atom()
-            node = _Starred(value=inner, is_kw=False, line=t.line)
-        else:
-            return _None(line=t.line)
-        if self._accept(TK_OP, "["):
-            elems = []
-            if not self._accept(TK_OP, "]"):
-                elems.append(self._parse_type_subscript_elem())
-                while self._accept(TK_OP, ","):
-                    if self._peek().text == "]":
-                        break
-                    elems.append(self._parse_type_subscript_elem())
-                self._expect(TK_OP, "]")
-            idx = elems[0] if len(elems) == 1 else _Tuple(elems=elems, line=t.line)
-            node = _Subscript(obj=node, idx=idx, line=t.line)
-        return node
-
-    def _parse_type_subscript_elem(self):
-        """One subscript item — may be a nested list ``[A, B]`` for
-        ``Callable[[A, B], R]`` signatures."""
-        if self._peek().kind == TK_OP and self._peek().text == "[":
-            start = self._advance()
-            elems = []
-            if not self._accept(TK_OP, "]"):
-                elems.append(self._parse_type_expr())
-                while self._accept(TK_OP, ","):
-                    if self._peek().text == "]":
-                        break
-                    elems.append(self._parse_type_expr())
-                self._expect(TK_OP, "]")
-            return _List(elems=elems, line=start.line)
-        return self._parse_type_expr()
+            return _Starred(value=self._parse_expr(), is_kw=False, line=t.line)
+        return self._parse_expr()
 
     def _parse_return(self) -> _Return:
         kw = self._expect(TK_KEYWORD, "return")
         if self._peek().kind == TK_NEWLINE:
             self._advance()
             return _Return(value=None, line=kw.line)
+        value_start = self.pos
         value = self._parse_list_item()
         # Implicit tuple: ``return a, b``.
         if self._peek().kind == TK_OP and self._peek().text == ",":
@@ -1547,7 +1756,7 @@ class Parser:
                 if self._peek().kind == TK_NEWLINE:
                     break
                 elems.append(self._parse_list_item())
-            value = _Tuple(elems=elems, line=kw.line)
+            value = self._pos(_Tuple(elems=elems, line=kw.line), value_start)
         self._expect(TK_NEWLINE)
         return _Return(value=value, line=kw.line)
 
@@ -1724,10 +1933,11 @@ class Parser:
         # lowest precedence above ``or``; lambda / yield / walrus are
         # parallel entry points.
         t = self._peek()
+        start = self.pos
         if t.kind == TK_KEYWORD and t.text == "lambda":
-            return self._parse_lambda()
+            return self._pos(self._parse_lambda(), start)
         if t.kind == TK_KEYWORD and t.text == "yield":
-            return self._parse_yield_expr()
+            return self._pos(self._parse_yield_expr(), start)
         # Walrus: ``name := expr``. Only when the next-next token is
         # exactly ``:=``.
         if (
@@ -1740,11 +1950,16 @@ class Parser:
             val = self._parse_expr()
             # Model as an _Assign so the lowering stage can see it
             # as both an expression and a binding.
-            return _Assign(
-                target=_Name(target_tok.text, target_tok.line),
-                value=val,
-                annotation="walrus",
-                line=target_tok.line,
+            return self._pos(
+                _Assign(
+                    target=self._pos_tokens(
+                        _Name(target_tok.text, target_tok.line), start, start
+                    ),
+                    value=val,
+                    annotation="walrus",
+                    line=target_tok.line,
+                ),
+                start,
             )
         lhs = self._parse_or()
         if self._peek().kind == TK_KEYWORD and self._peek().text == "if":
@@ -1753,11 +1968,14 @@ class Parser:
             self._expect(TK_KEYWORD, "else")
             else_expr = self._parse_expr()
             line = self._peek().line
-            return _Ternary(
-                then_expr=lhs,
-                cond=cond,
-                else_expr=else_expr,
-                line=line,
+            return self._pos(
+                _Ternary(
+                    then_expr=lhs,
+                    cond=cond,
+                    else_expr=else_expr,
+                    line=line,
+                ),
+                start,
             )
         return lhs
 
@@ -1783,6 +2001,7 @@ class Parser:
             t.kind == TK_OP and t.text in (")", "]", "}", ",", ":")
         ):
             return _Yield(value=None, is_from=False, line=kw.line)
+        value_start = self.pos
         val = self._parse_list_item()
         # Implicit tuple: ``yield a, b`` yields the tuple ``(a, b)`` (matches
         # CPython and ``return a, b``).  Without this the trailing ``, b`` is
@@ -1797,35 +2016,39 @@ class Parser:
                 ):
                     break
                 elems.append(self._parse_list_item())
-            val = _Tuple(elems=elems, line=kw.line)
+            val = self._pos(_Tuple(elems=elems, line=kw.line), value_start)
         return _Yield(value=val, is_from=False, line=kw.line)
 
     def _parse_or(self):
+        start = self.pos
         lhs = self._parse_and()
         while self._peek().kind == TK_KEYWORD and self._peek().text == "or":
             self._advance()
             rhs = self._parse_and()
             line = self._peek().line
-            lhs = _extend_boolop(lhs, "or", rhs, line)
+            lhs = self._pos(_extend_boolop(lhs, "or", rhs, line), start)
         return lhs
 
     def _parse_and(self):
+        start = self.pos
         lhs = self._parse_not()
         while self._peek().kind == TK_KEYWORD and self._peek().text == "and":
             self._advance()
             rhs = self._parse_not()
             line = self._peek().line
-            lhs = _extend_boolop(lhs, "and", rhs, line)
+            lhs = self._pos(_extend_boolop(lhs, "and", rhs, line), start)
         return lhs
 
     def _parse_not(self):
         if self._peek().kind == TK_KEYWORD and self._peek().text == "not":
+            start = self.pos
             kw = self._advance()
             inner = self._parse_not()
-            return _UnaryOp(op="not", operand=inner, line=kw.line)
+            return self._pos(_UnaryOp(op="not", operand=inner, line=kw.line), start)
         return self._parse_compare()
 
     def _parse_compare(self):
+        start = self.pos
         lhs = self._parse_bitor()
         comparisons = []
         prev = lhs
@@ -1864,63 +2087,96 @@ class Parser:
             else:
                 break
             rhs = self._parse_bitor()
-            comparisons.append(_Compare(op=op, lhs=prev, rhs=rhs, line=line))
+            # A chain's comparisons each span the whole chain so far, as
+            # CPython's one Compare node does.
+            comparisons.append(
+                self._pos(_Compare(op=op, lhs=prev, rhs=rhs, line=line), start)
+            )
             prev = rhs
         if not comparisons:
             return lhs
         if len(comparisons) == 1:
             return comparisons[0]
         line = comparisons[0].line
-        return _BoolOp(op="and", values=comparisons, line=line)
+        return self._pos(_BoolOp(op="and", values=comparisons, line=line), start)
+
+    def _parse_binary_precedence(self, minimum: int):
+        # Only the six left-associative bitwise/arithmetic levels participate.
+        # Unary, power, comparisons, boolean syntax and all atom readers retain
+        # their existing grammar and location/error owners.
+        start = self.pos
+        lhs = self._parse_unary()
+        while True:
+            t = self._peek()
+            if t.kind != TK_OP:
+                return lhs
+            op = t.text
+            priority = _BINARY_PRECEDENCE.get(op, 0)
+            if priority < minimum:
+                return lhs
+            self._advance()
+            rhs = self._parse_binary_precedence(priority + 1)
+            # Legacy levels use the lookahead after the higher-precedence RHS,
+            # not the operator token's location.
+            line = self._peek().line
+            lhs = self._pos(_BinOp(op=op, lhs=lhs, rhs=rhs, line=line), start)
 
     def _parse_bitor(self):
+        if self._owned_binary_precedence:
+            return self._parse_binary_precedence(1)
+        start = self.pos
         lhs = self._parse_bitxor()
         while self._peek().kind == TK_OP and self._peek().text == "|":
             self._advance()
             rhs = self._parse_bitxor()
             line = self._peek().line
-            lhs = _BinOp(op="|", lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op="|", lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_bitxor(self):
+        start = self.pos
         lhs = self._parse_bitand()
         while self._peek().kind == TK_OP and self._peek().text == "^":
             self._advance()
             rhs = self._parse_bitand()
             line = self._peek().line
-            lhs = _BinOp(op="^", lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op="^", lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_bitand(self):
+        start = self.pos
         lhs = self._parse_shift()
         while self._peek().kind == TK_OP and self._peek().text == "&":
             self._advance()
             rhs = self._parse_shift()
             line = self._peek().line
-            lhs = _BinOp(op="&", lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op="&", lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_shift(self):
+        start = self.pos
         lhs = self._parse_add()
         while self._peek().kind == TK_OP and self._peek().text in ("<<", ">>"):
             op_tok = self._advance()
             op = op_tok.text
             rhs = self._parse_add()
             line = self._peek().line
-            lhs = _BinOp(op=op, lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op=op, lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_add(self):
+        start = self.pos
         lhs = self._parse_mul()
         while self._peek().kind == TK_OP and self._peek().text in ("+", "-"):
             op_tok = self._advance()
             op = op_tok.text
             rhs = self._parse_mul()
             line = self._peek().line
-            lhs = _BinOp(op=op, lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op=op, lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_mul(self):
+        start = self.pos
         lhs = self._parse_unary()
         while self._peek().kind == TK_OP and self._peek().text in (
             "*",
@@ -1933,27 +2189,29 @@ class Parser:
             op = op_tok.text
             rhs = self._parse_unary()
             line = self._peek().line
-            lhs = _BinOp(op=op, lhs=lhs, rhs=rhs, line=line)
+            lhs = self._pos(_BinOp(op=op, lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     def _parse_unary(self):
         t = self._peek()
+        start = self.pos
         if t.kind == TK_KEYWORD and t.text == "await":
             self._advance()
-            return _Await(value=self._parse_power(), line=t.line)
+            return self._pos(_Await(value=self._parse_power(), line=t.line), start)
         if t.kind == TK_OP and t.text in ("-", "+", "~"):
             self._advance()
             inner = self._parse_unary()
-            return _UnaryOp(op=t.text, operand=inner, line=t.line)
+            return self._pos(_UnaryOp(op=t.text, operand=inner, line=t.line), start)
         return self._parse_power()
 
     def _parse_power(self):
+        start = self.pos
         lhs = self._parse_atom_trailer()
         if self._peek().kind == TK_OP and self._peek().text == "**":
             self._advance()
             rhs = self._parse_unary()  # right-associative
             line = self._peek().line
-            return _BinOp(op="**", lhs=lhs, rhs=rhs, line=line)
+            return self._pos(_BinOp(op="**", lhs=lhs, rhs=rhs, line=line), start)
         return lhs
 
     @staticmethod
@@ -2122,6 +2380,7 @@ class Parser:
                 self.filename + ":" + str(line) + ": empty f-string expression"
             )
         parser = Parser(expr_text, self.filename)
+        parser._track_positions = False
         # Use explicit unbound calls for the nested parser. In self-hosted
         # pcc-py, a fresh local Parser alias can lose method-dispatch metadata
         # and return NULL for parser._parse_expr().
@@ -2263,6 +2522,7 @@ class Parser:
 
     def _parse_subscript(self):
         """``expr``, ``a:b``, ``a:b:c`` or tuple of subscripts."""
+        start = self.pos
         first = self._parse_subscript_elem()
         if self._peek().kind == TK_OP and self._peek().text == ",":
             elems = [first]
@@ -2271,7 +2531,7 @@ class Parser:
                     break
                 elems.append(self._parse_subscript_elem())
             line = self._peek().line
-            return _Tuple(elems=elems, line=line)
+            return self._pos(_Tuple(elems=elems, line=line), start)
         return first
 
     def _parse_subscript_elem(self):
@@ -2301,14 +2561,15 @@ class Parser:
         ``name=expr`` kwarg. Lifts to an _Assign / _Starred where
         appropriate so the lowering stage can distinguish shapes."""
         t = self._peek()
+        start = self.pos
         if t.kind == TK_OP and t.text == "*" and self._peek(1).text != "*":
             self._advance()
             val = self._parse_expr()
-            return _Starred(value=val, is_kw=False, line=t.line)
+            return self._pos(_Starred(value=val, is_kw=False, line=t.line), start)
         if t.kind == TK_OP and t.text == "**":
             self._advance()
             val = self._parse_expr()
-            return _Starred(value=val, is_kw=True, line=t.line)
+            return self._pos(_Starred(value=val, is_kw=True, line=t.line), start)
         # ``name=expr`` kwarg. We need one-token lookahead past the
         # name — but since we parse the whole expression first, we
         # detect the kwarg shape by looking at ``NAME '='`` ahead.
@@ -2324,6 +2585,7 @@ class Parser:
         return self._parse_expr()
 
     def _parse_atom_trailer(self):
+        start = self.pos
         node = self._parse_atom()
         while True:
             t = self._peek()
@@ -2352,22 +2614,26 @@ class Parser:
                                 break
                             args.append(self._parse_call_arg())
                 self._expect(TK_OP, ")")
-                node = _Call(func=node, args=args, line=t.line)
+                node = self._pos(_Call(func=node, args=args, line=t.line), start)
             elif t.kind == TK_OP and t.text == "[":
                 self._advance()
                 idx = self._parse_subscript()
                 self._expect(TK_OP, "]")
-                node = _Subscript(obj=node, idx=idx, line=t.line)
+                node = self._pos(_Subscript(obj=node, idx=idx, line=t.line), start)
             elif t.kind == TK_OP and t.text == ".":
                 self._advance()
                 attr_tok = self._expect(TK_NAME)
                 attr = attr_tok.text
-                node = _Attr(node, attr, t.line)
+                node = self._pos(_Attr(node, attr, t.line), start)
             else:
                 break
         return node
 
     def _parse_atom(self):
+        start = self.pos
+        return self._pos(self._parse_atom_node(), start)
+
+    def _parse_atom_node(self):
         t = self._peek()
         if t.kind == TK_NUMBER:
             self._advance()
@@ -2569,9 +2835,10 @@ class Parser:
         plain expression or ``*expr`` unpacking (PEP 448)."""
         t = self._peek()
         if t.kind == TK_OP and t.text == "*" and self._peek(1).text != "*":
+            start = self.pos
             self._advance()
             val = self._parse_expr()
-            return _Starred(value=val, is_kw=False, line=t.line)
+            return self._pos(_Starred(value=val, is_kw=False, line=t.line), start)
         return self._parse_expr()
 
     def _parse_comp_for(self) -> list:
@@ -2592,6 +2859,70 @@ class Parser:
         return gens
 
 
+_BINARY_PRECEDENCE_ITEMS = (
+    ("|", 1), ("^", 2), ("&", 3), ("<<", 4), (">>", 4),
+    ("+", 5), ("-", 5), ("*", 6), ("/", 6), ("//", 6), ("%", 6), ("@", 6),
+)
+_BINARY_PRECEDENCE = {
+    "|": 1, "^": 2, "&": 3, "<<": 4, ">>": 4,
+    "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "%": 6, "@": 6,
+}
+_OWNED_BINARY_PRECEDENCE = _BINARY_PRECEDENCE
+_OWNED_BINARY_PARSER = Parser
+_OWNED_BINARY_LEXER = Lexer
+_OWNED_BINARY_TOKEN = Token
+
+
+def _binary_precedence_hooks():
+    # Capture the original producer and all methods whose call count/order
+    # the precedence replacement can change, plus its direct atom owner.
+    return (
+        Parser.__init__, Parser.parse_module, Parser._parse_compare,
+        Parser._peek, Parser._advance, Parser._parse_bitor,
+        Parser._parse_bitxor, Parser._parse_bitand, Parser._parse_shift,
+        Parser._parse_add, Parser._parse_mul, Parser._parse_binary_precedence,
+        Parser._parse_unary, Parser._parse_power, Parser._parse_atom_trailer,
+        Parser._parse_atom,
+        Lexer.__init__, Lexer.tokenize, Lexer._code_at, Lexer._slice,
+        Lexer._peek_code, Lexer._peek, Lexer._emit_indent, Lexer._emit_newline,
+        Lexer._name_codepoint, Lexer._read_name, Lexer._read_number,
+        Lexer._read_string, Lexer._read_op,
+    )
+
+
+_OWNED_BINARY_HOOKS = _binary_precedence_hooks()
+
+
+def _binary_precedence_route_is_owned(parser, source, filename):
+    # Untyped receiver/type check is intentional: a typed narrowed receiver
+    # can fold an exact-type predicate and admit a caller's subclass.
+    if (type(parser) is not _OWNED_BINARY_PARSER
+            or type(source) is not str or type(filename) is not str
+            or Parser is not _OWNED_BINARY_PARSER
+            or Lexer is not _OWNED_BINARY_LEXER
+            or Token is not _OWNED_BINARY_TOKEN
+            or _py_lex.Lexer is not _OWNED_BINARY_LEXER
+            or _py_lex.Token is not _OWNED_BINARY_TOKEN
+            or _BINARY_PRECEDENCE is not _OWNED_BINARY_PRECEDENCE):
+        return False
+    try:
+        current = _binary_precedence_hooks()
+        for i in range(len(_OWNED_BINARY_HOOKS)):
+            if current[i] is not _OWNED_BINARY_HOOKS[i]:
+                return False
+        if len(_BINARY_PRECEDENCE) != len(_BINARY_PRECEDENCE_ITEMS):
+            return False
+        for op, priority in _BINARY_PRECEDENCE_ITEMS:
+            if _BINARY_PRECEDENCE.get(op, 0) != priority:
+                return False
+    except Exception:
+        # A substituted or removed hook retains the legacy parser route.
+        return False
+    return True
+
+
 def parse(src: str, filename: str = "<input>") -> _Module:
     parser = Parser(src, filename)
+    if _binary_precedence_route_is_owned(parser, src, filename):
+        parser._owned_binary_precedence = True
     return Parser.parse_module(parser)

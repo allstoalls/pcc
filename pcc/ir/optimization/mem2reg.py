@@ -37,9 +37,12 @@ allocas, 74991 loads and 36493 stores:
     ported llvmlite pass       68.9%
     LLVM's own mem2reg + sroa  75.1%
 
-Entry-block allocas are 17483 of those 17870 (97.8%), so following upstream
-and skipping the rest costs 2.2% of the candidates and keeps the transform
-correct by construction rather than by a loop analysis.
+Entry-block allocas were 17483 of those 17870 (97.8%) in that runtime sample.
+Ordinary Python functions also have an activation check before their original
+entry block. Include scalar slots in a proven single-execution prologue: each
+admitted block has only one predecessor block, itself already admitted from
+the predecessor-free function entry. A loop backedge prevents admission. This
+does not move allocations or checks, and does not admit arbitrary loop slots.
 
 Everything here fails closed.  A terminator this module cannot read, an
 alloca whose address reaches anything but a matching load or store, a
@@ -63,6 +66,15 @@ _SCALAR_TYPES = frozenset(
 # terminators are deliberately absent, so a function containing one is left
 # alone rather than analysed with an incomplete CFG.
 _TERMINATORS_WITHOUT_SUCCESSORS = frozenset({"ret", "unreachable", "resume"})
+
+# A promoted slot trades its loads and stores for phi operands, and every
+# operand is an edge copy in machine code.  The frontend's i1 ``.owned`` flags
+# are read once at a function's shared error exit; Stage1's largest function
+# has 2178 error edges into that exit, so promoting its 240 flags added 522k
+# phi operands (25.7 MB of a 33.6 MB module) to remove about 20 accesses each.
+# Promote a slot only while its phi operands stay within this budget.
+_PHI_OPERANDS_PER_ACCESS = 4
+_PHI_OPERAND_SLACK = 64
 _TERMINATORS_WITH_LABELS = frozenset(
     {"br", "switch", "indirectbr", "invoke", "callbr"}
 )
@@ -251,14 +263,15 @@ def _promote_function(function) -> bool:
     blocks = function.blocks
     if len(blocks) == 0:
         return False
-    candidates = _entry_block_candidates(function)
-    if not candidates:
-        return False
     cfg = _build_cfg(function)
     if cfg is None:
         return False
     successors, predecessors = cfg
     entry = blocks[0].name
+    once = _single_execution_prologue(entry, successors, predecessors)
+    candidates = _entry_block_candidates(function, once)
+    if not candidates:
+        return False
     order = _reverse_postorder(entry, successors)
     reachable = set(order)
     idom = _immediate_dominators(order, predecessors, reachable)
@@ -287,22 +300,51 @@ def _promote_function(function) -> bool:
     return _apply(function, plan)
 
 
-def _entry_block_candidates(function) -> dict[str, str]:
-    """Scalar allocas in the entry block, mapped to their slot type.
+def _single_execution_prologue(entry: str, successors: dict, predecessors: dict) -> set:
+    """A conservative prefix whose blocks cannot be reached a second time.
 
-    Upstream restricts promotion to the entry block; a slot allocated
-    somewhere a loop can reach again is a different object on each
-    execution.
+    Duplicate branch/switch edges from one predecessor still choose one edge
+    per execution. Joins and backedges with another predecessor stop the walk.
+    """
+    once = set()
+    if predecessors.get(entry):
+        return once
+    once.add(entry)
+    pending = [entry]
+    while pending:
+        parent = pending.pop()
+        for child in successors[parent]:
+            if child in once:
+                continue
+            single = True
+            for predecessor in predecessors[child]:
+                if predecessor != parent:
+                    single = False
+                    break
+            if single:
+                once.add(child)
+                pending.append(child)
+    return once
+
+
+def _entry_block_candidates(function, once: set) -> dict[str, str]:
+    """Scalar slots in the one-execution entry/prologue region.
+
+    All other escape, access-type, atomic/volatile and reachability checks
+    remain in the shared use classifier before any promotion is planned.
     """
     out: dict[str, str] = {}
-    for instruction in function.blocks[0].instructions:
-        parsed = _parse_alloca(instruction.text)
-        if parsed is None:
+    for block in function.blocks:
+        if block.name not in once:
             continue
-        alloca_name, slot_type = parsed
-        if not _is_scalar_type(slot_type):
-            continue
-        out[alloca_name] = slot_type
+        for instruction in block.instructions:
+            parsed = _parse_alloca(instruction.text)
+            if parsed is None:
+                continue
+            alloca_name, slot_type = parsed
+            if not _is_scalar_type(slot_type):
+                continue
+            out[alloca_name] = slot_type
     return out
 
 
@@ -739,13 +781,27 @@ def _rename(
     # phi_for[block][alloca] = phi ssa name
     phi_for: dict[str, dict] = {}
     phi_sequence: list = []
-    names = sorted(uses.keys())
-    for name in names:
+    names = []
+    placements: dict[str, list] = {}
+    for name in sorted(uses.keys()):
         store_blocks = []
         for block_name, _index, _value in uses[name]["stores"]:
             store_blocks.append(block_name)
         live_in = _live_in_blocks(uses[name], predecessors, reachable)
-        for block_name in _phi_blocks(store_blocks, frontiers, reachable, live_in):
+        blocks_for_name = _phi_blocks(store_blocks, frontiers, reachable, live_in)
+        operands = 0
+        for block_name in blocks_for_name:
+            operands = operands + len(predecessors.get(block_name, []))
+        accesses = len(uses[name]["loads"]) + len(uses[name]["stores"])
+        if operands > _PHI_OPERANDS_PER_ACCESS * accesses + _PHI_OPERAND_SLACK:
+            # Left exactly as it was: its alloca, loads and stores stay.
+            continue
+        names.append(name)
+        placements[name] = blocks_for_name
+    if not names:
+        return None
+    for name in names:
+        for block_name in placements[name]:
             slot = phi_for.get(block_name)
             if slot is None:
                 slot = {}
@@ -775,7 +831,8 @@ def _rename(
     for name in names:
         current[name] = "undef"
 
-    # Explicit stack: [block, child cursor, saved values to restore]
+    # Explicit stack: [block, child cursor, values from before this block's
+    # first writes]. Untouched slots already have the parent frame's value.
     stack = [[entry, 0, None]]
     steps = 0
     limit = len(reachable) + 2
@@ -786,19 +843,20 @@ def _rename(
             steps = steps + 1
             if steps > limit:
                 return None
-            saved = {}
-            for name in names:
-                saved[name] = current[name]
+            saved: dict[str, str] = {}
             frame[2] = saved
             slot = phi_for.get(block_name)
             if slot is not None:
                 for name in sorted(slot.keys()):
+                    saved[name] = current[name]
                     current[name] = "%" + slot[name]
             block_events = events.get(block_name)
             if block_events is not None:
                 for index in sorted(block_events.keys()):
                     kind, name, payload = block_events[index]
                     if kind == "store":
+                        if name not in saved:
+                            saved[name] = current[name]
                         current[name] = payload
                     else:
                         replacements[payload] = current[name]
@@ -816,8 +874,9 @@ def _rename(
             frame[1] = frame[1] + 1
             stack.append([child, 0, None])
             continue
-        for name in names:
-            current[name] = frame[2][name]
+        restore = frame[2]
+        for name in restore:
+            current[name] = restore[name]
         stack.pop()
 
     # Every phi must name each predecessor edge exactly once.  An edge from a
@@ -891,7 +950,7 @@ def _apply(function, plan: dict) -> bool:
         for index, instruction in enumerate(block.instructions):
             if index in drop:
                 continue
-            if block is function.blocks[0]:
+            if instruction.opcode == "alloca":
                 parsed = _parse_alloca(instruction.text)
                 if parsed is not None and parsed[0] in allocas:
                     continue
@@ -970,9 +1029,9 @@ def _local_names(text: str) -> list[str]:
     index = 0
     limit = len(text)
     while index < limit:
-        if text[index] != "%":
-            index = index + 1
-            continue
+        index = text.find("%", index)
+        if index < 0:
+            break
         end = index + 1
         while end < limit and text[end] in _NAME_CHARS:
             end = end + 1

@@ -10,10 +10,6 @@ from pcc.unsafe import darwin_current_rss_bytes
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
 
 from .native_object import encode_native_object_from_sections
-from .self_backend_aarch64_darwin import (
-    emit_aarch64_darwin_indexed_module,
-    emit_aarch64_darwin_indexed_transport,
-)
 from .self_backend_indexed_codec import decode_indexed_module_file
 from .self_backend_target_match import (is_aarch64_darwin_triple, is_aarch64_linux_triple,
     is_x86_64_linux_triple, is_x86_64_windows_triple)
@@ -68,20 +64,68 @@ def emit_indexed_module_file(
     if artifact_kind not in ("ASM", "PCO"):
         raise ValueError("indexed module artifact kind must be ASM or PCO")
     _debug_phase("decode-start")
+    input_receipt_context = None
+    input_receipt_passes = []
+    input_receipt_capture = None
+    if str(os.environ.get("PCC_DEBUG_SELF_IR_DUMP_DIR", "") or "").strip():
+        from .indexed_input_receipts import sidecar_context
+
+        input_receipt_context, input_receipt_passes = sidecar_context(sidecar_path)
+    observe_decode = (phase_timing is not None
+                      and getattr(phase_timing, "route", "") == "indexed-deferred-sidecar")
+    decode_started = phase_timing.start() if observe_decode else 0
     module = decode_indexed_module_file(sidecar_path)
+    if observe_decode:
+        try:
+            phase_timing.target = module.triple
+            decode_ended = phase_timing.start()
+            clock_ok = decode_started > 0 and decode_ended >= decode_started and not phase_timing.failed
+            sys.stderr.write(
+                "pcc indexed deferred decode artifact=" + phase_timing.module_name
+                + " target=" + module.triple + " clock_ok=" + str(int(clock_ok))
+                + " duration_ns=" + str(decode_ended - decode_started if clock_ok else 0)
+                + "\n"
+            )
+        except Exception:
+            pass
     if handoff_request:
         from pcc.frontends.python.pipeline_indexed_handoff import validate_handoff_module
 
         validate_handoff_module(handoff_request, module)
     _debug_phase("decode-complete")
+    if input_receipt_context is not None:
+        from .indexed_input_receipts import begin_capture
+
+        # This decoded object is the emitter input, not the earlier frontend
+        # object. The same sidecar identity is rechecked after decoding.
+        checked_context, checked_passes = sidecar_context(sidecar_path)
+        if checked_context == input_receipt_context and checked_passes == input_receipt_passes:
+            input_receipt_capture = begin_capture(module, input_receipt_context, input_receipt_passes)
+        else:
+            from .indexed_input_receipts import invalidate_capture
+
+            invalidate_capture()
     if is_aarch64_linux_triple(module.triple) or is_x86_64_linux_triple(module.triple) or is_x86_64_windows_triple(module.triple):
-        stack_map_plans = []
+        assembly = ""
+        payload = b""
         packed_stack_maps = artifact_kind == "PCO" and (
             is_x86_64_linux_triple(module.triple)
             or is_x86_64_windows_triple(module.triple)
         )
         phase_started = phase_timing.start() if phase_timing is not None else 0
-        if is_aarch64_linux_triple(module.triple):
+        if packed_stack_maps:
+            # Match the ordinary frontend's direct section route for both
+            # x86 object formats. The decoded PIDX is the same emitter input;
+            # there is no reason to join and reparse module-wide assembly.
+            from .target_objects import emit_x86_64_streamed_module
+
+            stream = emit_x86_64_streamed_module(module, phase_timing=phase_timing)
+            if phase_timing is not None:
+                phase_timing.add(2, phase_started)
+            payload = stream.encode_object(phase_timing)
+        elif is_aarch64_linux_triple(module.triple):
+            from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_module
+
             assembly = emit_aarch64_darwin_indexed_module(
                 module, optimize=optimize, phase_timing=phase_timing,
             )
@@ -89,26 +133,18 @@ def emit_indexed_module_file(
             from .self_backend_x86_64_linux import _emit_x86_64_module
             assembly = _emit_x86_64_module(
                 "", module=module, windows=is_x86_64_windows_triple(module.triple),
-                stack_map_plans_out=stack_map_plans if packed_stack_maps else None,
                 phase_timing=phase_timing,
             )
-        if phase_timing is not None:
-            phase_timing.add(2, phase_started)
-        if artifact_kind == "ASM":
-            payload = assembly.encode("utf-8")
-        elif is_x86_64_windows_triple(module.triple):
-            from .coff_x86_64 import assemble_object
-            payload = assemble_object(
-                assembly, stack_map_plans=stack_map_plans,
-                consume_stack_map_plans=True, phase_timing=phase_timing,
-            )
-        else:
-            from .target_objects import encode_assembly_object
-            payload = encode_assembly_object(
-                assembly, module.triple,
-                stack_map_plans=stack_map_plans if packed_stack_maps else None,
-                phase_timing=phase_timing,
-            )
+        if not packed_stack_maps:
+            if phase_timing is not None:
+                phase_timing.add(2, phase_started)
+            if artifact_kind == "ASM":
+                payload = assembly.encode("utf-8")
+            else:
+                from .target_objects import encode_assembly_object
+                payload = encode_assembly_object(
+                    assembly, module.triple, phase_timing=phase_timing,
+                )
         temporary = output_path + ".tmp"
         try:
             phase_started = phase_timing.start() if phase_timing is not None else 0
@@ -117,6 +153,10 @@ def emit_indexed_module_file(
             os.replace(temporary, output_path)
             if phase_timing is not None:
                 phase_timing.add(11, phase_started)
+            if input_receipt_capture is not None:
+                from .indexed_input_receipts import finish_capture
+
+                finish_capture(input_receipt_capture, output_path, artifact_kind)
             _debug_phase("publish-complete")
         finally:
             if os.path.exists(temporary):
@@ -132,6 +172,8 @@ def emit_indexed_module_file(
     _debug_phase("target-complete")
     temporary = output_path + ".tmp"
     if artifact_kind == "ASM":
+        from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_module
+
         phase_started = phase_timing.start() if phase_timing is not None else 0
         assembly = emit_aarch64_darwin_indexed_module(
             module,
@@ -148,6 +190,10 @@ def emit_indexed_module_file(
             os.replace(temporary, output_path)
             if phase_timing is not None:
                 phase_timing.add(11, phase_started)
+            if input_receipt_capture is not None:
+                from .indexed_input_receipts import finish_capture
+
+                finish_capture(input_receipt_capture, output_path, artifact_kind)
             _debug_phase("publish-complete")
         except Exception:
             try:
@@ -157,6 +203,8 @@ def emit_indexed_module_file(
             raise
         return
     phase_started = phase_timing.start() if phase_timing is not None else 0
+    from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
+
     transport = emit_aarch64_darwin_indexed_transport(
         module,
         optimize=optimize,
@@ -188,6 +236,10 @@ def emit_indexed_module_file(
         os.replace(temporary, output_path)
         if phase_timing is not None:
             phase_timing.add(11, phase_started)
+        if input_receipt_capture is not None:
+            from .indexed_input_receipts import finish_capture
+
+            finish_capture(input_receipt_capture, output_path, artifact_kind)
         _debug_phase("publish-complete")
     except Exception:
         try:

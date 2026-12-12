@@ -18,7 +18,6 @@ from pcc.backend.self_backend_aarch64_darwin import (
 from pcc.backend.self_backend_prepare import prepare_parsed_module_for_target
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline_context import build_closed_world_context
-from pcc.frontends.python.pipeline_frontend_worker_execution import _concrete_direct_indexed_target
 from pcc.frontends.python.type_infer import infer_module
 
 
@@ -33,9 +32,10 @@ def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypa
     modules, exports, derived = build_closed_world_context([str(source)], ["chain"])
     typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
+    codegen.module.triple = "arm64-apple-darwin"
     codegen.generate(typed)
-    module = _concrete_direct_indexed_target(codegen._direct_indexed_module, "arm64-apple-darwin")
+    module = codegen._direct_indexed_module
+    assert module.triple == "arm64-apple-darwin"
     prepared = prepare_parsed_module_for_target(
         module,
         aggregate_returned_indirect=_aggregate_returned_indirect,
@@ -51,3 +51,36 @@ def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypa
             offsets.append(kernel.value_slot_offset(kernel.inline_error_edge_condition(edge_id)))
     assert len(offsets) >= 60
     assert len(set(offsets)) <= 4, sorted(set(offsets))
+
+
+def test_landing_slot_reads_the_current_first_complete_pair():
+    from pcc.backend.self_backend_kernel import IndexedFunctionKernel
+    from pcc.backend.self_backend_value_arena import CompilerIntArena
+
+    kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    landings = kernel.error_landing_scalars = CompilerIntArena()
+    try:
+        landings.extend_list([8, 13, 7, -1, 8, 27, 5])
+        assert kernel.inline_error_landing_slot(8) == 13
+        assert kernel.inline_error_landing_slot(5) == -1
+        landings.set_unchecked(0, 6)
+        assert kernel.inline_error_landing_slot(8) == 27
+        landings.set_unchecked(5, 31)
+        assert kernel.inline_error_landing_slot(8) == 31
+    finally:
+        landings.close()
+
+
+def test_landing_slot_preserves_observed_pair_reads(monkeypatch):
+    from pcc.backend.self_backend_kernel import IndexedFunctionKernel
+    from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerIntArena
+
+    kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    kernel.error_landing_scalars = CompilerIntArena()
+    try:
+        kernel.error_landing_scalars.append2(8, 13)
+        monkeypatch.setattr(CompilerIntArena, "get2_unchecked", lambda arena, index: CompilerInt2(7, 19))
+        assert kernel.inline_error_landing_slot(8) == -1
+        assert kernel.inline_error_landing_slot(7) == 19
+    finally:
+        kernel.error_landing_scalars.close()

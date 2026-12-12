@@ -39,7 +39,8 @@ def test_payload_name_boxes_into_owned_slot_before_field_work(field, site, tmp_p
         function,
     )
     assert "@py_valuebox_set_field(" in function
-    assert "@pcc_gc_foreign_lease_acquire(" in function
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "@pcc_gc_foreign_lease_acquire(" not in function
     if field == "list":
         assert "record.value.root.1" in function
         assert any(copy.source.startswith("%record.value.root.1") for copy in
@@ -84,7 +85,7 @@ def test_module_payload_name_uses_the_mapped_global(global_statement, tmp_path):
     (tmp_path / "program.ll").write_text(text)
     function = _function(text)
     assert "value.attribute.module.source" in function
-    assert "@pcc_gc_root_copy_lease(" in function
+    assert "@pcc_gc_root_copy(" in function
 
 
 def test_payload_name_with_raw_pointer_field_remains_rejected():

@@ -2,19 +2,26 @@
 
 ``callable`` was listed in the frontend's builtin name-allowlist but had no
 direct-call lowering, so ``callable(x)`` hit the CPython fallback and was
-rejected under ``--python-libpython=off``. It is now lowered to the runtime
+rejected under the native pipeline. It is now lowered to the runtime
 helper ``py_builtin_callable`` (py_dunder.c + py_dunder.py port), which mirrors
 ``py_obj_call``'s dispatch classification: functions, classes and weakrefs are
 callable, an instance is callable iff its class defines ``__call__``, and every
 other object (tagged int, str, list, tuple, None, float) is not.
 
-Compiles + runs under ``--backend self --python-libpython=off`` and asserts the
+Compiles + runs under ``--backend self`` and asserts the
 exact CPython-matching output.
+
+The argument is an owned operand: ``callable(C())`` released nothing, so the
+temporary leaked and its ``__del__`` never ran. A lambda whose result is a
+``callable(...)`` call did not compile at all ("slot-call operand has no
+authoritative source or owned result"): the answer was neither published to
+the lambda's result slot nor known to be an immortal singleton.
 """
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -28,8 +35,7 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
     # in both py_dunder.c and py_dunder.py.
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", "self", "--python-libpython=off",
-            "--ir-scaffold=on", str(src), "-o", str(exe),
+            "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=300, env=env,
     )
@@ -82,3 +88,75 @@ def test_callable_native_no_libpython(tmp_path):
         "int-not-callable",
         "inst-callable",
     ], out
+
+
+RELEASE_PROGRAM = """
+class C:
+    def __del__(self):
+        print("del")
+
+
+print(callable(C()))
+print("after module")
+
+
+def f():
+    print(callable(C()))
+    print("after function")
+
+
+f()
+k = lambda: callable(C())
+print(k())
+print("after lambda")
+
+
+class D:
+    def __call__(self):
+        return 1
+
+
+def plain():
+    return 0
+
+
+print((lambda: (callable(len), callable(5), callable(plain), callable(D), callable(D()), callable(None)))())
+print([callable(x) for x in (len, 5, plain, D, D(), C)])
+print("comp")
+if callable(C()):
+    print("callable")
+else:
+    print("not callable")
+flag = callable(plain) and not callable(C())
+print(flag)
+"""
+
+RELEASE_EXPECTED = (
+    "del\n"
+    "False\n"
+    "after module\n"
+    "del\n"
+    "False\n"
+    "after function\n"
+    "del\n"
+    "False\n"
+    "after lambda\n"
+    "(True, False, True, True, True, False)\n"
+    "[True, False, True, True, True, True]\n"
+    "comp\n"
+    "del\n"
+    "not callable\n"
+    "del\n"
+    "True\n"
+)
+
+
+def test_callable_releases_its_argument_and_answers_in_a_lambda(tmp_path):
+    ref_src = tmp_path / "ref.py"
+    ref_src.write_text(RELEASE_PROGRAM, encoding="utf-8")
+    ref = subprocess.run(
+        [sys.executable, str(ref_src)], text=True, capture_output=True, timeout=60,
+    )
+    assert ref.returncode == 0, ref.stderr
+    assert ref.stdout == RELEASE_EXPECTED
+    assert _run_pcc_program(tmp_path, RELEASE_PROGRAM) == RELEASE_EXPECTED

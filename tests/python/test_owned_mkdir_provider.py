@@ -23,7 +23,7 @@ class MkdirRuntime(FileRuntime):
         self.ns.update(mkdir_at=self.mkdir_at, py_unicode_encode_error=self.encoding_error)
         self.load_selected(ROOT/'pcc/runtime/py/py_str_accessors.py', {
             '_utf8_ord_at_byte', '_encode_width', '_encode_invalid',
-            '_encode_raise_unicode', '_str_encode_codec', '_encode_guard_error',
+            '_encode_raise_unicode', '_str_encode_codec',
             '_str_encode_guarded', 'py_text_encode_ids',
         })
         self.load(ROOT/'pcc/runtime/py/py_os_mkdir.py')
@@ -31,6 +31,10 @@ class MkdirRuntime(FileRuntime):
     def read(self, value, offset):
         if isinstance(value, Obj) and value.kind == 'str' and offset == abi.PYSTROBJECT_BYTE_LEN_OFFSET:
             return len(value.value.encode('utf-8', 'surrogatepass'))
+        if isinstance(value, Obj) and value.kind == 'str' and offset == abi.PYSTROBJECT_CP_LEN_OFFSET:
+            # The code point count the encoder compares with the byte length
+            # to take its ASCII copy (93f1a039f).
+            return len(value.value)
         return super().read(value, offset)
 
     def ptr_add(self, value, offset):
@@ -71,7 +75,9 @@ class MkdirRuntime(FileRuntime):
     def pathlike(self, value, events=None, error=None):
         owner = self.instance(Obj('class'))
         def fspath(captures, args):
-            assert self.leases.get(id(owner), 0) > 0
+            # One collector: the receiver is owned by a registered frame
+            # root, not leased (item 2 (d)).
+            assert not self.leases.get(id(owner), 0)
             assert self.frames
             if events is not None: events.append('path')
             if error is not None: self.error = error; return None
@@ -270,7 +276,7 @@ def probe(path: c_ptr, mode: i64, directory: i64) -> i64:
     return mkdir_at(path, mode, directory)
 ''')
     compile_python(str(source), str(out), emit_llvm_only=True, python_library=True,
-                   libpython_mode='off', target_triple=target)
+                   target_triple=target)
     text=out.read_text();verify_ir_text(text)
     assert not re.search(r'\bcall[^\n]*@py_cpy_',text)
     if 'linux' in target:
@@ -283,13 +289,14 @@ def probe(path: c_ptr, mode: i64, directory: i64) -> i64:
 
 
 @pytest.mark.parametrize('target', ['x86_64-unknown-linux-gnu', 'arm64-apple-macosx11.0'])
-def test_complete_provider_compiles_to_owned_ir(tmp_path, target, monkeypatch):
+def test_complete_provider_compiles_to_owned_ir(tmp_path, target):
+    # Every native runtime is threaded: the provider compiles in that one
+    # configuration (PCC_WITH_THREADS=0 is rejected).
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
-    monkeypatch.setenv('PCC_WITH_THREADS','0')
     out=tmp_path/'py_os_mkdir.ll'
     compile_python(str(ROOT/'pcc/runtime/py/py_os_mkdir.py'), str(out),
-        emit_llvm_only=True, python_library=True, libpython_mode='off', target_triple=target)
+        emit_llvm_only=True, python_library=True, target_triple=target)
     text=out.read_text();verify_ir_text(text)
     assert re.search(r'^define[^\n]*@py_os_mkdir_function\(\)',text,re.M)
     assert re.search(r'^define[^\n]*@pcc_os_mkdir_entry\(ptr[^,]*, ptr[^)]*\)',text,re.M)
@@ -306,12 +313,12 @@ def test_mkdir_error_uses_real_shared_metadata_and_exception_owners(phase):
     memory.maps['pcc_mkdir_frame_map']=12
     n=memory.namespace.copy()
     bodies(ROOT/'pcc/runtime/py/py_os_mkdir.py', n)
-    slots=n['stack_alloc'](12*8);pins=n['stack_alloc'](12*8)
-    n['memset'](slots,0,12*8);n['memset'](pins,0,12*8)
+    slots=n['stack_alloc'](12*8)
+    n['memset'](slots,0,12*8)
     n['pcc_gc_frame_enter'](n['global_addr']('pcc_mkdir_frame_map'),slots)
-    n['_mkdir_hold'](slots,pins,n['_MKDIR_NORMALIZED'],memory.string('/missing/owned',0))
-    n['_mkdir_os_error'](slots,pins,-2)
-    assert n['_mkdir_finish'](slots,pins) is None
+    n['_mkdir_hold'](slots,n['_MKDIR_NORMALIZED'],memory.string('/missing/owned',0))
+    n['_mkdir_os_error'](slots,-2)
+    assert n['_mkdir_finish'](slots) is None
     error=memory.pending.fields[0]
     assert error.fields[16].fields['exception_tag']==34
     memory.store_root(memory.handled,error);n['py_clear_exception']()

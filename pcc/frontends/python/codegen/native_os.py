@@ -22,6 +22,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 
 _I32 = ir.IntType(32)
@@ -286,12 +287,10 @@ class NativeOsLoweringMixin:
                 name=self._fresh("os.environ.pop.value"),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
-            self._gc_pin(value)
             self.builder.call(self.runtime["py_os_unsetenv"], [key_obj])
             self._emit_post_call_err_check(
                 getattr(expr, "span", None), pinned_release_on_error=((value, True),),
             )
-            self._gc_unpin(value)
             if default_obj is None:
                 return value
             present_exit = self.builder._block
@@ -320,8 +319,8 @@ class NativeOsLoweringMixin:
         """``dict(os.environ)``.
 
         `run_runtime_make` opens with exactly this, and without a lowering
-        the call fell through to CPython, which under
-        ``--python-libpython=off`` stubbed the whole function -- leaving
+        the call fell through to CPython, which the native pipeline answers
+        by stubbing the whole function -- leaving
         pcc1 unable to rebuild its own runtime archive.
         """
         if expr.kwargs or len(expr.args) != 1:
@@ -411,7 +410,7 @@ class NativeOsLoweringMixin:
         )
         self._emit_post_call_err_check(getattr(target, "span", None))
         if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in getattr(self, "_cpy_values", ()):
+            if v_obj not in self._cpy_values:
                 self._gc_release(v_obj)
         return True
 
@@ -697,13 +696,11 @@ class NativeOsLoweringMixin:
             # The owned digest result is not in a Python local yet.  Keep this
             # fresh string immobile while earlier operand roots are unwound
             # and while the post-call error flag is inspected.
-            self._gc_pin(result)
             self._release_rooted_pcc_lifetimes((path_lifetime,))
             self._emit_post_call_err_check(
                 getattr(expr, "span", None),
                 pinned_release_on_error=((result, True),),
             )
-            self._gc_unpin(result)
             return result
         return None
 
@@ -826,14 +823,13 @@ class NativeOsLoweringMixin:
             ident = expr.ident
             if getattr(self, "_cpy_module_flags", {}).get(ident, False):
                 return False
-            if ident in getattr(self, "_cpy_module_env", {}):
-                return False
             return True
         if isinstance(expr, Call):
             if self._is_native_os_path_call_shape(expr):
                 return True
             func = expr.func
-            if isinstance(func, Name) and func.ident == "str":
+            if (isinstance(func, Name) and func.ident == "str"
+                    and not builtin_call_is_rebound(self, expr)):
                 return True
             if (
                 isinstance(func, Attr)
@@ -861,8 +857,6 @@ class NativeOsLoweringMixin:
                     return False
                 if getattr(self, "_cpy_module_flags", {}).get(expr.obj.ident, False):
                     return False
-                if expr.obj.ident in getattr(self, "_cpy_module_env", {}):
-                    return False
             return True
         if isinstance(expr, Subscript):
             if isinstance(expr.idx, Slice):
@@ -879,7 +873,7 @@ class NativeOsLoweringMixin:
 
     def _emit_os_path_arg_object(self, expr: Expr) -> ir.Value:
         value = self._emit_expr(expr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return self.builder.call(
                 self.runtime["py_cpy_to_pcc_obj"],
                 [value],

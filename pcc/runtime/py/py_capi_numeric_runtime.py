@@ -48,6 +48,10 @@ py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+# An int or float subclass instance holds its exact int or float in a
+# payload slot; py_number_payload borrows it (the value itself for an exact
+# int, bool or float; NULL for anything else).
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 
 
 def _raise_scalar(kind: int, message) -> None:
@@ -62,7 +66,27 @@ def _bool_scalar(obj) -> int:
     return -1
 
 
+def _number_view(obj, int_only: int):
+    """``obj``, or the exact int (or, unless ``int_only``, float) an int or
+    float subclass instance holds, as CPython reads a subclass's own digits.
+    Anything else comes back unchanged for the caller's own error."""
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return obj
+    type_tag: int = load_i32(obj, 8)
+    if type_tag == PY_TYPE_INT or type_tag == PY_TYPE_BOOL or type_tag == PY_TYPE_FLOAT:
+        return obj
+    payload = py_number_payload(obj)
+    if ptr_is_null(payload):
+        return obj
+    if is_tagged_int(payload) or load_i32(payload, 8) == PY_TYPE_INT:
+        return payload
+    if int_only == 0:
+        return payload
+    return obj
+
+
 def _signed_i64(obj) -> int:
+    obj = _number_view(obj, 1)
     bool_value: int = _bool_scalar(obj)
     if bool_value >= 0:
         return bool_value
@@ -93,6 +117,7 @@ def _unsigned_object(value: int):
 def _unsigned_i64_into(obj, output, mask: int) -> int:
     if ptr_is_null(output):
         return 0
+    obj = _number_view(obj, 1)
     if ptr_is_null(obj):
         _raise_scalar(3, cstr("expected int"))
         return 0
@@ -165,6 +190,7 @@ def PyFloat_FromDouble(value: float):
 
 @c_abi_typed_export("PyFloat_AsDouble", "f64", ("ptr",))
 def PyFloat_AsDouble(obj) -> float:
+    obj = _number_view(obj, 0)
     if ptr_is_null(obj):
         py_raise_owned(py_exc_new(3, cstr("expected float-compatible object")))
         return -1.0
@@ -182,12 +208,21 @@ def PyFloat_Check(obj) -> int:
         return 0
     if load_i32(obj, 8) == PY_TYPE_FLOAT:
         return 1
+    # A float subclass instance holds an exact float.
+    payload = _number_view(obj, 0)
+    if not ptr_eq(payload, obj) and not is_tagged_int(payload):
+        if load_i32(payload, 8) == PY_TYPE_FLOAT:
+            return 1
     return 0
 
 
 @c_abi_typed_export("PyFloat_CheckExact", "i32", ("ptr",))
 def PyFloat_CheckExact(obj) -> int:
-    return PyFloat_Check(obj)
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return 0
+    if load_i32(obj, 8) == PY_TYPE_FLOAT:
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PyLong_FromLong", "ptr", ("i64",))
@@ -269,6 +304,7 @@ def PyLong_AsInt64(obj, output) -> int:
 
 @c_abi_typed_export("PyLong_AsLongAndOverflow", "i64", ("ptr", "ptr"))
 def PyLong_AsLongAndOverflow(obj, overflow) -> int:
+    obj = _number_view(obj, 1)
     bool_value: int = _bool_scalar(obj)
     if bool_value >= 0:
         if not ptr_is_null(overflow):
@@ -307,6 +343,7 @@ def PyLong_AsLongLongAndOverflow(obj, overflow_out) -> int:
     # the overflow direction is the bignum sign at offset 16.
     if not ptr_is_null(overflow_out):
         store_i32(overflow_out, 0, 0)
+    obj = _number_view(obj, 1)
     bool_value: int = _bool_scalar(obj)
     if bool_value >= 0:
         return bool_value
@@ -326,6 +363,7 @@ def PyLong_AsLongLongAndOverflow(obj, overflow_out) -> int:
 
 @c_abi_typed_export("PyLong_AsDouble", "f64", ("ptr",))
 def PyLong_AsDouble(obj) -> float:
+    obj = _number_view(obj, 1)
     if ptr_is_null(obj):
         _raise_scalar(3, cstr("expected int-compatible object"))
         return -1.0
@@ -351,6 +389,9 @@ def PyLong_Check(obj) -> int:
     type_tag: int = load_i32(obj, 8)
     if type_tag == PY_TYPE_INT or type_tag == PY_TYPE_BOOL:
         return 1
+    # An int subclass instance holds an exact int.
+    if not ptr_eq(_number_view(obj, 1), obj):
+        return 1
     return 0
 
 
@@ -370,6 +411,7 @@ def PyLong_IsZero(obj) -> int:
     if PyLong_Check(obj) == 0:
         _raise_scalar(3, cstr("expected int"))
         return -1
+    obj = _number_view(obj, 1)
     bool_value: int = _bool_scalar(obj)
     if bool_value >= 0:
         if bool_value == 0:

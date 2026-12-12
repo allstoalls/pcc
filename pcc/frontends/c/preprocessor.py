@@ -31,6 +31,25 @@ _CPP_TOKEN_RE = re.compile(
 )
 
 
+_EXPANDING_BUILTINS = frozenset(("_Pragma", "__LINE__", "__FILE__"))
+_RELEX_DECISIONS = {}
+
+
+def _relexes_apart(previous, spelling):
+    """Whether two adjacent tokens need a space to stay two tokens (memoized)."""
+    key = (previous, spelling)
+    decision = _RELEX_DECISIONS.get(key)
+    if decision is None:
+        decision = (
+            _CPP_TOKEN_RE.findall(previous + spelling) != [previous, spelling]
+            or (previous == "/" and spelling in ("/", "*"))
+            or (previous == "." and spelling == ".")
+        )
+        if len(_RELEX_DECISIONS) < 1 << 16:
+            _RELEX_DECISIONS[key] = decision
+    return decision
+
+
 class _SourceLine:
     __slots__ = ("text", "physical_line")
 
@@ -39,64 +58,136 @@ class _SourceLine:
         self.physical_line = physical_line
 
 
-def _source_line_records(source):
-    """Translation-phase splicing and comments, preserving literal contents."""
-    source = source.replace("\r\n", "\n").replace("\r", "\n")
-    spliced = []
-    physical_lines = [1]
-    physical_line = 1
-    index = 0
-    while index < len(source):
-        if source.startswith("\\\r\n", index) or source.startswith("\\\n", index):
-            index += 3 if source.startswith("\\\r\n", index) else 2
-            physical_line += 1
-            continue
-        char = source[index]
-        spliced.append(char)
-        if char == "\n":
-            physical_line += 1
-            physical_lines.append(physical_line)
-        index += 1
-    source = "".join(spliced)
+_LITERAL_OR_COMMENT_RE = re.compile(
+    r'"(?:[^"\\]|\\[\s\S]?)*"?'
+    r"|'(?:[^'\\]|\\[\s\S]?)*'?"
+    r"|/\*[\s\S]*?\*/"
+    r"|//[^\n]*"
+    r"|/\*",
+)
+
+
+def _blank_comment(match):
+    text = match.group()
+    if text[0] in "\"'":
+        return text
+    if text.startswith("//"):
+        return " "
+    if text == "/*":
+        raise RuntimeError("owned preprocessor: unterminated comment")
+    return " " + "\n" * text.count("\n")
+
+
+def _blank_source_comments(source):
+    """Apply _LITERAL_OR_COMMENT_RE/_blank_comment to any source text.
+
+    Native re takes ASCII subjects. C comment and literal delimiters are
+    single-byte UTF-8 characters, so a non-ASCII source is scanned at byte
+    offsets, jumping between delimiters, without re-indexing by code point.
+    """
+    if source.isascii():
+        return _LITERAL_OR_COMMENT_RE.sub(_blank_comment, source)
+    data = source.encode("utf-8", "surrogatepass")
+    end = len(data)
     pieces = []
+    start = 0
     i = 0
-    while i < len(source):
-        ch = source[i]
-        if ch in ('"', "'"):
-            start = i
-            i += 1
-            while i < len(source):
-                if source[i] == "\\":
-                    i += 2
-                elif source[i] == ch:
-                    i += 1
-                    break
-                else:
-                    i += 1
-            pieces.append(source[start:i])
-        elif source.startswith("/*", i):
-            end = source.find("*/", i + 2)
-            if end < 0:
-                raise RuntimeError("owned preprocessor: unterminated comment")
-            pieces.append(" " + "\n" * source[i:end + 2].count("\n"))
-            i = end + 2
-        elif source.startswith("//", i):
-            end = source.find("\n", i + 2)
-            i = len(source) if end < 0 else end
-            pieces.append(" ")
+    # Next position of each delimiter at or after an earlier i (end if none).
+    # A position at or after the current i is still the next one.
+    next_quote = -1
+    next_apostrophe = -1
+    next_slash = -1
+    while i < end:
+        if next_quote < i:
+            next_quote = data.find(b'"', i)
+            if next_quote < 0:
+                next_quote = end
+        if next_apostrophe < i:
+            next_apostrophe = data.find(b"'", i)
+            if next_apostrophe < 0:
+                next_apostrophe = end
+        if next_slash < i:
+            next_slash = data.find(b"/", i)
+            if next_slash < 0:
+                next_slash = end
+        i = min(next_quote, next_apostrophe, next_slash)
+        if i >= end:
+            break
+        ch = data[i]
+        if ch == ord("/"):
+            follower = data[i + 1] if i + 1 < end else 0
+            if follower == ord("*"):
+                close = data.find(b"*/", i + 2)
+                if close < 0:
+                    raise RuntimeError("owned preprocessor: unterminated comment")
+                pieces.append(data[start:i])
+                pieces.append(b" " + b"\n" * data[i:close].count(b"\n"))
+                i = close + 2
+                start = i
+            elif follower == ord("/"):
+                pieces.append(data[start:i])
+                pieces.append(b" ")
+                newline = data.find(b"\n", i + 2)
+                i = newline if newline >= 0 else end
+                start = i
+            else:
+                i += 1
         else:
-            pieces.append(ch)
+            # A literal runs to its closing quote, or to the end of the text.
+            quote = ch
             i += 1
-    lines = "".join(pieces).split("\n")
+            while i < end:
+                ch = data[i]
+                i += 1
+                if ch == ord("\\"):
+                    i += 1
+                elif ch == quote:
+                    break
+    pieces.append(data[start:])
+    return b"".join(pieces).decode("utf-8", "surrogatepass")
+
+
+def _source_line_records(source):
+    """Translation-phase splicing and comments, preserving literal contents.
+
+    Splicing removes each original backslash-newline once (a pair it forms is
+    kept); a literal runs to its closing quote even across lines; a block
+    comment becomes one space plus its newlines and a line comment one space,
+    so every spliced line keeps the physical line it starts on.
+    """
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    if "\\\n" in source:
+        parts = source.split("\\\n")
+        physical_lines = [1]
+        physical_line = 1
+        for index, part in enumerate(parts):
+            newlines = part.count("\n")
+            if newlines:
+                physical_lines.extend(range(physical_line + 1, physical_line + newlines + 1))
+                physical_line += newlines
+            if index + 1 < len(parts):
+                physical_line += 1
+        source = "".join(parts)
+    else:
+        physical_lines = None
+    lines = _blank_source_comments(source).split("\n")
     if lines[-1] == "":
         lines.pop()
-    return [_SourceLine(text, physical_lines[index])
-            for index, text in enumerate(lines)]
+    if physical_lines is None:
+        return [_SourceLine(text, index) for index, text in enumerate(lines, 1)]
+    return [_SourceLine(text, physical_lines[index]) for index, text in enumerate(lines)]
 
 
 def _source_lines(source):
     """Keep the string-list utility contract used by native compiler tests."""
     return [line.text for line in _source_line_records(source)]
+
+
+def _destringize(spelling):
+    """Undo quote and backslash escaping in a directive's string contents."""
+    # Reverse the order used by __FILE__ and stringification. Unquote first
+    # so a backslash immediately before an escaped quote survives intact.
+    return spelling.replace('\\"', '"').replace("\\\\", "\\")
 
 
 # System headers silently ignored (libc functions auto-declared from LIBC_FUNCTIONS)
@@ -129,13 +220,17 @@ SYSTEM_HEADERS = {
     "sys/stat.h",
 }
 
-# Clang-compatible feature-test operators. They are evaluated in #if before
-# macro expansion (a header name or identifier operand must not expand) and
-# answer from pcc's own capabilities: only keyword-backed C11 features and
-# compat-erased nullability qualifiers are claimed; no attributes, builtins or
-# warnings are, so portable fallbacks stay selected. Like clang,
+# Clang-compatible feature-test operators. Conditional token rescan recognizes
+# them even when a macro supplies the operator. Each operator owns its operand's
+# expansion rules. Answers come from pcc's capabilities: keyword-backed C11
+# features and compat-erased nullability qualifiers are claimed; no attributes,
+# builtins or warnings are, so portable fallbacks stay selected. Like clang,
 # ``defined(__has_include)`` and ``#ifdef __has_feature`` hold.
 _INCLUDE_TEST_OPERATORS = frozenset(("__has_include", "__has_include_next"))
+_EXPANDED_FEATURE_OPERATORS = frozenset((
+    "__has_attribute", "__has_c_attribute", "__has_cpp_attribute",
+    "__has_declspec_attribute",
+))
 _UNCLAIMED_FEATURE_OPERATORS = frozenset((
     "__has_feature", "__has_extension", "__has_builtin", "__has_attribute",
     "__has_c_attribute", "__has_cpp_attribute", "__has_declspec_attribute",
@@ -537,13 +632,25 @@ class _MacroReplacement:
         self.paste = paste
 
 
+def _unique_include_dirs(directories, seen):
+    selected = []
+    for name in directories:
+        key = os.path.normcase(os.path.realpath(name))
+        if key not in seen:
+            selected.append(name)
+            seen.add(key)
+    return selected
+
+
 class Preprocessor:
-    def __init__(self, base_dir=None, defines=None, include_dirs=None, cpp_args=None, target_triple=None):
+    def __init__(self, base_dir=None, defines=None, include_dirs=None, cpp_args=None, target_triple=None, language="c", default_system_dirs=None):
+        if language not in ("c", "c++17"):
+            raise ValueError("unsupported owned preprocessor language: " + language)
+        self.language = language
         self.base_dir = base_dir or "."
         self.include_dirs = list(include_dirs or [])
-        self.system_include_dirs = [os.path.join(
-            os.path.dirname(resolve_pcc_dir_from_environment(__file__)),
-            "utils", "fake_libc_include",
+        self.system_include_dirs = list(default_system_dirs) if default_system_dirs is not None else [os.path.join(
+            os.path.dirname(resolve_pcc_dir_from_environment(__file__)), "utils", "fake_libc_include",
         )]
         self.forced_includes = []
         self.macros = {}
@@ -557,6 +664,11 @@ class Preprocessor:
         self._line_no = 0
         self._file = "<string>"
         self._physical_file = "<string>"
+        # Opt-in GNU line markers for the shared lexer. The initial presumed
+        # main-file name is also used when markers are disabled.
+        self.line_markers = False
+        self.source_name = None
+        self._marker_next = None
 
         # Language/platform predefines only. Library names and typedefs come
         # from headers, so an undeclared name cannot acquire a fake definition.
@@ -692,6 +804,11 @@ class Preprocessor:
         machine = target_triple.split("-", 1)[0].lower()
         if machine in ("aarch64", "arm64"):
             predefines["__aarch64__"] = "1"
+            # Both supported AArch64 ABIs use little-endian A64 execution.
+            predefines["__AARCH64EL__"] = "1"
+            predefines["__ARM_64BIT_STATE"] = "1"
+            if target_os == "darwin":
+                predefines["__arm64__"] = "1"
         elif machine in ("x86_64", "amd64"):
             predefines["__x86_64__"] = "1"
         if target_os == "darwin":
@@ -704,6 +821,11 @@ class Preprocessor:
             predefines["__block"] = ""
         elif target_os == "linux":
             predefines["__linux__"] = "1"
+            # Select libc-specific owned declarations only with an explicit
+            # GNU/Linux environment. A musl or unspecified triple is not
+            # evidence of glibc ABI compatibility.
+            if target_triple.lower().endswith("-gnu"):
+                predefines["__PCC_LINUX_GNU__"] = "1"
             if machine in ("aarch64", "arm64"):
                 predefines["__CHAR_UNSIGNED__"] = "1"
         elif target_os == "win32":
@@ -758,6 +880,7 @@ class Preprocessor:
         self._invalidate_expand_cache()
 
     def _apply_cpp_args(self, args):
+        explicit_system = []
         i = 0
         while i < len(args):
             arg = args[i]
@@ -793,18 +916,44 @@ class Preprocessor:
             elif option == "-I":
                 self.include_dirs.append(value)
             elif option == "-isystem":
-                self.system_include_dirs.insert(0, value)
+                explicit_system.append(value)
             else:
                 self.forced_includes.append(value)
+        # -isystem directories follow -I in command-line order; -nostdinc
+        # disables defaults, not directories explicitly supplied by the caller.
+        self.system_include_dirs[:0] = explicit_system
+        # A directory listed in both classes stays a system directory. Retain
+        # the first spelling within each class, including directory symlinks.
+        if self.include_dirs or explicit_system:
+            seen = set()
+            self.system_include_dirs = _unique_include_dirs(self.system_include_dirs, seen)
+            self.include_dirs = _unique_include_dirs(self.include_dirs, seen)
 
     def preprocess(self, source):
+        # The logical main file name participates in __FILE__ and #line,
+        # independently of marker emission and of physical header lookup.
+        self._file = "<string>" if self.source_name is None else self.source_name
         self._expand_cache.clear()
         self._identifier_cache.clear()
         prefix = []
         for filename in self.forced_includes:
             self._include('"' + filename + '"', prefix, self.base_dir)
+        if self.line_markers and not self.forced_includes:
+            # A main file that never leaves its own lines needs no marker.
+            self._marker_next = (self._file, 1)
         prefix.append(self._process_lines(_source_line_records(source), self.base_dir))
         return "\n".join(prefix)
+
+    def _mark(self, text, filename, line):
+        """Prefix a GNU line marker unless text continues the last output line."""
+        prefix = ""
+        if self._marker_next != (filename, line):
+            # The shared lexer reads the name up to the next quote, unescaped.
+            if '"' in filename or "\n" in filename:
+                raise RuntimeError("owned preprocessor: cannot mark file name " + repr(filename))
+            prefix = "# " + str(line) + ' "' + filename + '"\n'
+        self._marker_next = (filename, line + text.count("\n") + 1)
+        return prefix + text
 
     def _include(self, spelling, output, base_dir):
         spelling = spelling.strip()
@@ -841,6 +990,8 @@ class Preprocessor:
             self._file, self._line_no = old_file, old_line
             self._physical_file = old_physical_file
             self._include_depth -= 1
+        # The including file resumes after an inserted, possibly empty, block.
+        self._marker_next = None
 
     def _invalidate_expand_cache(self):
         self._expand_cache.clear()
@@ -853,6 +1004,7 @@ class Preprocessor:
 
         while i < len(lines):
             self._line_no = lines[i].physical_line + line_offset
+            origin_file, origin_line = self._file, self._line_no
             # A function argument may expand an alias of __LINE__/__FILE__.
             # Do not reuse its prescanned numeric/string result on another line.
             self._invalidate_expand_cache()
@@ -899,21 +1051,26 @@ class Preprocessor:
                     if i + 1 >= len(lines) or lines[i + 1].text.lstrip().startswith("#"):
                         raise
                 else:
-                    tokens = _CPP_TOKEN_RE.findall(processed)
-                    tail = self.macros.get(tokens[-1]) if tokens else None
+                    # Tokens cover every non-space character, so a line whose
+                    # last one is not a word character cannot end in a name.
+                    last = processed.rstrip()[-1:]
+                    tail = None
+                    if last and (last.isalnum() or last == "_" or not last.isascii()):
+                        tokens = _CPP_TOKEN_RE.findall(processed)
+                        tail = self.macros.get(tokens[-1]) if tokens else None
+                    if tail is None or not tail.is_function:
+                        break
                     following = i + 1
                     while following < len(lines) and not lines[following].text.strip():
                         following += 1
-                    if not (
-                        tail is not None and tail.is_function
-                        and following < len(lines)
-                        and lines[following].text.lstrip().startswith("(")
-                    ):
+                    if not (following < len(lines) and lines[following].text.lstrip().startswith("(")):
                         break
                     self._rollback_pragma_expansion()
                 i += 1
                 line += "\n" + lines[i].text
             self._pragma_snapshot = None
+            if self.line_markers:
+                processed = self._mark(processed, origin_file, origin_line)
             output.append(processed)
             i += 1
 
@@ -1055,7 +1212,7 @@ class Preprocessor:
                 raise RuntimeError("malformed linemarker: #" + directive)
             if marker.group(2):
                 # Filename escapes quote/backslash exactly as __FILE__ emits.
-                self._file = re.sub(r'\\([\\"])', r'\1', marker.group(2)[1:-1])
+                self._file = _destringize(marker.group(2)[1:-1])
             self._invalidate_expand_cache()
             return int(marker.group(1))
 
@@ -1123,22 +1280,38 @@ class Preprocessor:
                 end += 1
             tokens[index:end] = [_MacroToken(tokens[index].leading, value)]
             index += 1
-        tokens = self._evaluate_feature_tests(tokens)
-        expanded = self._serialize_macro_fragments(
-            [token.leading + token.text for token in tokens]
-        )
-        # Now expand macros
-        expanded = self._expand_line(expanded)
+        # Feature operators participate in the same token rescan as macros.
+        # A wrapper can produce an operator, and an alias can meet parentheses
+        # in the remaining input. A separate text pass would lose hide sets
+        # and expand operands which the feature operator must consume raw.
+        tokens = self._expand_tokens(tokens, feature_tests=True)
         # Replace identifier tokens only: letters and escapes inside character
         # constants have already survived macro expansion and must stay intact.
-        expanded = "".join(
-            token.leading + ("0" if IDENTIFIER_RE.fullmatch(token.text) else token.text)
-            for token in self._macro_tokens(expanded)
-        )
+        pieces = []
+        for token in tokens:
+            spelling = token.text
+            if self.language == "c++17":
+                # C++ boolean literals and alternative operator tokens retain
+                # their language meaning after macro expansion. They are not
+                # undefined identifiers and must not be replaced with zero.
+                spelling = {
+                    "true": "1", "false": "0", "and": "&&", "or": "||",
+                    "not": "!", "bitand": "&", "bitor": "|", "xor": "^",
+                    "compl": "~", "not_eq": "!=", "and_eq": "&=",
+                    "or_eq": "|=", "xor_eq": "^=",
+                }.get(spelling, spelling)
+            if IDENTIFIER_RE.fullmatch(spelling):
+                spelling = "0"
+            pieces.append(token.leading + spelling)
+        expanded = self._serialize_macro_fragments(pieces)
         # Evaluate using a narrow integer-only expression evaluator.
         # eval() is out of scope for the self-host target (see
         # scripts/audit_selfhost.py banned-builtin list).
         try:
+            if self.language == "c++17":
+                from pcc.frontends.cpp.preprocessor_expr import evaluate_cpp17_condition
+
+                return bool(evaluate_cpp17_condition(expanded, self.target_triple))
             return bool(_eval_cpp_expr(expanded, self.target_triple))
         except _CppExprError as exc:
             raise RuntimeError(
@@ -1148,57 +1321,60 @@ class Preprocessor:
     def _is_defined(self, name):
         return name in self.macros or name in _FEATURE_TEST_OPERATORS
 
-    def _evaluate_feature_tests(self, tokens):
-        """Replace feature-test operator calls with 0/1 before macro expansion."""
-        index = 0
-        while index < len(tokens):
-            name = tokens[index].text
-            # A program may supply its own fallback macro under the same name.
-            if name not in _FEATURE_TEST_OPERATORS or name in self.macros:
-                index += 1
-                continue
-            open_index = index + 1
-            if open_index >= len(tokens) or tokens[open_index].text != "(":
-                raise RuntimeError("owned preprocessor: " + name + " requires a parenthesized operand")
-            depth = 0
-            close_index = open_index
-            while close_index < len(tokens):
-                if tokens[close_index].text == "(":
-                    depth += 1
-                elif tokens[close_index].text == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                close_index += 1
-            if close_index >= len(tokens):
-                raise RuntimeError("owned preprocessor: unterminated " + name + " operand")
-            operand = tokens[open_index + 1:close_index]
-            if name in _INCLUDE_TEST_OPERATORS:
-                found = self._header_exists(operand, name == "__has_include_next")
-                value = "1" if found else "0"
-            elif name == "__is_identifier":
-                from pcc.frontends.c.parse.c_lex import KEYWORD_MAP
+    def _evaluate_feature_test(self, tokens, index):
+        """Consume one operator at the current rescan position, not future tokens."""
+        name = tokens[index].text
+        open_index = index + 1
+        if open_index >= len(tokens) or tokens[open_index].text != "(":
+            raise RuntimeError("owned preprocessor: " + name + " requires a parenthesized operand")
+        depth = 0
+        close_index = open_index
+        while close_index < len(tokens):
+            if tokens[close_index].text == "(":
+                depth += 1
+            elif tokens[close_index].text == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            close_index += 1
+        if close_index >= len(tokens):
+            raise RuntimeError("owned preprocessor: unterminated " + name + " operand")
+        operand = tokens[open_index + 1:close_index]
+        # Clang's attribute queries expand their arguments; feature/builtin
+        # queries and __is_identifier consume identifiers without expansion.
+        # Header queries retain their distinct quoted/angled operand rules.
+        if name in _EXPANDED_FEATURE_OPERATORS:
+            operand = self._expand_tokens(operand, feature_tests=True)
+        if name in _INCLUDE_TEST_OPERATORS:
+            found = self._header_exists(operand, name == "__has_include_next")
+            value = "1" if found else "0"
+        elif name == "__is_identifier":
+            from pcc.frontends.c.parse.c_lex import KEYWORD_MAP
 
-                text = "".join(token.text for token in operand).strip()
-                value = "1" if IDENTIFIER_RE.fullmatch(text) and text not in KEYWORD_MAP else "0"
-            elif name in ("__has_feature", "__has_extension"):
-                feature = "".join(token.text for token in operand).strip()
-                # Nullability qualifiers are accepted when the compile path
-                # erases them (the C compat defines); otherwise not claimed.
-                claimed = feature in _KEYWORD_BACKED_FEATURES or (
-                    feature == "nullability" and "_Nonnull" in self.macros
-                )
-                value = "1" if claimed else "0"
-            else:
-                value = "0"
-            tokens[index:close_index + 1] = [_MacroToken(tokens[index].leading, value)]
-            index += 1
-        return tokens
+            text = "".join(token.text for token in operand).strip()
+            value = "1" if IDENTIFIER_RE.fullmatch(text) and text not in KEYWORD_MAP else "0"
+        elif name in ("__has_feature", "__has_extension"):
+            feature = "".join(token.text for token in operand).strip()
+            # Nullability qualifiers are accepted when the compile path
+            # erases them (the C compat defines); otherwise not claimed.
+            claimed = feature in _KEYWORD_BACKED_FEATURES or (
+                feature == "nullability" and "_Nonnull" in self.macros
+            )
+            value = "1" if claimed else "0"
+        else:
+            value = "0"
+        return [_MacroToken("", value)], close_index + 1
 
     def _header_exists(self, operand, include_next):
+        # Header-name characters retain their spelling: the ordinary macro
+        # serializer's protective separators would turn ../ into . ./.
         spelling = "".join(token.leading + token.text for token in operand).strip()
         if not spelling.startswith(('"', '<')):
-            spelling = self._expand_line(spelling).strip()
+            # Wrapper argument prescan may have made a macro unavailable.
+            # Do not relex its spelling: that would discard hide sets and
+            # incorrectly expand it again when looking for a header name.
+            operand = self._expand_tokens(operand, feature_tests=True)
+            spelling = "".join(token.leading + token.text for token in operand).strip()
         quoted = len(spelling) > 1 and spelling.startswith('"') and spelling.endswith('"')
         angled = len(spelling) > 1 and spelling.startswith('<') and spelling.endswith('>')
         if not (quoted or angled):
@@ -1249,6 +1425,22 @@ class Preprocessor:
         cached = self._expand_cache.get(line)
         if cached is not None:
             return cached
+        # Only a macro name, _Pragma, __LINE__ or __FILE__ can expand. The
+        # identifier scan finds every identifier token (and some spellings
+        # inside literals), so a line naming none of them rescans unchanged.
+        names = IDENTIFIER_RE.findall(line)
+        # Macro names and regex matches are strings. Test the mapping itself:
+        # the native compiler currently lowers keys() to an iterable snapshot,
+        # not the Python set-like keys view needed by isdisjoint().
+        macro_free = True
+        for name in names:
+            if name in self.macros:
+                macro_free = False
+                break
+        if macro_free and _EXPANDING_BUILTINS.isdisjoint(names):
+            result = self._serialize_macro_fragments((line,))
+            self._expand_cache[line] = result
+            return result
         pragma_generation = self._pragma_generation
         tokens = self._expand_tokens(self._macro_tokens(line))
         trailing = line[len(line.rstrip()):]
@@ -1259,7 +1451,7 @@ class Preprocessor:
             self._expand_cache[line] = result
         return result
 
-    def _expand_tokens(self, tokens, defer_pragma=False):
+    def _expand_tokens(self, tokens, defer_pragma=False, feature_tests=False):
         tokens = list(tokens)
         index = 0
         while index < len(tokens):
@@ -1267,7 +1459,15 @@ class Preprocessor:
             name = token.text
             macro = self.macros.get(name)
             end = index + 1
-            if name == "_Pragma":
+            if feature_tests and name in _FEATURE_TEST_OPERATORS and macro is None:
+                if defer_pragma and (end == len(tokens) or tokens[end].text != "("):
+                    # As with _Pragma, argument prescan can supply only the
+                    # operator name; its operand belongs to surrounding rescan.
+                    index += 1
+                    continue
+                replacement, end = self._evaluate_feature_test(tokens, index)
+                hidden = token.hide_set
+            elif name == "_Pragma":
                 if defer_pragma and (end == len(tokens) or tokens[end].text != "("):
                     # Argument prescan may supply the operator name while the
                     # surrounding macro/source supplies its operand on rescan.
@@ -1278,14 +1478,17 @@ class Preprocessor:
                 if tokens[end].text != "(":
                     raise RuntimeError("malformed _Pragma: expected '(' and one string literal")
                 args, end = self._macro_arguments(tokens, end + 1, name)
-                argument = self._expand_tokens(args[0]) if len(args) == 1 else []
+                argument = (
+                    self._expand_tokens(args[0], feature_tests=feature_tests)
+                    if len(args) == 1 else []
+                )
                 literal = (re.fullmatch(r'(?:u8|u|U|L)?"((?:\\.|[^"\\])*)"', argument[0].text)
                            if len(argument) == 1 else None)
                 if literal is None:
                     raise RuntimeError("malformed _Pragma: expected one string literal")
                 # C11 6.10.9 only destringizes quotes/backslashes. Other escape
                 # spellings remain intact for translation-phase-3 tokenization.
-                pragma = re.sub(r'\\([\\"])', r'\1', literal.group(1))
+                pragma = _destringize(literal.group(1))
                 pragma = "\n".join(_source_lines(pragma)).strip()
                 if self._pragma_snapshot is None:
                     self._pragma_snapshot = (
@@ -1308,7 +1511,7 @@ class Preprocessor:
                 index += 1
                 continue
             elif not macro.is_function:
-                replacement = self._substitute_params(macro, [])
+                replacement = self._substitute_params(macro, [], feature_tests=feature_tests)
                 hidden = token.hide_set | {name}
             else:
                 if end == len(tokens) or tokens[end].text != "(":
@@ -1319,7 +1522,7 @@ class Preprocessor:
                 # An alias can provide the name while the original source
                 # provides its parentheses, or vice versa.
                 hidden = (token.hide_set & tokens[end - 1].hide_set) | {name}
-                replacement = self._substitute_params(macro, args)
+                replacement = self._substitute_params(macro, args, feature_tests=feature_tests)
             replacement = self._copy_macro_tokens(
                 replacement, leading=token.leading, hide_set=hidden,
             )
@@ -1377,11 +1580,7 @@ class Preprocessor:
                 if leading:
                     pieces.append(leading)
                     separated = True
-                if previous and not separated and (
-                    _CPP_TOKEN_RE.findall(previous + spelling) != [previous, spelling]
-                    or (previous == "/" and spelling in ("/", "*"))
-                    or (previous == "." and spelling == ".")
-                ):
+                if previous and not separated and _relexes_apart(previous, spelling):
                     pieces.append(" ")
                 pieces.append(spelling)
                 previous = spelling
@@ -1403,7 +1602,7 @@ class Preprocessor:
         spelling = "".join(pieces).replace("\\", "\\\\").replace('"', '\\"')
         return '"' + spelling + '"'
 
-    def _substitute_params(self, macro, args):
+    def _substitute_params(self, macro, args, feature_tests=False):
         """Prescan ordinary arguments, stringify raw tokens, and then paste."""
         variadic = macro.variadic_parameter is not None
         parameters = macro.params[:-1] if variadic else (macro.params or [])
@@ -1447,7 +1646,9 @@ class Preprocessor:
                     replacement = raw[parameter]
                 else:
                     if parameter not in expanded:
-                        expanded[parameter] = self._expand_tokens(raw[parameter], defer_pragma=True)
+                        expanded[parameter] = self._expand_tokens(
+                            raw[parameter], defer_pragma=True, feature_tests=feature_tests,
+                        )
                     replacement = expanded[parameter]
                 replacement = self._copy_macro_tokens(replacement, leading=token.leading)
             else:
@@ -1490,7 +1691,15 @@ class Preprocessor:
         return [token for record in pasted for token in record.tokens]
 
 
-def preprocess(source, base_dir=None, defines=None, include_dirs=None, cpp_args=None, target_triple=None):
-    """Preprocess C source code."""
-    pp = Preprocessor(base_dir=base_dir, defines=defines, include_dirs=include_dirs, cpp_args=cpp_args, target_triple=target_triple)
+def preprocess(source, base_dir=None, defines=None, include_dirs=None, cpp_args=None, target_triple=None, language="c",
+               line_markers=False, source_name=None, default_system_dirs=None):
+    """Preprocess source in the explicitly selected language (C by default).
+
+    line_markers adds a GNU line marker at each discontinuity of presumed file
+    or line; source_name is the main file's initial presumed name.
+    """
+    pp = Preprocessor(base_dir=base_dir, defines=defines, include_dirs=include_dirs, cpp_args=cpp_args,
+                      target_triple=target_triple, language=language, default_system_dirs=default_system_dirs)
+    pp.line_markers = line_markers
+    pp.source_name = source_name
     return pp.preprocess(source)

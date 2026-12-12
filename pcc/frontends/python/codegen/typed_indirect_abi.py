@@ -45,7 +45,7 @@ def _scalar(owner, expr, ty, roots, cpy_owned, pointer_updates, slot):
     )
     if (isinstance(value.type, ir.PointerType) and owner._raw_addresses_are_ints()
             and not _is_raw_pointer_annotation(owner, expr.ty)):
-        if value in getattr(owner, "_cpy_values", ()):
+        if value in owner._cpy_values:
             if owner._cpy_value_is_owned(value):
                 cpy_owned.append(value)
         elif not owner._value_is_never_gc_object(value):
@@ -143,8 +143,6 @@ def emit_call(owner, expr):
     for root, _owned in roots:
         current = owner.builder.call(owner.runtime["pcc_gc_load_ptr"],
             [ir.Constant(pointer, None), owner._as_gc_ptr(root)])
-        owner._gc_unpin(current)
-        owner._gc_pin(current)
     for root, semantic_type, slot in pointer_updates:
         current = owner.builder.call(owner.runtime["pcc_gc_load_ptr"],
             [ir.Constant(pointer, None), owner._as_gc_ptr(root)])

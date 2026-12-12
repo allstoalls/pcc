@@ -12,9 +12,6 @@ _NOOP_DECORATOR_QUALIFIED = frozenset(
         "click.pass_context",
         "click.group",
         "click.pass_obj",
-        "functools.wraps",
-        "functools.lru_cache",
-        "functools.cache",
         "dataclasses.dataclass",
         "abc.abstractmethod",
         "contextlib.contextmanager",
@@ -30,9 +27,6 @@ _NOOP_DECORATOR_QUALIFIED = frozenset(
 
 _NOOP_DECORATOR_BARE = frozenset(
     {
-        "wraps",
-        "lru_cache",
-        "cache",
         "dataclass",
         "abstractmethod",
         "contextmanager",
@@ -247,6 +241,32 @@ class DecoratorLoweringMixin:
             and dec.func.ident in self.functions
         )
 
+    def _decorator_reads_decorated_binding(self, dec) -> bool:
+        """``@show.register(int)`` or ``@show.register``: an attribute of a
+        module-level def that binds its decorators' result (a singledispatch
+        function, say), or a call of one.
+
+        The expression reads that binding when the definition executes, and
+        its value is applied like any other decorator.
+        """
+        target = dec.func if isinstance(dec, Call) else dec
+        if not isinstance(target, Attr):
+            return False
+        root = self._decorator_root_name(target)
+        if root is None or root not in self.functions:
+            return False
+        if not hasattr(self, "_decorated_binding_checks"):
+            self._decorated_binding_checks = set()
+        # A def decorated by an attribute of its own name reads the earlier
+        # binding; stop the walk instead of recursing through it.
+        if root in self._decorated_binding_checks:
+            return False
+        self._decorated_binding_checks.add(root)
+        try:
+            return self._module_def_binds_decorated_value(root)
+        finally:
+            self._decorated_binding_checks.discard(root)
+
     def _decorator_is_runtime_partial_factory(self, dec) -> bool:
         """Whether ``dec`` calls a module-global ``functools.partial`` value.
 
@@ -316,7 +336,7 @@ class DecoratorLoweringMixin:
                         False,
                     )
                 )
-            return ident in getattr(self, "_cpy_module_env", {})
+            return False
         if not isinstance(dec, Call):
             return False
         root = self._decorator_root_name(dec.func)
@@ -328,8 +348,6 @@ class DecoratorLoweringMixin:
             root in getattr(self, "_module_globals", {})
             and root not in getattr(self, "functions", {})
         ):
-            return True
-        if root in getattr(self, "_cpy_module_env", {}):
             return True
         if root in getattr(self, "_native_module_aliases", {}):
             return True

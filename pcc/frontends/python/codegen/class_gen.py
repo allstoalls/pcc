@@ -51,13 +51,21 @@ from __future__ import annotations
 
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
+from pcc.frontends.python.private_names import source_name as _source_name
+from pcc.frontends.python import pipeline_memory
 
 import os
 import sys
+import time
 from typing import Optional, cast
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_CLASS,
+    PY_TYPE_FLOAT,
+    PY_TYPE_INT,
+    PY_TYPE_LIST,
+    PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
@@ -71,7 +79,11 @@ from pcc.ir.ir import (
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.codegen.class_override_index import (
+    DESCENDANT_METHODS,
+    DESCENDANT_MOVED_FIELDS,
+    HAS_DESCENDANT,
     build_export_method_overrides,
+    build_export_moved_fields,
     build_export_subclassed_classes,
 )
 from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
@@ -135,7 +147,10 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.class_body_statements import run_call_parts
-from pcc.frontends.python.method_decorators import public_method_name
+from pcc.frontends.python.method_decorators import (
+    implicit_classmethod,
+    public_method_name,
+)
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.exact_int_lowering import allocate_forced_exact_int_locals, bind_forced_exact_int_parameter, forced_exact_int_local_names, mixed_scalar_object_local_names
@@ -143,6 +158,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_m
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
+from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.self_module_contracts import L1_CODEGEN_HOST_ATTR_CONTRACT, PY_AST_FIELD_ORDER_CONTRACT, module_for_class_symbol_contract, module_has_contract
 
@@ -172,6 +188,48 @@ def _classgen_dataclass_factory_default(parent, default):
     from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
     from pcc.frontends.python.pipeline_exports import export_dataclass_factory_default
     return export_dataclass_factory_default(default, dataclasses_field_binding_names(parent.ast_module))
+
+
+def _classgen_bind_method_arg(
+    parent,
+    boxed_param_names: set[str],
+    auto_root_borrowed_params: bool,
+    ir_arg: ir.Value,
+    ast_arg: Arg,
+    ir_ty: ir.Type,
+    bind_ty: Type,
+) -> bool:
+    # This nonescaping helper receives the method's unchanged local owners.
+    # Do not capture the enclosing parent in a lexical cell: the actual
+    # compiler-owned receiver and all its other accesses remain direct.
+    if ast_arg.name not in boxed_param_names:
+        return False
+    cell = parent.builder.call(
+        parent.runtime["py_list_new"],
+        [ir.Constant(_I64, 0)],
+        name=parent._fresh(f"{ast_arg.name}.cell"),
+    )
+    initial = marshal.marshal_to_object(
+        parent.builder,
+        parent.module,
+        parent.runtime,
+        ir_arg,
+        bind_ty or DynType(name="dyn"),
+    )
+    parent.builder.call(
+        parent.runtime["py_list_append"],
+        [cell, initial],
+    )
+    slot = parent.builder.alloca(_CSTR, name=f"{ast_arg.name}.addr")
+    parent.builder.store(cell, slot)
+    parent.env[ast_arg.name] = (
+        slot,
+        _CSTR,
+        ListType(name="list", elem=DynType(name="dyn")),
+    )
+    if auto_root_borrowed_params:
+        parent._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
+    return True
 
 
 def _classgen_factory_capture_statement(statement):
@@ -681,8 +739,16 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
     return False
 
 
+# BaseException's data members, getset descriptors in CPython. An exception
+# subclass instance keeps them in its exception state (py_exc_state), so a
+# self write of one keeps no fixed slot: it goes through the runtime.
+_EXCEPTION_STATE_MEMBERS = ("args", "__cause__", "__context__", "__suppress_context__", "__traceback__")
+
+
 def _classgen_direct_field_index(classgen, info, name: str):
     if info is None or name is None:
+        return None
+    if name in _EXCEPTION_STATE_MEMBERS and classgen._class_subclasses_exception(info):
         return None
     if _classgen_has_dynamic_field_layout(classgen, info):
         return None
@@ -929,7 +995,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
             [ir.Constant(_I64, n)],
             name=parent._fresh("classgen.list"),
         )
-        parent.builder.call(parent.runtime["pcc_gc_pin"], [out])
         idx = 0
         while idx < n:
             elem = expr.elems[idx]
@@ -939,7 +1004,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
                 [out, elem_obj],
             )
             idx += 1
-        parent.builder.call(parent.runtime["pcc_gc_unpin"], [out])
         return out
     if isinstance(expr, TupleExpr) or _classgen_str_eq(kind, "TupleExpr"):
         n = len(expr.elems)
@@ -948,7 +1012,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
             [ir.Constant(_I64, n)],
             name=parent._fresh("classgen.tuple"),
         )
-        parent.builder.call(parent.runtime["pcc_gc_pin"], [out])
         idx = 0
         while idx < n:
             elem = expr.elems[idx]
@@ -958,7 +1021,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
                 [out, ir.Constant(_I64, idx), elem_obj],
             )
             idx += 1
-        parent.builder.call(parent.runtime["pcc_gc_unpin"], [out])
         return out
     if isinstance(expr, DictExpr) or _classgen_str_eq(kind, "DictExpr"):
         out = parent.builder.call(
@@ -966,7 +1028,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
             [],
             name=parent._fresh("classgen.dict"),
         )
-        parent.builder.call(parent.runtime["pcc_gc_pin"], [out])
         idx = 0
         n = len(expr.pairs)
         while idx < n:
@@ -978,7 +1039,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
                 [out, key_obj, val_obj],
             )
             idx += 1
-        parent.builder.call(parent.runtime["pcc_gc_unpin"], [out])
         return out
     return None
 
@@ -1110,9 +1170,9 @@ def _classgen_attr_name_ptr(parent, name: str) -> ir.Value:
     if existing is None:
         data = _classgen_utf8_byte_values(stable_name) + [0]
         arr_ty = ir.ArrayType(_I8, len(data))
-        sym = ".pyattr." + stable_name
+        sym = ".pyattr." + identifier_symbol(stable_name)
         if sym in module.globals:
-            sym = ".pyattr." + stable_name + "." + str(len(attr_pool))
+            sym = ".pyattr." + identifier_symbol(stable_name) + "." + str(len(attr_pool))
         gv = ir.GlobalVariable(module, arr_ty, name=sym)
         gv.linkage = "internal"
         gv.global_constant = True
@@ -1478,6 +1538,9 @@ def _classgen_recover_attr_value(
             info = _classgen_local_assignment_class_info(classgen, parent, obj_ident)
     if info is not None:
         idx = _classgen_direct_field_index(classgen, info, attr_name)
+        if idx is not None and not classgen.field_slot_is_stable(
+                info, classgen.private_field_key(attr_name), idx):
+            idx = None
         if idx is None:
             idx = classgen.lookup_field_index(info, attr_name)
         if idx is not None:
@@ -1907,6 +1970,117 @@ def _classgen_emit_discarded_call(
         )
 
 
+# The members the runtime serves to list and set subclasses from those
+# builtins' native namespaces (py_class.py _container_namespace_fill).
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS = {
+    "list": frozenset((
+        "append", "clear", "copy", "count", "extend", "index", "insert", "pop",
+        "remove", "reverse", "sort", "__iter__", "__len__", "__getitem__",
+        "__setitem__", "__delitem__", "__contains__", "__add__", "__mul__",
+        "__rmul__", "__iadd__", "__imul__", "__reversed__", "__repr__", "__eq__",
+        "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__init__",
+    )),
+    "set": frozenset((
+        "add", "clear", "copy", "discard", "difference", "difference_update",
+        "intersection", "intersection_update", "isdisjoint", "issubset",
+        "issuperset", "pop", "remove", "symmetric_difference",
+        "symmetric_difference_update", "union", "update", "__iter__", "__len__",
+        "__contains__", "__or__", "__ror__", "__ior__", "__and__", "__rand__",
+        "__iand__", "__sub__", "__rsub__", "__isub__", "__xor__", "__rxor__",
+        "__ixor__", "__repr__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__",
+        "__ge__", "__init__",
+    )),
+}
+
+
+# typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
+# (and bare ``typing.X``) contributes the collections.abc class its
+# __mro_entries__ returns.  Only classes pcc's collections.abc provides.
+_TYPING_COLLECTIONS_ABC_BASES = {
+    "typing.Hashable": "Hashable",
+    "typing.Iterable": "Iterable",
+    "typing.Iterator": "Iterator",
+    "typing.Sized": "Sized",
+    "typing.Container": "Container",
+    "typing.Collection": "Collection",
+    "typing.Sequence": "Sequence",
+    "typing.MutableSequence": "MutableSequence",
+    "typing.Mapping": "Mapping",
+    "typing.MutableMapping": "MutableMapping",
+}
+
+
+def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
+    return ClassLoweringError(
+        "PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class " + repr(class_name)
+        + " subclasses " + qualified
+        + ", which compiler-owned lowering provides without a native class"
+    )
+
+
+def _classgen_subscripted_base_error(class_name: str, detail: str) -> ClassLoweringError:
+    return ClassLoweringError(
+        "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED: class " + repr(class_name) + " " + detail
+    )
+
+
+# Builtin types whose subscription CPython 3.15 answers with __class_getitem__
+# (types.GenericAlias, whose __mro_entries__ is the origin type). ``type`` is
+# subscribed through its metaclass slot instead and behaves the same way.
+_CLASSGEN_SUBSCRIPTABLE_BUILTIN_TYPES = (
+    "list", "dict", "set", "frozenset", "tuple", "type", "frozendict",
+    "enumerate", "memoryview", "slice", "classmethod", "staticmethod",
+    "BaseExceptionGroup", "ExceptionGroup",
+)
+_CLASSGEN_UNSUBSCRIPTABLE_BUILTIN_TYPES = (
+    "object", "int", "float", "complex", "bool", "str", "bytes", "bytearray",
+    "range", "property", "super", "zip", "map", "filter", "reversed",
+)
+
+
+def _classgen_builtin_type_is_unsubscriptable(ident: str) -> bool:
+    if ident in _CLASSGEN_SUBSCRIPTABLE_BUILTIN_TYPES:
+        return False
+    if ident in _CLASSGEN_UNSUBSCRIPTABLE_BUILTIN_TYPES:
+        return True
+    return _builtin_exception_tag_for_base_name(ident) is not None
+
+
+def _classgen_module_import_origins(body) -> dict:
+    """Local name -> (module, attribute) for the imports a module body binds.
+
+    ``attribute`` is "" for ``import module`` bindings. Imports guarded by
+    ``if`` or ``try`` count; a later binding replaces an earlier one.
+    """
+    from pcc.frontends.python.py_ast import Import, ImportFrom
+
+    origins = {}
+    pending = list(body)
+    while pending:
+        stmt = pending.pop(0)
+        if _is_ast_node(stmt, ImportFrom):
+            if stmt.level == 0 and stmt.module:
+                for imported, alias in stmt.names:
+                    origins[alias or imported] = (stmt.module, imported)
+        elif _is_ast_node(stmt, Import):
+            for module_name, alias in stmt.names:
+                if alias:
+                    origins[alias] = (module_name, "")
+                else:
+                    first = module_name.split(".")[0]
+                    origins[first] = (first, "")
+        elif _is_ast_node(stmt, If):
+            pending.extend(stmt.body)
+            pending.extend(stmt.else_body)
+        elif _is_ast_node(stmt, Try):
+            pending.extend(stmt.body)
+            for handler in stmt.handlers:
+                pending.extend(handler.body)
+            pending.extend(stmt.else_body)
+            pending.extend(stmt.finally_body)
+    return origins
+
+
 class ClassLoweringError(Exception):
     """Raised when a ClassDef shape is malformed or unsupported."""
 
@@ -2014,6 +2188,14 @@ class ClassInfo:
         # attributes in the instance dictionary.
         self.runtime_bases: tuple = ()
         self.dynamic_layout = False
+        # ``__slots__`` of a dynamic-layout class, laid out when its class
+        # statement runs (None: it declares none), and whether they list
+        # ``__dict__``.
+        self.runtime_slot_names: Optional[tuple[str, ...]] = None
+        self.runtime_slots_keep_dict = False
+        # Names of own methods decorated with abc.abstractmethod; the class
+        # statement passes them to the runtime abc hook.
+        self.abstract_methods: tuple = ()
         self.field_names: list[str] = []
         self.field_types: dict[str, Type] = {}
         self.owning_module: Optional[str] = None
@@ -2077,8 +2259,9 @@ class ClassLowering:
 
     The parent codegen creates one :class:`ClassLowering` per module
     (shared across the two compile passes), then calls
-    :meth:`declare_class`, :meth:`emit_methods`, and finally
-    :meth:`emit_module_init` in sequence.
+    :meth:`declare_class` and :meth:`emit_methods`; each ``class``
+    statement creates its class where it executes
+    (:meth:`emit_class_statement_init`).
     """
 
     def __init__(self, parent: L1CodeGen):
@@ -2103,13 +2286,562 @@ class ClassLowering:
         self._dataclass_generated_init = {}
         self._external_method_overrides = None
         self._external_subclassed = None
+        self._external_moved_fields = None
+        # (class identity, field) -> whether every subclass keeps the slot.
+        self._field_slot_stability: dict[tuple[str, str], bool] = {}
         self._assigned_attribute_names = None
+        # Module-scope names bound by value statements; see
+        # _module_runtime_base_flags.
+        self._module_value_names = None
+        self._module_binding_counts = None
+        self._module_import_origins = None
+        # Module name -> whether it imports a C extension (_base_names_extension_value).
+        self._extension_module_paths = {}
+        # pipeline_exports.typing_compile_time_names of the module body.
+        self._typing_compile_time = None
+        self._dispatch_descendants = None
 
     # ------------------------------------------------------ declaration
 
     def _fresh(self, hint: str) -> str:
         self._uniq += 1
-        return hint + "." + str(self._uniq)
+        return identifier_symbol(hint) + "." + str(self._uniq)
+
+    def _module_runtime_base_flags(self, bases, local_flags) -> tuple:
+        """Per base: True when only the class statement's execution knows it.
+
+        CPython evaluates the base expressions when the class statement runs.
+        A call, or a name that a module-level assignment, loop, ``with`` or
+        ``except`` binds and no class statement declares, has no compile-time
+        class: the statement builds its class from the base's value, as for a
+        function-local class whose bases are locals (``local_flags``, from
+        hoisting). Leaving such a base out of the native class dropped every
+        inherited attribute. A name an import binds without a module of this
+        compile providing it is such a name too
+        (_run_time_import_name_set).
+        """
+        from pcc.frontends.python.pipeline_exports import runtime_base_flags
+
+        value_names = self.module_value_names()
+        imported = self.parent._run_time_import_name_set()
+        if imported:
+            value_names = value_names | imported
+        flags = runtime_base_flags(bases, value_names, self.classes)
+        any_runtime = False
+        merged = []
+        for index, runtime in enumerate(flags):
+            if index < len(local_flags) and local_flags[index]:
+                runtime = True
+            if not runtime and self._base_names_extension_value(bases[index]):
+                runtime = True
+            merged.append(runtime)
+            any_runtime = any_runtime or runtime
+        if not any_runtime:
+            return ()
+        return tuple(merged)
+
+    def _base_names_extension_value(self, base) -> bool:
+        """True when a base names a value of an imported C extension module.
+
+        ``class Generated(metademo.Meta)`` or ``from metademo import Meta``:
+        only loading the extension gives the base (a C type, or a metatype
+        as for protobuf's MessageMeta), so the class statement builds its
+        class from the value (py_class_new_runtime_layout) instead of
+        dropping it.
+        """
+        qualified = self._base_import_qualified(base)
+        cache = self._extension_module_paths
+        separator = qualified.rfind(".")
+        while separator > 0:
+            module_name = qualified[:separator]
+            found = cache.get(module_name)
+            if found is None:
+                found = self.parent._resolve_pcc_native_extension_path(module_name) is not None
+                cache[module_name] = found
+            if found:
+                return True
+            separator = module_name.rfind(".")
+        return False
+
+    def module_value_names(self) -> set:
+        """Module-scope names bound by statements that compute a value
+        (pipeline_exports.module_value_binding_names), computed once."""
+        from pcc.frontends.python.pipeline_exports import module_value_binding_names
+
+        names = self._module_value_names
+        if names is None:
+            names = module_value_binding_names(self.parent.ast_module.body)
+            self._module_value_names = names
+        return names
+
+    def module_binding_counts(self) -> dict:
+        """Per module-scope name, how many statements bind it
+        (pipeline_exports.scope_binding_counts), computed once."""
+        from pcc.frontends.python.pipeline_exports import scope_binding_counts
+
+        counts = self._module_binding_counts
+        if counts is None:
+            counts = scope_binding_counts(self.parent.ast_module.body)
+            self._module_binding_counts = counts
+        return counts
+
+    def _reject_owned_module_bases(self, cd: ClassDef, runtime_bases) -> None:
+        """Reject a base naming a compiler-owned module's value that has no class.
+
+        Imports from compiler-owned modules (threading, typing, enum, ...)
+        bind names that dedicated lowering implements, mostly without a
+        native class. Such a base was dropped from the native class, so the
+        class silently lost every inherited attribute. Class lowering itself
+        implements Enum, IntEnum, typing's Generic and Protocol markers and
+        abc.ABC and abc.ABCMeta; runtime and declared classes are ordinary bases.
+        """
+        from pcc.frontends.python.pipeline_import_policy import (
+            CLASS_LOWERING_OWNED_BASES,
+            owned_base_module,
+        )
+
+        for index, base in enumerate(cd.bases):
+            if index < len(runtime_bases) and runtime_bases[index]:
+                continue
+            target = base
+            if _is_ast_node(target, Subscript):
+                target = target.obj
+            qualified = self._base_import_qualified(target)
+            if not qualified or qualified in CLASS_LOWERING_OWNED_BASES:
+                continue
+            separator = qualified.rfind(".")
+            if not owned_base_module(qualified[:separator]):
+                continue
+            raise _classgen_owned_module_base_error(cd.name, qualified)
+
+    def _base_import_qualified(self, target) -> str:
+        """The dotted import name a Name or Attr base expression denotes.
+
+        "" when the expression does not start at an import binding of this
+        module, or a class statement of this module rebinds its root name.
+        """
+        origins = self._module_import_origins
+        if origins is None:
+            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            self._module_import_origins = origins
+        qualified = ""
+        if _is_ast_node(target, Name):
+            origin = origins.get(target.ident)
+            if target.ident not in self.classes and origin is not None and origin[1]:
+                qualified = origin[0] + "." + origin[1]
+        elif _is_ast_node(target, Attr):
+            parts = []
+            node = target
+            while _is_ast_node(node, Attr):
+                parts.insert(0, node.name)
+                node = node.obj
+            if _is_ast_node(node, Name) and node.ident not in self.classes:
+                origin = origins.get(node.ident)
+                if origin is not None and not origin[1]:
+                    qualified = origin[0]
+                    for part in parts:
+                        qualified = qualified + "." + part
+        return qualified
+
+    def _base_is_owned_module_name(self, target) -> bool:
+        from pcc.frontends.python.pipeline_import_policy import owned_base_module
+
+        qualified = self._base_import_qualified(target)
+        separator = qualified.rfind(".")
+        return separator > 0 and owned_base_module(qualified[:separator])
+
+    def _subscripted_base_origin(self, cd: ClassDef, base):
+        """The base a subscripted base ``X[...]`` contributes, or None.
+
+        A base that is not a class is replaced by its ``__mro_entries__``
+        result (Language Reference 3.3.3.1). For the alias subscribing a
+        typing generic class makes, and for a builtin's types.GenericAlias,
+        that is the origin ``X`` alone: ``class G(B[int])`` has the bases of
+        ``class G(B)``. typing's own subscripted forms (Generic[T],
+        Protocol[T], List[int], ...) stay with owned-base lowering (None).
+        """
+        target = base.obj
+        if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
+            raise _classgen_subscripted_base_error(
+                cd.name, "subscripts a computed value as a base; only a named class is lowered"
+            )
+        if self._base_is_owned_module_name(target):
+            return None
+        if not _is_ast_node(target, Name):
+            return target
+        ident = target.ident
+        if ident in self.classes:
+            kind = self._class_subscription_kind(ident, set())
+            if kind == "custom":
+                raise _classgen_subscripted_base_error(
+                    cd.name, "subscripts " + repr(ident)
+                    + ", whose __class_getitem__ result and __mro_entries__ are not lowered"
+                )
+            if kind == "":
+                raise _classgen_subscripted_base_error(
+                    cd.name, "subscripts " + repr(ident)
+                    + ", which is not subscriptable (CPython raises TypeError)"
+                )
+            return target
+        if (
+            not self._base_import_qualified(target)
+            and not self.parent._iterator_builtin_is_shadowed(ident)
+            and _classgen_builtin_type_is_unsubscriptable(ident)
+        ):
+            raise _classgen_subscripted_base_error(
+                cd.name, "subscripts builtin " + repr(ident)
+                + ", which is not subscriptable (CPython raises TypeError)"
+            )
+        return target
+
+    def _class_subscription_kind(self, ident: str, seen: set) -> str:
+        """How CPython subscribes this module's class ``ident``.
+
+        "custom" when it or a base of this module defines __class_getitem__,
+        "" when nothing in its bases provides subscription, else "generic":
+        a typing generic base, a builtin generic container, or a base only
+        known elsewhere (an import or a run-time value).
+        """
+        if ident in seen:
+            return ""
+        seen.add(ident)
+        info = self.classes[ident]
+        if info.owning_module is not None and info.owning_module != self.parent.ast_module.name:
+            # An imported class: its export lists base names without the
+            # typing markers, so its own module decides its subscription.
+            return "generic"
+        if self._find_method_def(info.name, "__class_getitem__") is not None:
+            return "custom"
+        kind = ""
+        for base in info.bases_ast:
+            base_kind = "generic"
+            if _is_ast_node(base, Name) and base.ident in self.classes:
+                base_kind = self._class_subscription_kind(base.ident, seen)
+            elif self._typing_base_marker(base):
+                # typing's Generic and Protocol: the run-time
+                # __class_getitem__ checks the type parameters.
+                base_kind = "generic"
+            elif _is_ast_node(base, Name) or _is_ast_node(base, Attr):
+                if self._base_is_owned_module_name(base):
+                    # Bare typing/abc/enum markers: Protocol, ABC, Enum.
+                    base_kind = ""
+                elif (
+                    _is_ast_node(base, Name)
+                    and not self._base_import_qualified(base)
+                    and not self.parent._iterator_builtin_is_shadowed(base.ident)
+                    and _classgen_builtin_type_is_unsubscriptable(base.ident)
+                ):
+                    base_kind = ""
+            if base_kind == "custom":
+                return "custom"
+            if base_kind == "generic":
+                kind = "generic"
+        return kind
+
+    def _abc_marker(self, expr) -> str:
+        """"abc.ABC" or "abc.ABCMeta" when ``expr`` names that abc value.
+
+        abc is a compile-time-only import: its provider module never runs,
+        so these names have no run-time binding to read. ``ABC`` lowers to
+        the runtime's abc.ABC class and ``metaclass=ABCMeta`` makes the class
+        ABCMeta-managed. A local or a class statement of the same name is
+        that binding instead. A module global that a statement also assigns
+        (``except ImportError: ABCMeta = type``) holds the imported value
+        until a statement rebinds it. The marker identifies the import,
+        not the current value: read a rebound metaclass from its slot.
+        """
+        origins = self._module_import_origins
+        if origins is None:
+            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            self._module_import_origins = origins
+        ident = ""
+        exported = ""
+        if _is_ast_node(expr, Name):
+            origin = origins.get(expr.ident)
+            if origin is not None and origin[0] == "abc":
+                ident = expr.ident
+                exported = origin[1]
+        elif _is_ast_node(expr, Attr) and _is_ast_node(expr.obj, Name):
+            origin = origins.get(expr.obj.ident)
+            if origin is not None and origin[0] == "abc" and not origin[1]:
+                ident = expr.obj.ident
+                exported = expr.name
+        if exported not in ("ABC", "ABCMeta"):
+            return ""
+        if ident in self.classes or ident in self.parent.env:
+            return ""
+        if ident in self.module_value_names() and not _is_ast_node(expr, Name):
+            # The import binds only its own names, not a module alias that
+            # ``abc.ABC`` reads through.
+            return ""
+        return "abc." + exported
+
+    def _typing_marker(self, expr) -> str:
+        """"typing.Generic", "typing.Protocol" or "typing.TypeVar" when
+        ``expr`` names that typing value, else "".
+
+        typing is a compile-time-only import: its provider module never
+        runs. These names have run-time values in the owned _typing module
+        (py_typing_attr). A local, a class statement or a module-level value
+        binding of the same name is that binding instead; the import stores
+        the value in such a module global (import lowering).
+        """
+        ident, exported = self._typing_import_export(expr)
+        if exported not in ("Generic", "Protocol", "TypeVar"):
+            return ""
+        if ident in self.classes or ident in self.module_value_names() or ident in self.parent.env:
+            return ""
+        return "typing." + exported
+
+    def _typing_import_export(self, expr) -> tuple:
+        """(local name, typing export) when a Name or ``typing.X`` names a
+        typing export through a typing import, else ("", "")."""
+        origins = self._module_import_origins
+        if origins is None:
+            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            self._module_import_origins = origins
+        if _is_ast_node(expr, Name):
+            origin = origins.get(expr.ident)
+            if origin is not None and origin[0] == "typing":
+                return expr.ident, origin[1]
+        elif _is_ast_node(expr, Attr) and _is_ast_node(expr.obj, Name):
+            origin = origins.get(expr.obj.ident)
+            if origin is not None and origin[0] == "typing" and not origin[1]:
+                return expr.obj.ident, expr.name
+        return "", ""
+
+    def _typing_compile_time_names(self) -> tuple:
+        from pcc.frontends.python.pipeline_exports import typing_compile_time_names
+
+        names = self._typing_compile_time
+        if names is None:
+            names = typing_compile_time_names(self.parent.ast_module.body)
+            self._typing_compile_time = names
+        return names
+
+    def _typing_expr_is_compile_time(self, expr) -> bool:
+        """Whether ``expr`` names a typing form without a run-time value (a
+        typing alias such as List[int], or a compile-time-only TypeVar)."""
+        names, typing_modules, _typevars = self._typing_compile_time_names()
+        if _is_ast_node(expr, Name):
+            return expr.ident in names
+        if _is_ast_node(expr, Attr):
+            return (_is_ast_node(expr.obj, Name) and expr.obj.ident in typing_modules
+                    and expr.name not in ("Generic", "Protocol", "TypeVar"))
+        if _is_ast_node(expr, Subscript):
+            return self._typing_expr_is_compile_time(expr.obj) or self._typing_expr_is_compile_time(expr.idx)
+        if _is_ast_node(expr, BinOp):
+            return expr.op == "|" and (self._typing_expr_is_compile_time(expr.lhs)
+                                       or self._typing_expr_is_compile_time(expr.rhs))
+        if _is_ast_node(expr, TupleExpr) or _is_ast_node(expr, ListExpr):
+            for element in expr.elems:
+                if self._typing_expr_is_compile_time(element):
+                    return True
+        return False
+
+    def _typing_base_marker(self, expr) -> str:
+        """The typing class a base expression names: Generic or Protocol.
+
+        A module global that a statement also assigns (``except
+        ImportError: Protocol = None``) holds the class its import stored
+        until a statement rebinds it. As a bare base it is a run-time base
+        that reads the global; the class structure (Protocol[T] as a base,
+        __orig_bases__, subscription) follows the typing class.
+        """
+        ident, exported = self._typing_import_export(expr)
+        if exported != "Generic" and exported != "Protocol":
+            return ""
+        if ident in self.classes or ident in self.parent.env:
+            return ""
+        if ident in self.module_value_names() and not _is_ast_node(expr, Name):
+            # The import stores only a name it binds itself, not a module
+            # alias that ``typing.Generic`` reads through.
+            return ""
+        return "typing." + exported
+
+    def _subscript_is_typing_alias(self, target) -> bool:
+        """Whether ``target[...]`` makes a typing alias (typing._GenericAlias)
+        rather than a builtin's types.GenericAlias.
+
+        Generic[...].__mro_entries__ returns no base when a later base is a
+        typing alias. A typing class (Generic, Protocol, List...), a class of
+        another module and a class of this module whose first subscription
+        provider in its bases is typing's make one; list[...], tuple[...]
+        and a class that subscripts through a builtin container do not.
+        """
+        if _is_ast_node(target, Name) and target.ident in self.classes:
+            return self._class_subscribes_through_typing(target.ident, set())
+        if self._base_is_owned_module_name(target):
+            return True
+        if (
+            _is_ast_node(target, Name)
+            and not self._base_import_qualified(target)
+            and not self.parent._iterator_builtin_is_shadowed(target.ident)
+            and target.ident in ("list", "tuple", "dict", "set", "frozenset", "type")
+        ):
+            return False
+        return True
+
+    def _class_subscribes_through_typing(self, ident: str, seen: set) -> bool:
+        if ident in seen:
+            return False
+        seen.add(ident)
+        info = self.classes[ident]
+        if info.owning_module is not None and info.owning_module != self.parent.ast_module.name:
+            return True
+        for base in info.bases_ast:
+            if self._typing_base_marker(base):
+                return True
+            if _is_ast_node(base, Name) and base.ident in self.classes:
+                if self._class_subscribes_through_typing(base.ident, seen):
+                    return True
+                continue
+            if (
+                _is_ast_node(base, Name)
+                and not self._base_import_qualified(base)
+                and not self.parent._iterator_builtin_is_shadowed(base.ident)
+                and base.ident in ("list", "tuple", "dict", "set", "frozenset", "type")
+            ):
+                return False
+        return False
+
+    def _runtime_metaclass_value(self, cd: ClassDef, info: ClassInfo):
+        """Metaclass operands without a local class declaration.
+
+        An imported ABCMeta can also arrive via an ordinary variable. Use
+        its current value, not an import alias frozen at compile time.
+        """
+        if info.metaclass_name is not None:
+            return None
+        expr = self._class_metaclass_expr(cd)
+        if expr is None:
+            return None
+        if self._abc_marker(expr) == "abc.ABCMeta":
+            return expr
+        if _is_ast_node(expr, Name) and (
+            expr.ident in self.module_value_names() or expr.ident in self.parent.env
+        ):
+            return expr
+        return None
+
+    def _class_may_be_abc_managed(self, cd: ClassDef, info: ClassInfo) -> bool:
+        """Whether the class statement must run the runtime abc hook.
+
+        A class is ABCMeta-managed when its metaclass is ABCMeta or one of
+        its bases is managed; only then can it have abstract methods that
+        refuse instantiation. object, builtin types and builtin exceptions
+        never are, so a class over only those skips the hook unless its own
+        body marks a method abstract.
+        """
+        if info.abstract_methods:
+            return True
+        if info.metaclass_name is not None or self._runtime_metaclass_value(cd, info) is not None:
+            # A user metaclass can itself derive from abc.ABCMeta.
+            return True
+        for index, base in enumerate(info.bases_ast):
+            if index < len(info.runtime_bases) and info.runtime_bases[index]:
+                return True
+            if self._abc_marker(base) == "abc.ABC":
+                return True
+            if _is_ast_node(base, Name) and base.ident in self.classes:
+                return True
+        return False
+
+    def _class_may_have_init_subclass(self, info: ClassInfo) -> bool:
+        """Whether a base of the class can define ``__init_subclass__``.
+
+        object's hook does nothing without keywords and builtin types and
+        builtin exceptions inherit it, so a class over only those skips the
+        run-time step. A class base of this or another compiled module, a
+        run-time base and typing's Generic and Protocol can define it.
+        """
+        for index, base in enumerate(info.bases_ast):
+            if index < len(info.runtime_bases) and info.runtime_bases[index]:
+                return True
+            if _is_ast_node(base, Name) and base.ident in self.classes:
+                return True
+            if self._typing_base_marker(base):
+                return True
+        return False
+
+    def _emit_class_init_subclass(self, cd: ClassDef, info: ClassInfo, class_root, abort_flag) -> None:
+        """Call the parent's ``__init_subclass__`` on the class just made.
+
+        type.__new__ does it after ``__set_name__`` and before the class
+        decorators and abc's class-creation step (Language Reference
+        3.3.3.2). The hook can retain the class, so the definition error
+        edge must no longer dismantle it.
+        """
+        if not self._class_may_have_init_subclass(info):
+            return
+        builder = self.parent.builder
+        if abort_flag is not None:
+            builder.store(ir.Constant(ir.IntType(1), 0), abort_flag)
+        current_class = builder.load(class_root, name=self._fresh("init_subclass.class.current"))
+        status = builder.call(
+            self.parent.runtime["py_class_init_subclass"], [current_class],
+            name=self._fresh("init_subclass.status"),
+        )
+        self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
+
+    def _metaclass_defines_init(self, info: ClassInfo) -> bool:
+        """Whether the class's metaclass, or a metaclass it derives from,
+        defines ``__init__`` in this module."""
+        metaclass_name = getattr(info, "metaclass_name", None)
+        if not metaclass_name or metaclass_name == _METACLASS_CONFLICT:
+            return False
+        pending = [metaclass_name]
+        seen = set()
+        while pending:
+            name = pending.pop()
+            meta_info = self.classes.get(name)
+            if meta_info is None or name in seen:
+                continue
+            seen.add(name)
+            if "__init__" in meta_info.methods:
+                return True
+            pending.extend(self._class_declared_base_names(meta_info))
+        return False
+
+    def _emit_class_metaclass_init(self, cd: ClassDef, info: ClassInfo, class_root, abort_flag) -> None:
+        """Run the metaclass's ``__init__`` on the class just made.
+
+        type.__call__ runs it after ``__new__`` (which ends with
+        ``__init_subclass__``) and before the class decorators. The hook can
+        retain the class, so the definition error edge must no longer
+        dismantle it.
+        """
+        if info.dynamic_layout or not self._metaclass_defines_init(info):
+            return
+        builder = self.parent.builder
+        if abort_flag is not None:
+            builder.store(ir.Constant(ir.IntType(1), 0), abort_flag)
+        current_class = builder.load(class_root, name=self._fresh("metaclass.init.class.current"))
+        status = builder.call(
+            self.parent.runtime["py_class_metaclass_init"], [current_class],
+            name=self._fresh("metaclass.init.status"),
+        )
+        self.parent._slot_call_check_status(status, "__init__", cd.span)
+
+    def _emit_class_abc_init(self, cd: ClassDef, info: ClassInfo, class_root) -> None:
+        """Run abc's class-creation step on the class the statement made."""
+        if not self._class_may_be_abc_managed(cd, info):
+            return
+        builder = self.parent.builder
+        root = 0
+        value = self._runtime_metaclass_value(cd, info)
+        if (value is not None and self._abc_marker(value) == "abc.ABCMeta"
+                and not (_is_ast_node(value, Name) and value.ident in self.module_value_names())):
+            root = 1
+        names = info.abstract_methods
+        current_class = builder.load(class_root, name=self._fresh("abc.class.current"))
+        status = builder.call(
+            self.parent.runtime["py_class_init_abc"],
+            [current_class, self._field_names_global(names),
+             ir.Constant(_I64, len(names)), ir.Constant(_I64, root)],
+            name=self._fresh("abc.init"),
+        )
+        self.parent._slot_call_check_status(status, "abc class creation", cd.span)
 
     def _normalize_native_class_bases(self, cd: ClassDef) -> ClassDef:
         """Bind qualified owned bases to their collision-safe class identities.
@@ -2118,14 +2850,69 @@ class ClassLowering:
         the same Name-based class registry. Resolve admitted module exports
         before those consumers run instead of silently discarding Attr bases.
         """
+        from pcc.frontends.python.pipeline_import_policy import (
+            CLASS_LOWERING_OWNED_BASES,
+            COMPILE_TIME_ONLY_IMPORT_MODULES,
+        )
+
         bases = []
         changed = False
+        bare_protocol = False
         for base in cd.bases:
+            if self._typing_base_marker(base) == "typing.Protocol":
+                bare_protocol = True
+        for base_index, base in enumerate(cd.bases):
+            if _is_ast_node(base, Subscript):
+                marker = self._typing_base_marker(base.obj)
+                if marker and self._typing_expr_is_compile_time(base.idx):
+                    # Its type arguments have no run-time value (a TypeVar
+                    # bound to typing.Callable, say): the marker keeps its
+                    # compile-time handling and contributes no base.
+                    bases.append(base)
+                    continue
+                if marker == "typing.Generic":
+                    # typing._GenericAlias.__mro_entries__: Generic[...]
+                    # adds no base when the bases name Protocol or a later
+                    # base is a typing alias, which brings Generic itself.
+                    changed = True
+                    later_alias = False
+                    for later in cd.bases[base_index + 1:]:
+                        if _is_ast_node(later, Subscript) and self._subscript_is_typing_alias(later.obj):
+                            later_alias = True
+                    if not bare_protocol and not later_alias:
+                        bases.append(base.obj)
+                    continue
+                if marker == "typing.Protocol":
+                    changed = True
+                    bases.append(base.obj)
+                    continue
+                origin_base = self._subscripted_base_origin(cd, base)
+                if origin_base is not None:
+                    base = origin_base
+                    changed = True
+            alias_base = self._typing_collections_abc_base(
+                base.obj if _is_ast_node(base, Subscript) else base
+            )
+            if alias_base is not None:
+                base = alias_base
+                changed = True
             export = None
             if _is_ast_node(base, Attr):
                 export = self.parent._native_module_expr_export_info(base.obj, base.name)
                 if export is None and _is_ast_node(base.obj, Name):
                     export = self.parent._native_builtin_compiled_export_info(base.obj.ident, base.name)
+                # A stub's export table can omit a name entirely. Neither
+                # its presence nor its absence gives that name a runtime
+                # class: use the same owned-base policy in both cases.
+                if export is not None:
+                    qualified = export[0] + "." + base.name
+                else:
+                    qualified = self._base_import_qualified(base)
+                if qualified.rpartition(".")[0] in COMPILE_TIME_ONLY_IMPORT_MODULES:
+                    if qualified not in CLASS_LOWERING_OWNED_BASES:
+                        raise _classgen_owned_module_base_error(cd.name, qualified)
+                    bases.append(base)
+                    continue
             if export is not None:
                 module_name, exported = export
                 if exported.get("kind") == "class":
@@ -2155,7 +2942,97 @@ class ClassLowering:
             bases.append(base)
         if not changed:
             return cd
-        return ClassDef(cd.span, cd.name, tuple(bases), cd.keywords, cd.body, cd.decorators)
+        return ClassDef(cd.span, cd.name, tuple(bases), cd.keywords,
+                        self._class_body_with_orig_bases(cd), cd.decorators,
+                        cd.source_name)
+
+    def _typing_collections_abc_base(self, target):
+        """``collections.abc.X`` for a base naming typing's alias of it.
+
+        typing.Sequence[T].__mro_entries__ returns collections.abc.Sequence
+        (CPython also appends Generic when no later base brings it; pcc's
+        class keeps no Generic base).  The class is reached through the
+        module's own import of collections.abc, which runs before the class
+        statement; without one the base stays an owned typing name.
+        """
+        if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
+            return None
+        leaf = _TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
+        if leaf is None:
+            return None
+        from pcc.frontends.python.py_ast import Import, ImportFrom
+
+        span = target.span
+        dyn = DynType(name="dyn")
+        module_expr = None
+        pending = list(self.parent.ast_module.body)
+        while pending:
+            stmt = pending.pop(0)
+            if _is_ast_node(stmt, Import):
+                for module_name, alias in stmt.names:
+                    if module_name != "collections.abc":
+                        continue
+                    if alias:
+                        module_expr = Name(span, dyn, alias)
+                    else:
+                        module_expr = Attr(span, dyn, Name(span, dyn, "collections"), "abc")
+            elif _is_ast_node(stmt, ImportFrom):
+                if stmt.level == 0 and stmt.module == "collections":
+                    for imported, alias in stmt.names:
+                        if imported == "abc":
+                            module_expr = Name(span, dyn, alias or imported)
+            elif _is_ast_node(stmt, If):
+                pending.extend(stmt.body)
+                pending.extend(stmt.else_body)
+            elif _is_ast_node(stmt, Try):
+                pending.extend(stmt.body)
+                for handler in stmt.handlers:
+                    pending.extend(handler.body)
+                pending.extend(stmt.else_body)
+                pending.extend(stmt.finally_body)
+        if module_expr is None:
+            return None
+        return Attr(span, dyn, module_expr, leaf)
+
+    def _class_body_with_orig_bases(self, cd: ClassDef) -> tuple:
+        """The class body, recording ``__orig_bases__`` for subscripted bases.
+
+        When a base has ``__mro_entries__`` (a subscripted generic class),
+        CPython's __build_class__ stores the original bases tuple as
+        ``__orig_bases__`` in the class namespace; typing's
+        ``__init_subclass__`` collects the type parameters from it. The
+        assignment evaluates the original base expressions first in the
+        body, after a docstring. A typing form other than Generic, Protocol
+        and TypeVar (List[int], a TypeVar bound to Callable...) has no
+        run-time value, so a class whose bases subscript one records nothing.
+        """
+        subscripted = False
+        for base in cd.bases:
+            if not _is_ast_node(base, Subscript):
+                continue
+            subscripted = True
+            if self._typing_expr_is_compile_time(base.idx):
+                return cd.body
+            if self._typing_base_marker(base.obj):
+                continue
+            if (_is_ast_node(base.obj, Name) and base.obj.ident in self.classes) or (
+                    not self._base_is_owned_module_name(base.obj)):
+                continue
+            return cd.body
+        if not subscripted:
+            return cd.body
+        dyn = DynType(name="dyn")
+        record = Assign(
+            cd.span,
+            (Name(cd.span, dyn, "__orig_bases__"),),
+            TupleExpr(cd.span, dyn, tuple(cd.bases)),
+        )
+        body = list(cd.body)
+        position = 0
+        if body and _is_ast_node(body[0], ExprStmt) and _is_ast_node(body[0].expr, StrLit):
+            position = 1
+        body.insert(position, record)
+        return tuple(body)
 
     def declare_class(self, cd: ClassDef) -> ClassInfo:
         """First-pass: register the class and declare all its methods.
@@ -2196,6 +3073,7 @@ class ClassLowering:
                 keywords=cd.keywords,
                 decorators=(),
                 body=cd.body,
+                source_name=cd.source_name,
             )
         if cd.keywords and any(
             not self._class_keyword_is_noop(cd, k) for k, _ in cd.keywords
@@ -2230,7 +3108,20 @@ class ClassLowering:
             cell_gv.linkage = "internal"
             cell_gv.initializer = ir.Constant(_PTR, None)
 
-        runtime_bases = self.parent._local_class_runtime_bases.get(cd.name, ())
+        runtime_bases = self._module_runtime_base_flags(
+            cd.bases, self.parent._local_class_runtime_bases.get(cd.name, ()),
+        )
+        self._reject_owned_module_bases(cd, runtime_bases)
+        if not runtime_bases:
+            for base_expr in cd.bases:
+                if not _is_ast_node(base_expr, Name):
+                    continue
+                base_info = self.classes.get(base_expr.ident)
+                if base_info is not None and base_info.dynamic_layout:
+                    # The base's instance layout is only known once its
+                    # own class statement has run; so is this one's.
+                    runtime_bases = tuple(False for _ in cd.bases)
+                    break
         # Seed field_names with the parents' declared fields.
         # Use an order-preserving set-like approach via dict.fromkeys.
         fields_ordered = {}
@@ -2275,6 +3166,7 @@ class ClassLowering:
         if expanded:
             info.expanded_cd = cd
         self.classes[cd.name] = info
+        self._dispatch_descendants = None
         self._class_defs.append(cd)
 
         # Expanded dataclasses own declaration-order constructor fields.
@@ -2590,6 +3482,38 @@ class ClassLowering:
             elems=elems,
         )
 
+    def _dataclass_match_args(
+        self,
+        cd: ClassDef,
+        options: dict,
+        body: list,
+        field_names: list[str],
+    ) -> tuple:
+        """``__match_args__`` as CPython's ``@dataclass`` defines it.
+
+        The field names in constructor order, unless the decorator says
+        ``match_args=False`` or the class body assigns the name itself.
+        A ``@valueclass`` is not a dataclass and gets nothing.
+        """
+        if not _class_has_dataclass_decorator(cd) or not options.get("match_args", True):
+            return ()
+        for stmt in body:
+            if _is_ast_node(stmt, Assign) and any(
+                _is_ast_node(target, Name) and target.ident == "__match_args__"
+                for target in stmt.targets
+            ):
+                return ()
+        span = cd.span
+        str_ty = StrType(name="str")
+        elems = tuple(StrLit(span=span, ty=str_ty, value=name) for name in field_names)
+        value = TupleExpr(
+            span=span,
+            ty=TupleType(name="tuple", elems=tuple(str_ty for _ in elems)),
+            elems=elems,
+        )
+        target = Name(span=span, ty=DynType(name="dyn"), ident="__match_args__")
+        return (Assign(span=span, targets=(target,), value=value, annotation=None),)
+
     def _dataclass_synthetic_repr(
         self,
         cd: ClassDef,
@@ -2620,6 +3544,7 @@ class ClassLowering:
                 func=Name(span=span, ty=DynType(name="dyn"), ident="repr"),
                 args=(self._dataclass_self_attr(span, field_name),),
                 kwargs=(),
+                builtin_callee=True,
             )
             expr = BinOp(span=span, ty=str_ty, op="+", lhs=expr, rhs=field_repr)
         expr = BinOp(
@@ -2690,6 +3615,7 @@ class ClassLowering:
                         ),
                     ),
                     kwargs=(),
+                    builtin_callee=True,
                 ),
                 rhs=Call(
                     span=span,
@@ -2703,6 +3629,7 @@ class ClassLowering:
                         ),
                     ),
                     kwargs=(),
+                    builtin_callee=True,
                 ),
             )
             body = (
@@ -2755,6 +3682,7 @@ class ClassLowering:
             func=Name(span=span, ty=DynType(name="dyn"), ident="hash"),
             args=(tup,),
             kwargs=(),
+            builtin_callee=True,
         )
         return FuncDef(
             span=span,
@@ -2903,7 +3831,8 @@ class ClassLowering:
                 bases=cd.bases,
                 keywords=cd.keywords,
                 decorators=(),
-                body=cd.body,
+                body=tuple(cd.body) + self._dataclass_match_args(cd, options, remaining_body, []),
+                source_name=cd.source_name,
             )
 
         # Build synthetic __init__(self, <fields>): self.<f> = <f>.
@@ -3022,22 +3951,33 @@ class ClassLowering:
         self._dataclass_init_args[cd.name] = tuple(init_args)
         self._dataclass_generated_init[cd.name] = not user_has_init
         new_body = list(remaining_body)
+        new_body.extend(self._dataclass_match_args(cd, options, remaining_body, field_names))
         if not user_has_init:
             new_body.append(synthetic_init)
         existing_methods = {s.name for s in new_body if _is_ast_node(s, FuncDef)}
         insert_at = 1 if not user_has_init else 0
-        if "__repr__" not in existing_methods:
+        # CPython's dataclass options: repr=False and eq=False add no method
+        # (eq=False keeps the inherited identity __eq__ and __hash__);
+        # __hash__ is synthesized for unsafe_hash=True or eq and frozen,
+        # unless the class body sets __hash__ itself.
+        explicit_hash = "__hash__" in existing_methods
+        for body_stmt in remaining_body:
+            if _is_ast_node(body_stmt, Assign):
+                for target in body_stmt.targets:
+                    if _is_name_node(target) and target.ident == "__hash__":
+                        explicit_hash = True
+        if bool(options.get("repr", True)) and "__repr__" not in existing_methods:
             new_body.insert(insert_at, self._dataclass_synthetic_repr(cd, field_names))
             insert_at += 1
-        if "__eq__" not in existing_methods:
+        if bool(options.get("eq", True)) and "__eq__" not in existing_methods:
             new_body.insert(
                 insert_at,
                 self._dataclass_synthetic_compare(cd, field_names, "__eq__", "=="),
             )
             insert_at += 1
-        if (
-            bool(options.get("frozen", False))
-            and "__hash__" not in existing_methods
+        if not explicit_hash and (
+            bool(options.get("unsafe_hash", False))
+            or (bool(options.get("frozen", False)) and bool(options.get("eq", True)))
         ):
             # frozen + (default) eq: CPython synthesizes __hash__ rather
             # than clearing it; see _dataclass_synthetic_hash.
@@ -3072,6 +4012,7 @@ class ClassLowering:
             keywords=cd.keywords,
             decorators=(),
             body=tuple(new_body),
+            source_name=cd.source_name,
         )
 
     def _class_decorator_is_noop(self, dec: Expr) -> bool:
@@ -3161,7 +4102,7 @@ class ClassLowering:
     def _class_global_name(self, cname: str) -> str:
         mod = self.parent.ast_module.name or "mod"
         sanitised_mod = module_symbol_suffix(mod)
-        return f".class.{sanitised_mod}.{cname}"
+        return f".class.{sanitised_mod}.{identifier_symbol(cname)}"
 
     def _top_level_function_exists(self, name: str) -> bool:
         for stmt in self.parent.ast_module.body:
@@ -3173,8 +4114,8 @@ class ClassLowering:
         mod = self.parent.ast_module.name or "mod"
         sanitised_mod = module_symbol_suffix(mod)
         if self._top_level_function_exists(class_name + "_" + method_name):
-            return f"user_{sanitised_mod}_{class_name}__method_{method_name}"
-        return f"user_{sanitised_mod}_{class_name}_{method_name}"
+            return f"user_{sanitised_mod}_{identifier_symbol(class_name)}__method_{identifier_symbol(method_name)}"
+        return f"user_{sanitised_mod}_{identifier_symbol(class_name)}_{identifier_symbol(method_name)}"
 
     def _collect_fields_and_declare_methods(
         self, cd: ClassDef, info: ClassInfo
@@ -3334,19 +4275,14 @@ class ClassLowering:
             # phase picks them up.
             # Only the leading string expression is class documentation.
 
-        if abstract_methods:
-            elem_ty = StrType(name="str")
-            abstract_expr = TupleExpr(
-                span=cd.span,
-                ty=TupleType(
-                    name="tuple", elems=tuple(elem_ty for _ in abstract_methods)
-                ),
-                elems=tuple(
-                    StrLit(span=cd.span, ty=elem_ty, value=name)
-                    for name in abstract_methods
-                ),
-            )
-            self._declare_class_attr(info, "__abstractmethods__", abstract_expr)
+        # The class statement hands these to the runtime abc hook, which
+        # marks their functions and computes __abstractmethods__ as
+        # ABCMeta.__new__ does; a class abc does not manage has none.
+        unique_abstract: list[str] = []
+        for name in abstract_methods:
+            if name not in unique_abstract:
+                unique_abstract.append(name)
+        info.abstract_methods = tuple(unique_abstract)
 
     def _collect_method_instance_fields(
         self,
@@ -3570,6 +4506,7 @@ class ClassLowering:
             is_async=fd.is_async,
             has_return_annotation=fd.has_return_annotation,
             manual_pointer_abi=fd.manual_pointer_abi,
+            source_name=fd.source_name,
         )
 
     def _declare_method(self, cd: ClassDef, fd: FuncDef, info: ClassInfo) -> None:
@@ -3624,11 +4561,12 @@ class ClassLowering:
                 # method's call shape.
                 continue
             elif (
-                _classgen_name_eq(dname, "cache")
-                or _classgen_name_eq(dname, "functools.cache")
-                or _classgen_name_eq(dname, "lru_cache")
-                or _classgen_name_eq(dname, "functools.lru_cache")
-                or _classgen_name_endswith(dname, ".cache")
+                # functools.cache and lru_cache never get here: py_lift
+                # applies them at class creation (method_decorators).
+                (
+                    _classgen_name_endswith(dname, ".cache")
+                    and not _classgen_name_eq(dname, "functools.cache")
+                )
                 or _classgen_name_endswith(dname, ".cached")
                 or (
                     dname is not None
@@ -3661,6 +4599,8 @@ class ClassLowering:
                 raise L1CodegenError("continuation_factory requires an ordinary instance method")
             if not isinstance(fd.return_ty, DynType):
                 raise L1CodegenError("continuation_factory requires an inferred or Any return type")
+        if kind == "instance" and implicit_classmethod(fd.name):
+            kind = "classmethod"
         if kind != "property_setter" and kind != "property_deleter":
             info.method_kinds[fd.name] = kind
 
@@ -3748,11 +4688,11 @@ class ClassLowering:
         runtime_decl_args = [a for a in decl_args if a.name != ""]
         if kind == "static":
             for ir_arg, ast_arg in zip(fn.args, runtime_decl_args):
-                ir_arg.name = ast_arg.name
+                ir_arg.name = identifier_symbol(ast_arg.name)
         else:
-            fn.args[0].name = runtime_decl_args[0].name  # "self" or "cls"
+            fn.args[0].name = identifier_symbol(runtime_decl_args[0].name)  # "self" or "cls"
             for ir_arg, ast_arg in zip(fn.args[1:], runtime_decl_args[1:]):
-                ir_arg.name = ast_arg.name
+                ir_arg.name = identifier_symbol(ast_arg.name)
         # Methods named via ``@<name>.setter`` / ``@<name>.deleter``
         # re-declare a previously emitted FuncDef — their ``fd.name`` is
         # the property name, so we register them separately rather than
@@ -3791,7 +4731,7 @@ class ClassLowering:
     def _class_attr_global_name(self, class_name: str, attr_name: str) -> str:
         mod = self.parent.ast_module.name or "mod"
         sanitised_mod = module_symbol_suffix(mod)
-        return f".classattr.{sanitised_mod}.{class_name}.{attr_name}"
+        return f".classattr.{sanitised_mod}.{identifier_symbol(class_name)}.{identifier_symbol(attr_name)}"
 
     def mangle_private_attr_name(self, info: ClassInfo, attr_name: str) -> str:
         """Return the lexical Python spelling for a class-private attribute."""
@@ -3894,17 +4834,24 @@ class ClassLowering:
         return []
 
     def _declare_slots(self, info: ClassInfo, value_expr: Expr) -> None:
-        if info.dynamic_layout:
-            raise L1CodegenError(
-                "__slots__ on class " + info.name
-                + " whose bases are only known when its class statement runs"
-            )
         slot_names = _slot_names_from_expr(value_expr)
         if slot_names is None:
             raise NotImplementedError(
                 f"Layer 1 only supports literal string/list/tuple __slots__ "
                 f"on class {info.name!r}"
             )
+        if info.dynamic_layout:
+            # The bases' layout is only known when the class statement runs,
+            # so the slots join it there and the methods reach them by name
+            # (py_class_new_runtime_slots_layout).
+            runtime_slots: list[str] = []
+            for slot_name in slot_names:
+                if slot_name in ("__dict__", "__weakref__"):
+                    continue
+                runtime_slots.append(_mangle_private_name(info.name, slot_name))
+            info.runtime_slot_names = tuple(runtime_slots)
+            info.runtime_slots_keep_dict = "__dict__" in slot_names
+            return
         info.slots_only = "__dict__" not in slot_names
         for slot_name in slot_names:
             if slot_name in ("__dict__", "__weakref__"):
@@ -3938,7 +4885,7 @@ class ClassLowering:
         """
         local = local_name or class_name
         sanitised_mod = module_symbol_suffix(owning_module)
-        g_name = f".class.{sanitised_mod}.{class_name}"
+        g_name = f".class.{sanitised_mod}.{identifier_symbol(class_name)}"
         qualified = f"{owning_module}.{class_name}"
 
         # Extern declarations can be created before type-driven registration
@@ -3950,6 +4897,7 @@ class ClassLowering:
         extern_bases_ast = ()
         has_valueclass_export = False
         extern_valueclass = False
+        extern_runtime_layout = False
         native_table = getattr(self.parent, "_native_module_exports", None)
         if isinstance(native_table, dict):
             module_exports = native_table.get(owning_module)
@@ -3959,6 +4907,7 @@ class ClassLowering:
                     isinstance(class_export, dict)
                     and class_export.get("kind") == "class"
                 ):
+                    extern_runtime_layout = bool(class_export.get("runtime_layout", False))
                     if (class_export.get("owning_module", owning_module) == owning_module
                             and class_export.get("class_name", class_name) == class_name
                             and "valueclass" in class_export):
@@ -4008,6 +4957,7 @@ class ClassLowering:
             # Already declared correctly — return existing.
             if not existing.bases_ast and extern_bases_ast:
                 existing.bases_ast = extern_bases_ast
+                self._dispatch_descendants = None
             if has_valueclass_export:
                 existing.valueclass = extern_valueclass
             return existing
@@ -4015,11 +4965,20 @@ class ClassLowering:
         if qualified_existing is not None:
             if not qualified_existing.bases_ast and extern_bases_ast:
                 qualified_existing.bases_ast = extern_bases_ast
+                self._dispatch_descendants = None
             if has_valueclass_export:
                 qualified_existing.valueclass = extern_valueclass
             if existing is None:
                 self.classes[local] = qualified_existing
+                self._dispatch_descendants = None
             return qualified_existing
+        own = self.classes.get(class_name)
+        if own is not None and own.global_var.name == g_name:
+            # The compiled module's own class, reached through another
+            # module's base graph (a consumer's subclass of it). A stub here
+            # would lack the class attributes, so MRO lookups that pass
+            # through it would miss a data descriptor the class defines.
+            return own
 
         mod_module = self.parent.module
         existing_g = mod_module.globals.get(g_name)
@@ -4040,6 +4999,7 @@ class ClassLowering:
             primary_existing = self.classes[primary_key]
             if not primary_existing.bases_ast and extern_bases_ast:
                 primary_existing.bases_ast = extern_bases_ast
+                self._dispatch_descendants = None
             if has_valueclass_export:
                 primary_existing.valueclass = extern_valueclass
             return primary_existing
@@ -4062,6 +5022,8 @@ class ClassLowering:
         # legacy method loop can recover their projection. The defining
         # module's class export owns this flag, including through local aliases.
         info.valueclass = extern_valueclass
+        # Built from run-time base values: no compile-time MRO or layout.
+        info.dynamic_layout = extern_runtime_layout
         info.field_names = list(effective_field_names)
         if not isinstance(field_types, tuple):
             field_types = ()
@@ -4078,6 +5040,7 @@ class ClassLowering:
             if field_ty is not None:
                 info.field_types[str(field_name)] = field_ty
         self.classes[primary_key] = info
+        self._dispatch_descendants = None
 
         # Register qualified name as a secondary key if not already primary.
         if qualified != primary_key:
@@ -4232,6 +5195,25 @@ class ClassLowering:
         if len(getattr(fn, "blocks", ())) > 0:
             return
         parent = self.parent
+        # Coarse method-owner attribution only. Do not use the per-statement
+        # debug route as a timing oracle or read clocks on the normal off path.
+        timed = str(os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or "").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        detail = (timed and os.environ.get("PCC_PROFILE_WORKER_GC_DETAIL", "") == "1"
+                  and pipeline_memory.worker_gc_detail_enabled(parent.ast_module.name or "<module>"))
+        started = time.monotonic() if timed else 0.0
+        gc_stamps = [None] * 8 if detail else None
+        if detail:
+            gc_stamps[0] = pipeline_memory.worker_gc_detail_stamp()
+        snapshot_end = 0.0
+        binding_end = 0.0
+        boundness_end = 0.0
+        body_end = 0.0
+        return_end = 0.0
+        finalize_end = 0.0
+        completed = False
+        route = "ordinary"
         # Preserve outer state — we may be called mid-module-init
         # bookkeeping and we must not clobber a function-in-progress.
         saved_builder = parent.builder
@@ -4260,11 +5242,7 @@ class ClassLowering:
         saved_owned_local_names = parent._owned_local_names
         saved_owned_local_has_value = parent._owned_local_has_value
         saved_owned_local_flag_slots = parent._owned_local_flag_slots
-        saved_owned_local_flag_allocas = getattr(
-            parent,
-            "_owned_local_flag_allocas",
-            {},
-        )
+        saved_owned_local_flag_allocas = parent._owned_local_flag_allocas
         saved_for_target_owned_names = getattr(
             parent,
             "_for_target_owned_names",
@@ -4272,11 +5250,7 @@ class ClassLowering:
         )
         saved_gc_rooted_local_names = parent._gc_rooted_local_names
         saved_gc_rooted_local_order = getattr(parent, "_gc_rooted_local_order", [])
-        saved_borrowed_gc_rooted_local_names = getattr(
-            parent,
-            "_borrowed_gc_rooted_local_names",
-            set(),
-        )
+        saved_borrowed_gc_rooted_local_names = parent._borrowed_gc_rooted_local_names
         saved_pinned_gc_rooted_local_names = parent._pinned_gc_rooted_local_names
         saved_active_handler_excs = parent._active_handler_excs
         # Snapshot the user-function name table — a method body may
@@ -4322,6 +5296,10 @@ class ClassLowering:
             saved_trace_stmt_kind = ""
             saved_trace_expr_kind = ""
         kind = info.method_kinds.get(fd.name, "instance")
+        if timed:
+            snapshot_end = time.monotonic()
+            if detail:
+                gc_stamps[1] = pipeline_memory.worker_gc_detail_stamp()
 
         try:
             # Foreign-local tags and SSA ownership belong to one function's
@@ -4344,6 +5322,21 @@ class ClassLowering:
                     info,
                     kind,
                 )
+                if timed:
+                    route = "continuation"
+                    binding_end = snapshot_end
+                    if detail:
+                        gc_stamps[2] = gc_stamps[1]
+                    boundness_end = snapshot_end
+                    if detail:
+                        gc_stamps[3] = gc_stamps[1]
+                    body_end = time.monotonic()
+                    if detail:
+                        gc_stamps[4] = pipeline_memory.worker_gc_detail_stamp()
+                    return_end = body_end
+                    if detail:
+                        gc_stamps[5] = gc_stamps[4]
+                    completed = True
                 return
 
             # Pick an entry-block name that doesn't collide with any
@@ -4426,41 +5419,6 @@ class ClassLowering:
                 False,
             )
 
-            def bind_method_arg(
-                ir_arg: ir.Value,
-                ast_arg: Arg,
-                ir_ty: ir.Type,
-                bind_ty: Type,
-            ) -> bool:
-                if ast_arg.name not in boxed_param_names:
-                    return False
-                cell = parent.builder.call(
-                    parent.runtime["py_list_new"],
-                    [ir.Constant(_I64, 0)],
-                    name=parent._fresh(f"{ast_arg.name}.cell"),
-                )
-                initial = marshal.marshal_to_object(
-                    parent.builder,
-                    parent.module,
-                    parent.runtime,
-                    ir_arg,
-                    bind_ty or DynType(name="dyn"),
-                )
-                parent.builder.call(
-                    parent.runtime["py_list_append"],
-                    [cell, initial],
-                )
-                slot = parent.builder.alloca(_CSTR, name=f"{ast_arg.name}.addr")
-                parent.builder.store(cell, slot)
-                parent.env[ast_arg.name] = (
-                    slot,
-                    _CSTR,
-                    ListType(name="list", elem=DynType(name="dyn")),
-                )
-                if auto_root_borrowed_params:
-                    parent._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
-                return True
-
             if kind == "static":
                 # No implicit receiver. Walk declared args directly.
                 parent._current_param_names = {a.name for a in runtime_args}
@@ -4477,7 +5435,10 @@ class ClassLowering:
                         owner_name=f"{cd.name}.{fd.name}",
                         box_int_params=box_int_abi,
                     )
-                    if bind_method_arg(ir_arg, ast_arg, ir_ty, bind_ty):
+                    if _classgen_bind_method_arg(
+                        parent, boxed_param_names, auto_root_borrowed_params,
+                        ir_arg, ast_arg, ir_ty, bind_ty,
+                    ):
                         continue
                     if bind_forced_exact_int_parameter(
                         parent,
@@ -4537,7 +5498,8 @@ class ClassLowering:
                 recv_bind_ty: Type = DynType(name="dyn")
                 if runtime_args and _is_ast_node(runtime_args[0].annotation, ClassType):
                     recv_bind_ty = runtime_args[0].annotation
-                if runtime_args and bind_method_arg(
+                if runtime_args and _classgen_bind_method_arg(
+                    parent, boxed_param_names, auto_root_borrowed_params,
                     recv_arg,
                     runtime_args[0],
                     recv_ir_ty,
@@ -4584,7 +5546,10 @@ class ClassLowering:
                         owner_name=f"{cd.name}.{fd.name}",
                         box_int_params=box_int_abi,
                     )
-                    if bind_method_arg(ir_arg, ast_arg, ir_ty, bind_ty):
+                    if _classgen_bind_method_arg(
+                        parent, boxed_param_names, auto_root_borrowed_params,
+                        ir_arg, ast_arg, ir_ty, bind_ty,
+                    ):
                         continue
                     if bind_forced_exact_int_parameter(
                         parent,
@@ -4628,8 +5593,16 @@ class ClassLowering:
             parent._lambda_lexical_shadow_names = set(parent._current_param_names)
             if auto_root_borrowed_params:
                 prepare_rebound_object_parameters(parent, fd, boxed_param_names)
+            if timed:
+                binding_end = time.monotonic()
+                if detail:
+                    gc_stamps[2] = pipeline_memory.worker_gc_detail_stamp()
             prepare_local_boundness(parent, fd)
             parent._emit_application_safepoint()
+            if timed:
+                boundness_end = time.monotonic()
+                if detail:
+                    gc_stamps[3] = pipeline_memory.worker_gc_detail_stamp()
 
             # Emit statements via the parent's normal emitter. In debug mode,
             # mirror L1CodeGen._emit_user_function's direct statement tracing so
@@ -4715,6 +5688,10 @@ class ClassLowering:
                     direct_index += 1
             else:
                 parent._emit_stmts(fd.body)
+            if timed:
+                body_end = time.monotonic()
+                if detail:
+                    gc_stamps[4] = pipeline_memory.worker_gc_detail_stamp()
 
             # Default-return for missing terminator.
             if not parent._builder_block_is_terminated():
@@ -4728,18 +5705,47 @@ class ClassLowering:
                 else:
                     parent._emit_owned_local_cleanup()
                     parent.builder.ret(parent._zero_of(fn.function_type.return_type))
+            if timed:
+                return_end = time.monotonic()
+                if detail:
+                    gc_stamps[5] = pipeline_memory.worker_gc_detail_stamp()
+                completed = True
         except CPythonValueRequired as exc:
             # The stub below replaces the body that holds the CPython value.
             if parent._strict_first_cpy_call(fn) is None:
                 parent._codegen_trace_dump(exc)
                 raise
+            if timed:
+                # Incomplete ordinary phase partition: retain the attempted
+                # lowering interval under its distinct deferred-stub route.
+                route = "deferred_stub"
+                binding_end = snapshot_end
+                if detail:
+                    gc_stamps[2] = gc_stamps[1]
+                boundness_end = snapshot_end
+                if detail:
+                    gc_stamps[3] = gc_stamps[1]
+                body_end = time.monotonic()
+                if detail:
+                    gc_stamps[4] = pipeline_memory.worker_gc_detail_stamp()
+                return_end = body_end
+                if detail:
+                    gc_stamps[5] = gc_stamps[4]
+                completed = True
         except BaseException as exc:
             parent._codegen_trace_dump(exc)
             raise
         finally:
             stubbed = parent._strict_stub_user_function_with_cpy_fallback(fn, fd)
             if not stubbed and parent._func_c_abi_export_symbol(fd) is None:
-                parent._instrument_python_activation(fn)
+                parent._instrument_python_activation(
+                    fn, self._class_source_qualname(cd) + "." + _source_name(fd))
+            if timed and completed:
+                finalize_end = time.monotonic()
+                if detail:
+                    gc_stamps[6] = pipeline_memory.worker_gc_detail_stamp()
+                if stubbed and route == "ordinary":
+                    route = "ordinary_stub"
             parent.builder = saved_builder
             parent.current_function = saved_fn
             parent.current_func_def = saved_fd
@@ -4794,6 +5800,35 @@ class ClassLowering:
                 parent._codegen_current_stmt_index = saved_trace_stmt_index
                 parent._codegen_current_stmt_kind = saved_trace_stmt_kind
                 parent._codegen_current_expr_kind = saved_trace_expr_kind
+            if timed and completed:
+                ended = time.monotonic()
+                if detail:
+                    gc_stamps[7] = pipeline_memory.worker_gc_detail_stamp()
+                    pipeline_memory.worker_gc_detail_emit(
+                        parent.ast_module.name or "<module>", "method", fn.name, route,
+                        ("start", "snapshot", "binding", "boundness", "body", "return", "finalize", "end"),
+                        tuple(gc_stamps),
+                    )
+                # Absolute same-clock boundaries permit offline subtraction
+                # of nested method intervals. These are inclusive method
+                # measurements, not independent worker CPU samples.
+                sys.stderr.write(
+                    "pcc frontend class method phase pid=" + str(os.getpid())
+                    + " module=" + (parent.ast_module.name or "<module>")
+                    + " class=" + cd.name
+                    + " method=" + fd.name
+                    + " symbol=" + fn.name
+                    + " route=" + route
+                    + " start_ms=" + str(int(started * 1000))
+                    + " snapshot_end_ms=" + str(int(snapshot_end * 1000))
+                    + " binding_end_ms=" + str(int(binding_end * 1000))
+                    + " boundness_end_ms=" + str(int(boundness_end * 1000))
+                    + " body_end_ms=" + str(int(body_end * 1000))
+                    + " return_end_ms=" + str(int(return_end * 1000))
+                    + " finalize_end_ms=" + str(int(finalize_end * 1000))
+                    + " end_ms=" + str(int(ended * 1000))
+                    + "\n"
+                )
 
     # ------------------------------------------------------ module init
 
@@ -4964,21 +5999,15 @@ class ClassLowering:
             # Those spellings carry special stackmap call classification.
             return False
         name = "__pcc_class_init_body_" + suffix + "_" + str(ordinal)
-        helper = parent.module.globals.get(name)
+        if parent.module.globals.get(name) is not None:
+            # Its class statement emits the body once; the module has no
+            # second class initializer that could reuse it.
+            raise L1CodegenError("duplicate class-init outline declaration: " + name)
         fnty = ir.FunctionType(_I32, [], var_arg=False)
-        if helper is None:
-            helper = ir.Function(parent.module, fnty, name=name)
-            helper.linkage = "internal"
-            helper.attributes.add("noinline")
-            self._emit_class_init_outline_body(cd, info, helper)
-        elif (
-            not isinstance(helper, ir.Function)
-            or helper.module is not parent.module
-            or str(helper.function_type) != str(fnty)
-            or helper.linkage != "internal" or "noinline" not in helper.attributes._attrs
-            or not helper.blocks
-        ):
-            raise L1CodegenError("incompatible class-init outline declaration: " + name)
+        helper = ir.Function(parent.module, fnty, name=name)
+        helper.linkage = "internal"
+        helper.attributes.add("noinline")
+        self._emit_class_init_outline_body(cd, info, helper)
         if target is None:
             target = parent._ensure_fn_err_exit()
         status = parent.builder.call(helper, [], name=self._fresh("class.init.status"))
@@ -5074,6 +6103,7 @@ class ClassLowering:
         # These contexts are lazily installed by the existing class/lambda
         # lowerers. Their inactive value is None, including after restoration.
         saved_namespace_context = getattr(parent, "_class_namespace_context", None)
+        saved_class_body_scope = parent._class_body_scope
         saved_abort_context = getattr(parent, "_class_definition_abort_context", None)
         saved_lambda_adapter_scope = getattr(parent, "_lambda_adapter_root_scope", None)
         saved_prefer_native = parent._prefer_native_callable_values
@@ -5150,9 +6180,10 @@ class ClassLowering:
             parent._slot_call_cleanup_function = None
             parent._slot_call_cleanup_blocks = {}
             parent._class_namespace_context = None
+            parent._class_body_scope = None
             parent._class_definition_abort_context = None
             parent._lambda_adapter_root_scope = None
-            parent._prefer_native_callable_values = False
+            parent._prefer_native_callable_values = True
             parent._last_call_arg_owned_temp = False
             parent._last_fresh_direct_native_ctor_value = None
             parent._codegen_current_stmt_index = -1
@@ -5240,6 +6271,7 @@ class ClassLowering:
             parent._slot_call_cleanup_function = saved_cleanup_function
             parent._slot_call_cleanup_blocks = saved_cleanup_blocks
             parent._class_namespace_context = saved_namespace_context
+            parent._class_body_scope = saved_class_body_scope
             parent._class_definition_abort_context = saved_abort_context
             parent._lambda_adapter_root_scope = saved_lambda_adapter_scope
             parent._prefer_native_callable_values = saved_prefer_native
@@ -5250,75 +6282,24 @@ class ClassLowering:
             parent._codegen_current_expr_kind = saved_trace_expr_kind
 
 
-    def emit_module_init(self) -> None:
-        """Emit the one-shot ``_pcc_py_module_init`` function that
-        populates every class global.
-
-        No generated entrypoint calls it: each ``class`` statement creates
-        its class where it executes (``emit_class_statement_init``). It is
-        not registered as a global ctor either: in multi-module executables
-        ctor order is linker-defined, so a child class module could run
-        before its base-class module and feed NULL bases into
-        ``py_class_new`` / ``c3_linearize``.
-        """
-        if not self.classes:
-            return  # nothing to do
-
-        module = self.parent.module
-        mod_name = self.parent.module.name or "mod"
-        sanitised_mod = module_symbol_suffix(mod_name)
-        fn_name = f"_pcc_py_module_init_{sanitised_mod}"
-        existing = module.globals.get(fn_name)
-        if isinstance(existing, ir.Function):
-            # Already emitted — leave it.
-            return
-        fnty = ir.FunctionType(_VOID, [], var_arg=False)
-        init_fn = ir.Function(module, fnty, name=fn_name)
-        init_fn.linkage = "external"
-
-        # Save parent state so we can re-use its builder abstraction.
-        saved_builder = self.parent.builder
-        saved_fn = self.parent.current_function
-        saved_entry_block = getattr(self.parent, "_current_entry_block", None)
-        entry = init_fn.append_basic_block(name="entry")
-        self.parent.builder = ir.IRBuilder(entry)
-        self.parent.current_function = init_fn
-        self.parent._current_entry_block = entry
-
-        try:
-            # Emit per-class init in declaration order.
-            for cd in self._iter_class_defs():
-                if cd.name in getattr(
-                    self.parent,
-                    "_hoisted_class_capture_params",
-                    {},
-                ):
-                    continue
-                info = self.classes[cd.name]
-                if not self._maybe_emit_class_init_outline(cd, info):
-                    self._emit_class_init(cd, info)
-
-            self.parent.builder.ret_void()
-            # Nothing calls this function at run time (see the docstring). It
-            # runs the class bodies outside the module's executing scope,
-            # where an imported module without a native provider is a
-            # CPython binding, so strict compilation stubs it as it does a
-            # deferred function.
-            self.parent._strict_stub_user_function_with_cpy_fallback(
-                init_fn,
-                FuncDef(span=None, name=fn_name, args=(), return_ty=None, body=()),
-            )
-        finally:
-            self.parent.builder = saved_builder
-            self.parent.current_function = saved_fn
-            self.parent._current_entry_block = saved_entry_block
-
     def emit_class_statement_init(self, cd: ClassDef) -> None:
         info = self.classes.get(cd.name)
         if info is None:
             return
         if not self._maybe_emit_class_init_outline(cd, info):
-            self._emit_class_init(cd, info)
+            if self._emit_class_init(cd, info) is None:
+                return
+        parent = self.parent
+        if parent._builder_block_is_terminated():
+            return
+        # A completed class statement binds its decorated result immediately.
+        # A later cyclic import must see this class before the final module
+        # namespace synchronization. The registered class global owns it across
+        # the publication call, including allocation and moving collection.
+        value = parent.builder.load(info.global_var, name=self._fresh("class.binding.current"))
+        parent._note_global_backed_value(value, info.global_var)
+        parent._publish_module_scope_import_binding(cd.name, value)
+        parent._emit_post_call_err_check(cd.span)
 
     def emit_local_class_statement_init(self, cd: ClassDef) -> None:
         """Construct and bind a function-local class at its source position."""
@@ -5336,16 +6317,11 @@ class ClassLowering:
         if name_cell is not None:
             # The class's methods read its name, so the enclosing function
             # keeps that name in a cell: bind the class into the cell.
-            parent.builder.call(parent.runtime["pcc_gc_pin"], [cls_ptr])
             cell = parent._emit_name(Name(span=cd.span, ty=DynType(name="dyn"), ident=name_cell))
             parent.builder.call(
                 parent.runtime["py_list_setitem"],
                 [cell, ir.Constant(_I64, 0), parent._value_available_at_insertion_point(cls_ptr)],
                 name=self._fresh("local.class.cell.bind"),
-            )
-            parent.builder.call(
-                parent.runtime["pcc_gc_unpin"],
-                [parent._value_available_at_insertion_point(cls_ptr)],
             )
             parent._emit_post_call_err_check(cd.span)
             # The cell retained the class; consume the construction result.
@@ -5379,14 +6355,9 @@ class ClassLowering:
 
         parent._ensure_owned_local_gc_root(cd.name, alloca, _PTR)
         owned_flag = parent._ensure_owned_local_flag(cd.name, alloca)
-        parent.builder.call(parent.runtime["pcc_gc_pin"], [cls_ptr])
         parent.builder.call(
             parent.runtime["pcc_gc_store_root"],
             [parent._as_gc_ptr(alloca), cls_ptr],
-        )
-        parent.builder.call(
-            parent.runtime["pcc_gc_unpin"],
-            [parent._value_available_at_insertion_point(cls_ptr)],
         )
         # The root store retained the replacement and released any previous
         # binding.  Consume the fresh class-construction result.
@@ -5426,13 +6397,6 @@ class ClassLowering:
             return
         if info.class_cell_var is not None:
             builder.store(current, info.class_cell_var)
-
-    def _iter_class_defs(self):
-        """Return every top-level ``ClassDef`` in the module body."""
-        out = []
-        for stmt in self._class_defs:
-            out.append(stmt)
-        return out
 
     def _emit_metaclass_conflict_typeerror(self, cd: ClassDef) -> None:
         msg_ptr = self.parent._pooled_cstr_ptr("metaclass conflict", ".exc.msg")
@@ -5507,13 +6471,8 @@ class ClassLowering:
             parent._try_err_block = parent._slot_call_cleanup_block(tuple(held), target)
             parent._cpy_operand_cleanup_block = parent._try_err_block
 
-        builder.call(parent.runtime["pcc_gc_pin"], [cls_ptr])
         builder.call(
             parent.runtime["pcc_gc_store_root"], [parent._as_gc_ptr(current), cls_ptr],
-        )
-        builder.call(
-            parent.runtime["pcc_gc_unpin"],
-            [parent._value_available_at_insertion_point(cls_ptr)],
         )
         # The root retained the class; consume the construction result.
         parent._gc_release(
@@ -5552,6 +6511,21 @@ class ClassLowering:
         parent._try_err_block = saved_try
         parent._cpy_operand_cleanup_block = saved_cpy
         return decorated
+
+    def _root_produced_bases(self, base_lifetimes, base_values, base_owned, base_error_target) -> None:
+        while len(base_lifetimes) < len(base_values):
+            position = len(base_lifetimes)
+            root = self.parent._enter_container_temp_root(
+                base_values[position], self._fresh(".base.root"),
+            )
+            base_lifetimes.append((root, base_owned[position]))
+            cleanup = self.parent._make_cpy_operand_cleanup_block(
+                (), (), base_error_target, "class.bases.unwind",
+                rooted_pcc_lifetimes=tuple(base_lifetimes),
+            )
+            self.parent._try_err_block = cleanup
+            self.parent._cpy_operand_cleanup_block = cleanup
+
 
     def _emit_class_init(
         self,
@@ -5598,30 +6572,36 @@ class ClassLowering:
         saved_base_try = self.parent._try_err_block
         saved_base_cpy = self.parent._cpy_operand_cleanup_block
 
-        def root_produced_bases() -> None:
-            while len(base_lifetimes) < len(base_values):
-                position = len(base_lifetimes)
-                root = self.parent._enter_container_temp_root(
-                    base_values[position], self._fresh(".base.root"),
-                )
-                base_lifetimes.append((root, base_owned[position]))
-                cleanup = self.parent._make_cpy_operand_cleanup_block(
-                    (), (), base_error_target, "class.bases.unwind",
-                    rooted_pcc_lifetimes=tuple(base_lifetimes),
-                )
-                self.parent._try_err_block = cleanup
-                self.parent._cpy_operand_cleanup_block = cleanup
-
         for base_index, b in enumerate(info.bases_ast):
             if info.dynamic_layout:
                 while len(base_owned) < len(base_values):
                     base_owned.append(False)
-                root_produced_bases()
+                ClassLowering._root_produced_bases(self, base_lifetimes, base_values, base_owned, base_error_target)
                 if info.runtime_bases[base_index]:
                     value = self.parent._emit_expr(b)
                     base_owned.append(self.parent._owned_release_needed(value, b))
                     base_values.append(value)
                     continue
+            abc_base = self._abc_marker(b)
+            if abc_base:
+                helper = "py_abc_metaclass" if abc_base == "abc.ABCMeta" else "py_abc_class"
+                base_values.append(builder.call(
+                    runtime[helper], [], name=self._fresh(".base.abc"),
+                ))
+                self.parent._emit_post_call_err_check(cd.span)
+                continue
+            typing_base = self._typing_base_marker(b)
+            if typing_base:
+                # typing.Generic or typing.Protocol, borrowed from the owned
+                # _typing module, which keeps it; py_class_new takes its own
+                # reference.
+                base_values.append(builder.call(
+                    runtime["py_typing_base"],
+                    [self.parent._attr_name_ptr(typing_base[len("typing."):])],
+                    name=self._fresh(".base.typing"),
+                ))
+                self.parent._emit_post_call_err_check(cd.span)
+                continue
             if not _is_ast_node(b, Name):
                 # Foreign / qualified bases such as
                 # ``ctypes.Structure`` are left out of the native
@@ -5647,10 +6627,50 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if b.ident in ("str", "tuple"):
-                # Canonical builtin bases participate in native C3 and layout.
-                # User classes with either name were resolved above.
-                base_tag = PY_TYPE_STR if b.ident == "str" else PY_TYPE_TUPLE
+            if (b.ident in ("list", "set")
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # The builtin joins native C3 like str and tuple; the class is
+                # marked below so that MRO entry answers from list's or set's
+                # native namespace and instances keep their own container.
+                base_values.append(builder.call(
+                    runtime["py_builtin_type_for_tag"],
+                    [ir.Constant(_I64, PY_TYPE_LIST if b.ident == "list" else PY_TYPE_SET)],
+                    name=self._fresh(f".base.{b.ident}"),
+                ))
+                continue
+            if (b.ident == "type"
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # A metaclass keeps builtin type among its bases, so its
+                # __bases__, __mro__ and issubclass(Meta, type) match
+                # CPython. Its instances are classes type.__new__ makes,
+                # never native instances of this layout.
+                base_values.append(builder.call(
+                    runtime["py_builtin_type_for_tag"],
+                    [ir.Constant(_I64, PY_TYPE_CLASS)],
+                    name=self._fresh(".base.type"),
+                ))
+                continue
+            if (b.ident in ("frozenset", "bytes", "bytearray")
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # An instance would need the container's own storage, which
+                # no native class layout provides; dropping the base like a
+                # foreign one made such instances empty plain objects.
+                raise ClassLoweringError(
+                    "PCC-PY-BUILTIN-CONTAINER-BASE-UNIMPLEMENTED: class "
+                    + repr(cd.name) + " subclasses builtin " + repr(b.ident)
+                    + ", whose native instances have no " + b.ident + " storage"
+                )
+            if b.ident in ("str", "tuple") or (
+                    b.ident in ("int", "float")
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # Canonical builtin bases participate in native C3 and layout;
+                # an instance keeps its str, tuple, int or float value in the
+                # appended payload owner. User classes with these names were
+                # resolved above.
+                base_tag = {
+                    "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
+                    "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
+                }[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
                     [ir.Constant(_I64, base_tag)],
@@ -5679,7 +6699,7 @@ class ClassLowering:
         if info.dynamic_layout:
             while len(base_owned) < len(base_values):
                 base_owned.append(False)
-            root_produced_bases()
+            ClassLowering._root_produced_bases(self, base_lifetimes, base_values, base_owned, base_error_target)
             base_values = [
                 builder.call(
                     runtime["pcc_gc_load_ptr"],
@@ -5735,7 +6755,29 @@ class ClassLowering:
             if cls_ptr is None:
                 cls_ptr = self._maybe_emit_metaclass_keyword_constructor(cd, info)
         fresh_builtin_class = cls_ptr is None
-        if cls_ptr is None and info.dynamic_layout:
+        if cls_ptr is not None and info.runtime_slot_names is not None:
+            raise L1CodegenError(
+                "__slots__ on class " + info.name
+                + " whose metaclass builds it when its class statement runs"
+            )
+        if cls_ptr is None and info.dynamic_layout and info.runtime_slot_names is not None:
+            # Its slots follow the layout the bases supply; a layout
+            # conflict raises CPython's TypeError.
+            slot_names = info.runtime_slot_names
+            cls_ptr = builder.call(
+                runtime["py_class_new_runtime_slots_layout"],
+                [
+                    name_ptr,
+                    bases_arg,
+                    ir.Constant(_I32, n_bases),
+                    self._field_names_global(slot_names),
+                    ir.Constant(_I32, len(slot_names)),
+                    ir.Constant(_I32, 1 if info.runtime_slots_keep_dict else 0),
+                ],
+                name=self._fresh(f"class.{cd.name}"),
+            )
+            self.parent._emit_post_call_err_check(cd.span)
+        elif cls_ptr is None and info.dynamic_layout:
             # The bases supply the instance layout their compiled methods
             # index; a layout conflict raises CPython's TypeError.
             cls_ptr = builder.call(
@@ -5758,13 +6800,10 @@ class ClassLowering:
             )
         if info.dynamic_layout:
             # Leave the base roots (LIFO) before the class body roots the
-            # new class, whichever constructor made it; pinned meanwhile so
-            # it cannot move.
-            builder.call(runtime["pcc_gc_pin"], [cls_ptr])
+            # new class, whichever constructor made it.
             self.parent._release_rooted_pcc_lifetimes(tuple(base_lifetimes))
             self.parent._try_err_block = saved_base_try
             self.parent._cpy_operand_cleanup_block = saved_base_cpy
-            builder.call(runtime["pcc_gc_unpin"], [cls_ptr])
         class_body_root = self.parent._enter_container_temp_root(cls_ptr, self._fresh("class.body"))
         body_error_target = self.parent._current_try_err_block()
         if body_error_target is None:
@@ -5798,11 +6837,13 @@ class ClassLowering:
         # The constructor's NEW owner must be rooted before metaclass or
         # header metadata can allocate or report an exception.
         self.parent._cpy_operand_cleanup_block = class_body_cleanup
-        self._maybe_emit_class_metaclass_slot(info, class_body_root)
+        self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
         if info.slots_only:
             builder.call(runtime["py_class_mark_slots_only"], [cls_ptr])
         if self._class_subclasses_dict(info):
             builder.call(runtime["py_class_mark_dict_subclass"], [cls_ptr])
+        if self._class_builtin_container_base(info) is not None:
+            builder.call(runtime["py_class_mark_builtin_container_subclass"], [cls_ptr])
         if self._class_subclasses_exception(info):
             builder.call(runtime["py_class_mark_exception_subclass"], [cls_ptr])
         # CPython's class body namespace starts with ``__module__`` and
@@ -5937,6 +6978,12 @@ class ClassLowering:
             events.append((line, source_index, "method", mname, method_def))
             event_index += 1
         events.sort(key=lambda event: (event[0], event[1]))
+        # A comprehension, generator expression or lambda in the body does
+        # not see the body's bindings (class_body_scope.py).
+        saved_class_body_scope = self.parent._class_body_scope
+        self.parent._class_body_scope = (
+            self.parent.current_function, saved_class_attr_env, missing_env,
+        )
         try:
             for _line, _index, event_kind, attr_name, value_expr in events:
                 if event_kind == "annotation":
@@ -5992,7 +7039,10 @@ class ClassLowering:
                         self.parent.env[attr_name] = (method_root, _PTR, DynType(name="dyn"))
                         # A split method's undecorated function is never stored
                         # in the namespace: the class body reads it from its root.
-                        namespace_key = attr_name if attr_name == public_method_name(attr_name) else None
+                        namespace_key = (
+                            self.mangle_private_attr_name(info, attr_name)
+                            if attr_name == public_method_name(attr_name) else None
+                        )
                         namespace_bindings[attr_name] = (method_root, namespace_key)
                     continue
                 self._emit_class_attribute_initializer(info, cls_ptr, attr_name, value_expr, prepared_attr_objects, class_body_root)
@@ -6030,8 +7080,6 @@ class ClassLowering:
             for method_name, method_obj in prepared_method_objects.items():
                 if method_name == _DATACLASS_PREPARED_DEFAULTS_OWNER:
                     self.parent.builder.call(runtime["py_func_release_default_snapshot"], [method_obj])
-                else:
-                    self.parent._gc_unpin(method_obj)
             # Factory captures and methods can interleave. Their lexical
             # module frames must unwind in actual reverse registration order.
             for lifetime_kind, lifetime_root, owns_lifetime in reversed(class_body_lifetimes):
@@ -6046,6 +7094,7 @@ class ClassLowering:
                     if owns_lifetime:
                         self.parent._gc_release(capture_value)
             self.parent._class_namespace_context = saved_namespace_context
+            self.parent._class_body_scope = saved_class_body_scope
             self.parent._class_definition_abort_context = saved_abort_context
             if namespace_root is not None:
                 self.parent._release_slot_call_roots((namespace_root,))
@@ -6081,6 +7130,11 @@ class ClassLowering:
                 name=self._fresh("structseq.class.current"))
             builder.call(seal, [current_class])
             self.parent._emit_post_call_err_check()
+        self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
+        self._emit_class_abc_init(cd, info, class_body_root)
+        self._emit_class_metaclass_init(cd, info, class_body_root, class_abort_flag)
+        if info.dynamic_layout:
+            cls_ptr = self._emit_class_finish_native_bases(cd, cls_ptr, class_body_root)
         self.parent._leave_container_temp_root(class_body_root)
         self.parent._try_err_block = class_error_target
 
@@ -6095,6 +7149,28 @@ class ClassLowering:
             builder.store(cls_ptr, info.global_var)
         return cls_ptr
 
+    def _emit_class_finish_native_bases(self, cd: ClassDef, cls_ptr, class_root):
+        """The class a statement with run-time bases binds; a NEW owner.
+
+        When a base turned out to be a C extension type, the body ran into a
+        native class (py_class_new_runtime_layout) and CPython's
+        ``type(name, bases, namespace)`` makes the class from that namespace
+        (py_class_finish_native_bases); otherwise the class stays itself.
+        The construction owner ``cls_ptr`` is consumed.
+        """
+        parent = self.parent
+        builder = parent.builder
+        current = builder.load(class_root, name=self._fresh("class.native.current"))
+        finished = builder.call(
+            parent.runtime["py_class_finish_native_bases"], [current],
+            name=self._fresh("class.native.finished"),
+        )
+        parent._emit_post_call_err_check(cd.span)
+        parent._gc_release(
+            cls_ptr, parent._release_context_label("class-native-bases:" + cd.name),
+        )
+        return finished
+
     def _emit_class_method_publication(self, cd, info, class_root, mname, mfunc, method_def, namespace_methods, prepared_method_objects):
         """Publish a method while its class and managed values have owners.
 
@@ -6106,6 +7182,7 @@ class ClassLowering:
         parent = self.parent
         builder = parent.builder
         mname_ptr = self._cname_ptr(mname)
+        lookup_name_ptr = self._cname_ptr(self.mangle_private_attr_name(info, mname))
         method_kind = info.method_kinds.get(mname, "instance")
         mref = info.method_refs.get(mname)
         if mref is None:
@@ -6145,7 +7222,7 @@ class ClassLowering:
                 )
             parent._slot_call_runtime_call(
                 "py_class_add_method", (class_root,),
-                suffix_args=(mname_ptr, raw_method), argument_order=(0, 1, 2),
+                suffix_args=(lookup_name_ptr, raw_method), argument_order=(0, 1, 2),
                 span=cd.span,
             )
             return None
@@ -6162,7 +7239,7 @@ class ClassLowering:
                 # static/class adapter ABI while the slot selector migrates.
                 parent._slot_call_runtime_call(
                     "py_class_add_method", (class_root,),
-                    suffix_args=(mname_ptr, raw_method), argument_order=(0, 1, 2),
+                    suffix_args=(lookup_name_ptr, raw_method), argument_order=(0, 1, 2),
                     span=method_def.span,
                 )
             if alias:
@@ -6182,7 +7259,8 @@ class ClassLowering:
                 if mname != method_def.name:
                     parent._slot_call_runtime_call(
                         "py_class_getattr", (class_root,), result_slot=output,
-                        suffix_args=(self._cname_ptr(method_def.name),), span=method_def.span,
+                        suffix_args=(self._cname_ptr(self.mangle_private_attr_name(info, method_def.name)),),
+                        span=method_def.span,
                     )
                 elif mname in prepared_method_objects:
                     borrowed = parent._alloca_in_entry(_PTR, name=self._fresh("method.prepared"), init_null=True)
@@ -6207,7 +7285,7 @@ class ClassLowering:
                 if closure:
                     parent._slot_call_runtime_call(
                         "py_class_add_method", (class_root, function),
-                        suffix_args=(mname_ptr,), argument_order=(0, 2, 1), span=method_def.span,
+                        suffix_args=(lookup_name_ptr,), argument_order=(0, 2, 1), span=method_def.span,
                     )
                 parent._slot_call_runtime_call(
                     "py_" + descriptor_kind + "_new", (function,), result_slot=output,
@@ -6226,11 +7304,11 @@ class ClassLowering:
             if method_kind == "instance":
                 parent._slot_call_runtime_call(
                     "py_class_add_method", (class_root, output),
-                    suffix_args=(mname_ptr,), argument_order=(0, 2, 1), span=method_def.span,
+                    suffix_args=(lookup_name_ptr,), argument_order=(0, 2, 1), span=method_def.span,
                 )
             status = parent._slot_call_runtime_call(
                 "py_class_setattr_raw", (class_root, output),
-                suffix_args=(mname_ptr,), argument_order=(0, 2, 1), span=method_def.span,
+                suffix_args=(lookup_name_ptr,), argument_order=(0, 2, 1), span=method_def.span,
             )
             parent._slot_call_check_status(status, "class method namespace publication", method_def.span)
             return output
@@ -6463,9 +7541,8 @@ class ClassLowering:
             parent._emit_attribute_error_if_null(parent.builder.load(output), attr_name, expr.span)
             if not _is_ast_node(expr.ty, (IntType, FloatType, BoolType)):
                 return parent._take_slot_call_root(output)
-            token = parent.builder.call(
-                parent.runtime["pcc_gc_foreign_lease_acquire"], [parent._as_gc_ptr(output)],
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            token = ir.Constant(_I64, 0)
             parent._slot_call_check_status(token, "class attribute unbox lease", expr.span)
             parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, ((output, token),))
             parent._cpy_operand_cleanup_block = parent._try_err_block
@@ -6474,9 +7551,8 @@ class ClassLowering:
                 parent.builder, parent.module, parent.runtime, current, expr.ty,
             )
             parent._emit_post_call_err_check(expr.span)
-            released = parent.builder.call(
-                parent.runtime["pcc_gc_foreign_lease_release"], [parent._as_gc_ptr(output), token],
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             parent._try_err_block = cleanup
             parent._cpy_operand_cleanup_block = cleanup
             parent._slot_call_check_status(released, "class attribute unbox release", expr.span)
@@ -6547,9 +7623,8 @@ class ClassLowering:
             for source_root in (class_root, value):
                 parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
                 parent._cpy_operand_cleanup_block = parent._try_err_block
-                token = parent.builder.call(
-                    parent.runtime["pcc_gc_foreign_lease_acquire"], [parent._as_gc_ptr(source_root)],
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 parent._slot_call_check_status(token, "class set-name argument lease", value_expr.span)
                 leases.append((source_root, token))
             parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
@@ -6559,9 +7634,8 @@ class ClassLowering:
             )
             while leases:
                 source_root, token = leases.pop()
-                released = parent.builder.call(
-                    parent.runtime["pcc_gc_foreign_lease_release"], [parent._as_gc_ptr(source_root), token],
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
                 parent._cpy_operand_cleanup_block = parent._try_err_block
                 parent._slot_call_check_status(released, "class set-name argument release", value_expr.span)
@@ -6678,23 +7752,24 @@ class ClassLowering:
 
     def _maybe_emit_class_metaclass_slot(
         self,
+        cd: ClassDef,
         info: ClassInfo,
         class_root: ir.Value,
     ) -> None:
-        metaclass_name = getattr(info, "metaclass_name", None)
-        if not metaclass_name or metaclass_name == _METACLASS_CONFLICT:
-            return
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None or meta_info is info:
-            return
+        operand = self._runtime_metaclass_value(cd, info)
+        if operand is None:
+            metaclass_name = info.metaclass_name
+            if not metaclass_name or metaclass_name == _METACLASS_CONFLICT:
+                return
+            meta_info = self.classes.get(metaclass_name)
+            if meta_info is None or meta_info is info:
+                return
+            operand = Name(span=None, ty=DynType(name="dyn"), ident=metaclass_name)
         parent = self.parent
         previous = parent._current_try_err_block()
         target = previous if previous is not None else parent._ensure_fn_err_exit()
         saved_cpy = parent._cpy_operand_cleanup_block
-        metaclass_root = parent._emit_slot_call_operand(
-            Name(span=None, ty=DynType(name="dyn"), ident=metaclass_name),
-            "class.metaclass.owner",
-        )
+        metaclass_root = parent._emit_slot_call_operand(operand, "class.metaclass.owner")
         cleanup = parent._slot_call_cleanup_block((metaclass_root,), target)
         parent._try_err_block = cleanup
         parent._cpy_operand_cleanup_block = cleanup
@@ -6811,6 +7886,11 @@ class ClassLowering:
             # A split method's function object carries its source name.
             method_name = public_method_name(method_name)
             method_name_ptr = self._cname_ptr(method_name)
+        display_name = method_name
+        if method_def.source_name and public_method_name(method_def.name) == method_name:
+            # A private method binds ``_C__f``; its ``__name__`` is ``__f``.
+            display_name = method_def.source_name
+            method_name_ptr = self._cname_ptr(display_name)
         captures, sources = self.local_method_captures(cd.name, method_def)
         runtime_args = tuple(
             a for a in method_def.args if a.name != "" and a.name not in captures
@@ -6832,8 +7912,8 @@ class ClassLowering:
         )
         return self.parent._emit_rooted_native_callable(
             adapter, runtime_args, self._capture_source_exprs(method_def, sources),
-            method_name_ptr, cd.name + "." + method_name, method_def, "method",
-            enclosing_capture_names=sources,
+            method_name_ptr, self._class_source_qualname(cd) + "." + display_name,
+            method_def, "method", enclosing_capture_names=sources,
         )
 
     def local_method_captures(self, class_name: str, method_def) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -6943,10 +8023,11 @@ class ClassLowering:
             captures,
             return_ty,
         )
+        accessor_name = accessor_def.source_name or prop_name
         return self.parent._emit_rooted_native_callable(
             adapter, runtime_args, self._capture_source_exprs(accessor_def, sources),
-            self.parent._attr_name_ptr(prop_name),
-            cd.name + "." + prop_name, accessor_def, "property",
+            self.parent._attr_name_ptr(accessor_name),
+            self._class_source_qualname(cd) + "." + accessor_name, accessor_def, "property",
             enclosing_capture_names=sources,
         )
 
@@ -6964,7 +8045,7 @@ class ClassLowering:
     def _class_source_qualname(self, cd: ClassDef) -> str:
         """CPython's __qualname__: a hoisted function-local class keeps its
         ``outer.<locals>.Name`` path, recorded when it was hoisted."""
-        return getattr(self.parent, "_hoisted_qualnames", {}).get(cd.name) or cd.name
+        return getattr(self.parent, "_hoisted_qualnames", {}).get(cd.name) or _source_name(cd)
 
     def _class_source_name(self, cd: ClassDef) -> str:
         """CPython's __name__, without a hoisted symbol's ``_nestN`` suffix."""
@@ -7390,8 +8471,8 @@ class ClassLowering:
             else body_adapter
         )
         return self.parent._emit_rooted_native_callable(
-            adapter, runtime_args, (), self.parent._attr_name_ptr(fd.name),
-            cd.name + "." + fd.name, fd, "namespace.method",
+            adapter, runtime_args, (), self.parent._attr_name_ptr(_source_name(fd)),
+            self._class_source_qualname(cd) + "." + _source_name(fd), fd, "namespace.method",
         )
 
     def _emit_prepared_namespace_body_writes(
@@ -7455,12 +8536,12 @@ class ClassLowering:
         try:
             factory_captures = self._emit_prepared_namespace_statements(cd, info, ns_obj, ns_info, precomputed, method_objects)
             if info.dataclass_init_args is not None and not info.dataclass_generated_init:
-                # Prepared constructors already transport pinned method
-                # owners across __new__. Keep one explicit NEW tuple owner
+                # Prepared constructors already transport method owners
+                # across __new__. Keep one explicit NEW tuple owner
                 # beside them until the class can own its declarations. Never
                 # expose this implementation value to the user namespace.
                 defaults = self._emit_dataclass_defaults_root(cd, info)
-                method_objects[_DATACLASS_PREPARED_DEFAULTS_OWNER] = self.parent._take_slot_call_root(defaults, keep_pinned=True)
+                method_objects[_DATACLASS_PREPARED_DEFAULTS_OWNER] = self.parent._take_slot_call_root(defaults)
         finally:
             self.parent._class_namespace_context = previous_namespace
             for capture_root, owns_capture in reversed(factory_captures):
@@ -7546,7 +8627,6 @@ class ClassLowering:
             if _is_ast_node(stmt, FuncDef):
                 method_obj = self._emit_namespace_method_object(cd, stmt, info)
                 if method_obj is not None:
-                    self.parent._gc_pin(method_obj)
                     method_error_target = self.parent._current_try_err_block()
                     if method_error_target is None:
                         method_error_target = self.parent._ensure_fn_err_exit()
@@ -7636,10 +8716,8 @@ class ClassLowering:
             # Existing mapping hook ABIs accept raw operands. One counted
             # lease keeps the namespace address stable for the entire body;
             # default readers independently acquire values from this owner.
-            token = parent.builder.call(
-                parent.runtime["pcc_gc_foreign_lease_acquire"], [parent._as_gc_ptr(namespace_root)],
-                name=self._fresh("namespace.body.lease"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            token = ir.Constant(_I64, 0)
             parent._slot_call_check_status(token, "prepared namespace lease", cd.span)
             leased_cleanup = parent._slot_call_cleanup_block(
                 (result_root, namespace_root), target, ((namespace_root, token),),
@@ -7660,10 +8738,8 @@ class ClassLowering:
             )
             # The class result stays owned while retiring the mapping lease
             # and namespace root can dispose user objects.
-            released = parent.builder.call(
-                parent.runtime["pcc_gc_foreign_lease_release"], [parent._as_gc_ptr(namespace_root), token],
-                name=self._fresh("namespace.body.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             parent._try_err_block = cleanup
             parent._try_err_block = self._prepared_dataclass_defaults_cleanup(method_objects, cleanup)
             parent._cpy_operand_cleanup_block = parent._try_err_block
@@ -8031,13 +9107,81 @@ class ClassLowering:
         return _mangle_private_name(lexical.name, name)
 
     def lookup_field_index(self, info: ClassInfo, name: str) -> Optional[int]:
-        """Return the slot index for ``name`` on the class, or None.
+        """Return the fixed slot index for ``name`` on the class, or None.
 
         Private names are mangled lexically (see ``private_field_key``): in a
         method of ``Base`` the access ``other.__x`` reads ``_Base__x`` even when
         ``other`` is a ``Child``, whose layout also holds ``_Child__x``.
         Mangling with the receiver's class read and wrote the subclass field.
+
+        A declared field that some subclass stores at another slot has no
+        fixed index (see ``field_slot_is_stable``); ``declared_field_index``
+        still answers whether the name is an instance field.
         """
+        idx = self.declared_field_index(info, name)
+        if idx is None:
+            return None
+        if not self.field_slot_is_stable(info, self.private_field_key(name), idx):
+            return None
+        return idx
+
+    def field_slot_is_stable(self, info: ClassInfo, name: str, idx: int) -> bool:
+        """True when every closed-world subclass keeps ``name`` in slot ``idx``.
+
+        Python Language Reference 3.3.2.4 (``__slots__``) shows why one index
+        cannot serve several bases with storage: a subclass lays out its
+        first base's fields, then the next base's. Each layout is still a
+        class's own, and the runtime resolves a field by name against the
+        instance's actual class, so a moved field is accessed by name.
+        """
+        owner = info.owning_module or self.parent.ast_module.name or ""
+        class_key = owner + "." + (info.export_class_name or info.name)
+        cache_key = (class_key, name)
+        cached = self._field_slot_stability.get(cache_key)
+        if cached is not None:
+            return cached
+        stable = True
+        native_exports = self.parent._native_module_exports
+        if native_exports is not None:
+            if self._external_moved_fields is None:
+                self._external_moved_fields = build_export_moved_fields(native_exports)
+            if name in self._external_moved_fields.get(class_key, ()):
+                stable = False
+        if stable:
+            facts = self.own_class_facts(info)
+            if facts is not None:
+                recorded = tuple(facts.get("field_names", ()))
+                if (name in facts.get(DESCENDANT_MOVED_FIELDS, ())
+                        or idx >= len(recorded) or recorded[idx] != name):
+                    stable = False
+        if stable:
+            for other in self.classes.values():
+                if other is info or not self._derives_from(other, info.name):
+                    continue
+                layout = _classgen_effective_field_names(other)
+                if idx >= len(layout) or not _classgen_str_eq(layout[idx], name):
+                    stable = False
+                    break
+        self._field_slot_stability[cache_key] = stable
+        return stable
+
+    def own_class_facts(self, info: ClassInfo) -> Optional[dict]:
+        """The complete-graph descendant facts of one of this module's classes.
+
+        The export view a module compiles against omits the module itself, so
+        subclasses defined in modules it does not import reach it only here.
+        """
+        module_name = self.parent.ast_module.name
+        if info.owning_module is not None and info.owning_module != module_name:
+            return None
+        return self.parent._own_class_descendant_facts.get(
+            info.export_class_name or info.name
+        )
+
+    def declared_field_index(self, info: ClassInfo, name: str) -> Optional[int]:
+        """The slot of ``name`` in the class's own layout, or None."""
+        if name in _EXCEPTION_STATE_MEMBERS and self._class_subclasses_exception(info):
+            return None
         if _classgen_has_dynamic_field_layout(self, info):
             return None
         name = self.private_field_key(name)
@@ -8053,7 +9197,7 @@ class ClassLowering:
                 # Try local module first.
                 base_info = self.classes.get(b.ident)
                 if base_info is not None:
-                    idx = self.lookup_field_index(base_info, name)
+                    idx = self.declared_field_index(base_info, name)
                     if idx is not None:
                         return idx
 
@@ -8144,6 +9288,9 @@ class ClassLowering:
         key = owner + "." + (info.export_class_name or info.name)
         if key not in known or key in subclassed:
             return True
+        facts = self.own_class_facts(info)
+        if facts is not None and facts.get(HAS_DESCENDANT, False):
+            return True
         return self.has_subclass(class_name)
 
     def method_overridden_by_subclass(
@@ -8171,20 +9318,40 @@ class ClassLowering:
                 owner + "." + name, ()
             ):
                 return True
-        for other in self.classes.values():
+        facts = self.own_class_facts(info)
+        if facts is not None and method_name in facts.get(DESCENDANT_METHODS, ()):
+            return True
+        # A frozen worker can ask about the same receiver at every call site.
+        # Cache only ancestry. Methods and inherited hooks are still read live.
+        cache = None
+        if getattr(self.parent, "_owned_frozen_scope_input", False):
+            cache = self._dispatch_descendants
+            if cache is None:
+                cache = {}
+                self._dispatch_descendants = cache
+            candidates = cache.get(info.name)
+            if candidates is None:
+                candidates = []
+                for other in self.classes.values():
+                    if other.bases_ast and self._derives_from(other, info.name):
+                        candidates.append(other)
+                cache[info.name] = candidates
+        else:
+            candidates = self.classes.values()
+        for other in candidates:
             if other is info:
                 continue
             if method_name not in other.methods:
-                # A sibling base can supply an inherited attribute hook:
-                # Child(Receiver, Hook) intercepts calls through Receiver
-                # even though Child has no directly declared hook method.
-                if (method_name != "__getattribute__"
-                        or self.parent._resolve_method_mro(
-                            other.name, method_name
-                        ) is None):
+                # A sibling base can supply the hook of a derived class.
+                if (method_name != "__getattribute__" or not other.bases_ast
+                        or self.parent._resolve_method_mro(other.name, method_name) is None):
                     continue
             if self._derives_from(other, info.name):
                 return True
+        # Resolving an inherited hook can declare an external class or finish
+        # its bases. Include that graph before returning a negative result.
+        if cache is not None and self._dispatch_descendants is not cache:
+            return self.method_overridden_by_subclass(info, method_name)
         return False
 
     def method_name_assigned_in_module(self, method_name: str) -> bool:
@@ -8243,6 +9410,11 @@ class ClassLowering:
         if name in self._DICT_SUBCLASS_RUNTIME_METHODS and self._class_subclasses_dict(
             info
         ):
+            return (None, DynType(name="dyn"))
+        # list's and set's members likewise come from the runtime, through the
+        # builtin's MRO entry (py_class_mark_builtin_container_subclass).
+        container = self._class_builtin_container_base(info)
+        if container is not None and name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS[container]:
             return (None, DynType(name="dyn"))
         return None
 
@@ -8347,8 +9519,10 @@ class ClassLowering:
         # A subclass override must win: ``self`` may be a subclass instance
         # even inside a base-class method. Only take the static class-attr
         # load when no subclass redeclares the attribute; otherwise fall
-        # through to the runtime MRO lookup.
-        if not self.class_attr_overridden_by_subclass(info, attr_name):
+        # through to the runtime MRO lookup. An instance field without a
+        # fixed slot shadows any class attribute of that name: read it by name.
+        if (self.declared_field_index(info, attr_name) is None
+                and not self.class_attr_overridden_by_subclass(info, attr_name)):
             class_attr = self.emit_class_attr_load(info, attr_name)
             if class_attr is not None:
                 return class_attr
@@ -8547,6 +9721,24 @@ class ClassLowering:
                 return True
         return False
 
+    def class_derives_builtin_type(self, info, seen=None) -> bool:
+        """Whether builtin ``type`` is among ``info``'s bases, directly or
+        through user classes: the class is a metaclass, and calling it
+        makes a class."""
+        if seen is None:
+            seen = set()
+        if info.name in seen:
+            return False
+        seen.add(info.name)
+        for name in self._class_declared_base_names(info):
+            base_info = self.classes.get(name)
+            if base_info is not None:
+                if self.class_derives_builtin_type(base_info, seen):
+                    return True
+            elif name == "type" and not self.parent._iterator_builtin_is_shadowed(name):
+                return True
+        return False
+
     def _class_declared_base_names(self, info) -> tuple:
         """Base-class names of ``info``: AST bases when present, else the
         cross-module native-exports entry for an extern class.
@@ -8587,6 +9779,15 @@ class ClassLowering:
         classes (AST bases) and extern/cross-module classes (exports registry
         ``base_names``) via :meth:`_class_declared_base_names`."""
         return "dict" in self._class_ancestor_names(info)
+
+    def _class_builtin_container_base(self, info) -> Optional[str]:
+        """``"list"`` or ``"set"`` when ``info`` (transitively) derives from
+        that builtin, else None. A local class of the same name is an ordinary
+        base, not the builtin."""
+        for name in self._class_ancestor_names(info):
+            if name in ("list", "set") and name not in self.classes:
+                return name
+        return None
 
     def _class_subclasses_exception(self, info) -> bool:
         """True if ``info`` (transitively) subclasses a builtin exception
@@ -8660,13 +9861,12 @@ class ClassLowering:
             [cls_ptr],
             name=self._fresh("inst." + class_name),
         )
-        # ``py_instance_new`` returns an owned object, but an SSA pointer is
-        # not a GC root.  Argument lowering and ``__init__`` may allocate, so
-        # keep the new instance pinned until construction finishes.  Without
-        # this, a relocating collection can leave ``self`` stale and later
-        # class fields (notably IR symbol strings during pcc1 -> pcc2) read as
-        # NULL even though every store succeeded inside ``__init__``.
-        builder.call(runtime["pcc_gc_pin"], [inst])
+        # object.__new__ refuses an abstract class with NULL and a pending
+        # TypeError; without __init__ nothing else would take that edge, so
+        # the statement's handler never saw the exception.
+        parent._emit_post_call_err_check(None, error_value=inst)
+        # ``py_instance_new`` returns an owned object; the one collector
+        # never moves it while argument lowering and ``__init__`` run.
         init_info = info
         init_fn = info.init_fn
         if init_fn is None:
@@ -9082,10 +10282,6 @@ class ClassLowering:
                     init_info.init_returns_void,
                 )
                 init_called = True
-        builder.call(
-            runtime["pcc_gc_unpin"],
-            [parent._value_available_at_insertion_point(inst)],
-        )
         if init_called:
             # A user ``__init__`` reports Python exceptions through TLS even
             # when its native return value is discarded.  Check only after
@@ -9195,7 +10391,7 @@ def _class_has_valueclass_decorator(cd: ClassDef) -> bool:
 
 
 def _dataclass_options(cd: ClassDef) -> dict:
-    opts = {"frozen": False, "order": False}
+    opts = {"frozen": False, "order": False, "eq": True, "repr": True, "unsafe_hash": False}
     for dec in cd.decorators:
         if not _is_call_node(dec):
             continue
@@ -9207,6 +10403,14 @@ def _dataclass_options(cd: ClassDef) -> dict:
                 opts["frozen"] = bool(value.value)
             elif _classgen_str_eq(name, "order") and _is_ast_node(value, BoolLit):
                 opts[name] = bool(value.value)
+            elif _classgen_str_eq(name, "match_args") and _is_ast_node(value, BoolLit):
+                opts["match_args"] = bool(value.value)
+            elif _classgen_str_eq(name, "eq") and _is_ast_node(value, BoolLit):
+                opts["eq"] = bool(value.value)
+            elif _classgen_str_eq(name, "repr") and _is_ast_node(value, BoolLit):
+                opts["repr"] = bool(value.value)
+            elif _classgen_str_eq(name, "unsafe_hash") and _is_ast_node(value, BoolLit):
+                opts["unsafe_hash"] = bool(value.value)
     return opts
 
 

@@ -18,6 +18,13 @@ def _generate_ir(source: str) -> str:
     return str(cg.generate(typed))
 
 
+def _function_body(ir_text: str, symbol: str) -> str:
+    """The definition of ``symbol``; a global may share its name prefix."""
+    match = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^\}", ir_text, re.M | re.S)
+    assert match is not None, symbol
+    return match.group(0)
+
+
 def test_valueclass_local_scalar_payload_avoids_instance_allocation():
     ir_text = _generate_ir(textwrap.dedent("""
             import pcc
@@ -101,12 +108,8 @@ def test_valueclass_hot_loop_zero_allocation_oracle_and_escape_semantics(tmp_pat
         print(hasattr(boxed, "__dict__"))
         """)
     ir_text = _generate_ir(source)
-    hot_start = ir_text.index("@user_value_mod_hot")
-    hot_end = ir_text.index("\n}", hot_start)
-    hot_ir = ir_text[hot_start:hot_end]
-    escape_start = ir_text.index("@user_value_mod_escape")
-    escape_end = ir_text.index("\n}", escape_start)
-    escape_ir = ir_text[escape_start:escape_end]
+    hot_ir = _function_body(ir_text, "user_value_mod_hot")
+    escape_ir = _function_body(ir_text, "user_value_mod_escape")
 
     assert "@py_instance_new" not in hot_ir, hot_ir
     assert "@py_valuebox_new" not in hot_ir, hot_ir
@@ -135,7 +138,6 @@ def test_valueclass_hot_loop_zero_allocation_oracle_and_escape_semantics(tmp_pat
         compile_python(
             str(src),
             str(exe),
-            libpython_mode="off",
             ir_scaffold_mode="on",
             backend="self",
         )
@@ -168,7 +170,14 @@ def test_valueclass_hot_loop_zero_allocation_oracle_and_escape_semantics(tmp_pat
         instance_allocations = [
             event for event in allocations if int(event.get("value1", 0)) >= 100
         ]
-        assert len(instance_allocations) == 2, instance_allocations
+        # The two escaped boxes are the program's last instance allocations;
+        # imported providers' module objects (weakref initializes its own)
+        # carry other class tags and do not depend on the loop.
+        assert instance_allocations, allocations
+        point_tag = int(instance_allocations[-1]["value1"])
+        point_boxes = [event for event in instance_allocations
+                       if int(event["value1"]) == point_tag]
+        assert len(point_boxes) == 2, instance_allocations
         return proc.stdout.strip().splitlines(), allocations
 
     baseline_output, baseline_allocations = compile_and_run(0)
@@ -262,7 +271,6 @@ def test_valueclass_wide_payload_uses_aggregate_abi_self_backend(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -353,7 +361,6 @@ def test_valueclass_nested_payload_uses_payload_abi_in_direct_calls(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -414,7 +421,7 @@ def test_valueclass_return_payload_compiles_with_default_ir_passes(tmp_path):
         encoding="utf-8",
     )
 
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -471,7 +478,9 @@ def test_valueclass_payload_equality_uses_fieldwise_compare():
                 print(2)
             """))
 
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    # Only main's body: Point.__eq__'s method adapters, defined after main,
+    # call the method itself for a dynamic call of the method object.
+    main_ir = _function_body(ir_text, "main")
     assert "value.eq.icmp" in ir_text
     assert "value.eq.and" in ir_text
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Point___eq__\b", main_ir)
@@ -533,7 +542,6 @@ def test_valueclass_nested_payload_equality_uses_recursive_fieldwise_compare(tmp
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -576,7 +584,7 @@ def test_valueclass_payload_equality_compiles_with_default_ir_passes(tmp_path):
         encoding="utf-8",
     )
 
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -617,7 +625,7 @@ def test_valueclass_payload_boxes_at_dyn_function_boundary(tmp_path):
     src = tmp_path / "valueclass_box.py"
     exe = tmp_path / "valueclass_box"
     src.write_text(source, encoding="utf-8")
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -996,8 +1004,9 @@ def test_valueclass_constructor_conditional_expr_projection_boxes_valuebox():
     ir_text = _generate_ir(source)
     main_ir = ir_text[ir_text.index("define i32 @main") :]
 
-    assert "ternary_obj_true" in main_ir
-    assert "ternary_obj_false" in main_ir
+    # Both arms of the conditional expression are slot-call producers.
+    assert "call.slot.if.true" in main_ir
+    assert "call.slot.if.false" in main_ir
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@py_instance_new\b", main_ir)
@@ -1201,7 +1210,8 @@ def test_valueclass_constructor_set_builtin_literal_source_projection_boxes_valu
     ir_text = _generate_ir(source)
     main_ir = ir_text[ir_text.index("define i32 @main") :]
 
-    assert re.search(r"\bcall\b[^\n]*@py_set_add\b", main_ir)
+    # set(iterable) consumes its built sequence in one runtime call.
+    assert re.search(r"\bcall\b[^\n]*@py_set_from_iterable\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@py_instance_new\b", main_ir)
@@ -1319,7 +1329,8 @@ def test_valueclass_constructor_sequence_builtin_literal_source_boxes_valuebox()
     main_ir = ir_text[ir_text.index("define i32 @main") :]
 
     assert re.search(r"\bcall\b[^\n]*@py_list_append\b", main_ir)
-    assert re.search(r"\bcall\b[^\n]*@py_tuple_set_item\b", main_ir)
+    # A tuple literal publishes its rooted items in one runtime call.
+    assert re.search(r"\bcall\b[^\n]*@py_tuple_from_owned_roots\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@py_instance_new\b", main_ir)
@@ -1559,7 +1570,7 @@ def test_valueclass_constructor_builtin_object_boundary_boxes_valuebox():
     assert re.search(r"\bcall\b[^\n]*@py_obj_hash\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_obj_repr\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_obj_str\b", main_ir)
-    assert re.search(r"\bcall\b[^\n]*@py_obj_format\b", main_ir)
+    assert re.search(r"\bcall\b[^\n]*@py_builtin_format\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Segment___init__\b", main_ir)
@@ -1862,7 +1873,7 @@ def test_valueclass_payload_unboxes_from_dyn_function_boundary(tmp_path):
     src = tmp_path / "valueclass_unbox.py"
     exe = tmp_path / "valueclass_unbox"
     src.write_text(source, encoding="utf-8")
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -1896,12 +1907,12 @@ def test_valueclass_payload_unbox_rejects_wrong_dyn_type(tmp_path):
         """)
     ir_text = _generate_ir(source)
     assert "py_obj_isinstance" in ir_text
-    assert "value.Point.unbox.typeerror" in ir_text
+    assert "value.unbox.wrong.type" in ir_text
 
     src = tmp_path / "valueclass_unbox_wrong_type.py"
     exe = tmp_path / "valueclass_unbox_wrong_type"
     src.write_text(source, encoding="utf-8")
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -1948,7 +1959,7 @@ def test_valueclass_pointer_payload_crosses_dyn_boundary(tmp_path):
     src = tmp_path / "valueclass_pointer_payload.py"
     exe = tmp_path / "valueclass_pointer_payload"
     src.write_text(source, encoding="utf-8")
-    compile_python(str(src), str(exe), libpython_mode="off", ir_scaffold_mode="on")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     proc = subprocess.run(
         [str(exe)],
         text=True,
@@ -2053,3 +2064,114 @@ def test_valueclass_weakref_from_import_rejected_at_compile_time():
         r = ref(p)
         """)
     _generate_ir(user_ref_source)
+
+
+def test_valueclass_conditional_self_attribute_store_boxes_under_root_and_lease():
+    # Python language reference: assignment statements / attribute references.
+    source = textwrap.dedent("""
+        import pcc
+
+        @pcc.valueclass
+        class Pair:
+            first: int
+            second: int
+
+        class Source:
+            def make(self) -> Pair:
+                return Pair(3, 4)
+
+        class Holder:
+            def __init__(self, source: Source, choose: bool):
+                try:
+                    self.value: Pair = source.make() if choose else Pair(-1, 0)
+                except Exception:
+                    raise
+
+        Holder(Source(), True)
+        Holder(Source(), False)
+        """)
+    ir_text = _generate_ir(source)
+    body = re.search(
+        r"^define [^\n]*@user_value_mod_Holder___init__\([^\n]*\).*?^}",
+        ir_text, re.M | re.S,
+    )
+    assert body is not None
+    text = body.group(0)
+    assert "attribute.store.payload.operand" in text
+    assert "attribute.store.payload.lease" in text
+    assert "attribute.store.payload.current" in text
+    assert "attribute.store.payload.release" in text
+    assert "@py_valuebox_new" in text
+    assert "@pcc_gc_foreign_lease_acquire" in text
+    assert "@pcc_gc_foreign_lease_release" in text
+    assert "@py_cleanup" in text
+    assert not re.search(r"extractvalue ptr", text)
+
+
+def test_valueclass_attribute_payload_boxing_keeps_managed_source_requirement():
+    from types import SimpleNamespace
+    import pytest
+    from pcc.ir.compat import ir
+    from pcc.frontends.python.codegen.type_abi_lowering import TypeAbiLoweringMixin
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    # No IR-shape recovery is allowed for a payload with managed leaves.
+    value = SimpleNamespace(type=ir.LiteralStructType([ir.PointerType()]))
+    ty = object()
+    host = SimpleNamespace(
+        _valueclass_payload_source=lambda value: None,
+        _is_valueclass_payload_type=lambda actual: actual is ty,
+        _valueclass_payload_pointer_field_paths=lambda actual: ((0,),),
+    )
+    with pytest.raises(L1CodegenError, match="producer-owned payload slot"):
+        TypeAbiLoweringMixin._emit_valueclass_payload_to_object(host, value, ty)
+
+
+def test_valueclass_attribute_payload_boxing_preserves_pointer_identity():
+    from types import SimpleNamespace
+    from pcc.ir.compat import ir
+    from pcc.frontends.python.codegen.type_abi_lowering import TypeAbiLoweringMixin
+
+    value = SimpleNamespace(type=ir.PointerType())
+    ty = object()
+    host = SimpleNamespace(
+        _valueclass_payload_source=lambda value: None,
+        _is_valueclass_payload_type=lambda actual: actual is ty,
+    )
+    assert TypeAbiLoweringMixin._emit_valueclass_payload_to_object(host, value, ty) is value
+
+
+def test_valueclass_attribute_payload_missing_publication_fails_closed(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from pcc.ir.compat import ir
+    from pcc.frontends.python.codegen import attr_store_lowering
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    monkeypatch.setattr(attr_store_lowering, "rooted_attribute_store", lambda host, target: False)
+    value = SimpleNamespace(type=ir.LiteralStructType([ir.IntType(64), ir.IntType(64)]))
+    root, old_error, old_cpy, cleanup, ty = (object() for _ in range(5))
+    host = SimpleNamespace(
+        _maybe_emit_valueclass_constructor_payload=lambda actual, expr: None,
+        _emit_expr=lambda expr: value,
+        _is_valueclass_payload_type=lambda actual: actual is ty,
+        _new_slot_call_root=lambda label: root,
+        _current_try_err_block=lambda: old_error,
+        _slot_call_cleanup_block=lambda roots, error: cleanup,
+        _cpy_operand_cleanup_block=old_cpy,
+        _try_err_block=old_error,
+    )
+
+    def missing_publication(payload, actual, *, result_slot):
+        assert payload is value and actual is ty and result_slot is root
+        assert host._try_err_block is cleanup
+        assert host._cpy_operand_cleanup_block is cleanup
+        return None
+
+    host._emit_valueclass_payload_to_object = missing_publication
+    target = SimpleNamespace(obj=object(), span=None)
+    expr = SimpleNamespace(ty=ty)
+    with pytest.raises(L1CodegenError, match="did not publish"):
+        attr_store_lowering.AttrStoreLoweringMixin._emit_attr_store(host, target, expr)
+    assert host._try_err_block is old_error
+    assert host._cpy_operand_cleanup_block is old_cpy

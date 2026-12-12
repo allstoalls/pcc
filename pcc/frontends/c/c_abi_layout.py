@@ -118,6 +118,34 @@ class CAbiScalarLayout:
     alignment: int
 
 
+@dataclass(frozen=True)
+class CAbiRecordLayout:
+    size: int
+    alignment: int
+    offsets: tuple[int, ...]
+
+
+def natural_record_layout(fields, *, minimum_size=0, record_alignment=None) -> CAbiRecordLayout:
+    """The existing natural C record algorithm, shared before and after IR.
+
+    Consumers supply target-owned field storage facts. This does not model
+    packing, bit-fields, base classes, virtual state or over-alignment.
+    C keeps its existing zero-sized empty IR record; C++ supplies its existing
+    one-byte empty-class projection as the explicit minimum.
+    """
+    offset, alignment = 0, 1
+    offsets = []
+    for field in fields:
+        offset = (offset + field.alignment - 1) & ~(field.alignment - 1)
+        offsets.append(offset)
+        offset += field.size
+        alignment = max(alignment, field.alignment)
+    if record_alignment is not None:
+        alignment = record_alignment
+    size = (offset + alignment - 1) & ~(alignment - 1)
+    return CAbiRecordLayout(max(minimum_size, size), alignment, tuple(offsets))
+
+
 def integer_scalar_layout(bit_width: int) -> CAbiScalarLayout:
     if bit_width <= 0:
         raise ValueError(f"invalid integer width: {bit_width}")
@@ -140,6 +168,19 @@ def pointer_scalar_layout() -> CAbiScalarLayout:
     return CAbiScalarLayout(size=8, alignment=8)
 
 
+def complex_real_type_names(names):
+    """C11 6.2.5p13: complex representation is two matching real elements.
+
+    Accept only the three standard complex spellings. This is a storage
+    fact, not an admission of complex values, declarations or call ABI.
+    """
+    raw = tuple(sorted(names))
+    real_names = tuple(name for name in raw if name != "_Complex")
+    if raw.count("_Complex") != 1 or real_names not in (("float",), ("double",), ("double", "long")):
+        raise ValueError("unsupported C complex type specifiers")
+    return real_names
+
+
 def builtin_scalar_layout(names: list[str] | tuple[str, ...], target_triple=None) -> CAbiScalarLayout:
     """Return storage layout for one C builtin spelling on this target."""
     triple = c_target_triple(target_triple)
@@ -147,6 +188,9 @@ def builtin_scalar_layout(names: list[str] | tuple[str, ...], target_triple=None
         "signed", "unsigned", "const", "volatile", "restrict", "register",
     )))
 
+    if "_Complex" in names:
+        real = builtin_scalar_layout(complex_real_type_names(names), triple)
+        return CAbiScalarLayout(size=2 * real.size, alignment=real.alignment)
     if normalized == ("_Bool",):
         return integer_scalar_layout(8)
     if "char" in normalized:

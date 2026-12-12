@@ -26,7 +26,6 @@ def test_owned_object_locals_are_registered_as_gc_frame_roots(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -60,7 +59,6 @@ def test_borrowed_class_method_parameters_are_rooted_before_calls(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -99,7 +97,6 @@ def test_owned_module_global_is_rooted_before_attribute_publication(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -134,7 +131,6 @@ def test_borrowed_module_global_default_is_not_released_after_signature_store(
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -174,7 +170,6 @@ def test_native_with_open_file_is_an_owned_gc_frame_root(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -215,26 +210,19 @@ def test_dynamic_for_iterator_is_an_owned_gc_frame_root(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
 
-    body_match = re.search(
-        r"define\s+[^@]*@user_[^(]*consume[^{]*\{(?P<body>.*?)\n\}",
-        ir_text,
-        re.S,
-    )
-    assert body_match is not None, ir_text
-    body = body_match.group("body")
-    assert "for.obj.iter.root" in body
-    assert re.search(
-        r"@\.pcc\.gc\.frame\.map\.1[^\n]*\n"
-        r"\s*%gc\.frame\.slots\.ptr\.[^\n]*%for\.obj\.iter\.root",
-        body,
-    ), body
-    assert "@pcc_gc_load_ptr" in body
-    assert "@pcc_gc_release" in body
+    from tests.owned_ir_validation import verify_ir_text
+    from tests.python.iterator_root_contract import assert_iterator_owner, parsed_root_contract
+
+    module = verify_ir_text(ir_text)
+    function = next(fn for fn in module.functions if fn.name.startswith("user_") and fn.name.endswith("consume"))
+    roots = parsed_root_contract(module, function)
+    owner = next(name for name in roots.allocas if name.startswith("for.obj.iter.root."))
+    assert_iterator_owner(roots, owner, private=True)
+    roots.assert_frame_exits(exact_abi=True)
 
 
 def test_dynamic_for_target_replaces_an_owned_gc_frame_root(tmp_path):
@@ -257,27 +245,20 @@ def test_dynamic_for_target_replaces_an_owned_gc_frame_root(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
 
-    body_match = re.search(
-        r"define\s+[^@]*@user_[^(]*consume[^{]*\{(?P<body>.*?)\n\}",
-        ir_text,
-        re.S,
-    )
-    assert body_match is not None, ir_text
-    body = body_match.group("body")
-    assert "value.owned" in body
-    assert re.search(
-        r"@\.pcc\.gc\.frame\.map\.1[^\n]*\n"
-        r"\s*%gc\.frame\.slots\.ptr\.[^\n]*%value(?:\.for\.obj)?\.addr",
-        body,
-    ), body
-    # Each owned result from py_obj_next replaces (and releases) the prior
-    # target binding; function cleanup releases the final value.
-    assert len(re.findall(r"call void @pcc_gc_release", body)) >= 3
+    from tests.owned_ir_validation import verify_ir_text
+    from tests.python.iterator_root_contract import assert_iterator_owner, assert_iterator_target, parsed_root_contract
+
+    module = verify_ir_text(ir_text)
+    function = next(fn for fn in module.functions if fn.name.startswith("user_") and fn.name.endswith("consume"))
+    roots = parsed_root_contract(module, function)
+    owner = next(name for name in roots.allocas if name.startswith("for.obj.iter.root."))
+    item = assert_iterator_owner(roots, owner, private=True)
+    assert_iterator_target(roots, item)
+    roots.assert_frame_exits(exact_abi=True)
 
 
 def test_temporary_gc_roots_use_lifo_frame_api(tmp_path):
@@ -304,7 +285,6 @@ def test_temporary_gc_roots_use_lifo_frame_api(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -344,7 +324,6 @@ def test_owned_local_cleanup_release_reads_through_gc_barrier(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -390,7 +369,6 @@ def test_string_subscript_assignment_is_owned_local_in_raw_scaffold(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -438,7 +416,6 @@ def test_owned_object_roots_are_left_on_function_error_exit(tmp_path):
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -469,7 +446,6 @@ def test_owned_nested_string_binop_operand_is_pinned_across_outer_concat(tmp_pat
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -512,7 +488,6 @@ def test_owned_nested_string_binop_argument_is_pinned_across_list_append(tmp_pat
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     ir_text = out.read_text(encoding="utf-8")
@@ -537,7 +512,7 @@ def test_owned_nested_string_binop_argument_is_pinned_across_list_append(tmp_pat
     assert any(append_pos < pos for pos in unpin_positions), body
 
 
-def test_incremental_collect_preserves_live_owned_object_local(tmp_path):
+def test_explicit_collect_preserves_live_owned_object_local(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "owned_root_runtime.py"
@@ -546,7 +521,6 @@ def test_incremental_collect_preserves_live_owned_object_local(tmp_path):
         textwrap.dedent("""
         from pcc.extern import extern, c_int32, c_int64
 
-        pcc_gc_set_backend = extern("pcc_gc_set_backend", (c_int64,), c_int64)
         pcc_gc_collect = extern("pcc_gc_collect", (c_int32,), c_int64)
 
         def live_collect() -> int:
@@ -555,7 +529,6 @@ def test_incremental_collect_preserves_live_owned_object_local(tmp_path):
             return xs[0] + xs[1]
 
         def main() -> None:
-            pcc_gc_set_backend(1)
             print(live_collect())
 
         if __name__ == "__main__":
@@ -567,7 +540,6 @@ def test_incremental_collect_preserves_live_owned_object_local(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     result = subprocess.run(

@@ -15,18 +15,19 @@ class StoreModel:
         self.reject = reject
         self.ns = {
             "int": int, "_list_is_sane": lambda *args: True,
+            "_list_type_ok": lambda *args: True, "_list_shape_ok": lambda *args: True,
             "pcc_gc_backend": lambda: backend,
             "pcc_threads_enabled": lambda: threads,
             "PYLISTOBJECT_LENGTH_OFFSET": 16, "PYLISTOBJECT_ITEMS_OFFSET": 32,
             "stack_alloc": self.allocate, "load_i64": self.load,
             "load_ptr": self.load, "store_ptr": self.store,
             "ptr_add": lambda p, n: p + n,
-            "_prepare_moving_root": self.prepare,
-            "_reload_moving_root": lambda slot, handle: self.load(slot, 0),
-            "_finish_moving_root": lambda handle: self.calls.append(("root-finish",)),
             "pcc_gc_store_ptr_plan_init": self.initialize,
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
+            # The list's transaction lock (container or graph lock).
+            "_list_lock": lambda _list: self.lock(),
+            "_list_unlock": lambda _list: self.unlock(),
             "pcc_gc_store_ptr_plan_commit_locked": self.commit,
             "pcc_gc_store_ptr_plan_finish": self.finish,
             "pcc_gc_store_ptr": self.unlocked_store,
@@ -47,10 +48,6 @@ class StoreModel:
 
     def store(self, pointer, offset, value):
         self.memory[pointer + offset] = value
-
-    def prepare(self, slot, handle):
-        self.store(handle, 0, 0)
-        return 0
 
     def initialize(self, plan, owner, backend):
         assert self.depth == 0 and owner == 1000
@@ -92,7 +89,7 @@ class StoreModel:
         return status
 
 
-@pytest.mark.parametrize("backend", range(5))
+@pytest.mark.parametrize("backend", (0,))
 def test_threaded_store_revalidates_and_commits_under_graph_lock(backend):
     model = StoreModel(backend, 1)
     assert model.run() == 0
@@ -101,11 +98,20 @@ def test_threaded_store_revalidates_and_commits_under_graph_lock(backend):
     assert model.calls.index(("unlock",)) < model.calls.index(("finish",))
 
 
-def test_threads_off_gc0_keeps_existing_nonparking_store():
-    model = StoreModel(0, 0)
+def test_gc0_transaction_does_not_read_a_thread_mode_switch():
+    model = StoreModel(0, 1)
+
+    def retired_mode_query():
+        raise AssertionError("the permanently threaded transaction queried thread mode")
+
+    model.ns["pcc_threads_enabled"] = retired_mode_query
     assert model.run() == 0
-    assert model.calls == [("unlocked", 2000)]
-    assert model.memory[2000] == 5000
+    assert model.calls == [
+        ("init", 0), ("lock",), ("commit", 3008), ("unlock",),
+        ("finish",),
+    ]
+    assert model.memory[2000] == 7000
+    assert model.memory[3008] == 5000
 
 
 @pytest.mark.parametrize("shrink,reject", [(True, False), (False, True)])

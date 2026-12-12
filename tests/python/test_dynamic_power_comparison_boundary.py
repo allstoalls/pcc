@@ -72,7 +72,7 @@ def compile_ir(tmp_path, monkeypatch, source, label):
     path.write_text(source)
     output = path.with_suffix(".ll")
     compile_python(str(path), str(output), emit_llvm_only=True, python_library=True,
-                   libpython_mode="off", ir_scaffold_mode="on", backend="self",
+                   ir_scaffold_mode="on", backend="self",
                    target_triple="arm64-apple-darwin")
     text = output.read_text()
     verify_ir_text(text)
@@ -92,20 +92,26 @@ def root_clear_count(body, slot):
                 aliases.add(destination)
                 changed = True
     clears = re.findall(r"@pcc_gc_store_root(?:_take)?\(ptr (%[^,]+), ptr null\)", body)
+    # The exception-preserving cleanup helpers clear every slot they take.
+    for arguments in re.findall(r"@py_cleanup_\w+_roots?_preserving_exception\(([^)]*)\)", body):
+        clears.extend(re.findall(r"ptr (%[^,\s]+)", arguments))
     return sum(value in aliases for value in clears)
 
 
-def assert_rooted_power(body):
-    handoffs = re.findall(r"(?m)^  (%[^ ]+) = call ptr[^\n]*@py_int_pow\([^\n]*\)\n"
+def assert_rooted_power(body, producer="py_int_pow"):
+    handoffs = re.findall(r"(?m)^  (%[^ ]+) = call ptr[^\n]*@" + producer + r"\([^\n]*\)\n"
                           r"  store ptr \1, ptr (%[^,\n]+)", body)
     assert handoffs, body
     for _result, slot in handoffs:
         # The very first instruction after the NEW producer is the root
         # handoff, ahead of all TLS checks, leases and operand cleanup.
         assert root_clear_count(body, slot) > 0, slot
-    assert "@pcc_gc_foreign_lease_acquire" in body
-    assert "@pcc_gc_foreign_lease_release" in body
-    assert "@py_tls_exc_swap_slot" in body
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "@pcc_gc_foreign_lease_acquire" not in body
+    assert "@pcc_gc_foreign_lease_release" not in body
+    # The exception-preserving operand cleanup, inline or in its helper.
+    assert ("@py_tls_exc_swap_slot" in body
+            or re.search(r"@py_cleanup_\w+_roots?_preserving_exception\(", body))
     assert not re.search(r"\bcall\b[^\n]*@py_(?:int_to_i64|int_to_i64_lane|int_value_i64|obj_index_i64)\(", body)
     return handoffs
 

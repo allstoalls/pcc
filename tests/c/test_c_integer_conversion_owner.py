@@ -68,3 +68,34 @@ def test_integer_conversion_runtime_sizeof_and_constexpr_parity():
     """
 
     assert CEvaluator().evaluate(source, optimize=False) == 0
+
+
+def test_constexpr_integer_metadata_does_not_require_builtin_subclassing():
+    from pcc.frontends.c.codegen.c_codegen import ConstIntValue
+    from pcc.frontends.c.parse.c_parser import CParser
+
+    generator = CCodeGenerator()
+    cases = (
+        ("0", 0, 32, False),
+        ("18446744073709551615ULL", 18446744073709551615, 64, True),
+        ("(-9223372036854775807LL - 1)", -9223372036854775808, 64, False),
+        ("(unsigned char)255 + 1", 256, 32, False),
+        ("0U - 1U", 4294967295, 32, True),
+        ("1 ? -1LL : 1U", -1, 64, False),
+        ("1 ? -1 : 1U", 4294967295, 32, True),
+        ("(_Bool)0", 0, 1, True),
+    )
+    for expression, expected, width, is_unsigned in cases:
+        node = CParser().parse("long long x = " + expression + ";").ext[0].init
+        typed = generator._eval_const_expr(node)
+        assert isinstance(typed, ConstIntValue)
+        assert not isinstance(typed, int)
+        assert (typed.value, typed.width, typed.is_unsigned) == (
+            expected, width, is_unsigned,
+        )
+        assert type(generator._eval_const_numeric(node)) is int
+        assert generator._eval_const_numeric(node) == expected
+
+    node = CParser().parse("double x = 3.5 + 2;").ext[0].init
+    assert type(generator._eval_const_numeric(node)) is float
+    assert generator._eval_const_numeric(node) == 5.5

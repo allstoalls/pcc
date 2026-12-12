@@ -94,7 +94,7 @@ class AsyncWithLoweringMixin:
                     ctx_val = self._emit_expr(ctx_expr)
                 finally:
                     _expr, _root, published = self._slot_call_result_sinks.pop()
-                if ctx_val in getattr(self, "_cpy_values", ()):
+                if ctx_val in self._cpy_values:
                     if published:
                         raise L1CodegenError("context producer mixed native and CPython ownership")
                     self._release_slot_call_roots(tuple(roots))
@@ -105,11 +105,17 @@ class AsyncWithLoweringMixin:
                     raise L1CodegenError("native context producer requires an output-slot handoff")
             else:
                 ctx_val = self._emit_expr(ctx_expr)
-                if ctx_val not in getattr(self, "_cpy_values", ()):
+                if ctx_val not in self._cpy_values:
                     raise L1CodegenError("native context binding requires an authoritative source")
             if native_context:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
+                # A manager without __exit__ or __enter__ fails at the
+                # context expression, where CPython locates the lookups;
+                # __enter__ itself runs at the statement.
+                self._slot_call_runtime_call(
+                    "py_context_check", (context_root,), span=getattr(ctx_expr, "span", stmt.span),
+                )
                 enter_root = self._new_slot_call_root("with.dynamic.enter")
                 roots.append(enter_root)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -167,8 +173,6 @@ class AsyncWithLoweringMixin:
                 )
                 slot = self.env[as_expr.ident]
             self.builder.store(enter_val, slot[0])
-            if not hasattr(self, "_cpy_env_flags"):
-                self._cpy_env_flags = {}
             self._cpy_env_flags[as_expr.ident] = True
 
         self._emit_stmts(stmt.body)
@@ -272,10 +276,8 @@ class AsyncWithLoweringMixin:
             cleanup = self._slot_call_cleanup_block(tuple(roots), target)
             self._try_err_block = cleanup
             self._cpy_operand_cleanup_block = cleanup
-            token = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(context_root)],
-                name=self._fresh("with.user.manager.lease"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            token = ir.Constant(_I64, 0)
             self._slot_call_check_status(token, "context manager lease", stmt.span)
             self._try_err_block = self._slot_call_cleanup_block((), cleanup, ((context_root, token),))
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -291,10 +293,8 @@ class AsyncWithLoweringMixin:
                 _expr, _root, published = self._slot_call_result_sinks.pop()
             if not published:
                 raise L1CodegenError("native __enter__ producer requires an output-slot handoff")
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(context_root), token],
-                name=self._fresh("with.user.manager.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._try_err_block = cleanup
             self._cpy_operand_cleanup_block = cleanup
             self._slot_call_check_status(released, "context manager lease release", stmt.span)
@@ -322,6 +322,13 @@ class AsyncWithLoweringMixin:
         protocol, so the body must use the same unwind graph.
         """
         ctx_expr, as_expr = stmt.items[0]
+        if as_expr is not None and not isinstance(as_expr, Name):
+            # Diagnosed before anything is emitted for the statement.
+            raise NotImplementedError(
+                "Layer 1 native with: as-clause must be a bare name"
+                f" at {stmt.span.file}:{stmt.span.line}:{stmt.span.col}"
+                f" (got {type(as_expr).__name__})"
+            )
         context_name = (
             self._generator_with_context_name(stmt.items[0])
             if self._generator_ctx_stack else self._fresh("with.context")
@@ -369,14 +376,8 @@ class AsyncWithLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             self._store_unpack_root_target(context_target, context_root, context_target.ty)
             if as_expr is not None:
-                if not isinstance(as_expr, Name):
-                    raise NotImplementedError(
-                        "Layer 1 native with: as-clause must be a bare name"
-                        f" at {stmt.span.file}:{stmt.span.line}:{stmt.span.col}"
-                        f" (got {type(as_expr).__name__})"
-                    )
                 prior = self.env.get(as_expr.ident)
-                if (getattr(self, "_cpy_env_flags", {}).get(as_expr.ident, False)
+                if (self._cpy_env_flags.get(as_expr.ident, False)
                         or prior is not None and isinstance(prior[2], RawPointerType)):
                     raise L1CodegenError("native context target cannot reuse a foreign/raw pointer slot")
                 self._store_unpack_root_target(as_expr, enter_root, as_expr.ty)

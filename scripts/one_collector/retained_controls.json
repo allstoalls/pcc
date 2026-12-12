@@ -1,0 +1,114 @@
+{
+  "tests/python/test_deferred_frontend_schedule.py::test_closure_floor_applies_to_gc0_only": {
+    "fingerprint": "cba5761b9387086be752645cabf163488256b8496ed7ad091dbe27f1639e709b",
+    "reason": "Exercises legacy numeric reservation formula of explicit persisted scheduler input, as still implemented by indexed_frontend_floor_bytes; does not select a runtime."
+  },
+  "tests/python/test_deferred_frontend_schedule.py::test_other_collectors_keep_the_legacy_frontend_reservation": {
+    "fingerprint": "3821278fca7e225f7ac3afb6f39e50e3e027c91271032687ef4b4fbdea0be6f6",
+    "reason": "Exercises legacy numeric reservation formula of explicit persisted scheduler input, as still implemented by indexed_frontend_floor_bytes; does not select a runtime."
+  },
+  "tests/python/test_freestanding_module.py::test_freestanding_readonly_gc_registry_is_a_static_pcc1_import": {
+    "fingerprint": "6201b0aa697f10cd9910d5484cae6700083559d0cd645022155b2fe2a798e1b9",
+    "reason": "Negative ABI import: explicitly rejected unverified externally declared metric or deleted read-only getter."
+  },
+  "tests/python/test_freestanding_module.py::test_freestanding_rejects_unverified_or_managed_runtime_abi_import": {
+    "fingerprint": "c688cd246aa67ce351a58b6c4a644c26c9091e5190a2113fb350b6fb14826a70",
+    "reason": "Negative ABI import: explicitly rejected unverified externally declared metric or deleted read-only getter."
+  },
+  "tests/python/test_native_worker_memory_admission.py::test_native_summary_child_uses_the_planned_collector_snapshot": {
+    "fingerprint": "92096957bb58851c2fae1fbbf9df86a853a4825ed537b5d670fa6566032efb70",
+    "reason": "Stale input adversary: parent initializes the fused runtime, then changes the hint; both planned admission and executed child explicitly must identify collector zero."
+  },
+  "tests/python/test_owned_runtime_module_settings.py::test_runtime_ir_masks_direct_and_deferred_modes_and_restores": {
+    "fingerprint": "c6a1b8e1e20a22d27cbb0ae5471ea88fe0f186de2d08d9af1bec6f8ca6cfb634",
+    "reason": "Checks compiler environment masking/restoration; inherited unrelated options must remain byte-for-byte identical as data."
+  },
+  "tests/python/test_package_environment.py::test_runtime_policy_does_not_change_environment_identity": {
+    "fingerprint": "aa9d97b0023d237f17b2c8c5f3bd33ae69a13b7b61ab27c4dc4d57801b4a1ed1",
+    "reason": "Package installation/environment identity must ignore an obsolete GC selector in the ambient environment."
+  },
+  "tests/python/test_package_runtime_profile_environment.py::test_combined_profile_switch_is_zero_work_with_identical_digests": {
+    "fingerprint": "f44e2933b45232987fde3e0318f96a93904821aba4a2c76ed42e3b6379f1c103",
+    "reason": "Package runtime profile input/receipt axis must not alter package environment identity or cause work."
+  },
+  "tests/python/test_package_runtime_profile_environment.py::test_each_runtime_profile_axis_preserves_environment_identity": {
+    "fingerprint": "4ffdf7587b928137617f771fefed0c1ca8cfc51b954a83f992645240aa18818d",
+    "reason": "Package runtime profile input/receipt axis must not alter package environment identity or cause work."
+  },
+  "tests/python/test_package_runtime_profile_environment.py::test_runtime_profile_reports_declared_axes": {
+    "fingerprint": "bdef5101d3039010cebad8851f2a1cefe501f521406f90277f30426b0e1af63d",
+    "reason": "Package runtime profile input/receipt axis must not alter package environment identity or cause work."
+  },
+  "tests/python/test_pcc_compile_ab_tool.py::test_measurement_environment_drops_ambient_pcc_state": {
+    "fingerprint": "927c1829103ccd97a11673c391b3b5acf84821e681a9f1bd88e0eb5b7a9978a1",
+    "reason": "Requires sanitizing extraneous ambient measurement environment, including historical GC selector."
+  },
+  "tests/python/test_pcc_perf.py::test_a_function_self_time_is_split_by_its_callers": {
+    "fingerprint": "fd2371b65e9917f45acf24d2740fda232df7d6c2238c9056969f9d64d6b7eb26",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_gap_charges_a_mutator_marking_step_to_collection": {
+    "fingerprint": "81e57b0151f1579c3bdff6297c48053035e298c2f16253d34f91234af291a450",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_gap_charges_gc3_worker_and_cell_registration_at_their_outer_boundary": {
+    "fingerprint": "df823d82b8b58390ba56965259be0f7b24c2bfbf6b1c7223e4ad6febfa5ff17f",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_lock_waits_are_charged_to_the_function_that_asked": {
+    "fingerprint": "44efe9d01888988c6b1848a9a6978c203a940f5afc234006f79c2d2443ac0906",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_sample_frames_are_resolved_by_address_not_by_the_reported_name": {
+    "fingerprint": "a076890707d19a8774e7a6c595cb3cab5359316ad67fe1f8c8e0770256b3d584",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_self_and_inclusive_samples_by_function": {
+    "fingerprint": "7a1637a35ae73e75f2050b847954992ed1ee065a3c4573f6b5d555042d0d6aa9",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_perf.py::test_self_time_is_split_by_the_owning_category": {
+    "fingerprint": "4be3f52945d2737dd100827cadd9c9bf31902423392fedea0e24adf033f2aa9c",
+    "reason": "Historical recorded sample parsing, inclusive/self attribution, or archived symbol ownership classification; no deleted function is emitted or invoked."
+  },
+  "tests/python/test_pcc_sample_aggregate.py::test_sample_aggregate_parses_top_stack_section_and_categories": {
+    "fingerprint": "3415d43cc19cd237b30b37fc8cedfc27d2935b705225641889e4478b33a8b190",
+    "reason": "Legacy textual Apple sample is input data; validate parser and categorization over this frozen frame."
+  },
+  "tests/python/test_pipeline_frontend_workers.py::test_deferred_execution_samples_driver_after_input_preparation": {
+    "fingerprint": "c96ff0477ad5a53b7295967252ee44728d9076c66b013b9d868438ecceb2c418",
+    "reason": "Frozen admission/environment independence under stale ambient selector, preserving actual one-collector plan and worker resource envelope."
+  },
+  "tests/python/test_pipeline_frontend_workers.py::test_summary_command_environment_uses_the_admission_snapshot": {
+    "fingerprint": "9ed87fd5f7b9d2e191358405c6cf09bc9591416fdec5ae70ba42a72f7757e9f8",
+    "reason": "Frozen admission/environment independence under stale ambient selector, preserving actual one-collector plan and worker resource envelope."
+  },
+  "tests/python/test_py_frontend_compile_cache.py::test_frontend_ir_cache_key_is_gc_invariant_but_codegen_sensitive": {
+    "fingerprint": "2f0a2648669e2ab48127768f81aaadbe2c49a6713df484f3772ac8d0525dc075",
+    "reason": "Checks cache identity is invariant across legacy environment values."
+  },
+  "tests/python/test_stage2_from_receipt_tool.py::test_stage2_runner_args_carry_every_resource_envelope_field": {
+    "fingerprint": "4ae50357949ac7556e45f8d0f6499ab29eacce1cb014b4672d1a69df122f1532",
+    "reason": "Reads old Stage1 receipt environment and checks legacy envelope identity/explicit CLI override; checks arguments only."
+  },
+  "tests/python/test_worker_gc_phase_attribution.py::test_worker_gc_phase_exact_callsite_no_runtime_changes": {
+    "fingerprint": "09f26466f84abb5de3a8c4649f0559c2ea1946fadd7e4b7d5479bb6965c0cacd",
+    "reason": "Negative diagnostic-control assertion: source must not reset telemetry or initiate explicit collection."
+  },
+  "tests/runtime_shared/test_managed_owned.py::test_managed_selection_defaults_off_without_imports_or_output": {
+    "fingerprint": "c1aadf9b73fc17995a893f22fca6cf56ea1e9194c12af0096eb3aed76aec3f65",
+    "reason": "Disabled managed runtime path must reject doing any work even with invalid/unqualified inputs; no heap or collector is selected."
+  },
+  "tests/test_ci_native_object_regressions.py::test_canonical_shared_helper_runs_one_native_witness_without_selector": {
+    "fingerprint": "be95c813cb98b5f371e4cca4ec7e5f7bdecc8640443fa6b343f5f404106e1770",
+    "reason": "Deliberately sets a historical ambient selector to check CI removes it and emits one fused-runtime witness."
+  },
+  "tests/test_ci_native_object_regressions.py::test_win64_native_probe_records_one_compile_and_fails_closed": {
+    "fingerprint": "63fb4cf6e2d3ff425efcd27db4189ddaae6b9af2c1d61d5a96aa12f211fd63b5",
+    "reason": "Deliberately sets a historical ambient selector to check CI removes it and emits one fused-runtime witness."
+  },
+  "tests/test_head_truth_manifest.py::test_self_single_gc_gate_rejects_a_missing_current_backend_success": {
+    "fingerprint": "abca672b2794b01e811ad4019d2fcf116228ed201f1f7f2fbf366c74a462d195",
+    "reason": "Negative receipt control: a purported old backend1 success cannot satisfy the sole current backend0 gate."
+  }
+}

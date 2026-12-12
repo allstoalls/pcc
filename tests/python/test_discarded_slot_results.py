@@ -6,7 +6,7 @@ from tests.python.test_slot_call_operand_roots import _calls, _emit, _probe_func
 
 
 @pytest.mark.parametrize("source, operation", [
-    ("def probe(target, item):\n    target.append(item)\n", "py_list_append"),
+    ("def probe(target, item):\n    target.append(item)\n", "py_list_append_from_slots"),
     ("def probe(fn):\n    fn()\n", "py_obj_call_slots"),
     ("def probe(value: str):\n    value.replace('a', 'b')\n", "py_str_replace"),
     ("def probe(target):\n    target.pop()\n", "py_list_pop"),
@@ -16,24 +16,30 @@ def test_discarded_result_retires_root_without_raw_handoff(source, operation):
     body = _probe_function(_emit(source))
     assert _calls(body, operation)
     assert _calls(body, "pcc_gc_store_root")
+    # One collector: no pinned take, and a discarded result is not taken.
     assert not _calls(body, "pcc_gc_take_pinned_slot")
+    assert not _calls(body, "pcc_gc_take_slot")
 
 
 def test_a_real_consumer_still_receives_and_takes_the_result():
     body = _probe_function(_emit("def probe(target, item):\n    return slot_operand_probe(target.append(item))\n"))
-    assert _calls(body, "py_list_append")
-    assert _calls(body, "py_obj_call_slots")
-    assert _calls(body, "pcc_gc_take_pinned_slot")
+    assert _calls(body, "py_list_append_from_slots")
+    # The generic arm of a dynamic receiver loads the method and calls it
+    # (py_obj_load_method / py_obj_call_loaded_method, as CPython's method
+    # form of LOAD_ATTR) instead of binding a method object.
+    assert _calls(body, "py_obj_load_method")
+    assert _calls(body, "py_obj_call_loaded_method")
+    assert _calls(body, "pcc_gc_take_slot")
     assert "probe.operand" in body
 
 
 def test_nested_argument_result_is_not_discarded_with_outer_statement():
     body = _probe_function(_emit("def probe(target, inner):\n    target.append(inner.append(17))\n"))
-    assert len(_calls(body, "py_list_append")) >= 2
+    assert len(_calls(body, "py_list_append_from_slots")) >= 2
     # The inner native None and arbitrary generic result both publish an
     # argument owner before the outer append reads it.
     assert "list.append.item.operand" in body
-    assert len(_calls(body, "py_obj_call_slots")) >= 2
+    assert len(_calls(body, "py_obj_call_loaded_method")) >= 2
 
 
 PROGRAM = r'''import gc

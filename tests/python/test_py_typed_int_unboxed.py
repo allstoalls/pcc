@@ -20,7 +20,6 @@ def _compile_to_ll(tmp_path: Path, source: str, name: str) -> str:
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
     )
     return out.read_text(encoding="utf-8")
 
@@ -687,7 +686,6 @@ def test_exact_int_branch_and_zero_iteration_runtime_behavior(
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -907,24 +905,29 @@ def test_typed_list_i64_runtime_helpers_match_c_fast_path():
     import pcc
 
     repo_root = Path(pcc.__file__).resolve().parents[1]
-    py_list_src = repo_root / "pcc" / "runtime" / "py" / "py_list.py"
-    text = py_list_src.read_text(encoding="utf-8")
+    runtime = repo_root / "pcc" / "runtime" / "py"
+    # Each public helper is a native entry (py_list_native_entry.py) over a
+    # body in py_list.py; neither half may run the list sanity probe.
+    sources = {
+        "entry": (runtime / "py_list_native_entry.py").read_text(encoding="utf-8"),
+        "body": (runtime / "py_list.py").read_text(encoding="utf-8"),
+    }
     for helper in (
         "py_list_get_i64",
         "py_list_get_i64_nonnegative",
         "py_list_len",
     ):
-        match = re.search(
-            # Stop at the next top-level definition (decorated or not): the
-            # helper after py_list_get_i64_nonnegative is an undecorated
-            # private def, and the old lookahead ran past it.
-            rf"def {helper}\([^)]*\).*?(?=\n\n(?:@|def )|\Z)",
-            text,
-            re.DOTALL,
-        )
-        assert match is not None, helper
-        body = match.group(0)
-        assert "_list_is_sane" not in body, body
+        for half, symbol in (("entry", helper), ("body", "pcc_list_body_" + helper)):
+            text = sources[half]
+            marker = f'@c_abi_export("{symbol}")\n'
+            assert marker in text, (half, symbol)
+            body = text.split(marker, 1)[1]
+            # Stop at the next top-level definition (decorated or not).
+            end = re.search(r"\n\n(?:@|def |[A-Za-z_][A-Za-z0-9_]* = )", body)
+            if end is not None:
+                body = body[: end.start()]
+            assert body.startswith("def "), (half, symbol)
+            assert "_list_is_sane" not in body, body
 
 
 def test_unsafe_i64_typed_list_int_loop_runs_without_libpython(tmp_path, monkeypatch):
@@ -937,7 +940,6 @@ def test_unsafe_i64_typed_list_int_loop_runs_without_libpython(tmp_path, monkeyp
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -974,7 +976,6 @@ def test_unsafe_i64_typed_list_int_loop_falls_back_for_heap_int_elements(
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -1052,7 +1053,6 @@ def test_unsafe_i64_typed_float_loop_runs_without_libpython(tmp_path, monkeypatc
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -1119,7 +1119,6 @@ def test_unsafe_i64_typed_int_unboxed_loop_runs_without_libpython(
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     expected = str(sum((i % 7) + (i // 13) for i in range(10000))) + "\n"
@@ -1183,11 +1182,25 @@ def test_typed_int_direct_call_defaults_to_boxed_tagged_shape_and_runs(tmp_path)
     assert "int.tag.fast" in add_body, add_body
     assert "tag.add" in add_body, add_body
     assert "@py_obj_add" in add_body, add_body
+    # The borrowed read of ``n``: a pcc_gc_load_borrowed_ptr call before the
+    # fused-protocol pass, a load of its slot through the NULL-word select
+    # after it.
     argument = re.search(
         r"(%[\w.]+) = call ptr (?:\([^)]*\)\s*)?"
         r"@pcc_gc_load_borrowed_ptr\(ptr null, ptr %n\.addr[\w.]*\)",
         bench_body,
     )
+    if argument is None:
+        for select in re.finditer(
+            r"(%[\w.]+)\.pcc\.slot = select i1 [^,]+, ptr @\.pcc\.gc\.null\.slot, "
+            r"ptr %n\.addr[\w.]*\n", bench_body,
+        ):
+            argument = re.search(
+                "(" + re.escape(select.group(1)) + r") = load ptr, ptr "
+                + re.escape(select.group(1)) + r"\.pcc\.slot\n", bench_body,
+            )
+            if argument is not None:
+                break
     assert argument is not None, bench_body
     assert re.search(
         r"call\s+ptr\s+(?:\([^)]*\)\s*)?@user_[A-Za-z0-9_]*_add\s*\(ptr\s+"
@@ -1205,7 +1218,6 @@ def test_typed_int_direct_call_defaults_to_boxed_tagged_shape_and_runs(tmp_path)
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -1262,7 +1274,6 @@ def test_for_range_raw_lane_reboxes_before_dyn_and_typed_calls(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -1295,7 +1306,6 @@ def test_tagged_int_mul_fast_path_runs_without_libpython(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -1332,7 +1342,6 @@ def test_unsafe_i64_typed_int_direct_call_uses_low_ir_and_runs_without_libpython
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(

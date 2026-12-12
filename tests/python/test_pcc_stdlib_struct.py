@@ -105,10 +105,10 @@ main()
 ''', encoding="utf-8")
     output = tmp_path / "struct_cache_probe"
     compile_python(
-        str(source), str(output), backend="self", libpython_mode="off",
+        str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
             capture_output=True, text=True, timeout=20,
@@ -246,9 +246,9 @@ def main():
 main()
 ''', encoding="utf-8")
     output = tmp_path / "mutable_struct"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f"GC{gc}: {result.stderr}"
@@ -543,7 +543,6 @@ def test_host_pcc_and_current_pcc1_unpack_from_matches_cpython_without_libpython
             compiler
             + [
                 "--backend=self",
-                "--python-libpython=off",
                 "--ir-scaffold=on",
                 str(source),
                 "-o",
@@ -623,7 +622,6 @@ def test_host_pcc_and_current_pcc1_pack_subnormals_without_libpython(
             compiler
             + [
                 "--backend=self",
-                "--python-libpython=off",
                 "--ir-scaffold=on",
                 str(source),
                 "-o",

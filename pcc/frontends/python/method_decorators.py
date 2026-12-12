@@ -40,12 +40,11 @@ _IGNORED_DECORATORS = frozenset({
     "abstractproperty",
     "abc.abstractproperty",
     "errstate",
-    "cache",
-    "functools.cache",
-    "lru_cache",
-    "functools.lru_cache",
 })
 _IGNORED_SUFFIXES = (".errstate", ".cache", ".cached")
+# functools' caches wrap the method at class creation, as in CPython, so
+# cache_info and cache_clear exist; ``.cache`` above is any other memoizer.
+_APPLIED_CACHES = frozenset({"cache", "functools.cache", "lru_cache", "functools.lru_cache"})
 _TOKEN_CALLS = frozenset({"TOKEN", "lex.TOKEN"})
 
 
@@ -64,6 +63,8 @@ def native_method_decorator(dec) -> bool:
     """Whether class_gen lowers ``dec`` on a method itself."""
     name = decorator_name(dec)
     if name is None:
+        return False
+    if name in _APPLIED_CACHES:
         return False
     if name in _KIND_DECORATORS or name in _IGNORED_DECORATORS:
         return True
@@ -91,6 +92,15 @@ def hidden_definition_name(index: int, name: str) -> str:
     return HIDDEN_DEFINITION_PREFIX + str(index) + "__" + name
 
 
+def implicit_classmethod(name: str) -> bool:
+    """Whether type.__new__ makes a plain function of this name a class method.
+
+    Language Reference 3.3.3.2 and 3.3.5.1: ``__init_subclass__`` and
+    ``__class_getitem__`` are implicitly class methods.
+    """
+    return name == "__init_subclass__" or name == "__class_getitem__"
+
+
 def public_method_name(name: str) -> str:
     """The source name of a class-body function class_gen keeps hidden.
 
@@ -108,6 +118,52 @@ def public_method_name(name: str) -> str:
         if digits > 0 and rest[digits:digits + 2] == "__":
             return rest[digits + 2:]
     return name
+
+
+def _is_overload_stub(fd, overload_names, typing_aliases) -> bool:
+    for dec in fd.decorators:
+        if isinstance(dec, Name) and dec.ident in overload_names:
+            return True
+        if (
+            isinstance(dec, Attr)
+            and dec.name == "overload"
+            and isinstance(dec.obj, Name)
+            and dec.obj.ident in typing_aliases
+        ):
+            return True
+    return False
+
+
+def drop_superseded_overloads(body, overload_names, typing_aliases):
+    """A body without the ``typing.overload`` stubs a later def replaces.
+
+    ``@overload`` returns a placeholder and the next def of the same name
+    rebinds it, so only the last def of a name is ever bound.  The stubs'
+    ``...`` bodies carry only annotations.  ``overload_names`` are the local
+    names ``from typing import overload`` binds, ``typing_aliases`` those
+    ``import typing`` binds.  A stub with no later def is kept (CPython
+    binds a placeholder that raises NotImplementedError when called).
+    """
+    if not overload_names and not typing_aliases:
+        return body
+    out = []
+    count = len(body)
+    index = 0
+    while index < count:
+        stmt = body[index]
+        superseded = False
+        if isinstance(stmt, FuncDef) and _is_overload_stub(stmt, overload_names, typing_aliases):
+            later = index + 1
+            while later < count:
+                other = body[later]
+                if isinstance(other, FuncDef) and other.name == stmt.name:
+                    superseded = True
+                    break
+                later += 1
+        if not superseded:
+            out.append(stmt)
+        index += 1
+    return tuple(out)
 
 
 def _splittable(fd) -> bool:

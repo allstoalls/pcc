@@ -22,7 +22,7 @@ from pcc.frontends.python.type_infer import infer_module
 
 CASES = (
     ("int-bytes", 'def run(value: int):\n    return value.to_bytes(2, "little", signed=True)\n',
-     ("py_int_to_bytes_args", "pcc_gc_foreign_lease_acquire")),
+     ("py_int_to_bytes_args",)),
     ("int-binding-error", 'def run(value: int):\n    return value.to_bytes(1, length=1)\n',
      ("py_raise",)),
     ("dynamic-clear", 'def run(value):\n    value.clear()\n    return value\n',
@@ -30,9 +30,9 @@ CASES = (
     ("dynamic-integer", 'def run(value):\n    return value.bit_length()\n',
      ("py_int_bit_length",)),
     ("dynamic-method", 'def run(value, arg):\n    return value.unknown(arg)\n',
-     ("py_obj_load_method", "py_obj_call_method")),
+     ("py_obj_load_method", "py_obj_call_loaded_method")),
     ("dynamic-keyword", 'def run(value, arg):\n    return value.unknown(named=arg)\n',
-     ("py_obj_getattr", "py_obj_call")),
+     ("py_obj_load_method", "py_obj_call_method_kwargs", "py_obj_call_slots")),
     ("bytearray-clear", 'def run(value: bytearray):\n    value.clear()\n    return value\n',
      ("py_bytearray_clear",)),
     ("bytes-count", 'def run(value: bytes):\n    return value.count(b"x")\n',
@@ -45,7 +45,6 @@ def _lower(source, triple):
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     codegen._target_triple = triple
     codegen._skip_program_main = True
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     return str(codegen.generate(module))
 
@@ -68,6 +67,8 @@ def test_terminal_method_dispatch_keeps_native_protocol(
     for helper in helpers:
         emitted = re.findall(r"\bcall\b[^\n]*@([\w.]+)\(", body[1])
         assert helper in emitted, (case, helper, emitted)
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not re.search(r"\bcall\b[^\n]*@pcc_gc_(?:foreign|borrowed)_lease_acquire\(", body[1])
     prepared = prepare_module_for_target(
         'target triple = "' + triple + '"\n' + text,
         aggregate_returned_indirect=indirect,

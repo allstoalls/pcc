@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
 from pcc1_gate import find_current_pcc1
+from tests.python.vthread_pool_root_probe import CACHED_POOL_ROOT_PROBE
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -23,18 +25,9 @@ RUNTIME = REPO / "pcc" / "runtime"
 RUNTIME_SOURCE = RUNTIME / "py" / "py_virtual_thread_runtime.py"
 
 
-@pytest.fixture(scope="session")
-def threaded_pcc_runtime_archive(threaded_pcc_runtime_archive: Path) -> Path:
-    # Delegate admission/provisioning to the shared fixture before local checks.
-    archive = threaded_pcc_runtime_archive
-    assert archive.is_file()
-    assert RUNTIME not in archive.parents
-    return archive
-
-
 def test_pcc_python_runtime_owns_bounded_carrier_policy() -> None:
     source = RUNTIME_SOURCE.read_text(encoding="utf-8")
-    assert 'define_global_null_ptr_array("pcc_vthread_carrier_heads_py", 64)' in source
+    assert 'define_global_null_ptr_array("pcc_vthread_carrier_queues_py", 17424)' in source
     assert 'define_thread_local_i32("pcc_current_virtual_thread_carrier_py", -1)' in source
     assert 'function_addr("pcc_vthread_carrier_pool_worker_py")' in source
     assert 'function_addr("pcc_vthread_persistent_carrier_worker_py")' in source
@@ -50,8 +43,8 @@ def test_pcc_python_runtime_owns_bounded_carrier_policy() -> None:
     assert '_cstr_equals(requested, cstr("poll"))' in source
     assert '_cstr_equals(requested, cstr("kqueue"))' in source
     assert '_cstr_equals(requested, cstr("epoll"))' in source
-    assert "_effect(6, 1, 0, load_i64(vthread, 32))" in source
-    assert "_effect(6, 0, 0, load_i64(vthread, 32))" in source
+    assert '_effect(6, 1, 0, atomic_load_i64(vthread, 32, "acquire"))' in source
+    assert '_effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))' in source
     block_at = source.index("pcc_io_waitset_wait_block(")
     assert source.rfind("_scheduler_unlock()", 0, block_at) >= 0
     assert source.find("_scheduler_lock()", block_at) > block_at
@@ -76,7 +69,7 @@ def test_scheduler_global_intrinsics_stay_literal_and_runtime_compiles(
     emitted = tmp_path / "py_virtual_thread_runtime.ll"
     compiled = subprocess.run(
         [
-            str(REPO / ".venv" / "bin" / "pcc"),
+            sys.executable, "-m", "pcc",
             "--python-library",
             f"--emit-llvm={emitted}",
             str(RUNTIME_SOURCE),
@@ -99,7 +92,7 @@ def test_threaded_pcc_python_archive_runs_persistent_carriers_and_pin_metrics(
     probe = tmp_path / "pcc_py_carriers_probe.c"
     exe = tmp_path / "pcc_py_carriers_probe"
     probe.write_text(
-        textwrap.dedent(
+        CACHED_POOL_ROOT_PROBE + textwrap.dedent(
             r"""
             #include "py_runtime.h"
             #include <poll.h>
@@ -147,7 +140,7 @@ def test_threaded_pcc_python_archive_runs_persistent_carriers_and_pin_metrics(
             int main(void) {
                 enum { N = 96 };
                 if (!pcc_threads_enabled()) return 2;
-                if (pcc_gc_set_backend(PCC_GC_KIND_REFCOUNT_CYCLE) != 0) return 3;
+
                 if (py_virtual_thread_carrier_count() != 1) return 4;
                 if (py_virtual_thread_carrier_pool_start(3) != 3) return 5;
                 for (
@@ -192,6 +185,8 @@ def test_threaded_pcc_python_archive_runs_persistent_carriers_and_pin_metrics(
                 if (py_virtual_thread_carrier_count() != 1) return 17;
                 if (py_virtual_thread_carrier_queue_count() != 0) return 18;
                 if (py_virtual_thread_ready_count() != 0) return 19;
+                int64_t cached_roots = cached_pool_roots();
+                if (cached_roots < 0 || pcc_gc_scheduler_root_count() != cached_roots) return 20;
 
                 int fds[2];
                 if (pipe(fds) != 0) return 21;
@@ -202,19 +197,20 @@ def test_threaded_pcc_python_archive_runs_persistent_carriers_and_pin_metrics(
                     py_virtual_thread_block_on_fd(parked, fds[0], POLLIN, -1)
                     != 0
                 ) return 24;
-                if (pcc_gc_scheduler_root_count() != 1) return 25;
+                if (pcc_gc_scheduler_root_count() != cached_roots + 1) return 25;
                 if (py_virtual_thread_carrier_pool_stop() != 2) return 26;
                 if (py_virtual_thread_io_wait_count() != 1) return 27;
-                if (pcc_gc_scheduler_root_count() != 1) return 28;
+                if (pcc_gc_scheduler_root_count() != cached_roots + 1) return 28;
                 if (py_virtual_thread_carrier_pool_start(2) != 2) return 29;
                 if (py_virtual_thread_carrier_pool_stop() != 2) return 30;
                 if (py_virtual_thread_io_wait_count() != 1) return 31;
-                if (pcc_gc_scheduler_root_count() != 1) return 32;
+                if (pcc_gc_scheduler_root_count() != cached_roots + 1) return 32;
                 if (write(fds[1], "r", 1) != 1) return 33;
                 if (py_virtual_thread_poll_io(0) != 1) return 34;
                 if (py_virtual_thread_run_once() != 1) return 35;
                 if (py_virtual_thread_state(parked) != 4) return 36;
-                if (pcc_gc_scheduler_root_count() != 0) return 37;
+                cached_roots = cached_pool_roots();
+                if (cached_roots < 0 || pcc_gc_scheduler_root_count() != cached_roots) return 37;
                 close(fds[0]);
                 close(fds[1]);
                 py_decref(parked);
@@ -231,23 +227,9 @@ def test_threaded_pcc_python_archive_runs_persistent_carriers_and_pin_metrics(
         ).lstrip(),
         encoding="utf-8",
     )
-    built = subprocess.run(
-        [
-            "clang",
-            "-std=c11",
-            f"-I{RUNTIME / 'include'}",
-            str(probe),
-            str(threaded_pcc_runtime_archive),
-            "-pthread",
-            "-o",
-            str(exe),
-        ],
-        cwd=REPO,
-        text=True,
-        capture_output=True,
-        timeout=120,
-    )
-    assert built.returncode == 0, built.stdout + built.stderr
+    from tests.owned_runtime_c_fixture import link_c_harness
+    link_c_harness(probe, exe, runtime_archive=threaded_pcc_runtime_archive,
+                   extra_include_dirs=(RUNTIME / "src",))
     ran = subprocess.run(
         [str(exe)], text=True, capture_output=True, timeout=60
     )
@@ -313,24 +295,21 @@ PCC1_APP = textwrap.dedent(
 @pytest.mark.integration
 @pytest.mark.pcc_gate(probe="pcc1")
 @pytest.mark.xdist_group(name="pcc1_pcc_py_vthread_carriers")
-@pytest.mark.parametrize("gc_backend", ("0", "1", "2", "3", "4"))
 def test_current_pcc1_self_no_libpython_multicarrier_gc_matrix(
     tmp_path: Path,
     threaded_pcc_runtime_archive: Path,
-    gc_backend: str,
 ) -> None:
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
         pytest.fail("a source-current pcc1 is required for carrier parity")
 
-    source = tmp_path / f"pcc1_vthread_carriers_gc{gc_backend}.py"
-    exe = tmp_path / f"pcc1_vthread_carriers_gc{gc_backend}"
+    source = tmp_path / "pcc1_vthread_carriers.py"
+    exe = tmp_path / "pcc1_vthread_carriers"
     source.write_text(PCC1_APP, encoding="utf-8")
     env = dict(os.environ)
     env.pop("LC_ALL", None)
     env.update(
         {
-            "PCC_GC_BACKEND": gc_backend,
             "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
             "PCC_WITH_THREADS": "1",
         }
@@ -339,7 +318,6 @@ def test_current_pcc1_self_no_libpython_multicarrier_gc_matrix(
         str(pcc1),
         "--backend",
         "self",
-        "--python-libpython=off",
         "--ir-scaffold=on",
         str(source),
         "-o",
@@ -354,7 +332,7 @@ def test_current_pcc1_self_no_libpython_multicarrier_gc_matrix(
         timeout=300,
     )
     assert built.returncode == 0, (
-        f"current-pcc1 carrier compile failed for GC{gc_backend}:\n"
+        f"current-pcc1 carrier compile failed:\n"
         f"command: {' '.join(command)}\n"
         f"stdout:\n{built.stdout}\n"
         f"stderr:\n{built.stderr}"

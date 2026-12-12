@@ -133,7 +133,7 @@ def _compile(tmp_path, output, **options):
         _sources(tmp_path), str(output),
         module_names=['classinfo_provider', 'classinfo_main'],
         entry_module='classinfo_main', backend='self',
-        libpython_mode='off', ir_scaffold_mode='on', **options,
+        ir_scaffold_mode='on', **options,
     )
 
 
@@ -157,10 +157,16 @@ def test_closure_classinfo_owned_ir(tmp_path, monkeypatch):
     assert 'cell.bound.error' in text
     assert 'isinstance.classinfo' in text
     assert 'extern.argument.cleanup' in text
-    assert '@pcc_gc_take_pinned_slot(' in text
+    assert '@pcc_gc_take_slot(' in text
 
 
-def test_source_factory_call_is_not_admitted_by_cell_repair():
+def test_source_factory_call_is_an_ordinary_classinfo_value():
+    # A classinfo call is an ordinary expression (CPython evaluates it and
+    # isinstance checks the result, calling __instancecheck__ when it is an
+    # instance), not a cell read: it is called once and its result reaches
+    # py_obj_isinstance. It used to be rejected at compile time.
+    import re
+
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
@@ -171,8 +177,11 @@ def check(value):
     return isinstance(value, factory())
 '''
     module = infer_module(parse_and_lift(source, '<classinfo-factory>', 'factory'))
-    with pytest.raises(NotImplementedError, match='second argument.*got Call'):
-        L1CodeGen(module, ir_scaffold_mode='on').generate(module)
+    text = str(L1CodeGen(module, ir_scaffold_mode='on').generate(module))
+    check = re.search(r"^define [^\n]*@user_factory_check\([^\n]*\{\n.*?^\}", text, re.M | re.S)
+    assert check is not None
+    assert check.group(0).count("call ptr () @user_factory_factory()") == 1
+    assert check.group(0).count("@py_obj_isinstance(") == 1
 
 
 @pytest.mark.parametrize('malformed', ('arity', 'name', 'free', 'keyword'))
@@ -204,7 +213,7 @@ def test_closure_classinfo_executes_all_collectors(
     monkeypatch.setenv('PCC_PY_FRONTEND_JOBS', '1')
     output = tmp_path / 'closure_classinfo'
     _compile(tmp_path, output, runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(output)], capture_output=True, text=True, timeout=30,
             env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend)),

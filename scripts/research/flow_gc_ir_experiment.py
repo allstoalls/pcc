@@ -119,7 +119,6 @@ def emit(source, *, inline=False, observe=True):
     else:
         generator = InlineTimingCodegen if inline else L1CodeGen
     codegen = generator(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     # Public generate() includes textual rendering on this source revision.
     text = codegen.generate(module)

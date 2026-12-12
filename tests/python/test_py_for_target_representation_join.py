@@ -29,7 +29,6 @@ def _compile_to_ll(tmp_path: Path, source: str, name: str) -> str:
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     return out.read_text(encoding="utf-8")
@@ -58,7 +57,14 @@ def _assert_owned_error_slot_clear(body: str, name: str) -> None:
     assert root_clear is not None, cleanup
     selected = root_clear.group(1)
     if ".err.active.slot" in selected:
-        assert re.search(re.escape(selected) + r" = select i1 (?:true|%" + re.escape(name) + r"[\w.]*), ptr %" + re.escape(name) + r"\.err\.slot[\w.]*, ptr %" + re.escape(name) + r"\.err\.empty[\w.]*", cleanup), cleanup
+        # The ownership flag selects the local's own slot; otherwise an empty
+        # owner slot is cleared.
+        assert re.search(
+            re.escape(selected) + r" = select i1 (?:true|%" + re.escape(name)
+            + r"[\w.]*), ptr %" + re.escape(name) + r"(?:\.addr|\.err\.slot)[\w.]*, ptr %(?:"
+            + re.escape(name) + r"\.err\.empty|err\.empty\.owner)[\w.]*",
+            cleanup,
+        ), cleanup
     else:
         assert ".addr" in selected or ".err.slot" in selected, cleanup
     assert "@pcc_gc_frame_leave" not in cleanup
@@ -142,6 +148,42 @@ _JOIN_CASES = {
         """,
         False,
     ),
+    "comprehension_binding_the_name_is_its_own_scope": (
+        # Each ``token`` in the generator expression names its own variable
+        # (Language Reference 6.2.4), so it reads nothing the loop below
+        # could have left behind -- even though that loop sits in another
+        # loop, where every read in the function counts.
+        """
+        total = 0
+        for value in values:
+            if any(token == value for token in values):
+                total = total + 1
+            for token in fnmatch.filter(values, "*.py"):
+                total = total + 1
+        return total
+        """,
+        True,
+    ),
+    "comprehension_outermost_iterable_reads_the_enclosing_name": (
+        # The outermost iterable is evaluated in the enclosing scope, so it
+        # still reads the loop's ``token`` (or its pre-loop value).
+        """
+        token = fnmatch.filter(values, "*.py")
+        for token in values:
+            pass
+        return len([token for token in token])
+        """,
+        False,
+    ),
+    "comprehension_without_the_name_reads_the_enclosing_one": (
+        """
+        token = fnmatch.filter(values, "*.py")
+        for token in values:
+            pass
+        return len([value for value in values if value == token])
+        """,
+        False,
+    ),
     "read_reachable_through_an_enclosing_back_edge": (
         """
         token = fnmatch.filter(values, "*.py")
@@ -172,10 +214,12 @@ def test_mixed_domain_for_target_joins_only_when_the_pre_value_is_dead(
     what has to be refused -- not the rebinding itself.  When no read can
     reach the zero-iteration edge the old binding is simply dropped.
 
-    The last three cases are the ones that keep the analysis honest: a read
-    after the loop, a binding loop nested in another (whose body reads belong
-    to either loop), and a read that an enclosing ``while`` back edge makes
-    reachable again after the loop.
+    The live cases are the ones that keep the analysis honest: a read after
+    the loop, a binding loop nested in another (whose body reads belong to
+    either loop), a read that an enclosing ``while`` back edge makes
+    reachable again after the loop, and a comprehension that reads the
+    enclosing name -- through its outermost iterable, or because none of its
+    clauses binds it.  A comprehension that binds the name is its own scope.
     """
     body, should_compile = _JOIN_CASES[case]
     source = "import fnmatch\n\n\ndef probe(values: list) -> int:" + textwrap.dedent(
@@ -186,66 +230,6 @@ def test_mixed_domain_for_target_joins_only_when_the_pre_value_is_dead(
         return
     with pytest.raises(L1CodegenError, match="for-target"):
         _compile_to_ll(tmp_path, source, "join_" + case)
-
-
-def test_mixed_domain_for_target_join_matches_cpython_at_runtime(tmp_path):
-    """Both join directions, on the zero- and nonzero-iteration edge.
-
-    Compiled against libpython so the CPython arm actually runs rather than
-    being replaced by a fail-closed stub, and compared to CPython on the same
-    file -- the drop is only correct if the observable answer is unchanged.
-    """
-    from pcc.frontends.python.pipeline import compile_python
-
-    source = textwrap.dedent(
-        '''
-        import fnmatch
-
-
-        def native_after_cpython(values: list) -> list:
-            token = fnmatch.filter(["x.py", "y.txt"], "*.py")
-            out = []
-            for token in values:
-                out.append(token)
-            return out
-
-
-        def cpython_after_native(values: list) -> list:
-            out = []
-            for token in values:
-                out.append(token)
-            for token in fnmatch.filter(["p.py", "q.txt"], "*.py"):
-                out.append(token)
-            return out
-
-
-        def main() -> None:
-            print(native_after_cpython(["a", "b"]))
-            print(cpython_after_native(["a"]))
-            print(native_after_cpython([]))
-            print(cpython_after_native([]))
-
-
-        main()
-        '''
-    )
-    src = tmp_path / "for_target_join_domains.py"
-    exe = tmp_path / "for_target_join_domains.out"
-    src.write_text(source, encoding="utf-8")
-    compile_python(str(src), str(exe), libpython_mode="on")
-    run = subprocess.run(
-        [str(exe)], text=True, capture_output=True, timeout=180, check=True
-    )
-    reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
-    )
-    assert run.stdout == reference.stdout
-    assert run.stdout.splitlines() == [
-        "['a', 'b']",
-        "['a', 'p.py']",
-        "[]",
-        "['p.py']",
-    ]
 
 
 def test_zero_iteration_preserves_prior_target_and_owned_root(tmp_path):
@@ -297,7 +281,7 @@ def test_for_target_root_store_is_the_only_old_owner_release(tmp_path):
     # release before root-store would make pcc_gc_store_root decref the stale
     # old slot value a second time.
     transfer_match = re.search(
-        r"(?ms)^call\.cont\.\d+:.*?^\s*br label %for\.lst\.step\.\d+",
+        r"(?ms)^for\.lst\.body\.\d+:.*?^\s*br label %for\.lst\.step\.\d+",
         body,
     )
     assert transfer_match is not None, body
@@ -359,8 +343,10 @@ def test_range_induction_is_separate_from_python_visible_target(tmp_path):
         r"%index\.range\.addr(?:\.\d+)?(?:\.0|\.phi)? = (?:alloca|phi) i64",
         body,
     ), body
+    # The visible target owns its own slot: a loop object slot, an exact
+    # i64 slot, or the entry-planned object slot of the local.
     assert "index.for.obj.addr" in body or re.search(
-        r"%index\.addr(?:\.\d+)? = alloca i64",
+        r"%index\.addr(?:\.\d+)? = alloca (?:i64|ptr)",
         body,
     ), body
     assert not re.search(
@@ -391,8 +377,10 @@ def test_nested_same_name_range_has_independent_induction_counters(tmp_path):
         r"%index\.range\.addr(?:\.\d+)?(?:\.0|\.phi)? = (?:alloca|phi) i64",
         body,
     )) == 2, body
+    # The visible target owns its own slot: a loop object slot, an exact
+    # i64 slot, or the entry-planned object slot of the local.
     assert "index.for.obj.addr" in body or re.search(
-        r"%index\.addr(?:\.\d+)? = alloca i64",
+        r"%index\.addr(?:\.\d+)? = alloca (?:i64|ptr)",
         body,
     ), body
 
@@ -450,14 +438,16 @@ def test_dyn_tuple_unpack_reuses_planned_exact_int_slot_with_valid_ir(tmp_path):
     )
     body = _function_body(ir_text, "probe")
     assert re.search(r"%index\.addr(?:\.\d+)? = alloca ptr", body), body
+    # Every value reaches the slot through a root operation, never a raw
+    # store; the unpacked element moves from its rooted operand.
     assert not re.search(
-        r"store\s+ptr\s+%(?:m\.int_unbox|unpack\.0)[^,]*,\s+ptr\s+%index\.addr",
+        r"store\s+ptr\s+(?!null\b)[^,]+,\s+ptr\s+%index\.addr",
         body,
     ), body
-    unpack_pos = body.index("%unpack.0")
-    next_unpack_pos = body.index("%unpack.1", unpack_pos + 1)
-    first_transfer = body[unpack_pos:next_unpack_pos]
-    assert "@pcc_gc_store_root" in first_transfer, first_transfer
+    assert re.search(
+        r"@pcc_gc_root_move\(ptr %index\.addr[\w.]*, ptr %unpack\.item\.operand",
+        body,
+    ), body
     verify_ir_text(ir_text)
 
 
@@ -556,7 +546,6 @@ def test_enumerate_i64_target_rebound_from_dyn_list_verifies_and_runs(
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         backend="self",
     )
     run = subprocess.run(
@@ -595,15 +584,6 @@ def test_for_target_owned_state_is_function_local(tmp_path):
     assert "ret.retain" in second, second
 
 
-def test_pipeline_init_rewriter_distinct_target_static_canary():
-    repo_root = Path(__file__).resolve().parents[2]
-    source = (repo_root / "pcc/frontends/python/pipeline_libpython.py").read_text(
-        encoding="utf-8"
-    )
-    assert "for init_call_index in init_call_lines:" in source
-    assert "for index in init_call_lines:" not in source
-
-
 def test_repeated_dict_iteration_reuses_one_native_object_target(tmp_path):
     """A copied dict and its typed source must agree on the target lane."""
     ir_text = _compile_to_ll(
@@ -622,6 +602,7 @@ def test_repeated_dict_iteration_reuses_one_native_object_target(tmp_path):
         "for_target_repeated_dict_iteration",
     )
     body = _function_body(ir_text, "names_after_refresh")
-    assert len(re.findall(r"%key\.for\.obj\.addr(?:\.\d+)? = alloca ptr", body)) == 1, body
-    assert "%key.addr" not in body, body
+    # One object slot carries ``key`` through both loops: the entry-planned
+    # local slot, or a loop object slot when the name had none.
+    assert re.findall(r"%key\.(?:for\.obj\.)?addr(?:\.\d+)? = alloca (\w+)", body) == ["ptr"], body
     assert body.count("@py_dict_keys") == 2, body

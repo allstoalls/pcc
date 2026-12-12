@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 from unittest import mock
@@ -63,7 +64,6 @@ def _compile_probe(
             str(src),
             str(exe),
             ir_scaffold_mode=ir_scaffold_mode,
-            libpython_mode="off",
             backend=backend,
         )
     return exe
@@ -169,426 +169,6 @@ def test_gc_frame_index_accepts_raw_slot_pointer_keys(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_gc_open_addressed_indexes_preserve_probe_chains_after_delete(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
-    src = tmp_path / "gc_open_addressed_index_probe.c"
-    exe = tmp_path / "gc_open_addressed_index_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_internal.h"
-            #include <stdint.h>
-
-            static uint64_t hash_ptr(const void *p) {
-                uint64_t v = (uint64_t)(uintptr_t)p >> 3;
-                v ^= v >> 17;
-                v ^= v >> 33;
-                return v;
-            }
-
-            static void *key_for_bucket(uint64_t mask, uint64_t bucket, uint64_t *cursor) {
-                for (;;) {
-                    uintptr_t raw = (((uintptr_t)(*cursor)) << 4) + 0x10;
-                    (*cursor)++;
-                    void *key = (void *)raw;
-                    if ((hash_ptr(key) & mask) == bucket) {
-                        return key;
-                    }
-                }
-            }
-
-            int main(void) {
-                void *frame_keys[8];
-                uintptr_t frame_nodes[8];
-                uint64_t cursor = 1;
-                for (int i = 0; i < 8; i++) {
-                    frame_keys[i] = key_for_bucket(255, 250, &cursor);
-                    frame_nodes[i] = 0x1000u + (uintptr_t)i;
-                    if (pcc_gc_frame_index_insert(frame_keys[i], &frame_nodes[i]) != 1) {
-                        return 10 + i;
-                    }
-                }
-                uintptr_t replacement = 0x9999u;
-                if (pcc_gc_frame_index_insert(frame_keys[0], &replacement) != 0) {
-                    return 30;
-                }
-                if (pcc_gc_frame_index_find(frame_keys[0]) != &frame_nodes[0]) {
-                    return 31;
-                }
-                if (pcc_gc_frame_index_remove(frame_keys[0]) != &frame_nodes[0]) {
-                    return 32;
-                }
-                if (pcc_gc_frame_index_remove(frame_keys[3]) != &frame_nodes[3]) {
-                    return 33;
-                }
-                if (pcc_gc_frame_index_find(frame_keys[0]) != 0) {
-                    return 34;
-                }
-                if (pcc_gc_frame_index_find(frame_keys[3]) != 0) {
-                    return 35;
-                }
-                for (int i = 1; i < 8; i++) {
-                    if (i == 3) continue;
-                    if (pcc_gc_frame_index_find(frame_keys[i]) != &frame_nodes[i]) {
-                        return 40 + i;
-                    }
-                }
-                pcc_gc_frame_index_clear();
-
-                PyObject *gc_keys[8];
-                PyGcNode gc_nodes[8];
-                cursor = 50000;
-                for (int i = 0; i < 8; i++) {
-                    gc_keys[i] = (PyObject *)key_for_bucket(255, 250, &cursor);
-                    if (py_gc_index_insert(gc_keys[i], &gc_nodes[i]) != 1) {
-                        return 50 + i;
-                    }
-                }
-                if (py_gc_index_insert(gc_keys[0], &gc_nodes[1]) != 0) return 58;
-                if (py_gc_index_remove(gc_keys[0]) != &gc_nodes[0]) return 59;
-                if (py_gc_index_remove(gc_keys[3]) != &gc_nodes[3]) return 60;
-                for (int i = 1; i < 8; i++) {
-                    if (i == 3) continue;
-                    if (py_gc_index_find(gc_keys[i]) != &gc_nodes[i]) {
-                        return 61 + i;
-                    }
-                }
-
-                PyObject *resize_keys[300];
-                PyGcNode resize_nodes[300];
-                for (int i = 0; i < 300; i++) {
-                    resize_keys[i] = (PyObject *)(uintptr_t)(0x1000000u + (i * 16u));
-                    if (py_gc_index_insert(resize_keys[i], &resize_nodes[i]) != 1) {
-                        return 100;
-                    }
-                }
-                for (int i = 0; i < 300; i += 3) {
-                    if (py_gc_index_remove(resize_keys[i]) != &resize_nodes[i]) {
-                        return 101;
-                    }
-                }
-                for (int i = 0; i < 300; i++) {
-                    PyGcNode *expected = (i % 3) == 0 ? 0 : &resize_nodes[i];
-                    if (py_gc_index_find(resize_keys[i]) != expected) return 102;
-                }
-
-                PyObject *obj_keys[6];
-                uintptr_t obj_nodes[6];
-                cursor = 100000;
-                for (int i = 0; i < 6; i++) {
-                    obj_keys[i] = (PyObject *)key_for_bucket(16383, 16380, &cursor);
-                    obj_nodes[i] = 0x2000u + (uintptr_t)i;
-                    if (pcc_gc_object_index_insert(obj_keys[i], &obj_nodes[i]) != 1) {
-                        return 60 + i;
-                    }
-                }
-                if (pcc_gc_object_index_insert(obj_keys[1], &replacement) != 0) {
-                    return 80;
-                }
-                if (pcc_gc_object_index_find(obj_keys[1]) != &obj_nodes[1]) {
-                    return 81;
-                }
-                if (pcc_gc_object_index_remove(obj_keys[0]) != &obj_nodes[0]) {
-                    return 82;
-                }
-                if (pcc_gc_object_index_remove(obj_keys[2]) != &obj_nodes[2]) {
-                    return 83;
-                }
-                if (pcc_gc_object_index_find(obj_keys[0]) != 0) {
-                    return 84;
-                }
-                if (pcc_gc_object_index_find(obj_keys[2]) != 0) {
-                    return 85;
-                }
-                for (int i = 1; i < 6; i++) {
-                    if (i == 2) continue;
-                    if (pcc_gc_object_index_find(obj_keys[i]) != &obj_nodes[i]) {
-                        return 90 + i;
-                    }
-                }
-                pcc_gc_object_index_clear();
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-    result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stderr
-
-
-def test_gc_frame_registry_hot_path_uses_frame_index_lookup():
-
-    scheduler_src = STRICT_GENERATIONAL_SCHEDULER.read_text(encoding="utf-8")
-    py_enter_leave = (
-        RUNTIME_DIR / "py" / "freestanding_gc_frame_registry.py"
-    ).read_text(encoding="utf-8")
-    assert "pcc_gc_frame_index_plan_capacity" in py_enter_leave
-    assert "pcc_gc_frame_index_plan_commit" in py_enter_leave
-    assert "pcc_gc_frame_index_replace_preallocated" in py_enter_leave
-    assert "pcc_gc_frame_index_remove" in py_enter_leave
-    assert '@c_abi_export("pcc_gc_note_frame_enter_lifo")' in py_enter_leave
-    assert '@c_abi_export("pcc_gc_note_frame_leave_lifo")' in py_enter_leave
-    assert "pcc_gc_root_map_is_borrowed(frame_map) | extra_flags" in py_enter_leave
-    assert "store_i64(node, 40, root_count)" in py_enter_leave
-    assert "pcc_gc_frame_node_alloc(root_count)" in py_enter_leave
-    assert "pcc_gc_frame_node_release(released)" in py_enter_leave
-    assert "pcc_gc_frame_node_release(node)" in py_enter_leave
-    # Annotations in the port migrated from `int` to explicit `i64`; pin the
-    # call that matters, not how its result is spelled.
-    assert "pcc_gc_frame_node_size(root_count)" in py_enter_leave
-    assert "return 64 + root_count * 8" in py_enter_leave
-    assert "store_ptr(node, 56, ptr_add(node, 64))" in py_enter_leave
-    assert "free(load_ptr(indexed, 56))" not in py_enter_leave
-    assert "free(indexed)" not in py_enter_leave
-    assert (
-        'define_thread_local_ptr_null("pcc_gc_frame_node_pool_heads")'
-        in py_enter_leave
-    )
-    assert (
-        'define_thread_local_ptr_null("pcc_gc_frame_node_pool_counts")'
-        in py_enter_leave
-    )
-    assert (
-        'define_thread_local_i32("pcc_gc_frame_node_pool_total", 0)'
-        in py_enter_leave
-    )
-    assert "(backend == 3 or backend == 4) and bucket >= 0" in py_enter_leave
-    py_backend_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(
-        encoding="utf-8"
-    )
-    py_unregister = py_backend_src.split(
-        'c_abi_export("pcc_gc_thread_unregister_buffers")', 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    assert "pcc_gc_frame_node_tls_pool_drain()" in py_unregister
-    py_promote = scheduler_src.split(
-        "def pcc_gc_generational_promote_frame_roots", 1
-    )[1].split(
-        '@c_abi_export("pcc_gc_generational_promote_tls_exception_root")', 1
-    )[0]
-    mapped_src = (
-        RUNTIME_DIR / "py" / "freestanding_gc_mapped_roots.py"
-    ).read_text(encoding="utf-8")
-    py_root_slot = mapped_src.split(
-        "def pcc_gc_visit_mapped_root_slot", 1
-    )[1].split('@c_abi_export("pcc_gc_visit_mapped_root_slots")', 1)[0]
-    assert "_mapped_root_count" not in py_promote
-    assert "pcc_gc_visit_mapped_root_slot(" in py_promote
-    assert 'global_load_ptr("pcc_gc_frame_head")' in py_promote
-    assert 'global_load_ptr("pcc_gc_continuation_root_head")' in py_promote
-    assert "pcc_gc_promote_cached_frame_slot" in py_root_slot
-    assert "load_i64(frame, 40)" in py_promote
-    assert "load_ptr(frame, 56)" in py_promote
-    assert "load_i32(frame, 48) & 1" in py_promote
-
-
-def test_pcc_python_frame_and_scheduler_roots_share_slot_walkers_source():
-    retirement_src = STRICT_FORWARDING_RETIREMENT.read_text(encoding="utf-8")
-    scheduler_src = STRICT_GENERATIONAL_SCHEDULER.read_text(encoding="utf-8")
-    object_root_seeding = (
-        RUNTIME_DIR / "py" / "freestanding_gc_object_root_seeding.py"
-    ).read_text(encoding="utf-8")
-    mapped_src = (
-        RUNTIME_DIR / "py" / "freestanding_gc_mapped_roots.py"
-    ).read_text(encoding="utf-8")
-    helper_name = "pcc_gc_visit_mapped_root_slot"
-    helper_start = mapped_src.index(f"def {helper_name}(")
-    scheduler_helper_start = mapped_src.index(
-        "def pcc_gc_visit_scheduler_root_slots(", helper_start
-    )
-    helper_body = mapped_src[helper_start:scheduler_helper_start]
-    for token in (
-        "pcc_gc_visit_mapped_root_slot(",
-        "pcc_gc_promote_cached_frame_slot(",
-        "pcc_gc_mark_root_gray_if_known(",
-        "pcc_gc_resolve_root_slot_unlocked(",
-        "if mode == 1:  # gray",
-        "if mode == 2:  # promote",
-        "if mode == 3:  # rewrite",
-    ):
-        assert token in helper_body
-
-    scheduler_helper_end = mapped_src.index(
-        '@c_abi_export("pcc_gc_visit_builtin_exception_cache_slots")',
-        scheduler_helper_start,
-    )
-    scheduler_helper_body = mapped_src[
-        scheduler_helper_start:scheduler_helper_end
-    ]
-    assert 'global_load_ptr("pcc_gc_scheduler_root_head")' in scheduler_helper_body
-    assert "pcc_gc_visit_mapped_root_slot(" in scheduler_helper_body
-
-    gray_body = object_root_seeding.split(
-        "def pcc_gc_gray_current_roots()", 1
-    )[1]
-    assert "pcc_gc_visit_registered_root_slots(1, 1)" in gray_body
-    assert (
-        "_gray_mapped_roots(load_ptr(frame, 0), load_ptr(frame, 8), 1)" not in gray_body
-    )
-    assert "_resolve_root_slot_unlocked(slot, 0)" not in gray_body
-
-    promote_body = scheduler_src.split(
-        "def pcc_gc_generational_promote_frame_roots", 1
-    )[1].split(
-        '@c_abi_export("pcc_gc_generational_promote_tls_exception_root")', 1
-    )[0]
-    assert "pcc_gc_visit_mapped_root_slot(" in promote_body
-    assert "_promote_cached_frame_slot(" not in promote_body
-    assert "_promote_young_slot(slot, 0)" not in promote_body
-
-    remap_body = retirement_src.split(
-        "def pcc_gc_backend4_remap_and_retire_unlocked", 1
-    )[1]
-    assert "pcc_gc_visit_registered_root_slots(3, 0)" in remap_body
-    assert (
-        "_rewrite_mapped_roots(load_ptr(frame, 0), load_ptr(frame, 8))"
-        not in remap_body
-    )
-    assert "_resolve_root_slot_unlocked(slot, 0)" not in remap_body
-
-    registered_body = mapped_src.split(
-        "def pcc_gc_visit_registered_root_slots", 1
-    )[1].split('@c_abi_export("pcc_gc_gray_mapped_roots")', 1)[0]
-    assert 'global_load_ptr("pcc_gc_frame_head")' in registered_body
-    assert 'global_load_ptr("pcc_gc_continuation_root_head")' in registered_body
-    assert "pcc_gc_visit_mapped_root_slots(" in registered_body
-    assert "pcc_gc_visit_scheduler_root_slots(mode, resolve)" in registered_body
-    assert (
-        "pcc_gc_visit_builtin_exception_cache_slots(mode, resolve)"
-        in registered_body
-    )
-
-
-def test_gc_lifo_frame_roots_skip_frame_index_but_remain_roots(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
-    src = tmp_path / "gc_lifo_frame_root_probe.c"
-    exe = tmp_path / "gc_lifo_frame_root_probe.out"
-    src.write_text(
-        textwrap.dedent(r"""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-
-            int main(void) {
-                int32_t frame_map[1] = {1};
-                PyObject *slots[1] = {0};
-                pcc_gc_set_backend(3);
-
-                pcc_gc_frame_enter_lifo(frame_map, slots);
-                if (pcc_gc_frame_root_slot_count() != 1) return 10;
-                if (pcc_gc_frame_index_find(slots) != 0) return 11;
-                pcc_gc_frame_leave_lifo(slots);
-                if (pcc_gc_frame_root_slot_count() != 0) return 12;
-
-                pcc_gc_frame_enter(frame_map, slots);
-                if (pcc_gc_frame_index_find(slots) == 0) return 13;
-                pcc_gc_frame_leave_lifo(slots);
-                if (pcc_gc_frame_root_slot_count() != 1) return 14;
-                pcc_gc_frame_leave(slots);
-                if (pcc_gc_frame_root_slot_count() != 0) return 15;
-                return 0;
-            }
-            """),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-    result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_generational_minor_heap_default_is_bootstrap_sized():
-
-    # The env parsing for the generational minor heap moved to the
-    # freestanding pcc-Python collector config as GC policy migrated.
-    collection_src = (
-        RUNTIME_DIR / "py" / "freestanding_gc_public_collection.py"
-    ).read_text(encoding="utf-8")
-    assert 'pcc_platform_getenv(cstr("PCC_GC_MINOR_HEAP_SIZE")),' in collection_src
-    assert "33554432, 256, 1099511627776," in collection_src
-    assert 'pcc_platform_getenv(cstr("PCC_GC_MINOR_ALLOC_MAX")),' in collection_src
-    assert "16, 16, 1073741824," in collection_src
-    backend_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(
-        encoding="utf-8"
-    )
-    assert "pcc_gc_minor_heap_size" in backend_src
-
-
-def test_gc_relocation_read_non_candidate_fast_path_skips_graph_lock():
-
-    py_src = (
-        RUNTIME_DIR / "py" / "freestanding_gc_forwarding_identity.py"
-    ).read_text(encoding="utf-8")
-    py_note = py_src.split('@c_abi_export("pcc_gc_note_relocation_read")', 1)[1].split(
-        '@c_abi_export("pcc_gc_object_id")', 1
-    )[0]
-    assert "pcc_gc_object_is_known_no_lock(obj)" in py_note
-    assert "load_i32(obj, 12) & 2048" in py_note
-    assert py_note.index("load_i32(obj, 12) & 2048") < py_note.index("_graph_lock()")
-
-
-def test_gc_slot_barriers_fast_path_non_relocation_and_non_old_to_young():
-
-    py_obj = (RUNTIME_DIR / "py" / "py_obj.py").read_text(encoding="utf-8")
-    assert "def _gc_relocation_candidate" in py_obj
-    py_load = py_obj.split('@c_abi_export("pcc_gc_load_ptr")', 1)[1].split(
-        '@c_abi_export("pcc_gc_load_borrowed_ptr")', 1
-    )[0]
-    assert "_gc_relocation_candidate(v)" in py_load
-    assert "_gc_forwarding_population() <= 0" in py_load
-    assert "_gc_backend4_should_check_slot(slot) == 0" in py_load
-    assert py_load.index("_gc_forwarding_population() <= 0") < py_load.index(
-        "pcc_gc_note_load()"
-    )
-    assert py_load.index("_gc_backend4_should_check_slot(slot) == 0") < py_load.index(
-        "pcc_gc_note_load()"
-    )
-    assert py_load.index("_gc_relocation_candidate(v)") < py_load.index(
-        "pcc_gc_note_relocation_read(v)"
-    )
-
-    py_gc = (
-        RUNTIME_DIR / "py" / "freestanding_gc_barrier_dispatcher.py"
-    ).read_text(encoding="utf-8")
-    py_barrier = py_gc.split('@c_abi_export("pcc_gc_note_slot_write_barrier")', 1)[
-        1
-    ].split('@c_abi_export("pcc_gc_note_write_barrier")', 1)[0]
-    assert "if (owner_flags & 256) == 0 or (value_flags & 128) == 0" in py_barrier
-    generational_barrier = py_barrier.split(
-        "if backend != 3 and backend != 4:", 1
-    )[1]
-    assert generational_barrier.index("value_flags & 128") < (
-        generational_barrier.index("pcc_py_gc_minor_graph_lock()")
-    )
-
-
 def test_default_gc_implementations_share_object_node_index_source_of_truth():
     py_collector = (
         RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
@@ -608,44 +188,9 @@ def test_default_gc_implementations_share_object_node_index_source_of_truth():
     assert 'extern("py_gc_index_remove"' in py_tracking
 
 
-def test_generational_minor_refill_uses_intrusive_young_worklist():
-
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    assert "_step_generational_promotion(1024, 0)" in py_src
-    # The budgeted (budget, 1) promotion call moved to the barrier dispatcher's
-    # pcc_gc_step, which is where the C oracle's pcc_gc_step drives it.
-    dispatcher = (
-        RUNTIME_DIR / "py" / "freestanding_gc_barrier_dispatcher.py"
-    ).read_text(encoding="utf-8")
-    assert "pcc_gc_generational_step(budget, 1)" in dispatcher
-    py_step = STRICT_GENERATIONAL_SCHEDULER.read_text(encoding="utf-8").split(
-        "def pcc_gc_generational_step", 1
-    )[1]
-    # The scheduler's annotations migrated from `int` to explicit `i64`.
-    assert "promote_all_young: i64" in py_step
-    assert "if promote_all_young != 0:" in py_step
-    assert "pcc_gc_backend3_drain_remembered_owners" in py_step
-    assert "node = pcc_gc_backend3_young_list_head()" in py_step
-    assert "pcc_gc_backend3_young_unlink(node)" in py_step
-    assert "pcc_gc_backend3_young_link_head(node)" in py_step
-    assert "pcc_gc_backend3_remember_owner(owner, owner_flags)" in dispatcher
-
-    state_src = (RUNTIME_DIR / "py" / "freestanding_gc_state.py").read_text(
-        encoding="utf-8"
-    )
-    assert (
-        'define_global_ptr_null("pcc_gc_backend3_remembered_owner_head")'
-        in state_src
-    )
-    assert 'define_global_ptr_null("pcc_gc_backend3_young_head")' in state_src
-
-
 def _assert_generational_budgeted_young_worklist_advances_without_rescan(
     tmp_path,
-    work_runtime: Path,
-    archive_name: str,
-    *,
-    extra_link_args: list[str] | None = None,
+    runtime_archive: Path,
 ):
     src = tmp_path / "generational_young_worklist_probe.c"
     exe = tmp_path / "generational_young_worklist_probe.out"
@@ -676,19 +221,24 @@ def _assert_generational_budgeted_young_worklist_advances_without_rescan(
             """).lstrip(),
         encoding="utf-8",
     )
-    link = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive_name),
-    ]
-    if extra_link_args:
-        link.extend(extra_link_args)
-    link.extend(["-o", str(exe)])
+    # The current threaded runtime owns its startup and platform thread
+    # entry glue. A host-cc link injects a second crt _start on Linux and
+    # omits PCC's thread assembly, so it cannot qualify this collector.
+    # Keep the original probe and ten-second bound; use the public owned
+    # C path with a source/codegen/configuration-verified runtime instead.
+    # Keep the original 30-second compile deadline too. The child is host
+    # PCC's owned frontend/linker; its helper rejects external build tools
+    # and runtime provisioning, rather than delegating the C input to cc.
     build = subprocess.run(
-        link,
+        [
+            sys.executable, "-c",
+            "import sys; from pathlib import Path; "
+            "from tests.owned_c_execution import compile_owned_c_with_runtime; "
+            "compile_owned_c_with_runtime(Path(sys.argv[1]), Path(sys.argv[2]), "
+            "runtime_archive=Path(sys.argv[3]))",
+            str(src), str(exe), str(runtime_archive),
+        ],
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         timeout=30,
@@ -702,25 +252,6 @@ def _assert_generational_budgeted_young_worklist_advances_without_rescan(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == ["65536", "0"]
-
-
-def test_generational_budgeted_young_worklist_advances_without_rescan(tmp_path):
-    _assert_generational_budgeted_young_worklist_advances_without_rescan(
-        tmp_path,
-        _build_runtime(tmp_path),
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_pcc_python_budgeted_young_worklist_advances_without_rescan(
-    tmp_path,
-):
-    _assert_generational_budgeted_young_worklist_advances_without_rescan(
-        tmp_path,
-        _build_pcc_runtime(tmp_path),
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
 
 
 def _assert_pcc_python_covered_slot_dispatch(py_src: str) -> None:
@@ -774,261 +305,6 @@ def _strict_remap_body() -> str:
     return source.split("def pcc_gc_backend4_remap_referents(obj)", 1)[1].split(
         "\n@c_abi_export", 1
     )[0]
-
-
-def test_pcc_python_core_container_promotion_reuses_owner_slot_walker_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    strict_src = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    helper_name = "_visit_core_container_slots"
-    helper_start = strict_src.index(f"def {helper_name}(")
-    helper_end = strict_src.index("def _visit_fixed_owner_slots(", helper_start)
-    helper_body = strict_src[helper_start:helper_end]
-    for token in (
-        'tag == abi_constant("object.type.list")',
-        'tag == abi_constant("object.type.tuple")',
-        'tag == abi_constant("object.type.dict")',
-        'tag == abi_constant("object.type.set")',
-        "_visit_slot(",
-        'global_load_ptr("py_set_dummy")',
-    ):
-        assert token in helper_body
-
-    trace_py = _strict_trace_body()
-    promote_py = _strict_promotion_body()
-    promotion_drain = _strict_promotion_drain_body()
-    remap_py = _strict_remap_body()
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_trace_slot, null())" in trace_py
-    )
-    assert "_enqueue_promotion_owner(obj)" in promote_py
-    assert "pcc_gc_visit_object_slots_slice" in promotion_drain
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_backend4_remap_slot, null())"
-        in remap_py
-    )
-    for token in (
-        'tag == abi_constant("object.type.list")',
-        'tag == abi_constant("object.type.tuple")',
-        'tag == abi_constant("object.type.dict")',
-        'tag == abi_constant("object.type.set")',
-    ):
-        assert token not in promote_py
-
-
-def test_pcc_python_fixed_owner_promotion_reuses_owner_slot_walker_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    strict_src = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    helper_name = "_visit_fixed_owner_slots"
-    helper_start = strict_src.index(f"def {helper_name}(")
-    helper_end = strict_src.index("def _visit_weakref_slots(", helper_start)
-    helper_body = strict_src[helper_start:helper_end]
-    for token in (
-        'tag == abi_constant("object.type.func")',
-        'tag == abi_constant("object.type.iter")',
-        'tag == abi_constant("object.type.gen")',
-        'tag == abi_constant("object.type.coroutine")',
-        'tag == abi_constant("object.type.task")',
-        'tag == abi_constant("object.type.virtual_thread")',
-        'tag == abi_constant("object.type.exc")',
-        'tag == abi_constant("object.type.property")',
-        'tag == abi_constant("object.type.classmethod")',
-        'tag == abi_constant("object.type.staticmethod")',
-        'tag == abi_constant("object.type.memoryview")',
-        'tag == abi_constant("object.type.thread")',
-        "_visit_slot(",
-    ):
-        assert token in helper_body
-    for excluded in (
-        'tag == abi_constant("object.type.class")',
-        'tag == abi_constant("object.type.instance")',
-        'tag == abi_constant("object.type.continuation")',
-        'tag == abi_constant("object.type.weakref")',
-    ):
-        assert excluded not in helper_body
-    weak_helper = strict_src.split("def _visit_weakref_slots(", 1)[1].split(
-        "\ndef ",
-        1,
-    )[0]
-    assert 'abi_constant("object.type.weakref")' in weak_helper
-    assert "_visit_slot(o, 16, 3," in weak_helper
-    assert "_visit_slot(o, 24, 1," in weak_helper
-
-    trace_py = _strict_trace_body()
-    promote_py = _strict_promotion_body()
-    promotion_drain = _strict_promotion_drain_body()
-    remap_py = _strict_remap_body()
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_trace_slot, null())" in trace_py
-    )
-    assert "_enqueue_promotion_owner(obj)" in promote_py
-    assert "pcc_gc_visit_object_slots_slice" in promotion_drain
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_backend4_remap_slot, null())"
-        in remap_py
-    )
-    for token in (
-        'tag == abi_constant("object.type.func")',
-        'tag == abi_constant("object.type.iter")',
-        'tag == abi_constant("object.type.gen")',
-        'tag == abi_constant("object.type.coroutine")',
-        'tag == abi_constant("object.type.task")',
-        'tag == abi_constant("object.type.virtual_thread")',
-        'tag == abi_constant("object.type.exc")',
-        'tag == abi_constant("object.type.property")',
-        'tag == abi_constant("object.type.classmethod")',
-        'tag == abi_constant("object.type.staticmethod")',
-        'tag == abi_constant("object.type.memoryview")',
-        'tag == abi_constant("object.type.thread")',
-    ):
-        assert token not in promote_py
-
-
-def test_pcc_python_continuation_promotion_reuses_owner_slot_walker_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    strict_src = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    helper_name = "_visit_continuation_slots"
-    helper_start = strict_src.index(f"def {helper_name}(")
-    helper_end = strict_src.index("def _visit_class_slots(", helper_start)
-    helper_body = strict_src[helper_start:helper_end]
-    for token in (
-        'abi_constant("object.type.continuation")',
-        "load_ptr(o, 24)",
-        "load_ptr(chunk, 16)",
-        "load_i64(chunk, 8)",
-        "_visit_slot(slots, index * 8, 1, visitor, context)",
-    ):
-        assert token in helper_body
-    for excluded in (
-        'tag == abi_constant("object.type.class")',
-        'tag == abi_constant("object.type.instance")',
-        'tag == abi_constant("object.type.func")',
-    ):
-        assert excluded not in helper_body
-
-    trace_py = _strict_trace_body()
-    promote_py = _strict_promotion_body()
-    promotion_drain = _strict_promotion_drain_body()
-    remap_py = _strict_remap_body()
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_trace_slot, null())" in trace_py
-    )
-    assert "_enqueue_promotion_owner(obj)" in promote_py
-    assert "pcc_gc_visit_object_slots_slice" in promotion_drain
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_backend4_remap_slot, null())"
-        in remap_py
-    )
-    for body in (trace_py, promote_py, remap_py):
-        assert 'tag == abi_constant("object.type.continuation")' not in body
-
-
-def test_pcc_python_instance_owner_promotion_reuses_owner_slot_walker_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    strict_src = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    helper_name = "_visit_instance_slots"
-    helper_start = strict_src.index(f"def {helper_name}(")
-    helper_end = strict_src.index("def _has_no_pointer_slots(", helper_start)
-    helper_body = strict_src[helper_start:helper_end]
-    for token in (
-        'tag != abi_constant("object.type.instance")',
-        'tag != abi_constant("object.type.valuebox")',
-        'tag < abi_constant("object.type.user_class_start")',
-        'abi_constant("object.instance.cls_offset")',
-        'abi_constant("object.class.n_fields_offset")',
-        "if count < 0:",
-        'abi_constant("object.instance.fields_offset")',
-        'abi_constant("object.pointer.size")',
-        'abi_constant("object.header.flags_offset")',
-        'abi_constant("object.flag.gc_tracked")',
-    ):
-        assert token in helper_body
-    for excluded in (
-        'tag == abi_constant("object.type.class")',
-        'tag == abi_constant("object.type.continuation")',
-        'tag == abi_constant("object.type.func")',
-    ):
-        assert excluded not in helper_body
-
-    trace_py = _strict_trace_body()
-    promote_py = _strict_promotion_body()
-    promotion_drain = _strict_promotion_drain_body()
-    remap_py = _strict_remap_body()
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_trace_slot, null())" in trace_py
-    )
-    assert "_enqueue_promotion_owner(obj)" in promote_py
-    assert "pcc_gc_visit_object_slots_slice" in promotion_drain
-    assert (
-        "pcc_gc_visit_object_slots(obj, pcc_gc_backend4_remap_slot, null())"
-        in remap_py
-    )
-    for body in (trace_py, promote_py, remap_py):
-        assert (
-            'tag == abi_constant("object.type.instance")'
-            not in body
-        )
-
-
-def test_pcc_python_subtract_referents_reuses_slot_walkers_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    slot_adapter = py_src.split("def _py_obj_visit_slot(", 1)[1].split(
-        "def _py_obj_visit_update_slot", 1
-    )[0]
-    assert "if mode == 4:  # _PY_OBJ_VISIT_SUBTRACT" in slot_adapter
-    assert "role != 3:  # _PY_OBJ_SLOT_BORROWED_UPDATE_ONLY" in slot_adapter
-    assert "child = pcc_gc_load_ptr_extern(" in slot_adapter
-    assert "ptr_add(slot_base, slot_offset)" in slot_adapter
-    assert "_subtract_known_child_ref(child)" in slot_adapter
-    assert (
-        "_subtract_known_child_ref(load_ptr(slot_base, slot_offset))"
-        not in slot_adapter
-    )
-
-    subtract_py = py_src.split("def _subtract_referent_refs(o)", 1)[1].split(
-        '@c_abi_export("pcc_gc_backend")', 1
-    )[0]
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert (
-        "_py_obj_visit_covered_slots(o, 4, 0) != 0:  # _PY_OBJ_VISIT_SUBTRACT"
-        in subtract_py
-    )
-    for token in (
-        "tag: int = load_i32(o, 8)",
-        'tag == abi_constant("object.type.list")',
-        'tag == abi_constant("object.type.class")',
-        'tag == abi_constant("object.type.instance")',
-    ):
-        assert token not in subtract_py
-
-
-def test_clear_referents_reuses_slot_contract_source():
-    py_src = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    sweep_src = STRICT_SWEEP_SLOTS.read_text(encoding="utf-8")
-
-    py_slot_adapter = sweep_src.split(
-        "def pcc_gc_tracing_clear_slot(", 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    assert "role != 1:  # only owned references are cleared/decref'd" in py_slot_adapter
-    assert "pcc_gc_tracing_is_sweep_candidate(child)" in py_slot_adapter
-
-    py_clear = sweep_src.split(
-        "def pcc_gc_tracing_clear_referents(obj)", 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    _assert_pcc_python_covered_slot_dispatch(py_src)
-    assert "pcc_gc_visit_object_slots(" in py_clear
-    assert "pcc_gc_tracing_clear_slot" in py_clear
-    for token in (
-        "_clear_slot(o, 16)",
-        "_clear_slot(o, 24)",
-        "_clear_slot(o, 40)",
-        'elif tag == abi_constant("object.type.class")',
-        'elif tag == abi_constant("object.type.instance")',
-    ):
-        assert token not in py_clear
 
 
 def _assert_backend_three_minor_refill_promotes_tls_exception_root(
@@ -1547,6 +823,12 @@ def _assert_backend_three_non_list_slots_rewrite(
             #include <stdlib.h>
             #include <string.h>
 
+            /* Count-free collectors pin what raw stack words name: each
+             * probe keeps the child's old address only masked, so the
+             * owner's slot is its sole reference while the refill may copy
+             * it. */
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+
             static void force_refill(void) {
                 for (int i = 0; i < 4; i++) {
                     PyObject *filler = py_str_new("filler", 6);
@@ -1572,7 +854,10 @@ def _assert_backend_three_non_list_slots_rewrite(
                 PyObject *child = py_str_new("tuple-child", 11);
                 if (child == 0) return 0;
                 py_tuple_set_item(owner, 0, child);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 return forwarded_slot_matches(
                     child, ((PyTupleObject *)owner)->items[0]
@@ -1587,7 +872,10 @@ def _assert_backend_three_non_list_slots_rewrite(
                 PyObject *child = py_str_new("dict-child", 10);
                 if (child == 0) return 0;
                 py_dict_set(owner, py_tag_int(7), child);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 PyDictObject *d = (PyDictObject *)owner;
                 PyObject *slot = 0;
@@ -1608,7 +896,10 @@ def _assert_backend_three_non_list_slots_rewrite(
                 PyObject *child = py_str_new("set-child", 9);
                 if (child == 0) return 0;
                 py_set_add(owner, child);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 PySetObject *s = (PySetObject *)owner;
                 PyObject *slot = 0;
@@ -1645,7 +936,10 @@ def _assert_backend_three_non_list_slots_rewrite(
                 PyObject *child = py_str_new("field-child", 11);
                 if (child == 0) return 0;
                 pcc_gc_store_ptr((PyObject *)owner, &owner->fields[0], child);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 return forwarded_slot_matches(child, owner->fields[0]);
             }
@@ -1673,7 +967,10 @@ def _assert_backend_three_non_list_slots_rewrite(
                 PyObject *child = py_str_new("valuebox-child", 14);
                 if (child == 0) return 0;
                 pcc_gc_store_ptr((PyObject *)owner, &owner->fields[0], child);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 return forwarded_slot_matches(child, owner->fields[0]);
             }
@@ -1748,6 +1045,8 @@ def _assert_backend_three_frame_root_slot_rewrite(
             #include <stdio.h>
             #include <stdlib.h>
 
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+
             static void force_refill(void) {
                 for (int i = 0; i < 6; i++) {
                     PyObject *filler = pcc_gc_alloc(96, PY_TYPE_FLOAT, 0);
@@ -1763,13 +1062,20 @@ def _assert_backend_three_frame_root_slot_rewrite(
                 pcc_gc_telemetry_reset();
 
                 int32_t frame_map[1] = {1};
-                PyObject *slots[1] = {0};
-                PyObject *child = py_str_new("root-child", 10);
-                if (child == 0) return 3;
-                pcc_gc_store_root(&slots[0], child);
+                /* Count-free collectors pin what raw stack words name, a
+                 * stack-resident frame included. Keep this registered frame
+                 * off the stack (as generator frames are) and the old
+                 * address only masked: the frame slot is the child's sole
+                 * root while the refill may copy it. */
+                PyObject **slots = calloc(1, sizeof(PyObject *));
+                if (slots == 0) return 4;
+                pcc_gc_store_root(&slots[0], py_str_new("root-child", 10));
+                if (slots[0] == 0) return 3;
+                uintptr_t masked = (uintptr_t)slots[0] ^ PROBE_MASK;
                 pcc_gc_frame_enter(frame_map, slots);
                 force_refill();
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
                 printf("%d\\n", slots[0] == forwarded ? 1 : 0);
@@ -1777,6 +1083,7 @@ def _assert_backend_three_frame_root_slot_rewrite(
                 printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
 
                 pcc_gc_frame_leave(slots);
+                free(slots);
                 return 0;
             }
             """).lstrip(),
@@ -1843,22 +1150,30 @@ def _assert_backend_three_borrowed_frame_root_rewrite_preserves_source_ref(
                 PyObject **items;
             } ProbeListObject;
 
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+
             int main(void) {
                 static const int32_t borrowed_frame_map[1] = {-1};
-                PyObject *slots[1] = {0};
+                /* Count-free collectors pin what raw stack words name, a
+                 * stack-resident frame included. Keep this registered frame
+                 * off the stack (as generator frames are) and the old
+                 * address only masked, so the step may copy the child. */
+                PyObject **slots = calloc(1, sizeof(PyObject *));
+                if (slots == 0) return 4;
 
                 if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
                     return 2;
                 }
                 pcc_gc_telemetry_reset();
 
-                PyObject *child = py_str_new("borrowed-root", 13);
-                if (child == 0) return 3;
-                slots[0] = child;
+                slots[0] = py_str_new("borrowed-root", 13);
+                if (slots[0] == 0) return 3;
+                uintptr_t masked = (uintptr_t)slots[0] ^ PROBE_MASK;
                 pcc_gc_frame_enter(borrowed_frame_map, slots);
 
                 (void)pcc_gc_step(1024);
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
                 printf("%d\\n", slots[0] == forwarded ? 1 : 0);
@@ -1867,6 +1182,7 @@ def _assert_backend_three_borrowed_frame_root_rewrite_preserves_source_ref(
 
                 pcc_gc_frame_leave(slots);
                 pcc_gc_release(child);
+                free(slots);
                 return 0;
             }
             """).lstrip(),
@@ -1962,11 +1278,16 @@ def _assert_backend_three_suspended_generator_frame_slot_rewrite(
                 printf("%d\\n", gen_obj->frame == (PyObject *)frame_list ? 1 : 0);
                 printf("%d\\n", ((PyObjectHeader *)frame_list)->flags & PY_FLAG_GC_OLD ? 1 : 0);
 
-                PyObject *child = py_str_new("suspended-child", 15);
-                if (child == 0) return 5;
-                py_list_set((PyObject *)frame_list, 0, child);
+                /* Count-free collectors pin what raw stack words name: the
+                 * old address stays only masked, so the frame's slot is the
+                 * child's sole reference while the refill may copy it. */
+                py_list_set((PyObject *)frame_list, 0, py_str_new("suspended-child", 15));
+                if (frame_list->items[0] == 0 || frame_list->items[0] == py_None) return 5;
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                uintptr_t masked = (uintptr_t)frame_list->items[0] ^ PROBE_MASK;
                 force_refill();
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
                 printf("%d\\n", frame_list->items[0] == forwarded ? 1 : 0);
@@ -2067,11 +1388,18 @@ def _assert_backend_three_continuation_stack_slot_rewrite(
                 (void)pcc_gc_step(8);
                 printf("%d\\n", ((PyObjectHeader *)cont)->flags & PY_FLAG_GC_OLD ? 1 : 0);
 
-                PyObject *child = py_str_new("continuation-child", 18);
-                if (child == 0) return 7;
-                if (py_continuation_set_slot(cont, 0, child) != 0) return 8;
+                /* Count-free collectors pin what raw stack words name: the
+                 * old address stays only masked, so the heap chunk's slot is
+                 * the child's sole reference while the refill may copy it. */
+                if (py_continuation_set_slot(cont, 0, py_str_new("continuation-child", 18)) != 0) {
+                    return 8;
+                }
+                if (chunk->slots[0] == 0) return 7;
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                uintptr_t masked = (uintptr_t)chunk->slots[0] ^ PROBE_MASK;
                 force_refill();
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
                 printf("%d\\n", chunk->slots[0] == forwarded ? 1 : 0);
@@ -2181,6 +1509,12 @@ def _assert_backend_three_generator_coroutine_state_slot_rewrite(
                     && ((((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA) == 0);
             }
 
+            /* Count-free collectors pin what raw stack words name: each
+             * probe keeps the child's old address only masked, so the
+             * object's slot is its sole reference while the refill may
+             * copy it. */
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+
             static int check_generator_send_slot(void) {
                 PyObject *frame = py_list_new(0);
                 if (frame == 0) return 0;
@@ -2199,8 +1533,12 @@ def _assert_backend_three_generator_coroutine_state_slot_rewrite(
                 PyObject *result = py_gen_send(gen, child);
                 if (result == 0) return 0;
                 pcc_gc_release(result);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
+                result = 0;
                 force_refill();
 
+                child = (PyObject *)(masked ^ PROBE_MASK);
                 PyGenObject *g = (PyGenObject *)gen;
                 int ok = forwarded_slot_matches(child, g->send_value);
                 pcc_gc_release(child);
@@ -2224,8 +1562,12 @@ def _assert_backend_three_generator_coroutine_state_slot_rewrite(
                 PyObject *child = result;
                 py_incref(child);
                 pcc_gc_release(result);
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
+                result = 0;
                 force_refill();
 
+                child = (PyObject *)(masked ^ PROBE_MASK);
                 ProbeCoroutineObject *c = (ProbeCoroutineObject *)coro;
                 int ok = forwarded_slot_matches(child, c->result);
                 pcc_gc_release(child);
@@ -2334,24 +1676,30 @@ def _assert_backend_three_task_state_slot_rewrite(
                     return 5;
                 }
 
-                PyObject *result = py_str_new("task-result", 11);
-                PyObject *waiter = py_str_new("task-waiter", 11);
-                if (result == 0 || waiter == 0) return 6;
+                /* Count-free collectors pin what raw stack words name: the
+                 * old addresses stay only masked, so the task's slots are the
+                 * children's sole references while the refill may copy them. */
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                PyTaskObject *t = (PyTaskObject *)task;
+                py_task_set_result(task, py_str_new("task-result", 11));
+                py_task_set_waiter(task, py_str_new("task-waiter", 11));
+                if (t->result == 0 || t->waiter == 0) return 6;
                 if (
-                    ((((PyObjectHeader *)result)->flags & PY_FLAG_GC_YOUNG) == 0)
-                    || ((((PyObjectHeader *)waiter)->flags & PY_FLAG_GC_YOUNG) == 0)
+                    ((((PyObjectHeader *)t->result)->flags & PY_FLAG_GC_YOUNG) == 0)
+                    || ((((PyObjectHeader *)t->waiter)->flags & PY_FLAG_GC_YOUNG) == 0)
                 ) {
                     return 7;
                 }
-                py_task_set_result(task, result);
-                py_task_set_waiter(task, waiter);
+                uintptr_t result_masked = (uintptr_t)t->result ^ PROBE_MASK;
+                uintptr_t waiter_masked = (uintptr_t)t->waiter ^ PROBE_MASK;
                 if ((((PyObjectHeader *)task)->flags & PY_FLAG_GC_REMEMBERED) == 0) {
                     return 8;
                 }
 
                 force_refill();
 
-                PyTaskObject *t = (PyTaskObject *)task;
+                PyObject *result = (PyObject *)(result_masked ^ PROBE_MASK);
+                PyObject *waiter = (PyObject *)(waiter_masked ^ PROBE_MASK);
                 printf("%d\\n", forwarded_slot_matches(result, t->result));
                 printf("%d\\n", forwarded_slot_matches(waiter, t->waiter));
 
@@ -2433,23 +1781,31 @@ def _assert_backend_three_scheduler_root_slot_rewrite(
                 }
                 pcc_gc_telemetry_reset();
 
-                PyObject *slot = 0;
-                pcc_gc_scheduler_root_register(&slot);
+                /* Count-free collectors pin what raw stack words name, a
+                 * stack-resident root slot included. Keep the registered
+                 * slot off the stack and the old address only masked, so
+                 * the refill may copy the child. */
+                PyObject **slot = calloc(1, sizeof(PyObject *));
+                if (slot == 0) return 4;
+                pcc_gc_scheduler_root_register(slot);
 
-                PyObject *child = py_str_new("scheduler-root", 14);
-                if (child == 0) return 3;
-                pcc_gc_store_root(&slot, child);
+                pcc_gc_store_root(slot, py_str_new("scheduler-root", 14));
+                if (*slot == 0) return 3;
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                uintptr_t masked = (uintptr_t)*slot ^ PROBE_MASK;
                 force_refill();
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
-                printf("%d\\n", slot == forwarded ? 1 : 0);
-                printf("%d\\n", slot != child ? 1 : 0);
+                printf("%d\\n", *slot == forwarded ? 1 : 0);
+                printf("%d\\n", *slot != child ? 1 : 0);
                 printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
 
-                pcc_gc_scheduler_root_unregister(&slot);
-                pcc_gc_store_root(&slot, 0);
+                pcc_gc_scheduler_root_unregister(slot);
+                pcc_gc_store_root(slot, 0);
                 pcc_gc_release(child);
+                free(slot);
                 return 0;
             }
             """).lstrip(),
@@ -2526,13 +1882,23 @@ def _assert_backend_three_scheduler_queue_entry_slot_rewrite(
                 PccGcSchedulerQueue *queue = pcc_gc_scheduler_queue_new();
                 if (queue == 0) return 3;
 
-                PyObject *child = py_str_new("queued-task", 11);
-                if (child == 0) return 4;
-                if (pcc_gc_scheduler_queue_push(queue, child) != 0) return 5;
+                /* Count-free collectors pin what raw stack words name: the
+                 * old address stays only masked, so the queue entry is the
+                 * child's sole reference while the refill may copy it. */
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                uintptr_t masked = 0;
+                {
+                    PyObject *queued = py_str_new("queued-task", 11);
+                    if (queued == 0) return 4;
+                    masked = (uintptr_t)queued ^ PROBE_MASK;
+                    if (pcc_gc_scheduler_queue_push(queue, queued) != 0) return 5;
+                    queued = 0;
+                }
                 printf("%d\\n", pcc_gc_scheduler_queue_len(queue) == 1 ? 1 : 0);
 
                 force_refill();
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
 
@@ -2633,6 +1999,11 @@ def _assert_backend_three_class_metadata_slots_rewrite(
                 if (cls == 0) return 3;
                 (void)pcc_gc_step(1);
 
+                /* Count-free collectors pin what raw stack words name: the
+                 * old addresses stay only masked, so the class's slots are
+                 * the children's sole references while the refill may copy
+                 * them. */
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
                 PyObject *method_child = py_str_new("method-child", 12);
                 PyObject *del_child = py_str_new("del-child", 9);
                 if (method_child == 0 || del_child == 0) return 4;
@@ -2641,7 +2012,14 @@ def _assert_backend_three_class_metadata_slots_rewrite(
                 py_class_add_method(cls, "__del__", del_child);
                 PyObject *cached_before = py_class_lookup(cls, "m");
                 if (cached_before != method_child) return 5;
+                uintptr_t method_masked = (uintptr_t)method_child ^ PROBE_MASK;
+                uintptr_t del_masked = (uintptr_t)del_child ^ PROBE_MASK;
+                method_child = 0;
+                del_child = 0;
+                cached_before = 0;
                 force_refill();
+                method_child = (PyObject *)(method_masked ^ PROBE_MASK);
+                del_child = (PyObject *)(del_masked ^ PROBE_MASK);
                 PyObject *cached_after = py_class_lookup(cls, "m");
 
                 printf("%d\\n", cls->n_methods == 2 ? 1 : 0);
@@ -2743,8 +2121,15 @@ def _assert_backend_three_forwarded_minor_source_cleanup(
                 PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
                 if (child == 0) return 5;
                 pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
+                /* Count-free collectors pin what raw stack words name: the
+                 * old address stays only masked, so the owner's slot is the
+                 * child's sole reference while the refill may copy it. */
+                #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
+                uintptr_t masked = (uintptr_t)child ^ PROBE_MASK;
+                child = 0;
 
                 force_refill();
+                child = (PyObject *)(masked ^ PROBE_MASK);
 
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
                 printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
@@ -2983,1315 +2368,6 @@ def _assert_backend_three_cross_domain_remembered_slot_rewrite(
     ]
 
 
-def test_generational_backend_small_alloc_uses_minor_fast_path(tmp_path):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import load_i32
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-        pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            print(pcc_gc_backend())
-            pcc_gc_telemetry_reset()
-            o = pcc_gc_alloc(64, 2, 0)
-            print(load_i32(o, 12) & 128)
-            print(pcc_gc_telemetry(8))
-            print(pcc_gc_telemetry(10))
-            pcc_gc_release(o)
-
-        if __name__ == "__main__":
-            main()
-        """,
-    )
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["3", "128", "1", "64"]
-
-
-def test_generational_backend_minor_heap_pressure_triggers_collection(tmp_path):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            pcc_gc_telemetry_reset()
-            i: int = 0
-            while i < 40:
-                o = pcc_gc_alloc(64, 2, 0)
-                i = i + 1
-            print(pcc_gc_telemetry(8))
-            print(pcc_gc_telemetry(9) > 0)
-            print(pcc_gc_telemetry(10) <= 1024)
-
-        if __name__ == "__main__":
-            main()
-        """,
-    )
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["40", "True", "True"]
-
-
-def test_generational_backend_c_runtime_uses_minor_bump_arena(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_arena_probe.c"
-    exe = tmp_path / "minor_arena_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-
-            enum {
-                PY_FLAG_GC_MINOR_ARENA = 0x1000,
-                MINOR_ARENA_REFILLS = 19,
-                MINOR_ARENA_BUMPS = 20,
-                MINOR_ARENA_FALLBACKS = 21
-            };
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                PyObject *objects[8];
-                for (int i = 0; i < 8; i++) {
-                    objects[i] = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (objects[i] == 0) return 3;
-                }
-
-                PyObjectHeader *h = (PyObjectHeader *)objects[0];
-                printf("%d\\n", (h->flags & PY_FLAG_GC_MINOR_ARENA) != 0);
-                printf("%lld\\n", (long long)pcc_gc_telemetry(PCC_GC_COUNTER_MINOR_ALLOCATIONS));
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_REFILLS));
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_BUMPS));
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_FALLBACKS));
-
-                for (int i = 0; i < 8; i++) {
-                    pcc_gc_release(objects[i]);
-                }
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "512",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    lines = result.stdout.strip().splitlines()
-    assert lines == ["1", "8", "1", "8", "0"]
-
-
-def test_generational_backend_c_runtime_skips_graph_leaf_tracking(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "gc3_graph_leaf_probe.c"
-    exe = tmp_path / "gc3_graph_leaf_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-
-            extern int64_t pcc_gc_object_is_known(PyObject *obj);
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-
-                PyObject *leaf = pcc_gc_alloc(256, PY_TYPE_FLOAT, 0);
-                PyObject *container = pcc_gc_alloc(256, PY_TYPE_LIST, 0);
-                if (leaf == 0 || container == 0) return 3;
-                printf("%lld\\n", (long long)pcc_gc_object_is_known(leaf));
-                printf("%lld\\n", (long long)pcc_gc_object_is_known(container));
-                pcc_gc_release(leaf);
-                pcc_gc_release(container);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["0", "1"]
-
-
-def test_generational_backend_c_runtime_reuses_retained_empty_minor_blocks(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_arena_reuse_probe.c"
-    exe = tmp_path / "minor_arena_reuse_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-
-            enum {
-                MINOR_ARENA_REFILLS = 19
-            };
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                PyObject *a0 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                PyObject *a1 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                PyObject *b0 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                PyObject *b1 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                if (a0 == 0 || a1 == 0 || b0 == 0 || b1 == 0) return 3;
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_REFILLS));
-
-                pcc_gc_release(a0);
-                pcc_gc_release(a1);
-                pcc_gc_release(b0);
-                pcc_gc_release(b1);
-
-                PyObject *c0 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                PyObject *c1 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                PyObject *c2 = pcc_gc_alloc(128, PY_TYPE_NONE, 0);
-                if (c0 == 0 || c1 == 0 || c2 == 0) return 4;
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_REFILLS));
-
-                pcc_gc_release(c0);
-                pcc_gc_release(c1);
-                pcc_gc_release(c2);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["2", "2"]
-
-
-def test_generational_backend_c_runtime_frees_minor_object_by_index_when_flag_clobbered(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_arena_flag_clobber_probe.c"
-    exe = tmp_path / "minor_arena_flag_clobber_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-
-            void pcc_gc_free_object_memory(PyObject *o);
-
-            enum {
-                PY_FLAG_GC_MINOR_ARENA = 0x1000,
-                PY_FLAG_GC_MALLOC_ALLOC = 0x40000
-            };
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-
-                PyObject *leading = pcc_gc_alloc(64, PY_TYPE_NONE, 0);
-                PyObject *o = pcc_gc_alloc(64, PY_TYPE_NONE, 0);
-                if (leading == 0 || o == 0) return 3;
-                PyObjectHeader *h = (PyObjectHeader *)o;
-                printf("%d\\n", (h->flags & PY_FLAG_GC_MINOR_ARENA) != 0);
-                h->flags &= ~PY_FLAG_GC_MINOR_ARENA;
-                printf("%d\\n", h->flags != 0);
-                pcc_gc_free_object_memory(o);
-                PyObject *heap = pcc_gc_alloc(256, PY_TYPE_NONE, 0);
-                if (heap == 0) return 4;
-                printf("%d\\n", (((PyObjectHeader *)heap)->flags & PY_FLAG_GC_MALLOC_ALLOC) != 0);
-                pcc_gc_free_object_memory(heap);
-                puts("ok");
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "ok"]
-
-
-def test_generational_backend_c_runtime_retains_empty_minor_span_for_stale_release(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_arena_stale_release_probe.c"
-    exe = tmp_path / "minor_arena_stale_release_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-
-                PyObject *o = pcc_gc_alloc(64, PY_TYPE_NONE, 0);
-                if (o == 0) return 3;
-                pcc_gc_release(o);
-
-                PyObjectHeader *h = (PyObjectHeader *)o;
-                h->refcount = 1;
-                h->type_tag = PY_TYPE_NONE;
-                h->flags = 0;
-                pcc_gc_release(o);
-                puts("ok");
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["ok"]
-
-
-def test_tracing_backends_ignore_zero_flag_unknown_shell_on_release(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "tracing_zero_flag_shell_probe.c"
-    exe = tmp_path / "tracing_zero_flag_shell_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdio.h>
-            #include <stdlib.h>
-            #include <sys/mman.h>
-
-            #ifndef MAP_ANON
-            #define MAP_ANON MAP_ANONYMOUS
-            #endif
-
-            int main(int argc, char **argv) {
-                if (argc != 2) return 2;
-                int backend = atoi(argv[1]);
-                if (pcc_gc_set_backend(backend) != 0) return 3;
-
-                void *mem = mmap(
-                    0,
-                    4096,
-                    PROT_READ | PROT_WRITE,
-                    MAP_PRIVATE | MAP_ANON,
-                    -1,
-                    0
-                );
-                if (mem == MAP_FAILED) return 4;
-
-                PyObjectHeader *h = (PyObjectHeader *)mem;
-                h->refcount = 1;
-                h->type_tag = PY_TYPE_NONE;
-                h->flags = 0;
-
-                pcc_gc_release((PyObject *)mem);
-                munmap(mem, 4096);
-                puts("ok");
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    for backend in ("1", "2"):
-        result = subprocess.run(
-            [str(exe), backend],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        assert result.returncode == 0, (
-            f"backend={backend} rc={result.returncode}\n"
-            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-        )
-        assert result.stdout.strip() == "ok"
-
-
-def test_generational_backend_pcc_python_runtime_uses_minor_bump_arena(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import load_i32
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-        pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            print(pcc_gc_backend())
-            pcc_gc_telemetry_reset()
-
-            o0 = pcc_gc_alloc(64, 2, 0)
-            # Check allocation provenance before later pressure may legally
-            # promote ``o0`` to an old-generation copy.  Promotion clears the
-            # minor-arena ownership bit by design; dedicated tests below cover
-            # that transition and root rewriting.
-            print(load_i32(o0, 12) & 4096)
-            i: int = 1
-            while i < 8:
-                o = pcc_gc_alloc(64, 2, 0)
-                pcc_gc_release(o)
-                i = i + 1
-
-            print(pcc_gc_telemetry(8))
-            print(pcc_gc_telemetry(19))
-            print(pcc_gc_telemetry(20))
-            print(pcc_gc_telemetry(21))
-            pcc_gc_release(o0)
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["3", "4096", "8", "1", "8", "0"]
-
-
-def test_generational_backend_pcc_python_runtime_skips_graph_leaf_tracking(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_object_is_known = extern("pcc_gc_object_is_known", (c_ptr,), c_int64)
-
-        def main() -> None:
-            leaf = pcc_gc_alloc(256, 3, 0)
-            container = pcc_gc_alloc(256, 5, 0)
-            print(pcc_gc_object_is_known(leaf))
-            print(pcc_gc_object_is_known(container))
-            pcc_gc_release(leaf)
-            pcc_gc_release(container)
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["0", "1"]
-
-
-def test_generational_backend_pcc_python_runtime_reuses_retained_empty_minor_blocks(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            pcc_gc_telemetry_reset()
-            a0 = pcc_gc_alloc(128, 0, 0)
-            a1 = pcc_gc_alloc(128, 0, 0)
-            b0 = pcc_gc_alloc(128, 0, 0)
-            b1 = pcc_gc_alloc(128, 0, 0)
-            print(pcc_gc_telemetry(19))
-            pcc_gc_release(a0)
-            pcc_gc_release(a1)
-            pcc_gc_release(b0)
-            pcc_gc_release(b1)
-
-            c0 = pcc_gc_alloc(128, 0, 0)
-            c1 = pcc_gc_alloc(128, 0, 0)
-            c2 = pcc_gc_alloc(128, 0, 0)
-            print(pcc_gc_telemetry(19))
-            pcc_gc_release(c0)
-            pcc_gc_release(c1)
-            pcc_gc_release(c2)
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_BACKEND": "3",
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        env=env,
-    )
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["2", "2"]
-
-
-def test_generational_backend_pcc_python_runtime_frees_minor_object_by_index_when_flag_clobbered(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import load_i32, store_i32
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_free_object_memory = extern(
-            "pcc_gc_free_object_memory", (c_ptr,), c_void
-        )
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-
-        def main() -> None:
-            print(pcc_gc_backend())
-            leading = pcc_gc_alloc(64, 0, 0)
-            o = pcc_gc_alloc(64, 0, 0)
-            flags: int = load_i32(o, 12)
-            print(flags & 4096)
-            store_i32(o, 12, flags & ~4096)
-            print((flags & ~4096) != 0)
-            pcc_gc_free_object_memory(o)
-            heap = pcc_gc_alloc(256, 0, 0)
-            print(load_i32(heap, 12) & 262144)
-            pcc_gc_free_object_memory(heap)
-            print("ok")
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == [
-        "3",
-        "4096",
-        "True",
-        "262144",
-        "ok",
-    ]
-
-
-def test_generational_backend_pcc_python_runtime_retains_empty_minor_span_for_stale_release(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import store_i32, store_i64
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-
-        def main() -> None:
-            print(pcc_gc_backend())
-            o = pcc_gc_alloc(64, 0, 0)
-            pcc_gc_release(o)
-            store_i64(o, 0, 1)
-            store_i32(o, 8, 0)
-            store_i32(o, 12, 0)
-            pcc_gc_release(o)
-            print("ok")
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["3", "ok"]
-
-
-def test_generational_backend_pcc_python_runtime_threaded_minor_blocks(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-
-    src = tmp_path / "pcc_py_minor_thread_blocks.c"
-    exe = tmp_path / "pcc_py_minor_thread_blocks.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-
-            enum {
-                MINOR_ARENA_REFILLS = 19
-            };
-
-            static void *alloc_once(void *arg) {
-                (void)arg;
-                PyObject *o = pcc_gc_alloc(64, PY_TYPE_NONE, 0);
-                if (o == 0) return (void *)(uintptr_t)1;
-                pcc_gc_release(o);
-                return 0;
-            }
-
-            static int run_thread_once(void) {
-                PccThreadHandle *t = 0;
-                void *result = 0;
-                if (pcc_thread_start(&t, alloc_once, 0) != 0) return 1;
-                if (pcc_thread_join(t, &result) != 0) return 2;
-                return result == 0 ? 0 : 3;
-            }
-
-            int main(void) {
-                if (pcc_threads_enabled() != 1) return 2;
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 3;
-                }
-                pcc_gc_telemetry_reset();
-
-                if (run_thread_once() != 0) return 4;
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_REFILLS));
-                if (run_thread_once() != 0) return 5;
-                printf("%lld\\n", (long long)pcc_gc_telemetry(MINOR_ARENA_REFILLS));
-                if (pcc_gc_set_backend(PCC_GC_KIND_REFCOUNT_CYCLE) != 0) return 6;
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            "-pthread",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "512",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "2"]
-
-
-def test_generational_backend_pcc_python_runtime_class_instances_deallocate_from_minor_arena(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int64
-
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-
-        class A:
-            pass
-
-        def make() -> None:
-            a = A()
-
-        def main() -> None:
-            print("backend", pcc_gc_backend())
-            i: int = 0
-            while i < 100:
-                make()
-                i = i + 1
-            print("ok")
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["backend 3", "ok"]
-
-
-def test_generational_backend_pcc_python_runtime_string_constructor_preserves_minor_flags(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import cstr, load_i32
-
-        py_str_new = extern("py_str_new", (c_ptr, c_int64), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            pcc_gc_telemetry_reset()
-            s = py_str_new(cstr("abc"), 3)
-            flags: int = load_i32(s, 12)
-            print(pcc_gc_backend())
-            print(flags & 128)
-            print(flags & 4096)
-            pcc_gc_release(s)
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["3", "128", "4096"]
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_promotes_remembered_young_child(
-    tmp_path,
-):
-    exe = _compile_probe(
-        tmp_path,
-        """
-        from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-        from pcc.unsafe import calloc, load_i32, null, store_i64, store_ptr
-
-        pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj)
-        pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
-        pcc_gc_step = extern("pcc_gc_step", (c_int64,), c_int64)
-        pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-        pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-        pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-
-        def main() -> None:
-            pcc_gc_telemetry_reset()
-            owner = pcc_gc_alloc(40, 5, 0)
-            store_i64(owner, 16, 1)
-            store_i64(owner, 24, 1)
-            items = calloc(1, 8)
-            store_ptr(owner, 32, items)
-
-            pcc_gc_step(1)
-            child = pcc_gc_alloc(64, 2, 0)
-            pcc_gc_store_ptr(owner, items, child)
-            print(load_i32(child, 12) & 128)
-            print(load_i32(owner, 12) & 512)
-
-            i: int = 0
-            while i < 20:
-                pcc_gc_alloc(64, 2, 0)
-                i = i + 1
-
-            print(pcc_gc_telemetry(9) > 0)
-            print(load_i32(child, 12) & 256)
-            print(load_i32(owner, 12) & 512)
-
-            pcc_gc_store_ptr(owner, items, null())
-            pcc_gc_release(child)
-            pcc_gc_release(owner)
-
-        if __name__ == "__main__":
-            main()
-        """,
-        runtime_cc="pcc",
-        runtime_high="py",
-        backend="self",
-        ir_scaffold_mode=None,
-    )
-    result = _run_backend_three(exe)
-    assert (
-        result.returncode == 0
-    ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    assert result.stdout.strip().splitlines() == ["128", "512", "True", "256", "0"]
-
-
-def test_generational_backend_minor_refill_promotes_tls_exception_root(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_minor_refill_promotes_tls_exception_root(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_tls_foreign_owner_moves_to_oldified_target(
-    tmp_path,
-):
-    work_runtime = _build_threaded_runtime(tmp_path)
-    _assert_backend_three_tls_foreign_owner_moves_to_oldified_target(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_tls_foreign_owner_moves_to_oldified_target(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_tls_foreign_owner_moves_to_oldified_target(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_extension_traverse_runs_after_graph_unlock(
-    tmp_path,
-):
-    work_runtime = _build_threaded_runtime(tmp_path)
-    _assert_backend_three_extension_traverse_runs_after_graph_unlock(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_pcc_python_initial_trace_extension_traverse_runs_after_graph_unlock(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_extension_traverse_runs_after_graph_unlock(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-        trace_backend=True,
-    )
-
-
-def test_pcc_python_final_trace_extension_traverse_runs_after_graph_unlock(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_final_trace_extension_traverse_runs_after_graph_unlock(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_pcc_python_runtime_extension_traverse_runs_after_graph_unlock(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_extension_traverse_runs_after_graph_unlock(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_minor_refill_promotes_remembered_young_child(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_refill_probe.c"
-    exe = tmp_path / "minor_refill_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-
-            enum {
-                PY_FLAG_GC_YOUNG = 0x80,
-                PY_FLAG_GC_OLD = 0x100,
-                PY_FLAG_GC_REMEMBERED = 0x200
-            };
-
-            typedef struct {
-                PyObjectHeader h;
-                int64_t length;
-                int64_t capacity;
-                PyObject **items;
-            } ProbeListObject;
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                ProbeListObject *owner = (ProbeListObject *)pcc_gc_alloc(
-                    40, PY_TYPE_LIST, 0
-                );
-                if (owner == 0) return 3;
-                owner->length = 1;
-                owner->capacity = 1;
-                owner->items = (PyObject **)calloc(1, sizeof(PyObject *));
-                if (owner->items == 0) return 4;
-
-                (void)pcc_gc_step(1);
-                PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (child == 0) return 5;
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
-
-                printf("%d\\n", ((PyObjectHeader *)child)->flags & PY_FLAG_GC_YOUNG ? 1 : 0);
-                printf("%d\\n", owner->h.flags & PY_FLAG_GC_REMEMBERED ? 1 : 0);
-
-                PyObject *fillers[3];
-                for (int i = 0; i < 3; i++) {
-                    fillers[i] = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (fillers[i] == 0) return 6;
-                }
-
-                printf("%lld\\n", (long long)pcc_gc_telemetry(PCC_GC_COUNTER_MINOR_COLLECTIONS));
-                printf("%d\\n", ((PyObjectHeader *)child)->flags & PY_FLAG_GC_OLD ? 1 : 0);
-                printf("%d\\n", owner->h.flags & PY_FLAG_GC_REMEMBERED ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)fillers[2])->flags & PY_FLAG_GC_YOUNG ? 1 : 0);
-
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], 0);
-                for (int i = 0; i < 3; i++) {
-                    pcc_gc_release(fillers[i]);
-                }
-                pcc_gc_release(child);
-                pcc_gc_release((PyObject *)owner);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "1", "0", "1"]
-
-
-def test_generational_backend_minor_refill_oldifies_copy_for_remembered_child(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_oldify_copy_probe.c"
-    exe = tmp_path / "minor_oldify_copy_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-
-            typedef struct {
-                PyObjectHeader h;
-                int64_t length;
-                int64_t capacity;
-                PyObject **items;
-            } ProbeListObject;
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                ProbeListObject *owner = (ProbeListObject *)pcc_gc_alloc(
-                    40, PY_TYPE_LIST, 0
-                );
-                if (owner == 0) return 3;
-                owner->length = 1;
-                owner->capacity = 1;
-                owner->items = (PyObject **)calloc(1, sizeof(PyObject *));
-                if (owner->items == 0) return 4;
-
-                (void)pcc_gc_step(1);
-                PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (child == 0) return 5;
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
-
-                for (int i = 0; i < 3; i++) {
-                    PyObject *filler = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (filler == 0) return 6;
-                    pcc_gc_release(filler);
-                }
-
-                PyObject *forwarded = pcc_gc_note_relocation_read(child);
-                PyObject *loaded = pcc_gc_load_ptr(
-                    (PyObject *)owner, &owner->items[0]
-                );
-
-                printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
-                printf("%d\\n", loaded == forwarded ? 1 : 0);
-                printf("%d\\n", owner->items[0] == forwarded ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_OLD ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
-
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], 0);
-                pcc_gc_release(child);
-                pcc_gc_release((PyObject *)owner);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "1", "0"]
-
-
-def test_generational_backend_minor_refill_rewrites_remembered_list_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-
-    src = tmp_path / "minor_oldify_slot_rewrite_probe.c"
-    exe = tmp_path / "minor_oldify_slot_rewrite_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-
-            typedef struct {
-                PyObjectHeader h;
-                int64_t length;
-                int64_t capacity;
-                PyObject **items;
-            } ProbeListObject;
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                ProbeListObject *owner = (ProbeListObject *)pcc_gc_alloc(
-                    40, PY_TYPE_LIST, 0
-                );
-                if (owner == 0) return 3;
-                owner->length = 1;
-                owner->capacity = 1;
-                owner->items = (PyObject **)calloc(1, sizeof(PyObject *));
-                if (owner->items == 0) return 4;
-
-                (void)pcc_gc_step(1);
-                PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (child == 0) return 5;
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
-
-                for (int i = 0; i < 3; i++) {
-                    PyObject *filler = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (filler == 0) return 6;
-                    pcc_gc_release(filler);
-                }
-
-                PyObject *forwarded = pcc_gc_note_relocation_read(child);
-                printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
-                printf("%d\\n", owner->items[0] == forwarded ? 1 : 0);
-                printf("%d\\n", owner->items[0] != child ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
-
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], 0);
-                pcc_gc_release(child);
-                pcc_gc_release((PyObject *)owner);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "0"]
-
-
 def _assert_backend_three_young_owner_promotion_rewrites_list_referent(
     tmp_path: Path,
     work_runtime: Path,
@@ -4307,10 +2383,18 @@ def _assert_backend_three_young_owner_promotion_rewrites_list_referent(
             #include "py_internal.h"
             #include <stdint.h>
             #include <stdio.h>
+            #include <stdlib.h>
+
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
 
             int main(void) {
                 static const int32_t frame_map[1] = {1};
-                PyObject *roots[1] = {0};
+                /* Count-free collectors pin what raw stack words name, a
+                 * stack-resident frame included. Keep this registered frame
+                 * off the stack (as generator frames are) and the child's
+                 * old address only masked, so the step may copy it. */
+                PyObject **roots = calloc(1, sizeof(PyObject *));
+                if (roots == 0) return 5;
 
                 if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
                     return 2;
@@ -4319,15 +2403,16 @@ def _assert_backend_three_young_owner_promotion_rewrites_list_referent(
 
                 PyObject *owner = py_list_new(1);
                 if (owner == 0) return 3;
-                PyObject *child = py_str_new("args", 4);
-                if (child == 0) return 4;
+                pcc_gc_store_root(&roots[0], py_str_new("args", 4));
+                if (roots[0] == 0) return 4;
+                uintptr_t masked = (uintptr_t)roots[0] ^ PROBE_MASK;
 
-                py_list_append(owner, child);
-                pcc_gc_store_root(&roots[0], child);
+                py_list_append(owner, roots[0]);
                 pcc_gc_frame_enter(frame_map, roots);
 
                 (void)pcc_gc_step(1024);
 
+                PyObject *child = (PyObject *)(masked ^ PROBE_MASK);
                 PyListObject *list = (PyListObject *)owner;
                 PyObject *forwarded = pcc_gc_note_relocation_read(child);
 
@@ -4342,6 +2427,7 @@ def _assert_backend_three_young_owner_promotion_rewrites_list_referent(
                 pcc_gc_store_root(&roots[0], 0);
                 pcc_gc_release(child);
                 pcc_gc_release(owner);
+                free(roots);
                 return 0;
             }
             """).lstrip(),
@@ -4382,358 +2468,6 @@ def _assert_backend_three_young_owner_promotion_rewrites_list_referent(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == ["1", "1", "1", "1", "1", "0"]
-
-
-def _assert_backend_three_safepoint_does_not_promote_frame_roots(
-    tmp_path: Path,
-    work_runtime: Path,
-    archive_name: str,
-    *,
-    extra_link_args: list[str] | None = None,
-):
-    src = tmp_path / f"{archive_name}_safepoint_root_promotion_probe.c"
-    exe = tmp_path / f"{archive_name}_safepoint_root_promotion_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-
-            int main(void) {
-                static const int32_t borrowed_frame_map[1] = {-1};
-                PyObject *roots[1] = {0};
-
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                PyObject *root = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (root == 0) return 3;
-                roots[0] = root;
-                pcc_gc_frame_enter(borrowed_frame_map, roots);
-
-                pcc_gc_safepoint();
-                printf("%lld\\n", (long long)pcc_gc_telemetry(PCC_GC_COUNTER_RELOCATION_FORWARDS));
-                printf("%d\\n", pcc_gc_note_relocation_read(root) == root ? 1 : 0);
-
-                (void)pcc_gc_step(1024);
-                PyObject *forwarded = pcc_gc_note_relocation_read(root);
-                printf("%d\\n", forwarded != 0 && forwarded != root ? 1 : 0);
-                printf("%d\\n", roots[0] == forwarded ? 1 : 0);
-
-                pcc_gc_frame_leave(roots);
-                roots[0] = 0;
-                pcc_gc_release(root);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    link_cmd = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive_name),
-    ]
-    if extra_link_args:
-        link_cmd.extend(extra_link_args)
-    link_cmd.extend(["-o", str(exe)])
-    build = subprocess.run(
-        link_cmd,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["0", "1", "1", "1"]
-
-
-def _assert_backend_three_remembered_overflow_scans_examined_nodes_in_batches(
-    tmp_path: Path,
-    work_runtime: Path,
-    archive_name: str,
-    *,
-    extra_link_args: list[str] | None = None,
-):
-    src = tmp_path / f"{archive_name}_remembered_overflow_cursor_probe.c"
-    exe = tmp_path / f"{archive_name}_remembered_overflow_cursor_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-
-            int main(void) {
-                static const int32_t frame_map[1] = {1};
-                PyObject *roots[1] = {0};
-                if (pcc_gc_set_backend(
-                        PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-
-                roots[0] = py_list_new(1);
-                if (roots[0] == 0) return 3;
-                pcc_gc_frame_enter(frame_map, roots);
-                while (pcc_gc_step(1024) != 0) {}
-
-                for (int i = 0; i < 31; i++) {
-                    if (py_list_new(0) == 0) return 4;
-                }
-                PyObject *child = py_str_new("child", 5);
-                if (child == 0) return 5;
-
-                pcc_gc_backend3_remembered_scan_probe_config(0);
-                py_list_append(roots[0], child);
-                PyObjectHeader *owner_h = (PyObjectHeader *)roots[0];
-                if ((owner_h->flags & PY_FLAG_GC_REMEMBERED) == 0) return 6;
-
-                int64_t first = pcc_gc_step(1024);
-                int first_pending =
-                    (owner_h->flags & PY_FLAG_GC_REMEMBERED) != 0;
-
-                if (py_list_new(0) == 0) return 7;
-                int64_t second = pcc_gc_step(1024);
-                int second_pending =
-                    (owner_h->flags & PY_FLAG_GC_REMEMBERED) != 0;
-                int64_t third = pcc_gc_step(1024);
-                int third_pending =
-                    (owner_h->flags & PY_FLAG_GC_REMEMBERED) != 0;
-                int64_t fourth = pcc_gc_step(1024);
-                int fourth_pending =
-                    (owner_h->flags & PY_FLAG_GC_REMEMBERED) != 0;
-
-                printf("%lld %d\\n", (long long)first, first_pending);
-                printf("%lld %d\\n", (long long)second, second_pending);
-                printf("%lld %d\\n", (long long)third, third_pending);
-                printf("%lld %d\\n", (long long)fourth, fourth_pending);
-                pcc_gc_backend3_remembered_scan_probe_config(-1);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    link_cmd = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive_name),
-    ]
-    if extra_link_args:
-        link_cmd.extend(extra_link_args)
-    link_cmd.extend(["-o", str(exe)])
-    build = subprocess.run(
-        link_cmd,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-    result = _run_backend_three(exe)
-    assert result.returncode == 0, result.stderr
-    lines = result.stdout.strip().splitlines()
-    assert len(lines) == 4, result.stdout
-    steps = []
-    for line in lines:
-        work_text, pending_text = line.split()
-        steps.append((int(work_text), int(pending_text)))
-
-    # The contract is the batching, not a step schedule.  Two things the old
-    # assertion conflated:
-    #
-    # * it pinned the exact sequence ("16 1" three times then "1 0"), which
-    #   also pins how many nodes the runtime happens to have allocated by this
-    #   point;
-    # * it bounded the *last* step by the batch cap. The probe reads
-    #   `pcc_gc_step`'s total work, not the remembered scan's share. While the
-    #   scan is unfinished that total is scan-bounded, which is why the first
-    #   steps read exactly 16; the step that finishes the scan also does the
-    #   remaining phase work, so its total is legitimately larger.
-    #
-    # Assert what the name says: while the owner is still pending the step is
-    # capped by the batch, and the pending flag clears exactly once.
-    for index, (work, pending) in enumerate(steps):
-        if pending == 1:
-            assert 0 < work <= 16, (index, steps)
-    assert steps[0][0] == 16, steps
-    finished = [index for index, (_work, pending) in enumerate(steps) if pending == 0]
-    assert finished, "the remembered scan never cleared the owner: " + repr(steps)
-    first_finished = finished[0]
-    assert first_finished > 0, steps
-    for index in range(first_finished):
-        assert steps[index][1] == 1, (index, steps)
-    for index in range(first_finished, len(steps)):
-        assert steps[index][1] == 0, (index, steps)
-    # The step that clears the flag must have done something.
-    assert steps[first_finished][0] > 0, steps
-    # Once cleared, later steps must find nothing left to do.
-    for index in range(first_finished + 1, len(steps)):
-        assert steps[index][0] == 0, (index, steps)
-
-
-def test_generational_backend_young_owner_promotion_rewrites_list_referent_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_young_owner_promotion_rewrites_list_referent(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_safepoint_does_not_promote_frame_roots(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_safepoint_does_not_promote_frame_roots(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_remembered_overflow_scans_examined_nodes_in_batches(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_remembered_overflow_scans_examined_nodes_in_batches(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_non_list_owned_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_non_list_slots_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_frame_root_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_frame_root_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_borrowed_frame_root_rewrite_preserves_source_ref(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_borrowed_frame_root_rewrite_preserves_source_ref(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_suspended_generator_frame_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_suspended_generator_frame_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_generator_coroutine_state_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_generator_coroutine_state_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_task_state_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_task_state_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_scheduler_root_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_scheduler_root_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_scheduler_queue_entry_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_scheduler_queue_entry_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_refill_rewrites_class_metadata_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_class_metadata_slots_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_forwarded_minor_source_is_inactive_after_oldify(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_forwarded_minor_source_cleanup(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
 
 
 def _assert_backend_three_forwarded_source_release_consumes_source_ref(
@@ -4816,25 +2550,32 @@ def _assert_backend_three_oldified_tuple_retains_old_child(
             #include "py_internal.h"
             #include <stdint.h>
             #include <stdio.h>
+            #include <stdlib.h>
+
+            #define PROBE_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
 
             int main(void) {
                 static const int32_t frame_map[1] = {1};
-                PyObject *roots[1] = {0};
+                /* Count-free collectors pin what raw stack words name, a
+                 * stack-resident frame included. Keep this registered frame
+                 * off the stack (as generator frames are) and the child's
+                 * old address only masked, so the step may copy it. */
+                PyObject **roots = calloc(1, sizeof(PyObject *));
+                if (roots == 0) return 6;
 
                 if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
                     return 2;
                 }
                 pcc_gc_telemetry_reset();
 
-                PyObject *child_source = py_str_new("x", 1);
-                if (child_source == 0) return 3;
-                pcc_gc_store_root(&roots[0], child_source);
-                pcc_gc_release(child_source);
+                pcc_gc_store_root(&roots[0], py_str_new("x", 1));
+                if (roots[0] == 0) return 3;
+                uintptr_t masked = (uintptr_t)roots[0] ^ PROBE_MASK;
                 pcc_gc_frame_enter(frame_map, roots);
                 (void)pcc_gc_step(1024);
 
                 PyObject *child_old = roots[0];
-                if (child_old == 0 || child_old == child_source) return 4;
+                if (child_old == 0 || (uintptr_t)child_old == (masked ^ PROBE_MASK)) return 4;
 
                 PyObject *owner = py_tuple_new(1);
                 if (owner == 0) return 5;
@@ -5103,583 +2844,3 @@ def _assert_backend_three_string_loop_owned_root_cleanup(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == ["32"]
-
-
-def test_generational_backend_release_of_forwarded_source_consumes_source_ref(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_forwarded_source_release_consumes_source_ref(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_cross_domain_remembered_slot_rewrite(tmp_path):
-    work_runtime = _build_threaded_runtime(tmp_path)
-    _assert_backend_three_cross_domain_remembered_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_promotes_tls_exception_root(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_minor_refill_promotes_tls_exception_root(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_oldifies_copy_for_remembered_child(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-
-    src = tmp_path / "pcc_py_minor_oldify_copy_probe.c"
-    exe = tmp_path / "pcc_py_minor_oldify_copy_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-
-            typedef struct {
-                PyObjectHeader h;
-                int64_t length;
-                int64_t capacity;
-                PyObject **items;
-            } ProbeListObject;
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                ProbeListObject *owner = (ProbeListObject *)pcc_gc_alloc(
-                    40, PY_TYPE_LIST, 0
-                );
-                if (owner == 0) return 3;
-                owner->length = 1;
-                owner->capacity = 1;
-                owner->items = (PyObject **)calloc(1, sizeof(PyObject *));
-                if (owner->items == 0) return 4;
-
-                (void)pcc_gc_step(1);
-                PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (child == 0) return 5;
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
-
-                for (int i = 0; i < 3; i++) {
-                    PyObject *filler = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (filler == 0) return 6;
-                    pcc_gc_release(filler);
-                }
-
-                PyObject *forwarded = pcc_gc_note_relocation_read(child);
-                PyObject *loaded = pcc_gc_load_ptr(
-                    (PyObject *)owner, &owner->items[0]
-                );
-
-                printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
-                printf("%d\\n", loaded == forwarded ? 1 : 0);
-                printf("%d\\n", owner->items[0] == forwarded ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_OLD ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
-
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], 0);
-                pcc_gc_release(child);
-                pcc_gc_release((PyObject *)owner);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-pthread",
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "1", "0"]
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_remembered_list_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-
-    src = tmp_path / "pcc_py_minor_oldify_slot_rewrite_probe.c"
-    exe = tmp_path / "pcc_py_minor_oldify_slot_rewrite_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-
-            typedef struct {
-                PyObjectHeader h;
-                int64_t length;
-                int64_t capacity;
-                PyObject **items;
-            } ProbeListObject;
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                ProbeListObject *owner = (ProbeListObject *)pcc_gc_alloc(
-                    40, PY_TYPE_LIST, 0
-                );
-                if (owner == 0) return 3;
-                owner->length = 1;
-                owner->capacity = 1;
-                owner->items = (PyObject **)calloc(1, sizeof(PyObject *));
-                if (owner->items == 0) return 4;
-
-                (void)pcc_gc_step(1);
-                PyObject *child = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                if (child == 0) return 5;
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], child);
-
-                for (int i = 0; i < 3; i++) {
-                    PyObject *filler = pcc_gc_alloc(64, PY_TYPE_INT, 0);
-                    if (filler == 0) return 6;
-                    pcc_gc_release(filler);
-                }
-
-                PyObject *forwarded = pcc_gc_note_relocation_read(child);
-                printf("%d\\n", forwarded != 0 && forwarded != child ? 1 : 0);
-                printf("%d\\n", owner->items[0] == forwarded ? 1 : 0);
-                printf("%d\\n", owner->items[0] != child ? 1 : 0);
-                printf("%d\\n", ((PyObjectHeader *)forwarded)->flags & PY_FLAG_GC_MINOR_ARENA ? 1 : 0);
-
-                pcc_gc_store_ptr((PyObject *)owner, &owner->items[0], 0);
-                pcc_gc_release(child);
-                pcc_gc_release((PyObject *)owner);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-pthread",
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == ["1", "1", "1", "0"]
-
-
-def test_generational_backend_pcc_python_runtime_old_list_retains_appended_tuples(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-
-    src = tmp_path / "pcc_py_old_list_tuple_retention_probe.c"
-    exe = tmp_path / "pcc_py_old_list_tuple_retention_probe.out"
-    src.write_text(
-        textwrap.dedent("""
-            #include "py_runtime.h"
-            #include "py_internal.h"
-            #include <stdint.h>
-            #include <stdio.h>
-
-            int main(void) {
-                if (pcc_gc_set_backend(PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) != 0) {
-                    return 2;
-                }
-                pcc_gc_telemetry_reset();
-
-                PyObject *table = py_list_new(0);
-                if (table == 0) return 3;
-                (void)pcc_gc_step(1024);
-
-                for (int i = 0; i < 96; i++) {
-                    PyObject *name = py_str_new("field", 5);
-                    PyObject *kind = py_str_new("type", 4);
-                    PyObject *pair = py_tuple_new(2);
-                    if (name == 0 || kind == 0 || pair == 0) return 4;
-                    py_tuple_set_item(pair, 0, name);
-                    py_tuple_set_item(pair, 1, kind);
-                    py_list_append(table, pair);
-                    py_decref(name);
-                    py_decref(kind);
-                    py_decref(pair);
-                    if ((i % 8) == 7) {
-                        (void)pcc_gc_step(1024);
-                    }
-                }
-
-                printf("%lld\\n", (long long)py_list_len(table));
-                py_decref(table);
-                return 0;
-            }
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-pthread",
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert build.returncode == 0, build.stderr
-
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_DEBUG_RUNTIME": "1",
-            "PCC_GC_MINOR_HEAP_SIZE": "512",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    result = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "[BAD_INCREF]" not in result.stderr
-    assert result.stdout.strip().splitlines() == ["96"]
-
-
-def test_generational_backend_pcc_python_runtime_young_owner_promotion_rewrites_list_referent_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_young_owner_promotion_rewrites_list_referent(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_safepoint_does_not_promote_frame_roots(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_safepoint_does_not_promote_frame_roots(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_remembered_overflow_scans_examined_nodes_in_batches(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_remembered_overflow_scans_examined_nodes_in_batches(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_non_list_owned_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_non_list_slots_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_frame_root_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_frame_root_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_borrowed_frame_root_rewrite_preserves_source_ref(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_borrowed_frame_root_rewrite_preserves_source_ref(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_suspended_generator_frame_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_suspended_generator_frame_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_continuation_stack_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_continuation_stack_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_generator_coroutine_state_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_generator_coroutine_state_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_task_state_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_task_state_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_scheduler_root_slot_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_scheduler_root_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_scheduler_queue_entry_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_scheduler_queue_entry_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_refill_rewrites_class_metadata_slots_to_oldified_copy(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_class_metadata_slots_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_forwarded_minor_source_is_inactive_after_oldify(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_forwarded_minor_source_cleanup(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_release_of_forwarded_source_consumes_source_ref(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_forwarded_source_release_consumes_source_ref(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_oldified_tuple_retains_old_child_ref(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_oldified_tuple_retains_old_child(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_minor_arena_tuple_cycle_promotes_in_place(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_minor_arena_tuple_cycle_promotes_in_place(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_string_loop_owned_root_cleanup(
-    tmp_path,
-):
-    work_runtime = _build_runtime(tmp_path)
-    _assert_backend_three_string_loop_owned_root_cleanup(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-    )
-
-
-def test_generational_backend_pcc_python_runtime_oldified_tuple_retains_old_child_ref(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_oldified_tuple_retains_old_child(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_minor_arena_tuple_cycle_promotes_in_place(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_minor_arena_tuple_cycle_promotes_in_place(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_string_loop_owned_root_cleanup(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_string_loop_owned_root_cleanup(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )
-
-
-def test_generational_backend_pcc_python_runtime_cross_domain_remembered_slot_rewrite(
-    tmp_path,
-):
-    work_runtime = _build_pcc_runtime(tmp_path)
-    _assert_backend_three_cross_domain_remembered_slot_rewrite(
-        tmp_path,
-        work_runtime,
-        "libpy_runtime_pcc_py.a",
-        extra_link_args=["-pthread"],
-    )

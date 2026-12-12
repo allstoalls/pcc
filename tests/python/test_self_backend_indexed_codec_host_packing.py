@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import struct
 
 import pytest
@@ -101,6 +102,34 @@ def test_host_arena_preserves_integer_index_coercion():
     stream = _RecordingWriter()
     indexed_codec._write_host_arena(stream, _arena([IndexValue()]))
     assert stream.writes == [struct.pack("<q", -19)]
+
+
+def test_index_coercion_can_replace_a_later_value():
+    arena = _arena([0] * (_CHUNK + 2))
+
+    class ReplaceFollowing:
+        def __index__(self):
+            arena.set_unchecked(_CHUNK + 1, 53)
+            return 19
+
+    arena.set_unchecked(_CHUNK, ReplaceFollowing())
+    stream = _RecordingWriter()
+    indexed_codec._write_host_arena(stream, arena)
+    assert stream.writes == [b"\0" * (_CHUNK * 8), struct.pack("<2q", 19, 53)]
+
+
+def test_signed_words_roundtrip_across_chunk_boundaries():
+    extrema = [-(1 << 63), -2, 0, 1, (1 << 63) - 1]
+    words = [extrema[i % len(extrema)] for i in range(2 * _CHUNK + 3)]
+    packed = io.BytesIO()
+    indexed_codec._write_host_arena(packed, _arena(words))
+    assert packed.getvalue() == struct.pack(f"<{len(words)}q", *words)
+
+    packed.seek(0)
+    restored = indexed_codec._read_host_arena(packed, len(words))
+    assert restored.diagnostic_values() == words
+    with pytest.raises(ValueError, match="truncated"):
+        indexed_codec._read_host_arena(io.BytesIO(packed.getvalue()[:-1]), len(words))
 
 
 def test_host_arena_propagates_writer_failure_without_retry():

@@ -1,4 +1,4 @@
-"""Execute the tuple factory against moving roots and ownership conservation."""
+"""Execute the live tuple factory against registered roots and ownership conservation."""
 from collections import Counter
 from pathlib import Path
 
@@ -14,7 +14,7 @@ class TupleFactoryMemory:
         self.backend, self.failure, self.pending = backend, failure, pending
         self.memory, self.frames, self.objects, self.leases = {}, {}, set(), {}
         self.children = Counter(values)
-        self.read_barrier = (backend in (3, 4)) if read_barrier is None else read_barrier
+        self.read_barrier = bool(read_barrier)
         self.memory[400] = int(self.read_barrier)
         self.resolutions = self.transactions = 0
         self.count = len(values)
@@ -22,7 +22,7 @@ class TupleFactoryMemory:
         self.locked = False
         self.fresh = None
         self.epoch = 0
-        self.tracked = self.published = self.disposals = self.stores = 0
+        self.tracked = self.disposals = self.stores = 0
         self.output = self.stack(8)
         self.memory[self.output] = None
         self.frames[self.output] = 1
@@ -52,7 +52,7 @@ class TupleFactoryMemory:
             'pcc_gc_note_store': self.note_store,
             'pcc_gc_note_slot_write_barrier': self.barrier,
             '_tuple_item_can_participate_in_cycle': self.cycle_child,
-            'py_gc_track': self.track, 'pcc_gc_publish_initialized': self.publish,
+            'py_gc_track': self.track,
             'py_err_occurred': lambda: self.pending is not None,
             'py_exc_new': lambda kind, text: text, 'py_raise_owned': self.raise_error,
             'py_tls_exc_swap_slot': self.swap, 'py_clear_exception': self.clear_error,
@@ -63,7 +63,7 @@ class TupleFactoryMemory:
             'pcc_platform_abort': lambda: pytest.fail('invariant abort'),
         }
         _functions(PORT, {'py_tuple_new', '_tuple_owned_construction_failed',
-                          'py_tuple_from_owned_roots', 'pcc_tuple_from_owned_roots_lease'}, self.ns)
+                          'py_tuple_from_owned_roots'}, self.ns)
 
     def stack(self, size):
         self.next_address += max(1024, size + 32)
@@ -101,26 +101,6 @@ class TupleFactoryMemory:
         for obj in self.objects:
             assert self.load(obj, 16) == self.count
             assert all(obj + 24 + i * 8 in self.memory for i in range(self.count))
-        if self.backend in (3, 4):
-            self.epoch += 1
-            moved_children = {v: v.split('/')[0] + '/' + str(self.epoch) for v in self.children}
-            for obj in list(self.objects):
-                if obj not in {self.load(slot, 0) for slot in self.leases}:
-                    new = obj + 1000000
-                    for offset in [16] + [24 + i * 8 for i in range(self.count)]:
-                        self.memory[new + offset] = self.memory.pop(obj + offset)
-                    self.objects.remove(obj)
-                    self.objects.add(new)
-                    for slot in self.frames:
-                        if self.load(slot, 0) == obj:
-                            self.memory[slot] = new
-            addresses = list(self.frames)
-            addresses += [obj + 24 + i * 8 for obj in self.objects for i in range(self.count)]
-            for address in addresses:
-                value = self.memory.get(address)
-                if value in moved_children:
-                    self.memory[address] = moved_children[value]
-            self.children = Counter({moved_children[v]: n for v, n in self.children.items()})
         assert self.owned() == self.children
 
     def allocate(self, size, tag, flags):
@@ -172,18 +152,12 @@ class TupleFactoryMemory:
             assert self.locked and owner in self.objects and value in self.children
 
     def cycle_child(self, value):
-        assert self.locked
         return value.split('/')[0] == 'cycle'
 
     def track(self, obj):
         self.boundary()
         assert obj in self.objects and all(self.load(s, 0) is None for s in self.source_slots)
         self.tracked += 1
-
-    def publish(self, obj):
-        self.boundary()
-        assert obj in self.objects and all(self.load(s, 0) is None for s in self.source_slots)
-        self.published += 1
 
     def raise_error(self, error):
         self.pending = error
@@ -221,23 +195,28 @@ class TupleFactoryMemory:
         self.boundary()
 
 
-@pytest.mark.parametrize('backend', range(5))
-@pytest.mark.parametrize('values', [('a',), ('a', 'b', 'a'), ('a',) * 8, ('a',) * 17, ('cycle', 'a')])
-def test_tuple_factory_transfers_each_owner_with_movement_and_tracking(values, backend):
+@pytest.mark.parametrize('backend', (0,))
+@pytest.mark.parametrize('values', [('a',), ('a', 'b', 'a'), ('a',) * 8, ('a',) * 17, ('cycle', 'a'), ('cycle', 'a', 'cycle')])
+def test_tuple_factory_transfers_each_owner_with_tracking(values, backend):
     m = TupleFactoryMemory(values, backend)
     assert m.ns['py_tuple_from_owned_roots'](m.sources, len(values), m.output) == 0
     assert m.load(m.output, 0) in m.objects
     assert all(m.load(slot, 0) is None for slot in m.source_slots)
     assert m.owned() == m.children
-    assert m.tracked == int('cycle' in values) and m.published == 1
-    assert m.stores == (len(values) if backend else 0)
-    assert m.transactions == (len(values) + 7) // 8
-    assert m.resolutions == (len(values) if backend else 0)
+    assert m.tracked == int('cycle' in values)
+    # The one collector never moves an object, and nothing can observe the
+    # move: the new tuple is untracked until it is complete, the roots are
+    # scanned only in a stop, and the move has no safepoint. It is plain
+    # loads and stores, without the process-wide graph lock (8 threads
+    # building tuples spent most of their time waiting for that lock).
+    assert m.stores == 0
+    assert m.transactions == 0
+    assert m.resolutions == 0
     assert m.frames == m.initial_frames and not m.leases and m.pending is None
 
 
-@pytest.mark.parametrize('backend', range(5))
-@pytest.mark.parametrize('failure', ['header', 'lease'])
+@pytest.mark.parametrize('backend', (0,))
+@pytest.mark.parametrize('failure', ['header'])
 @pytest.mark.parametrize('pending', [None, 'selected-error'])
 def test_tuple_factory_failure_preserves_sources_and_selected_exception(backend, failure, pending):
     m = TupleFactoryMemory(('a', 'b', 'a'), backend, failure, pending)
@@ -246,7 +225,7 @@ def test_tuple_factory_failure_preserves_sources_and_selected_exception(backend,
     assert all(m.load(slot, 0) in m.children for slot in m.source_slots)
     assert m.owned() == m.children and m.frames == m.initial_frames and not m.leases
     assert m.pending == (pending or 'tuple: out of memory')
-    assert m.tracked == m.published == 0 and m.disposals == (failure == 'lease')
+    assert m.tracked == 0 and m.disposals == 0
 
 
 @pytest.mark.parametrize('count', [0, -1, 134217729])
@@ -348,30 +327,13 @@ def test_tuple_transfer_preserves_aliases_finalizers_and_reachable_cycles(
     source = tmp_path / 'tuple_transfer.py'
     source.write_text(program)
     binary = tmp_path / 'tuple_transfer'
-    python_program_compiler(str(source), str(binary), backend='self', libpython_mode='off',
+    python_program_compiler(str(source), str(binary), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend),
-                     PCC_GC_MINOR_ALLOC_MAX='4096'),
-        )
-        (tmp_path / ('gc' + str(backend) + '.stdout')).write_text(result.stdout)
-        (tmp_path / ('gc' + str(backend) + '.stderr')).write_text(result.stderr)
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected + '\n', ''), backend
-
-
-@pytest.mark.parametrize('backend', range(5))
-def test_tuple_factory_can_handoff_its_existing_output_lease(backend):
-    m = TupleFactoryMemory(('a', 'cycle'), backend)
-    token = m.ns['pcc_tuple_from_owned_roots_lease'](m.sources, 2, m.output)
-    assert token == 1 and m.leases == {m.output: token}
-    assert m.owned() == m.children and m.frames == m.initial_frames
-    m.release(m.output, token)
-    assert not m.leases and m.pending is None
-
-
-def test_gc0_keeps_resolution_when_read_barriers_are_enabled():
-    m = TupleFactoryMemory(('a', 'b'), 0, read_barrier=True)
-    assert m.ns['py_tuple_from_owned_roots'](m.sources, 2, m.output) == 0
-    assert m.resolutions == 2 and m.owned() == m.children
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH='/nonexistent',
+                 PCC_GC_MINOR_ALLOC_MAX='4096'),
+    )
+    (tmp_path / 'native.stdout').write_text(result.stdout)
+    (tmp_path / 'native.stderr').write_text(result.stderr)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected + '\n', '')

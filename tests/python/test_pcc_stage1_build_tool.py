@@ -197,8 +197,7 @@ def test_stage1_function_smoke_compiles_then_runs_the_program(tmp_path: Path) ->
 
     work = tmp_path / "work"
     assert ab.commands == [
-        [str(tmp_path / "pcc1"), "--backend", "self", "--python-libpython", "off",
-         "--ir-scaffold", "on", str(work / "stage1_function_smoke.py"),
+        [str(tmp_path / "pcc1"), "--backend", "self", "--ir-scaffold", "on", str(work / "stage1_function_smoke.py"),
          "-o", str(work / "stage1_function_smoke")],
         [str(work / "stage1_function_smoke")],
     ]
@@ -312,3 +311,64 @@ def test_stage1_snapshot_canonicalizes_symlinked_parent(tmp_path: Path) -> None:
     )
 
     assert observed == [(real_parent / "snapshot").resolve()]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_stage1_host_split_requires_explicit_selector(tmp_path, monkeypatch, split):
+    tool = _load_tool()
+    ab = tool._load_ab_tool()
+    monkeypatch.setenv("PCC_HOST_INDEXED_PROCESS_SPLIT", "1")
+    env = ab._measurement_env(
+        tmp_path / "runtime.a", 0, host_source_root=tmp_path / "source",
+        host_python=Path(sys.executable), private_root=tmp_path / "private",
+        frontend_jobs=2, self_backend_jobs=2,
+    )
+    assert "PCC_HOST_INDEXED_PROCESS_SPLIT" not in env
+    tool._set_stage1_build_modes(
+        env, with_threads=1, direct_indexed_emit=True,
+        host_indexed_process_split=split,
+    )
+    route = tool._stage1_execution_route(requested=split, env=env)
+    assert route["host_indexed_process_split_requested"] is split
+    assert route["host_indexed_process_split_effective"] is split
+    assert env.get("PCC_HOST_INDEXED_PROCESS_SPLIT") == ("1" if split else None)
+
+
+def test_stage1_host_split_rejects_implicit_direct_mode_before_build(tmp_path):
+    tool = _load_tool()
+    args = tool._parser().parse_args([
+        "--arm", "baseline", "--source-root", str(tmp_path / "missing-source"),
+        "--runtime-archive", str(tmp_path / "missing-runtime"),
+        "--output-dir", str(tmp_path / "output"), "--host-indexed-process-split",
+    ])
+    with pytest.raises(ValueError, match="requires --direct-indexed-emit"):
+        tool._run_build(args, None, run_token="test")
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("value", ["0", "1", "true", ""])
+def test_stage1_host_split_rejects_constructed_environment_leakage(value):
+    tool = _load_tool()
+    with pytest.raises(ValueError, match="ambient host indexed process split"):
+        tool._set_stage1_build_modes(
+            {"PCC_HOST_INDEXED_PROCESS_SPLIT": value}, with_threads=1,
+            direct_indexed_emit=True,
+        )
+
+
+def test_stage1_ir_passes_run_with_the_backend_job_width() -> None:
+    """Stage1 forced PCC_PYTHON_IR_PASS_JOBS=1: 411 s of serial passes in a
+    3094 s build, while bootstrap runs them in parallel.  With passes on, the
+    tool now records the self-backend width; with passes off it stays 1."""
+    tool = _load_tool()
+    environment = {"PCC_PYTHON_IR_PASS_JOBS": "1"}
+    tool._set_stage1_build_modes(environment, with_threads=1, python_ir_pass_jobs=8)
+    assert environment["PCC_PYTHON_IR_PASSES"] == "default"
+    assert environment["PCC_PYTHON_IR_PASS_JOBS"] == "8"
+    environment = {"PCC_PYTHON_IR_PASS_JOBS": "1"}
+    tool._set_stage1_build_modes(
+        environment, with_threads=1, python_ir_passes="off", python_ir_pass_jobs=8,
+    )
+    assert environment["PCC_PYTHON_IR_PASS_JOBS"] == "1"
+    with pytest.raises(ValueError, match="python IR pass jobs"):
+        tool._set_stage1_build_modes({}, with_threads=1, python_ir_pass_jobs=0)

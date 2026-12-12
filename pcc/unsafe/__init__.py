@@ -179,6 +179,16 @@ def f64_div(lhs: float, rhs: float) -> float:
     _trap("f64_div")
 
 
+def f64_sqrt(value: float) -> float:
+    """Return the correctly rounded IEEE-754 square root (llvm.sqrt.f64).
+
+    One machine instruction on arm64 and x86_64. A negative argument gives a
+    NaN and raises the invalid flag, without errno; callers that implement
+    C ``sqrt`` handle that case themselves.
+    """
+    _trap("f64_sqrt")
+
+
 def f64_signbit(value: float) -> int:
     """Return the IEEE-754 sign bit, including for negative zero/NaN."""
     _trap("f64_signbit")
@@ -253,6 +263,17 @@ def frame_address() -> Any:
     address; the precise stack-map walk follows that chain.
     """
     _trap("frame_address")
+
+
+def capture_gc_registers(buffer: Any) -> Any:
+    """Save callee-preserved machine roots into 16 pointer-sized words.
+
+    The buffer must be writable, eight-byte aligned and at least 128 bytes.
+    Return the current stack pointer. All 16 words are initialized; callers
+    scan them conservatively together with the live stack. This owned-backend
+    operation neither calls a runtime helper nor reaches a safepoint.
+    """
+    _trap("capture_gc_registers")
 
 
 def ptr_eq(lhs: Any, rhs: Any) -> bool:
@@ -445,9 +466,63 @@ def utime_file(path: Any, times: Any) -> int:
     _trap("utime_file")
 
 
+def symlink_file(target: Any, link: Any, directory: int) -> int:
+    """Create ``link`` as a symbolic link whose contents are ``target``.
+
+    Returns zero or a negative errno. A nonzero ``directory`` makes a
+    directory link where the platform distinguishes them (Windows, as
+    ``os.symlink``'s ``target_is_directory``); POSIX ignores it.
+    """
+    _trap("symlink_file")
+
+
+def utimens_file(path: Any, times: Any, nofollow: int) -> int:
+    """Set access and modification times with nanosecond precision.
+
+    ``times`` is NULL (the current time) or four signed i64 words: access
+    seconds, access nanoseconds, modification seconds, modification
+    nanoseconds. A nonzero ``nofollow`` changes a symbolic link itself.
+    Returns zero or a negative errno.
+    """
+    _trap("utimens_file")
+
+
 def sync_file(fd: int) -> int:
     """Synchronize one open file descriptor's data and metadata."""
     _trap("sync_file")
+
+
+def fstat_fields(fd: int, fields: Any) -> int:
+    """Fill signed i64 slots at FIELDS (room for 20) from fstat(fd).
+
+    The slots, in order: st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid,
+    st_size, the access, modification and change times as (seconds,
+    nanoseconds) pairs, st_blksize, st_blocks and st_rdev; Darwin also fills
+    st_flags, st_gen and the birth time (seconds, nanoseconds). Narrow fields
+    are sign- or zero-extended as their C type is signed or unsigned; 64-bit
+    fields keep their bits. Returns zero, or a negative errno with FIELDS
+    untouched.
+    """
+    _trap("fstat_fields")
+
+
+def stat_fields(path: Any, fields: Any) -> int:
+    """Fill the same normalized record as fstat_fields, following symlinks."""
+    _trap("stat_fields")
+
+
+def lstat_fields(path: Any, fields: Any) -> int:
+    """Fill the same normalized record without following the final symlink."""
+    _trap("lstat_fields")
+
+
+def stat_path_basic(path: Any, fields: Any) -> int:
+    """Owned Windows path metadata: mode/type, size, mtime seconds and ns.
+
+    Returns zero or a negative errno, with fields untouched on failure.
+    Other targets have no provider for this narrow Windows record.
+    """
+    _trap("stat_path_basic")
 
 
 def socket_open(family: int, socket_type: int, protocol: int) -> int:
@@ -847,6 +922,13 @@ def page_free(ptr: Any, size: int) -> int:
     _trap("page_free")
 
 
+def page_discard(ptr: Any, size: int) -> int:
+    """Give the physical pages of a mapped range back to the system and
+    keep the mapping; return the platform status. The range stays readable
+    and writable, and holds unspecified bytes until it is written again."""
+    _trap("page_discard")
+
+
 def va_start() -> Any:
     """Create a cursor over the current variadic C-ABI arguments."""
     _trap("va_start")
@@ -995,8 +1077,15 @@ def call_i32_ptr_i32_i32_i32_i32_i32_ptr_i32(
     _trap("call_i32_ptr_i32_i32_i32_i32_i32_ptr_i32")
 
 
-def call_i32_i32_ptr_i64(fn: Any, arg0: int, arg1: Any, arg2: int) -> int:
-    """Call ``int32_t (*)(int32_t, void *, uint64_t)`` exactly."""
+def call_i32_i32_ptr_i64(
+    fn: Any, arg0: int, arg1: Any, arg2: int, target_platform: str = ""
+) -> int:
+    """Call ``int32_t (*)(int32_t, void *, uint64_t)`` exactly.
+
+    An optional supported literal target restricts this foreign callback
+    to that platform. A compile-time mismatch returns -1 without evaluating
+    or emitting the callback or its operands. An unguarded call is unchanged.
+    """
     _trap("call_i32_i32_ptr_i64")
 
 
@@ -1279,6 +1368,7 @@ __all__ = [
     "float_to_i64",
     "i64_to_float",
     "f64_div",
+    "f64_sqrt",
     "f64_signbit",
     "f64_bits",
     "call_c_abi",
@@ -1289,6 +1379,7 @@ __all__ = [
     "f64_pair_second",
     "null",
     "frame_address",
+    "capture_gc_registers",
     "ptr_eq",
     "ptr_is_null",
     "is_tagged_int",
@@ -1322,7 +1413,13 @@ __all__ = [
     "rename_file",
     "chmod_file",
     "utime_file",
+    "symlink_file",
+    "utimens_file",
     "sync_file",
+    "fstat_fields",
+    "stat_fields",
+    "lstat_fields",
+    "stat_path_basic",
     "socket_open",
     "socket_connect",
     "socket_bind",
@@ -1389,6 +1486,7 @@ __all__ = [
     "linux_set_thread_pointer",
     "page_alloc",
     "page_free",
+    "page_discard",
     "va_start",
     "va_arg_i64",
     "va_arg_i32",

@@ -14,6 +14,9 @@ from . import precise_stackmap as wire
 _BLOCK_LOCATIONS = 256
 _SUMMARY = struct.Struct("<Q")
 _INVALID = 1 << 32
+# A location word's low byte decides divisibility: offset = word & ~1 is a
+# multiple of POINTER_SIZE (8) exactly when word & 6 == 0.
+_LOW_BYTE_BAD = bytes(1 if value & 6 else 0 for value in range(256))
 _BYTEARRAY_HEADER = sys.getsizeof(bytearray())
 _ORIGINAL_BUDGET_TYPE = wire.CompactStackMapBudget
 def _function_state(function):
@@ -150,13 +153,15 @@ class _Summaries:
                           + 2 * rare + records + functions)
         self.rows = bytearray(8 * sets)
         tree = bytearray(16 * leaves)
-        for index in range(locations):
-            self._visit()
-            value = self._word(payload, locations_base, index)
-            position = leaves + index // _BLOCK_LOCATIONS
-            previous = _SUMMARY.unpack_from(tree, 8 * position)[0]
-            if value > previous:
-                _SUMMARY.pack_into(tree, 8 * position, value)
+        packed_words = self._fill_leaves_host(payload, locations_base, locations, leaves, tree)
+        if not packed_words:
+            for index in range(locations):
+                self._visit()
+                value = self._word(payload, locations_base, index)
+                position = leaves + index // _BLOCK_LOCATIONS
+                previous = _SUMMARY.unpack_from(tree, 8 * position)[0]
+                if value > previous:
+                    _SUMMARY.pack_into(tree, 8 * position, value)
         for position in range(leaves - 1, 0, -1):
             self._visit()
             _SUMMARY.pack_into(tree, 8 * position, max(
@@ -170,14 +175,14 @@ class _Summaries:
             )
             end = first + count
             value = 0
-            while first < end and first % _BLOCK_LOCATIONS:
-                self._visit()
-                value = max(value, self._word(payload, locations_base, first))
-                first += 1
-            while first < end and end % _BLOCK_LOCATIONS:
-                self._visit()
-                end -= 1
-                value = max(value, self._word(payload, locations_base, end))
+            if first % _BLOCK_LOCATIONS:
+                prefix_end = min(end, first + _BLOCK_LOCATIONS - first % _BLOCK_LOCATIONS)
+                value = self._edge_max(payload, locations_base, first, prefix_end, packed_words)
+                first = prefix_end
+            if first < end and end % _BLOCK_LOCATIONS:
+                suffix_start = end - end % _BLOCK_LOCATIONS
+                value = max(value, self._edge_max(payload, locations_base, suffix_start, end, packed_words))
+                end = suffix_start
             left = leaves + first // _BLOCK_LOCATIONS
             right = leaves + end // _BLOCK_LOCATIONS
             while left < right:
@@ -193,6 +198,69 @@ class _Summaries:
                 right //= 2
             _SUMMARY.pack_into(self.rows, 8 * index, value)
         # Tree is retired here, before any record visits.
+
+    def _fill_leaves_host(self, payload, base, locations, leaves, tree):
+        """Each leaf's maximum of _word over its block, or False to take the loop.
+
+        _word is _INVALID for a nonnegative or misaligned offset (word & ~1),
+        else -offset > 0; the leaf keeps the block's maximum. Per block: any
+        word >= 0 or any low byte with bit 1 or 2 set makes it _INVALID,
+        otherwise -(min(words) & ~1) (clearing bit 0 is monotonic). The work
+        charge is the same one visit per location, taken up front.
+        """
+        if (sys.byteorder != "little" or wire._RUNTIME_LOCATION.format != "<i"
+                or struct.calcsize("i") != 4 or wire.POINTER_SIZE != 8 or locations <= 0):
+            return False
+        try:
+            view = memoryview(payload)
+        except TypeError:
+            return False
+        try:
+            if view.format != "B" or view.ndim != 1 or base < 0 or base + 4 * locations > len(view):
+                return False
+            if locations > self.remaining:
+                self.remaining = 0
+                raise wire.PreciseStackMapError("runtime validation work budget exceeded")
+            self.remaining -= locations
+            with view[base:base + 4 * locations] as raw, raw.cast("i") as words:
+                block = 0
+                while block * _BLOCK_LOCATIONS < locations:
+                    start = block * _BLOCK_LOCATIONS
+                    end = min(start + _BLOCK_LOCATIONS, locations)
+                    with words[start:end] as chunk:
+                        with raw[start * 4:end * 4:4] as lows:
+                            bad_low = 1 in bytes(lows).translate(_LOW_BYTE_BAD)
+                        if max(chunk) >= 0 or bad_low:
+                            value = _INVALID
+                        else:
+                            value = -(min(chunk) & ~1)
+                    _SUMMARY.pack_into(tree, 8 * (leaves + block), value)
+                    block += 1
+            return True
+        finally:
+            view.release()
+
+    def _edge_max(self, payload, base, first, end, packed_words):
+        # A partial block is bounded by 255 locations. For host packed words
+        # use the same maximum as a complete block, charging one visit per
+        # word before reading. The temporary snapshot is bounded (under 1 KiB)
+        # rather than proportional to the total location table.
+        count = end - first
+        if packed_words and type(payload) is bytes and count >= 8:
+            if count > self.remaining:
+                self.remaining = 0
+                raise wire.PreciseStackMapError("runtime validation work budget exceeded")
+            self.remaining -= count
+            raw = payload[base + first * 4:base + end * 4]
+            with memoryview(raw).cast("i") as words:
+                if max(words) >= 0 or 1 in raw[::4].translate(_LOW_BYTE_BAD):
+                    return _INVALID
+                return -(min(words) & ~1)
+        value = 0
+        for position in range(first, end):
+            self._visit()
+            value = max(value, self._word(payload, base, position))
+        return value
 
     def _visit(self):
         if self.remaining <= 0:

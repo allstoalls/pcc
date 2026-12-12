@@ -1,4 +1,4 @@
-"""pcc-Python port of py_iter.c.
+"""pcc-Python runtime ported from the removed C file py_iter.c.
 
 Minimal native iterator wrapper for list / tuple / str / dict keys plus
 dispatch to native generator objects.
@@ -9,8 +9,9 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYINSTANCEOBJECT_CLS_OFFSET,
-    PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
+    PY_FLAG_ITER_DICT_KEYS,
+    PY_FLAG_ITER_SET,
+    PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
@@ -30,11 +31,16 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i64,
+    atomic_rmw_i32,
     cstr,
     define_global_i32,
+    define_global_null_ptr_array,
     global_addr,
     free,
     global_load_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -44,25 +50,26 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     stack_alloc,
     store_i32,
     store_i64,
     store_i8,
     store_ptr,
+    tag_int,
+    untag_int,
 )
 
 py_tuple_iter_next = extern("py_tuple_iter_next", (c_ptr, c_int64), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 
 py_incref        = extern("py_incref",        (c_ptr,),                 c_void)
@@ -78,6 +85,7 @@ py_str_byte_len  = extern("py_str_byte_len",  (c_ptr,),                 c_int64)
 py_str_char_at_byte = extern("py_str_char_at_byte", (c_ptr, c_int64), c_ptr)
 py_str_codepoint_byte_len = extern("py_str_codepoint_byte_len", (c_ptr, c_int64), c_int64)
 py_bytes_len     = extern("py_bytes_len",     (c_ptr,),                 c_int64)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr),           c_ptr)
 py_int_from_i64  = extern("py_int_from_i64",  (c_int64,),               c_ptr)
 py_dict_keys     = extern("py_dict_keys",     (c_ptr,),                 c_ptr)
@@ -98,7 +106,6 @@ py_exc_matches   = extern("py_exc_matches",   (c_ptr, c_ptr),           c_int64)
 py_raise_owned   = extern("py_raise_owned",   (c_ptr,),                 c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
-py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr),
@@ -106,26 +113,12 @@ py_user_special_dispatch = extern(
 )
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_gc_track      = extern("py_gc_track",      (c_ptr,),                 c_void)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
 pcc_gc_alloc     = extern("pcc_gc_alloc",     (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_free_object_memory = extern(
     "pcc_gc_free_object_memory", (c_ptr,), c_void
 )
 pcc_gc_load_ptr  = extern("pcc_gc_load_ptr",  (c_ptr, c_ptr),           c_ptr)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_scheduler_root_register_handle = extern(
-    "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
-)
-pcc_gc_scheduler_root_unregister_handle = extern(
-    "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
-)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_user_iter_dispatch = extern("py_user_iter_dispatch", (c_ptr,),       c_ptr)
 py_user_next_dispatch = extern("py_user_next_dispatch", (c_ptr,),       c_ptr)
 pcc_capi_is_cext_type_tag = extern(
@@ -139,6 +132,36 @@ pcc_capi_cext_object_next = extern(
 )
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
+)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_range_class_new = extern("py_range_class_new", (), c_ptr)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
+py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
+py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_obj_floordiv = extern("py_obj_floordiv", (c_ptr, c_ptr), c_ptr)
+py_obj_mod = extern("py_obj_mod", (c_ptr, c_ptr), c_ptr)
+py_obj_neg = extern("py_obj_neg", (c_ptr,), c_ptr)
+py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int64)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
+py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_set_len = extern("py_set_len", (c_ptr,), c_int64)
+pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_class_new_builtin = extern(
+    "py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr
 )
 
 
@@ -154,67 +177,6 @@ def _type_of(obj) -> int:
     return load_i32(obj, 8)
 
 
-def _iter_prepare_moving_root(slot, value, backend: int):
-    store_ptr(slot, 0, value)
-    if (
-        (backend == 3 or backend == 4)
-        and ptr_is_null(value) == 0
-        and is_tagged_int(value) == 0
-    ):
-        handle = pcc_gc_scheduler_root_register_handle(slot)
-        if ptr_is_null(handle) == 0:
-            store_ptr(slot, 0, pcc_gc_load_ptr(null(), slot))
-        return handle
-    return null()
-
-
-def _iter_moving_root_failed(value, backend: int, handle) -> int:
-    if backend != 3 and backend != 4:
-        return 0
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return 0
-    return ptr_is_null(handle)
-
-
-def _iter_reload_moving_root(slot, handle):
-    value = load_ptr(slot, 0)
-    if ptr_is_null(handle) == 0:
-        value = pcc_gc_load_ptr(null(), slot)
-        store_ptr(slot, 0, value)
-    return value
-
-
-def _iter_finish_moving_root(handle) -> None:
-    if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
-
-
-def _iter_finish_owned_root(slot, handle, iterator_handle):
-    # Root unregistration takes the graph lock and can park on either side of
-    # unlinking. Reload under the graph lease, then keep only this final owned
-    # handoff pinned until every root has been removed. Normal iteration stays
-    # movable, and the no-park take restores any pin owned by the caller.
-    if ptr_is_null(handle) != 0 and ptr_is_null(iterator_handle) != 0:
-        return load_ptr(slot, 0)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    prior_pin: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior_pin = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    _iter_finish_moving_root(handle)
-    _iter_finish_moving_root(iterator_handle)
-    return pcc_gc_take_pinned_slot(slot, prior_pin)
-
-
-def _iter_release_owned_root(slot, handle) -> None:
-    # Transfer the root's owned reference before releasing it. Decref may run
-    # arbitrary finalizers/resurrection, so it must remain outside the lease.
-    value = _iter_finish_owned_root(slot, handle, null())
-    py_decref(value)
-
-
 def _iter_new(seq):
     if ptr_is_null(seq):
         return null()
@@ -225,8 +187,71 @@ def _iter_new(seq):
     store_ptr(it, 16, seq)
     store_i64(it, 24, 0)
     py_gc_track(it)
-    pcc_gc_publish_initialized(it)
     return it
+
+
+def _iter_new_watching(seq, source, flag: int):
+    """An iterator over the snapshot ``seq`` of the dict or set ``source``
+    that raises, as CPython's does, when ``source`` changes size while it
+    is iterated: {seq 16, index 24, source 32, length 40}. ``flag`` is
+    PY_FLAG_ITER_DICT_KEYS or PY_FLAG_ITER_SET, which also names its type;
+    the GC visits the source slot of an iterator carrying either."""
+    if ptr_is_null(seq):
+        return null()
+    it = pcc_gc_alloc(48, PY_TYPE_ITER, 0)
+    if ptr_is_null(it):
+        return null()
+    py_incref(seq)
+    store_ptr(it, 16, seq)
+    store_i64(it, 24, 0)
+    py_incref(source)
+    store_ptr(it, 32, source)
+    store_i64(it, 40, _watched_len(source, flag))
+    atomic_rmw_i32("or", it, 12, flag, "relaxed")
+    py_gc_track(it)
+    return it
+
+
+def _watched_len(source, flags: int) -> int:
+    if (flags & PY_FLAG_ITER_SET) != 0:
+        return py_set_len(source)
+    return py_dict_len(source)
+
+
+def _watched_step_failed(it_obj, flags: int) -> int:
+    """1 with RuntimeError set when the iterated dict or set changed size
+    since the iterator was made; an exhausted iterator lets it go, as
+    CPython's drops its dict."""
+    source = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 32))
+    if ptr_is_null(source) != 0:
+        return 0
+    expected: int = load_i64(it_obj, 40)
+    if expected >= 0 and _watched_len(source, flags) == expected:
+        seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
+        if ptr_is_null(seq) == 0 and load_i64(it_obj, 24) >= py_list_len(seq):
+            pcc_gc_store_ptr(it_obj, ptr_add(it_obj, 32), null())
+        return 0
+    # Every later step fails too, as CPython's iterator remembers.
+    store_i64(it_obj, 40, -1)
+    _raise_changed_size(flags)
+    return 1
+
+
+def _raise_changed_size(flags: int) -> None:
+    if (flags & PY_FLAG_ITER_SET) != 0:
+        py_raise_owned(py_exc_new(7, cstr("Set changed size during iteration")))
+    else:
+        py_raise_owned(py_exc_new(7, cstr("dictionary changed size during iteration")))
+
+
+@c_abi_export("py_dict_watch_check")
+def py_dict_watch_check(d, expected: int) -> int:
+    """0 while the dict a compiled for loop walks still holds ``expected``
+    items; otherwise -1 with CPython's RuntimeError."""
+    if ptr_is_null(d) != 0 or py_dict_len(d) == expected:
+        return 0
+    _raise_changed_size(PY_FLAG_ITER_DICT_KEYS)
+    return -1
 
 
 @c_abi_export("py_iter_callable_new")
@@ -261,7 +286,6 @@ def py_iter_callable_new(callable, sentinel):
     store_ptr(it, 16, pair)  # owned reference; dealloc decrefs it
     store_i64(it, 24, -1)    # PY_ITER_CALLABLE_ACTIVE
     py_gc_track(it)
-    pcc_gc_publish_initialized(it)
     return it
 
 
@@ -270,6 +294,10 @@ def py_dealloc_iter(o) -> None:
     seq = pcc_gc_load_ptr(o, ptr_add(o, 16))
     if not ptr_is_null(seq):
         py_decref(seq)
+    if (load_i32(o, 12) & (PY_FLAG_ITER_DICT_KEYS | PY_FLAG_ITER_SET)) != 0:
+        source = pcc_gc_load_ptr(o, ptr_add(o, 32))
+        if not ptr_is_null(source):
+            py_decref(source)
     pcc_gc_free_object_memory(o)
 
 
@@ -307,6 +335,187 @@ def _raise_typed_object_error(o, suffix) -> None:
 
 @c_abi_export("py_obj_iter")
 def py_obj_iter(o):
+    return _obj_iter_body(o, 0)
+
+
+@c_abi_export("py_obj_private_for_begin")
+def py_obj_private_for_begin(o, cursor):
+    """A compiler-private, nonsuspending for loop owns one list or iterator.
+
+    Cursor is a raw activation-local i64, never a Python-visible object.
+    Nonnegative values are exact list indices; -1 means a regular iterator.
+    Public iter(o) and generator frames never enter this ABI.
+    """
+    store_i64(cursor, 0, -1)
+    if (ptr_is_null(o) == 0 and is_tagged_int(o) == 0
+            and load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0
+            and _type_of(o) == PY_TYPE_LIST):
+        py_incref(o)
+        store_i64(cursor, 0, 0)
+        return o
+    return py_obj_iter(o)
+
+
+@c_abi_export("py_obj_private_for_next")
+def py_obj_private_for_next(owner_slot, cursor):
+    """Next owned object, using the same live list length and error order."""
+    index: int = load_i64(cursor, 0)
+    current = pcc_gc_load_ptr(null(), owner_slot)
+    if index < 0:
+        return py_obj_iter_next(current)
+    if ptr_is_null(current) != 0:
+        return _require_result(null(), cstr("for private cursor"), cstr("lost iterable owner"))
+    if (_type_of(current) != PY_TYPE_LIST
+            or load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0):
+        # A C extension may retype a value, or a runtime configuration may
+        # disable the raw lane. Materialize the original sequence iterator
+        # at the SAME index, not a fresh call to its dynamic __iter__.
+        iterator = _iter_new(current)
+        if ptr_is_null(iterator) != 0:
+            return _require_result(null(), cstr("py_iter_new"), cstr("sequence iterator allocation failed"))
+        store_i64(iterator, 24, index)
+        pcc_gc_store_root_take(owner_slot, iterator)
+        store_i64(cursor, 0, -1)
+        return py_obj_iter_next(pcc_gc_load_ptr(null(), owner_slot))
+    length: int = py_list_len(current)
+    if index >= length:
+        _iter_exhausted(1)
+        return null()
+    # The private activation root, not a cached raw pointer, still owns the
+    # sequence across the list helper's lock/poll boundary.
+    current = pcc_gc_load_ptr(null(), owner_slot)
+    item = py_list_get(current, index)
+    if ptr_is_null(item) != 0:
+        return _require_result(null(), cstr("py_obj_next"),
+                               cstr("iterator element lookup returned NULL without setting an exception"))
+    store_i64(cursor, 0, index + 1)
+    return item
+
+
+@c_abi_export("py_obj_unpack_iter")
+def py_obj_unpack_iter(o):
+    """iter(o) for ``a, b = o``: a type with neither __iter__ nor the
+    sequence protocol raises CPython's "cannot unpack non-iterable int
+    object"; an error raised by an __iter__ itself passes through."""
+    return _obj_iter_body(o, 1)
+
+
+@c_abi_export("py_obj_unpack_ex")
+def py_obj_unpack_ex(o, before: int, after: int):
+    """CPython's starred unpacking (UNPACK_EX) of ``o``.
+
+    Returns one list of ``before + 1 + after`` items (NEW): the leading
+    items, a list of the middle ones, then the trailing items; or NULL with
+    the exception set. A non-iterable operand raises "cannot unpack
+    non-iterable int object", too few items ValueError "not enough values to
+    unpack (expected at least 2, got 1)".
+    """
+    it = py_obj_unpack_iter(o)
+    if ptr_is_null(it) != 0:
+        return null()
+    items = py_list_new(0)
+    if ptr_is_null(items) != 0:
+        py_decref(it)
+        return null()
+    done: int = 0
+    while done == 0:
+        item = py_obj_iter_next(it)
+        if ptr_is_null(item) != 0:
+            done = 1
+        else:
+            py_list_append(items, item)
+            py_decref(item)
+            if py_err_occurred() != 0:
+                done = 2
+    py_decref(it)
+    if done == 2 or _unpack_iteration_failed() != 0:
+        py_decref(items)
+        return null()
+    count: int = py_list_len(items)
+    if count < before + after:
+        _raise_not_enough_values(before + after, count)
+        py_decref(items)
+        return null()
+    out = py_list_new(0)
+    middle = py_list_new(0)
+    if ptr_is_null(out) != 0 or ptr_is_null(middle) != 0:
+        if ptr_is_null(out) == 0:
+            py_decref(out)
+        if ptr_is_null(middle) == 0:
+            py_decref(middle)
+        py_decref(items)
+        return null()
+    index: int = 0
+    while index < count:
+        item = py_list_get(items, index)
+        if index >= before and index < count - after:
+            py_list_append(middle, item)
+        else:
+            if index == count - after:
+                py_list_append(out, middle)
+            py_list_append(out, item)
+        py_decref(item)
+        index = index + 1
+    if after == 0:
+        py_list_append(out, middle)
+    py_decref(middle)
+    py_decref(items)
+    if py_err_occurred() != 0:
+        py_decref(out)
+        return null()
+    return out
+
+
+def _unpack_iteration_failed() -> int:
+    """1 when iteration ended on an exception other than StopIteration."""
+    current = py_current_exception()
+    if ptr_is_null(current) != 0:
+        return 0
+    if py_exc_matches(current, py_exc_builtin_class(8)) != 0:  # StopIteration
+        py_clear_exception()
+        return 0
+    return 1
+
+
+def _raise_not_enough_values(expected: int, got: int) -> None:
+    """ValueError "not enough values to unpack (expected at least N, got M)"."""
+    message = stack_alloc(96)
+    length: int = _append_text(message, 0, cstr("not enough values to unpack (expected at least "))
+    length = _append_decimal(message, length, expected)
+    length = _append_text(message, length, cstr(", got "))
+    length = _append_decimal(message, length, got)
+    length = _append_text(message, length, cstr(")"))
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(2, message))
+
+
+def _append_text(message, length: int, text) -> int:
+    offset: int = 0
+    while load_i8(text, offset) != 0:
+        store_i8(message, length + offset, load_i8(text, offset))
+        offset = offset + 1
+    return length + offset
+
+
+def _append_decimal(message, length: int, value: int) -> int:
+    digits = stack_alloc(24)
+    count: int = 0
+    rest: int = value
+    if rest == 0:
+        store_i8(digits, 0, 48)
+        count = 1
+    while rest > 0:
+        store_i8(digits, count, 48 + rest % 10)
+        rest = rest // 10
+        count = count + 1
+    index: int = 0
+    while index < count:
+        store_i8(message, length + index, load_i8(digits, count - 1 - index))
+        index = index + 1
+    return length + count
+
+
+def _obj_iter_body(o, unpacking: int):
     if ptr_is_null(o):
         return _require_result(
             null(),
@@ -342,7 +551,8 @@ def py_obj_iter(o):
                 cstr("py_dict_keys"),
                 cstr("dictionary iterator snapshot failed without setting an exception"),
             )
-        it = _iter_new(keys)
+        # type() names it dict_keyiterator, not list_iterator.
+        it = _iter_new_watching(keys, o, PY_FLAG_ITER_DICT_KEYS)
         if ptr_is_null(it):
             _require_result(
                 null(),
@@ -359,7 +569,8 @@ def py_obj_iter(o):
                 cstr("py_set_items"),
                 cstr("set iterator snapshot failed without setting an exception"),
             )
-        it = _iter_new(items)
+        # type() names it set_iterator, not list_iterator.
+        it = _iter_new_watching(items, o, PY_FLAG_ITER_SET)
         if ptr_is_null(it):
             _require_result(
                 null(),
@@ -372,6 +583,10 @@ def py_obj_iter(o):
         it = pcc_capi_cext_object_iter(o)
         if ptr_is_null(it) == 0 or py_err_occurred() != 0:
             return it
+    if py_iter_adapter_kind(o) >= 0:
+        # map, filter, zip, enumerate and reversed are their own iterators.
+        py_incref(o)
+        return o
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
     dunder = py_user_special_dispatch(o, cstr("__iter__"), null(), null(), 0, 0, null(), handled)
@@ -385,8 +600,41 @@ def py_obj_iter(o):
             cstr("py_obj_iter"),
             cstr("sequence iterator allocation failed without an exception"),
         )
-    py_obj_raise_not_iterable(o)
+    if unpacking != 0:
+        _raise_cannot_unpack(o)
+    else:
+        py_obj_raise_not_iterable(o)
     return null()
+
+
+def _raise_cannot_unpack(o) -> None:
+    """TypeError "cannot unpack non-iterable <type(o).__name__> object"."""
+    prefix = cstr("cannot unpack non-iterable ")
+    message = stack_alloc(160)
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
+    name = py_obj_type_name(o)
+    if ptr_is_null(name) == 0:
+        text = py_str_utf8(name)
+        count: int = py_str_byte_len(name)
+        if count > 100:
+            count = 100
+        index: int = 0
+        while index < count:
+            store_i8(message, length, load_i8(text, index))
+            length = length + 1
+            index = index + 1
+        py_decref(name)
+    suffix = cstr(" object")
+    offset: int = 0
+    while load_i8(suffix, offset) != 0:
+        store_i8(message, length, load_i8(suffix, offset))
+        length = length + 1
+        offset = offset + 1
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
 
 
 def _iter_type_has_getitem(o) -> int:
@@ -401,7 +649,9 @@ def _iter_type_has_getitem(o) -> int:
     cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
     if ptr_is_null(cls) != 0:
         return 0
-    return 0 if ptr_is_null(py_class_lookup(cls, cstr("__getitem__"))) != 0 else 1
+    # The type-level lookup also sees a __getitem__ held in the class
+    # namespace (type("T", (), {...})), not only its method table.
+    return py_obj_special_present(o, cstr("__getitem__"))
 
 
 @c_abi_export("py_obj_next")
@@ -478,6 +728,9 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
                 if ptr_is_null(item) == 0 or py_err_occurred() != 0:
                     return item
     if ptr_is_null(it_obj) or _type_of(it_obj) != PY_TYPE_ITER:
+        adapter: int = py_iter_adapter_kind(it_obj)
+        if adapter >= 0:
+            return _adapter_next(it_obj, adapter, quiet_exhaustion)
         dunder = py_user_next_dispatch(it_obj)
         if not ptr_is_null(dunder) or py_err_occurred() != 0:
             return dunder
@@ -486,39 +739,29 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
 
     if load_i64(it_obj, 24) <= _TUPLE_ITER_START:
         return _tuple_iter_transaction(it_obj, 0)
-    moving_backend: int = pcc_gc_backend()
-    it_slot = stack_alloc(8)
-    it_handle = _iter_prepare_moving_root(it_slot, it_obj, moving_backend)
-    if _iter_moving_root_failed(it_obj, moving_backend, it_handle) != 0:
+    watched: int = load_i32(it_obj, 12) & (PY_FLAG_ITER_DICT_KEYS | PY_FLAG_ITER_SET)
+    if watched != 0 and _watched_step_failed(it_obj, watched) != 0:
         return null()
-    it_obj = _iter_reload_moving_root(it_slot, it_handle)
+    it_slot = stack_alloc(8)
+    store_ptr(it_slot, 0, it_obj)
+    it_obj = load_ptr(it_slot, 0)
     index: int = load_i64(it_obj, 24)
     if index < 0:
         # Callable-iterator: iter(callable, sentinel).
         if index == -2:                       # PY_ITER_CALLABLE_DONE
-            _iter_finish_moving_root(it_handle)
             _iter_exhausted(quiet_exhaustion)
             return null()
         pair = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         callable = py_tuple_get(pair, 0)
         if ptr_is_null(callable):
-            _iter_finish_moving_root(it_handle)
             return _require_result(
                 null(),
                 cstr("py_tuple_get"),
                 cstr("callable iterator lost its callable"),
             )
         callable_slot = stack_alloc(8)
-        callable_handle = _iter_prepare_moving_root(
-            callable_slot, callable, moving_backend
-        )
-        if _iter_moving_root_failed(
-            callable, moving_backend, callable_handle
-        ) != 0:
-            py_decref(callable)
-            _iter_finish_moving_root(it_handle)
-            return null()
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        store_ptr(callable_slot, 0, callable)
+        it_obj = load_ptr(it_slot, 0)
         pair = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         sentinel = py_tuple_get(pair, 1)
         if ptr_is_null(sentinel):
@@ -527,20 +770,10 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
                 cstr("py_tuple_get"),
                 cstr("callable iterator lost its sentinel"),
             )
-            _iter_release_owned_root(callable_slot, callable_handle)
-            _iter_finish_moving_root(it_handle)
+            py_decref(load_ptr(callable_slot, 0))
             return null()
         sentinel_slot = stack_alloc(8)
-        sentinel_handle = _iter_prepare_moving_root(
-            sentinel_slot, sentinel, moving_backend
-        )
-        if _iter_moving_root_failed(
-            sentinel, moving_backend, sentinel_handle
-        ) != 0:
-            py_decref(sentinel)
-            _iter_release_owned_root(callable_slot, callable_handle)
-            _iter_finish_moving_root(it_handle)
-            return null()
+        store_ptr(sentinel_slot, 0, sentinel)
         args = py_tuple_new(0)
         if ptr_is_null(args):
             _require_result(
@@ -548,75 +781,50 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
                 cstr("py_tuple_new"),
                 cstr("callable iterator could not allocate its argument tuple"),
             )
-            _iter_release_owned_root(callable_slot, callable_handle)
-            _iter_release_owned_root(sentinel_slot, sentinel_handle)
-            _iter_finish_moving_root(it_handle)
+            py_decref(load_ptr(callable_slot, 0))
+            py_decref(load_ptr(sentinel_slot, 0))
             return null()
         args_slot = stack_alloc(8)
-        args_handle = _iter_prepare_moving_root(
-            args_slot, args, moving_backend
-        )
-        if _iter_moving_root_failed(args, moving_backend, args_handle) != 0:
-            py_decref(args)
-            _iter_release_owned_root(callable_slot, callable_handle)
-            _iter_release_owned_root(sentinel_slot, sentinel_handle)
-            _iter_finish_moving_root(it_handle)
-            return null()
+        store_ptr(args_slot, 0, args)
         none_obj = global_load_ptr("py_None")
         result = py_obj_call(
-            _iter_reload_moving_root(callable_slot, callable_handle),
-            _iter_reload_moving_root(args_slot, args_handle),
+            load_ptr(callable_slot, 0),
+            load_ptr(args_slot, 0),
             none_obj,
         )
         result_slot = stack_alloc(8)
-        result_handle = _iter_prepare_moving_root(
-            result_slot, result, moving_backend
-        )
-        if _iter_moving_root_failed(
-            result, moving_backend, result_handle
-        ) != 0:
-            py_decref(result)
-            result = null()
-            _require_result(
-                null(),
-                cstr("pcc_gc_scheduler_root_register_handle"),
-                cstr("callable iterator could not root its result"),
-            )
+        store_ptr(result_slot, 0, result)
         if ptr_is_null(result):
             _require_result(
                 null(),
                 cstr("py_obj_call"),
                 cstr("callable iterator returned NULL without setting an exception"),
             )
-        _iter_release_owned_root(args_slot, args_handle)
-        _iter_release_owned_root(callable_slot, callable_handle)
+        py_decref(load_ptr(args_slot, 0))
+        py_decref(load_ptr(callable_slot, 0))
         if ptr_is_null(result):
-            _iter_release_owned_root(sentinel_slot, sentinel_handle)
-            _iter_finish_moving_root(it_handle)
+            py_decref(load_ptr(sentinel_slot, 0))
             return null()
         is_stop: int = py_obj_eq(
-            _iter_reload_moving_root(result_slot, result_handle),
-            _iter_reload_moving_root(sentinel_slot, sentinel_handle),
+            load_ptr(result_slot, 0),
+            load_ptr(sentinel_slot, 0),
         )
         had_error: int = py_err_occurred()
-        _iter_release_owned_root(sentinel_slot, sentinel_handle)
+        py_decref(load_ptr(sentinel_slot, 0))
         if had_error != 0:
-            _iter_release_owned_root(result_slot, result_handle)
-            _iter_finish_moving_root(it_handle)
+            py_decref(load_ptr(result_slot, 0))
             return null()
         if is_stop != 0:
-            _iter_release_owned_root(result_slot, result_handle)
-            it_obj = _iter_reload_moving_root(it_slot, it_handle)
+            py_decref(load_ptr(result_slot, 0))
+            it_obj = load_ptr(it_slot, 0)
             store_i64(it_obj, 24, -2)          # PY_ITER_CALLABLE_DONE
-            _iter_finish_moving_root(it_handle)
             _iter_exhausted(quiet_exhaustion)
             return null()
-        return _iter_finish_owned_root(result_slot, result_handle, it_handle)
+        return load_ptr(result_slot, 0)
 
     seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
     if ptr_is_null(seq) != 0:
         # An exhausted sequence-protocol iterator stays exhausted.
-        _iter_finish_moving_root(it_handle)
         _iter_exhausted(quiet_exhaustion)  # StopIteration
         return null()
     tag: int = _type_of(seq)
@@ -626,19 +834,17 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
     if tag == PY_TYPE_LIST:
         n = py_list_len(seq)
         if index >= n:
-            _iter_finish_moving_root(it_handle)
             _iter_exhausted(quiet_exhaustion)
             return null()
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        it_obj = load_ptr(it_slot, 0)
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         item = py_list_get(seq, index)
     elif tag == PY_TYPE_TUPLE:
         n = py_tuple_len(seq)
         if index >= n:
-            _iter_finish_moving_root(it_handle)
             _iter_exhausted(quiet_exhaustion)
             return null()
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        it_obj = load_ptr(it_slot, 0)
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         item = py_tuple_get(seq, index)
     elif tag == PY_TYPE_STR:
@@ -647,28 +853,35 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
         # first byte for every item, which made iteration quadratic.
         n = py_str_byte_len(seq)
         if index >= n:
-            _iter_finish_moving_root(it_handle)
             _iter_exhausted(quiet_exhaustion)
             return null()
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        it_obj = load_ptr(it_slot, 0)
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         step = py_str_codepoint_byte_len(seq, index)
         item = py_str_char_at_byte(seq, index)
-    elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+    elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        # An item is its byte, 0..255: a tagged int read in place, with no
+        # boxed index or generic subscript. The length is read on every
+        # step, so a bytearray that shrinks or grows while iterated ends or
+        # continues as CPython's iterator does.
         n = py_bytes_len(seq)
         if index >= n:
-            _iter_finish_moving_root(it_handle)
+            _iter_exhausted(quiet_exhaustion)
+            return null()
+        item = tag_int(load_i8(py_bytes_data_ptr(seq), index) & 255)
+    elif tag == PY_TYPE_MEMORYVIEW:
+        n = py_bytes_len(seq)
+        if index >= n:
             _iter_exhausted(quiet_exhaustion)
             return null()
         idx = py_int_from_i64(index)
         if ptr_is_null(idx):
-            _iter_finish_moving_root(it_handle)
             return _require_result(
                 null(),
                 cstr("py_int_from_i64"),
                 cstr("bytes iterator could not allocate its index"),
             )
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        it_obj = load_ptr(it_slot, 0)
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         item = py_bytes_getitem(seq, idx)
         py_decref(idx)
@@ -677,13 +890,12 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
         # StopIteration, after which the iterator drops its sequence.
         idx = py_int_from_i64(index)
         if ptr_is_null(idx):
-            _iter_finish_moving_root(it_handle)
             return _require_result(
                 null(),
                 cstr("py_int_from_i64"),
                 cstr("sequence iterator could not allocate its index"),
             )
-        it_obj = _iter_reload_moving_root(it_slot, it_handle)
+        it_obj = load_ptr(it_slot, 0)
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         item = py_obj_getitem(seq, idx)
         py_decref(idx)
@@ -692,31 +904,22 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
             if (py_exc_matches(current, py_exc_builtin_class(5)) != 0  # IndexError
                     or py_exc_matches(current, py_exc_builtin_class(8)) != 0):  # StopIteration
                 py_clear_exception()
-                it_obj = _iter_reload_moving_root(it_slot, it_handle)
+                it_obj = load_ptr(it_slot, 0)
                 pcc_gc_store_ptr(it_obj, ptr_add(it_obj, 16), null())
-                _iter_finish_moving_root(it_handle)
                 _iter_exhausted(quiet_exhaustion)  # StopIteration
                 return null()
-            _iter_finish_moving_root(it_handle)
             return null()
     if ptr_is_null(item):
-        _iter_finish_moving_root(it_handle)
         return _require_result(
             null(),
             cstr("py_obj_next"),
             cstr("iterator element lookup returned NULL without setting an exception"),
         )
     item_slot = stack_alloc(8)
-    item_handle = _iter_prepare_moving_root(
-        item_slot, item, moving_backend
-    )
-    if _iter_moving_root_failed(item, moving_backend, item_handle) != 0:
-        py_decref(item)
-        _iter_finish_moving_root(it_handle)
-        return null()
-    it_obj = _iter_reload_moving_root(it_slot, it_handle)
+    store_ptr(item_slot, 0, item)
+    it_obj = load_ptr(it_slot, 0)
     store_i64(it_obj, 24, index + step)
-    return _iter_finish_owned_root(item_slot, item_handle, it_handle)
+    return load_ptr(item_slot, 0)
 
 
 @c_abi_export("py_enumerate_list")
@@ -724,20 +927,12 @@ def py_enumerate_list(iterable, start: int):
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return null()
-    moving_backend: int = pcc_gc_backend()
     it_slot = stack_alloc(8)
     item_slot = stack_alloc(8)
     index_slot = stack_alloc(8)
     store_ptr(it_slot, 0, it)
     store_ptr(item_slot, 0, null())
     store_ptr(index_slot, 0, null())
-    it_handle = null()
-    if moving_backend == 3 or moving_backend == 4:
-        it_handle = pcc_gc_scheduler_root_register_handle(it_slot)
-        if ptr_is_null(it_handle) != 0:
-            py_decref(it)
-            return null()
-        it = pcc_gc_load_ptr(null(), it_slot)
     out = py_list_new(4)
     if ptr_is_null(out) != 0:
         _require_result(
@@ -745,18 +940,13 @@ def py_enumerate_list(iterable, start: int):
             cstr("py_list_new"),
             cstr("enumerate could not allocate its result list"),
         )
-        _iter_release_owned_root(it_slot, it_handle)
+        py_decref(load_ptr(it_slot, 0))
         return null()
-    pcc_gc_pin(out)
 
     index: int = start
     done: int = 0
     while done == 0:
-        if ptr_is_null(it_handle) == 0:
-            it = pcc_gc_load_ptr(null(), it_slot)
         item = py_obj_next(it)
-        if ptr_is_null(it_handle) == 0:
-            it = pcc_gc_load_ptr(null(), it_slot)
         if ptr_is_null(item) != 0:
             if py_err_occurred() != 0:
                 current = py_current_exception()
@@ -764,22 +954,12 @@ def py_enumerate_list(iterable, start: int):
                 if py_exc_matches(current, stop) != 0:
                     py_clear_exception()
                 else:
-                    _iter_release_owned_root(it_slot, it_handle)
-                    pcc_gc_unpin(out)
+                    py_decref(load_ptr(it_slot, 0))
                     py_decref(out)
                     return null()
             done = 1
         else:
             store_ptr(item_slot, 0, item)
-            item_handle = null()
-            if moving_backend == 3 or moving_backend == 4:
-                item_handle = pcc_gc_scheduler_root_register_handle(item_slot)
-                if ptr_is_null(item_handle) != 0:
-                    py_decref(item)
-                    _iter_release_owned_root(it_slot, it_handle)
-                    pcc_gc_unpin(out)
-                    py_decref(out)
-                    return null()
             pair = py_tuple_new(2)
             if ptr_is_null(pair) != 0:
                 _require_result(
@@ -787,12 +967,10 @@ def py_enumerate_list(iterable, start: int):
                     cstr("py_tuple_new"),
                     cstr("enumerate could not allocate an output pair"),
                 )
-                _iter_release_owned_root(item_slot, item_handle)
-                _iter_release_owned_root(it_slot, it_handle)
-                pcc_gc_unpin(out)
+                py_decref(load_ptr(item_slot, 0))
+                py_decref(load_ptr(it_slot, 0))
                 py_decref(out)
                 return null()
-            pcc_gc_pin(pair)
             index_obj = py_int_from_i64(index)
             if ptr_is_null(index_obj) != 0:
                 _require_result(
@@ -800,47 +978,27 @@ def py_enumerate_list(iterable, start: int):
                     cstr("py_int_from_i64"),
                     cstr("enumerate could not allocate an index object"),
                 )
-                _iter_release_owned_root(item_slot, item_handle)
-                pcc_gc_unpin(pair)
+                py_decref(load_ptr(item_slot, 0))
                 py_decref(pair)
-                _iter_release_owned_root(it_slot, it_handle)
-                pcc_gc_unpin(out)
+                py_decref(load_ptr(it_slot, 0))
                 py_decref(out)
                 return null()
             store_ptr(index_slot, 0, index_obj)
-            index_handle = null()
-            if moving_backend == 3 or moving_backend == 4:
-                index_handle = pcc_gc_scheduler_root_register_handle(index_slot)
-                if ptr_is_null(index_handle) != 0:
-                    py_decref(index_obj)
-                    _iter_release_owned_root(item_slot, item_handle)
-                    pcc_gc_unpin(pair)
-                    py_decref(pair)
-                    _iter_release_owned_root(it_slot, it_handle)
-                    pcc_gc_unpin(out)
-                    py_decref(out)
-                    return null()
-            index_obj = _iter_reload_moving_root(index_slot, index_handle)
+            index_obj = load_ptr(index_slot, 0)
             py_tuple_set_item(pair, 0, index_obj)
-            _iter_release_owned_root(index_slot, index_handle)
-            if ptr_is_null(item_handle) == 0:
-                item = pcc_gc_load_ptr(null(), item_slot)
+            py_decref(load_ptr(index_slot, 0))
             py_tuple_set_item(pair, 1, item)
-            _iter_release_owned_root(item_slot, item_handle)
+            py_decref(load_ptr(item_slot, 0))
             py_list_append(out, pair)
             if py_err_occurred() != 0:
-                pcc_gc_unpin(pair)
                 py_decref(pair)
-                _iter_release_owned_root(it_slot, it_handle)
-                pcc_gc_unpin(out)
+                py_decref(load_ptr(it_slot, 0))
                 py_decref(out)
                 return null()
-            pcc_gc_unpin(pair)
             py_decref(pair)
             index = index + 1
 
-    _iter_release_owned_root(it_slot, it_handle)
-    pcc_gc_unpin(out)
+    py_decref(load_ptr(it_slot, 0))
     return out
 
 
@@ -858,67 +1016,40 @@ define_global_i32("pcc_tuple_iter_borrowed_map", -1)
 define_global_i32("pcc_tuple_iter_owned_map", 5)
 
 
-def _tuple_iter_adopt(slots, tokens, index: int) -> int:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    if token < 0:
-        py_runtime_error_if_unset(cstr("tuple iterator"), cstr("result owner lease failed"))
-        return -1
-    store_i64(tokens, index * C_POINTER_SIZE, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
-    return 0
+def _tuple_iter_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
-def _tuple_iter_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    if pcc_gc_foreign_lease_release(slot, load_i64(tokens, index * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return
-    store_i64(tokens, index * C_POINTER_SIZE, 0)
-    pcc_gc_store_root(slot, null())
-
-
-def _tuple_iter_body(slots, tokens, borrowed, create: int) -> int:
+def _tuple_iter_body(slots, borrowed, create: int) -> int:
     input_slot = ptr_add(slots, _TUPLE_ITER_INPUT * C_POINTER_SIZE)
-    token: int = pcc_gc_root_copy_borrowed_lease(input_slot, borrowed)
-    if token < 0:
+    if pcc_gc_root_copy_borrowed(input_slot, borrowed) < 0:
         py_runtime_error_if_unset(cstr("tuple iterator"), cstr("input owner copy failed"))
         return -1
-    store_i64(tokens, _TUPLE_ITER_INPUT * C_POINTER_SIZE, token)
     result_slot = ptr_add(slots, _TUPLE_ITER_RESULT * C_POINTER_SIZE)
     if create != 0:
         store_ptr(result_slot, 0, pcc_gc_alloc(32, PY_TYPE_ITER, 0))
         if ptr_is_null(load_ptr(result_slot, 0)) == 0:
             store_ptr(load_ptr(result_slot, 0), 16, null())
             store_i64(load_ptr(result_slot, 0), 24, _TUPLE_ITER_START)
-        if _tuple_iter_adopt(slots, tokens, _TUPLE_ITER_RESULT) != 0:
-            return -1
         if ptr_is_null(load_ptr(result_slot, 0)) != 0:
             py_runtime_error_if_unset(cstr("tuple iterator"), cstr("iterator allocation failed"))
             return -1
         iterator = load_ptr(result_slot, 0)
         pcc_gc_store_ptr(iterator, ptr_add(iterator, 16), load_ptr(input_slot, 0))
         py_gc_track(load_ptr(result_slot, 0))
-        pcc_gc_publish_initialized(load_ptr(result_slot, 0))
         if py_err_occurred() != 0:
             return -1
         return 0
     iterator = load_ptr(input_slot, 0)
     wrapper_slot = ptr_add(slots, _TUPLE_ITER_WRAPPER * C_POINTER_SIZE)
-    token = pcc_gc_root_copy_lease(wrapper_slot, ptr_add(iterator, 16))
-    if token < 0:
+    if pcc_gc_root_copy(wrapper_slot, ptr_add(iterator, 16)) < 0:
         py_runtime_error_if_unset(cstr("tuple iterator"), cstr("wrapper owner copy failed"))
         return -1
-    store_i64(tokens, _TUPLE_ITER_WRAPPER * C_POINTER_SIZE, token)
     if ptr_is_null(load_ptr(wrapper_slot, 0)) != 0:
         py_raise_owned(py_exc_new(8, null()))
         return -1
     index: int = _TUPLE_ITER_START - load_i64(load_ptr(input_slot, 0), 24)
     store_ptr(result_slot, 0, py_tuple_iter_next(load_ptr(wrapper_slot, 0), index))
-    if _tuple_iter_adopt(slots, tokens, _TUPLE_ITER_RESULT) != 0:
-        return -1
     if ptr_is_null(load_ptr(result_slot, 0)) != 0:
         py_runtime_error_if_unset(cstr("tuple iterator"), cstr("tuple next returned NULL without an exception"))
         return -1
@@ -929,60 +1060,1666 @@ def _tuple_iter_body(slots, tokens, borrowed, create: int) -> int:
 
 
 def _tuple_iter_transaction(value, create: int):
-    # Raw entry requires a caller-owned address lease, as for the protocol
-    # adapter. Every NEW item is published before any lease or cleanup call.
+    # Raw entry requires a caller-owned root, as for the protocol adapter.
+    # Every NEW item is published before any cleanup call.
     borrowed = stack_alloc(C_POINTER_SIZE)
     store_ptr(borrowed, 0, value)
     pcc_gc_frame_enter(global_addr("pcc_tuple_iter_borrowed_map"), borrowed)
     slots = stack_alloc(_TUPLE_ITER_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_TUPLE_ITER_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _TUPLE_ITER_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _TUPLE_ITER_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_tuple_iter_owned_map"), slots)
     py_tls_exc_swap_slot(ptr_add(slots, _TUPLE_ITER_OLD_ERROR * C_POINTER_SIZE))
-    status: int = _tuple_iter_body(slots, tokens, borrowed, create)
+    status: int = _tuple_iter_body(slots, borrowed, create)
     error_slot = ptr_add(slots, _TUPLE_ITER_ERROR * C_POINTER_SIZE)
     py_tls_exc_swap_slot(error_slot)
     store_ptr(borrowed, 0, null())
     if status != 0 and create == 0 and ptr_is_null(load_ptr(error_slot, 0)) == 0:
-        if _tuple_iter_adopt(slots, tokens, _TUPLE_ITER_ERROR) == 0:
-            stop_class = py_exc_builtin_class(8)
-            stopped: int = py_exc_matches(load_ptr(error_slot, 0), stop_class)
-            if stopped != 0:
-                # The wrapper scratch owner keeps finalizers outside the heap
-                # store. Repeated next sees NULL and raises StopIteration.
-                iterator = load_ptr(slots, _TUPLE_ITER_INPUT * C_POINTER_SIZE)
-                pcc_gc_store_ptr(iterator, ptr_add(iterator, 16), null())
-    _tuple_iter_drop(slots, tokens, _TUPLE_ITER_WRAPPER)
-    _tuple_iter_drop(slots, tokens, _TUPLE_ITER_INPUT)
+        stop_class = py_exc_builtin_class(8)
+        stopped: int = py_exc_matches(load_ptr(error_slot, 0), stop_class)
+        if stopped != 0:
+            # The wrapper scratch owner keeps finalizers outside the heap
+            # store. Repeated next sees NULL and raises StopIteration.
+            iterator = load_ptr(slots, _TUPLE_ITER_INPUT * C_POINTER_SIZE)
+            pcc_gc_store_ptr(iterator, ptr_add(iterator, 16), null())
+    _tuple_iter_drop(slots, _TUPLE_ITER_WRAPPER)
+    _tuple_iter_drop(slots, _TUPLE_ITER_INPUT)
     if status != 0:
-        _tuple_iter_drop(slots, tokens, _TUPLE_ITER_RESULT)
+        _tuple_iter_drop(slots, _TUPLE_ITER_RESULT)
     py_clear_exception()
     if ptr_is_null(load_ptr(error_slot, 0)) == 0:
         pcc_gc_store_root(ptr_add(slots, _TUPLE_ITER_OLD_ERROR * C_POINTER_SIZE), null())
         py_clear_exception()
-        if pcc_gc_foreign_lease_release(error_slot, load_i64(tokens, _TUPLE_ITER_ERROR * C_POINTER_SIZE)) != 0:
-            pcc_platform_abort()
-            return null()
         py_tls_exc_swap_slot(error_slot)
     else:
         py_tls_exc_swap_slot(ptr_add(slots, _TUPLE_ITER_OLD_ERROR * C_POINTER_SIZE))
     result_slot = ptr_add(slots, _TUPLE_ITER_RESULT * C_POINTER_SIZE)
-    pcc_py_gc_minor_graph_lock()
-    result = pcc_gc_load_ptr(null(), result_slot)
-    prior: int = 0
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        prior = load_i32(result, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(result)
-    pcc_py_gc_minor_graph_unlock()
-    if pcc_gc_foreign_lease_release(result_slot, load_i64(tokens, _TUPLE_ITER_RESULT * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
 
 
 @c_abi_export("py_tuple_iter_new")
 def py_tuple_iter_new(wrapper):
     return _tuple_iter_transaction(wrapper, 1)
+
+
+# ---- map, filter, zip, enumerate and reversed --------------------------------
+#
+# Each is a lazy iterator, an instance of an immortal builtin class (one per
+# kind, made once) whose state lives in private instance attributes:
+#   map          __pcc_fn__, __pcc_its__ (a tuple of iterators), __pcc_strict__
+#   filter       __pcc_fn__, __pcc_it__
+#   zip          __pcc_its__, __pcc_strict__
+#   enumerate    __pcc_it__, __pcc_at__ (the next count)
+#   reversed, list_reverseiterator, dict_reversekeyiterator
+#                __pcc_seq__ (None once exhausted), __pcc_at__ (the next index)
+#   range_iterator
+#                __pcc_at__ (the next value), __pcc_step__, __pcc_left__
+#
+# Slot _RANGE_CLASS holds the class range, which is not an iterator.
+
+_ADAPTER_MAP = 0
+_ADAPTER_FILTER = 1
+_ADAPTER_ZIP = 2
+_ADAPTER_ENUMERATE = 3
+_ADAPTER_REVERSED = 4
+_ADAPTER_LIST_REVERSE = 5
+_ADAPTER_DICT_REVERSE = 6
+_ADAPTER_RANGE_ITER = 7
+_RANGE_CLASS = 8
+_ADAPTER_KINDS = 9
+
+define_global_null_ptr_array("pcc_iter_adapter_classes", 16)
+
+
+def _adapter_name(kind: int):
+    if kind == _ADAPTER_MAP:
+        return cstr("map")
+    if kind == _ADAPTER_FILTER:
+        return cstr("filter")
+    if kind == _ADAPTER_ZIP:
+        return cstr("zip")
+    if kind == _ADAPTER_ENUMERATE:
+        return cstr("enumerate")
+    if kind == _ADAPTER_REVERSED:
+        return cstr("reversed")
+    if kind == _ADAPTER_LIST_REVERSE:
+        return cstr("list_reverseiterator")
+    if kind == _ADAPTER_DICT_REVERSE:
+        return cstr("dict_reversekeyiterator")
+    if kind == _ADAPTER_RANGE_ITER:
+        return cstr("range_iterator")
+    return cstr("range")
+
+
+def _adapter_class(kind: int):
+    """The class of one lazy builtin iterator kind, borrowed: immortal and
+    made once."""
+    classes = global_addr("pcc_iter_adapter_classes")
+    address: int = atomic_load_i64(classes, kind * 8, "acquire")
+    if address != 0:
+        return int_to_ptr(address)
+    made = null()
+    if kind == _RANGE_CLASS:
+        # range's members live in its namespace (py_class).
+        made = py_range_class_new()
+    else:
+        made = py_class_new_builtin(_adapter_name(kind), null(), 0, null(), 0)
+    if ptr_is_null(made) != 0:
+        return null()
+    # The first class published is every caller's; a builtin class is
+    # immortal, so a losing one needs no release.
+    address = atomic_cas_i64(classes, kind * 8, 0, ptr_to_int(made), "acq_rel", "acquire")
+    if address == 0:
+        address = ptr_to_int(made)
+    return int_to_ptr(address)
+
+
+@c_abi_export("py_iter_adapter_type")
+def py_iter_adapter_type(kind: int):
+    """The class of lazy iterator kind ``kind``, a NEW reference: kinds 0 to
+    4 are the values of the names map, filter, zip, enumerate and reversed,
+    5 and 6 the list and dict reverse iterators."""
+    if kind < 0 or kind >= _ADAPTER_KINDS:
+        return null()
+    cls = _adapter_class(kind)
+    if ptr_is_null(cls) == 0:
+        py_incref(cls)
+    return cls
+
+
+@c_abi_export("py_iter_adapter_class_kind")
+def py_iter_adapter_class_kind(cls) -> int:
+    """Which lazy iterator class ``cls`` is, or -1. A class never made has
+    no instances, so comparing with the classes made so far suffices."""
+    if ptr_is_null(cls) != 0 or is_tagged_int(cls) != 0:
+        return -1
+    classes = global_addr("pcc_iter_adapter_classes")
+    address: int = ptr_to_int(cls)
+    kind: int = 0
+    while kind < _ADAPTER_KINDS:
+        if atomic_load_i64(classes, kind * 8, "acquire") == address:
+            return kind
+        kind = kind + 1
+    return -1
+
+
+@c_abi_export("py_iter_adapter_kind")
+def py_iter_adapter_kind(o) -> int:
+    """Which lazy builtin iterator ``o`` is, or -1 for any other object
+    (a range included: it is iterable, not an iterator)."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return -1
+    tag: int = load_i32(o, 8)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return -1
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return -1
+    kind: int = py_iter_adapter_class_kind(
+        pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    )
+    if kind == _RANGE_CLASS:
+        return -1
+    return kind
+
+
+def _adapter_step(it):
+    """The next item of iterator ``it``: a NEW reference, or NULL either when
+    it is exhausted (no error) or when it failed (an error set)."""
+    item = py_obj_iter_next(it)
+    if ptr_is_null(item) == 0:
+        return item
+    if py_err_occurred() != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
+            py_clear_exception()
+    return null()
+
+
+def _adapter_strict_error(owner, its, exhausted: int) -> None:
+    """CPython's strict map()/zip() check once argument ``exhausted``
+    (0-based) has run out: ValueError naming the first argument of another
+    length, or nothing when every argument ends together."""
+    index: int = exhausted
+    longer: int = 0
+    if exhausted == 0:
+        count: int = py_tuple_len(its)
+        index = 1
+        while longer == 0 and index < count:
+            it = py_tuple_get(its, index)
+            item = _adapter_step(it)
+            py_decref(it)
+            if ptr_is_null(item) == 0:
+                py_decref(item)
+                longer = 1
+            elif py_err_occurred() != 0:
+                return
+            else:
+                index = index + 1
+        if longer == 0:
+            return
+    message = stack_alloc(96)
+    length: int = _append_text(message, 0, owner)
+    length = _append_text(message, length, cstr(" argument "))
+    length = _append_decimal(message, length, index + 1)
+    if longer != 0:
+        length = _append_text(message, length, cstr(" is longer than argument"))
+    else:
+        length = _append_text(message, length, cstr(" is shorter than argument"))
+    if index == 1:
+        length = _append_text(message, length, cstr(" "))
+    else:
+        length = _append_text(message, length, cstr("s 1-"))
+    length = _append_decimal(message, length, index)
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(2, message))
+
+
+def _adapter_end(o, owner, its, exhausted: int, quiet: i64) -> None:
+    """Argument ``exhausted`` of a map or zip ran out: its strict check,
+    then the end of the iteration."""
+    strict = py_obj_getattr(o, cstr("__pcc_strict__"))
+    if ptr_is_null(strict) != 0:
+        return
+    is_strict: int = ptr_eq(strict, global_load_ptr("py_True"))
+    py_decref(strict)
+    if is_strict != 0:
+        _adapter_strict_error(owner, its, exhausted)
+        if py_err_occurred() != 0:
+            return
+    _iter_exhausted(quiet)
+
+
+def _adapter_items(o, owner, its, quiet: i64):
+    """One item from each iterator of ``its``, as a NEW tuple; NULL when
+    one ran out (the end, after the strict check) or failed."""
+    count: int = py_tuple_len(its)
+    items = py_tuple_new(count)
+    if ptr_is_null(items) != 0:
+        return null()
+    index: int = 0
+    while index < count:
+        it = py_tuple_get(its, index)
+        item = _adapter_step(it)
+        py_decref(it)
+        if ptr_is_null(item) != 0:
+            py_decref(items)
+            if py_err_occurred() == 0:
+                _adapter_end(o, owner, its, index, quiet)
+            return null()
+        py_tuple_set_item(items, index, item)
+        py_decref(item)
+        index = index + 1
+    return items
+
+
+def _map_next(o, quiet: i64):
+    its = py_obj_getattr(o, cstr("__pcc_its__"))
+    if ptr_is_null(its) != 0:
+        return null()
+    args = _adapter_items(o, cstr("map()"), its, quiet)
+    py_decref(its)
+    if ptr_is_null(args) != 0:
+        return null()
+    fn = py_obj_getattr(o, cstr("__pcc_fn__"))
+    if ptr_is_null(fn) != 0:
+        py_decref(args)
+        return null()
+    result = py_obj_call(fn, args, global_load_ptr("py_None"))
+    py_decref(fn)
+    py_decref(args)
+    return result
+
+
+def _zip_next(o, quiet: i64):
+    its = py_obj_getattr(o, cstr("__pcc_its__"))
+    if ptr_is_null(its) != 0:
+        return null()
+    if py_tuple_len(its) == 0:
+        py_decref(its)
+        _iter_exhausted(quiet)
+        return null()
+    items = _adapter_items(o, cstr("zip()"), its, quiet)
+    py_decref(its)
+    return items
+
+
+def _filter_next(o, quiet: i64):
+    it = py_obj_getattr(o, cstr("__pcc_it__"))
+    if ptr_is_null(it) != 0:
+        return null()
+    fn = py_obj_getattr(o, cstr("__pcc_fn__"))
+    if ptr_is_null(fn) != 0:
+        py_decref(it)
+        return null()
+    none = global_load_ptr("py_None")
+    result = null()
+    searching: int = 1
+    while searching != 0:
+        item = _adapter_step(it)
+        if ptr_is_null(item) != 0:
+            if py_err_occurred() == 0:
+                _iter_exhausted(quiet)
+            searching = 0
+        else:
+            truth: int = 0
+            if ptr_eq(fn, none) != 0:
+                truth = py_obj_truthy(item)
+            else:
+                args = py_tuple_new(1)
+                if ptr_is_null(args) == 0:
+                    py_tuple_set_item(args, 0, item)
+                    verdict = py_obj_call(fn, args, none)
+                    py_decref(args)
+                    if ptr_is_null(verdict) == 0:
+                        truth = py_obj_truthy(verdict)
+                        py_decref(verdict)
+            if py_err_occurred() != 0:
+                py_decref(item)
+                searching = 0
+            elif truth != 0:
+                result = item
+                searching = 0
+            else:
+                py_decref(item)
+    py_decref(fn)
+    py_decref(it)
+    return result
+
+
+def _enumerate_next(o, quiet: i64):
+    it = py_obj_getattr(o, cstr("__pcc_it__"))
+    if ptr_is_null(it) != 0:
+        return null()
+    item = _adapter_step(it)
+    py_decref(it)
+    if ptr_is_null(item) != 0:
+        if py_err_occurred() == 0:
+            _iter_exhausted(quiet)
+        return null()
+    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    if ptr_is_null(at) != 0:
+        py_decref(item)
+        return null()
+    pair = py_tuple_new(2)
+    if ptr_is_null(pair) == 0:
+        py_tuple_set_item(pair, 0, at)
+        py_tuple_set_item(pair, 1, item)
+    py_decref(item)
+    following = null()
+    if ptr_is_null(pair) == 0:
+        following = py_obj_add(at, tag_int(1))
+    py_decref(at)
+    if ptr_is_null(following) != 0:
+        if ptr_is_null(pair) == 0:
+            py_decref(pair)
+        return null()
+    status: int = py_instance_setattr(o, cstr("__pcc_at__"), following)
+    py_decref(following)
+    if status != 0:
+        py_decref(pair)
+        return null()
+    return pair
+
+
+def _reversed_next(o, kind: int, quiet: i64):
+    seq = py_obj_getattr(o, cstr("__pcc_seq__"))
+    if ptr_is_null(seq) != 0:
+        return null()
+    none = global_load_ptr("py_None")
+    if ptr_eq(seq, none) != 0:
+        py_decref(seq)
+        _iter_exhausted(quiet)
+        return null()
+    if kind == _ADAPTER_DICT_REVERSE and _dict_reverse_changed(o) != 0:
+        py_decref(seq)
+        return null()
+    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    if ptr_is_null(at) != 0:
+        py_decref(seq)
+        return null()
+    index: int = py_obj_index_i64(at)
+    py_decref(at)
+    item = null()
+    if kind == _ADAPTER_LIST_REVERSE or kind == _ADAPTER_DICT_REVERSE:
+        # The list's length is read on every step: a list that shrinks ends
+        # the iteration, as CPython's listreviter does.
+        if index >= 0 and index < py_list_len(seq):
+            item = py_list_get(seq, index)
+    elif index >= 0:
+        position = py_int_from_i64(index)
+        if ptr_is_null(position) == 0:
+            item = py_obj_getitem(seq, position)
+            py_decref(position)
+            if ptr_is_null(item) != 0 and py_err_occurred() != 0:
+                current = py_current_exception()
+                if (py_exc_matches(current, py_exc_builtin_class(5)) != 0  # IndexError
+                        or py_exc_matches(current, py_exc_builtin_class(8)) != 0):
+                    py_clear_exception()
+    py_decref(seq)
+    if ptr_is_null(item) == 0:
+        following = py_int_from_i64(index - 1)
+        if ptr_is_null(following) != 0:
+            py_decref(item)
+            return null()
+        status: int = py_instance_setattr(o, cstr("__pcc_at__"), following)
+        py_decref(following)
+        if status != 0:
+            py_decref(item)
+            return null()
+        return item
+    if py_err_occurred() != 0:
+        return null()
+    # An exhausted reverse iterator lets go of its sequence.
+    py_instance_setattr(o, cstr("__pcc_seq__"), none)
+    if kind == _ADAPTER_DICT_REVERSE:
+        py_instance_setattr(o, cstr("__pcc_dict__"), none)
+    _iter_exhausted(quiet)
+    return null()
+
+
+def _dict_reverse_changed(o) -> int:
+    """1 with CPython's RuntimeError set once reversed(d)'s dict changed
+    size; every later step fails too."""
+    d = py_obj_getattr(o, cstr("__pcc_dict__"))
+    if ptr_is_null(d) != 0:
+        return 1
+    size = py_obj_getattr(o, cstr("__pcc_size__"))
+    if ptr_is_null(size) != 0:
+        py_decref(d)
+        return 1
+    expected: int = py_obj_index_i64(size)
+    py_decref(size)
+    actual: int = py_dict_len(d)
+    py_decref(d)
+    if expected >= 0 and actual == expected:
+        return 0
+    if expected >= 0:
+        sticky = py_int_from_i64(-1)
+        if ptr_is_null(sticky) == 0:
+            py_instance_setattr(o, cstr("__pcc_size__"), sticky)
+            py_decref(sticky)
+    _raise_changed_size(PY_FLAG_ITER_DICT_KEYS)
+    return 1
+
+
+def _adapter_next(o, kind: int, quiet: i64):
+    """next(o) for a lazy builtin iterator: a NEW item, or NULL at the end
+    (StopIteration unless ``quiet``) or with an error."""
+    if kind == _ADAPTER_MAP:
+        return _map_next(o, quiet)
+    if kind == _ADAPTER_FILTER:
+        return _filter_next(o, quiet)
+    if kind == _ADAPTER_ZIP:
+        return _zip_next(o, quiet)
+    if kind == _ADAPTER_ENUMERATE:
+        return _enumerate_next(o, quiet)
+    if kind == _ADAPTER_RANGE_ITER:
+        return _range_next(o, quiet)
+    return _reversed_next(o, kind, quiet)
+
+
+def _adapter_new(kind: int):
+    cls = _adapter_class(kind)
+    if ptr_is_null(cls) != 0:
+        return null()
+    return py_instance_new(cls)
+
+
+def _adapter_store(o, name, value) -> int:
+    """Store one state attribute; on failure release ``o`` and return -1."""
+    if py_instance_setattr(o, name, value) != 0:
+        py_runtime_error_if_unset(cstr("lazy iterator"), cstr("state store failed"))
+        py_decref(o)
+        return -1
+    return 0
+
+
+def _adapter_iterators(args, first: int):
+    """iter(a) for each argument from ``first`` on: a NEW tuple, or NULL
+    with the error iter() raised."""
+    count: int = py_tuple_len(args) - first
+    its = py_tuple_new(count)
+    if ptr_is_null(its) != 0:
+        return null()
+    index: int = 0
+    while index < count:
+        source = py_tuple_get(args, first + index)
+        it = py_obj_iter(source)
+        py_decref(source)
+        if ptr_is_null(it) != 0:
+            py_decref(its)
+            return null()
+        py_tuple_set_item(its, index, it)
+        py_decref(it)
+        index = index + 1
+    return its
+
+
+def _keyword_count(kwargs) -> int:
+    if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
+        return 0
+    return py_dict_len(kwargs)
+
+
+def _text_is(text_obj, text) -> int:
+    """Whether the str ``text_obj`` spells the cstr ``text``."""
+    if ptr_is_null(text_obj) != 0 or _type_of(text_obj) != PY_TYPE_STR:
+        return 0
+    data = py_str_utf8(text_obj)
+    count: int = py_str_byte_len(text_obj)
+    index: int = 0
+    while index < count:
+        if load_i8(data, index) != load_i8(text, index):
+            return 0
+        index = index + 1
+    return 1 if load_i8(text, count) == 0 else 0
+
+
+def _raise_keyword_text(head, key, tail) -> None:
+    """TypeError head + key + tail, the key's text cut at 100 bytes."""
+    message = stack_alloc(200)
+    length: int = _append_text(message, 0, head)
+    data = py_str_utf8(key)
+    count: int = py_str_byte_len(key)
+    if count > 100:
+        count = 100
+    index: int = 0
+    while index < count:
+        store_i8(message, length, load_i8(data, index))
+        length = length + 1
+        index = index + 1
+    length = _append_text(message, length, tail)
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
+
+
+def _strict_keyword(kwargs, owner) -> int:
+    """The keyword-only strict flag of map() and zip(): 1 or 0, or -1 with
+    the TypeError CPython's argument parser raises for any other keyword."""
+    count: int = _keyword_count(kwargs)
+    if count == 0:
+        return 0
+    if count > 1:
+        message = stack_alloc(96)
+        length: int = _append_text(message, 0, owner)
+        length = _append_text(message, length, cstr(" takes at most 1 keyword argument ("))
+        length = _append_decimal(message, length, count)
+        length = _append_text(message, length, cstr(" given)"))
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return -1
+    keys = py_dict_keys(kwargs)
+    if ptr_is_null(keys) != 0:
+        return -1
+    key = py_list_get(keys, 0)
+    py_decref(keys)
+    if ptr_is_null(key) != 0:
+        return -1
+    if _text_is(key, cstr("strict")) == 0:
+        head = stack_alloc(48)
+        length2: int = _append_text(head, 0, owner)
+        length2 = _append_text(head, length2, cstr(" got an unexpected keyword argument '"))
+        store_i8(head, length2, 0)
+        _raise_keyword_text(head, key, cstr("'"))
+        py_decref(key)
+        return -1
+    value = py_dict_get(kwargs, key)
+    py_decref(key)
+    if ptr_is_null(value) != 0:
+        return -1
+    truth: int = py_obj_truthy(value)
+    py_decref(value)
+    if py_err_occurred() != 0:
+        return -1
+    return 1 if truth != 0 else 0
+
+
+def _map_or_zip_call(kind: int, args, kwargs):
+    owner = cstr("map()")
+    first: int = 1
+    if kind == _ADAPTER_ZIP:
+        owner = cstr("zip()")
+        first = 0
+    strict: int = _strict_keyword(kwargs, owner)
+    if strict < 0:
+        return null()
+    if kind == _ADAPTER_MAP and py_tuple_len(args) < 2:
+        py_raise_owned(py_exc_new(3, cstr("map() must have at least two arguments.")))
+        return null()
+    its = _adapter_iterators(args, first)
+    if ptr_is_null(its) != 0:
+        return null()
+    made = _adapter_new(kind)
+    if ptr_is_null(made) != 0:
+        py_decref(its)
+        return null()
+    status: int = _adapter_store(made, cstr("__pcc_its__"), its)
+    py_decref(its)
+    if status != 0:
+        return null()
+    flag = global_load_ptr("py_False")
+    if strict != 0:
+        flag = global_load_ptr("py_True")
+    if _adapter_store(made, cstr("__pcc_strict__"), flag) != 0:
+        return null()
+    if kind == _ADAPTER_MAP:
+        fn = py_tuple_get(args, 0)
+        status = _adapter_store(made, cstr("__pcc_fn__"), fn)
+        py_decref(fn)
+        if status != 0:
+            return null()
+    return made
+
+
+def _filter_call(args, kwargs):
+    if _keyword_count(kwargs) != 0:
+        py_raise_owned(py_exc_new(3, cstr("filter() takes no keyword arguments")))
+        return null()
+    count: int = py_tuple_len(args)
+    if count != 2:
+        message = stack_alloc(64)
+        length: int = _append_text(message, 0, cstr("filter expected 2 arguments, got "))
+        length = _append_decimal(message, length, count)
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    source = py_tuple_get(args, 1)
+    it = py_obj_iter(source)
+    py_decref(source)
+    if ptr_is_null(it) != 0:
+        return null()
+    made = _adapter_new(_ADAPTER_FILTER)
+    if ptr_is_null(made) != 0:
+        py_decref(it)
+        return null()
+    status: int = _adapter_store(made, cstr("__pcc_it__"), it)
+    py_decref(it)
+    if status != 0:
+        return null()
+    fn = py_tuple_get(args, 0)
+    status = _adapter_store(made, cstr("__pcc_fn__"), fn)
+    py_decref(fn)
+    if status != 0:
+        return null()
+    return made
+
+
+def _enumerate_keyword_check(keys, index: int, name) -> int:
+    key = py_list_get(keys, index)
+    if ptr_is_null(key) != 0:
+        return -1
+    if _text_is(key, name) != 0:
+        py_decref(key)
+        return 0
+    _raise_keyword_text(cstr("'"), key, cstr("' is an invalid keyword argument for enumerate()"))
+    py_decref(key)
+    return -1
+
+
+def _enumerate_call(args, kwargs):
+    """CPython's enum_vectorcall: enumerate(iterable, start=0), its
+    keyword checks in the same order and with the same messages."""
+    positional: int = py_tuple_len(args)
+    keywords: int = _keyword_count(kwargs)
+    total: int = positional + keywords
+    iterable = null()
+    start = null()
+    keys = null()
+    if keywords != 0:
+        keys = py_dict_keys(kwargs)
+        if ptr_is_null(keys) != 0:
+            return null()
+    failed: int = 0
+    if total == 2:
+        if keywords == 0:
+            iterable = py_tuple_get(args, 0)
+            start = py_tuple_get(args, 1)
+        elif keywords == 1:
+            if _enumerate_keyword_check(keys, 0, cstr("start")) != 0:
+                failed = 1
+            else:
+                iterable = py_tuple_get(args, 0)
+                key = py_list_get(keys, 0)
+                start = py_dict_get(kwargs, key)
+                py_decref(key)
+        else:
+            first_key = py_list_get(keys, 0)
+            start_first: int = _text_is(first_key, cstr("start"))
+            if start_first != 0:
+                if _enumerate_keyword_check(keys, 1, cstr("iterable")) != 0:
+                    failed = 1
+                else:
+                    start = py_dict_get(kwargs, first_key)
+                    second_key = py_list_get(keys, 1)
+                    iterable = py_dict_get(kwargs, second_key)
+                    py_decref(second_key)
+            elif (_enumerate_keyword_check(keys, 0, cstr("iterable")) != 0
+                    or _enumerate_keyword_check(keys, 1, cstr("start")) != 0):
+                failed = 1
+            else:
+                iterable = py_dict_get(kwargs, first_key)
+                second_key2 = py_list_get(keys, 1)
+                start = py_dict_get(kwargs, second_key2)
+                py_decref(second_key2)
+            py_decref(first_key)
+    elif total == 1:
+        if keywords == 1:
+            if _enumerate_keyword_check(keys, 0, cstr("iterable")) != 0:
+                failed = 1
+            else:
+                key1 = py_list_get(keys, 0)
+                iterable = py_dict_get(kwargs, key1)
+                py_decref(key1)
+        else:
+            iterable = py_tuple_get(args, 0)
+    elif positional == 0:
+        py_raise_owned(py_exc_new(3, cstr("enumerate() missing required argument 'iterable'")))
+        failed = 1
+    else:
+        message = stack_alloc(80)
+        length: int = _append_text(message, 0, cstr("enumerate() takes at most 2 arguments ("))
+        length = _append_decimal(message, length, total)
+        length = _append_text(message, length, cstr(" given)"))
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        failed = 1
+    if ptr_is_null(keys) == 0:
+        py_decref(keys)
+    if failed != 0 or ptr_is_null(iterable) != 0:
+        if ptr_is_null(iterable) == 0:
+            py_decref(iterable)
+        if ptr_is_null(start) == 0:
+            py_decref(start)
+        return null()
+    count = null()
+    if ptr_is_null(start) != 0:
+        count = tag_int(0)
+    else:
+        start_tag: int = _type_of(start)
+        if is_tagged_int(start) != 0 or start_tag == PY_TYPE_INT:
+            count = start
+            py_incref(count)
+        else:
+            # start is any object with __index__; the count is its int.
+            number: int = py_obj_index_i64(start)
+            if py_err_occurred() == 0:
+                count = py_int_from_i64(number)
+        py_decref(start)
+    if ptr_is_null(count) != 0:
+        py_decref(iterable)
+        return null()
+    it = py_obj_iter(iterable)
+    py_decref(iterable)
+    if ptr_is_null(it) != 0:
+        py_decref(count)
+        return null()
+    made = _adapter_new(_ADAPTER_ENUMERATE)
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("__pcc_it__"), it) != 0:
+            made = null()
+    py_decref(it)
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("__pcc_at__"), count) != 0:
+            made = null()
+    py_decref(count)
+    return made
+
+
+def _reversed_of(seq):
+    """reversed(seq): its __reversed__ result, or a reverse iterator over a
+    list, a dict's keys or any sequence; NEW, or NULL with an error."""
+    kind: int = _ADAPTER_REVERSED
+    source = seq
+    py_incref(source)
+    tag: int = _type_of(seq)
+    if tag == PY_TYPE_LIST:
+        kind = _ADAPTER_LIST_REVERSE
+    elif tag == PY_TYPE_DICT:
+        kind = _ADAPTER_DICT_REVERSE
+        py_decref(source)
+        source = py_dict_keys(seq)
+        if ptr_is_null(source) != 0:
+            return null()
+    elif (tag != PY_TYPE_TUPLE and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES
+            and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW):
+        user: int = 0
+        if ((tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START)
+                and pcc_capi_is_cext_type_tag(tag) == 0):
+            user = 1
+        # CPython: a __reversed__ member answers (None: not reversible);
+        # without one, any type with __getitem__ is a sequence.
+        state: int = 0
+        if user != 0:
+            state = py_obj_special_state(seq, cstr("__reversed__"))
+        if state == 1:
+            py_decref(source)
+            handled = stack_alloc(8)
+            store_i64(handled, 0, 0)
+            return py_user_special_dispatch(
+                seq, cstr("__reversed__"), null(), null(), 0, 0, null(), handled,
+            )
+        if state == 0 and (user == 0 or py_obj_special_present(seq, cstr("__getitem__")) == 0):
+            state = 2
+        if state == 2:
+            # __reversed__ = None, or neither __reversed__ nor a sequence.
+            py_decref(source)
+            _raise_typed_object_error(seq, cstr("' object is not reversible"))
+            return null()
+    count: int = 0
+    if kind == _ADAPTER_REVERSED:
+        count = py_builtin_len(source)
+    else:
+        count = py_list_len(source)
+    if py_err_occurred() != 0:
+        py_decref(source)
+        return null()
+    made = _adapter_new(kind)
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("__pcc_seq__"), source) != 0:
+            made = null()
+    py_decref(source)
+    if ptr_is_null(made) != 0:
+        return null()
+    at = py_int_from_i64(count - 1)
+    if ptr_is_null(at) != 0:
+        py_decref(made)
+        return null()
+    status: int = _adapter_store(made, cstr("__pcc_at__"), at)
+    py_decref(at)
+    if status != 0:
+        return null()
+    if kind == _ADAPTER_DICT_REVERSE:
+        # The dict and its size at the start: each step checks it.
+        if _adapter_store(made, cstr("__pcc_dict__"), seq) != 0:
+            return null()
+        size = py_int_from_i64(py_dict_len(seq))
+        if ptr_is_null(size) != 0:
+            py_decref(made)
+            return null()
+        size_status: int = _adapter_store(made, cstr("__pcc_size__"), size)
+        py_decref(size)
+        if size_status != 0:
+            return null()
+    return made
+
+
+def _reversed_call(args, kwargs):
+    if _keyword_count(kwargs) != 0:
+        py_raise_owned(py_exc_new(3, cstr("reversed() takes no keyword arguments")))
+        return null()
+    count: int = py_tuple_len(args)
+    if count != 1:
+        message = stack_alloc(64)
+        length: int = _append_text(message, 0, cstr("reversed expected 1 argument, got "))
+        length = _append_decimal(message, length, count)
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    seq = py_tuple_get(args, 0)
+    result = _reversed_of(seq)
+    py_decref(seq)
+    return result
+
+
+@c_abi_export("py_iter_adapter_call")
+def py_iter_adapter_call(kind: int, args, kwargs):
+    """Calling the class of lazy iterator kind ``kind`` (map(f, xs) and the
+    rest) with a positional tuple and a keyword dict or None: the new
+    iterator, or NULL with CPython's error."""
+    if ptr_is_null(args) != 0:
+        return _require_result(null(), cstr("py_iter_adapter_call"), cstr("no argument tuple"))
+    if kind == _ADAPTER_MAP or kind == _ADAPTER_ZIP:
+        return _map_or_zip_call(kind, args, kwargs)
+    if kind == _ADAPTER_FILTER:
+        return _filter_call(args, kwargs)
+    if kind == _ADAPTER_ENUMERATE:
+        return _enumerate_call(args, kwargs)
+    if kind == _ADAPTER_REVERSED:
+        return _reversed_call(args, kwargs)
+    if kind == _RANGE_CLASS:
+        return _range_call(args, kwargs)
+    message = stack_alloc(64)
+    length: int = _append_text(message, 0, cstr("cannot create '"))
+    length = _append_text(message, length, _adapter_name(kind))
+    length = _append_text(message, length, cstr("' instances"))
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
+    return null()
+
+
+# ---- range and range_iterator ------------------------------------------------
+#
+# range is a builtin class whose instances hold start, stop and step as
+# read-only attributes, the Python ints range() was given (through
+# __index__), and their length in __pcc_len__, as CPython's rangeobject
+# keeps them. Its special methods and count/index live in the class
+# namespace (py_range_class_new in py_class), so every generic dispatcher
+# (len, in, [], repr, ==, hash, bool, iter, reversed) reaches them as it
+# reaches a user class's. All arithmetic is on Python ints, so bounds of
+# any size work; small ints take an i64 fast path.
+# range_iterator is lazy iterator kind _ADAPTER_RANGE_ITER: __pcc_at__ the
+# next value, __pcc_step__ and __pcc_left__ the items still to come.
+
+
+def _int_add(a, b):
+    """a + b for two ints: a NEW int, or NULL."""
+    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+        return py_int_from_i64(untag_int(a) + untag_int(b))
+    return py_obj_add(a, b)
+
+
+def _int_sub(a, b):
+    """a - b for two ints: a NEW int, or NULL."""
+    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+        return py_int_from_i64(untag_int(a) - untag_int(b))
+    return py_obj_sub(a, b)
+
+
+def _int_mul(a, b):
+    """a * b for two ints: a NEW int, or NULL."""
+    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+        x: int = untag_int(a)
+        y: int = untag_int(b)
+        if x > -2147483648 and x < 2147483648 and y > -2147483648 and y < 2147483648:
+            return py_int_from_i64(x * y)
+    return py_obj_mul(a, b)
+
+
+def _int_sign(a) -> int:
+    """-1, 0 or 1: the sign of the int ``a``."""
+    return py_int_cmp(a, tag_int(0))
+
+
+def _range_length(start, stop, step):
+    """CPython's compute_range_length for the ints start, stop and step
+    (not 0): a NEW int, or NULL."""
+    if is_tagged_int(start) != 0 and is_tagged_int(stop) != 0 and is_tagged_int(step) != 0:
+        # Tagged ints hold 62 bits, so no difference here overflows.
+        first: int = untag_int(start)
+        last: int = untag_int(stop)
+        stride: int = untag_int(step)
+        if stride > 0 and first < last:
+            return py_int_from_i64((last - first - 1) // stride + 1)
+        if stride < 0 and first > last:
+            return py_int_from_i64((first - last - 1) // (0 - stride) + 1)
+        return tag_int(0)
+    negative: int = 1 if _int_sign(step) < 0 else 0
+    lo = start
+    hi = stop
+    if negative != 0:
+        lo = stop
+        hi = start
+    if py_int_cmp(lo, hi) >= 0:
+        return tag_int(0)
+    width = step
+    if negative != 0:
+        width = py_obj_neg(step)
+        if ptr_is_null(width) != 0:
+            return null()
+    else:
+        py_incref(width)
+    result = null()
+    span = _int_sub(hi, lo)
+    if ptr_is_null(span) == 0:
+        before = _int_sub(span, tag_int(1))
+        if ptr_is_null(before) == 0:
+            quotient = py_obj_floordiv(before, width)
+            if ptr_is_null(quotient) == 0:
+                result = _int_add(quotient, tag_int(1))
+                py_decref(quotient)
+            py_decref(before)
+        py_decref(span)
+    py_decref(width)
+    return result
+
+
+@c_abi_export("py_range_is")
+def py_range_is(o) -> int:
+    """1 when ``o`` is a range."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    return 1 if py_iter_adapter_class_kind(cls) == _RANGE_CLASS else 0
+
+
+def _range_make(start, stop, step):
+    """A NEW range of the ints ``start``, ``stop`` and ``step`` (borrowed;
+    step is not 0), or NULL."""
+    length = _range_length(start, stop, step)
+    if ptr_is_null(length) != 0:
+        return null()
+    made = _adapter_new(_RANGE_CLASS)
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("start"), start) != 0:
+            made = null()
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("stop"), stop) != 0:
+            made = null()
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("step"), step) != 0:
+            made = null()
+    if ptr_is_null(made) == 0:
+        if _adapter_store(made, cstr("__pcc_len__"), length) != 0:
+            made = null()
+    py_decref(length)
+    return made
+
+
+def _range_arg(args, index: int):
+    """range()'s argument ``index`` through __index__, as range_new's
+    PyNumber_Index: a NEW int, or NULL with its TypeError."""
+    value = py_tuple_get(args, index)
+    if ptr_is_null(value) != 0:
+        return null()
+    result = py_obj_index(value)
+    py_decref(value)
+    return result
+
+
+def _range_checked(start, stop, step):
+    if _int_sign(step) == 0:
+        py_raise_owned(py_exc_new(2, cstr("range() arg 3 must not be zero")))
+        return null()
+    return _range_make(start, stop, step)
+
+
+def _range_call(args, kwargs):
+    """range(*args, **kwargs) through the class: CPython's range_new."""
+    if _keyword_count(kwargs) != 0:
+        py_raise_owned(py_exc_new(3, cstr("range() takes no keyword arguments")))
+        return null()
+    count: int = py_tuple_len(args)
+    if count < 1 or count > 3:
+        message = stack_alloc(64)
+        length: int = 0
+        if count < 1:
+            length = _append_text(message, 0, cstr("range expected at least 1 argument, got "))
+        else:
+            length = _append_text(message, 0, cstr("range expected at most 3 arguments, got "))
+        length = _append_decimal(message, length, count)
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    first = _range_arg(args, 0)
+    if ptr_is_null(first) != 0:
+        return null()
+    if count == 1:
+        made = _range_checked(tag_int(0), first, tag_int(1))
+        py_decref(first)
+        return made
+    second = _range_arg(args, 1)
+    if ptr_is_null(second) != 0:
+        py_decref(first)
+        return null()
+    third = tag_int(1)
+    if count == 3:
+        third = _range_arg(args, 2)
+        if ptr_is_null(third) != 0:
+            py_decref(first)
+            py_decref(second)
+            return null()
+    result = _range_checked(first, second, third)
+    py_decref(first)
+    py_decref(second)
+    py_decref(third)
+    return result
+
+
+@c_abi_export("py_range_bound_i64")
+def py_range_bound_i64(value) -> int:
+    """A range() bound a native loop counts with: __index__ as range_new
+    applies it, then the 64-bit value, or OverflowError when the int does
+    not fit the loop's 64-bit counter. The caller checks
+    py_err_occurred."""
+    index = py_obj_index(value)
+    if ptr_is_null(index) != 0:
+        return 0
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    result: int = py_int_to_i64(index, overflow)
+    py_decref(index)
+    if load_i32(overflow, 0) != 0:
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C int64")))
+        return 0
+    return result
+
+
+@c_abi_export("py_range_check_step")
+def py_range_check_step(step: int) -> int:
+    """``step`` for a native range loop, or 0 with range()'s ValueError
+    when it is 0. The caller checks py_err_occurred."""
+    if step == 0:
+        py_raise_owned(py_exc_new(2, cstr("range() arg 3 must not be zero")))
+    return step
+
+
+# A range's ints, loaded together: NEW references at these slots.
+_RANGE_FIELD_START = 0
+_RANGE_FIELD_STOP = 1
+_RANGE_FIELD_STEP = 2
+_RANGE_FIELD_LEN = 3
+_RANGE_FIELDS = 4
+
+
+def _range_fields(r, fields) -> int:
+    """Load r's start, stop, step and length into ``fields``: 0, or -1
+    with an error and nothing held."""
+    start = py_obj_getattr(r, cstr("start"))
+    store_ptr(fields, _RANGE_FIELD_START * C_POINTER_SIZE, start)
+    stop = py_obj_getattr(r, cstr("stop"))
+    store_ptr(fields, _RANGE_FIELD_STOP * C_POINTER_SIZE, stop)
+    step = py_obj_getattr(r, cstr("step"))
+    store_ptr(fields, _RANGE_FIELD_STEP * C_POINTER_SIZE, step)
+    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    store_ptr(fields, _RANGE_FIELD_LEN * C_POINTER_SIZE, length)
+    if (ptr_is_null(start) == 0 and ptr_is_null(stop) == 0
+            and ptr_is_null(step) == 0 and ptr_is_null(length) == 0):
+        return 0
+    _range_fields_release(fields)
+    return -1
+
+
+def _range_fields_release(fields) -> None:
+    index: int = 0
+    while index < _RANGE_FIELDS:
+        held = load_ptr(fields, index * C_POINTER_SIZE)
+        if ptr_is_null(held) == 0:
+            py_decref(held)
+        index = index + 1
+
+
+def _range_field(fields, index: int):
+    return load_ptr(fields, index * C_POINTER_SIZE)
+
+
+@c_abi_export("py_range_len")
+def py_range_len(r) -> int:
+    """len(r): the length, or -1 with CPython's OverflowError when it does
+    not fit a Py_ssize_t."""
+    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    if ptr_is_null(length) != 0:
+        return -1
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    value: int = py_int_to_i64(length, overflow)
+    py_decref(length)
+    if load_i32(overflow, 0) != 0:
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
+        return -1
+    return value
+
+
+@c_abi_export("py_range_bool")
+def py_range_bool(r) -> int:
+    """bool(r): 1 or 0, -1 with an error; no length is too large."""
+    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    if ptr_is_null(length) != 0:
+        return -1
+    result: int = 1 if _int_sign(length) != 0 else 0
+    py_decref(length)
+    return result
+
+
+def _range_iterator(start, step, count):
+    """A NEW range_iterator from the ints start, step and count (borrowed)."""
+    made = _adapter_new(_ADAPTER_RANGE_ITER)
+    if ptr_is_null(made) != 0:
+        return null()
+    if _adapter_store(made, cstr("__pcc_at__"), start) != 0:
+        return null()
+    if _adapter_store(made, cstr("__pcc_step__"), step) != 0:
+        return null()
+    if _adapter_store(made, cstr("__pcc_left__"), count) != 0:
+        return null()
+    return made
+
+
+@c_abi_export("py_range_iter")
+def py_range_iter(r):
+    """iter(r): a NEW range_iterator."""
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        return null()
+    made = _range_iterator(
+        _range_field(fields, _RANGE_FIELD_START),
+        _range_field(fields, _RANGE_FIELD_STEP),
+        _range_field(fields, _RANGE_FIELD_LEN),
+    )
+    _range_fields_release(fields)
+    return made
+
+
+@c_abi_export("py_range_reversed")
+def py_range_reversed(r):
+    """reversed(r): a NEW range_iterator from the last item down, as
+    CPython's range_reverse."""
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        return null()
+    start = _range_field(fields, _RANGE_FIELD_START)
+    step = _range_field(fields, _RANGE_FIELD_STEP)
+    length = _range_field(fields, _RANGE_FIELD_LEN)
+    made = null()
+    before = _int_sub(length, tag_int(1))
+    if ptr_is_null(before) == 0:
+        offset = _int_mul(before, step)
+        if ptr_is_null(offset) == 0:
+            last = _int_add(start, offset)
+            if ptr_is_null(last) == 0:
+                backward = py_obj_neg(step)
+                if ptr_is_null(backward) == 0:
+                    made = _range_iterator(last, backward, length)
+                    py_decref(backward)
+                py_decref(last)
+            py_decref(offset)
+        py_decref(before)
+    _range_fields_release(fields)
+    return made
+
+
+def _range_next(o, quiet: i64):
+    left = py_obj_getattr(o, cstr("__pcc_left__"))
+    if ptr_is_null(left) != 0:
+        return null()
+    if _int_sign(left) <= 0:
+        py_decref(left)
+        _iter_exhausted(quiet)
+        return null()
+    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    step = null()
+    if ptr_is_null(at) == 0:
+        step = py_obj_getattr(o, cstr("__pcc_step__"))
+    status: int = -1
+    if ptr_is_null(step) == 0:
+        following = _int_add(at, step)
+        remaining = _int_sub(left, tag_int(1))
+        if ptr_is_null(following) == 0 and ptr_is_null(remaining) == 0:
+            status = py_instance_setattr(o, cstr("__pcc_at__"), following)
+            if status == 0:
+                status = py_instance_setattr(o, cstr("__pcc_left__"), remaining)
+        if ptr_is_null(following) == 0:
+            py_decref(following)
+        if ptr_is_null(remaining) == 0:
+            py_decref(remaining)
+        py_decref(step)
+    py_decref(left)
+    if status != 0:
+        if ptr_is_null(at) == 0:
+            py_decref(at)
+        return null()
+    return at
+
+
+def _range_int_operand(x) -> int:
+    """1 when ``x`` is an int or bool: membership is arithmetic."""
+    if is_tagged_int(x) != 0:
+        return 1
+    tag: int = _type_of(x)
+    return 1 if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL else 0
+
+
+def _range_absent(position) -> int:
+    """1 for _range_position's "not in the range" answer."""
+    if is_tagged_int(position) == 0:
+        return 0
+    return 1 if untag_int(position) == -1 else 0
+
+
+def _range_position(r, x):
+    """The index of the int ``x`` in ``r`` as CPython's range_contains_long
+    and range_index find it: a NEW int, tag_int(-1) when ``x`` is not in
+    ``r``, or NULL with an error."""
+    value = py_obj_index(x)
+    if ptr_is_null(value) != 0:
+        return null()
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        py_decref(value)
+        return null()
+    start = _range_field(fields, _RANGE_FIELD_START)
+    stop = _range_field(fields, _RANGE_FIELD_STOP)
+    step = _range_field(fields, _RANGE_FIELD_STEP)
+    inside: int = 0
+    if _int_sign(step) > 0:
+        if py_int_cmp(start, value) <= 0 and py_int_cmp(value, stop) < 0:
+            inside = 1
+    elif py_int_cmp(value, start) <= 0 and py_int_cmp(stop, value) < 0:
+        inside = 1
+    result = tag_int(-1)
+    if inside != 0:
+        offset = _int_sub(value, start)
+        if ptr_is_null(offset) != 0:
+            result = null()
+        else:
+            rest = py_obj_mod(offset, step)
+            if ptr_is_null(rest) != 0:
+                result = null()
+            else:
+                if _int_sign(rest) == 0:
+                    result = py_obj_floordiv(offset, step)
+                py_decref(rest)
+            py_decref(offset)
+    _range_fields_release(fields)
+    py_decref(value)
+    return result
+
+
+def _range_scan(r, x, counting: int) -> int:
+    """Compare ``x`` with each item: the first index (counting 0) or the
+    number of equal items (counting 1); -1 when none or on error."""
+    it = py_range_iter(r)
+    if ptr_is_null(it) != 0:
+        return -1
+    index: int = 0
+    found: int = 0
+    while True:
+        item = _range_next(it, 1)
+        if ptr_is_null(item) != 0:
+            break
+        equal: int = py_obj_eq(item, x)
+        py_decref(item)
+        if py_err_occurred() != 0:
+            py_decref(it)
+            return -1
+        if equal != 0:
+            if counting == 0:
+                py_decref(it)
+                return index
+            found = found + 1
+        index = index + 1
+    py_decref(it)
+    if py_err_occurred() != 0:
+        return -1
+    if counting != 0:
+        return found
+    return -1
+
+
+@c_abi_export("py_range_contains")
+def py_range_contains(r, x) -> int:
+    """x in r: 1 or 0, -1 with an error."""
+    if _range_int_operand(x) != 0:
+        position = _range_position(r, x)
+        if ptr_is_null(position) != 0:
+            return -1
+        found: int = 0 if _range_absent(position) != 0 else 1
+        py_decref(position)
+        return found
+    index: int = _range_scan(r, x, 0)
+    if py_err_occurred() != 0:
+        return -1
+    return 1 if index >= 0 else 0
+
+
+@c_abi_export("py_range_count")
+def py_range_count(r, x):
+    """r.count(x): a NEW int."""
+    if _range_int_operand(x) != 0:
+        position = _range_position(r, x)
+        if ptr_is_null(position) != 0:
+            return null()
+        found: int = 0 if _range_absent(position) != 0 else 1
+        py_decref(position)
+        return py_int_from_i64(found)
+    count: int = _range_scan(r, x, 1)
+    if py_err_occurred() != 0:
+        return null()
+    return py_int_from_i64(count)
+
+
+@c_abi_export("py_range_index")
+def py_range_index(r, x):
+    """r.index(x): a NEW int, or CPython 3.15's ValueError."""
+    if _range_int_operand(x) != 0:
+        position = _range_position(r, x)
+        if ptr_is_null(position) != 0:
+            return null()
+        if _range_absent(position) == 0:
+            return position
+        py_raise_owned(py_exc_new(2, cstr("range.index(x): x not in range")))
+        return null()
+    index: int = _range_scan(r, x, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if index >= 0:
+        return py_int_from_i64(index)
+    py_raise_owned(py_exc_new(2, cstr("sequence.index(x): x not in sequence")))
+    return null()
+
+
+def _range_index_operand(x) -> int:
+    """1 when ``x`` can index: an int, a bool or an object with __index__."""
+    if _range_int_operand(x) != 0:
+        return 1
+    return 1 if py_obj_special_present(x, cstr("__index__")) != 0 else 0
+
+
+def _range_item(fields, index):
+    """CPython's compute_range_item: start + i * step for the int index
+    ``i`` (negative counts from the end), a NEW int or NULL with
+    IndexError."""
+    length = _range_field(fields, _RANGE_FIELD_LEN)
+    position = index
+    if _int_sign(index) < 0:
+        position = _int_add(index, length)
+        if ptr_is_null(position) != 0:
+            return null()
+    else:
+        py_incref(position)
+    if _int_sign(position) < 0 or py_int_cmp(position, length) >= 0:
+        py_decref(position)
+        py_raise_owned(py_exc_new(5, cstr("range object index out of range")))
+        return null()
+    result = null()
+    offset = _int_mul(position, _range_field(fields, _RANGE_FIELD_STEP))
+    if ptr_is_null(offset) == 0:
+        result = _int_add(_range_field(fields, _RANGE_FIELD_START), offset)
+        py_decref(offset)
+    py_decref(position)
+    return result
+
+
+def _slice_long_index(value):
+    """A slice bound through __index__ (evaluate_slice_index): a NEW int,
+    or NULL with CPython's TypeError."""
+    if _range_index_operand(value) == 0:
+        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or None or have an __index__ method")))
+        return null()
+    return py_obj_index(value)
+
+
+def _slice_long_bound(sl, name, length, lower, upper, use_upper: int):
+    """A slice's start or stop for a sequence of the int ``length``, as
+    _PySlice_GetLongIndices normalizes it; None gives ``upper`` when
+    ``use_upper`` is 1, else ``lower``. A NEW int, or NULL."""
+    value = py_obj_getattr(sl, name)
+    if ptr_is_null(value) != 0:
+        return null()
+    if ptr_eq(value, global_load_ptr("py_None")) != 0:
+        py_decref(value)
+        bound = lower
+        if use_upper != 0:
+            bound = upper
+        py_incref(bound)
+        return bound
+    index = _slice_long_index(value)
+    py_decref(value)
+    if ptr_is_null(index) != 0:
+        return null()
+    if _int_sign(index) < 0:
+        moved = _int_add(index, length)
+        py_decref(index)
+        if ptr_is_null(moved) != 0:
+            return null()
+        if py_int_cmp(moved, lower) < 0:
+            py_decref(moved)
+            py_incref(lower)
+            return lower
+        return moved
+    if py_int_cmp(index, upper) > 0:
+        py_decref(index)
+        py_incref(upper)
+        return upper
+    return index
+
+
+def _slice_long_indices(sl, length, out) -> int:
+    """CPython's _PySlice_GetLongIndices: the slice's start, stop and step
+    for a sequence of the int ``length``, NEW ints at out[0..2]; 0, or -1
+    with an error and nothing held."""
+    step_obj = py_obj_getattr(sl, cstr("step"))
+    if ptr_is_null(step_obj) != 0:
+        return -1
+    step = tag_int(1)
+    if ptr_eq(step_obj, global_load_ptr("py_None")) == 0:
+        step = _slice_long_index(step_obj)
+    py_decref(step_obj)
+    if ptr_is_null(step) != 0:
+        return -1
+    sign: int = _int_sign(step)
+    if sign == 0:
+        py_decref(step)
+        py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))
+        return -1
+    negative: int = 1 if sign < 0 else 0
+    lower = tag_int(0)
+    upper = length
+    if negative != 0:
+        lower = tag_int(-1)
+        upper = _int_sub(length, tag_int(1))
+        if ptr_is_null(upper) != 0:
+            py_decref(step)
+            return -1
+    else:
+        py_incref(upper)
+    start = _slice_long_bound(sl, cstr("start"), length, lower, upper, negative)
+    stop = null()
+    if ptr_is_null(start) == 0:
+        stop = _slice_long_bound(sl, cstr("stop"), length, lower, upper, 1 - negative)
+    py_decref(upper)
+    if ptr_is_null(stop) != 0:
+        if ptr_is_null(start) == 0:
+            py_decref(start)
+        py_decref(step)
+        return -1
+    store_ptr(out, 0, start)
+    store_ptr(out, C_POINTER_SIZE, stop)
+    store_ptr(out, 2 * C_POINTER_SIZE, step)
+    return 0
+
+
+def _range_slice(fields, sl):
+    """r[sl]: CPython's compute_slice, a NEW range or NULL."""
+    bounds = stack_alloc(3 * C_POINTER_SIZE)
+    if _slice_long_indices(sl, _range_field(fields, _RANGE_FIELD_LEN), bounds) != 0:
+        return null()
+    first = load_ptr(bounds, 0)
+    last = load_ptr(bounds, C_POINTER_SIZE)
+    stride = load_ptr(bounds, 2 * C_POINTER_SIZE)
+    start = _range_field(fields, _RANGE_FIELD_START)
+    step = _range_field(fields, _RANGE_FIELD_STEP)
+    made = null()
+    substep = _int_mul(step, stride)
+    if ptr_is_null(substep) == 0:
+        offset = _int_mul(first, step)
+        if ptr_is_null(offset) == 0:
+            substart = _int_add(start, offset)
+            if ptr_is_null(substart) == 0:
+                end_offset = _int_mul(last, step)
+                if ptr_is_null(end_offset) == 0:
+                    substop = _int_add(start, end_offset)
+                    if ptr_is_null(substop) == 0:
+                        made = _range_make(substart, substop, substep)
+                        py_decref(substop)
+                    py_decref(end_offset)
+                py_decref(substart)
+            py_decref(offset)
+        py_decref(substep)
+    py_decref(first)
+    py_decref(last)
+    py_decref(stride)
+    return made
+
+
+@c_abi_export("py_range_getitem")
+def py_range_getitem(r, key):
+    """r[key]: a NEW int for an index, a NEW range for a slice."""
+    indexing: int = _range_index_operand(key)
+    if indexing == 0 and py_obj_is_slice(key) == 0:
+        message = stack_alloc(160)
+        length: int = _append_text(message, 0, cstr("range indices must be integers or slices, not "))
+        name = py_obj_type_name(key)
+        if ptr_is_null(name) != 0:
+            return null()
+        length = _append_text(message, length, py_str_utf8(name))
+        py_decref(name)
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        return null()
+    result = null()
+    if indexing != 0:
+        index = py_obj_index(key)
+        if ptr_is_null(index) == 0:
+            result = _range_item(fields, index)
+            py_decref(index)
+    else:
+        result = _range_slice(fields, key)
+    _range_fields_release(fields)
+    return result
+
+
+def _str_join(left, right):
+    """left + right for two strs, releasing both: a NEW str or NULL."""
+    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
+        if ptr_is_null(left) == 0:
+            py_decref(left)
+        if ptr_is_null(right) == 0:
+            py_decref(right)
+        return null()
+    joined = py_str_concat(left, right)
+    py_decref(left)
+    py_decref(right)
+    return joined
+
+
+@c_abi_export("py_range_repr")
+def py_range_repr(r):
+    """repr(r): range(start, stop) or range(start, stop, step)."""
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        return null()
+    text = py_str_new(cstr("range("), 6)
+    text = _str_join(text, py_obj_repr(_range_field(fields, _RANGE_FIELD_START)))
+    text = _str_join(text, py_str_new(cstr(", "), 2))
+    text = _str_join(text, py_obj_repr(_range_field(fields, _RANGE_FIELD_STOP)))
+    step = _range_field(fields, _RANGE_FIELD_STEP)
+    if is_tagged_int(step) == 0 or untag_int(step) != 1:
+        text = _str_join(text, py_str_new(cstr(", "), 2))
+        text = _str_join(text, py_obj_repr(step))
+    text = _str_join(text, py_str_new(cstr(")"), 1))
+    _range_fields_release(fields)
+    return text
+
+
+@c_abi_export("py_range_equal")
+def py_range_equal(a, b) -> int:
+    """CPython's range_equals for two ranges: 1 or 0, -1 with an error."""
+    if ptr_eq(a, b) != 0:
+        return 1
+    left = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(a, left) != 0:
+        return -1
+    right = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(b, right) != 0:
+        _range_fields_release(left)
+        return -1
+    length = _range_field(left, _RANGE_FIELD_LEN)
+    result: int = 0
+    if py_int_cmp(length, _range_field(right, _RANGE_FIELD_LEN)) != 0:
+        result = 0
+    elif _int_sign(length) == 0:
+        result = 1
+    elif py_int_cmp(_range_field(left, _RANGE_FIELD_START), _range_field(right, _RANGE_FIELD_START)) != 0:
+        result = 0
+    elif py_int_cmp(length, tag_int(1)) == 0:
+        result = 1
+    else:
+        result = 1 if py_int_cmp(_range_field(left, _RANGE_FIELD_STEP), _range_field(right, _RANGE_FIELD_STEP)) == 0 else 0
+    _range_fields_release(left)
+    _range_fields_release(right)
+    return result
+
+
+@c_abi_export("py_range_hash")
+def py_range_hash(r) -> int:
+    """hash(r): CPython's range_hash, the hash of (len, start, step) with
+    start and step None where the length leaves them out."""
+    fields = stack_alloc(_RANGE_FIELDS * C_POINTER_SIZE)
+    if _range_fields(r, fields) != 0:
+        return -1
+    key = py_tuple_new(3)
+    result: int = -1
+    if ptr_is_null(key) == 0:
+        length = _range_field(fields, _RANGE_FIELD_LEN)
+        none = global_load_ptr("py_None")
+        first = none
+        stride = none
+        if _int_sign(length) != 0:
+            first = _range_field(fields, _RANGE_FIELD_START)
+            if py_int_cmp(length, tag_int(1)) != 0:
+                stride = _range_field(fields, _RANGE_FIELD_STEP)
+        py_tuple_set_item(key, 0, length)
+        py_tuple_set_item(key, 1, first)
+        py_tuple_set_item(key, 2, stride)
+        result = py_obj_hash(key)
+        py_decref(key)
+    _range_fields_release(fields)
+    return result

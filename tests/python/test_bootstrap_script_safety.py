@@ -237,6 +237,60 @@ def test_stage_smoke_rejects_a_failed_emitted_program(
     assert not list(options.out_dir.glob("stage-smoke.*"))
 
 
+
+def test_smoke_ownership_context_is_first_fault_and_bounded():
+    phases = [f"pcc pipeline phase pid=1 name=phase_{i} elapsed_ms=1" for i in range(8)]
+    report = "pcc runtime: refcount operation on an unmanaged pointer (PCC_GC_REFCOUNT_PROVENANCE_PROBE=2)"
+    operation = "pcc runtime: refcount provenance operation=decref_checked_tail"
+    lines = phases + [report, operation, "secret_pointer=0x1234 /private/path"] + phases
+    actual = bootstrap._smoke_ownership_context("\n".join(lines))
+    assert actual == [
+        "  ownership context before: pipeline name=phase_5",
+        "  ownership context before: pipeline name=phase_6",
+        "  ownership context before: pipeline name=phase_7",
+        "  ownership context first fault: refcount operation on an unmanaged pointer",
+        "  ownership context operation: decref_checked_tail",
+        "  ownership context after: pipeline name=phase_0",
+        "  ownership context after: pipeline name=phase_1",
+        "  ownership context after: pipeline name=phase_2",
+    ]
+    assert bootstrap._smoke_ownership_context("no ownership error") == []
+    malformed = "pcc pipeline phase pid=2 name=/private/path"
+    assert bootstrap._smoke_phase_label(malformed) == ""
+    assert bootstrap._smoke_phase_label("pcc pipeline phase name=" + "x" * 81) == ""
+    assert bootstrap._smoke_phase_label("pcc pipeline phase name=a name=b") == ""
+    assert bootstrap._smoke_phase_label("pcc coarse phase scope=coordinator phase=artifact_link event=begin clock_ok=1") == "coarse scope=coordinator phase=artifact_link event=begin"
+    # A later label, or one following a different first fault, is not bound.
+    assert not any("operation:" in row for row in bootstrap._smoke_ownership_context("\n".join([report, phases[0], operation])))
+    assert not any("operation:" in row for row in bootstrap._smoke_ownership_context("\n".join(["pcc runtime: object cell freed twice", report, operation])))
+
+
+@pytest.mark.parametrize("returncode,stderr_text,expected", (
+    (0, b"ordinary clean smoke\n", 0),
+    (0, b"pcc runtime: refcount operation on an unmanaged pointer\n", 97),
+    (19, b"pcc runtime: refcount operation on an unmanaged pointer\n", 19),
+))
+def test_smoke_context_is_failure_only_and_cannot_replace_gate(tmp_path, monkeypatch, returncode, stderr_text, expected):
+    import subprocess as subprocess_module
+    options = _options(tmp_path, PCC_BOOTSTRAP_STAGE_EXEC_DELAY="0")
+    options.out_dir.mkdir(parents=True, exist_ok=True)
+    stage_binary = tmp_path / "pcc1"
+    seen = []
+    def diagnostic(_text):
+        seen.append("context")
+        raise RuntimeError("diagnostic context failed")
+    def fake_run(command, **kwargs):
+        if "-o" in command:
+            kwargs["stderr"].write(stderr_text)
+            return subprocess_module.CompletedProcess(command, returncode)
+        return subprocess_module.CompletedProcess(command, 0)
+    monkeypatch.setattr(bootstrap, "_smoke_ownership_context", diagnostic)
+    monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == expected
+    assert seen == (["context"] if expected else [])
+    assert not list(options.out_dir.glob("stage-smoke.*"))
+
+
 def test_smoke_archive_defaults_to_the_repo_runtime_archive():
     archive = bootstrap._smoke_runtime_archive(bootstrap.Options({}))
     assert archive.endswith("pcc/runtime/libpy_runtime_pcc_py.a")

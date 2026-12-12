@@ -52,6 +52,7 @@ GetFileAttributesW = extern("GetFileAttributesW", (c_ptr,), c_int)
 SetFileAttributesW = extern("SetFileAttributesW", (c_ptr, c_int), c_int)
 GetFileAttributesExW = extern("GetFileAttributesExW", (c_ptr, c_int, c_ptr), c_int)
 MoveFileExW = extern("MoveFileExW", (c_ptr, c_ptr, c_int), c_int)
+CreateSymbolicLinkW = extern("CreateSymbolicLinkW", (c_ptr, c_ptr, c_int), c_int)
 CreateDirectoryW = extern("CreateDirectoryW", (c_ptr, c_ptr), c_int)
 RemoveDirectoryW = extern("RemoveDirectoryW", (c_ptr,), c_int)
 DeleteFileW = extern("DeleteFileW", (c_ptr,), c_int)
@@ -116,6 +117,10 @@ def error_code(value: i64) -> i64:
         return -20
     if value == 681 or value == 1921 or value == 4395:
         return -40
+    if value == 1314:
+        # ERROR_PRIVILEGE_NOT_HELD: creating a symbolic link without the
+        # privilege or Developer Mode.
+        return -1
     return -5
 
 
@@ -233,6 +238,15 @@ def page_alloc(size: i64) -> c_ptr:
 @c_abi_export("pcc_win_page_free")
 def page_free(ptr: c_ptr, size: i64) -> i64:
     if VirtualFree(ptr, 0, 32768) == 0:
+        return error()
+    return 0
+
+
+@c_abi_export("pcc_win_page_discard")
+def page_discard(ptr: c_ptr, size: i64) -> i64:
+    # MEM_RESET (0x80000): the contents are no longer needed and the range
+    # stays committed and read/write.
+    if ptr_is_null(VirtualAlloc(ptr, size, 524288, 4)) != 0:
         return error()
     return 0
 
@@ -463,6 +477,74 @@ def filetime_from_seconds(seconds: i64) -> i64:
     if seconds <= -11644473600 or seconds > 910692730085:
         return -75
     return seconds * 10000000 + 116444736000000000
+
+
+@c_abi_export("pcc_win_symlink_file")
+def symlink_file(target: c_ptr, link: c_ptr, directory: i64) -> i64:
+    # 0 or a negative errno. SYMBOLIC_LINK_FLAG_DIRECTORY (1) comes from the
+    # caller, as os.symlink's target_is_directory does. As in CPython, ask
+    # for SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE (2) first and retry
+    # without it on a Windows that rejects the flag.
+    wide_target = utf16(target)
+    wide_link = utf16(link)
+    status: i64 = -22
+    if not ptr_is_null(wide_target) and not ptr_is_null(wide_link):
+        flags: i64 = 1 if directory != 0 else 0
+        if CreateSymbolicLinkW(wide_link, wide_target, flags | 2) != 0:
+            status = 0
+        else:
+            last: i64 = GetLastError()
+            if last == 87 and CreateSymbolicLinkW(wide_link, wide_target, flags) != 0:
+                status = 0
+            elif last == 87:
+                status = error()
+            else:
+                status = error_code(last)
+    free(wide_target)
+    free(wide_link)
+    return status
+
+
+@c_abi_export("pcc_win_utimens_file")
+def utimens_file(path: c_ptr, times: c_ptr, nofollow: i64) -> i64:
+    # 0 or a negative errno. ``times`` is NULL (now) or access seconds,
+    # access nanoseconds, modification seconds, modification nanoseconds.
+    # FILETIME counts 100 ns ticks, so the last two decimal digits drop,
+    # as they do in CPython's os.utime on Windows.
+    filetimes = stack_alloc(16)
+    if ptr_is_null(times):
+        GetSystemTimeAsFileTime(filetimes)
+        store_i32(ptr_add(filetimes, 8), 0, load_i32(filetimes, 0))
+        store_i32(ptr_add(filetimes, 8), 4, load_i32(filetimes, 4))
+    else:
+        access_ticks: i64 = filetime_from_seconds(load_i64(times, 0))
+        write_ticks: i64 = filetime_from_seconds(load_i64(times, 16))
+        if access_ticks < 0 or write_ticks < 0:
+            return -75
+        access_ticks = access_ticks + load_i64(times, 8) // 100
+        write_ticks = write_ticks + load_i64(times, 24) // 100
+        store_i32(filetimes, 0, access_ticks & 4294967295)
+        store_i32(filetimes, 4, access_ticks >> 32)
+        store_i32(filetimes, 8, write_ticks & 4294967295)
+        store_i32(filetimes, 12, write_ticks >> 32)
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return -22
+    # FILE_WRITE_ATTRIBUTES on a shared handle; BACKUP_SEMANTICS admits
+    # directories and OPEN_REPARSE_POINT reaches the link itself.
+    flags: i64 = 33554432
+    if nofollow != 0:
+        flags = flags | 2097152
+    handle = CreateFileW(wide, 256, 7, null(), 3, flags, null())
+    free(wide)
+    if ptr_to_int(handle) == -1:
+        return error()
+    status: i64 = 0
+    if SetFileTime(handle, null(), filetimes, ptr_add(filetimes, 8)) == 0:
+        status = error()
+    if CloseHandle(handle) == 0 and status == 0:
+        status = error()
+    return status
 
 
 @c_abi_export("pcc_win_utime_file")

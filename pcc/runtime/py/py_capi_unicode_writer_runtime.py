@@ -1,10 +1,10 @@
 """pcc-Python owners for the no-libpython PyUnicodeWriter surface.
 
-Replaces the PyUnicodeWriter_* block of py_capi_shim.c.  The writer is a
+Replaces the PyUnicodeWriter_* block of the removed py_capi_shim.c.  The writer is a
 3-slot heap struct (data@0, length@8, capacity@16) grown with PyMem_Realloc.
-The UTF-8 encode/decode helpers (_utf8_write / _utf8_next_u4) are duplicated
-here — pcc-Python runtime modules compile standalone and cannot import each
-other's private helpers.
+The UTF-8 encode helper (_utf8_write) is duplicated here — pcc-Python
+runtime modules compile standalone and cannot import each other's private
+helpers. WriteUTF8 validates through py_text_decode, bytes.decode's decoder.
 
 Owned surface (stable C ABI names):
 
@@ -24,14 +24,12 @@ from pcc.unsafe import (
     is_tagged_int,
     load_i32,
     load_i64,
-    load_i8,
     load_ptr,
     memcpy,
     null,
     ptr_add,
     ptr_is_null,
     stack_alloc,
-    store_i32,
     store_i64,
     store_i8,
     store_ptr,
@@ -40,6 +38,9 @@ from pcc.unsafe import (
 
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+# bytes.decode's decoder: a new str, or NULL with CPython's
+# UnicodeDecodeError raised. Codec 0 is utf-8; mode 0 is strict.
+py_text_decode = extern("py_text_decode", (c_ptr, c_int64, c_int64, c_int64), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -84,54 +85,6 @@ def _utf8_write(out, ch: int) -> int:
         store_i8(out, 2, 0x80 | ((ch >> 6) & 0x3F))
         store_i8(out, 3, 0x80 | (ch & 0x3F))
         return 4
-    return -1
-
-
-def _utf8_next_u4(data, length: int, pos_ptr, out_ptr) -> int:
-    i: int = load_i64(pos_ptr, 0)
-    if i < 0 or i >= length:
-        return 0
-    b0: int = load_i8(data, i) & 0xFF
-    if b0 < 0x80:
-        store_i32(out_ptr, 0, b0)
-        store_i64(pos_ptr, 0, i + 1)
-        return 1
-    if 0xC2 <= b0 <= 0xDF:
-        if i + 1 >= length:
-            return -1
-        b1: int = load_i8(data, i + 1) & 0xFF
-        if (b1 & 0xC0) != 0x80:
-            return -1
-        store_i32(out_ptr, 0, ((b0 & 0x1F) << 6) | (b1 & 0x3F))
-        store_i64(pos_ptr, 0, i + 2)
-        return 1
-    if 0xE0 <= b0 <= 0xEF:
-        if i + 2 >= length:
-            return -1
-        b1 = load_i8(data, i + 1) & 0xFF
-        b2 = load_i8(data, i + 2) & 0xFF
-        if (b1 & 0xC0) != 0x80 or (b2 & 0xC0) != 0x80:
-            return -1
-        ch: int = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
-        if ch < 0x800:
-            return -1
-        store_i32(out_ptr, 0, ch)
-        store_i64(pos_ptr, 0, i + 3)
-        return 1
-    if 0xF0 <= b0 <= 0xF4:
-        if i + 3 >= length:
-            return -1
-        b1 = load_i8(data, i + 1) & 0xFF
-        b2 = load_i8(data, i + 2) & 0xFF
-        b3 = load_i8(data, i + 3) & 0xFF
-        if (b1 & 0xC0) != 0x80 or (b2 & 0xC0) != 0x80 or (b3 & 0xC0) != 0x80:
-            return -1
-        ch = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
-        if ch < 0x10000 or ch > 0x10FFFF:
-            return -1
-        store_i32(out_ptr, 0, ch)
-        store_i64(pos_ptr, 0, i + 4)
-        return 1
     return -1
 
 
@@ -243,14 +196,11 @@ def PyUnicodeWriter_WriteUTF8(writer, text, size: int) -> int:
     if size < 0:
         _value_error(cstr("negative UTF-8 size"))
         return -1
-    pos_slot = stack_alloc(8)
-    ch_slot = stack_alloc(4)
-    store_i64(pos_slot, 0, 0)
-    while load_i64(pos_slot, 0) < size:
-        ok = _utf8_next_u4(text, size, pos_slot, ch_slot)
-        if ok <= 0:
-            _value_error(cstr("invalid UTF-8 input"))
-            return -1
+    # Strict UTF-8, as CPython: invalid input raises UnicodeDecodeError.
+    checked = py_text_decode(text, size, 0, 0)
+    if ptr_is_null(checked):
+        return -1
+    py_decref(checked)
     return _writer_append(writer, text, size)
 
 

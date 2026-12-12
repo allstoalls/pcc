@@ -136,3 +136,13 @@ def test_jump_to_the_following_label_is_dropped():
 ])
 def test_shapes_that_stay(lines):
     assert _thread_x86_jumps(lines) == lines
+
+
+def test_non_jump_rows_preserve_identity_and_order():
+    # Include blank rows, labels, directives and canonical non-jump text.
+    # A nonlocal jump still reaches the original parser and stays unchanged.
+    non_jumps = ["", ".Lfirst:", "  mov rax, rbx", "  .cfi_endproc", "  ret", "\tjne .Lfirst"]
+    rows = non_jumps + ["  jmp external", ".Llast:"]
+    result = _thread_x86_jumps(rows)
+    assert result == rows and result is not rows
+    assert all(a is b for a, b in zip(result, rows))

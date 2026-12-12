@@ -15,12 +15,23 @@ class _FakeCodegen(ExprHelperLoweringMixin):
         self.builder = _NoSextBuilder()
         self.module = None
         self.runtime = {}
+        # L1CodeGen's constructor sets this; no value here is a CPython
+        # object, so none takes the py_cpy_to_i64 path.
+        self._cpy_values = set()
 
     def _emit_expr(self, expr):
         # Deliberately allocate a fresh i64 type object. Self-hosted pcc stages
         # can see this as shape-equal but not identity-equal to the module-level
-        # _I64 constant inside expr_helper_lowering.py.
-        return ir.Constant(ir.IntType(64), 7)
+        # _I64 constant inside expr_helper_lowering.py. On the host
+        # IntType(64) is interned, so build it as the self-hosted scaffold
+        # does, through __init__ alone.
+        fresh = object.__new__(ir.IntType)
+        ir.IntType.__init__(fresh, 64)
+        assert fresh is not ir.IntType(64)
+        return ir.Constant(fresh, 7)
+
+    def _fresh(self, name):
+        return name
 
     def _ir_type_matches(self, actual, expected):
         if actual is expected:

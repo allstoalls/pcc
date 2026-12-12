@@ -8,93 +8,23 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
     Call,
-    DictType,
     DynType,
     Lambda,
+    ListType,
     Name,
     NoneLit,
+    StrType,
+    TupleType,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_TUPLE
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_name_is_rebound
 
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 
 
 class ListBuiltinLoweringMixin:
-    def _emit_reversed_builtin(self, expr: Call) -> ir.Value:
-        """Publish the existing materialized reverse before fill or teardown."""
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        sink = self._slot_call_result_sink(expr)
-        output = sink
-        roots = []
-        if output is None:
-            output = self._new_slot_call_root("reversed.result")
-            roots.append(output)
-        try:
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            source = self._emit_slot_call_operand(expr.args[0], "reversed.source")
-            roots.append(source)
-            index = self._new_slot_call_root("reversed.index")
-            item = self._new_slot_call_root("reversed.item")
-            roots.extend((index, item))
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            if isinstance(expr.args[0].ty, DictType):
-                keys = self._new_slot_call_root("reversed.keys")
-                roots.append(keys)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_dict_keys", (source,), result_slot=keys, span=expr.span,
-                )
-                source = keys
-            length = self._slot_call_runtime_call("py_obj_len", (source,), span=expr.span)
-            self._slot_call_runtime_call(
-                "py_list_new", (), result_slot=output,
-                suffix_args=(length,), span=expr.span,
-            )
-            counter = self._alloca_in_entry(_I64, name="reversed.index.addr")
-            self.builder.store(self.builder.sub(length, ir.Constant(_I64, 1)), counter)
-            cond = self.current_function.append_basic_block(self._fresh("reversed.cond"))
-            body = self.current_function.append_basic_block(self._fresh("reversed.body"))
-            done = self.current_function.append_basic_block(self._fresh("reversed.done"))
-            self.builder.branch(cond)
-            self.builder.position_at_end(cond)
-            current = self.builder.load(counter)
-            self.builder.cbranch(
-                self.builder.icmp_signed(">=", current, ir.Constant(_I64, 0)), body, done,
-            )
-            self.builder.position_at_end(body)
-            self._slot_call_runtime_call(
-                "py_int_from_i64", (), result_slot=index,
-                suffix_args=(current,), span=expr.span,
-            )
-            self._slot_call_runtime_call(
-                "py_obj_getitem", (source, index), result_slot=item, span=expr.span,
-            )
-            self._slot_call_runtime_call("py_list_append", (output, item), span=expr.span)
-            # These frames span the loop (and may sit below the keys frame).
-            # Dispose iteration values without unregistering reusable slots.
-            for slot in (item, index):
-                self.builder.call(
-                    self.runtime["pcc_gc_store_root"],
-                    [self._as_gc_ptr(slot), ir.Constant(_CSTR, None)],
-                )
-            self.builder.store(self.builder.sub(current, ir.Constant(_I64, 1)), counter)
-            self.builder.branch(cond)
-            self.builder.position_at_end(done)
-            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
-            if sink is None:
-                return self._take_slot_call_root(output)
-            return self.builder.load(output, name=self._fresh("reversed.current"))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
-
     def _maybe_emit_list_builtin(
         self,
         expr: Call,
@@ -202,10 +132,8 @@ class ListBuiltinLoweringMixin:
         result owns one reference in addition to the list's append retain.
         """
         fn = self.current_function
-        self._gc_pin(new_list)
         source_cleanup = ()
         if source_owned:
-            self._gc_pin(src_obj)
             source_cleanup = ((src_obj, True),)
         iterator = self.builder.call(
             self.runtime["py_obj_iter"],
@@ -217,7 +145,6 @@ class ListBuiltinLoweringMixin:
             release_on_error=(iterator,),
             pinned_release_on_error=((new_list, True),) + source_cleanup,
         )
-        self._gc_pin(iterator)
         header_bb = fn.append_basic_block(name=self._fresh("list.iter.next"))
         body_bb = fn.append_basic_block(name=self._fresh("list.iter.body"))
         maybe_end_bb = fn.append_basic_block(name=self._fresh("list.iter.maybe_end"))
@@ -279,24 +206,18 @@ class ListBuiltinLoweringMixin:
         self.builder.call(self.runtime["py_clear_exception"], [])
         self.builder.branch(end_bb)
         self.builder.position_at_end(propagate_bb)
-        self._gc_unpin(iterator)
         self._gc_release(iterator)
-        self._gc_unpin(new_list)
         self._gc_release(new_list)
         if source_owned:
-            self._gc_unpin(src_obj)
             self._gc_release(src_obj)
         err_target = getattr(self, "_try_err_block", None)
         if err_target is None:
             err_target = self._ensure_fn_err_exit()
         self.builder.branch(err_target)
         self.builder.position_at_end(end_bb)
-        self._gc_unpin(iterator)
         self._gc_release(iterator)
         if source_owned:
-            self._gc_unpin(src_obj)
             self._gc_release(src_obj)
-        self._gc_unpin(new_list)
         return new_list
 
     def _maybe_emit_list_from_map_filter(
@@ -304,6 +225,16 @@ class ListBuiltinLoweringMixin:
         call: Call,
         out_list: ir.Value,
     ) -> Optional[ir.Value]:
+        if builtin_call_is_rebound(self, call):
+            return None
+        # The walk below indexes its source, so it serves only a list, tuple
+        # or str, whose indexing is its iteration order. Any other iterable
+        # (a generator, a set, a dict, an iterator) makes the map or filter
+        # object: indexing those read a length of 0 and built [].
+        if len(call.args) != 2 or not isinstance(
+            getattr(call.args[1], "ty", None), (ListType, TupleType, StrType),
+        ):
+            return None
         # ``filter(None, iterable)`` keeps the truthy elements (no predicate
         # function); args[0] is a NoneLit, not a Name.
         filter_none = (
@@ -345,8 +276,14 @@ class ListBuiltinLoweringMixin:
         else:
             func_name = call.args[0].ident
             fn = self.functions.get(func_name)
-            builtin_map_str = mode == "map" and func_name == "str"
-            builtin_map_chr = mode == "map" and func_name == "chr"
+            builtin_map_str = (
+                mode == "map" and func_name == "str"
+                and not builtin_name_is_rebound(self, func_name)
+            )
+            builtin_map_chr = (
+                mode == "map" and func_name == "chr"
+                and not builtin_name_is_rebound(self, func_name)
+            )
             if fn is None and not builtin_map_str and not builtin_map_chr:
                 return None
         if filter_none or lam is not None:
@@ -368,7 +305,6 @@ class ListBuiltinLoweringMixin:
                 "py_list_new", (), result_slot=out_list,
                 suffix_args=(ir.Constant(_I64, 0),), span=call.span,
             )
-            n_val = self._slot_call_runtime_call("py_obj_len", (source,), span=call.span)
             idx_slot = self._alloca_in_entry(_I64, name=mode + ".idx.addr")
             self.builder.store(ir.Constant(_I64, 0), idx_slot)
             # Loop temporaries are registered once and cleared each iteration.
@@ -384,6 +320,9 @@ class ListBuiltinLoweringMixin:
             end = self.current_function.append_basic_block(self._fresh(mode + ".end"))
             self.builder.branch(cond)
             self.builder.position_at_end(cond)
+            # The length is read on every step, as the list iterator reads
+            # it: a function that grows or shrinks the list changes the walk.
+            n_val = self._slot_call_runtime_call("py_obj_len", (source,), span=call.span)
             current = self.builder.load(idx_slot, name=self._fresh(mode + ".index"))
             keep_going = self.builder.icmp_signed("<", current, n_val)
             self.builder.cbranch(keep_going, body, end)

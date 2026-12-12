@@ -123,14 +123,12 @@ def test_selected_phase_is_lazy_isolated_and_cached(phase_harness, monkeypatch, 
 @pytest.mark.parametrize("mode", ("off", "on"))
 def test_contextual_baseline_node_does_not_request_standalone_names(phase_harness, monkeypatch, mode):
     harness = phase_harness
-    monkeypatch.setattr(harness.module, "_load_baseline", lambda: {})
-    monkeypatch.setattr(harness.module, "_contextual_policy_modules", lambda names: set(names))
     fixture = harness.module.closure_compile_on if mode == "on" else harness.module.closure_compile
     result = fixture.__wrapped__()
     test = (
-        harness.module.test_on_mode_contextual_per_module_fallbacks_under_ratchet
+        harness.module.test_on_mode_every_module_compiles_in_context_with_zero_fallbacks
         if mode == "on"
-        else harness.module.test_contextual_per_module_fallbacks_under_ratchet
+        else harness.module.test_every_module_compiles_in_context_with_zero_fallbacks
     )
     test(result)
     assert harness.events == [("closure", None), ("contextual", mode)]

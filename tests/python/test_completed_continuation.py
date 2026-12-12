@@ -4,16 +4,14 @@ from pathlib import Path
 import subprocess
 
 
-def test_completed_continuation_value_survives_every_collector(tmp_path, pcc_runtime_archive):
+def test_completed_continuation_value_survives_collection(tmp_path, pcc_runtime_archive):
     archive = pcc_runtime_archive
-    root = Path(__file__).resolve().parents[2]
     source = tmp_path / "completed.c"
     source.write_text('''#include "py_runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 extern PyObject *py_gen_completed(PyObject *value);
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 1;
+int main(void) {
     PyObject *value = py_list_new(0);
     PyObject *item = py_int_from_i64(42);
     py_list_append(value, item);
@@ -57,11 +55,8 @@ int main(int argc, char **argv) {
 }
 ''')
     executable = tmp_path / "completed"
-    compiled = subprocess.run(["clang", "-I" + str(root / "pcc/runtime/include"),
-        str(source), str(archive), "-pthread", "-o", str(executable)],
-        capture_output=True, text=True, timeout=30)
-    assert compiled.returncode == 0, compiled.stdout + compiled.stderr
-    for backend in range(5):
-        ran = subprocess.run([str(executable), str(backend)], capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "completed-continuation-ok"
+    from tests.owned_runtime_c_fixture import link_c_harness
+    link_c_harness(source, executable, runtime_archive=archive)
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "completed-continuation-ok"

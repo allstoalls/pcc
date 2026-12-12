@@ -1,10 +1,10 @@
-"""Phase 4c.1: pcc-Python replacement for py_runtime/src/py_tuple.c.
+"""pcc-Python runtime ported from the removed C file py_tuple.c.
 
 Each public entry point is decorated with ``@c_abi_export(<name>)`` so
 pcc emits the unmangled C-ABI symbol name directly. This lets the
 .o produced from this module drop-in replace py_tuple.o at link time.
 
-Layout mirrors py_tuple.c exactly:
+Layout:
 
     typedef struct {
         PyObjectHeader h;          // 16 bytes (i64 refcount, i32 tag, i32 flags)
@@ -26,13 +26,14 @@ from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYLISTOBJECT_ITEMS_OFFSET,
+    PYLISTOBJECT_LENGTH_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
     PYTUPLEOBJECT_SIZE,
-    PY_FLAG_GC_PINNED,
     PY_FLAG_GC_TRACKED,
+    PY_FLAG_IMMORTAL,
     PY_TYPE_CLASS,
     PY_TYPE_COROUTINE,
     PY_TYPE_DICT,
@@ -51,6 +52,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     cstr,
     define_global_i32,
+    define_global_i64_array,
     global_addr,
     is_tagged_int,
     load_i32,
@@ -60,7 +62,6 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
-    ptr_eq,
     ptr_is_null,
     ptr_to_int,
     store_i32,
@@ -75,6 +76,8 @@ py_incref         = extern("py_incref",        (c_ptr,),                        
 py_decref         = extern("py_decref",        (c_ptr,),                             c_void)
 py_list_len       = extern("py_list_len",      (c_ptr,),                             c_int64)
 py_list_get       = extern("py_list_get",      (c_ptr, c_int64),                     c_ptr)
+pcc_list_lock     = extern("pcc_list_lock",    (c_ptr,),                             c_void)
+pcc_list_unlock   = extern("pcc_list_unlock",  (c_ptr,),                             c_void)
 py_obj_len        = extern("py_obj_len",       (c_ptr,),                             c_int64)
 py_obj_getitem_i64 = extern("py_obj_getitem_i64", (c_ptr, c_int64),                  c_ptr)
 py_obj_eq         = extern("py_obj_eq",        (c_ptr, c_ptr),                       c_int64)
@@ -95,14 +98,10 @@ pcc_gc_scheduler_root_register_handle = extern(
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_alloc      = extern("pcc_gc_alloc",      (c_int64, c_int32, c_int32),          c_ptr)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
 _pcc_debug_bad_incref = extern("pcc_debug_bad_incref", (c_ptr, c_int32), c_void)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 
@@ -124,16 +123,10 @@ pcc_gc_retain_plan_finish = extern("pcc_gc_retain_plan_finish", (c_ptr,), c_void
 
 
 
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_gc_note_store = extern("pcc_gc_note_store", (), c_void)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_void)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 
 def _debug_bad_container(o, code: int) -> None:
@@ -147,6 +140,18 @@ pcc_gc_pointer_is_managed = extern(
 
 
 def _ptr_can_have_header(o) -> bool:
+    """Whether the Python value ``o`` has a readable header.
+
+    Every caller passes a value it holds (a tuple operand, a sequence, an
+    item), so ``o`` is NULL, a tagged integer or an object: once the debug
+    cache is known off, that is the answer, as pcc_gc_store_root reads
+    headers. PCC_DEBUG_RUNTIME validates a value before reading its header,
+    so it keeps the provenance probe; it was most of the 210 instructions
+    with which dict.items() asked whether each key and value of a new pair
+    can join a cycle.
+    """
+    if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) == 0:
+        return ptr_is_null(o) == 0 and is_tagged_int(o) == 0
     return pcc_gc_pointer_is_managed(o) != 0
 
 
@@ -211,10 +216,18 @@ def pcc_tuple_item_can_participate_in_cycle(item) -> int:
     return _tuple_item_can_participate_in_cycle(item)
 
 
+# Stable image storage for the canonical zero-length immutable tuple.
+# Header: refcount, packed little-endian type/flags, then signed length.
+# It is never uniquely referenced, even through the C API.
+define_global_i64_array("pcc_empty_tuple_storage", 1 << 60, (PY_FLAG_IMMORTAL << 32) | PY_TYPE_TUPLE, 0)
+
+
 @c_abi_export("py_tuple_new")
 def py_tuple_new(n: int):
     if n < 0:
         n = 0
+    if n == 0:
+        return global_addr("pcc_empty_tuple_storage")
     if n > 134217728:
         _debug_bad_container(null(), -130)
         return null()
@@ -228,8 +241,6 @@ def py_tuple_new(n: int):
     if n > 0:
         items_ptr = ptr_add(t, PYTUPLEOBJECT_ITEMS_OFFSET)
         memset(items_ptr, 0, n * 8)
-    else:
-        pcc_gc_publish_initialized(t)
     return t
 
 
@@ -237,17 +248,13 @@ def py_tuple_new(n: int):
 define_global_i32("pcc_tuple_construction_error_map", 1)
 
 
-def _tuple_owned_construction_failed(output, token: i64) -> i64:
+def _tuple_owned_construction_failed(output) -> i64:
     error = stack_alloc(C_POINTER_SIZE)
     store_ptr(error, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_tuple_construction_error_map"), error)
     if py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
     py_tls_exc_swap_slot(error)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(output, token) < 0:
-            pcc_platform_abort()
-            return -1
     pcc_gc_store_root(output, null())
     py_clear_exception()
     py_tls_exc_swap_slot(error)
@@ -255,15 +262,15 @@ def _tuple_owned_construction_failed(output, token: i64) -> i64:
     return -1
 
 
-@c_abi_export("pcc_tuple_from_owned_roots_lease")
-def pcc_tuple_from_owned_roots_lease(sources, count: i64, output) -> i64:
-    """Move nonempty distinct registered, unleased roots into a fresh tuple.
+@c_abi_export("py_tuple_from_owned_roots")
+def py_tuple_from_owned_roots(sources, count: i64, output) -> i64:
+    """Move nonempty distinct registered roots into a fresh tuple: 0 or -1.
 
     The address array and output root remain stable and registered for this
     call. Each consumed source becomes empty. Output owns every transferred
     child even on failure; caller cleanup retains all unconsumed sources.
-    Success returns the output address lease; its caller must retire it.
-    This construction-only ABI never mutates an existing/shared tuple.
+    No lease is taken (the one collector). This construction-only ABI never
+    mutates an existing/shared tuple.
     """
     if ptr_is_null(output) != 0 or count <= 0 or count > 134217728:
         py_runtime_error_if_unset(cstr("py_tuple_from_owned_roots"), cstr("invalid tuple construction roots"))
@@ -272,62 +279,31 @@ def pcc_tuple_from_owned_roots_lease(sources, count: i64, output) -> i64:
         py_runtime_error_if_unset(cstr("py_tuple_from_owned_roots"), cstr("tuple construction requires empty output"))
         return -1
     # py_tuple_new initializes every slot before returning; publish its NEW
-    # owner directly before the first parking/lease operation.
+    # owner directly before the first parking operation.
     store_ptr(output, 0, py_tuple_new(count))
     if ptr_is_null(load_ptr(output, 0)) != 0:
-        return _tuple_owned_construction_failed(output, -1)
-    token: i64 = i64(pcc_gc_foreign_lease_acquire(output))
-    if token < 0:
-        return _tuple_owned_construction_failed(output, token)
-    pcc_gc_note_slot_write_barrier(null(), output, load_ptr(output, 0))
+        return _tuple_owned_construction_failed(output)
     stride: i64 = i64(C_POINTER_SIZE)
     items_offset: i64 = i64(PYTUPLEOBJECT_ITEMS_OFFSET)
-    backend: i64 = i64(pcc_gc_backend())
     needs_track: i64 = 0
-    index: i64 = 0
-    while index < count:
-        # Bound the graph transaction independently of caller arity.
-        limit: i64 = index + 8
-        if limit > count:
-            limit = count
-        pcc_py_gc_minor_graph_lock()
-        while index < limit:
-            owner = load_ptr(output, 0)
-            source = load_ptr(sources, index * stride)
-            if backend == 0 and load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-                # Match the existing pcc_gc_load_ptr disabled-barrier path.
-                # The source is an owning registered root; the output lease
-                # reserves the backend mode. No header/type trust is inferred.
-                value = load_ptr(source, 0)
-            else:
-                value = pcc_gc_resolve_root_slot_unlocked(source, 0)
-            destination = ptr_add(owner, items_offset + index * stride)
-            if backend != 0:
-                pcc_gc_note_store()
-            pcc_gc_note_slot_write_barrier(owner, destination, value)
-            if needs_track == 0 and _tuple_item_can_participate_in_cycle(value) != 0:
-                needs_track = 1
-            # Both root and field views change under the graph transaction.
-            store_ptr(destination, 0, value)
-            store_ptr(source, 0, null())
-            index += 1
-        pcc_py_gc_minor_graph_unlock()
     owner = load_ptr(output, 0)
+    index: i64 = 0
+    # Plain loads and stores, without the process-wide graph lock. The one
+    # collector never moves an object, so a root or item word is the
+    # address itself. Nothing observes the move half done: the tuple is
+    # untracked (no collector node reaches it) until it is complete, the
+    # roots are scanned only in a stop, and no call below has a safepoint.
+    # Eight threads building tuples spent most of their time on that lock.
+    while index < count:
+        source = load_ptr(sources, index * stride)
+        value = load_ptr(source, 0)
+        if needs_track == 0 and _tuple_item_can_participate_in_cycle(value) != 0:
+            needs_track = 1
+        store_ptr(ptr_add(owner, items_offset + index * stride), 0, value)
+        store_ptr(source, 0, null())
+        index += 1
     if needs_track != 0:
         py_gc_track(owner)
-    pcc_gc_publish_initialized(owner)
-    return token
-
-
-@c_abi_export("py_tuple_from_owned_roots")
-def py_tuple_from_owned_roots(sources, count: i64, output) -> i64:
-    """Consume input owners and return an unleased owned output on success."""
-    token: i64 = pcc_tuple_from_owned_roots_lease(sources, count, output)
-    if token < 0:
-        return -1
-    if pcc_gc_foreign_lease_release(output, token) < 0:
-        pcc_platform_abort()
-        return -1
     return 0
 
 
@@ -351,35 +327,9 @@ def py_tuple_from_static_items(items, count: int):
     return t
 
 
-def _tuple_conversion_pin_value(value) -> int:
-    prior_pin: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior_pin = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    return prior_pin
-
-
-def _tuple_conversion_pin_slot(slot) -> int:
-    # Lock acquisition can park. Reload only after acquiring the graph lease;
-    # callbacks and decrefs run after releasing it, with a short pin instead.
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    store_ptr(slot, 0, value)
-    prior_pin: int = _tuple_conversion_pin_value(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior_pin
-
-
-def _tuple_conversion_restore_slot(slot, prior_pin: int) -> None:
-    # Both operations are no-park: restore the preexisting pin and keep the
-    # reference in its updateable slot without retaining/releasing it.
-    store_ptr(slot, 0, pcc_gc_take_pinned_slot(slot, prior_pin))
-
-
 def _tuple_conversion_release_slot(slot) -> None:
-    prior_pin: int = _tuple_conversion_pin_slot(slot)
     # Clear the owner before decref can invoke finalizers or resurrection.
-    py_decref(pcc_gc_take_pinned_slot(slot, prior_pin))
+    py_decref(pcc_gc_take_slot(slot))
 
 
 def _tuple_conversion_fill(slots) -> int:
@@ -400,16 +350,12 @@ def _tuple_conversion_fill(slots) -> int:
         store_ptr(item_slot, 0, py_list_get(pcc_gc_load_ptr(null(), slots), i))
         if ptr_is_null(load_ptr(item_slot, 0)) or py_err_occurred() != 0:
             return 0
-        out_pin: int = _tuple_conversion_pin_slot(out_slot)
-        item_pin: int = _tuple_conversion_pin_slot(item_slot)
         # The setter consumes raw arguments through its store/tracking and
-        # publication calls, so protect both just for this retaining call.
+        # publication calls; both slots keep their owners through it.
         py_tuple_set_item(load_ptr(out_slot, 0), i, load_ptr(item_slot, 0))
-        _tuple_conversion_restore_slot(out_slot, out_pin)
         if py_err_occurred() != 0:
-            _tuple_conversion_restore_slot(item_slot, item_pin)
             return 0
-        py_decref(pcc_gc_take_pinned_slot(item_slot, item_pin))
+        py_decref(pcc_gc_take_slot(item_slot))
         i = i + 1
     return 1
 
@@ -425,24 +371,9 @@ def py_tuple_from_list(lst):
     memset(slots, 0, 32)
     memset(handles, 0, 32)
     store_ptr(slots, 0, lst)
-    # Registering the first root may park before it is linked. Protect the
-    # borrowed argument until all empty result/error slots are registered.
-    source_pin: int = _tuple_conversion_pin_value(lst)
+    # Registering the first root may park before it is linked. The caller's
+    # reference keeps the borrowed argument alive meanwhile.
     count: int = 0
-    backend: int = pcc_gc_backend()
-    if backend == 3 or backend == 4:
-        while count < 4:
-            handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * 8))
-            if ptr_is_null(handle):
-                while count > 0:
-                    count = count - 1
-                    pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * 8))
-                _tuple_conversion_restore_slot(slots, source_pin)
-                py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
-                return null()
-            store_ptr(handles, count * 8, handle)
-            count = count + 1
-    _tuple_conversion_restore_slot(slots, source_pin)
     success: int = _tuple_conversion_fill(slots)
     result_slot = ptr_add(slots, 8)
     if success == 0:
@@ -450,21 +381,18 @@ def py_tuple_from_list(lst):
         # owners. Any finalizers remain free to collect, weakref or resurrect.
         error_slot = ptr_add(slots, 24)
         store_ptr(error_slot, 0, py_current_exception())
-        error_pin: int = _tuple_conversion_pin_slot(error_slot)
         py_incref(load_ptr(error_slot, 0))
         py_clear_exception()
-        _tuple_conversion_restore_slot(error_slot, error_pin)
         _tuple_conversion_release_slot(ptr_add(slots, 16))
         _tuple_conversion_release_slot(result_slot)
         py_clear_exception()
         result_slot = error_slot
-    # Unregistration can park before or after unlinking. Only the final owned
-    # result/error handoff remains pinned, and take restores its previous pin.
-    result_pin: int = _tuple_conversion_pin_slot(result_slot)
+    # Unregistration can park before or after unlinking; the final owned
+    # result/error handoff follows it. The one collector pins nothing.
     while count > 0:
         count = count - 1
         pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * 8))
-    result = pcc_gc_take_pinned_slot(result_slot, result_pin)
+    result = pcc_gc_take_slot(result_slot)
     if success == 0:
         if ptr_is_null(result) == 0:
             py_raise_owned(result)
@@ -570,7 +498,7 @@ def py_tuple_from_splat(seq):
     if tag == PY_TYPE_TUPLE:
         n = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
     elif tag == PY_TYPE_LIST:
-        n = py_list_len(seq)
+        return _tuple_from_list(seq)
     else:
         return _tuple_from_iterable(seq)
     if n < 0:
@@ -588,14 +516,50 @@ def py_tuple_from_splat(seq):
             py_tuple_set_item(out, i, v)
             i = i + 1
         return out
-    if tag == PY_TYPE_LIST:
-        items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
-        while i < n:
-            v = pcc_gc_load_ptr(seq, ptr_add(items, i * 8))
-            py_tuple_set_item(out, i, v)
-            i = i + 1
-        return out
+    return out
 
+
+def _tuple_from_list(seq):
+    """tuple(list): a copy of one state of a list other mutators may change.
+
+    GC0 copies in one transaction under the list's lock: the tuple is
+    allocated before locking (an allocation can collect) and filled only if
+    the list still has that length, else released and allocated again at
+    the new length. Retained items are stored directly and tracking is
+    decided after unlocking, because the participation probe and tracking
+    take other locks. The tracing and moving collectors copy the list
+    first (py_list_copy reads it under its lock) and fill the tuple from
+    that private copy through the barriered py_tuple_set_item.
+    """
+    want: int = py_list_len(seq)
+    out = null()
+    done: int = 0
+    while done == 0:
+        out = py_tuple_new(want)
+        if ptr_is_null(out):
+            return null()
+        pcc_list_lock(seq)
+        n: int = load_i64(seq, PYLISTOBJECT_LENGTH_OFFSET)
+        if n == want:
+            items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
+            i: int = 0
+            while i < n:
+                value = load_ptr(items, i * 8)
+                py_incref(value)
+                store_ptr(out, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8, value)
+                i = i + 1
+            done = 1
+        want = n
+        pcc_list_unlock(seq)
+        if done == 0:
+            py_decref(out)
+    tracked: int = 0
+    j: int = 0
+    while tracked == 0 and j < want:
+        if _tuple_item_can_participate_in_cycle(load_ptr(out, PYTUPLEOBJECT_ITEMS_OFFSET + j * 8)) != 0:
+            py_gc_track(out)
+            tracked = 1
+        j = j + 1
     return out
 
 
@@ -627,34 +591,7 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
     # backend read above answers without a call once configuration ran.
     if backend < 0:
         backend = pcc_gc_backend()
-    if backend != 4:
-        return
-    # Nothing waits on a published tuple (publication only clears the
-    # pending bit, PY_FLAG_GC_FRESH_ALLOC = 16384).  While pending, probe the last slot before the prefix
-    # scan: a sequential fill stores it last and a reverse fill first, so
-    # both stay O(1) per store.  Scanning every slot on every store made each
-    # n-item tuple O(n^2) load barriers under GC4 -- the bulk of a GC4 pcc1
-    # compile.
-    if (load_i32(tuple_ptr, PYOBJECTHEADER_FLAGS_OFFSET) & 16384) == 0:
-        return
-    if ptr_is_null(pcc_gc_load_ptr(
-        tuple_ptr,
-        ptr_add(tuple_ptr, PYTUPLEOBJECT_ITEMS_OFFSET + (tuple_len - 1) * 8),
-    )) != 0:
-        return
-    complete: int = 1
-    slot_index: int = 0
-    while slot_index < tuple_len:
-        if ptr_is_null(pcc_gc_load_ptr(
-            tuple_ptr,
-            ptr_add(tuple_ptr, PYTUPLEOBJECT_ITEMS_OFFSET + slot_index * 8),
-        )) != 0:
-            complete = 0
-            slot_index = tuple_len
-        else:
-            slot_index = slot_index + 1
-    if complete != 0:
-        pcc_gc_publish_initialized(tuple_ptr)
+    return
 
 
 @c_abi_export("py_tuple_get")
@@ -694,8 +631,8 @@ def py_tuple_get_known(tuple_ptr, i: int):
 @c_abi_export("py_tuple_getitem")
 def py_tuple_getitem(tuple_ptr, i: int):
     # t[i] subscript: like py_tuple_get but raises IndexError on out-of-range so
-    # try/except can catch it. Mirrors py_tuple_getitem in py_tuple.c; py_tuple_get
-    # stays non-raising for other callers. Negative indices normalize.
+    # try/except can catch it. py_tuple_get stays non-raising for other
+    # callers. Negative indices normalize.
     if ptr_is_null(tuple_ptr) != 0:
         return null()
     tuple_len: int = load_i64(tuple_ptr, PYTUPLEOBJECT_LEN_OFFSET)
@@ -712,62 +649,22 @@ def py_tuple_getitem(tuple_ptr, i: int):
 
 @c_abi_export("py_tuple_len")
 def py_tuple_len(tuple_ptr) -> int:
+    """Bounded scalar leaf, verified by codegen.runtime_call_effects."""
     if ptr_is_null(tuple_ptr) != 0:
         return 0
     return load_i64(tuple_ptr, PYTUPLEOBJECT_LEN_OFFSET)
 
 
-def _tuple_method_prepare_root(slot, value, backend: int):
-    store_ptr(slot, 0, value)
-    if (
-        (backend == 3 or backend == 4)
-        and ptr_is_null(value) == 0
-        and is_tagged_int(value) == 0
-    ):
-        handle = pcc_gc_scheduler_root_register_handle(slot)
-        if ptr_is_null(handle) == 0:
-            store_ptr(slot, 0, pcc_gc_load_ptr(null(), slot))
-        return handle
-    return null()
-
-
-def _tuple_method_root_failed(value, backend: int, handle) -> int:
-    if backend != 3 and backend != 4:
-        return 0
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return 0
-    return ptr_is_null(handle)
-
-
-def _tuple_method_reload_root(slot, handle):
-    value = load_ptr(slot, 0)
-    if ptr_is_null(handle) == 0:
-        value = pcc_gc_load_ptr(null(), slot)
-        store_ptr(slot, 0, value)
-    return value
-
-
-def _tuple_method_finish_root(handle) -> None:
-    if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
-
-
 def _tuple_method_scan(tuple_ptr, item, start, stop, want_first: int) -> int:
     if ptr_is_null(tuple_ptr) != 0:
         return -1 if want_first != 0 else 0
-    backend: int = pcc_gc_backend()
     tuple_slot = stack_alloc(8)
     query_slot = stack_alloc(8)
     element_slot = stack_alloc(8)
-    tuple_handle = _tuple_method_prepare_root(tuple_slot, tuple_ptr, backend)
-    if _tuple_method_root_failed(tuple_ptr, backend, tuple_handle) != 0:
-        return -1 if want_first != 0 else 0
-    query_handle = _tuple_method_prepare_root(query_slot, item, backend)
-    if _tuple_method_root_failed(item, backend, query_handle) != 0:
-        _tuple_method_finish_root(tuple_handle)
-        return -1 if want_first != 0 else 0
+    store_ptr(tuple_slot, 0, tuple_ptr)
+    store_ptr(query_slot, 0, item)
 
-    tuple_ptr = _tuple_method_reload_root(tuple_slot, tuple_handle)
+    tuple_ptr = load_ptr(tuple_slot, 0)
     length: int = py_tuple_len(tuple_ptr)
     lo: int = 0
     hi: int = length
@@ -797,35 +694,23 @@ def _tuple_method_scan(tuple_ptr, item, start, stop, want_first: int) -> int:
     count: int = 0
     i: int = lo
     while i < hi:
-        tuple_ptr = _tuple_method_reload_root(tuple_slot, tuple_handle)
-        item = _tuple_method_reload_root(query_slot, query_handle)
+        tuple_ptr = load_ptr(tuple_slot, 0)
+        item = load_ptr(query_slot, 0)
         element = py_tuple_get(tuple_ptr, i)
         store_ptr(element_slot, 0, element)
-        element_handle = _tuple_method_prepare_root(
-            element_slot, element, backend
-        )
-        if _tuple_method_root_failed(element, backend, element_handle) != 0:
-            py_decref(element)
-            break
+        store_ptr(element_slot, 0, element)
         equal: int = py_obj_eq(element, item)
-        tuple_ptr = _tuple_method_reload_root(tuple_slot, tuple_handle)
-        item = _tuple_method_reload_root(query_slot, query_handle)
-        element = _tuple_method_reload_root(element_slot, element_handle)
-        _tuple_method_finish_root(element_handle)
+        tuple_ptr = load_ptr(tuple_slot, 0)
+        item = load_ptr(query_slot, 0)
+        element = load_ptr(element_slot, 0)
         py_decref(element)
         if py_err_occurred() != 0:
-            _tuple_method_finish_root(query_handle)
-            _tuple_method_finish_root(tuple_handle)
             return -1 if want_first != 0 else 0
         if equal != 0:
             if want_first != 0:
-                _tuple_method_finish_root(query_handle)
-                _tuple_method_finish_root(tuple_handle)
                 return i
             count = count + 1
         i = i + 1
-    _tuple_method_finish_root(query_handle)
-    _tuple_method_finish_root(tuple_handle)
     if want_first != 0:
         return -1
     return count
@@ -900,11 +785,7 @@ def _tuple_concat_fill(slots) -> int:
         store_ptr(item_slot, 0, item)
         pcc_py_gc_minor_graph_unlock()
         pcc_gc_retain_plan_finish(retain_plan)
-        result_pin: int = _tuple_conversion_pin_slot(result_slot)
-        item_pin: int = _tuple_conversion_pin_slot(item_slot)
         py_tuple_set_item(load_ptr(result_slot, 0), position, load_ptr(item_slot, 0))
-        _tuple_conversion_restore_slot(result_slot, result_pin)
-        _tuple_conversion_restore_slot(item_slot, item_pin)
         if py_err_occurred() != 0:
             return 0
         _tuple_conversion_release_slot(item_slot)
@@ -929,10 +810,6 @@ def py_tuple_concat(a, b):
     error_slot = ptr_add(slots, _TUPLE_CONCAT_ERROR * C_POINTER_SIZE)
     store_ptr(left_slot, 0, a)
     store_ptr(right_slot, 0, b)
-    left_pin: int = _tuple_conversion_pin_value(a)
-    right_pin: int = _tuple_conversion_pin_value(b)
-    if ptr_eq(a, b):
-        right_pin = left_pin
     count: int = 0
     while count < _TUPLE_CONCAT_SLOT_COUNT:
         handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * C_POINTER_SIZE))
@@ -940,30 +817,23 @@ def py_tuple_concat(a, b):
             while count > 0:
                 count = count - 1
                 pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-            _tuple_conversion_restore_slot(left_slot, left_pin)
-            _tuple_conversion_restore_slot(right_slot, right_pin)
             py_raise_owned(py_exc_new(19, cstr("tuple concat: root allocation failed")))
             return null()
         store_ptr(handles, count * C_POINTER_SIZE, handle)
         count = count + 1
-    _tuple_conversion_restore_slot(left_slot, left_pin)
-    _tuple_conversion_restore_slot(right_slot, right_pin)
     success: int = _tuple_concat_fill(slots)
     if success == 0:
         store_ptr(error_slot, 0, py_current_exception())
-        error_pin: int = _tuple_conversion_pin_slot(error_slot)
         py_incref(load_ptr(error_slot, 0))
         py_clear_exception()
-        _tuple_conversion_restore_slot(error_slot, error_pin)
         _tuple_conversion_release_slot(item_slot)
         _tuple_conversion_release_slot(result_slot)
         py_clear_exception()
         result_slot = error_slot
-    result_pin: int = _tuple_conversion_pin_slot(result_slot)
     while count > 0:
         count = count - 1
         pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-    result = pcc_gc_take_pinned_slot(result_slot, result_pin)
+    result = pcc_gc_take_slot(result_slot)
     if success == 0:
         if ptr_is_null(result) == 0:
             py_raise_owned(result)

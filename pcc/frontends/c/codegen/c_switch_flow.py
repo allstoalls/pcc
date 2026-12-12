@@ -192,7 +192,7 @@ class CSwitchFlowMixin:
                     continue
                 # Case values must be compile-time constants
                 try:
-                    const_int = self._eval_const_expr(item.expr)
+                    const_int = self._eval_const_numeric(item.expr)
                     case_val = ir.Constant(cond_val.type, const_int)
                 except Exception:
                     case_val, _ = self.codegen(item.expr)

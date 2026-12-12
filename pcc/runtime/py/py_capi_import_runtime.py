@@ -1,12 +1,13 @@
 """pcc-Python owners for the no-libpython C-API import surface.
 
-Replaces the PyImport_* block of py_capi_shim.c.  Delegates to the migrated
+Replaces the PyImport_* block of the removed py_capi_shim.c.  Delegates to the migrated
 extension/compiled-module loaders (py_extension_loader_runtime /
 py_compiled_module_runtime) and to PyUnicode_AsUTF8.
 
 Owned surface (stable C ABI names):
 
-  PyImport_ImportModule, PyImport_Import, py_builtin_import
+  PyImport_ImportModule, PyImport_Import, PyImport_ImportModuleLevel,
+  py_builtin_import
 
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_RUNTIMEERROR = 7, PY_EXC_TYPEERROR = 3, PY_EXC_VALUEERROR = 2,
@@ -17,8 +18,6 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
-    PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
     PY_TYPE_STR,
 )
 
@@ -26,12 +25,13 @@ from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
     define_global_i32,
+    define_global_ptr_null,
     free,
     global_addr,
     global_load_ptr,
+    global_store_ptr,
     is_tagged_int,
     load_i8,
-    load_i32,
     load_i64,
     load_ptr,
     malloc,
@@ -61,6 +61,18 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
+pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
+py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_void)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_incref = extern("py_incref", (c_ptr,), c_void)
+
+# What a C extension gets for PyImport_ImportModule("sys").  pcc lowers a
+# Python `import sys` to the attributes it reads, so there is no sys module
+# object for C to import; this one carries the attributes C extensions read
+# (protobuf's upb reads sys.hexversion).  Made once and kept.
+define_global_ptr_null("pcc_capi_sys_module")
 
 
 def _not_found_message(name) -> c_ptr:
@@ -93,6 +105,51 @@ def _python_not_found_message(name) -> c_ptr:
     return buf
 
 
+def _set_module_value(module, name, value) -> int:
+    if ptr_is_null(value):
+        return -1
+    py_instance_setattr(module, name, value)
+    py_decref(value)
+    return 0
+
+
+def _capi_sys_module() -> c_ptr:
+    module = global_load_ptr("pcc_capi_sys_module")
+    if not ptr_is_null(module):
+        py_incref(module)
+        return module
+    cls = pcc_runtime_module_class()
+    if ptr_is_null(cls):
+        return null()
+    module = py_instance_new(cls)
+    if ptr_is_null(module):
+        return null()
+    if (
+        _set_module_value(module, cstr("__name__"), PyUnicode_FromString(cstr("sys"))) != 0
+        # PY_VERSION_HEX of the Python.h C extensions compile against.
+        or _set_module_value(module, cstr("hexversion"), py_int_from_i64(0x030E00F0)) != 0
+        or _set_module_value(module, cstr("maxsize"), py_int_from_i64(9223372036854775807)) != 0
+        or _set_module_value(module, cstr("byteorder"), PyUnicode_FromString(cstr("little"))) != 0
+    ):
+        py_decref(module)
+        return null()
+    py_incref(module)  # the reference pcc_capi_sys_module keeps
+    global_store_ptr("pcc_capi_sys_module", module)
+    return module
+
+
+def _cstr_is(text, expected) -> int:
+    i: int = 0
+    while True:
+        a: int = load_i8(text, i)
+        b: int = load_i8(expected, i)
+        if a != b:
+            return 0
+        if a == 0:
+            return 1
+        i += 1
+
+
 @c_abi_typed_export("PyImport_ImportModule", "ptr", ("ptr",))
 def PyImport_ImportModule(name) -> c_ptr:
     if ptr_is_null(name) or load_i8(name, 0) == 0:
@@ -101,6 +158,8 @@ def PyImport_ImportModule(name) -> c_ptr:
     module = py_native_extension_import_by_name(name)
     if ptr_is_null(module) and py_err_occurred() == 0:
         module = py_compiled_module_import_by_name(name)
+    if ptr_is_null(module) and py_err_occurred() == 0 and _cstr_is(name, cstr("sys")) != 0:
+        module = _capi_sys_module()
     if ptr_is_null(module) and py_err_occurred() == 0:
         message = _not_found_message(name)
         if ptr_is_null(message):
@@ -125,7 +184,7 @@ PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 
 
 # Borrowed inputs are registered before owner-copy operations may park. Each
-# owned slot carries an independent counted lease, including NEW import results.
+# owned slot owns its value, including NEW import results.
 _IMPORT_NAME = 0
 _IMPORT_FROMLIST = 1
 _IMPORT_MODULE = 2
@@ -137,65 +196,33 @@ define_global_i32("pcc_capi_import_borrowed_map", -2)
 define_global_i32("pcc_capi_import_owned_map", _IMPORT_COUNT)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 
-def _import_adopt(slots, tokens, index: int) -> int:
-    # NEW must already be stored before lease acquisition can park.
-    offset: int = index * C_POINTER_SIZE
-    slot = ptr_add(slots, offset)
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    if token < 0:
-        py_runtime_error_if_unset(cstr("import"), cstr("result owner lease failed"))
-        return -1
-    store_i64(tokens, offset, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
-    return 0
-
-
-def _import_copy_inputs(slots, tokens, borrowed) -> int:
+def _import_copy_inputs(slots, borrowed) -> int:
     index: int = 0
     while index < 2:
         offset: int = index * C_POINTER_SIZE
-        token: int = pcc_gc_root_copy_borrowed_lease(
-            ptr_add(slots, offset), ptr_add(borrowed, offset),
-        )
-        if token < 0:
+        if pcc_gc_root_copy_borrowed(ptr_add(slots, offset), ptr_add(borrowed, offset)) < 0:
             py_runtime_error_if_unset(cstr("import"), cstr("argument owner copy failed"))
             return -1
-        store_i64(tokens, offset, token)
         index = index + 1
     return 0
 
 
-def _import_finish(slots, tokens, borrowed, keep: int) -> c_ptr:
+def _import_finish(slots, borrowed, keep: int) -> c_ptr:
     py_tls_exc_swap_slot(ptr_add(slots, _IMPORT_ERROR * C_POINTER_SIZE))
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, C_POINTER_SIZE, null())
     index: int = 0
     while index < _IMPORT_ERROR:
         if index != keep:
-            offset: int = index * C_POINTER_SIZE
-            slot = ptr_add(slots, offset)
-            if pcc_gc_foreign_lease_release(slot, load_i64(tokens, offset)) != 0:
-                pcc_platform_abort()
-                return null()
-            pcc_gc_store_root(slot, null())
+            pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
         index = index + 1
     py_clear_exception()
     py_tls_exc_swap_slot(ptr_add(slots, _IMPORT_ERROR * C_POINTER_SIZE))
@@ -204,23 +231,12 @@ def _import_finish(slots, tokens, borrowed, keep: int) -> c_ptr:
         pcc_gc_frame_leave(borrowed)
         return null()
     result_slot = ptr_add(slots, keep * C_POINTER_SIZE)
-    # A temporary terminal pin spans frame removal only; restore its old bit.
-    pcc_py_gc_minor_graph_lock()
-    result = pcc_gc_load_ptr(null(), result_slot)
-    prior: int = 0
-    if not ptr_is_null(result) and not is_tagged_int(result):
-        prior = load_i32(result, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(result)
-    pcc_py_gc_minor_graph_unlock()
-    if pcc_gc_foreign_lease_release(result_slot, load_i64(tokens, keep * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
 
 
-def _builtin_import_body(slots, tokens) -> int:
+def _builtin_import_body(slots) -> int:
     name = load_ptr(slots, _IMPORT_NAME * C_POINTER_SIZE)
     if ptr_is_null(name) or is_tagged_int(name) or py_type_of(name) != PY_TYPE_STR:
         py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
@@ -234,15 +250,11 @@ def _builtin_import_body(slots, tokens) -> int:
     if strlen(cname) != py_str_byte_len(name):
         py_raise_owned(py_exc_new(2, cstr("module name contains a null character")))
         return -1
-    # The string lease also protects its borrowed UTF-8 buffer through loaders.
+    # The name's owning slot also keeps its borrowed UTF-8 buffer alive.
     # Python-level __import__ retains its ModuleNotFoundError diagnostic.
     store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, py_native_extension_import_by_name(cname))
-    if _import_adopt(slots, tokens, _IMPORT_MODULE) != 0:
-        return -1
     if ptr_is_null(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE)) and py_err_occurred() == 0:
         store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, py_compiled_module_import_by_name(cname))
-        if _import_adopt(slots, tokens, _IMPORT_MODULE) != 0:
-            return -1
     if ptr_is_null(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE)):
         if py_err_occurred() == 0:
             message = _python_not_found_message(cname)
@@ -272,9 +284,8 @@ def _builtin_import_body(slots, tokens) -> int:
     memcpy(top_name, cname, top_len)
     store_i8(top_name, top_len, 0)
     store_ptr(slots, _IMPORT_TOP * C_POINTER_SIZE, PyImport_ImportModule(top_name))
-    status: int = _import_adopt(slots, tokens, _IMPORT_TOP)
     PyMem_Free(top_name)
-    if status != 0 or ptr_is_null(load_ptr(slots, _IMPORT_TOP * C_POINTER_SIZE)):
+    if ptr_is_null(load_ptr(slots, _IMPORT_TOP * C_POINTER_SIZE)):
         return -1
     return _IMPORT_TOP
 
@@ -285,14 +296,12 @@ def _import_with_roots(name, fromlist, builtin: int) -> c_ptr:
     store_ptr(borrowed, C_POINTER_SIZE, fromlist)
     pcc_gc_frame_enter(global_addr("pcc_capi_import_borrowed_map"), borrowed)
     slots = stack_alloc(_IMPORT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_IMPORT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _IMPORT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _IMPORT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_capi_import_owned_map"), slots)
     keep: int = -1
-    if _import_copy_inputs(slots, tokens, borrowed) == 0:
+    if _import_copy_inputs(slots, borrowed) == 0:
         if builtin != 0:
-            keep = _builtin_import_body(slots, tokens)
+            keep = _builtin_import_body(slots)
         else:
             name = load_ptr(slots, _IMPORT_NAME * C_POINTER_SIZE)
             if ptr_is_null(name):
@@ -301,14 +310,40 @@ def _import_with_roots(name, fromlist, builtin: int) -> c_ptr:
                 cname = PyUnicode_AsUTF8(name)
                 if not ptr_is_null(cname):
                     store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, PyImport_ImportModule(cname))
-                    if _import_adopt(slots, tokens, _IMPORT_MODULE) == 0:
-                        keep = _IMPORT_MODULE
-    return _import_finish(slots, tokens, borrowed, keep)
+                    keep = _IMPORT_MODULE
+    return _import_finish(slots, borrowed, keep)
 
 
 @c_abi_typed_export("PyImport_Import", "ptr", ("ptr",))
 def PyImport_Import(name) -> c_ptr:
     return _import_with_roots(name, null(), 0)
+
+
+@c_abi_typed_export(
+    "PyImport_ImportModuleLevel", "ptr", ("ptr", "ptr", "ptr", "ptr", "i32")
+)
+def PyImport_ImportModuleLevel(name, globals, locals, fromlist, level: int) -> c_ptr:
+    # __import__(name, globals, locals, fromlist, level): with no fromlist a
+    # dotted name returns its top-level package, as py_builtin_import does.
+    if level < 0:
+        py_raise_owned(py_exc_new(2, cstr("level must be >= 0")))  # ValueError
+        return null()
+    if level > 0:
+        # A relative import resolves against globals' __package__/__name__,
+        # which this C-API entry does not read yet.
+        py_raise_owned(
+            py_exc_new(20, cstr("pcc: PyImport_ImportModuleLevel supports level 0 only"))
+        )  # ImportError
+        return null()
+    if ptr_is_null(name):
+        py_raise_owned(py_exc_new(2, cstr("Empty module name")))  # ValueError
+        return null()
+    name_obj = PyUnicode_FromString(name)
+    if ptr_is_null(name_obj):
+        return null()
+    module = py_builtin_import(name_obj, fromlist)
+    py_decref(name_obj)
+    return module
 
 
 @c_abi_typed_export("py_builtin_import", "ptr", ("ptr", "ptr"))

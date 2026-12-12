@@ -23,7 +23,9 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_GEN
 from pcc.frontends.python.codegen.generator_lowering import (
+    _spill_function,
     emit_generator_may_park_child,
+    generator_expr_suspends,
     generator_frame_result_value,
     generator_may_park_child_slot,
     take_generator_frame_result,
@@ -31,6 +33,15 @@ from pcc.frontends.python.codegen.generator_lowering import (
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.vthread_effect_analysis import (
     vthread_proven_direct_name_call,
+)
+from pcc.frontends.python.codegen.vthread_tcp_frame import (
+    TCP_ARGUMENTS,
+    TCP_DEADLINE,
+    TCP_FIELDS,
+    TCP_GENERATION,
+    TCP_PROGRESS,
+    TCPRetryFrame,
+    prepare_tcp_retry_frame,
 )
 
 _I8 = ir.IntType(8)
@@ -66,6 +77,7 @@ _VTHREAD_EXPORTS = (
     "yield_now",
     "sleep_current",
     "block_current_on_fd",
+    "wait_current_on_fd",
     "readable",
     "writable",
     "tcp_listen",
@@ -111,6 +123,7 @@ def _is_vthread_export(name: str) -> bool:
         or name == "yield_now"
         or name == "sleep_current"
         or name == "block_current_on_fd"
+        or name == "wait_current_on_fd"
         or name == "readable"
         or name == "writable"
         or name == "tcp_listen"
@@ -191,11 +204,36 @@ class NativeVirtualThreadLoweringMixin:
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
         roots = []
+        lexical_context = None
+        previous_lexical = False
+        lexical_state = 0
+        function = _spill_function(self)
+        if function is not None:
+            fd, owner = function
+            if not any(generator_expr_suspends(self, arg, fd, owner) for arg in args):
+                # Deferred invocation returns a continuation without driving it.
+                # Only evaluating source operands can introduce a resume edge
+                # here. Retire these lexical roots before driving the child;
+                # the child itself retains its existing persistent frame cell.
+                lexical_context = self._generator_ctx_stack[-1]
+                previous_lexical = lexical_context.get("lexical_slot_operands", False)
+                lexical_state = lexical_context["next_state"]
+                lexical_context["lexical_slot_operands"] = True
         try:
-            # These owners are enrolled in the persistent generator frame.
-            # A later argument may suspend before the callback is invoked.
-            callable_root = self._emit_slot_call_operand(args[0], "vthread.call.callable")
-            roots.append(callable_root)
+            # A later parking argument needs persistent frame owners. Proven
+            # synchronous operands use the lexical region established above.
+            bound_self = None
+            if isinstance(args[0], Attr):
+                callable_root, bound_self, snapshot = self._emit_slot_call_method_target(
+                    args[0], "vthread.call.target", snapshot_required=False,
+                )
+                assert snapshot is None
+                roots.append(callable_root)
+                if bound_self is not None:
+                    roots.append(bound_self)
+            else:
+                callable_root = self._emit_slot_call_operand(args[0], "vthread.call.callable")
+                roots.append(callable_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             args_root = self._emit_slot_call_args_tuple(args[1:], "vthread.call.args")
@@ -209,11 +247,17 @@ class NativeVirtualThreadLoweringMixin:
             # Keep explicit defer semantics. Counted operand leases protect
             # the raw compatibility ABI and its result is published before
             # any lease or argument cleanup, then moved into the child cell.
-            self._slot_call_runtime_call(
-                "py_obj_call_deferred", (callable_root, args_root),
-                suffix_args=(self._emit_none_literal(),),
-                result_slot=result_root, span=expr.span,
-            )
+            if bound_self is not None:
+                self._slot_call_runtime_call(
+                    "py_obj_call_method_deferred", (callable_root, bound_self, args_root),
+                    result_slot=result_root, span=expr.span,
+                )
+            else:
+                self._slot_call_runtime_call(
+                    "py_obj_call_deferred", (callable_root, args_root),
+                    suffix_args=(self._emit_none_literal(),),
+                    result_slot=result_root, span=expr.span,
+                )
             self._move_call_result_to_frame(
                 result_root, child_root_ptr, expr.span, "virtual-thread callback",
             )
@@ -221,6 +265,10 @@ class NativeVirtualThreadLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+            if lexical_context is not None:
+                lexical_context["lexical_slot_operands"] = previous_lexical
+                if lexical_context["next_state"] != lexical_state:
+                    raise L1CodegenError("deferred call operands introduced a resume edge")
         return self._drive_or_take_frame_result(
             expr, "pcc.virtual_thread.call", child_slot, child_root_ptr, False,
         )
@@ -451,12 +499,7 @@ class NativeVirtualThreadLoweringMixin:
                     kwargs=tuple(keywords),
                 )
                 # The hidden frame slot becomes the child's single local owner.
-                self.builder.call(self.runtime["pcc_gc_pin"], [child])
                 self.builder.call(self.runtime["pcc_gc_store_root"], [child_root_ptr, child])
-                self.builder.call(
-                    self.runtime["pcc_gc_unpin"],
-                    [self._value_available_at_insertion_point(child)],
-                )
                 self._gc_release(child)
                 self.builder.branch(stored_bb)
                 self.builder.position_at_end(dynamic_bb)
@@ -804,6 +847,7 @@ class NativeVirtualThreadLoweringMixin:
         fd: Expr,
         events: Expr | int,
         timeout_ms: Expr | int,
+        runtime_name: str = "py_virtual_thread_block_on_fd",
     ) -> ir.Value:
         current = self.builder.call(
             self.runtime["py_virtual_thread_current"],
@@ -842,7 +886,7 @@ class NativeVirtualThreadLoweringMixin:
             )
         )
         rc = self.builder.call(
-            self.runtime["py_virtual_thread_block_on_fd"],
+            self.runtime[runtime_name],
             [
                 self._load_virtual_thread_operand_root(current_root),
                 fd_value,
@@ -884,6 +928,15 @@ class NativeVirtualThreadLoweringMixin:
         initial_progress: int,
     ) -> ir.Value:
         """Evaluate one TCP call once and publish relocatable retry state."""
+        ctx = self._generator_ctx_stack[-1]
+        if TCP_ARGUMENTS[0] in ctx["frame_slots"] and not self._has_starred_unpack(args):
+            function = _spill_function(self)
+            lexical = function is not None and not any(
+                generator_expr_suspends(self, arg, function[0], function[1]) for arg in args
+            )
+            return prepare_tcp_retry_frame(
+                self, args, call_expr.span, timeout_index, initial_progress, lexical,
+            )
         args_root = self._emit_virtual_thread_dynamic_args_with_roots(args, ())
         timeout_ms = ir.Constant(_I64, -1)
         if timeout_index < len(args):
@@ -1004,6 +1057,8 @@ class NativeVirtualThreadLoweringMixin:
         frame_root: ir.Value,
         index: int,
     ) -> ir.Value:
+        if isinstance(frame_root, TCPRetryFrame):
+            return self._gc_retain(self.builder.load(frame_root.arguments[index]))
         args_obj = self._emit_virtual_thread_tcp_state_item(frame_root, 0)
         item = self.builder.call(
             self.runtime["py_tuple_get_known"],
@@ -1027,6 +1082,10 @@ class NativeVirtualThreadLoweringMixin:
         frame_root: ir.Value,
         index: int,
     ) -> ir.Value:
+        if isinstance(frame_root, TCPRetryFrame):
+            return self.builder.call(
+                self.runtime["py_int_value_i64"], [self.builder.load(frame_root.arguments[index])],
+            )
         return self._emit_virtual_thread_tcp_owned_i64(
             self._emit_virtual_thread_tcp_arg_item(frame_root, index)
         )
@@ -1036,6 +1095,8 @@ class NativeVirtualThreadLoweringMixin:
         frame_root: ir.Value,
         index: int,
     ) -> ir.Value:
+        if isinstance(frame_root, TCPRetryFrame):
+            return self.builder.load(frame_root.fields[TCP_FIELDS[index - 1]])
         return self._emit_virtual_thread_tcp_owned_i64(
             self._emit_virtual_thread_tcp_state_item(frame_root, index)
         )
@@ -1048,6 +1109,9 @@ class NativeVirtualThreadLoweringMixin:
         label: str,
         span,
     ) -> None:
+        if isinstance(frame_root, TCPRetryFrame):
+            self.builder.store(value, frame_root.fields[label])
+            return
         boxed = self.builder.call(
             self.runtime["py_int_from_i64"],
             [value],
@@ -1072,7 +1136,7 @@ class NativeVirtualThreadLoweringMixin:
         span,
     ) -> None:
         self._emit_virtual_thread_tcp_set_state_i64(
-            frame_root, 2, progress, "progress", span
+            frame_root, TCP_PROGRESS, progress, "progress", span
         )
 
     def _emit_virtual_thread_tcp_capture_generation(
@@ -1100,11 +1164,17 @@ class NativeVirtualThreadLoweringMixin:
         )
         self._emit_virtual_thread_rc_check(rc, "virtual thread TCP generation")
         self._emit_virtual_thread_tcp_set_state_i64(
-            frame_root, 3, generation, "generation", span
+            frame_root, TCP_GENERATION, generation, "generation", span
         )
         return generation
 
     def _emit_virtual_thread_tcp_clear_state(self, frame_root: ir.Value) -> None:
+        if isinstance(frame_root, TCPRetryFrame):
+            # Match retirement of the argument tuple on both completion and
+            # unwind. A last release may invoke a Python finalizer.
+            for slot in reversed(frame_root.arguments):
+                self.builder.call(self.runtime["pcc_gc_store_root"], [slot, self._emit_none_literal()])
+            return
         none_gv = declare_runtime_global(self.module, "py_None")
         none_obj = self.builder.load(
             none_gv,
@@ -1121,7 +1191,7 @@ class NativeVirtualThreadLoweringMixin:
         close_progress: bool,
     ) -> None:
         if close_progress:
-            fd = self._emit_virtual_thread_tcp_state_i64(frame_root, 2)
+            fd = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_PROGRESS)
             should_close = self.builder.icmp_signed(
                 ">=",
                 fd,
@@ -1387,7 +1457,7 @@ class NativeVirtualThreadLoweringMixin:
             self.builder.branch(loop_bb)
             self.builder.position_at_end(loop_bb)
             listener_fd = self._emit_virtual_thread_tcp_arg_i64(frame_root, 0)
-            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, 3)
+            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_GENERATION)
             status = self.builder.call(
                 self.runtime["py_virtual_thread_tcp_accept_observe"],
                 [listener_fd, generation, output_fd],
@@ -1408,7 +1478,7 @@ class NativeVirtualThreadLoweringMixin:
                 1,
                 "virtual thread TCP accept status",
             )
-            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, 1)
+            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_DEADLINE)
             self._emit_virtual_thread_tcp_park_retry(
                 listener_fd,
                 generation,
@@ -1520,8 +1590,8 @@ class NativeVirtualThreadLoweringMixin:
             self.builder.branch(loop_bb)
 
             self.builder.position_at_end(loop_bb)
-            current_fd = self._emit_virtual_thread_tcp_state_i64(frame_root, 2)
-            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, 3)
+            current_fd = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_PROGRESS)
+            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_GENERATION)
             status = self.builder.call(
                 self.runtime["py_virtual_thread_tcp_connect_observe"],
                 [current_fd, generation],
@@ -1542,7 +1612,7 @@ class NativeVirtualThreadLoweringMixin:
                 1,
                 "virtual thread TCP connect status",
             )
-            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, 1)
+            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_DEADLINE)
             self._emit_virtual_thread_tcp_park_retry(
                 current_fd,
                 generation,
@@ -1556,7 +1626,7 @@ class NativeVirtualThreadLoweringMixin:
             )
 
             self.builder.position_at_end(done_bb)
-            result = self._emit_virtual_thread_tcp_state_i64(frame_root, 2)
+            result = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_PROGRESS)
             self._emit_virtual_thread_tcp_clear_state(frame_root)
             return result
         finally:
@@ -1606,12 +1676,16 @@ class NativeVirtualThreadLoweringMixin:
             self.builder.position_at_end(loop_bb)
             fd = self._emit_virtual_thread_tcp_arg_i64(frame_root, 0)
             max_bytes = self._emit_virtual_thread_tcp_arg_i64(frame_root, 1)
-            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, 3)
+            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_GENERATION)
             result = self.builder.call(
                 self.runtime["py_virtual_thread_tcp_recv_observe"],
                 [fd, generation, max_bytes, output_status],
                 name=self._fresh("vthread.tcp.recv.result"),
             )
+            # NULL while the read would block; a later observation publishes
+            # into the same, still empty root.
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread TCP recv")
             self._emit_post_call_err_check(call_expr.span)
             would_block = self.builder.icmp_unsigned(
                 "==",
@@ -1631,7 +1705,7 @@ class NativeVirtualThreadLoweringMixin:
                 1,
                 "virtual thread TCP recv status",
             )
-            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, 1)
+            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_DEADLINE)
             self._emit_virtual_thread_tcp_park_retry(
                 fd,
                 generation,
@@ -1646,7 +1720,7 @@ class NativeVirtualThreadLoweringMixin:
 
             self.builder.position_at_end(done_bb)
             self._emit_virtual_thread_tcp_clear_state(frame_root)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.tcp.recv.result.current")
         finally:
             self._try_err_block = previous_error
 
@@ -1699,14 +1773,14 @@ class NativeVirtualThreadLoweringMixin:
             self.builder.branch(loop_bb)
             self.builder.position_at_end(loop_bb)
             fd = self._emit_virtual_thread_tcp_arg_i64(frame_root, 0)
-            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, 3)
+            generation = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_GENERATION)
             data_obj = self._emit_virtual_thread_tcp_arg_item(frame_root, 1)
             data_len = self.builder.call(
                 self.runtime["py_bytes_len"],
                 [data_obj],
                 name=self._fresh("vthread.tcp.send.length"),
             )
-            offset = self._emit_virtual_thread_tcp_state_i64(frame_root, 2)
+            offset = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_PROGRESS)
             status = self.builder.call(
                 self.runtime["py_virtual_thread_tcp_send_observe"],
                 [fd, generation, data_obj, offset, output_count],
@@ -1754,7 +1828,7 @@ class NativeVirtualThreadLoweringMixin:
                 1,
                 "virtual thread TCP send status",
             )
-            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, 1)
+            deadline = self._emit_virtual_thread_tcp_state_i64(frame_root, TCP_DEADLINE)
             self._emit_virtual_thread_tcp_park_retry(
                 fd,
                 generation,
@@ -1983,9 +2057,10 @@ class NativeVirtualThreadLoweringMixin:
         if len(value_args) != len(runtime_formals):
             return None
 
-        generator = target.ident in getattr(
-            self, "_generator_func_names", set(),
-        ) or self._funcdef_has_yield_sentinel(ast_func_def)
+        generator = (
+            target.ident in self._generator_func_names
+            or self._funcdef_has_yield_sentinel(ast_func_def)
+        )
         return self._emit_virtual_thread_owned_spawn(
             target.ident, fn, ast_func_def, value_args, runtime_formals,
             call_expr, generator,
@@ -2017,10 +2092,8 @@ class NativeVirtualThreadLoweringMixin:
             for root in arguments:
                 self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
                 self._cpy_operand_cleanup_block = self._try_err_block
-                token = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(root)],
-                    name=self._fresh("vthread.capture.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 self._slot_call_check_status(token, "continuation argument lease")
                 leases.append((root, token))
             self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
@@ -2037,9 +2110,8 @@ class NativeVirtualThreadLoweringMixin:
             self._emit_virtual_thread_spawn_allocation_check(output)
             while leases:
                 root, token = leases.pop()
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(root), token],
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
                 self._cpy_operand_cleanup_block = self._try_err_block
                 self._slot_call_check_status(released, "continuation argument lease release")
@@ -2057,10 +2129,8 @@ class NativeVirtualThreadLoweringMixin:
             for root in arguments:
                 self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
                 self._cpy_operand_cleanup_block = self._try_err_block
-                token = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(root)],
-                    name=self._fresh("vthread.generator.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 self._slot_call_check_status(token, "generator argument lease")
                 leases.append((root, token))
             self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
@@ -2081,9 +2151,8 @@ class NativeVirtualThreadLoweringMixin:
             self._emit_virtual_thread_spawn_allocation_check(output)
             while leases:
                 root, token = leases.pop()
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(root), token],
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
                 self._cpy_operand_cleanup_block = self._try_err_block
                 self._slot_call_check_status(released, "generator argument lease release")
@@ -2193,6 +2262,27 @@ class NativeVirtualThreadLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
+    def _vthread_publish_owned_result(self, call_expr, result, label):
+        """Hand this call's new reference to the root an operand consumer registered.
+
+        Tuple unpacking and method, subscript and call operands register an
+        empty root for the call and expect its producer to store into it
+        before any release or error check that follows can park or collect.
+        NULL (a raised error) is published too: the check that follows
+        raises and the consumer's cleanup releases the root. Returns that
+        root, or None when no consumer registered one.
+        """
+        sink = self._slot_call_result_sink(call_expr) if call_expr is not None else None
+        if sink is not None:
+            self._publish_slot_call_owned(sink, result, label=label)
+        return sink
+
+    def _vthread_owned_result_value(self, sink, result, name):
+        """The published result, reloaded from its root after the cleanup."""
+        if sink is None:
+            return result
+        return self.builder.load(sink, name=self._fresh(name))
+
     def _emit_native_virtual_thread_value_call(
         self,
         kind: str,
@@ -2218,13 +2308,17 @@ class NativeVirtualThreadLoweringMixin:
                 value = self._emit_as_object(args[0])
                 result = self.builder.call(self.runtime["py_gen_completed"], [value],
                                            name=self._fresh("vthread.completed"))
-                if self._pcc_pointer_source_is_owned(args[0]):
+                sink = self._vthread_publish_owned_result(
+                    call_expr, result, "virtual thread completed")
+                if sink is not None:
+                    self._release_virtual_thread_argument(value, args[0])
+                elif self._pcc_pointer_source_is_owned(args[0]):
                     result_slot = self._enter_container_temp_root(result, "vthread.completed")
                     self._release_virtual_thread_argument(value, args[0])
                     result = self._load_virtual_thread_operand_root((result_slot, False))
                     self._leave_container_temp_root(result_slot)
                 self._emit_post_call_err_check(call_expr.span)
-                return result
+                return self._vthread_owned_result_value(sink, result, "vthread.completed.current")
             if not args or not isinstance(args[0], Name):
                 raise L1CodegenError("continuation() requires a closed-world function name")
             target_name = args[0].ident
@@ -2290,8 +2384,10 @@ class NativeVirtualThreadLoweringMixin:
                 [self._emit_expr_as_i64(args[0])],
                 name=self._fresh("vthread.channel.mpsc"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread channel")
             self._emit_post_call_err_check(call_expr.span)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.channel.mpsc.current")
         if kind == "pcc.virtual_thread.oneshot":
             if args or call_expr is None:
                 return None
@@ -2300,8 +2396,10 @@ class NativeVirtualThreadLoweringMixin:
                 [],
                 name=self._fresh("vthread.channel.oneshot"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread oneshot channel")
             self._emit_post_call_err_check(call_expr.span)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.channel.oneshot.current")
         if kind == "pcc.virtual_thread.sender_clone":
             if len(args) != 1 or call_expr is None:
                 return None
@@ -2311,9 +2409,11 @@ class NativeVirtualThreadLoweringMixin:
                 [sender_obj],
                 name=self._fresh("vthread.channel.sender.clone"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread sender clone")
             self._release_virtual_thread_argument(sender_obj, args[0])
             self._emit_post_call_err_check(call_expr.span)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.channel.sender.clone.current")
         if kind == "pcc.virtual_thread.send":
             if (
                 len(args) != 2
@@ -2463,9 +2563,11 @@ class NativeVirtualThreadLoweringMixin:
                 [resumed],
                 name=self._fresh("vthread.channel.recv.result"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread channel recv result")
             self._gc_release(resumed)
             self._emit_post_call_err_check(call_expr.span)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.channel.recv.result.current")
         if kind == "pcc.virtual_thread.close_sender":
             if len(args) != 1:
                 return None
@@ -2583,9 +2685,11 @@ class NativeVirtualThreadLoweringMixin:
                 [resumed],
                 name=self._fresh("vthread.channel.select2.result"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread channel select2 result")
             self._gc_release(resumed)
             self._emit_post_call_err_check(call_expr.span)
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.channel.select2.result.current")
         if kind == "pcc.virtual_thread.join":
             if len(args) != 1 or len(self._generator_ctx_stack) == 0:
                 return None
@@ -2647,14 +2751,11 @@ class NativeVirtualThreadLoweringMixin:
             # An operand consumer (``vt.join(t) + 1``) registered a root for
             # this call: the new result enters it before the release and the
             # error check below can park or collect.
-            sink = self._slot_call_result_sink(call_expr) if call_expr is not None else None
-            if sink is not None:
-                self._publish_slot_call_owned(sink, result, label="virtual thread join result")
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread join result")
             self._gc_release(resumed)
             self._emit_post_call_err_check(args[0].span)
-            if sink is not None:
-                return self.builder.load(sink, name=self._fresh("vthread.join.result.current"))
-            return result
+            return self._vthread_owned_result_value(sink, result, "vthread.join.result.current")
         if kind == "pcc.virtual_thread.cancel":
             if len(args) != 1:
                 return None
@@ -2767,8 +2868,13 @@ class NativeVirtualThreadLoweringMixin:
                 [target_obj],
                 name=self._fresh("vthread.result"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread result")
             self._release_virtual_thread_argument(target_obj, args[0])
-            return result
+            if sink is not None:
+                # The consumer takes the published root without checking.
+                self._emit_post_call_err_check(call_expr.span)
+            return self._vthread_owned_result_value(sink, result, "vthread.result.current")
         if kind == "pcc.virtual_thread.exception":
             if len(args) != 1:
                 return None
@@ -2778,8 +2884,13 @@ class NativeVirtualThreadLoweringMixin:
                 [target_obj],
                 name=self._fresh("vthread.exception"),
             )
+            sink = self._vthread_publish_owned_result(
+                call_expr, result, "virtual thread exception")
             self._release_virtual_thread_argument(target_obj, args[0])
-            return result
+            if sink is not None:
+                # The consumer takes the published root without checking.
+                self._emit_post_call_err_check(call_expr.span)
+            return self._vthread_owned_result_value(sink, result, "vthread.exception.current")
         if kind == "pcc.virtual_thread.outcome":
             if len(args) != 1:
                 return None
@@ -2875,6 +2986,12 @@ class NativeVirtualThreadLoweringMixin:
                 args[0],
                 args[1],
                 args[2],
+            )
+        if kind == "pcc.virtual_thread.wait_current_on_fd":
+            if len(args) != 3:
+                return None
+            return self._emit_virtual_thread_current_fd_wait(
+                args[0], args[1], args[2], "py_virtual_thread_wait_on_fd",
             )
         if kind == "pcc.virtual_thread.readable":
             if len(args) != 1:

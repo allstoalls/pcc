@@ -42,6 +42,7 @@ class _ClassLoweringProbe:
             bases_ast=(),
             methods={m["name"]: object() for m in methods},
             method_kinds={m["name"]: m.get("kind", "instance") for m in methods},
+            dynamic_layout=False,
         )
         self.classes[local_name] = info
         return info
@@ -205,3 +206,109 @@ def test_resolve_method_mro_does_not_cache_misses():
     assert probe._resolve_method_mro("Child", "missing") is None
 
     assert not getattr(probe, "_method_mro_cache", {})
+
+
+def test_cached_dispatch_sees_completed_extern_bases_and_new_methods():
+    from pcc.frontends.python.codegen.class_gen import ClassInfo, ClassLowering
+
+    parent = _ClassExportProbe()
+    parent._owned_frozen_scope_input = True
+    parent.ast_module = SimpleNamespace(name="consumer", body=())
+    parent._own_class_descendant_facts = {}
+    parent._native_module_exports = {
+        "pkg": {"Child": {"kind": "class", "base_names": ("Base",)}},
+    }
+    lowering = ClassLowering(parent)
+    parent.class_lowering = lowering
+    base = ClassInfo("Base", SimpleNamespace(name=".class.consumer.Base"), ())
+    child = ClassInfo("Child", SimpleNamespace(name=".class.pkg.Child"), ())
+    lowering.classes.update(Base=base, Child=child)
+    assert not lowering.method_overridden_by_subclass(base, "f")
+
+    # An already registered extern can acquire its bases on a later declaration.
+    assert lowering.declare_extern_class("pkg", "Child", (), ()) is child
+    assert not lowering.method_overridden_by_subclass(base, "f")
+    child.methods["f"] = object()
+    assert lowering.method_overridden_by_subclass(base, "f")
+
+
+def test_frozen_mro_misses_share_export_index_but_see_new_local_classes():
+    class CountScans(dict):
+        scans = 0
+
+        def items(self):
+            self.scans += 1
+            return super().items()
+
+    probe = _ClassExportProbe()
+    probe._owned_frozen_scope_input = True
+    exports = CountScans(probe._native_module_exports)
+    probe._native_module_exports = exports
+    for _ in range(3):
+        assert probe._resolve_method_mro("Unknown", "hook") is None
+    assert exports.scans == 1
+
+    local = SimpleNamespace(methods={"hook": object()}, field_names=[])
+    probe.class_lowering.classes["Unknown"] = local
+    assert probe._resolve_method_mro("Unknown", "hook") is local
+    assert exports.scans == 1
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_mro_first_class_export_wins_even_if_later_class_has_method(frozen):
+    probe = _ClassExportProbe()
+    probe._owned_frozen_scope_input = frozen
+    first = {"kind": "class", "field_names": (), "methods": (), "base_names": ()}
+    second = dict(first, methods=({"name": "hook"},))
+    probe._native_module_exports = {"alpha": {"C": first}, "beta": {"C": second}}
+    assert probe._resolve_method_mro("C", "hook") is None
+    assert probe._resolve_method_mro("beta.C", "hook").owning_module == "beta"
+
+
+def test_leaf_mro_miss_does_not_allocate_walk_set_and_stays_live(monkeypatch):
+    from pcc.frontends.python.codegen import class_model_lowering as lowering
+    from pcc.frontends.python.py_ast import DynType, Name
+    probe = _ClassExportProbe()
+    leaf = SimpleNamespace(methods={}, field_names=[], dynamic_layout=False, bases_ast=(
+        Name(span=None, ty=DynType('dyn'), ident='object'),
+    ))
+    probe.class_lowering.classes['Leaf'] = leaf
+    def forbidden_set():
+        pytest.fail('leaf miss allocated graph walk set')
+    monkeypatch.setattr(lowering, 'set', forbidden_set, raising=False)
+    assert probe._resolve_method_mro('Leaf', 'hook') is None
+    assert not getattr(probe, '_method_mro_cache', {})
+    # Registration is mutable; a prior miss must not suppress a later method.
+    leaf.methods['hook'] = object()
+    assert probe._resolve_method_mro('Leaf', 'hook') is leaf
+
+
+def test_lazy_mro_walk_keeps_breadth_first_order_and_cycles():
+    from pcc.frontends.python.py_ast import DynType, Name
+    probe = _ClassExportProbe()
+    probe.ast_module = SimpleNamespace(body=())
+    def info(*bases, method=False):
+        return SimpleNamespace(methods={'hook': object()} if method else {}, field_names=[], dynamic_layout=False,
+            bases_ast=tuple(Name(span=None, ty=DynType('dyn'), ident=base) for base in bases))
+    first = info('Grand')
+    second = info(method=True)
+    grand = info('Child', method=True)
+    child = info('First', 'Second')
+    probe.class_lowering.classes.update({'Child': child, 'First': first, 'Second': second, 'Grand': grand})
+    assert probe._resolve_method_mro('Child', 'hook') is second
+    assert probe._resolve_method_mro('Child', 'never') is None
+    assert ('Child', 'never') not in getattr(probe, '_method_mro_cache', {})
+
+
+def test_remote_positive_publication_rereads_cache_after_declaration():
+    probe = _ClassExportProbe()
+    original = probe.class_lowering.declare_extern_class
+    marker = object()
+    def declare(**kwargs):
+        # External class declaration can recursively resolve another method.
+        probe._method_mro_cache = {('Other', 'hook'): marker}
+        return original(**kwargs)
+    probe.class_lowering.declare_extern_class = declare
+    result = probe._resolve_method_mro('Child', 'build')
+    assert result is not None
+    assert probe._method_mro_cache == {('Other', 'hook'): marker, ('Child', 'build'): result}

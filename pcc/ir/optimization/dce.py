@@ -28,10 +28,12 @@ import re
 
 
 
+# va_arg advances its va_list even when its value is unused: skipping a
+# variadic argument is a va_arg whose result nobody reads.
 _SIDE_EFFECTING_OPCODES = {
     "store", "call", "invoke", "ret", "br", "switch", "indirectbr",
     "fence", "atomicrmw", "cmpxchg", "resume", "catchswitch",
-    "catchret", "cleanupret", "unreachable",
+    "catchret", "cleanupret", "unreachable", "va_arg",
 }
 
 _ATTR_GROUP_RE = re.compile(

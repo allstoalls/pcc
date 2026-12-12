@@ -14,7 +14,7 @@ Fix, two parts:
   (`<` `<=` `>` `>=`) through py_obj_lt/le/gt/ge (float-aware via
   py_obj_cmp_threeway) instead of the int fast path.
 
-Runs under ``--backend self --python-libpython=off`` in DEFAULT runtime mode.
+Runs under ``--backend self`` in DEFAULT runtime mode.
 """
 from __future__ import annotations
 
@@ -34,8 +34,7 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
     env.pop("LC_ALL", None)
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", "self", "--python-libpython=off",
-            "--ir-scaffold=on", str(src), "-o", str(exe),
+            "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=420, env=env,
     )
@@ -84,8 +83,12 @@ def test_runtime_object_comparison_has_one_behavior_owner():
     owner_source = textwrap.dedent(
         inspect.getsource(CompareMembershipLoweringMixin._emit_runtime_object_compare)
     )
+    # Class operands take _emit_compare's frame-rooted helper; both are the
+    # owner's callers.
     caller_source = textwrap.dedent(
         inspect.getsource(CompareMembershipLoweringMixin._emit_compare)
+    ) + textwrap.dedent(
+        inspect.getsource(CompareMembershipLoweringMixin._emit_frame_rooted_object_compare)
     )
     owner_strings = {
         node.value

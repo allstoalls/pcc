@@ -5,12 +5,19 @@ from .self_backend_analysis import value_has_uses
 from .self_backend_aarch64_darwin_abi import aggregate_fits_reg_abi, reg_name
 from .self_backend_aarch64_darwin_abi import reg_name_indexed
 from .self_backend_aarch64_darwin_mem import (
+    emitted_atomic_instruction_line,
+    emitted_scalar_register_line,
+    emitted_scalar_immediate_line,
     emitted_branch_line,
+    emitted_compare_immediate_line,
     emitted_compare_register_line,
     emitted_cset_line,
     emitted_fixed_instruction_line,
     emitted_memory_instruction_line,
     emitted_move_register_line,
+    emitted_register_offset_memory_line,
+    emitted_page_line,
+    emitted_pageoff_memory_line,
     mem_load_op,
     mem_store_op,
 )
@@ -27,6 +34,7 @@ from .self_backend_aarch64_darwin_regalloc import (
     allocated_scalar_register_indexed,
     commit_allocated_scalar_result,
     commit_allocated_scalar_result_indexed,
+    frame_slot_sp_offset,
 )
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_slot,
@@ -49,10 +57,11 @@ from .self_backend_aarch64_darwin_slots import (
     zero_slot,
     zero_slot_parts,
 )
-from .self_backend_aarch64_darwin_symbols import sanitize_label
+from .self_backend_aarch64_darwin_symbols import asm_symbol, sanitize_label
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ALLOCA,
     PARSED_INSTRUCTION_KIND_ATOMICRMW,
+    PARSED_INSTRUCTION_KIND_BINOP,
     PARSED_INSTRUCTION_KIND_CALL,
     PARSED_INSTRUCTION_KIND_CMPXCHG,
     PARSED_INSTRUCTION_KIND_FENCE,
@@ -74,7 +83,12 @@ from .self_backend_ir import (
     _PARSED_INSTRUCTION_KIND_IDS,
 )
 from .self_backend_module_symbols import PreparedModuleSymbols
-from .self_backend_parse import const_int_from_value, is_aggregate_literal_value
+from .self_backend_target_match import aarch64_has_rcpc
+from .self_backend_parse import (
+    const_int_from_value,
+    decode_global_name,
+    is_aggregate_literal_value,
+)
 from .self_backend_value_arena import CompilerInt2, CompilerInt4
 from .self_backend_kernel import (
     _scalar_window_is_complete,
@@ -138,6 +152,34 @@ def _exclusive_pair_ops(func, kind: str, ordering: str, suffix: str) -> tuple[st
     return load_op + suffix, store_op + suffix
 
 
+_LSE_RMW_BASE = {
+    "add": "ldadd",
+    "sub": "ldadd",
+    "and": "ldclr",
+    "or": "ldset",
+    "xchg": "swp",
+}
+
+_LSE_ORDERING_SUFFIX = {
+    "monotonic": "",
+    "acquire": "a",
+    "release": "l",
+    "acq_rel": "al",
+    "seq_cst": "al",
+}
+
+
+def _lse_atomics_available(module_symbols: PreparedModuleSymbols) -> bool:
+    """Every arm64 macOS machine implements ARMv8.1 LSE (Apple M1 and later).
+
+    Linux AArch64 does not guarantee it (Cortex-A53/A72 are ARMv8.0), so that
+    target keeps the exclusive-monitor loops.
+    """
+    from .self_backend_target_match import is_aarch64_darwin_triple
+
+    return is_aarch64_darwin_triple(module_symbols.target_triple)
+
+
 def _cmpxchg_merged_ordering(success: str, failure: str) -> str:
     # LLVM's AtomicCmpXchgInst::getMergedOrdering: one LL/SC loop carries
     # both orderings, so its load-exclusive must also meet the failure order.
@@ -149,6 +191,17 @@ def _cmpxchg_merged_ordering(success: str, failure: str) -> str:
         if success == "release":
             return "acq_rel"
     return success
+
+
+def _x_register(number: int) -> str:
+    # A typed int parameter: a standalone --python-library compile treats
+    # this package's imports as CPython, and str() of such a call result
+    # inside the large emitters cannot publish into its output slot.
+    return "x" + str(number)
+
+
+def _w_register(number: int) -> str:
+    return "w" + str(number)
 
 
 def _indexed_scalar_mem_load_op(type_header: CompilerInt4) -> str:
@@ -233,6 +286,169 @@ def adjacent_gep_memory_address(
     return CompilerInt4(definition.first, header.third, header.second, offset)
 
 
+def _page_access_symbol(
+    kernel: IndexedFunctionKernel,
+    pointer_ref: int,
+    module_symbols: PreparedModuleSymbols,
+) -> str:
+    """Assembler symbol of a global a scalar access may address with
+    ``adrp`` + PAGEOFF, or "".
+
+    The global must resolve in this linkage unit (defined here or an
+    ``external dso_local`` declaration) and not be thread-local; anything
+    else keeps its GOT or TLV address sequence.
+    """
+    if pointer_ref >= 0:
+        return ""
+    text = kernel.call_texts[-pointer_ref - 1]
+    if text.startswith("gep0:"):
+        name = text[5:]
+    elif text.startswith("@"):
+        name = decode_global_name(text)
+    else:
+        return ""
+    if name in module_symbols.thread_local_symbols:
+        return ""
+    if name not in module_symbols.defined_symbols and name not in module_symbols.local_external_symbols:
+        return ""
+    return asm_symbol(name, module_symbols)
+
+
+def _register_index_name(kernel: IndexedFunctionKernel, index_ref: int) -> str:
+    # adjacent_gep_register_address admitted only an i64 index with a
+    # register, so its name is the X register.
+    type_id = kernel.value_type_id(index_ref)
+    register = allocated_scalar_register_indexed(kernel, index_ref, type_id)
+    if register < 0:
+        raise BackendUnavailable("register-offset index lost its register")
+    return reg_name_indexed(kernel, type_id, register)
+
+
+def adjacent_index_shift(
+    kernel: IndexedFunctionKernel, block_id: int, gep_position: int,
+) -> CompilerInt4:
+    """Return (shift value, source ref, amount, 0), or first=-1.
+
+    The instruction right before the GEP at ``gep_position`` is
+    ``shl i64 %src, k`` (0 < k < 64) whose only use is that GEP's single
+    i64 index, so the address can take ``%src`` shifted by ``k``.
+    """
+    missing = CompilerInt4(-1, -1, 0, 0)
+    if gep_position < 1:
+        return missing
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    if gep_position >= block.second:
+        return missing
+    producer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + gep_position - 1)
+    consumer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + gep_position)
+    if producer.first != PARSED_INSTRUCTION_KIND_BINOP or consumer.first != PARSED_INSTRUCTION_KIND_GEP:
+        return missing
+    shift: CompilerInt4 = kernel.instruction_record(producer.second)
+    if kernel.call_texts[shift.first] != "shl" or shift.third < 0 or shift.fourth >= 0:
+        return missing
+    shift_type: CompilerInt4 = kernel.type_header(shift.second)
+    if shift_type.first != TYPE_KIND_INT or shift_type.second != 64:
+        return missing
+    amount_text = kernel.call_texts[-shift.fourth - 1]
+    if len(amount_text) > 2:
+        return missing
+    amount = const_int_from_value(amount_text)
+    if amount is None or amount <= 0 or amount >= 64:
+        return missing
+    definition: CompilerInt4 = kernel.instruction_fact_by_id(block.first + gep_position - 1)
+    if definition.first < 0 or kernel.last_use(block_id, definition.first) != gep_position:
+        return missing
+    span: CompilerInt4 = kernel.gep_span(consumer.second)
+    if span.first != 1:
+        return missing
+    header: CompilerInt4 = kernel.gep_header(consumer.second)
+    index: CompilerInt2 = kernel.gep_index(header.fourth)
+    if index.second != definition.first:
+        return missing
+    return CompilerInt4(definition.first, shift.third, amount, 0)
+
+
+def adjacent_gep_register_address(
+    kernel: IndexedFunctionKernel, block_id: int, position: int,
+) -> CompilerInt4:
+    """Return (base ref, pointer type, index ref, shift), or third=-1.
+
+    ``gep T, ptr %p, i64 %i`` whose only use is the directly following
+    non-volatile integer/pointer load or store address is selected as
+    ``[Xp, Xi]`` (T one byte) or ``[Xp, Xi, lsl #log2(size)]`` (T's size equal
+    to the access size), when %i has a register and %p has one or is a
+    global (materialized into x9; the base ref is then negative). A byte
+    GEP whose index is ``shl i64 %j, k`` used only there, with 2^k the
+    access size, takes ``[Xp, Xj, lsl #k]`` (``adjacent_index_shift``; the
+    shift then emits nothing). The GEP emits nothing. The GEP, its access
+    and the shift query this, so the decision depends only on the kernel
+    and the finished register assignment.
+    """
+    missing = CompilerInt4(-1, -1, -1, 0)
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    if position < 0 or position + 1 >= block.second:
+        return missing
+    producer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + position)
+    consumer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + position + 1)
+    if producer.first != PARSED_INSTRUCTION_KIND_GEP or consumer.third:
+        return missing
+    if consumer.first not in (PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE):
+        return missing
+    definition: CompilerInt4 = kernel.instruction_fact_by_id(block.first + position)
+    if definition.first < 0 or kernel.last_use(block_id, definition.first) != position + 1:
+        return missing
+    memory: CompilerInt4 = kernel.instruction_record(consumer.second)
+    pointer = memory.third if consumer.first == PARSED_INSTRUCTION_KIND_LOAD else memory.fourth
+    if pointer != definition.first:
+        return missing
+    if consumer.first == PARSED_INSTRUCTION_KIND_STORE and memory.second == pointer:
+        return missing
+    access: CompilerInt4 = kernel.type_header(memory.first)
+    if access.first not in (TYPE_KIND_INT, TYPE_KIND_PTR):
+        return missing
+    access_bytes = _scalar_access_bytes(access)
+    if access_bytes == 0:
+        return missing
+    header: CompilerInt4 = kernel.gep_header(producer.second)
+    span: CompilerInt4 = kernel.gep_span(producer.second)
+    if span.first != 1:
+        return missing
+    if header.third < 0:
+        base_text = kernel.call_texts[-header.third - 1]
+        if not (base_text.startswith("@") or base_text.startswith("gep0:")):
+            return missing
+    element: CompilerInt4 = kernel.type_header(header.first)
+    if element.first not in (TYPE_KIND_INT, TYPE_KIND_PTR):
+        return missing
+    element_bytes = _scalar_access_bytes(element)
+    index: CompilerInt2 = kernel.gep_index(header.fourth)
+    index_type: CompilerInt4 = kernel.type_header(index.first)
+    if index.second < 0 or index_type.first != TYPE_KIND_INT or index_type.second != 64:
+        return missing
+    index_ref = index.second
+    shift = -1
+    if element_bytes == 1 and element.first == TYPE_KIND_INT and element.second == 8:
+        shift = 0
+        scaled: CompilerInt4 = adjacent_index_shift(kernel, block_id, position)
+        if scaled.first >= 0 and (1 << scaled.third) == access_bytes and scaled.third <= 3:
+            index_ref = scaled.second
+            shift = scaled.third
+    elif element_bytes == access_bytes:
+        if element_bytes == 2:
+            shift = 1
+        elif element_bytes == 4:
+            shift = 2
+        elif element_bytes == 8:
+            shift = 3
+    if shift < 0:
+        return missing
+    if header.third >= 0 and allocated_scalar_register_indexed(kernel, header.third, header.second) < 0:
+        return missing
+    if allocated_scalar_register_indexed(kernel, index_ref, index.first) < 0:
+        return missing
+    return CompilerInt4(header.third, header.second, index_ref, shift)
+
+
 def _indexed_scalar_stack_load_op(type_header: CompilerInt4) -> str:
     if type_header.first == TYPE_KIND_INT and type_header.second <= 8:
         return "ldurb"
@@ -253,6 +469,19 @@ def _indexed_scalar_type(type_header: CompilerInt4) -> bool:
     return type_header.first in (TYPE_KIND_INT, TYPE_KIND_FP, TYPE_KIND_PTR)
 
 
+def _indexed_zero_store_register(type_header: CompilerInt4, value_ref: int, value: str) -> str:
+    """The zero register that stores constant ``value``, or "" when it is not zero."""
+    if value_ref >= 0 or type_header.first not in (TYPE_KIND_INT, TYPE_KIND_PTR):
+        return ""
+    if _scalar_access_bytes(type_header) == 0:
+        return ""
+    if value not in ("0", "null", "false", "zeroinitializer"):
+        return ""
+    if type_header.first == TYPE_KIND_PTR or type_header.second > 32:
+        return "xzr"
+    return "wzr"
+
+
 def _indexed_scalar_slot_access(
     kernel: IndexedFunctionKernel,
     type_id: int,
@@ -260,15 +489,25 @@ def _indexed_scalar_slot_access(
     reg_index: int,
     *,
     store: bool,
+    func: ParsedFunction | None = None,
+    reg_override: str = "",
 ) -> list[str]:
     type_header: CompilerInt4 = kernel.type_header(type_id)
-    reg = reg_name_indexed(kernel, type_id, reg_index)
+    reg = reg_override if reg_override else reg_name_indexed(kernel, type_id, reg_index)
     op = (
         _indexed_scalar_stack_store_op(type_header)
         if store
         else _indexed_scalar_stack_load_op(type_header)
     )
     if offset > 255:
+        position = frame_slot_sp_offset(func, offset, _scalar_access_bytes(type_header))
+        if position >= 0:
+            scaled_op = (
+                _indexed_scalar_mem_store_op(type_header)
+                if store
+                else _indexed_scalar_mem_load_op(type_header)
+            )
+            return [emitted_memory_instruction_line(scaled_op, reg, "sp", position)]
         lines = emit_slot_base_address_parts(offset, "x15")
         lines.append(emitted_memory_instruction_line(op, reg, "x15"))
         return lines
@@ -288,6 +527,8 @@ def emit_memory_instruction_by_id(
     pointer_override_ref: int = -1,
     pointer_override_type: int = -1,
     memory_offset: int = 0,
+    memory_index_ref: int = -1,
+    memory_index_shift: int = 0,
 ) -> list[str] | None:
     if kind_id == _PARSED_INSTRUCTION_KIND_IDS["syscall6"]:
         from .self_backend_target_match import is_aarch64_linux_triple
@@ -363,15 +604,31 @@ def emit_memory_instruction_by_id(
                         and value_type_header.first == TYPE_KIND_PTR
                     )
                 if storage_matches:
-                    lines = materialize_scalar_value_indexed(
-                        func,
-                        indexed_kernel,
-                        value,
-                        value_type_id,
-                        9,
-                        module_symbols,
-                        value_id=store_record.second,
+                    # Store a zero constant from the zero register and an
+                    # allocated value from its own register: neither needs a
+                    # scratch copy before the slot store.
+                    source_register = _indexed_zero_store_register(
+                        value_type_header, store_record.second, value,
                     )
+                    if not source_register and store_record.second >= 0:
+                        allocated_source = allocated_scalar_register_indexed(
+                            indexed_kernel, store_record.second, value_type_id,
+                        )
+                        if allocated_source >= 0:
+                            source_register = reg_name_indexed(
+                                indexed_kernel, value_type_id, allocated_source,
+                            )
+                    lines = []
+                    if not source_register:
+                        lines = materialize_scalar_value_indexed(
+                            func,
+                            indexed_kernel,
+                            value,
+                            value_type_id,
+                            9,
+                            module_symbols,
+                            value_id=store_record.second,
+                        )
                     lines.extend(
                         _indexed_scalar_slot_access(
                             indexed_kernel,
@@ -379,6 +636,8 @@ def emit_memory_instruction_by_id(
                             indexed_kernel.alloca_offset(store_record.fourth),
                             9,
                             store=True,
+                            func=func,
+                            reg_override=source_register,
                         )
                     )
                     return lines
@@ -389,13 +648,19 @@ def emit_memory_instruction_by_id(
                     "0", "null", "false", "zeroinitializer",
                 )
                 base_register = -1
-                if store_record.second >= 0 or zero_value:
+                if store_record.second >= 0 or zero_value or memory_index_ref >= 0:
                     base_register = allocated_scalar_register_indexed(
                         indexed_kernel, pointer_ref, pointer_type,
                     )
                 lines = []
                 base_name = "x9"
-                if base_register >= 0:
+                page_symbol = ""
+                if (memory_index_ref < 0 and memory_offset == 0
+                        and value_type_header.first in (TYPE_KIND_INT, TYPE_KIND_PTR)):
+                    page_symbol = _page_access_symbol(indexed_kernel, pointer_ref, module_symbols)
+                if page_symbol:
+                    lines.append(emitted_page_line("x9", page_symbol))
+                elif base_register >= 0:
                     base_name = reg_name_indexed(indexed_kernel, pointer_type, base_register)
                 else:
                     lines.extend(materialize_scalar_value_indexed(
@@ -413,6 +678,16 @@ def emit_memory_instruction_by_id(
                         module_symbols, value_id=store_record.second,
                     ))
                 memory_op = _indexed_scalar_mem_store_op(value_type_header)
+                if page_symbol:
+                    lines.append(emitted_pageoff_memory_line(memory_op, value_name, "x9", page_symbol))
+                    return lines
+                if memory_index_ref >= 0:
+                    lines.append(emitted_register_offset_memory_line(
+                        memory_op, value_name, base_name,
+                        _register_index_name(indexed_kernel, memory_index_ref),
+                        memory_index_shift,
+                    ))
+                    return lines
                 access_bytes = _scalar_access_bytes(value_type_header)
                 if memory_offset < 0 or (access_bytes and memory_offset % access_bytes):
                     memory_op = _indexed_scalar_stack_store_op(value_type_header)
@@ -533,11 +808,19 @@ def emit_memory_instruction_by_id(
                 indexed_kernel, record.third, record.second,
             )
             if base_register >= 0:
-                address_register = "x" + str(base_register)
+                address_register = _x_register(base_register)
         else:
             address_register = allocated_register_name(func, ptr_name, _ptr_type)
         lines = []
-        if address_register is None:
+        page_symbol = ""
+        if (address_register is None and indexed_kernel is not None and isinstance(data, int)
+                and ordering not in ("acquire", "seq_cst")
+                and (value_type.is_int or value_type.is_ptr)):
+            page_symbol = _page_access_symbol(indexed_kernel, record.third, module_symbols)
+        if page_symbol:
+            address_register = "x9"
+            lines.append(emitted_page_line("x9", page_symbol))
+        elif address_register is None:
             address_register = "x9"
             if indexed_kernel is not None and isinstance(data, int):
                 lines = materialize_scalar_value_indexed(
@@ -555,17 +838,30 @@ def emit_memory_instruction_by_id(
                 result_register_name = reg_name(value_type, result_register)
         elif value_type.is_int:
             result_register_name = allocated_register_name(func, dest, value_type)
-        load_op = (
-            "ldar" + _atomic_size_suffix(value_type)
-            if ordering in ("acquire", "seq_cst") else mem_load_op(value_type)
-        )
-        lines.append(
-            emitted_memory_instruction_line(
+        # LLVM's AArch64 selection: seq_cst loads are LDAR (ordered after an
+        # earlier STLR), acquire loads the RCpc LDAPR where FEAT_LRCPC is
+        # guaranteed, which need not wait for earlier release stores.
+        load_op = mem_load_op(value_type)
+        if ordering == "seq_cst" or (
+                ordering == "acquire"
+                and not aarch64_has_rcpc(module_symbols.target_triple)):
+            load_op = "ldar" + _atomic_size_suffix(value_type)
+        elif ordering == "acquire":
+            load_op = "ldapr" + _atomic_size_suffix(value_type)
+        if page_symbol:
+            lines.append(emitted_pageoff_memory_line(
                 load_op,
                 result_register_name if result_register_name is not None else reg_name(value_type, 10),
-                address_register,
+                "x9", page_symbol,
+            ))
+        else:
+            lines.append(
+                emitted_memory_instruction_line(
+                    load_op,
+                    result_register_name if result_register_name is not None else reg_name(value_type, 10),
+                    address_register,
+                )
             )
-        )
         if result_register_name is None:
             lines.extend(store_value_regs_to_value_slot(func, dest, 10))
         return lines
@@ -581,18 +877,54 @@ def emit_memory_instruction_by_id(
         else:
             value_type, value, _ptr_type, ptr_name, ordering = data[:5]
         _atomic_width_check(func, "store_atomic", value_type)
+        address_register = "x9"
+        value_register = reg_name(value_type, 10)
         if indexed_kernel is not None and isinstance(data, int):
-            lines = materialize_scalar_value_indexed(
-                func, indexed_kernel, ptr_name, record.third, 9, module_symbols,
-                value_id=record.fourth,
-            )
-            lines.extend(materialize_scalar_value_indexed(
-                func, indexed_kernel, value, record.first, 10, module_symbols,
-                value_id=record.second,
-            ))
+            # Operands already in allocated registers are used in place, and
+            # a zero value is the zero register (LLVM: ``stlr wzr, [x1]``).
+            lines = []
+            base_register = -1
+            if record.fourth >= 0:
+                base_register = allocated_scalar_register_indexed(
+                    indexed_kernel, record.fourth, record.third,
+                )
+            if base_register >= 0:
+                address_register = _x_register(base_register)
+            else:
+                lines = materialize_scalar_value_indexed(
+                    func, indexed_kernel, ptr_name, record.third, 9, module_symbols,
+                    value_id=record.fourth,
+                )
+            source_register = -1
+            if record.second >= 0:
+                source_register = allocated_scalar_register_indexed(
+                    indexed_kernel, record.second, record.first,
+                )
+            if source_register >= 0:
+                value_register = reg_name(value_type, source_register)
+            elif record.second < 0 and const_int_from_value(value) == 0:
+                value_register = "xzr" if value_type.width == 64 else "wzr"
+            else:
+                lines.extend(materialize_scalar_value_indexed(
+                    func, indexed_kernel, value, record.first, 10, module_symbols,
+                    value_id=record.second,
+                ))
         else:
-            lines = materialize_pointer(func, ptr_name, 9, module_symbols)
-            lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
+            # The same choices for a legacy (tuple) payload, by value name, so
+            # both payload forms emit the same instructions.
+            lines = []
+            base_name = allocated_register_name(func, ptr_name, _ptr_type)
+            if base_name is not None:
+                address_register = base_name
+            else:
+                lines = materialize_pointer(func, ptr_name, 9, module_symbols)
+            value_name = allocated_register_name(func, value, value_type)
+            if value_name is not None:
+                value_register = value_name
+            elif not value.startswith("%") and const_int_from_value(value) == 0:
+                value_register = "xzr" if value_type.width == 64 else "wzr"
+            else:
+                lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
         store_op = (
             "stlr" + _atomic_size_suffix(value_type)
             if ordering in ("release", "seq_cst") else mem_store_op(value_type)
@@ -600,8 +932,8 @@ def emit_memory_instruction_by_id(
         lines.append(
             emitted_memory_instruction_line(
                 store_op,
-                reg_name(value_type, 10),
-                "x9",
+                value_register,
+                address_register,
             )
         )
         return lines
@@ -617,19 +949,39 @@ def emit_memory_instruction_by_id(
         if address_register is None:
             address_register = "x9"
             lines = materialize_pointer(func, ptr_name, 9, module_symbols)
-        lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
         r_val = reg_name(value_type, 10)
         r_old = reg_name(value_type, 11)
         r_new = reg_name(value_type, 12)
-        label = "Lat_" + sanitize_label(func.name) + "_" + sanitize_label(dest)
-        lines.append(f"{label}:")
-        lines.append(f"  {load_exclusive} {r_old}, [{address_register}]")
-        if op == "xchg":
-            lines.append(emitted_move_register_line(r_new, r_val))
+        if _lse_atomics_available(module_symbols):
+            # One LSE instruction (LLVM's +lse lowering): sub adds the
+            # negation and and clears the complement.  Rs is only read, so an
+            # allocated operand is used in place; the old value lands in r_old.
+            source = allocated_register_name(func, value, value_type)
+            if op in ("sub", "and"):
+                if source is None:
+                    lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
+                    source = r_val
+                lines.append(emitted_scalar_register_line("neg" if op == "sub" else "mvn", r_val, source))
+                source = r_val
+            elif source is None:
+                lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
+                source = r_val
+            mnemonic = (
+                _LSE_RMW_BASE[op] + _LSE_ORDERING_SUFFIX[ordering]
+                + _atomic_size_suffix(value_type)
+            )
+            lines.append(emitted_atomic_instruction_line(mnemonic, source, address_register, r_old))
         else:
-            lines.append(f"  {_ATOMIC_RMW_COMPUTE[op]} {r_new}, {r_old}, {r_val}")
-        lines.append(f"  {store_exclusive} w13, {r_new}, [{address_register}]")
-        lines.append(emitted_branch_line("cbnz", label, "w13"))
+            lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
+            label = "Lat_" + sanitize_label(func.name) + "_" + sanitize_label(dest)
+            lines.append(f"{label}:")
+            lines.append(emitted_atomic_instruction_line(load_exclusive, r_old, address_register))
+            if op == "xchg":
+                lines.append(emitted_move_register_line(r_new, r_val))
+            else:
+                lines.append(emitted_scalar_register_line(_ATOMIC_RMW_COMPUTE[op], r_new, r_old, r_val))
+            lines.append(emitted_atomic_instruction_line(store_exclusive, "w13", address_register, r_new))
+            lines.append(emitted_branch_line("cbnz", label, "w13"))
         used = (indexed_kernel.value_is_used(indexed_dest_id) if indexed_kernel is not None
                 else value_has_uses(func, dest))
         if (not value_type.is_int or used) and (
@@ -673,22 +1025,81 @@ def emit_memory_instruction_by_id(
         lines = []
         # Register donation may put the observed result in the address's old
         # home. Preserve that address for the store/retry before overwriting it.
-        if address_register is None or address_register == "x" + str(old_register):
+        if address_register is None or address_register == _x_register(old_register):
             address_register = "x9"
             lines = materialize_pointer(func, ptr_name, 9, module_symbols)
-        lines.extend(materialize_value(func, expected, value_type, 10, module_symbols))
-        lines.extend(materialize_value(func, desired, value_type, 11, module_symbols))
-        base = "Lat_" + sanitize_label(func.name) + "_" + sanitize_label(dest)
-        lines.append(f"{base}_retry:")
-        lines.append(f"  {load_exclusive} {r_old}, [{address_register}]")
-        lines.append(emitted_compare_register_line(r_old, r_exp))
-        lines.append(emitted_branch_line("b.ne", base + "_fail"))
-        lines.append(f"  {store_exclusive} w13, {r_des}, [{address_register}]")
-        lines.append(emitted_branch_line("cbnz", base + "_retry", "w13"))
-        lines.append(emitted_branch_line("b", base + "_done"))
-        lines.append(f"{base}_fail:")
-        lines.append("  clrex")
-        lines.append(f"{base}_done:")
+        if _lse_atomics_available(module_symbols) and value_type.width in (32, 64):
+            # LLVM's +lse lowering without the scratch copies: CAS reads Rt
+            # and only writes Rs, so a desired value already in a register
+            # other than the observed result's (or zero, as ZR) is Rt itself;
+            # a small constant expectation seeds Rs directly and is compared
+            # as an immediate, an allocated one is copied once and compared
+            # where it is.
+            old_number = str(old_register)
+            desired_register = allocated_register_name(func, desired, value_type)
+            if desired_register is None and const_int_from_value(desired) == 0:
+                desired_register = "xzr" if value_type.width == 64 else "wzr"
+            if desired_register is None or desired_register[1:] == old_number:
+                lines.extend(materialize_value(func, desired, value_type, 11, module_symbols))
+                desired_register = r_des
+            expected_constant = const_int_from_value(expected)
+            expected_register = allocated_register_name(func, expected, value_type)
+            immediate_compare = expected_constant is not None and 0 <= expected_constant <= 4095
+            if immediate_compare:
+                lines.extend(materialize_value(func, expected, value_type, old_register, module_symbols))
+            else:
+                if expected_register is None or expected_register[1:] == old_number:
+                    lines.extend(materialize_value(func, expected, value_type, 10, module_symbols))
+                    expected_register = r_exp
+                lines.append(emitted_move_register_line(r_old, expected_register))
+            ordering_suffix = _LSE_ORDERING_SUFFIX[_cmpxchg_merged_ordering(success, failure)]
+            lines.append(
+                emitted_atomic_instruction_line(
+                    "cas" + ordering_suffix + _atomic_size_suffix(value_type),
+                    r_old, address_register, desired_register,
+                )
+            )
+            # Emit the compare only now: direct instruction capture records
+            # each line when its helper runs, so helpers run in output order.
+            if immediate_compare:
+                lines.append(emitted_compare_immediate_line(r_old, expected_constant))
+            else:
+                lines.append(emitted_compare_register_line(r_old, expected_register))
+        elif _lse_atomics_available(module_symbols):
+            lines.extend(materialize_value(func, expected, value_type, 10, module_symbols))
+            lines.extend(materialize_value(func, desired, value_type, 11, module_symbols))
+            # CAS returns the observed value in its Rs operand; seed that
+            # register with the expected value, keep the expected copy for
+            # the success flag, and compare after (LLVM's +lse lowering).
+            # Both operands stay in scratch registers so neither can share a
+            # register with the observed result.
+            ordering_suffix = _LSE_ORDERING_SUFFIX[_cmpxchg_merged_ordering(success, failure)]
+            if value_type.width in (8, 16):
+                # CASB/CASH compare the low bits and zero-extend the observed
+                # value; compare against the same zero-extended expectation.
+                lines.append(emitted_scalar_immediate_line("and", r_exp, r_exp, 0xff if value_type.width == 8 else 0xffff, radix=16))
+            lines.append(emitted_move_register_line(r_old, r_exp))
+            lines.append(
+                emitted_atomic_instruction_line(
+                    "cas" + ordering_suffix + _atomic_size_suffix(value_type),
+                    r_old, address_register, r_des,
+                )
+            )
+            lines.append(emitted_compare_register_line(r_old, r_exp))
+        else:
+            lines.extend(materialize_value(func, expected, value_type, 10, module_symbols))
+            lines.extend(materialize_value(func, desired, value_type, 11, module_symbols))
+            base = "Lat_" + sanitize_label(func.name) + "_" + sanitize_label(dest)
+            lines.append(f"{base}_retry:")
+            lines.append(emitted_atomic_instruction_line(load_exclusive, r_old, address_register))
+            lines.append(emitted_compare_register_line(r_old, r_exp))
+            lines.append(emitted_branch_line("b.ne", base + "_fail"))
+            lines.append(emitted_atomic_instruction_line(store_exclusive, "w13", address_register, r_des))
+            lines.append(emitted_branch_line("cbnz", base + "_retry", "w13"))
+            lines.append(emitted_branch_line("b", base + "_done"))
+            lines.append(f"{base}_fail:")
+            lines.append(emitted_fixed_instruction_line("clrex"))
+            lines.append(f"{base}_done:")
         if projection.first >= 0 and indexed_kernel is not None:
             projected_name = indexed_kernel.value_name(projection.first)
             if projection.third == 0:
@@ -696,7 +1107,7 @@ def emit_memory_instruction_by_id(
                     lines.extend(store_value_regs_to_value_slot(func, projected_name, old_register))
             else:
                 flag_register = projected_register if projected_register >= 0 else 14
-                lines.append(emitted_cset_line("w" + str(flag_register), "eq"))
+                lines.append(emitted_cset_line(_w_register(flag_register), "eq"))
                 if projected_register < 0:
                     lines.extend(store_value_regs_to_value_slot(func, projected_name, flag_register))
             return lines
@@ -720,7 +1131,7 @@ def emit_memory_instruction_by_id(
         return lines
 
     if kind_id == PARSED_INSTRUCTION_KIND_FENCE:
-        return ["  dmb ish"]
+        return [emitted_fixed_instruction_line("dmb ish")]
 
     if kind_id == PARSED_INSTRUCTION_KIND_LOAD:
         if indexed_kernel is not None:
@@ -779,6 +1190,7 @@ def emit_memory_instruction_by_id(
                         indexed_kernel.alloca_offset(load_record.third),
                         load_register,
                         store=False,
+                        func=func,
                     )
                 else:
                     base_register = allocated_scalar_register_indexed(
@@ -786,7 +1198,13 @@ def emit_memory_instruction_by_id(
                     )
                     lines = []
                     base_name = "x9"
-                    if base_register >= 0:
+                    page_symbol = ""
+                    if (memory_index_ref < 0 and memory_offset == 0 and base_register < 0
+                            and value_type_header.first in (TYPE_KIND_INT, TYPE_KIND_PTR)):
+                        page_symbol = _page_access_symbol(indexed_kernel, pointer_ref, module_symbols)
+                    if page_symbol:
+                        lines.append(emitted_page_line("x9", page_symbol))
+                    elif base_register >= 0:
                         base_name = reg_name_indexed(indexed_kernel, pointer_type, base_register)
                     else:
                         lines.extend(materialize_scalar_value_indexed(
@@ -795,16 +1213,31 @@ def emit_memory_instruction_by_id(
                         ))
                     memory_op = _indexed_scalar_mem_load_op(value_type_header)
                     access_bytes = _scalar_access_bytes(value_type_header)
-                    if memory_offset < 0 or (access_bytes and memory_offset % access_bytes):
-                        memory_op = _indexed_scalar_stack_load_op(value_type_header)
-                    lines.append(
-                        emitted_memory_instruction_line(
+                    if page_symbol:
+                        lines.append(emitted_pageoff_memory_line(
+                            memory_op,
+                            reg_name_indexed(indexed_kernel, value_type_id, load_register),
+                            "x9", page_symbol,
+                        ))
+                    elif memory_index_ref >= 0:
+                        lines.append(emitted_register_offset_memory_line(
                             memory_op,
                             reg_name_indexed(indexed_kernel, value_type_id, load_register),
                             base_name,
-                            memory_offset,
+                            _register_index_name(indexed_kernel, memory_index_ref),
+                            memory_index_shift,
+                        ))
+                    else:
+                        if memory_offset < 0 or (access_bytes and memory_offset % access_bytes):
+                            memory_op = _indexed_scalar_stack_load_op(value_type_header)
+                        lines.append(
+                            emitted_memory_instruction_line(
+                                memory_op,
+                                reg_name_indexed(indexed_kernel, value_type_id, load_register),
+                                base_name,
+                                memory_offset,
+                            )
                         )
-                    )
                 if result_register >= 0:
                     # LDRB/LDRH already perform the narrow zero extension;
                     # the allocated value is ready without a move/mask chain.
@@ -826,6 +1259,7 @@ def emit_memory_instruction_by_id(
                             indexed_kernel.slot_offset(slot_id),
                             10,
                             store=True,
+                            func=func,
                         )
                     )
                 return lines

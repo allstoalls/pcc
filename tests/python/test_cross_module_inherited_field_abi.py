@@ -5,6 +5,8 @@ import subprocess
 
 import pytest
 
+from tests.ir_function_body import function_body
+
 
 def test_export_field_order_matches_nested_method_control_flow(tmp_path):
     from pcc.frontends.python.pipeline_context import build_closed_world_context
@@ -173,7 +175,6 @@ def read_base(seed: Seed) -> int:
         entry_module="consumer",
         module_names=["consumer", "provider", "base", "records"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -192,11 +193,7 @@ def read_base(seed: Seed) -> int:
     ), body
     assert "i32 14)" not in body
 
-    base_symbol = ir_text.index("@user_consumer_read_base")
-    base_start = ir_text.rfind("define external", 0, base_symbol)
-    assert base_start >= 0
-    base_end = ir_text.index("\n}", base_start)
-    base_body = ir_text[base_start:base_end]
+    base_body = function_body(ir_text, "user_consumer_read_base")
     assert re.search(
         r"@py_instance_get_field\(ptr %[^,]+, i32 6\)",
         base_body,
@@ -208,6 +205,7 @@ def test_cross_module_base_annotation_preserves_subclass_override(
     tmp_path,
 ) -> None:
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     owner = tmp_path / "owner.py"
     consumer = tmp_path / "consumer.py"
@@ -244,11 +242,11 @@ print(dispatch(Child()))
         str(output),
         entry_module="consumer",
         module_names=["consumer", "owner"],
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
-        target_triple="arm64-apple-darwin23.6.0",
+        # Execute the actual host image with a host-matched runtime archive.
+        target_triple=host_target_triple(),
     )
     result = subprocess.run(
         [str(output)],
@@ -343,17 +341,17 @@ def touch_nested(arena: Arena | None) -> int:
         entry_module="consumer",
         module_names=["consumer", "owner"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
         target_triple="arm64-apple-darwin23.6.0",
     )
     ir_text = output.read_text(encoding="utf-8")
-    start = ir_text.index("@user_consumer_touch")
-    end = ir_text.index("\n}", start)
-    body = ir_text[start:end]
+    body = function_body(ir_text, "user_consumer_touch")
     assert "@user_owner_Arena_append4" in body, body
+    assert "@user_owner_Arena_append4_method_native_adapter" in body, body
+    assert "@py_func_slot_has_native_entry" in body, body
+    assert "@py_obj_load_method" in body and "@py_obj_call_loaded_method" in body, body
     assert "@py_obj_getattr" not in body, body
     nested_start = ir_text.index(
         "define external void @user_consumer___nested_append_one"
@@ -361,11 +359,15 @@ def touch_nested(arena: Arena | None) -> int:
     nested_end = ir_text.index("\n}", nested_start)
     nested_body = ir_text[nested_start:nested_end]
     assert "@user_owner_Arena_append4" in nested_body, nested_body
+    assert "@user_owner_Arena_append4_method_native_adapter" in nested_body, nested_body
+    assert "@py_func_slot_has_native_entry" in nested_body, nested_body
+    assert "@py_obj_load_method" in nested_body and "@py_obj_call_loaded_method" in nested_body, nested_body
     assert "@py_obj_getattr" not in nested_body, nested_body
 
 
 def test_transitive_inherited_raw_arena_control(tmp_path) -> None:
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     base = tmp_path / "base.py"
     records = tmp_path / "records.py"
@@ -455,11 +457,12 @@ print(touch(Seed()))
         str(output),
         entry_module="consumer",
         module_names=["consumer", "provider", "base", "records"],
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
-        target_triple="arm64-apple-darwin23.6.0",
+        # This case executes its output; use the runner's target and runtime.
+        # The static field/ABI cases above continue to cross-check Darwin.
+        target_triple=host_target_triple(),
     )
     result = subprocess.run(
         [str(output)],

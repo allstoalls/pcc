@@ -35,6 +35,7 @@ class Model:
         self.fail_allocation = False
         self.fail_lock = False
         self.moves = 0
+        self.collections = 0
         self.ns = dict(
             C_POINTER_SIZE=8, PY_FLAG_IMMORTAL=1, _TB_VALUE=8,
             null=lambda: 0, ptr_is_null=lambda x: int(x == 0),
@@ -90,17 +91,9 @@ class Model:
     def move(self):
         if self.depth:
             return
-        pinned = {self.load(slot) for slot, count in self.leases.items() if count}
-        for old in list(self.objects):
-            if old in pinned:
-                continue
-            new = self.alloc()
-            self.objects[new] = self.objects.pop(old)
-            self.memory[new + 12] = self.memory.pop(old + 12)
-            for slot in self.roots:
-                if self.load(slot) == old:
-                    self.memory[slot] = new
-            self.moves += 1
+        # One collector (item 2 (d)): the collection point is reached and
+        # moves nothing.
+        self.collections += 1
 
     def graph_lock(self):
         self.move()
@@ -186,22 +179,22 @@ class Model:
     def instance(self, cls):
         self.move()
         self.check(cls)
-        assert cls in {self.load(s) for s, count in self.leases.items() if count}
+        assert cls in {self.load(slot) for slot in self.roots}
         return self.object('instance', immortal=False)
 
     def setattr(self, obj, name, value):
         self.move()
         self.check(obj)
         self.check(value)
-        pinned = {self.load(s) for s, count in self.leases.items() if count}
-        assert obj in pinned and value in pinned
+        rooted = {self.load(slot) for slot in self.roots}
+        assert obj in rooted and value in rooted
         return 0
 
     def cache(self, cache, registered, destination, candidate):
         return self.ns['_tb_cache_class'](cache, registered, 'traceback', destination, candidate)
 
 
-def test_cache_survives_relocation_and_registers_once():
+def test_cache_survives_collection_and_registers_once():
     m = Model()
     destination, candidate = m.root(), m.root()
     assert m.cache(700, 800, destination, candidate) == 0
@@ -213,7 +206,7 @@ def test_cache_survives_relocation_and_registers_once():
     assert m.load(destination) == m.load(700)
     assert m.registrations == {700: 1}
     assert len(m.constructed) == 1 and not m.destroyed
-    assert not m.mutex and m.depth == 0 and m.moves > 0
+    assert not m.mutex and m.depth == 0 and m.collections > 0 and m.moves == 0
 
 
 def test_reentrant_constructor_publishes_once_and_retires_loser():
@@ -242,7 +235,7 @@ def test_cache_failure_allows_retry(failure):
     assert m.registrations == {700: 1}
 
 
-def test_instance_constructor_leases_class_and_roots_new_result():
+def test_instance_constructor_keeps_rooted_class_and_roots_new_result():
     m = Model()
     slots = 20000
     m.roots.update({slots, slots + 8})
@@ -252,7 +245,7 @@ def test_instance_constructor_leases_class_and_roots_new_result():
     assert not any(m.leases.values())
 
 
-def test_attribute_store_leases_both_reloaded_operands():
+def test_attribute_store_uses_both_rooted_operands():
     m = Model()
     slots = 20000
     m.roots.update({slots, slots + 8})
@@ -310,9 +303,17 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     allocation = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_class_new\([^\n]*\)\n([^\n]+)', cache)
     assert allocation and 'store ptr ' + allocation.group(1) in allocation.group(2)
     constructor = body('user_py_exc_traceback__tb_new_instance')
-    assert constructor.index('@pcc_gc_foreign_lease_acquire(') < constructor.index('@py_instance_new(')
-    assert constructor.index('@py_instance_new(') < constructor.index('@py_cleanup_one_lease_preserving_exception(')
+    # The class stays owned by its registered slot: the one collector takes
+    # no lease around the allocation, and the NEW instance is published at once.
+    assert '@pcc_gc_foreign_lease_acquire(' not in constructor
+    assert '@py_cleanup_one_lease_preserving_exception(' not in constructor
+    instance = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_instance_new\([^\n]*\)\n([^\n]+)', constructor)
+    assert instance and 'store ptr ' + instance.group(1) in instance.group(2)
     disposal = body('user_py_exc_traceback__tb_discard_class')
-    assert disposal.index('@pcc_py_gc_minor_graph_lock(') < disposal.index('@pcc_gc_load_ptr(')
+    locked = disposal.index('@pcc_py_gc_minor_graph_lock(')
+    cleared = disposal.index('atomicrmw and')
+    reads = disposal[locked:cleared]
+    pointer = re.search(r'(%[\w.]+) = (?:load ptr, ptr [^\n]+|call ptr[^\n]*@pcc_gc_load_ptr\([^\n]*%candidate\))', reads)
+    assert pointer and re.search(r'getelementptr i8, ptr ' + re.escape(pointer[1]) + r', i64 12', reads)
     assert disposal.index('atomicrmw and') < disposal.index('@pcc_py_gc_minor_graph_unlock(')
     assert disposal.index('@pcc_py_gc_minor_graph_unlock(') < disposal.index('@py_cleanup_one_root_preserving_exception(')

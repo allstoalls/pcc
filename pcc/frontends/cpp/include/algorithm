@@ -1,0 +1,28 @@
+// Bounded C++17 [alg.copy] owner. The canonical generic algorithms
+// are implemented, not substituted with a project-specific overload.
+// Instantiation still requires the compiler's admitted iterator/value types.
+#ifndef _PCC_CXX_ALGORITHM
+#define _PCC_CXX_ALGORITHM
+namespace std {
+template<class InputIt, class OutputIt>
+OutputIt copy(InputIt first, InputIt last, OutputIt result) {
+    while (first != last) {
+        *result = *first;
+        ++first;
+        ++result;
+    }
+    return result;
+}
+template<class InputIt, class Size, class OutputIt>
+OutputIt copy_n(InputIt first, Size count, OutputIt result) {
+    while (count > 0) {
+        *result = *first;
+        ++result;
+        --count;
+        if (count > 0)
+            ++first;
+    }
+    return result;
+}
+}
+#endif

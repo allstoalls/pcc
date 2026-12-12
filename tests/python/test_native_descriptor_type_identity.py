@@ -256,7 +256,7 @@ def test_descriptor_type_values_emit_native_factory_calls(tmp_path):
     source = tmp_path / "descriptor_identity.py"
     output = tmp_path / "descriptor_identity.ll"
     source.write_text(PROGRAM)
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", emit_llvm_only=True)
     text = output.read_text()
     assert not re.search(r"\bcall[^\n]*@py_cpy_", text)
@@ -270,12 +270,38 @@ def test_descriptor_global_shadowing_preserves_actual_module_value(tmp_path, nam
     source = tmp_path / "descriptor_shadow.py"
     output = tmp_path / "descriptor_shadow.ll"
     source.write_text(name + " = 123\ndef descriptor_shadow():\n    return " + name + "\n")
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", emit_llvm_only=True)
     body = next(body for symbol, body in function_bodies(output.read_text())
                 if symbol.endswith("_descriptor_shadow"))
-    assert "@py_builtin_type_for_tag(" not in body
-    assert ".modvar.descriptor_shadow." + name in body
+    # Python reads the module binding first and the builtin only while that
+    # binding is unbound (Language Reference 4.2.2), so the builtin type may
+    # appear only behind the lookup's missing branch.
+    lookup = re.search(r"%name\.dynamic\." + name + r"\.[0-9.]+ = call [^\n]*"
+                       r"@py_module_attr_get(?:_site)?\(", body)
+    assert lookup, body
+    missing = "name.dynamic." + name + ".err."
+    blocks, successors, label = {}, {}, None
+    for line in body.splitlines():
+        header = re.match(r"^([A-Za-z0-9_.$-]+):", line)
+        if header:
+            label = header.group(1)
+            blocks[label] = []
+            successors[label] = []
+        elif label is not None:
+            blocks[label].append(line)
+            successors[label].extend(re.findall(r"label %([A-Za-z0-9_.$-]+)", line))
+    entry = next(iter(blocks))
+    seen, pending = set(), [entry]
+    while pending:
+        current = pending.pop()
+        if current in seen or current.startswith(missing):
+            continue
+        seen.add(current)
+        pending.extend(successors[current])
+    for current in seen:
+        assert not any("@py_builtin_type_for_tag(" in line for line in blocks[current]), current
+    assert any(current.startswith(missing) for current in blocks), body
 
 
 @pytest.mark.parametrize("name,tag", (("staticmethod", 103), ("classmethod", 102), ("property", 101)))
@@ -283,11 +309,11 @@ def test_descriptor_assignment_alias_materializes_canonical_type(tmp_path, name,
     source = tmp_path / "descriptor_alias.py"
     output = tmp_path / "descriptor_alias.ll"
     source.write_text("def assigned_descriptor():\n    constructor = " + name + "\n    return constructor\n")
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", emit_llvm_only=True)
     body = next(body for symbol, body in function_bodies(output.read_text())
                 if symbol.endswith("_assigned_descriptor"))
-    assert "@py_module_attr_get(" not in body
+    assert "@py_module_attr_get" not in body
     assert "@py_builtin_type_for_tag(i64 " + str(tag) + ")" in body
 
 

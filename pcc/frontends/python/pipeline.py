@@ -9,13 +9,15 @@ Orchestrates the full pipeline for a single ``.py`` file:
       -> write .ll to a temp file
       -> link .o + pcc/runtime/libpy_runtime_pcc_py.a -> native exe
 
-This is the Phase 1 MVP dispatcher. See
-``docs/plans/python-frontend-interfaces.md`` for the frozen v0.1
-interface contract and ``docs/plans/python-frontend-plan.md`` for the
-Phase 1 scope.
+See ``docs/plans/python-frontend-interfaces.md`` for the v0.1 interface
+contract.
 """
 
 from __future__ import annotations
+
+from pcc.frontends.python.pipeline_memory import (
+    coordinator_memory_phase as _coordinator_memory_phase,
+)
 
 import gc
 import os
@@ -29,13 +31,13 @@ import tempfile
 import time
 from typing import Optional
 
-from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm as _emit_aarch64_darwin_asm_native
 from pcc.backend.self_backend_indexed_emit import emit_indexed_module_file as _emit_indexed_module_file
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _parse_self_backend_target_triple_native
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.compile_cache import acquire_python_frontend_ir_cache, load_python_frontend_ir_cache, plan_python_frontend_ir_cache, publish_python_frontend_ir_cache, release_python_frontend_ir_cache, wait_python_frontend_ir_cache
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
+from pcc.frontends.python.codegen.class_override_index import own_class_descendant_facts
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
@@ -50,8 +52,10 @@ from pcc.frontends.python import pipeline_runtime_archive as _pipeline_runtime_a
 from pcc.frontends.python import pipeline_native_link as _pipeline_native_link
 from pcc.frontends.python import pipeline_ir_split as _pipeline_ir_split
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
+from pcc.frontends.python import compiled_module_imports as _compiled_module_imports
 from pcc.frontends.python import pipeline_frontend_workers as _pipeline_frontend_workers
 from pcc.frontends.python import pipeline_frontend_worker_execution as _pipeline_frontend_worker_execution
+from pcc.frontends.python import vthread_effect_summary_wire as _vthread_effect_summary_wire
 from pcc.frontends.python import pipeline_frontend_parallel as _pipeline_frontend_parallel
 from pcc.frontends.python import pipeline_self_backend_host as _pipeline_self_backend_host
 from pcc.frontends.python import pipeline_self_backend_config as _pipeline_self_backend_config
@@ -70,6 +74,11 @@ from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
+from pcc.frontends.python.closed_young_domain import (
+    closed_young_module_denial,
+    closed_young_request_denial,
+    closed_young_terminal_request_denial,
+)
 
 _bootstrap_append_install_prefix_candidates = (
     _pipeline_paths.bootstrap_append_install_prefix_candidates
@@ -108,12 +117,7 @@ _resolve_native_backend = _pipeline_modes.resolve_native_backend
 _select_direct_indexed_route = _pipeline_modes.select_direct_indexed_route
 _restore_direct_indexed_route = _pipeline_modes.restore_direct_indexed_route
 _native_backend_kind = _pipeline_modes.native_backend_kind
-_resolve_libpython_mode = _pipeline_modes.resolve_libpython_mode
 _resolve_ir_scaffold_mode = _pipeline_modes.resolve_ir_scaffold_mode
-_finalize_libpython_mode = _pipeline_modes.finalize_libpython_mode
-_reject_mixed_extension_object_models = (
-    _pipeline_modes.reject_mixed_extension_object_models
-)
 _normalize_gpu_backend_name = _pipeline_modes.normalize_gpu_backend_name
 _resolve_gpu_backend_kind = _pipeline_modes.resolve_gpu_backend_kind
 _self_backend_publish_sync_enabled = (
@@ -179,7 +183,6 @@ _seconds_debug_text = _pipeline_pass_config.seconds_debug_text
 _python_ir_pass_timeout_seconds = (
     _pipeline_pass_config.python_ir_pass_timeout_seconds
 )
-_python_ir_pass_strict_arg = _pipeline_pass_config.python_ir_pass_strict_arg
 _python_ir_pass_batch_size_summary = (
     _pipeline_pass_config.python_ir_pass_batch_size_summary
 )
@@ -256,8 +259,12 @@ def _load_pcc_kernel_ir_entry_module():
     return importlib.import_module("pcc.kernel_ir.entry")
 
 
-def _load_pcc_backend_metal_module():
-    return importlib.import_module("pcc.backend.metal")
+def _load_pcc_gpu_runtime_host_module():
+    return importlib.import_module("pcc.gpu_runtime.metal_host")
+
+
+def _load_pcc_gpu_host_launch_module():
+    return importlib.import_module("pcc.kernel_ir.gpu_host_launch")
 
 
 def _resolve_pcc_dir_from_environment() -> str:
@@ -307,13 +314,6 @@ _PY_RUNTIME_ARCHIVE_PCC_PY = str(
         "libpy_runtime_pcc_py.a",
     )
 )
-_PY_RUNTIME_ARCHIVE_PCC_PY_LIBPYTHON = str(
-    os.path.join(
-        _PY_RUNTIME_DIR,
-        "libpy_runtime_pcc_py_libpython.a",
-    )
-)
-_PY_LIBPYTHON_MODE_ENV = _pipeline_modes.PY_LIBPYTHON_MODE_ENV
 _IR_SCAFFOLD_MODE_ENV = _pipeline_modes.IR_SCAFFOLD_MODE_ENV
 _PYTHON_IR_PASSES_ENV = _pipeline_pass_config.PYTHON_IR_PASSES_ENV
 _PYTHON_IR_PASS_TRANSPORT_ENV = (
@@ -321,7 +321,6 @@ _PYTHON_IR_PASS_TRANSPORT_ENV = (
 )
 _PYTHON_IR_PASS_JOBS_ENV = _pipeline_pass_config.PYTHON_IR_PASS_JOBS_ENV
 _PYTHON_IR_PASS_TIMEOUT_ENV = _pipeline_pass_config.PYTHON_IR_PASS_TIMEOUT_ENV
-_PYTHON_IR_PASS_STRICT_NO_LIBPYTHON_ENV = "PCC_PYTHON_IR_PASS_STRICT_NO_LIBPYTHON"
 _PYTHON_IR_PASS_SPLIT_LARGE_MODULES_ENV = (
     _pipeline_pass_config.PYTHON_IR_PASS_SPLIT_LARGE_MODULES_ENV
 )
@@ -429,7 +428,7 @@ def _log(verbose: bool, msg: str) -> None:
 
 
 _NATIVE_EXTENSION_SUFFIXES = _pipeline_packages.NATIVE_EXTENSION_SUFFIXES
-_validate_package_site_no_libpython_abi = _pipeline_dependency_closure._validate_package_site_no_libpython_abi
+_validate_package_site_native_abi = _pipeline_dependency_closure._validate_package_site_native_abi
 _top_level_import_targets = _pipeline_dependency_closure._top_level_import_targets
 
 _source_module_scope_lines = _pipeline_import_scan._source_module_scope_lines
@@ -629,6 +628,17 @@ _build_closed_world_vthread_effect_summary = (
 _closed_world_vthread_effect_export_surface = (
     _build_context_owner.closed_world_vthread_effect_export_surface
 )
+_OWNED_VTHREAD_EFFECT_EXPORT_SURFACE = _closed_world_vthread_effect_export_surface
+_OWNED_VTHREAD_EFFECT_EXPORT_WRITER = _write_native_exports_wire
+_OWNED_VTHREAD_EFFECT_EXPORT_READER = _read_native_exports_wire
+_OWNED_VTHREAD_EFFECT_SUMMARY_BUILDER = _build_closed_world_vthread_effect_summary
+
+
+def _summary_worker_export_surface(native_exports):
+    return _OWNED_VTHREAD_EFFECT_EXPORT_SURFACE(
+        native_exports, compact_redundant_names=True,
+    )
+
 _write_closed_world_vthread_effect_summary = (
     _build_context_owner.write_closed_world_vthread_effect_summary
 )
@@ -662,8 +672,6 @@ def _runtime_archive_stale(archive: str) -> bool:
     return _pipeline_runtime_archive.archive_stale(
         archive,
         runtime_dir=_PY_RUNTIME_DIR,
-        base_pcc_py_archive=_PY_RUNTIME_ARCHIVE_PCC_PY,
-        c_bundle_valid=_runtime_archive_c_bundle_valid,
         target_matches=_runtime_archive_target_matches,
         archive_requires_provenance=_runtime_archive_requires_provenance,
         archive_provenance_valid=_runtime_archive_provenance_valid,
@@ -707,17 +715,6 @@ def _runtime_archive_capi_inventory(archive: str) -> str:
 
 def _runtime_archive_requires_provenance(archive: str) -> bool:
     return _pipeline_runtime_archive.requires_provenance(archive)
-
-
-def _runtime_archive_requires_c_bundle_validation(archive: str) -> bool:
-    return _pipeline_runtime_archive.requires_c_bundle_validation(archive)
-
-
-def _runtime_archive_c_bundle_valid(archive: str) -> bool:
-    return _pipeline_runtime_archive.c_bundle_valid(
-        archive,
-        host_python_command=_host_python_command,
-    )
 
 
 def _runtime_archive_provenance_root(archive: str) -> str:
@@ -788,18 +785,14 @@ def _runtime_host_python_for_make() -> str:
 def _ensure_runtime(
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     target_triple: Optional[str] = None,
 ) -> str:
     try:
         return _pipeline_runtime_archive.ensure_runtime(
             verbose,
-            needs_libpython=needs_libpython,
             runtime_dir_default=_PY_RUNTIME_DIR,
             archive_pcc_py=_PY_RUNTIME_ARCHIVE_PCC_PY,
-            archive_pcc_py_libpython=_PY_RUNTIME_ARCHIVE_PCC_PY_LIBPYTHON,
             archive_stale_check=_runtime_archive_stale,
-            c_bundle_valid=_runtime_archive_c_bundle_valid,
             archive_requires_provenance=_runtime_archive_requires_provenance,
             archive_provenance_valid=_runtime_archive_provenance_valid,
             archive_codegen_stale=_runtime_archive_codegen_stale,
@@ -819,8 +812,7 @@ def _ensure_runtime(
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
 
 
-def _explicit_runtime_archive(runtime_archive: str, *, needs_libpython: bool = False,
-                              target_triple: Optional[str] = None) -> str:
+def _explicit_runtime_archive(runtime_archive: str, *, target_triple: Optional[str] = None) -> str:
     """Apply the same owned target/configuration checks to the public argument."""
     host_target = _pipeline_targets.host_target_triple()
     target = target_triple or host_target
@@ -829,8 +821,6 @@ def _explicit_runtime_archive(runtime_archive: str, *, needs_libpython: bool = F
     except _pipeline_runtime_archive.RuntimeArchiveError as exc:
         raise PyPipelineError(str(exc)) from exc
     if mode == "owned":
-        if needs_libpython:
-            raise PyPipelineError("owned platform runtime does not include libpython")
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
         try:
             return ensure_target_runtime(
@@ -844,8 +834,6 @@ def _explicit_runtime_archive(runtime_archive: str, *, needs_libpython: bool = F
         raise PyPipelineError("explicit runtime archive not found: " + archive)
     if target != host_target:
         raise PyPipelineError("runtime Make reference oracle cannot select a cross-target archive")
-    if not _runtime_archive_c_bundle_valid(archive):
-        raise PyPipelineError("explicit runtime archive has an invalid archive/inventory bundle: " + archive)
     if (_runtime_archive_requires_provenance(archive)
             and not _runtime_archive_wheel_stamp_matches(archive)
             and not _runtime_archive_provenance_valid(archive)):
@@ -869,7 +857,7 @@ def _ensure_runtime_without_direct_indexed_env(verbose: bool, *, target_triple: 
         if name in os.environ:
             saved[name] = os.environ.pop(name)
     try:
-        return _ensure_runtime(verbose, needs_libpython=False, target_triple=target_triple)
+        return _ensure_runtime(verbose, target_triple=target_triple)
     finally:
         for name, value in saved.items():
             os.environ[name] = value
@@ -925,7 +913,6 @@ def _apply_python_ir_pass_pipeline(
     module_name: str,
     verbose: bool = False,
     default_raw: Optional[str] = None,
-    strict_no_libpython: bool = False,
 ) -> str:
     if debug_info_requested():
         # A debug build is an unoptimized build.  Every transport in this
@@ -944,7 +931,6 @@ def _apply_python_ir_pass_pipeline(
             logger=lambda message: _log(verbose, message),
             verbose=verbose,
             default_raw=default_raw,
-            strict_no_libpython=strict_no_libpython,
         )
     except _pipeline_pass_driver.PassDriverError as exc:
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
@@ -955,7 +941,6 @@ def _apply_python_ir_pass_pipeline_many(
     *,
     verbose: bool = False,
     default_raw: Optional[str] = None,
-    strict_no_libpython: bool = False,
 ) -> list[tuple[str, str]]:
     try:
         return _pipeline_pass_driver.apply_passes_many(
@@ -966,10 +951,16 @@ def _apply_python_ir_pass_pipeline_many(
             logger=lambda message: _log(verbose, message),
             verbose=verbose,
             default_raw=default_raw,
-            strict_no_libpython=strict_no_libpython,
+            native_worker_prefix=_owned_pass_worker_prefix,
         )
     except _pipeline_pass_driver.PassDriverError as exc:
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
+
+
+def _owned_pass_worker_prefix() -> list[str]:
+    # pcc1's own executable, selected as for its frontend workers.
+    exe = _python_frontend_worker_executable()
+    return [exe] if exe else []
 
 
 _default_python_ir_pass_raw_for_backend = (
@@ -985,8 +976,21 @@ _native_extension_export_link_flags = (
 )
 
 
-def _capi_export_anchor_symbols(runtime_archive: str) -> list[str]:
+def _capi_export_anchor_symbols(
+    runtime_archive: str, *, require_verified_inventory: bool = False,
+) -> list[str]:
     try:
+        if require_verified_inventory:
+            return _pipeline_native_link.capi_export_anchor_symbols(
+                runtime_archive,
+                archive_requires_provenance=_runtime_archive_requires_provenance,
+                archive_bundle_valid=lambda archive: (
+                    _runtime_archive_wheel_stamp_matches(archive)
+                    or _runtime_archive_provenance_valid(archive)
+                ),
+                host_python_command=_host_python_command,
+                require_verified_inventory=True,
+            )
         return _pipeline_native_link.capi_export_anchor_symbols(
             runtime_archive,
             archive_requires_provenance=_runtime_archive_requires_provenance,
@@ -1000,18 +1004,22 @@ def _capi_export_anchor_symbols(runtime_archive: str) -> list[str]:
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
 
 
-def _libpython_capi_isolation_link_flags(
-    runtime_archive: Optional[str],
-    needs_libpython: bool,
+def _verified_capi_export_anchor_symbols(
+    runtime_archive: str, *, target_triple: Optional[str] = None,
+    expected_archive_sha256: Optional[str] = None,
 ) -> list[str]:
-    try:
-        return _pipeline_native_link.libpython_capi_isolation_link_flags(
-            runtime_archive,
-            needs_libpython,
-            anchor_symbols=_capi_export_anchor_symbols,
-        )
-    except _pipeline_native_link.NativeLinkError as exc:
-        raise PyPipelineError(str(exc) or type(exc).__name__) from exc
+    if target_triple is not None:
+        if expected_archive_sha256 is None:
+            raise PyPipelineError("verified C-API inventory requires the selected archive snapshot")
+        try:
+            return _pipeline_runtime_archive.verified_export_inventory(
+                runtime_archive, runtime_dir=_PY_RUNTIME_DIR,
+                target_triple=target_triple,
+                expected_archive_sha256=expected_archive_sha256,
+            )
+        except _pipeline_runtime_archive.RuntimeArchiveError as exc:
+            raise PyPipelineError(str(exc) or type(exc).__name__) from exc
+    return _capi_export_anchor_symbols(runtime_archive, require_verified_inventory=True)
 
 
 def _runtime_archive_link_args_for_native_extensions(
@@ -1114,6 +1122,13 @@ def _emit_self_asm_via_host_python(
         )
     except _pipeline_self_backend_emit.SelfBackendEmitError as exc:
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
+def _emit_aarch64_darwin_asm_native(ir_text: str, optimize: bool = True) -> str:
+    # Import the selected target only when assembly emission reaches it.
+    from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
+
+    return emit_aarch64_darwin_asm(ir_text, optimize)
+
+
 def _emit_self_asm_in_process(
     ir_text: str,
 ) -> Optional[tuple[str, str]]:
@@ -1208,11 +1223,12 @@ def run_self_backend_indexed_emit_worker(
                 os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", ""),
             ):
                 try:
-                    from pcc.backend.indexed_phase_timing import ModulePhaseTiming
+                    from pcc.backend.indexed_phase_timing import ModulePhaseTiming, mark_worker_owned_finalize_timing
 
                     phase_timing = ModulePhaseTiming(request["module"])
                     phase_timing.target = request["target"]
                     phase_timing.route = "indexed-sidecar-backend"
+                    mark_worker_owned_finalize_timing(phase_timing)
                 except Exception:
                     pass
             _emit_indexed_module_file(
@@ -1235,9 +1251,34 @@ def run_self_backend_indexed_emit_worker(
                 except Exception:
                     pass
         else:
-            _emit_indexed_module_file(
-                sidecar_path, output_path, artifact_kind, optimize=True,
-            )
+            # The native deferred Stage2 plan uses this route, not the host
+            # handoff request. Preserve its production default and expose the
+            # same emitter/assembler phase clocks only for an explicit run.
+            if (artifact_kind == "PCO"
+                    and os.environ.get("PCC_STAGE2_BACKEND_PHASE_TIMING", "") == "1"
+                    and _pipeline_frontend_workers.worker_timing_enabled(
+                        os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", ""),
+                    )):
+                try:
+                    from pcc.backend.indexed_phase_timing import ModulePhaseTiming, mark_worker_owned_finalize_timing
+
+                    # A deferred PIDX has no module name in its decoded IR.
+                    # The basename is the exact plan artifact/index identity;
+                    # consumers join it to the retained singleton manifest.
+                    phase_timing = ModulePhaseTiming(os.path.basename(sidecar_path))
+                    phase_timing.route = "indexed-deferred-sidecar"
+                    mark_worker_owned_finalize_timing(phase_timing)
+                except Exception:
+                    phase_timing = None
+            if phase_timing is None:
+                _emit_indexed_module_file(
+                    sidecar_path, output_path, artifact_kind, optimize=True,
+                )
+            else:
+                _emit_indexed_module_file(
+                    sidecar_path, output_path, artifact_kind, optimize=True,
+                    phase_timing=phase_timing,
+                )
         complete = True
         return 0
     except Exception as exc:
@@ -1295,6 +1336,7 @@ def _run_self_backend_emit_worker_pool(
             small_int_decimal=_small_int_decimal,
             shell_quote_arg=_shell_quote_arg,
             run_worker_commands=_run_python_frontend_worker_commands,
+            run_weighted_worker_commands=_run_python_frontend_weighted_worker_commands,
         )
     except _pipeline_self_backend_emit.SelfBackendEmitError as exc:
         raise PyPipelineError(str(exc) or type(exc).__name__) from exc
@@ -1334,6 +1376,8 @@ def _emit_self_objects_many_in_process(
     split_large_modules: bool,
     profile: Optional[dict],
     internal_link: bool = False,
+    consume_ir_texts: bool = False,
+    release_ir_texts=None,
 ) -> Optional[list[tuple[str, str]]]:
     try:
         return _pipeline_self_backend_emit.emit_objects_many_in_process(
@@ -1343,6 +1387,8 @@ def _emit_self_objects_many_in_process(
             split_large_modules=split_large_modules,
             profile=profile,
             internal_link=internal_link,
+            consume_ir_texts=consume_ir_texts,
+            release_ir_texts=release_ir_texts,
             parse_target_triple=_parse_self_backend_target_triple_native,
             host_target_triple=_host_target_triple_for_self_backend,
             target_supported=_is_aarch64_darwin_triple_native,
@@ -1393,6 +1439,8 @@ def _emit_self_objects_many_via_host_python(
     split_large_modules: bool = False,
     profile: Optional[dict] = None,
     internal_link: bool = False,
+    consume_ir_texts: bool = False,
+    release_ir_texts=None,
 ) -> list[tuple[str, str]]:
     try:
         return _pipeline_self_backend_emit.emit_objects_many_via_host_python(
@@ -1402,6 +1450,8 @@ def _emit_self_objects_many_via_host_python(
             split_large_modules=split_large_modules,
             profile=profile,
             internal_link=internal_link,
+            consume_ir_texts=consume_ir_texts,
+            release_ir_texts=release_ir_texts,
             emit_in_process_many=_emit_self_objects_many_in_process,
             profile_begin=_profile_begin,
             profile_end=_profile_end,
@@ -1441,24 +1491,12 @@ _split_self_backend_large_ir_modules = (
 _platform_link_flags = _pipeline_targets.platform_link_flags
 
 
-def _libpython_link_flags() -> list[str]:
-    try:
-        return _pipeline_libpython.link_flags()
-    except _pipeline_libpython.LibpythonLinkConfigError as exc:
-        raise PyPipelineError(str(exc) or type(exc).__name__) from exc
-
-
-def _append_libpython_link_flags(cmd: list[str]) -> None:
-    cmd.extend(_libpython_link_flags())
-
-
 def _link_with_self_backend(
     ll_paths,
     out_path: str,
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -1469,7 +1507,6 @@ def _link_with_self_backend(
         out_path,
         runtime_archive,
         verbose,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_inputs=extra_link_inputs,
         extra_link_args=extra_link_args,
@@ -1505,7 +1542,6 @@ def _link_self_backend_ir_texts_run(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -1519,7 +1555,6 @@ def _link_self_backend_ir_texts_run(
             out_path,
             runtime_archive,
             verbose,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=needs_native_extension_exports,
             extra_link_inputs=extra_link_inputs,
             extra_link_args=extra_link_args,
@@ -1539,9 +1574,7 @@ def _link_self_backend_ir_texts_run(
                 _runtime_archive_link_args_for_native_extensions
             ),
             native_extension_export_flags=_native_extension_export_link_flags,
-            libpython_isolation_flags=_libpython_capi_isolation_link_flags,
             platform_link_flags=_platform_link_flags,
-            append_libpython_link_flags=_append_libpython_link_flags,
             log=_log,
             join_strings=_join_strings,
             run_self_link_command=_run_self_link_command,
@@ -1600,15 +1633,14 @@ def _default_self_link_mode() -> str:
 
 def _resolve_self_link_mode(
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_args: tuple[str, ...] = (),
 ) -> str:
     """Return the owned default or an explicit CPython reference oracle.
 
     Compatibility requirements never change the execution owner. The owned
-    surface validator reports unsupported link flags, libpython and extension
-    exports before emission. Only explicit PCC_SELF_LINK=cc selects the host
+    surface validator reports unsupported link flags and unqualified
+    extension exports before emission. Only explicit PCC_SELF_LINK=cc selects the host
     toolchain, and native pcc1 rejects that reference route.
     """
     value = os.environ.get("PCC_SELF_LINK", "")
@@ -1631,27 +1663,47 @@ def _resolve_self_link_mode(
 def _validate_pcc_self_link_surface(
     *,
     extra_link_args: tuple[str, ...] = (),
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
+    target_triple: Optional[str] = None,
+    export_table_only: bool = False,
 ) -> None:
     """Validate the finite owned platform linker surface before emission.
 
     The in-repo driver currently owns ordinary assembly/object inputs, extra
-    object inputs, and one runtime archive.  It does not implement arbitrary
-    driver/linker flags, libpython linkage, or the export-anchor/isolation
-    semantics required by native extensions.  Reject those modes before even
-    producing temporary assembly/objects; the subprocess seam remains the
+    object inputs, and one runtime archive. Only the lower explicit link owner
+    selects export_table_only: Linux x86-64 can emit a C-API table but its public
+    native-extension loader is not admitted. The execution owner validates the
+    inventory and finite input surface again. Arbitrary flags remain rejected
+    before producing temporary assembly/objects; the subprocess seam remains the
     second fail-closed boundary for direct/internal callers.
     """
     try:
+        if needs_native_extension_exports:
+            selected_target = target_triple or _pipeline_targets.host_target_triple()
+            if export_table_only:
+                supported = _pipeline_self_backend_link.native_extension_export_table_supported(
+                    selected_target,
+                )
+            else:
+                supported = _pipeline_self_backend_link.native_extension_exports_supported(
+                    selected_target,
+                )
+            _pipeline_self_link.validate_pcc_self_link_surface(
+                _resolve_self_link_mode(
+                    needs_native_extension_exports=needs_native_extension_exports,
+                    extra_link_args=extra_link_args,
+                ),
+                extra_link_args=extra_link_args,
+                needs_native_extension_exports=needs_native_extension_exports,
+                native_extension_exports_supported=supported,
+            )
+            return
         _pipeline_self_link.validate_pcc_self_link_surface(
             _resolve_self_link_mode(
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=needs_native_extension_exports,
                 extra_link_args=extra_link_args,
             ),
             extra_link_args=extra_link_args,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=needs_native_extension_exports,
         )
     except _pipeline_self_link.SelfLinkContractError as exc:
@@ -1698,7 +1750,6 @@ def _run_self_link_command(
     verbose,
     *,
     extra_link_args: tuple[str, ...] = (),
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     pcc_asm_inputs: tuple[str, ...] = (),
     pcc_native_object_inputs: tuple[str, ...] = (),
@@ -1709,7 +1760,7 @@ def _run_self_link_command(
     coordinator_timing=None,
 ) -> None:
     try:
-        if coordinator_timing is None:
+        if needs_native_extension_exports:
             _pipeline_self_backend_link.run_link_command(
                 cmd,
                 asm_path,
@@ -1718,7 +1769,32 @@ def _run_self_link_command(
                 extra_link_inputs,
                 verbose,
                 extra_link_args=extra_link_args,
-                needs_libpython=needs_libpython,
+                needs_native_extension_exports=needs_native_extension_exports,
+                pcc_asm_inputs=pcc_asm_inputs,
+                pcc_native_object_inputs=pcc_native_object_inputs,
+                pcc_internal_input_manifest=pcc_internal_input_manifest,
+                semantic_layout_policy=semantic_layout_policy,
+                link_profile_path=link_profile_path,
+                target_triple=target_triple,
+                resolve_self_link_mode=_resolve_self_link_mode,
+                validate_pcc_self_link_surface=_validate_pcc_self_link_surface,
+                repo_root_for_link=_repo_root_for_link,
+                host_python_command=_host_python_command,
+                build_pcc_link_command=_pipeline_self_link.build_pcc_link_command,
+                log=_log,
+                join_strings=_join_strings,
+                coordinator_timing=coordinator_timing,
+                verified_capi_export_symbols=_verified_capi_export_anchor_symbols,
+            )
+        elif coordinator_timing is None:
+            _pipeline_self_backend_link.run_link_command(
+                cmd,
+                asm_path,
+                tmp_out_path,
+                runtime_archive,
+                extra_link_inputs,
+                verbose,
+                extra_link_args=extra_link_args,
                 needs_native_extension_exports=needs_native_extension_exports,
                 pcc_asm_inputs=pcc_asm_inputs,
                 pcc_native_object_inputs=pcc_native_object_inputs,
@@ -1743,7 +1819,6 @@ def _run_self_link_command(
                 extra_link_inputs,
                 verbose,
                 extra_link_args=extra_link_args,
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=needs_native_extension_exports,
                 pcc_asm_inputs=pcc_asm_inputs,
                 pcc_native_object_inputs=pcc_native_object_inputs,
@@ -1770,7 +1845,6 @@ def _link_with_self_backend_ir_texts(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -1783,7 +1857,6 @@ def _link_with_self_backend_ir_texts(
         out_path,
         runtime_archive,
         verbose,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_inputs=extra_link_inputs,
         extra_link_args=extra_link_args,
@@ -1839,7 +1912,7 @@ def _remove_direct_native_object_dir(path: str) -> None:
 
 
 def _validate_stage1_checkpoint_link(
-    artifacts, runtime_archive, needs_libpython, needs_native_exports, ir_bytes,
+    artifacts, runtime_archive, needs_native_exports, ir_bytes,
 ) -> None:
     """Revalidate every durable object and actual link input before linking."""
     root = str(os.environ.get("PCC_STAGE1_CHECKPOINT_DIR", "") or "")
@@ -1868,7 +1941,6 @@ def _validate_stage1_checkpoint_link(
         or [item[0] for item in artifacts] != graph["module_names"]
     ):
         raise PyPipelineError("Stage1 checkpoint runtime or module order changed")
-    expected_libpython = False
     expected_native_exports = False
     expected_ir_bytes = 0
     for index, artifact in enumerate(artifacts):
@@ -1883,14 +1955,12 @@ def _validate_stage1_checkpoint_link(
             or checkpoint.file_sha256(source["source_path"]) != source["source_sha256"]
         ):
             raise PyPipelineError("Stage1 checkpoint link input changed: " + name)
-        expected_libpython = expected_libpython or receipt["needs_libpython"]
         expected_native_exports = (
             expected_native_exports or receipt["needs_native_extension_exports"]
         )
         expected_ir_bytes += receipt["ir_bytes_before_passes"]
     if (
-        needs_libpython != expected_libpython
-        or needs_native_exports != expected_native_exports
+        needs_native_exports != expected_native_exports
         or ir_bytes != expected_ir_bytes
     ):
         raise PyPipelineError("Stage1 checkpoint link metadata differs")
@@ -1902,11 +1972,11 @@ def _link_with_self_backend_assembly_texts(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
     profile: Optional[dict] = None,
+    target_triple: Optional[str] = None,
 ) -> None:
     """Link deterministically ordered assembly already emitted by workers."""
     if _macho_semantic_layout_enabled():
@@ -1915,15 +1985,14 @@ def _link_with_self_backend_assembly_texts(
         )
     _validate_pcc_self_link_surface(
         extra_link_args=extra_link_args,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
+        target_triple=target_triple,
     )
     signature_owned_by_pcc = _resolve_self_link_mode(
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_args=extra_link_args,
     ) == "pcc"
-    export_pcc_capi = needs_native_extension_exports and not needs_libpython
+    export_pcc_capi = needs_native_extension_exports
     with tempfile.TemporaryDirectory(prefix="pcc_py_direct_asm_") as tmp:
         asm_paths = []
         needs_subsections_via_symbols = False
@@ -1952,25 +2021,19 @@ def _link_with_self_backend_assembly_texts(
         cmd = [cc] + asm_paths + list(extra_link_inputs)
         if runtime_archive is not None:
             cmd.extend(
-                _runtime_archive_link_args_for_native_extensions(
+                _pipeline_native_link.runtime_archive_link_args_for_owner(
                     runtime_archive,
                     export_pcc_capi,
+                    owned_link=signature_owned_by_pcc,
+                    reference_link_args=_runtime_archive_link_args_for_native_extensions,
                 )
             )
         cmd.extend(["-o", tmp_out_path, "-lm"])
         cmd.extend(extra_link_args)
         cmd.extend(_native_extension_export_link_flags(export_pcc_capi))
-        cmd.extend(
-            _libpython_capi_isolation_link_flags(
-                runtime_archive,
-                needs_libpython,
-            )
-        )
         if sys.platform == "darwin" and needs_subsections_via_symbols:
             cmd.append("-Wl,-dead_strip")
         cmd.extend(_platform_link_flags())
-        if needs_libpython:
-            _append_libpython_link_flags(cmd)
         _log(verbose, "direct self link: " + _join_strings(cmd, " "))
         started = _profile_begin(profile)
         _run_self_link_command(
@@ -1981,12 +2044,12 @@ def _link_with_self_backend_assembly_texts(
             extra_link_inputs,
             verbose,
             extra_link_args=extra_link_args,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=export_pcc_capi,
             pcc_asm_inputs=(
                 tuple(asm_paths) if signature_owned_by_pcc else ()
             ),
             link_profile_path=link_profile_path,
+            target_triple=target_triple,
         )
         _profile_end(profile, "link_self_direct_asm_driver", started)
         if link_profile_path is not None:
@@ -2046,22 +2109,26 @@ def _link_with_self_backend_direct_artifacts(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
     profile: Optional[dict] = None,
     coordinator_timing=None,
+    target_triple: Optional[str] = None,
 ) -> None:
     """Link ordered worker-owned ASM/PCO paths without coordinator copies."""
+    if needs_native_extension_exports and str(
+        os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or ""
+    ).strip():
+        raise PyPipelineError("native-extension exports are not represented by deferred self-link plan v1")
     if _macho_semantic_layout_enabled():
         raise PyPipelineError(
             "direct indexed artifact publication does not yet own semantic layout"
         )
     _validate_pcc_self_link_surface(
         extra_link_args=extra_link_args,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
+        target_triple=target_triple,
     )
     if _resolve_self_link_mode() != "pcc":
         raise PyPipelineError(
@@ -2084,6 +2151,8 @@ def _link_with_self_backend_direct_artifacts(
         os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or ""
     ).strip()
     if deferred_plan:
+        if target_triple and target_triple != _pipeline_targets.host_target_triple():
+            raise PyPipelineError("cross-target artifacts are not represented by deferred self-link plan v1")
         deferred_plan = os.path.abspath(deferred_plan)
         input_manifest = deferred_plan + ".inputs"
         profile_path = deferred_plan + ".profile.json"
@@ -2103,6 +2172,11 @@ def _link_with_self_backend_direct_artifacts(
             extra_link_inputs=extra_link_inputs,
         )
         return
+    input_receipt_link = None
+    if str(os.environ.get("PCC_DEBUG_SELF_IR_DUMP_DIR", "") or "").strip():
+        from pcc.backend.indexed_input_receipts import prepare_link
+
+        input_receipt_link = prepare_link(artifacts)
     with tempfile.TemporaryDirectory(prefix="pcc_py_direct_artifacts_") as tmp:
         tmp_out_path = str(out_path) + ".tmp"
         input_manifest = os.path.join(tmp, "internal-inputs.txt")
@@ -2125,10 +2199,10 @@ def _link_with_self_backend_direct_artifacts(
                 extra_link_inputs,
                 verbose,
                 extra_link_args=extra_link_args,
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=needs_native_extension_exports,
                 pcc_internal_input_manifest=input_manifest,
                 link_profile_path=link_profile_path,
+                target_triple=target_triple,
             )
         else:
             _run_self_link_command(
@@ -2139,11 +2213,11 @@ def _link_with_self_backend_direct_artifacts(
                 extra_link_inputs,
                 verbose,
                 extra_link_args=extra_link_args,
-                needs_libpython=needs_libpython,
                 needs_native_extension_exports=needs_native_extension_exports,
                 pcc_internal_input_manifest=input_manifest,
                 link_profile_path=link_profile_path,
                 coordinator_timing=coordinator_timing,
+                target_triple=target_triple,
             )
         all_native = all(kind == "PCO" for kind, _path in ordered)
         _profile_end(
@@ -2168,6 +2242,10 @@ def _link_with_self_backend_direct_artifacts(
         )
         if coordinator_timing is not None:
             coordinator_timing.complete("executable_publish", publish_started)
+        if input_receipt_link is not None:
+            from pcc.backend.indexed_input_receipts import finish_link
+
+            finish_link(input_receipt_link, artifacts, out_path)
 
 
 def _link_with_self_backend_native_objects(
@@ -2176,22 +2254,22 @@ def _link_with_self_backend_native_objects(
     runtime_archive: Optional[str],
     verbose: bool,
     *,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
     profile: Optional[dict] = None,
+    target_triple: Optional[str] = None,
 ) -> None:
     _link_with_self_backend_direct_artifacts(
         [(module_name, "PCO", path) for module_name, path in native_objects],
         out_path,
         runtime_archive,
         verbose,
-        needs_libpython=needs_libpython,
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_inputs=extra_link_inputs,
         extra_link_args=extra_link_args,
         profile=profile,
+        target_triple=target_triple,
     )
 
 
@@ -2202,7 +2280,6 @@ def _link_native(
     verbose: bool,
     *,
     backend,
-    needs_libpython: bool = False,
     needs_native_extension_exports: bool = False,
     extra_link_inputs: tuple[str, ...] = (),
     extra_link_args: tuple[str, ...] = (),
@@ -2215,7 +2292,6 @@ def _link_native(
             out_path,
             runtime_archive,
             verbose,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=needs_native_extension_exports,
             extra_link_inputs=extra_link_inputs,
             extra_link_args=extra_link_args,
@@ -2241,20 +2317,6 @@ _module_import_is_scaffold = _pipeline_libpython.module_import_is_scaffold
 _resolve_relative_import = _pipeline_libpython.resolve_relative_import
 
 
-def _module_needs_libpython(
-    ast_module,
-    native_modules=None,
-    ir_scaffold_mode: str = "off",
-    strict_no_libpython: bool = False,
-) -> bool:
-    return _pipeline_libpython.module_needs_libpython(
-        ast_module,
-        native_modules=native_modules,
-        ir_scaffold_mode=ir_scaffold_mode,
-        strict_no_libpython=strict_no_libpython,
-    )
-
-
 def _module_imports_pcc_native_extension(
     ast_module,
     native_modules=None,
@@ -2267,11 +2329,35 @@ def _module_imports_pcc_native_extension(
     )
 
 
-_resolve_python_config_command = _pipeline_libpython.resolve_python_config_command
 
 
 _ir_needs_libpython = _pipeline_libpython.ir_needs_libpython
-_ensure_libpython_main_thread_init = _pipeline_libpython.ensure_main_thread_init
+
+
+def _reject_cpython_bridge_calls(ir_text: str, context: str) -> None:
+    """Fail closed when codegen lowered an operation to a ``py_cpy_*`` call.
+
+    No CPython runtime exists to resolve those helpers: the operation is a
+    capability gap of the native pipeline.
+    """
+    if _ir_needs_libpython(ir_text):
+        raise PyPipelineError(
+            "Python pipeline cannot compile " + context
+            + " natively: generated IR still calls py_cpy_* CPython bridge helpers"
+        )
+
+
+def _reject_cpython_bridge_modules(any_calls: bool, modules, context: str) -> None:
+    """The ``_reject_cpython_bridge_calls`` verdict for worker-reported modules."""
+    if any_calls:
+        names = ""
+        if modules:
+            names = " (modules: " + ", ".join(modules) + ")"
+        raise PyPipelineError(
+            "Python pipeline cannot compile " + context
+            + " natively: generated IR still calls py_cpy_* CPython bridge helpers"
+            + names
+        )
 
 
 def _prepare_single_source_compile_closure(
@@ -2279,7 +2365,6 @@ def _prepare_single_source_compile_closure(
     module_name: str,
     *,
     emit_llvm_only: bool,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     recursive_stdlib: bool,
     python_library: bool,
@@ -2291,23 +2376,28 @@ def _prepare_single_source_compile_closure(
     ``_prepare_multi_source_compile_closure`` at the multi-compile boundary.
     Callers supply the same resolved modes used by ``compile_python``.
     """
+    _coordinator_memory_phase("closure-before")
     should_auto_close = (not emit_llvm_only) or module_name.endswith(".__main__")
     t = _profile_begin(profile)
     auto_srcs, auto_mods = (
         _collect_relative_module_closure(
             src_path,
             include_same_package_absolute=(module_name.endswith(".__main__")),
-            recurse_same_package_absolute=(libpython_mode == "off"),
+            recurse_same_package_absolute=True,
         )
         if should_auto_close
         else ([str(os.path.abspath(src_path))], [module_name])
     )
     _profile_end(profile, "collect_relative_module_closure", t)
+    _coordinator_memory_phase("closure-single-returned")
     t = _profile_begin(profile)
     auto_srcs, auto_mods = _filter_ir_scaffold_closure(
         auto_srcs,
         auto_mods,
         ir_scaffold_mode=ir_scaffold_mode,
+        # A request that is not auto-closed does not link, so it needs no
+        # link provider beside its one source.
+        link_providers=should_auto_close,
     )
     _profile_end(profile, "filter_ir_scaffold_closure", t)
     t = _profile_begin(profile)
@@ -2318,33 +2408,31 @@ def _prepare_single_source_compile_closure(
         auto_seen,
     )
     _profile_end(profile, "expand_native_extension_module_object_ports", t)
-    if should_auto_close and libpython_mode != "on":
+    if should_auto_close:
         # Runtime providers must be admitted before choosing the single-file
-        # path. In auto mode, missing providers otherwise become CPython
-        # imports even though an owned implementation is available.
+        # path, or a module would compile without its owned implementation.
+        t = _profile_begin(profile)
         _expand_required_native_builtin_providers(auto_srcs, auto_mods, auto_seen)
+        _profile_end(profile, "expand_required_native_builtin_providers", t)
     t = _profile_begin(profile)
-    _validate_package_site_no_libpython_abi(
-        auto_srcs,
-        libpython_mode=libpython_mode,
-    )
+    _validate_package_site_native_abi(auto_srcs)
     _profile_end(profile, "validate_package_site_abi", t)
     _profile_counter(profile, "auto_files", len(auto_srcs))
     effective_recursive_stdlib = recursive_stdlib
     if (
         not effective_recursive_stdlib
-        and libpython_mode == "off"
         and not python_library
         # A plain emit-only request is a per-module IR diagnostic. Expanding
         # its stdlib imports changes that request into a multi-module compile,
         # multiplying parse/type/codegen work and changing when the
-        # no-libpython gate runs. Executable builds and package entrypoints
+        # native capability gate runs. Executable builds and package entrypoints
         # still close their runtime graph automatically; callers that want a
         # standalone closure dump can request recursive_stdlib explicitly.
         and should_auto_close
         and _sources_use_native_stdlib(auto_srcs)
     ):
         effective_recursive_stdlib = True
+    _coordinator_memory_phase("closure-single-admitted")
     return auto_srcs, auto_mods, effective_recursive_stdlib
 
 
@@ -2365,13 +2453,231 @@ def _admit_python_object_inputs(object_inputs, out_path, target_triple, backend,
         raise PyPipelineError(str(exc)) from exc
 
 
+def _gpu_kernel_modules(
+    auto_srcs: list[str], auto_mods: list[str]
+) -> list[tuple[int, str]]:
+    """``(index, source)`` of each closure module that defines a ``@gpu.kernel``.
+
+    ``pcc.gpu`` exists only in a module whose kernels are lowered, so a
+    module that imports it and defines no kernel is refused by name; it would
+    otherwise fail with ``ModuleNotFoundError`` when the program runs.
+    """
+    entry = _load_pcc_kernel_ir_entry_module()
+    source_contains_gpu_kernel = getattr(entry, "source_contains_gpu_kernel")
+    imports_pcc_gpu = getattr(entry, "imports_pcc_gpu")
+    out: list[tuple[int, str]] = []
+    for index in range(len(auto_srcs)):
+        path = auto_srcs[index]
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        if "kernel" in text and source_contains_gpu_kernel(text, path):
+            out.append((index, text))
+            continue
+        if "gpu" not in text:
+            continue
+        module = auto_mods[index]
+        is_package = os.path.basename(path) == "__init__.py"
+        if imports_pcc_gpu(text, path, module, is_package):
+            raise PyPipelineError(
+                "--gpu-backend=metal provides pcc.gpu only to a module that "
+                "defines a @gpu.kernel; " + module + " (" + path + ") imports "
+                "it and defines none"
+            )
+    return out
+
+
+def _reject_gpu_kernels_used_outside_their_modules(
+    auto_srcs: list[str],
+    auto_mods: list[str],
+    kernels_by_module: dict[str, list[str]],
+) -> None:
+    """Refuse a module that names a kernel another module defines.
+
+    A kernel is lowered inside its module and leaves no host function there,
+    so a name for it anywhere else would fail only when the program runs.
+    """
+    kernel_uses_outside_their_modules = getattr(
+        _load_pcc_kernel_ir_entry_module(),
+        "kernel_uses_outside_their_modules",
+    )
+    suffixes: list[str] = []
+    for name in kernels_by_module:
+        suffixes.append(name.rpartition(".")[2])
+    for index in range(len(auto_srcs)):
+        path = auto_srcs[index]
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        mentioned = False
+        for suffix in suffixes:
+            if suffix in text:
+                mentioned = True
+        if not mentioned:
+            continue
+        module = auto_mods[index]
+        is_package = os.path.basename(path) == "__init__.py"
+        uses = kernel_uses_outside_their_modules(
+            text, path, module, is_package, kernels_by_module
+        )
+        if uses:
+            raise PyPipelineError(
+                "--gpu-backend=metal lowers a @gpu.kernel inside its own module; "
+                + module + " (" + path + ") uses " + ", ".join(uses)
+            )
+
+
+def _lower_gpu_kernels_for_multi_module(
+    kernel_modules: list[tuple[int, str]],
+    src_path: str,
+    auto_srcs: list[str],
+    auto_mods: list[str],
+    out_path: str,
+    *,
+    gpu_backend_kind: str,
+    emit_llvm_only: bool,
+    target_triple: Optional[str],
+    object_inputs: tuple[str, ...],
+    profile: Optional[dict] = None,
+) -> tuple[list[str], list[str], tuple[str, ...]]:
+    """Lower the ``@gpu.kernel`` code of each module that defines one.
+
+    Every module of a multi-module compile is read from its own file, so each
+    rewritten source is written to the GPU artifact directory and replaces
+    its module's path; module names are unchanged. The entry's rewritten
+    source and Metal sources go to the artifact directory itself, another
+    module's to a subdirectory named after the module. A kernel is launched
+    from its own module, whose rewritten source carries its launcher; another
+    module that names it is refused. The launchers of every module import
+    the program's GPU host module, added to the compile, which holds the one
+    device context, the tensor and mapping types and a pipeline slot for
+    each kernel of the program, so a tensor or mapping works with every
+    module's launches. When the program launches a kernel or makes a tensor,
+    the owned device runtime object joins the link as an object input.
+    """
+    entry = os.path.abspath(src_path)
+    positions = [
+        index for index, path in enumerate(auto_srcs)
+        if os.path.abspath(path) == entry
+    ]
+    if len(positions) != 1:
+        raise PyPipelineError(
+            "Metal GPU kernel lowering: the entry module occurs "
+            + str(len(positions)) + " times in the compile closure"
+        )
+    t = _profile_begin(profile)
+    artifact_dir = str(out_path) + ".gpu"
+    prepare_gpu_kernels_for_source = getattr(
+        _load_pcc_kernel_ir_entry_module(),
+        "prepare_gpu_kernels_for_source",
+    )
+    plan_gpu_kernels_for_source = getattr(
+        _load_pcc_kernel_ir_entry_module(),
+        "plan_gpu_kernels_for_source",
+    )
+    host_launch = _load_pcc_gpu_host_launch_module()
+    host_module = getattr(host_launch, "HOST_MODULE")
+    shared_host = getattr(host_launch, "SharedHost")
+    if host_module in auto_mods:
+        raise PyPipelineError(
+            "--gpu-backend=metal adds the module " + host_module
+            + " to the program; the program already has a module of that name"
+        )
+    # Each module's kernels take consecutive pipeline slots; the program has
+    # resident tensors when any module makes one.
+    first_slots: list[int] = []
+    slot_count = 0
+    resident = False
+    for index, text in kernel_modules:
+        try:
+            planned = plan_gpu_kernels_for_source(text, auto_srcs[index])
+        except Exception as exc:
+            raise PyPipelineError(
+                "Metal GPU kernel lowering failed: " + str(exc)
+            ) from exc
+        first_slots.append(slot_count)
+        slot_count += planned[0]
+        if planned[1]:
+            resident = True
+    srcs = list(auto_srcs)
+    mods = list(auto_mods)
+    kernels_by_module: dict[str, list[str]] = {}
+    kernel_count = 0
+    uses_host = False
+    position = 0
+    for index, text in kernel_modules:
+        path = auto_srcs[index]
+        module = auto_mods[index]
+        if index == positions[0]:
+            module_dir = artifact_dir
+        else:
+            module_dir = os.path.join(artifact_dir, module)
+        host = shared_host(host_module, first_slots[position], resident)
+        position += 1
+        try:
+            source, gpu_artifacts = prepare_gpu_kernels_for_source(
+                text,
+                path,
+                backend=gpu_backend_kind,
+                artifact_dir=module_dir,
+                host=host,
+            )
+        except Exception as exc:
+            raise PyPipelineError(
+                "Metal GPU kernel lowering failed: " + str(exc)
+            ) from exc
+        os.makedirs(module_dir, exist_ok=True)
+        host_path = os.path.join(module_dir, os.path.basename(path))
+        with open(host_path, "w", encoding="utf-8") as f:
+            f.write(source)
+        srcs[index] = host_path
+        names: list[str] = []
+        for artifact in gpu_artifacts:
+            names.append(artifact.name)
+        kernels_by_module[module] = names
+        kernel_count += len(gpu_artifacts)
+        if ("from " + host_module + " import") in source:
+            uses_host = True
+    _reject_gpu_kernels_used_outside_their_modules(
+        auto_srcs, auto_mods, kernels_by_module
+    )
+    launches_device = False
+    if uses_host:
+        render_host_module = getattr(host_launch, "render_host_module")
+        host_source = render_host_module(slot_count, resident=resident)
+        os.makedirs(artifact_dir, exist_ok=True)
+        host_path = os.path.join(artifact_dir, host_module + ".py")
+        with open(host_path, "w", encoding="utf-8") as f:
+            f.write(host_source)
+        srcs.append(host_path)
+        mods.append(host_module)
+        launches_device = "pcc_metal_device_launch_packet" in host_source
+    _profile_counter(profile, "gpu_kernels", kernel_count)
+    _profile_end(profile, "gpu_kernel_lowering", t)
+    if emit_llvm_only or not launches_device:
+        return srcs, mods, object_inputs
+    t = _profile_begin(profile)
+    build_device_runtime_object = getattr(
+        _load_pcc_gpu_runtime_host_module(),
+        "build_device_runtime_object",
+    )
+    try:
+        metal_device_obj = build_device_runtime_object(
+            artifact_dir,
+            target_triple=target_triple or _pipeline_targets.host_target_triple(),
+        )
+    except Exception as exc:
+        raise PyPipelineError(
+            "Metal device runtime build failed: " + str(exc)
+        ) from exc
+    _profile_end(profile, "gpu_metal_device_runtime", t)
+    return srcs, mods, tuple(object_inputs) + (str(metal_device_obj),)
+
+
 def compile_python(
     src_path: str,
     out_path: str,
     *,
     verbose: bool = False,
     emit_llvm_only: bool = False,
-    libpython_mode: Optional[str] = None,
     ir_scaffold_mode: Optional[str] = None,
     backend: Optional[str] = None,
     gpu_backend: Optional[str] = None,
@@ -2429,7 +2735,6 @@ def compile_python(
         python_library=python_library,
         target_triple=target_triple,
         gpu_backend=gpu_backend,
-        libpython_mode=libpython_mode,
     )
     try:
         _compile_python_routed(
@@ -2437,7 +2742,6 @@ def compile_python(
             out_path,
             verbose=verbose,
             emit_llvm_only=emit_llvm_only,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             gpu_backend=gpu_backend,
@@ -2459,7 +2763,6 @@ def _compile_python_routed(
     *,
     verbose: bool = False,
     emit_llvm_only: bool = False,
-    libpython_mode: Optional[str] = None,
     ir_scaffold_mode: Optional[str] = None,
     backend: Optional[str] = None,
     gpu_backend: Optional[str] = None,
@@ -2480,7 +2783,6 @@ def _compile_python_routed(
     # Imports are deferred so that modules still under construction by
     # sibling agents don't break ``pcc --help`` or ``.c`` compilation.
     total_start = _profile_begin(profile)
-    libpython_mode = _resolve_libpython_mode(libpython_mode)
     ir_scaffold_mode = _resolve_ir_scaffold_mode(ir_scaffold_mode)
     gpu_backend_kind = _resolve_gpu_backend_kind(gpu_backend)
 
@@ -2489,9 +2791,7 @@ def _compile_python_routed(
         from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
     except ImportError as e:
         raise PyPipelineError(
-            f"Python frontend module not available: {e}. "
-            "The Python pipeline is currently Phase 1 MVP and some "
-            "components may still be under construction."
+            f"Python frontend module not available: {e}."
         ) from e
 
     if not os.path.isfile(src_path):
@@ -2501,7 +2801,7 @@ def _compile_python_routed(
     gpu_source = None
     gpu_source_has_kernels = False
     gpu_artifact_dir: Optional[str] = None
-    gpu_metallib_path: Optional[str] = None
+    gpu_links_device_runtime = False
     if gpu_backend_kind == "metal":
         with open(src_path, "r", encoding="utf-8") as f:
             gpu_source = f.read()
@@ -2519,16 +2819,33 @@ def _compile_python_routed(
         src_path,
         module_name,
         emit_llvm_only=emit_llvm_only,
-        libpython_mode=libpython_mode,
         ir_scaffold_mode=ir_scaffold_mode,
         recursive_stdlib=recursive_stdlib,
         python_library=python_library,
         profile=profile,
     )
-    if gpu_source_has_kernels and effective_recursive_stdlib:
-        raise PyPipelineError(
-            "--gpu-backend=metal currently supports @gpu.kernel only in "
-            "single-file Python compiles"
+    gpu_kernel_modules: list[tuple[int, str]] = []
+    if gpu_backend_kind == "metal" and (
+        effective_recursive_stdlib or len(auto_srcs) > 1
+    ):
+        gpu_kernel_modules = _gpu_kernel_modules(auto_srcs, auto_mods)
+    if gpu_kernel_modules:
+        if python_library:
+            raise PyPipelineError(
+                "--gpu-backend=metal does not lower @gpu.kernel in a "
+                "multi-module python_library compile"
+            )
+        auto_srcs, auto_mods, object_inputs = _lower_gpu_kernels_for_multi_module(
+            gpu_kernel_modules,
+            src_path,
+            auto_srcs,
+            auto_mods,
+            out_path,
+            gpu_backend_kind=gpu_backend_kind,
+            emit_llvm_only=emit_llvm_only,
+            target_triple=target_triple,
+            object_inputs=object_inputs,
+            profile=profile,
         )
     direct_indexed_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
@@ -2550,8 +2867,7 @@ def _compile_python_routed(
             emit_llvm_only=False,
             entry_module=entry,
             module_names=auto_mods,
-            libpython_mode=libpython_mode,
-            ir_scaffold_mode=ir_scaffold_mode,
+                ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=effective_recursive_stdlib,
@@ -2576,8 +2892,7 @@ def _compile_python_routed(
             emit_llvm_only=emit_llvm_only,
             entry_module=entry,
             module_names=auto_mods,
-            libpython_mode=libpython_mode,
-            ir_scaffold_mode=ir_scaffold_mode,
+                ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=True,
@@ -2589,11 +2904,6 @@ def _compile_python_routed(
         _profile_end(profile, "compile_python_total", total_start)
         return
     if len(auto_srcs) > 1:
-        if gpu_source_has_kernels:
-            raise PyPipelineError(
-                "--gpu-backend=metal currently supports @gpu.kernel only in "
-                "single-file Python compiles"
-            )
         if python_library:
             raise PyPipelineError(
                 "python_library mode only supports a single Python source"
@@ -2611,8 +2921,7 @@ def _compile_python_routed(
             emit_llvm_only=emit_llvm_only,
             entry_module=entry,
             module_names=auto_mods,
-            libpython_mode=libpython_mode,
-            ir_scaffold_mode=ir_scaffold_mode,
+                ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=effective_recursive_stdlib,
@@ -2644,10 +2953,6 @@ def _compile_python_routed(
         raise PyPipelineError(
             "freestanding modules require python_library mode"
         )
-    if freestanding_module and libpython_mode != "off":
-        raise PyPipelineError(
-            "freestanding modules require --python-libpython=off"
-        )
     if gpu_source_has_kernels:
         t = _profile_begin(profile)
         prepare_gpu_kernels_for_source = getattr(
@@ -2657,20 +2962,20 @@ def _compile_python_routed(
 
         artifact_dir = str(out_path) + ".gpu"
         gpu_artifact_dir = artifact_dir
-        metallib_path = str(out_path) + ".metallib"
-        gpu_metallib_path = metallib_path
         try:
             source, gpu_artifacts = prepare_gpu_kernels_for_source(
                 source,
                 src_path,
                 backend=gpu_backend_kind,
                 artifact_dir=artifact_dir,
-                metallib_path=metallib_path,
             )
         except Exception as exc:
             raise PyPipelineError(
                 "Metal GPU kernel lowering failed: " + str(exc)
             ) from exc
+        # The generated host launchers call the owned device runtime by this
+        # symbol; a module that only defines kernels links nothing extra.
+        gpu_links_device_runtime = "pcc_metal_device_launch_packet" in source
         _profile_counter(profile, "gpu_kernels", len(gpu_artifacts))
         _profile_end(profile, "gpu_kernel_lowering", t)
 
@@ -2690,13 +2995,6 @@ def _compile_python_routed(
     )
     _profile_end(profile, "parse_and_lift", t)
 
-    t = _profile_begin(profile)
-    ast_needs_libpython = _module_needs_libpython(
-        ast_mod,
-        ir_scaffold_mode=ir_scaffold_mode,
-        strict_no_libpython=(libpython_mode == "off"),
-    )
-    _profile_end(profile, "detect_libpython_need", t)
     t = _profile_begin(profile)
     ast_needs_native_extension_exports = _module_imports_pcc_native_extension(
         ast_mod,
@@ -2720,19 +3018,29 @@ def _compile_python_routed(
 
     _log(verbose, "codegen (layer1)")
     t = _profile_begin(profile)
-    codegen = _L1CodeGen(
-        typed_mod,
-        (libpython_mode == "on" or (libpython_mode == "auto" and ast_needs_libpython)),
-        ir_scaffold_mode,
-    )
-    codegen._strict_no_libpython = libpython_mode == "off"
-    codegen._prefer_native_callable_values = libpython_mode == "off"
+    codegen = _L1CodeGen(typed_mod, False, ir_scaffold_mode)
+    codegen._prefer_native_callable_values = True
     codegen._module_source_path = os.path.abspath(src_path)
     codegen._target_triple = target_triple or ""
     if target_triple:
         codegen.module.triple = target_triple
     codegen._freestanding_module = freestanding_module
     codegen._runtime_port_module = runtime_port_module
+    closed_young_denial = closed_young_request_denial(
+        len(auto_srcs), emit_llvm_only, python_library,
+        _normalize_native_backend_name(backend), gpu_backend_kind,
+        runtime_archive, object_inputs, link_args, os.environ,
+        target_triple or _pipeline_targets.host_target_triple(),
+    )
+    if not closed_young_denial:
+        closed_young_denial = closed_young_module_denial(typed_mod)
+    if not closed_young_denial:
+        codegen._closed_young_domain_input = typed_mod
+    _profile_counter(
+        profile, "gc3_closed_young_domain_admitted", 0 if closed_young_denial else 1,
+    )
+    if closed_young_denial:
+        _log(verbose, "GC3 closed young domain denied: " + closed_young_denial)
     if runtime_port_abi_exports is not None:
         codegen._native_module_exports = runtime_port_abi_exports
     if freestanding_module:
@@ -2755,6 +3063,10 @@ def _compile_python_routed(
     ir_text = _ir_text_with_target_triple(ir_text, target_triple)
     if freestanding_module:
         _validate_freestanding_ir(ir_text, freestanding_external_symbols)
+    if not python_library:
+        # A program of one module contains no other compiled module. A
+        # library's imports resolve in the image that links it.
+        _check_compiled_module_imports_are_in_closure(module_name, ir_text, [module_name])
     _profile_end(profile, "codegen_layer1", t)
     _profile_counter(profile, "ir_bytes", len(ir_text))
     native_backend = None
@@ -2770,19 +3082,10 @@ def _compile_python_routed(
             emit_llvm_only=emit_llvm_only,
             backend=backend,
         ),
-        strict_no_libpython=(libpython_mode == "off"),
     )
     if freestanding_module:
         _validate_freestanding_ir(ir_text, freestanding_external_symbols)
     _profile_end(profile, "python_ir_pass_pipeline", t)
-
-    ir_needs_libpython = _ir_needs_libpython(ir_text)
-    if (
-        libpython_mode != "off"
-        and not python_library
-        and (ast_needs_libpython or ir_needs_libpython)
-    ):
-        ir_text = _ensure_libpython_main_thread_init(ir_text)
 
     if emit_llvm_only:
         # out_path is a .ll path; just write it and return.
@@ -2793,31 +3096,8 @@ def _compile_python_routed(
         return
 
     t = _profile_begin(profile)
-    needs_libpython = ast_needs_libpython
-    reasons = []
-    if needs_libpython:
-        reasons.append("imports still lower through CPython fallback")
-    # Fallback: scan the generated IR for direct call sites into the
-    # libpython shim (``py_cpy_*``). Codegen emits these for DynType
-    # method dispatch, ``hasattr`` fallback, ``x.__copy__()`` and
-    # similar even when the source has no explicit ``import``. Using
-    # ``\bcall`` rather than a plain text search avoids triggering on
-    # the ``declare external`` stubs emitted unconditionally for all
-    # runtime helpers.
-    if ir_needs_libpython:
-        needs_libpython = True
-        reasons.append("generated IR still calls py_cpy_* helpers")
-    needs_libpython = _finalize_libpython_mode(
-        detected=needs_libpython,
-        mode=libpython_mode,
-        context=str(src_path),
-        reasons=reasons,
-    )
-    _reject_mixed_extension_object_models(
-        needs_libpython=needs_libpython,
-        needs_native_extension_exports=ast_needs_native_extension_exports,
-    )
-    _profile_end(profile, "finalize_libpython_mode", t)
+    _reject_cpython_bridge_calls(ir_text, str(src_path))
+    _profile_end(profile, "native_capability_gate", t)
     if native_backend is None:
         native_backend = _resolve_native_backend(backend)
     if verbose:
@@ -2825,52 +3105,38 @@ def _compile_python_routed(
 
     t = _profile_begin(profile)
     if runtime_archive is not None:
-        runtime = _explicit_runtime_archive(runtime_archive, needs_libpython=needs_libpython,
-                                            target_triple=target_triple)
+        runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
     else:
         runtime = _ensure_runtime(
             verbose,
-            needs_libpython=needs_libpython,
             target_triple=target_triple,
         )
     _profile_end(profile, "ensure_runtime", t)
     extra_link_inputs: tuple[str, ...] = object_inputs
     extra_link_args: tuple[str, ...] = tuple(link_args)
-    if gpu_source_has_kernels and gpu_backend_kind == "metal":
+    if gpu_links_device_runtime and gpu_backend_kind == "metal":
+        # The device runtime is a freestanding pcc-Python module compiled to
+        # one object here. It reaches Metal through the dynamic loader, so the
+        # link needs no framework, metallib section or external tool.
         if gpu_artifact_dir is None:
             gpu_artifact_dir = str(out_path) + ".gpu"
         t = _profile_begin(profile)
-        compile_metal_runtime_bridge = getattr(
-            _load_pcc_backend_metal_module(),
-            "compile_metal_runtime_bridge",
+        build_device_runtime_object = getattr(
+            _load_pcc_gpu_runtime_host_module(),
+            "build_device_runtime_object",
         )
 
         try:
-            metal_bridge_obj = compile_metal_runtime_bridge(
-                os.path.join(gpu_artifact_dir, "pcc_metal_runtime.o"),
+            metal_device_obj = build_device_runtime_object(
+                gpu_artifact_dir,
+                target_triple=target_triple or _pipeline_targets.host_target_triple(),
             )
         except Exception as exc:
             raise PyPipelineError(
-                "Metal GPU host bridge compile failed: " + str(exc)
+                "Metal device runtime build failed: " + str(exc)
             ) from exc
-        extra_link_inputs = extra_link_inputs + (str(metal_bridge_obj),)
-        if gpu_metallib_path is None:
-            gpu_metallib_path = str(out_path) + ".metallib"
-        extra_link_args = extra_link_args + (
-            "-Xlinker",
-            "-sectcreate",
-            "-Xlinker",
-            "__PCCMETAL",
-            "-Xlinker",
-            "__metallib",
-            "-Xlinker",
-            str(gpu_metallib_path),
-            "-framework",
-            "Foundation",
-            "-framework",
-            "Metal",
-        )
-        _profile_end(profile, "gpu_metal_bridge_compile", t)
+        extra_link_inputs = extra_link_inputs + (str(metal_device_obj),)
+        _profile_end(profile, "gpu_metal_device_runtime", t)
     if native_backend == "self" and _self_backend_skip_ll_temp():
         if verbose:
             _log(
@@ -2883,7 +3149,6 @@ def _compile_python_routed(
             out_path,
             runtime,
             verbose,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=ast_needs_native_extension_exports,
             extra_link_inputs=extra_link_inputs,
             extra_link_args=extra_link_args,
@@ -2910,7 +3175,6 @@ def _compile_python_routed(
             runtime,
             verbose,
             backend=native_backend,
-            needs_libpython=needs_libpython,
             needs_native_extension_exports=ast_needs_native_extension_exports,
             extra_link_inputs=extra_link_inputs,
             extra_link_args=extra_link_args,
@@ -3052,7 +3316,6 @@ def _write_python_frontend_worker_manifest(
     *,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     job_kind: str = "codegen",
@@ -3060,6 +3323,7 @@ def _write_python_frontend_worker_manifest(
     checkpoint_build_digest: str = "",
     checkpoint_graph_digest: str = "",
     checkpoint_skip_indices=(),
+    closed_young_proof=None,
 ) -> None:
     _pipeline_frontend_workers.write_worker_manifest(
         path,
@@ -3072,7 +3336,6 @@ def _write_python_frontend_worker_manifest(
         assigned_indices,
         entry_module=entry_module,
         sibling_inits=sibling_inits,
-        libpython_mode=libpython_mode,
         ir_scaffold_mode=ir_scaffold_mode,
         verbose=verbose,
         job_kind=job_kind,
@@ -3080,6 +3343,7 @@ def _write_python_frontend_worker_manifest(
         checkpoint_build_digest=checkpoint_build_digest,
         checkpoint_graph_digest=checkpoint_graph_digest,
         checkpoint_skip_indices=checkpoint_skip_indices,
+        closed_young_proof=closed_young_proof,
     )
 
 
@@ -3126,13 +3390,19 @@ def _run_python_multi_export_worker(manifest) -> int:
         )
     except NameError:
         ordinary_callbacks = False
+    write_ast_wire = _write_py_ast_wire
     if ordinary_callbacks:
         owned_metadata = _pipeline_closed_world._closed_world_owned_export_metadata
+        # Every ordinary owned export worker uses the compact private
+        # sidecar, including checkpointed Stage1. Custom legacy writer hooks
+        # retain their original contract; checkpoint graph admission checks
+        # its actual transport schema before binding the bytes.
+        write_ast_wire = _pipeline_ast_wire._write_py_ast_wire_v2
     return _pipeline_frontend_worker_execution.run_export_worker(
         manifest,
         worker_timing_enabled=_python_frontend_worker_timing_enabled,
         build_closed_world_context=build_closed_world_context,
-        write_ast_wire=_write_py_ast_wire,
+        write_ast_wire=write_ast_wire,
         closed_world_reexport_edges=_closed_world_reexport_edges,
         closed_world_module_dependencies=_closed_world_module_dependencies,
         mark_function_object_exports=_mark_closed_world_function_object_exports,
@@ -3145,14 +3415,65 @@ def _run_python_multi_export_worker(manifest) -> int:
 def _run_python_multi_summary_worker(manifest) -> int:
     return _pipeline_frontend_worker_execution.run_summary_worker(
         manifest,
-        read_native_exports_wire=_read_native_exports_wire,
+        read_native_exports_wire=(
+            _vthread_effect_summary_wire.read_effect_exports
+            if (
+                _read_native_exports_wire is _OWNED_VTHREAD_EFFECT_EXPORT_READER
+                and _build_closed_world_vthread_effect_summary is _OWNED_VTHREAD_EFFECT_SUMMARY_BUILDER
+            )
+            else _read_native_exports_wire
+        ),
         read_ast_wire=_read_py_ast_wire,
         build_effect_summary=_build_closed_world_vthread_effect_summary,
         write_effect_summary=_write_closed_world_vthread_effect_summary,
     )
 
 
+# Exact owner callbacks are captured beside the ordinary worker entry.
+_OWNED_CODEGEN_READ_MANIFEST = _read_python_frontend_worker_manifest
+_OWNED_CODEGEN_EXPORT = _run_python_multi_export_worker
+_OWNED_CODEGEN_SUMMARY = _run_python_multi_summary_worker
+_OWNED_CODEGEN_EXECUTABLE = _python_frontend_worker_executable
+_OWNED_CODEGEN_READ_EXPORTS = _read_native_exports_wire
+_OWNED_CODEGEN_READ_MODULE_EXPORTS = _read_native_exports_wire_for_module
+_OWNED_CODEGEN_READ_AST = _read_py_ast_wire
+_OWNED_CODEGEN_IMPORTS_EXTENSION = _module_imports_pcc_native_extension
+_OWNED_CODEGEN_CONTEXTUAL_PARAMS = _contextual_host_params_for_module
+_OWNED_CODEGEN_DEFAULT_EXPORTS = _module_uses_default_native_exports
+_OWNED_CODEGEN_COPY_EXPORTS = _copy_native_module_exports
+_OWNED_CODEGEN_FUNCTION_OBJECTS = _closed_world_function_object_exports
+_OWNED_CODEGEN_LOG = _log
+_OWNED_CODEGEN_NEEDS_LIBPYTHON = _ir_needs_libpython
+_OWNED_CODEGEN_EXCEPTION_TEXT = _safe_exception_text
+_OWNED_CODEGEN_WRITE_ERROR = _write_python_frontend_worker_error
+_OWNED_CODEGEN_PIPELINE_ERROR = PyPipelineError
+
+
 def run_python_multi_codegen_worker(manifest_path: str) -> int:
+    try:
+        owned_frozen_scope_input = (
+            build_closed_world_context is _OWNED_EXPORT_BUILD_CONTEXT
+            and _python_frontend_worker_timing_enabled is _OWNED_EXPORT_WORKER_TIMING
+            and _read_python_frontend_worker_manifest is _OWNED_CODEGEN_READ_MANIFEST
+            and _run_python_multi_export_worker is _OWNED_CODEGEN_EXPORT
+            and _run_python_multi_summary_worker is _OWNED_CODEGEN_SUMMARY
+            and _python_frontend_worker_executable is _OWNED_CODEGEN_EXECUTABLE
+            and _read_native_exports_wire is _OWNED_CODEGEN_READ_EXPORTS
+            and _read_native_exports_wire_for_module is _OWNED_CODEGEN_READ_MODULE_EXPORTS
+            and _read_py_ast_wire is _OWNED_CODEGEN_READ_AST
+            and _module_imports_pcc_native_extension is _OWNED_CODEGEN_IMPORTS_EXTENSION
+            and _contextual_host_params_for_module is _OWNED_CODEGEN_CONTEXTUAL_PARAMS
+            and _module_uses_default_native_exports is _OWNED_CODEGEN_DEFAULT_EXPORTS
+            and _copy_native_module_exports is _OWNED_CODEGEN_COPY_EXPORTS
+            and _closed_world_function_object_exports is _OWNED_CODEGEN_FUNCTION_OBJECTS
+            and _log is _OWNED_CODEGEN_LOG
+            and _ir_needs_libpython is _OWNED_CODEGEN_NEEDS_LIBPYTHON
+            and _safe_exception_text is _OWNED_CODEGEN_EXCEPTION_TEXT
+            and _write_python_frontend_worker_error is _OWNED_CODEGEN_WRITE_ERROR
+            and PyPipelineError is _OWNED_CODEGEN_PIPELINE_ERROR
+        )
+    except NameError:
+        owned_frozen_scope_input = False
     return _pipeline_frontend_worker_execution.run_codegen_worker(
         manifest_path,
         read_manifest=_read_python_frontend_worker_manifest,
@@ -3178,16 +3499,21 @@ def run_python_multi_codegen_worker(manifest_path: str) -> int:
         safe_exception_text=_safe_exception_text,
         write_worker_error=_write_python_frontend_worker_error,
         pipeline_error=PyPipelineError,
+        owned_frozen_scope_input=owned_frozen_scope_input,
     )
 
 
 _run_python_frontend_worker_commands = (
     _pipeline_frontend_workers.run_worker_commands
 )
+_run_python_frontend_weighted_worker_commands = (
+    _pipeline_frontend_workers.run_weighted_worker_commands
+)
 
 
 _PRELOAD_DELTA_MIN_ROOTS = 16
 _PRELOAD_DELTA_ROOTS_PER_CHUNK = 8
+_OWNED_PRELOAD_DELTA_EXPORT_WRITER = _write_native_exports_wire
 
 
 def _build_unique_external_class_preload_index(native_exports, work_dir=""):
@@ -3254,59 +3580,72 @@ def _build_unique_external_class_preload_index(native_exports, work_dir=""):
 
 def _preload_deltas_in_workers(native_exports, roots, prefix, jobs, work_dir):
     from pcc.frontends.python.preload_delta_worker import WORKER_ARG, read_result
+    from pcc.frontends.python.type_infer import (
+        _preload_worker_class_export_surface, preload_class_export_surface,
+    )
+    from pcc.frontends.python.worker_process_pool import ResourceObservationScope
 
     # pcc1 compiles tempfile and shutil as CPython modules, so a function
     # calling them becomes a raising no-libpython stub there; os only.
     state = os.path.join(work_dir, "preload_deltas")
     os.makedirs(state, exist_ok=True)
     created = []
-    try:
-        exports_path = os.path.join(state, "exports.json")
-        created.append(exports_path)
-        _write_native_exports_wire(exports_path, native_exports, {})
-        width = max(1, min(jobs, len(roots)))
-        commands = []
-        outputs = []
-        # Changing concurrency must not change a task's retained delta heap.
-        # Contiguous fixed-size shards preserve root order on collection.
-        for start in range(0, len(roots), _PRELOAD_DELTA_ROOTS_PER_CHUNK):
-            index = start // _PRELOAD_DELTA_ROOTS_PER_CHUNK
-            chunk = roots[start:start + _PRELOAD_DELTA_ROOTS_PER_CHUNK]
-            roots_path = os.path.join(state, "roots_" + str(index) + ".txt")
-            out_path = os.path.join(state, "deltas_" + str(index) + ".json")
-            created.append(roots_path)
-            created.append(out_path)
-            created.append(out_path + ".partial")
-            created.append(out_path + ".rss")
-            created.append(out_path + ".rss.tmp")
-            created.append(out_path + ".rss.admission.tsv")
-            with open(roots_path, "w", encoding="utf-8") as stream:
-                stream.write("\n".join(chunk) + "\n")
-            parts = [_shell_quote_arg(part) for part in prefix]
-            parts.append(_shell_quote_arg(WORKER_ARG))
-            parts.append(_shell_quote_arg(exports_path))
-            parts.append(_shell_quote_arg(roots_path))
-            parts.append(_shell_quote_arg(out_path))
-            commands.append(
-                _python_frontend_worker_env_prefix() + " " + _join_strings(parts, " ")
-            )
-            outputs.append(out_path)
-        _run_python_frontend_worker_commands(commands, max_parallel=width)
-        deltas = {}
-        for out_path in outputs:
-            deltas.update(read_result(out_path))
-        for root in roots:
-            if root not in deltas:
-                raise PyPipelineError("preload delta workers omitted root " + root)
-        return deltas
-    finally:
-        for path in created:
-            if os.path.isfile(path):
-                os.unlink(path)
+    with ResourceObservationScope(state):
         try:
-            os.rmdir(state)
-        except OSError:
-            pass
+            exports_path = os.path.join(state, "exports.json")
+            created.append(exports_path)
+            # Only the owned private worker transport may omit class
+            # metadata not read by the preload resolver. Preserve the
+            # complete class records for alternate writer callbacks.
+            if _write_native_exports_wire is _OWNED_PRELOAD_DELTA_EXPORT_WRITER:
+                worker_exports = _preload_worker_class_export_surface(native_exports)
+            else:
+                worker_exports = preload_class_export_surface(native_exports)
+            _write_native_exports_wire(exports_path, worker_exports, {}, annotate_descendants=False)
+            worker_exports = None
+            width = max(1, min(jobs, len(roots)))
+            commands = []
+            outputs = []
+            # Changing concurrency must not change a task's retained delta heap.
+            # Contiguous fixed-size shards preserve root order on collection.
+            for start in range(0, len(roots), _PRELOAD_DELTA_ROOTS_PER_CHUNK):
+                index = start // _PRELOAD_DELTA_ROOTS_PER_CHUNK
+                chunk = roots[start:start + _PRELOAD_DELTA_ROOTS_PER_CHUNK]
+                roots_path = os.path.join(state, "roots_" + str(index) + ".txt")
+                out_path = os.path.join(state, "deltas_" + str(index) + ".json")
+                created.append(roots_path)
+                created.append(out_path)
+                created.append(out_path + ".partial")
+                created.append(out_path + ".rss")
+                created.append(out_path + ".rss.tmp")
+                created.append(out_path + ".rss.admission.tsv")
+                with open(roots_path, "w", encoding="utf-8") as stream:
+                    stream.write("\n".join(chunk) + "\n")
+                parts = [_shell_quote_arg(part) for part in prefix]
+                parts.append(_shell_quote_arg(WORKER_ARG))
+                parts.append(_shell_quote_arg(exports_path))
+                parts.append(_shell_quote_arg(roots_path))
+                parts.append(_shell_quote_arg(out_path))
+                commands.append(
+                    _python_frontend_worker_env_prefix() + " " + _join_strings(parts, " ")
+                )
+                outputs.append(out_path)
+            _run_python_frontend_worker_commands(commands, max_parallel=width)
+            deltas = {}
+            for out_path in outputs:
+                deltas.update(read_result(out_path))
+            for root in roots:
+                if root not in deltas:
+                    raise PyPipelineError("preload delta workers omitted root " + root)
+            return deltas
+        finally:
+            for path in created:
+                if os.path.isfile(path):
+                    os.unlink(path)
+            try:
+                os.rmdir(state)
+            except OSError:
+                pass
 
 
 def _build_python_frontend_shared_exports_parallel(
@@ -3318,7 +3657,6 @@ def _build_python_frontend_shared_exports_parallel(
     *,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     max_parallel: int,
@@ -3328,6 +3666,12 @@ def _build_python_frontend_shared_exports_parallel(
     profile: Optional[dict] = None,
     module_dependency_map=None,
 ) -> str:
+    owned_summary_wire = (
+        _closed_world_vthread_effect_export_surface is _OWNED_VTHREAD_EFFECT_EXPORT_SURFACE
+        and _write_native_exports_wire is _OWNED_VTHREAD_EFFECT_EXPORT_WRITER
+        and _read_native_exports_wire is _OWNED_VTHREAD_EFFECT_EXPORT_READER
+        and _build_closed_world_vthread_effect_summary is _OWNED_VTHREAD_EFFECT_SUMMARY_BUILDER
+    )
     return _pipeline_frontend_parallel.build_shared_exports(
         tmp,
         src_paths,
@@ -3336,7 +3680,6 @@ def _build_python_frontend_shared_exports_parallel(
         worker_prefix,
         entry_module=entry_module,
         sibling_inits=sibling_inits,
-        libpython_mode=libpython_mode,
         ir_scaffold_mode=ir_scaffold_mode,
         verbose=verbose,
         max_parallel=max_parallel,
@@ -3376,7 +3719,13 @@ def _build_python_frontend_shared_exports_parallel(
             _annotate_closed_world_vthread_effect_summaries
         ),
         vthread_effect_export_surface=(
-            _closed_world_vthread_effect_export_surface
+            _summary_worker_export_surface
+            if owned_summary_wire
+            else _closed_world_vthread_effect_export_surface
+        ),
+        write_effect_exports_wire=(
+            _vthread_effect_summary_wire.write_effect_exports
+            if owned_summary_wire else None
         ),
         derived_class_map=_closed_world_derived_class_map,
         write_native_exports_wire=_write_native_exports_wire,
@@ -3392,12 +3741,12 @@ def _compile_python_multi_codegen_parallel(
     jobs: int,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     profile: Optional[dict] = None,
     artifact_dir: str = "",
     coordinator_timing=None,
+    closed_young_proof=None,
 ) -> Optional[
     tuple[
         list[tuple[str, str]],
@@ -3415,11 +3764,11 @@ def _compile_python_multi_codegen_parallel(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
             artifact_dir=artifact_dir,
+            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             compile_uncached=_compile_python_multi_codegen_parallel_uncached,
@@ -3442,11 +3791,11 @@ def _compile_python_multi_codegen_parallel(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
             artifact_dir=artifact_dir,
+            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             compile_uncached=_compile_python_multi_codegen_parallel_uncached,
@@ -3578,13 +3927,13 @@ def _compile_python_multi_codegen_parallel_uncached(
     jobs: int,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     profile: Optional[dict] = None,
     action_cache_plan=None,
     artifact_dir: str = "",
     coordinator_timing=None,
+    closed_young_proof=None,
 ) -> Optional[
     tuple[
         list[tuple[str, str]],
@@ -3600,10 +3949,17 @@ def _compile_python_multi_codegen_parallel_uncached(
     )
     worker_prefix = _python_frontend_worker_command_prefix()
     module_dependency_map = None
-    if len(worker_prefix) == 1 and _is_native_worker_executable(worker_prefix[0]):
+    if str(os.environ.get("PCC_HOST_CODEGEN_BATCH", "") or "").strip() != "2":
         # The export workers already own one complete lifted AST each. They
         # populate this shared map from those ASTs inside build_shared_exports;
-        # avoid a second textual import scan in the pcc1 coordinator.
+        # avoid a second textual import scan in the coordinator. The map
+        # selects the indexed export file, from which each single-module
+        # codegen worker, host or pcc1, decodes only its root's dependency
+        # closure. A host worker used to decode the whole graph: 1.5 of the
+        # 2.2 s CPU of a small Stage1 worker, in each of 622 workers, while
+        # the median closure is 6% of the graph. It also gave host and pcc1
+        # workers different views of one exports file. A host batch of two
+        # (PCC_HOST_CODEGEN_BATCH=2) still reads the full graph.
         module_dependency_map = {}
     if coordinator_timing is None:
         return _pipeline_frontend_parallel.compile_parallel_uncached(
@@ -3612,12 +3968,12 @@ def _compile_python_multi_codegen_parallel_uncached(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
             action_cache_plan=action_cache_plan,
             artifact_dir=artifact_dir,
+            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             chunk_count_for_workers=_python_frontend_codegen_chunk_count,
@@ -3650,12 +4006,12 @@ def _compile_python_multi_codegen_parallel_uncached(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
             action_cache_plan=action_cache_plan,
             artifact_dir=artifact_dir,
+            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             chunk_count_for_workers=_python_frontend_codegen_chunk_count,
@@ -3684,36 +4040,12 @@ def _compile_python_multi_codegen_parallel_uncached(
         )
 
 
-_COMPILED_MODULE_IMPORT_PREFIXES = (
-    "@.pcc.compiled.mod.",
-    "@.pcc.compiled.ensure.",
+# The compiled-module import globals and their scan live in
+# compiled_module_imports, which the frontend workers share.
+_COMPILED_MODULE_IMPORT_PREFIXES = tuple(
+    "@" + prefix for prefix in _compiled_module_imports.COMPILED_MODULE_IMPORT_GLOBAL_PREFIXES
 )
-
-
-def _compiled_module_import_targets(ir_text: str) -> list:
-    """Module names named by native compiled-module imports in ``ir_text``.
-
-    A plain scan rather than a regex: ``pipeline`` is in the self-host
-    closure and has no ``re`` import, and adding one to read two fixed
-    prefixes would put a regex dependency on the compiler's own hot path.
-    """
-    out: list = []
-    for prefix in _COMPILED_MODULE_IMPORT_PREFIXES:
-        start = ir_text.find(prefix)
-        while start >= 0:
-            cursor = start + len(prefix)
-            end = cursor
-            while end < len(ir_text):
-                ch = ir_text[end]
-                if ch == "." or ch == "_" or ch.isalnum():
-                    end += 1
-                    continue
-                break
-            name = ir_text[cursor:end]
-            if name and name not in out:
-                out.append(name)
-            start = ir_text.find(prefix, end)
-    return out
+_compiled_module_import_targets = _compiled_module_imports.compiled_module_import_targets
 
 
 def _check_compiled_module_imports_are_in_closure(
@@ -3732,24 +4064,39 @@ def _check_compiled_module_imports_are_in_closure(
     its provider, and ``pcc/frontends/c/codegen/c_codegen`` imports
     ``contextmanager``/``nullcontext`` as values at module scope.
     """
-    if not module_names:
-        return
-    available = set(module_names)
-    missing = []
-    for target in _compiled_module_import_targets(ir_text):
-        if target in available or target in missing:
-            continue
-        missing.append(target)
-    if missing:
-        raise PyPipelineError(
-            "module "
-            + mod_name
-            + " imports compiled module(s) missing from the closure: "
-            + ", ".join(sorted(missing))
-            + "; admit the provider (see "
-            + "pipeline_import_policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER)"
-            + " or give the imported names a native lowering"
-        )
+    message = _compiled_module_imports.missing_compiled_module_imports_message(
+        mod_name, _compiled_module_import_targets(ir_text), module_names,
+    )
+    if message:
+        raise PyPipelineError(message)
+
+
+def _release_selfhost_coordinator_lexical_caches(
+    src_paths: list[str], module_names: list[str], entry_module: str,
+    ir_scaffold_mode: str, native_backend: Optional[str], emit_llvm_only: bool,
+    target_triple: Optional[str],
+) -> bool:
+    """Drop dead lexical snapshots only at the owned selfhost CLI boundary."""
+    if (entry_module != "pcc.__main__" or ir_scaffold_mode != "on"
+            or native_backend != "self" or emit_llvm_only or target_triple is not None):
+        return False
+    # The indexed direct route bypasses the later module-action dependency
+    # scan. Other coordinator routes can still consume the lexical caches.
+    direct_assembly = str(
+        os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
+    ).strip().lower() in ("1", "true", "yes", "on")
+    if not direct_assembly:
+        return False
+    try:
+        entry_index = module_names.index(entry_module)
+        entry_path = os.path.realpath(src_paths[entry_index])
+        owned_entry = os.path.realpath(os.path.join(_PCC_DIR, "__main__.py"))
+    except Exception:
+        # This optional memory release must not introduce compile failures.
+        return False
+    if entry_path != owned_entry:
+        return False
+    return _pipeline_import_scan.release_owned_coordinator_lexical_caches()
 
 
 def compile_python_multi(
@@ -3760,7 +4107,6 @@ def compile_python_multi(
     emit_llvm_only: bool = False,
     entry_module: Optional[str] = None,
     module_names=None,
-    libpython_mode: Optional[str] = None,
     ir_scaffold_mode: Optional[str] = None,
     backend: Optional[str] = None,
     target_triple: Optional[str] = None,
@@ -3809,13 +4155,6 @@ def compile_python_multi(
         Raw arguments appended only to the final native linker invocation.
     target_triple:
         Optional explicit target applied consistently to every emitted module.
-
-    The multi-compile API **does not** yet rewrite cross-module
-    imports to extern references — step 2 of the spike plan
-    (``docs/plans/multi-file-compile-spike.md``). Until that
-    lands, imports between passed source files still route through
-    ``py_cpy_import`` and the link pulls libpython. Single-file
-    callers should keep using :func:`compile_python`.
     """
     object_inputs = _admit_python_object_inputs(
         object_inputs, out_path, target_triple, backend, emit_llvm_only,
@@ -3824,7 +4163,6 @@ def compile_python_multi(
         raise PyPipelineError("compile_python_multi requires at least one source file")
     total_start = _profile_begin(profile)
     _profile_counter(profile, "multi_input_files", len(src_paths))
-    libpython_mode = _resolve_libpython_mode(libpython_mode)
     ir_scaffold_mode = _resolve_ir_scaffold_mode(ir_scaffold_mode)
     src_paths = list(src_paths)
     if module_names is None:
@@ -3842,10 +4180,7 @@ def compile_python_multi(
         profile=profile,
     )
     t = _profile_begin(profile)
-    _validate_package_site_no_libpython_abi(
-        src_paths,
-        libpython_mode=libpython_mode,
-    )
+    _validate_package_site_native_abi(src_paths)
     _profile_end(profile, "validate_package_site_abi", t)
     _profile_counter(profile, "multi_files", len(src_paths))
 
@@ -3881,12 +4216,48 @@ def compile_python_multi(
         raise PyPipelineError(
             f"entry_module {entry_module!r} not among module_names " f"{module_names!r}"
         )
+    from pcc.frontends.python.closed_young_closure import (
+        prepare_closed_young_closure,
+        validate_closed_young_closure,
+        closed_young_untyped_module_denial,
+        closed_young_typed_module_denial,
+    )
+
+    closed_young_started = _profile_begin(profile)
+    closed_young_proof = None
+    closed_young_denial = closed_young_terminal_request_denial(
+        emit_llvm_only, False, _normalize_native_backend_name(backend), "none",
+        runtime_archive, object_inputs, link_args, os.environ,
+        target_triple or _pipeline_targets.host_target_triple(),
+    )
+    if not closed_young_denial:
+        for override in (
+            "PCC_STAGE1_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
+            "PCC_INDEXED_HANDOFF_REQUEST", "PCC_DIRECT_INDEXED_SIDECAR",
+            "PCC_HOST_INDEXED_PROCESS_SPLIT",
+        ):
+            if str(os.environ.get(override, "") or "").strip():
+                closed_young_denial = "unverified artifact override: " + override
+                break
+    if not closed_young_denial:
+        closed_young_proof, closed_young_denial = prepare_closed_young_closure(
+            src_paths, module_names, entry_module,
+        )
+    _profile_end(profile, "prepare_closed_young_closure", closed_young_started)
+    _profile_counter(profile, "gc3_closed_young_domain_admitted", int(closed_young_proof is not None))
+    if closed_young_denial:
+        _log(verbose, "GC3 closed young domain denied: " + closed_young_denial)
     # Sibling modules whose top-level code the entry must run before
     # its own body. Use dependency order instead of caller order so a
     # child module never initializes before its imported base module.
     t = _profile_begin(profile)
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module)
     _profile_end(profile, "order_module_inits", t)
+    _coordinator_memory_phase("init-order-returned")
+    _release_selfhost_coordinator_lexical_caches(
+        src_paths, module_names, entry_module,
+        ir_scaffold_mode, native_backend, emit_llvm_only, target_triple,
+    )
     _profile_counter(profile, "before_build_closed_world_context", len(src_paths))
 
     total_ir_bytes_before_passes = 0
@@ -3945,11 +4316,11 @@ def compile_python_multi(
                     jobs=frontend_jobs,
                     entry_module=entry_module,
                     sibling_inits=sibling_inits,
-                    libpython_mode=libpython_mode,
                     ir_scaffold_mode=ir_scaffold_mode,
                     verbose=verbose,
                     profile=profile,
                     artifact_dir=direct_native_object_dir,
+                    closed_young_proof=closed_young_proof,
                 )
             else:
                 parallel_codegen_result = _compile_python_multi_codegen_parallel(
@@ -3958,11 +4329,11 @@ def compile_python_multi(
                     jobs=frontend_jobs,
                     entry_module=entry_module,
                     sibling_inits=sibling_inits,
-                    libpython_mode=libpython_mode,
                     ir_scaffold_mode=ir_scaffold_mode,
                     verbose=verbose,
                     profile=profile,
                     artifact_dir=direct_native_object_dir,
+                    closed_young_proof=closed_young_proof,
                     coordinator_timing=coordinator_timing,
                 )
         except Exception:
@@ -4043,6 +4414,12 @@ def compile_python_multi(
                     source = f.read()
                 ast_mod = _parse_and_lift(source, src, mod_name)
                 _profile_end(profile, "multi_parse_and_lift", t, mod_name)
+            if closed_young_proof is not None:
+                denial = closed_young_untyped_module_denial(
+                    closed_young_proof, ast_mod, src,
+                )
+                if denial:
+                    raise PyPipelineError("closed young untyped module changed: " + denial)
             if _module_imports_pcc_native_extension(
                 ast_mod,
                 native_modules=module_names,
@@ -4065,6 +4442,7 @@ def compile_python_multi(
                         ast_mod,
                         mod_name,
                     ),
+                    own_exports=native_exports.get(mod_name),
                 )
             except Exception as exc:
                 raise PyPipelineError(
@@ -4074,13 +4452,8 @@ def compile_python_multi(
             if verbose:
                 _log(verbose, "codegen " + mod_name)
             try:
-                codegen = _L1CodeGen(
-                    typed_mod,
-                    (libpython_mode == "on"),
-                    ir_scaffold_mode,
-                )
-                codegen._strict_no_libpython = libpython_mode == "off"
-                codegen._prefer_native_callable_values = libpython_mode == "off"
+                codegen = _L1CodeGen(typed_mod, False, ir_scaffold_mode)
+                codegen._prefer_native_callable_values = True
                 codegen._module_source_path = os.path.abspath(src)
                 codegen._target_triple = target_triple or ""
                 if target_triple:
@@ -4101,6 +4474,16 @@ def compile_python_multi(
                 codegen._skip_program_main = not is_entry
                 prep_step = "sibling_module_inits"
                 codegen._sibling_module_inits = sibling_inits
+                codegen._program_module_names = set(module_names)
+                if closed_young_proof is not None:
+                    denial = closed_young_typed_module_denial(
+                        closed_young_proof, typed_mod, src,
+                    )
+                    if denial:
+                        raise PyPipelineError("closed young typed module changed: " + denial)
+                    codegen._closed_young_closure = closed_young_proof
+                    if is_entry:
+                        codegen._closed_young_domain_input = typed_mod
                 # Preserve the baseline native export registry and add cross-module
                 # exports from other files, excluding this module to avoid
                 # sibling self-reference during multi-file inference/linking.
@@ -4117,6 +4500,9 @@ def compile_python_multi(
                         codegen_exports[k] = v
                 prep_step = "store_exports"
                 codegen._native_module_exports = codegen_exports
+                codegen._own_class_descendant_facts = own_class_descendant_facts(
+                    native_exports.get(mod_name)
+                )
                 codegen._native_function_object_exports = (
                     _closed_world_function_object_exports(native_exports, mod_name)
                 )
@@ -4145,84 +4531,87 @@ def compile_python_multi(
                     "codegen[" + mod_name + "]: " + type(exc).__name__ + ": " + str(exc)
                 ) from exc
             _profile_end(profile, "multi_codegen_layer1", t, mod_name)
-            if libpython_mode == "off" and _ir_needs_libpython(ir_text):
-                any_needs_libpython = _finalize_libpython_mode(
-                    detected=True,
-                    mode=libpython_mode,
-                    context="multi-file compile",
-                    reasons=[
-                        "module "
-                        + mod_name
-                        + " generated IR still calls py_cpy_* helpers"
-                    ],
-                )
-                if mod_name not in libpython_modules:
-                    libpython_modules.append(mod_name)
+            _reject_cpython_bridge_calls(ir_text, "module " + mod_name)
             _check_compiled_module_imports_are_in_closure(
                 mod_name, ir_text, module_names
             )
             total_ir_bytes_before_passes += len(ir_text)
             module_ir_texts.append((mod_name, ir_text))
+    if closed_young_proof is not None:
+        denial = validate_closed_young_closure(
+            closed_young_proof, src_paths, module_names, entry_module,
+        )
+        if denial:
+            _remove_direct_native_object_dir(direct_native_object_dir)
+            raise PyPipelineError("closed young source closure changed before link: " + denial)
     if module_direct_artifacts is None and module_native_object_paths is None:
         _remove_direct_native_object_dir(direct_native_object_dir)
         direct_native_object_dir = ""
     if module_direct_artifacts is not None:
-        if emit_llvm_only:
-            raise PyPipelineError(
-                "direct indexed artifact mode cannot satisfy emit_llvm_only"
-            )
-        if native_backend != "self":
-            raise PyPipelineError(
-                "direct indexed artifact mode requires the self backend"
-            )
-        if libpython_mode != "off" or any_needs_libpython:
-            raise PyPipelineError(
-                "direct indexed artifact mode requires no-libpython"
-            )
-        _reject_mixed_extension_object_models(
-            needs_libpython=False,
-            needs_native_extension_exports=any_needs_native_extension_exports,
-        )
-        runtime_started = 0
-        if coordinator_timing is not None:
-            runtime_started = coordinator_timing.begin("runtime_verify")
-        if runtime_archive is not None:
-            runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
-        elif str(os.environ.get(_PY_RUNTIME_ARCHIVE_ENV, "") or "").strip():
-            runtime = _ensure_runtime(verbose, needs_libpython=False, target_triple=target_triple)
-        else:
-            runtime = _ensure_runtime_without_direct_indexed_env(verbose, target_triple=target_triple)
-        if coordinator_timing is not None:
-            coordinator_timing.complete("runtime_verify", runtime_started)
-        _validate_stage1_checkpoint_link(
-            module_direct_artifacts, runtime, any_needs_libpython,
-            any_needs_native_extension_exports, total_ir_bytes_before_passes,
-        )
-        assembly_count = 0
-        native_count = 0
-        assembly_bytes = 0
-        native_bytes = 0
-        for _module_name, kind, artifact_path in module_direct_artifacts:
-            if kind == "ASM":
-                assembly_count += 1
-                assembly_bytes += os.path.getsize(artifact_path)
-            elif kind == "PCO":
-                native_count += 1
-                native_bytes += os.path.getsize(artifact_path)
-            else:
-                raise PyPipelineError(
-                    "unknown direct indexed artifact kind: " + str(kind)
-                )
-        _profile_counter(profile, "multi_direct_assembly_modules", assembly_count)
-        _profile_counter(profile, "multi_direct_assembly_bytes", assembly_bytes)
-        _profile_counter(profile, "multi_direct_native_object_modules", native_count)
-        _profile_counter(profile, "multi_direct_native_object_bytes", native_bytes)
-        _profile_counter(
-            profile,
-            "multi_direct_ir_text_bytes",
-            sum(len(ir_text) for _module_name, ir_text in module_ir_texts),
-        )
+        # A deferred-link request transfers these inputs only after the
+        # publisher returns; validation/runtime failures still own cleanup.
+        direct_link_completed = False
         try:
+            if emit_llvm_only:
+                raise PyPipelineError(
+                    "direct indexed artifact mode cannot satisfy emit_llvm_only"
+                )
+            if native_backend != "self":
+                raise PyPipelineError(
+                    "direct indexed artifact mode requires the self backend"
+                )
+            _reject_cpython_bridge_modules(
+                any_needs_libpython, libpython_modules, "the program (direct indexed artifact mode)",
+            )
+            runtime_started = 0
+            if coordinator_timing is not None:
+                runtime_started = coordinator_timing.begin("runtime_verify")
+            if runtime_archive is not None:
+                runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
+            elif str(os.environ.get(_PY_RUNTIME_ARCHIVE_ENV, "") or "").strip():
+                runtime = _ensure_runtime(verbose, target_triple=target_triple)
+            else:
+                runtime = _ensure_runtime_without_direct_indexed_env(verbose, target_triple=target_triple)
+            if coordinator_timing is not None:
+                coordinator_timing.complete("runtime_verify", runtime_started)
+            _validate_stage1_checkpoint_link(
+                module_direct_artifacts, runtime,
+                any_needs_native_extension_exports, total_ir_bytes_before_passes,
+            )
+            stage2_checkpoint_root = str(os.environ.get("PCC_STAGE2_CHECKPOINT_DIR", "") or "")
+            if stage2_checkpoint_root:
+                from pcc.frontends.python.pipeline_stage2_checkpoint import verify_link as verify_stage2_checkpoint_link
+                if os.path.abspath(str(out_path)) != os.environ.get("PCC_STAGE2_CHECKPOINT_PROGRAM"):
+                    raise PyPipelineError("Stage2 checkpoint output identity differs")
+                verify_stage2_checkpoint_link(
+                    stage2_checkpoint_root, str(os.environ.get("PCC_STAGE2_CHECKPOINT_BUILD")),
+                    module_direct_artifacts, runtime, any_needs_native_extension_exports,
+                    total_ir_bytes_before_passes,
+                )
+            assembly_count = 0
+            native_count = 0
+            assembly_bytes = 0
+            native_bytes = 0
+            for _module_name, kind, artifact_path in module_direct_artifacts:
+                if kind == "ASM":
+                    assembly_count += 1
+                    assembly_bytes += os.path.getsize(artifact_path)
+                elif kind == "PCO":
+                    native_count += 1
+                    native_bytes += os.path.getsize(artifact_path)
+                else:
+                    raise PyPipelineError(
+                        "unknown direct indexed artifact kind: " + str(kind)
+                    )
+            _profile_counter(profile, "multi_direct_assembly_modules", assembly_count)
+            _profile_counter(profile, "multi_direct_assembly_bytes", assembly_bytes)
+            _profile_counter(profile, "multi_direct_native_object_modules", native_count)
+            _profile_counter(profile, "multi_direct_native_object_bytes", native_bytes)
+            _profile_counter(
+                profile,
+                "multi_direct_ir_text_bytes",
+                sum(len(ir_text) for _module_name, ir_text in module_ir_texts),
+            )
             link_started = 0
             if coordinator_timing is not None:
                 link_started = coordinator_timing.begin("artifact_link")
@@ -4232,13 +4621,13 @@ def compile_python_multi(
                     out_path,
                     runtime,
                     verbose,
-                    needs_libpython=False,
                     needs_native_extension_exports=(
                         any_needs_native_extension_exports
                     ),
                     extra_link_inputs=object_inputs,
                     extra_link_args=tuple(link_args),
                     profile=profile,
+                    target_triple=target_triple,
                 )
             else:
                 _link_with_self_backend_direct_artifacts(
@@ -4246,7 +4635,6 @@ def compile_python_multi(
                     out_path,
                     runtime,
                     verbose,
-                    needs_libpython=False,
                     needs_native_extension_exports=(
                         any_needs_native_extension_exports
                     ),
@@ -4254,11 +4642,13 @@ def compile_python_multi(
                     extra_link_args=tuple(link_args),
                     profile=profile,
                     coordinator_timing=coordinator_timing,
+                    target_triple=target_triple,
                 )
+            direct_link_completed = True
             if coordinator_timing is not None:
                 coordinator_timing.complete("artifact_link", link_started)
         finally:
-            if not str(
+            if not direct_link_completed or not str(
                 os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or ""
             ).strip():
                 cleanup_started = 0
@@ -4270,62 +4660,63 @@ def compile_python_multi(
         _profile_end(profile, "compile_python_multi_total", total_start)
         return
     if module_native_object_paths is not None:
-        if emit_llvm_only:
-            raise PyPipelineError(
-                "direct indexed native-object mode cannot satisfy emit_llvm_only"
-            )
-        if native_backend != "self":
-            raise PyPipelineError(
-                "direct indexed native-object mode requires the self backend"
-            )
-        if libpython_mode != "off" or any_needs_libpython:
-            raise PyPipelineError(
-                "direct indexed native-object mode requires no-libpython"
-            )
-        _reject_mixed_extension_object_models(
-            needs_libpython=False,
-            needs_native_extension_exports=any_needs_native_extension_exports,
-        )
-        if runtime_archive is not None:
-            runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
-        elif str(os.environ.get(_PY_RUNTIME_ARCHIVE_ENV, "") or "").strip():
-            runtime = _ensure_runtime(verbose, needs_libpython=False, target_triple=target_triple)
-        else:
-            runtime = _ensure_runtime_without_direct_indexed_env(verbose, target_triple=target_triple)
-        _profile_counter(
-            profile,
-            "multi_direct_native_object_modules",
-            len(module_native_object_paths),
-        )
-        _profile_counter(
-            profile,
-            "multi_direct_ir_text_bytes",
-            sum(len(ir_text) for _module_name, ir_text in module_ir_texts),
-        )
-        native_object_bytes = 0
-        for _module_name, native_object_path in module_native_object_paths:
-            native_object_bytes += os.path.getsize(native_object_path)
-        _profile_counter(
-            profile,
-            "multi_direct_native_object_bytes",
-            native_object_bytes,
-        )
+        # The legacy object route delegates to the same deferred publisher.
+        direct_link_completed = False
         try:
+            if emit_llvm_only:
+                raise PyPipelineError(
+                    "direct indexed native-object mode cannot satisfy emit_llvm_only"
+                )
+            if native_backend != "self":
+                raise PyPipelineError(
+                    "direct indexed native-object mode requires the self backend"
+                )
+            _reject_cpython_bridge_modules(
+                any_needs_libpython, libpython_modules, "the program (direct indexed native-object mode)",
+            )
+            if runtime_archive is not None:
+                runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
+            elif str(os.environ.get(_PY_RUNTIME_ARCHIVE_ENV, "") or "").strip():
+                runtime = _ensure_runtime(verbose, target_triple=target_triple)
+            else:
+                runtime = _ensure_runtime_without_direct_indexed_env(verbose, target_triple=target_triple)
+            _profile_counter(
+                profile,
+                "multi_direct_native_object_modules",
+                len(module_native_object_paths),
+            )
+            _profile_counter(
+                profile,
+                "multi_direct_ir_text_bytes",
+                sum(len(ir_text) for _module_name, ir_text in module_ir_texts),
+            )
+            native_object_bytes = 0
+            for _module_name, native_object_path in module_native_object_paths:
+                native_object_bytes += os.path.getsize(native_object_path)
+            _profile_counter(
+                profile,
+                "multi_direct_native_object_bytes",
+                native_object_bytes,
+            )
             _link_with_self_backend_native_objects(
                 module_native_object_paths,
                 out_path,
                 runtime,
                 verbose,
-                needs_libpython=False,
                 needs_native_extension_exports=(
                     any_needs_native_extension_exports
                 ),
                 extra_link_inputs=object_inputs,
                 extra_link_args=tuple(link_args),
                 profile=profile,
+                target_triple=target_triple,
             )
+            direct_link_completed = True
         finally:
-            _remove_direct_native_object_dir(direct_native_object_dir)
+            if not direct_link_completed or not str(
+                os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or ""
+            ).strip():
+                _remove_direct_native_object_dir(direct_native_object_dir)
         _profile_end(profile, "compile_python_multi_total", total_start)
         return
     if module_assembly_texts is not None:
@@ -4337,19 +4728,8 @@ def compile_python_multi(
             raise PyPipelineError(
                 "direct indexed assembly mode requires the self backend"
             )
-        if libpython_mode != "off":
-            raise PyPipelineError(
-                "direct indexed assembly mode currently requires no-libpython"
-            )
-        if any_needs_libpython:
-            raise PyPipelineError(
-                "direct indexed assembly worker reported a libpython dependency"
-            )
-        _reject_mixed_extension_object_models(
-            needs_libpython=False,
-            needs_native_extension_exports=(
-                any_needs_native_extension_exports
-            ),
+        _reject_cpython_bridge_modules(
+            any_needs_libpython, libpython_modules, "the program (direct indexed assembly mode)",
         )
         if runtime_archive is not None:
             runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
@@ -4360,7 +4740,7 @@ def compile_python_multi(
             # PCC_RUNTIME_ARCHIVE.  Preserve the ordinary bundle/provenance
             # checks without entering the auto-build path whose nested compiler
             # must have direct-worker flags stripped.
-            runtime = _ensure_runtime(verbose, needs_libpython=False, target_triple=target_triple)
+            runtime = _ensure_runtime(verbose, target_triple=target_triple)
         else:
             runtime = _ensure_runtime_without_direct_indexed_env(verbose, target_triple=target_triple)
         _profile_counter(
@@ -4381,13 +4761,13 @@ def compile_python_multi(
             out_path,
             runtime,
             verbose,
-            needs_libpython=False,
             needs_native_extension_exports=(
                 any_needs_native_extension_exports
             ),
             extra_link_inputs=object_inputs,
             extra_link_args=tuple(link_args),
             profile=profile,
+            target_triple=target_triple,
         )
         _profile_end(profile, "compile_python_multi_total", total_start)
         return
@@ -4411,7 +4791,6 @@ def compile_python_multi(
             emit_llvm_only=emit_llvm_only,
             backend=backend,
         ),
-        strict_no_libpython=(libpython_mode == "off"),
     )
     _profile_end(profile, "python_ir_pass_pipeline_many", t)
     total_ir_bytes = 0
@@ -4425,12 +4804,7 @@ def compile_python_multi(
             any_needs_libpython = True
             if mod_name not in libpython_modules:
                 libpython_modules.append(mod_name)
-    _profile_end(profile, "libpython_scan", t)
-    if libpython_mode != "off" and any_needs_libpython:
-        module_ir_texts = [
-            (name, _ensure_libpython_main_thread_init(text))
-            for name, text in module_ir_texts
-        ]
+    _profile_end(profile, "cpython_bridge_scan", t)
 
     if emit_llvm_only:
         # Concatenate all IR texts with a separator comment so the
@@ -4455,30 +4829,17 @@ def compile_python_multi(
         return
 
     t = _profile_begin(profile)
-    any_needs_libpython = _finalize_libpython_mode(
-        detected=any_needs_libpython,
-        mode=libpython_mode,
-        context="multi-file compile",
-        reasons=(
-            ["modules: " + ", ".join(libpython_modules)] if libpython_modules else []
-        ),
-    )
-    _reject_mixed_extension_object_models(
-        needs_libpython=any_needs_libpython,
-        needs_native_extension_exports=any_needs_native_extension_exports,
-    )
-    _profile_end(profile, "finalize_libpython_mode", t)
+    _reject_cpython_bridge_modules(any_needs_libpython, libpython_modules, "the program")
+    _profile_end(profile, "native_capability_gate", t)
     if verbose:
         _log(verbose, "native backend: " + str(native_backend))
 
     t = _profile_begin(profile)
     if runtime_archive is not None:
-        runtime = _explicit_runtime_archive(runtime_archive, needs_libpython=any_needs_libpython,
-                                            target_triple=target_triple)
+        runtime = _explicit_runtime_archive(runtime_archive, target_triple=target_triple)
     else:
         runtime = _ensure_runtime(
             verbose,
-            needs_libpython=any_needs_libpython,
             target_triple=target_triple,
         )
     _profile_end(profile, "ensure_runtime", t)
@@ -4518,7 +4879,6 @@ def compile_python_multi(
             out_path,
             runtime,
             verbose,
-            needs_libpython=any_needs_libpython,
             needs_native_extension_exports=any_needs_native_extension_exports,
             extra_link_inputs=object_inputs,
             extra_link_args=tuple(link_args),
@@ -4538,8 +4898,6 @@ def compile_python_multi(
             safe = mod_name.replace(".", "_").replace("-", "_")
             p = str(os.path.join(tmp, safe + ".ll"))
             text = str(text)
-            if native_backend != "self":
-                text = _clang_link_compatible_python_ir(text)
             if verbose:
                 _log(
                     verbose,
@@ -4555,7 +4913,6 @@ def compile_python_multi(
             runtime,
             verbose,
             backend=native_backend,
-            needs_libpython=any_needs_libpython,
             needs_native_extension_exports=any_needs_native_extension_exports,
             extra_link_inputs=object_inputs,
             extra_link_args=tuple(link_args),
@@ -4565,3 +4922,15 @@ def compile_python_multi(
     if verbose:
         _log(verbose, "wrote executable: " + out_path)
     _profile_end(profile, "compile_python_multi_total", total_start)
+
+
+# Register only this fully defined owner before from-imports capture its hooks.
+# Optional diagnostics must not make an otherwise valid owner import fail.
+try:
+    from pcc.diagnostics.wiring import (
+        _install_pipeline_profile as _pcc_install_diagnostics,
+    )
+
+    _pcc_install_diagnostics(sys.modules[__name__])
+except Exception:
+    pass

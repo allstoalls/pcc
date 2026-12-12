@@ -80,7 +80,7 @@ def shapes_ir(tmp_path, monkeypatch):
     output = tmp_path / "moving_owners.ll"
     source.write_text(SHAPES)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   python_library=True, backend="self", libpython_mode="off",
+                   python_library=True, backend="self",
                    ir_scaffold_mode="on")
     return output.read_text()
 
@@ -91,7 +91,7 @@ def test_generator_wrapper_roots_inputs_before_poll_and_reloads_them(shapes_ir):
     assert "gen.arguments.borrowed" in body
     assert re.search(r"%gen.argument.current[^\n]* = load ptr, ptr %gen.argument.slot", body)
     assert body.count("@pcc_gc_frame_enter_lifo") == body.count("@pcc_gc_frame_leave_lifo")
-    assert "@pcc_gc_take_pinned_slot" in body
+    assert "@pcc_gc_take_slot" in body
 
 
 def test_generator_resume_roots_both_owners_and_uses_root_derived_ssa(shapes_ir):
@@ -133,7 +133,7 @@ def test_runtime_saved_exception_stays_pinned_across_callback(tmp_path, monkeypa
     source = Path(__file__).resolve().parents[2] / "pcc/runtime/py" / (module + ".py")
     output = tmp_path / (module + ".ll")
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   python_library=True, backend="self", libpython_mode="off",
+                   python_library=True, backend="self",
                    ir_scaffold_mode="on")
     body = _body(output.read_text(), symbol)
     pin = body.index("@pcc_gc_pin")
@@ -148,7 +148,7 @@ NATIVE_PROGRAM = '''
 import weakref
 from pcc.extern import c_int64, extern
 from pcc.unsafe import load_i32
-step = extern("pcc_gc_step", (c_int64,), c_int64)
+import gc
 metric = extern("pcc_gc_telemetry", (c_int64,), c_int64)
 events = []
 keeper = []
@@ -157,7 +157,7 @@ watched = ValueError("keep")
 def drive():
     index = 0
     while index < 8:
-        step(64)
+        gc.collect()
         index += 1
 
 def values(value):
@@ -285,7 +285,7 @@ def main():
     assert events == [1, 2]
     assert len(keeper) == 1
     exercise_loop_exits()
-    print("moving-owners-ok", metric(45))
+    print("owners-ok")
 main()
 '''
 
@@ -302,7 +302,7 @@ def test_moving_loop_exits_reach_owned_object_emitter(tmp_path, monkeypatch, thr
     output = tmp_path / "moving.ll"
     source.write_text(NATIVE_PROGRAM)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   python_library=True, backend="self", libpython_mode="off",
+                   python_library=True, backend="self",
                    ir_scaffold_mode="on")
     ir_text = output.read_text()
     body = _body(ir_text, "user_moving_exercise_loop_exits")
@@ -322,16 +322,8 @@ def test_native_moving_generator_iterator_and_finalizer_owners(tmp_path, pcc_run
     binary = tmp_path / "moving_owner_execution"
     source.write_text(NATIVE_PROGRAM)
     python_program_compiler(str(source), str(binary), backend="self",
-                            libpython_mode="off", ir_scaffold_mode="on",
+                            ir_scaffold_mode="on",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        environment.pop("LC_ALL", None)
-        run = subprocess.run([str(binary)], capture_output=True, text=True,
-                             timeout=30, env=environment)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stderr == "", (backend, run.stdout, run.stderr)
-        marker, copied = run.stdout.strip().split()
-        assert marker == "moving-owners-ok"
-        if backend == 4:
-            assert int(copied) > 0
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ))
+    assert (run.returncode, run.stdout, run.stderr) == (0, "owners-ok\n", "")

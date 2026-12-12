@@ -5,10 +5,9 @@ Fix exposes ``args`` in the PY_TYPE_EXC getattr branch (``py_obj_ops_dispatch``,
 C + port): the exception stores only args[0] as ``message``, so ``.args`` is
 ``()`` for a no-arg exception (empty/None message) else ``(message,)``.
 
-Documented limitation (message-only storage; shared root with multi-arg
-str(exc)): ``Error(a, b)`` reports ``(a,)`` and ``Error("")`` reports ``()`` —
-capturing args[1:] / an explicit empty-string arg needs a dedicated args-tuple
-field. The common 0-arg / 1-arg forms (tested here) match CPython.
+The 0-arg / 1-arg forms are tested here. Two or more arguments keep the
+whole tuple; test_native_exception_args_storage.py covers them, assigning
+and deleting args, and copies.
 """
 from __future__ import annotations
 
@@ -50,7 +49,7 @@ def test_exception_args_matches_cpython(tmp_path, monkeypatch, runtime_cc):
     src.write_text(PROGRAM, encoding="utf-8")
     compile_python(
         str(src), str(exe),
-        ir_scaffold_mode="on", libpython_mode="off", backend="self",
+        ir_scaffold_mode="on", backend="self",
     )
     cpython = subprocess.run(
         [sys.executable, str(src)], capture_output=True, text=True, timeout=30,

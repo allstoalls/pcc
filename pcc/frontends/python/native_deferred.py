@@ -74,6 +74,74 @@ def _link(output, manifest, runtime, extras):
         raise ValueError("native deferred link produced no executable")
 
 
+def _validated_worker_sidecar(result, index, expected, artifacts):
+    rows = _lines(_file(result, "worker result"))
+    if len(rows) != 1:
+        raise ValueError("native deferred worker must return one module")
+    parts = rows[0].split("\t")
+    if len(parts) < 9 or parts[0] != "OK" or parts[3] != "0" or parts[4] != "0":
+        raise ValueError("native deferred worker failed: " + rows[0])
+    if int(parts[1]) != index:
+        raise ValueError("native deferred result ownership mismatch")
+    sidecars = []
+    marker = 7
+    while marker + 1 < len(parts):
+        if parts[marker] == "PIDX":
+            sidecars.append(parts[marker + 1])
+        marker += 1
+    if len(sidecars) != 1:
+        raise ValueError("native deferred result requires one indexed sidecar")
+    sidecar = _file(sidecars[0], "indexed sidecar")
+    if not sidecar.endswith(".pidx") or not os.path.realpath(sidecar).startswith(artifacts + os.sep):
+        raise ValueError("indexed sidecar is outside the artifact root")
+    if os.path.realpath(sidecar) != os.path.realpath(expected):
+        raise ValueError("native deferred sidecar is not the scheduled PCO input")
+    return sidecar
+
+
+def _reclaim_completed_sidecar(sidecar, packed):
+    # The successful worker already atomically published the object. Keep a
+    # durable identity receipt before unlinking the now-unused reproducible
+    # input, and let the normal owned linker perform all existing validation.
+    from pcc.frontends.python.pipeline_stage1_checkpoint import file_sha256
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.backend.self_backend_target_match import (
+        is_x86_64_linux_triple, is_x86_64_windows_triple,
+        is_aarch64_linux_triple, is_aarch64_darwin_triple,
+    )
+    target = host_target_triple()
+    if os.path.islink(sidecar) or os.path.islink(packed):
+        raise ValueError("deferred PIDX reclamation requires owned ordinary files")
+    with open(packed, "rb") as stream:
+        raw = stream.read()
+    if is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target):
+        from pcc.backend.elf_x86_64 import parse_relocatable
+        obj = parse_relocatable(raw, compact_relocations=True)
+        if obj.machine != (62 if is_x86_64_linux_triple(target) else 183):
+            raise ValueError("deferred packed object target mismatch")
+    elif is_x86_64_windows_triple(target):
+        from pcc.backend.coff_x86_64 import parse_object
+        parse_object(raw)
+    elif is_aarch64_darwin_triple(target):
+        from pcc.backend.native_object import decode_packed_native_object
+        decode_packed_native_object(raw)
+    else:
+        raise ValueError("unsupported deferred PIDX target")
+    input_hash = file_sha256(sidecar)
+    import hashlib
+    output_hash = hashlib.sha256(raw).hexdigest()
+    receipt = sidecar + ".consumed"
+    temporary = receipt + ".tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as stream:
+            stream.write("pcc.deferred-pidx-consumed.v1\n" + input_hash + "\n" + output_hash + "\n")
+        os.replace(temporary, receipt)
+        os.unlink(sidecar)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def _codegen(lines):
     if len(lines) < 12 or lines[11] != "pidx-pco-v1":
         raise ValueError("native deferred codegen requires a v2 indexed plan")
@@ -88,6 +156,19 @@ def _codegen(lines):
         raise ValueError("native deferred codegen plan count mismatch")
     if not os.path.isdir(artifacts):
         raise ValueError("native deferred artifact root is missing")
+    # Optional bounded disk lifecycle for constrained native bootstrap hosts.
+    # Retain the legacy one-pool route unless explicitly requested. Each batch
+    # finishes all workers and validates its complete result inventory before
+    # reclaiming any PIDX; the next batch never races a live reader.
+    batch_raw = str(os.environ.get("PCC_DEFERRED_PIDX_BATCH", "") or "").strip()
+    batch = count
+    reclaim = bool(batch_raw)
+    if reclaim:
+        if not batch_raw.isdigit() or not 1 <= int(batch_raw) <= 32:
+            raise ValueError("invalid native deferred PIDX batch size")
+        batch = int(batch_raw)
+        if str(os.environ.get("PCC_DEBUG_SELF_IR_DUMP_DIR", "") or "").strip():
+            raise ValueError("bounded PIDX lifecycle conflicts with input capture")
     manifests = lines[12:]
     results = []
     indices = []
@@ -119,38 +200,29 @@ def _codegen(lines):
         if not os.path.realpath(sidecar).startswith(artifacts + os.sep):
             raise ValueError("indexed sidecar is outside the artifact root")
         packed = sidecar[:-5] + ".pco"
-        for stale in (sidecar, packed):
+        for stale in (sidecar, packed, sidecar + ".consumed"):
             if os.path.isfile(stale):
                 os.unlink(stale)
         expected_sidecars.append(sidecar)
         pco_commands.append(_command(worker, ["--pcc-self-backend-indexed-emit-worker", sidecar, packed, "PCO"]))
-    run_frontend_pco_commands(
-        commands, manifests, pco_commands, expected_sidecars, oversized, jobs,
-    )
     ordered = [""] * count
-    for position in range(count):
-        rows = _lines(_file(results[position], "worker result"))
-        if len(rows) != 1:
-            raise ValueError("native deferred worker must return one module")
-        parts = rows[0].split("\t")
-        if len(parts) < 9 or parts[0] != "OK" or parts[3] != "0" or parts[4] != "0":
-            raise ValueError("native deferred worker failed: " + rows[0])
-        if int(parts[1]) != indices[position]:
-            raise ValueError("native deferred result ownership mismatch")
-        sidecars = []
-        marker = 7
-        while marker + 1 < len(parts):
-            if parts[marker] == "PIDX":
-                sidecars.append(parts[marker + 1])
-            marker += 1
-        if len(sidecars) != 1:
-            raise ValueError("native deferred result requires one indexed sidecar")
-        sidecar = _file(sidecars[0], "indexed sidecar")
-        if not sidecar.endswith(".pidx") or not os.path.realpath(sidecar).startswith(artifacts + os.sep):
-            raise ValueError("indexed sidecar is outside the artifact root")
-        if os.path.realpath(sidecar) != os.path.realpath(expected_sidecars[position]):
-            raise ValueError("native deferred sidecar is not the scheduled PCO input")
-        ordered[indices[position]] = sidecar[:-5] + ".pco"
+    for begin in range(0, count, batch):
+        end = min(count, begin + batch)
+        run_frontend_pco_commands(
+            commands[begin:end], manifests[begin:end], pco_commands[begin:end],
+            expected_sidecars[begin:end], max(0, min(end, oversized) - begin), jobs,
+        )
+        completed_sidecars = []
+        for position in range(begin, end):
+            sidecar = _validated_worker_sidecar(
+                results[position], indices[position], expected_sidecars[position], artifacts,
+            )
+            packed = sidecar[:-5] + ".pco"
+            ordered[indices[position]] = _file(packed, "packed native object")
+            completed_sidecars.append(sidecar)
+        if reclaim:
+            for sidecar in completed_sidecars:
+                _reclaim_completed_sidecar(sidecar, sidecar[:-5] + ".pco")
     with open(manifest, "w", encoding="utf-8") as stream:
         stream.write("pcc.macho-internal-inputs.v1\n" + str(count) + "\n")
         for packed in ordered:

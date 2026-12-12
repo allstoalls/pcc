@@ -1,6 +1,7 @@
 """Text/byte padding preserves dynamically inferred receiver ownership."""
 from __future__ import annotations
 
+import re
 import textwrap
 
 import pytest
@@ -10,7 +11,7 @@ from tests.python.owned_regression_support import (
     assert_reference_program,
     explicit_owned_runtime,
 )
-from tests.python.test_shared_call_binding import _emit
+from tests.python.test_shared_call_binding import _emit, _function
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 
@@ -18,9 +19,14 @@ from tests.python.test_slot_call_subscript_producers import _assert_immediate_pu
 @pytest.mark.parametrize("annotation", ("", ": str", ": bytes", ": bytearray"))
 @pytest.mark.parametrize("site", ("return", "argument", "default", "later-error"))
 def test_padding_result_and_arguments_have_owning_slots(method, annotation, site):
-    expression = "value." + method + "(width(), fill())"
-    prefix = ("def width():\n    return 8\n"
-              "def fill():\n    return b'_'\n"
+    # The native routes serve only operands their contract proves
+    # (text_method_contract): an int width and a fill literal of the
+    # receiver's own family. A dynamic receiver may be either family, so it
+    # pads with the width alone; unproven operands bind the member
+    # (test_unproven_padding_operands_bind_the_member).
+    fill = {"": "", ": str": ", '_'", ": bytes": ", b'_'", ": bytearray": ", b'_'"}[annotation]
+    expression = "value." + method + "(width()" + fill + ")"
+    prefix = ("def width() -> int:\n    return 8\n"
               "def later():\n    raise ValueError('later')\n"
               "def take(*, value, later=None, **extras):\n    return value\n")
     if site == "return":
@@ -36,14 +42,36 @@ def test_padding_result_and_arguments_have_owning_slots(method, annotation, site
     assert "strict.nolib.stub" not in text
     assert "@py_index_i64_checked_slots(" in text
     if not annotation:
+        # Any other receiver loads its method; nothing is bound for one call.
         assert "padding.generic" in text
-        assert "padding.invoke" in text
-        assert "@py_obj_getattr(" in text
+        assert "padding.method" in text
+        assert "@py_obj_load_method(" in text
+        _assert_immediate_publication(text, "py_obj_call_loaded_method")
+
+
+@pytest.mark.parametrize("annotation", ("", ": str", ": bytes", ": bytearray"))
+def test_unproven_padding_operands_bind_the_member(annotation):
+    # width() declares no type and fill() is no literal, so no native route
+    # may trust them: the call binds the receiver's own member, which takes
+    # width through __index__ and checks fill with CPython's errors. A
+    # dynamic receiver loads its method and publishes the result at once; a
+    # typed one binds the member and its slot call writes the output root.
+    body = _function(_emit("def width():\n    return 8\ndef fill():\n    return b'_'\n"
+                           "def probe(value" + annotation + "):\n"
+                           "    return value.ljust(width(), fill())\n"))
+    assert "@py_bytes_ljust(" not in body and "@py_str_ljust(" not in body
+    if annotation:
+        assert "@py_obj_getattr(" in body and "@py_obj_call_slots(" in body
+    else:
+        assert "@py_obj_load_method(" in body
+        _assert_immediate_publication(body, "py_obj_call_loaded_method")
 
 
 def test_archive_padding_retains_dynamic_encode_result():
     # This is the original archive member's loop shape: the iteration loses
-    # field's string type, so encode() and ljust() both infer DynType.
+    # field's string type, so encode() and ljust() both infer DynType. The
+    # zip() width is unproven too, so ljust binds the receiver's member: the
+    # loaded method's result is published before the encoded receiver retires.
     text = _emit('''def probe(name: str, payload: bytes):
     fields = (name, "0", "0", "0", "100644", str(len(payload)))
     widths = (16, 12, 6, 6, 8, 10)
@@ -53,9 +81,9 @@ def test_archive_padding_retains_dynamic_encode_result():
         header += value.ljust(width)
     return header
 ''')
-    _assert_immediate_publication(text, "py_bytes_ljust")
-    _assert_immediate_publication(text, "py_str_ljust")
-    assert "padding.generic" in text
+    body = _function(text)
+    assert "@py_obj_load_method(" in body
+    _assert_immediate_publication(body, "py_obj_call_loaded_method")
 
 
 def test_section_padding_retains_dynamic_chained_receiver():
@@ -67,9 +95,11 @@ def probe(sections):
         result.append(take(value=name.encode().ljust(8, b"\\0")))
     return result
 ''')
-    _assert_immediate_publication(text, "py_bytes_ljust")
-    _assert_immediate_publication(text, "py_str_ljust")
-    assert "padding.generic" in text
+    # The chained receiver is dynamic and the call has a fill, which the
+    # native bytes helper does not validate: the receiver's member binds it.
+    body = _function(text)
+    assert "@py_obj_load_method(" in body
+    _assert_immediate_publication(body, "py_obj_call_loaded_method")
 
 
 PROGRAM = textwrap.dedent('''\
@@ -170,10 +200,16 @@ def test_padding_program_reference(tmp_path):
 
 
 def test_padding_program_owned_lowering():
+    # Every padding call in PROGRAM has an operand its contract cannot prove
+    # (a Width object, a fill() result, a zip() width), so each binds the
+    # receiver's member and publishes the loaded result before any input
+    # owner retires. test_padding_program_reference and _native run them.
     text = _emit(PROGRAM)
-    for family in ("bytes", "str"):
-        for method in ("ljust", "rjust"):
-            _assert_immediate_publication(text, "py_" + family + "_" + method)
+    for symbol in ("left", "right", "bad"):
+        body = _function(text, "user_binding_" + symbol)
+        assert not re.search(r"\bcall\b[^\n]*@py_(?:bytes|str)_[lr]just\(", body)
+        assert "@py_obj_load_method(" in body
+        _assert_immediate_publication(body, "py_obj_call_loaded_method")
 
 
 def test_padding_helper_native_export_and_caller_signature():

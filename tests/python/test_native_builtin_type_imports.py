@@ -1,7 +1,17 @@
+"""Builtin types as native values: imports, identity and metadata.
+
+A builtin type reads ``__module__`` and ``__qualname__`` from its name, as
+CPython reads a static type's from tp_name: the part before the last dot is
+the module ("re.Match" is Match in re) and a name without one is in builtins;
+``__name__`` is the part after the dot. Natively only slice, range and the
+lazy iterator types answered; int, str, ValueError, NoneType and every other
+builtin type raised AttributeError, and re.Match's ``__name__`` was "re.Match".
+"""
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -40,7 +50,6 @@ def test_builtin_type_imports_are_native_without_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(source),
             "-o",
@@ -88,7 +97,6 @@ def test_super_type_value_is_stable_and_hashable_without_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(source),
             "-o",
@@ -109,3 +117,111 @@ def test_super_type_value_is_stable_and_hashable_without_libpython(tmp_path):
     )
     assert run_result.returncode == 0, run_result.stderr
     assert run_result.stdout.splitlines() == ["True", "registered", "True", "0"]
+
+
+METADATA_PROGRAM = """
+import sys
+import re
+from abc import ABC
+
+
+def check(label, fn):
+    try:
+        print(label, fn())
+    except Exception as error:
+        print(label, "EXC", type(error).__name__, error)
+
+
+TYPES = (int, str, bytes, bytearray, float, complex, bool, list, tuple, dict, set,
+         object, type, range, slice, map, filter, zip, enumerate, reversed, memoryview,
+         property, staticmethod, classmethod, super, BaseException, Exception, ValueError,
+         KeyError, StopIteration, type(None), type(len), type(lambda: 0), type(iter([])))
+for t in TYPES:
+    check(t.__name__, lambda t=t: (t.__module__, t.__qualname__))
+
+
+class User:
+    class Inner:
+        pass
+
+
+def f():
+    class Local:
+        pass
+    return Local
+
+
+check("user", lambda: (User.__module__, User.__qualname__, User.Inner.__qualname__, f().__qualname__))
+check("instance", lambda: ((5).__class__.__module__, "x".__class__.__qualname__))
+check("repr", lambda: (repr(int), repr(ValueError), repr(type(None)), repr(User)))
+check("abc", lambda: (ABC.__module__, ABC.__qualname__, ABC.__name__, repr(ABC)))
+check("stdout", lambda: (type(sys.stdout).__module__, type(sys.stdout).__qualname__, type(sys.stdout).__name__))
+check("pattern", lambda: (type(re.compile("a")).__module__, type(re.compile("a")).__qualname__, repr(type(re.compile("a")))))
+MATCH = re.match("a", "a")
+check("match", lambda: (type(MATCH).__module__, type(MATCH).__name__))
+check("method", lambda: (type([].append).__module__, type([].append).__name__))
+check("nonetype", lambda: (type(None).__module__, repr(type(None)), repr(type(NotImplemented)), type(...).__name__))
+check("exc-instance", lambda: (ValueError("x").__class__.__module__, OSError.__qualname__, StopAsyncIteration.__module__))
+"""
+
+METADATA_EXPECTED = (
+    "int ('builtins', 'int')\n"
+    "str ('builtins', 'str')\n"
+    "bytes ('builtins', 'bytes')\n"
+    "bytearray ('builtins', 'bytearray')\n"
+    "float ('builtins', 'float')\n"
+    "complex ('builtins', 'complex')\n"
+    "bool ('builtins', 'bool')\n"
+    "list ('builtins', 'list')\n"
+    "tuple ('builtins', 'tuple')\n"
+    "dict ('builtins', 'dict')\n"
+    "set ('builtins', 'set')\n"
+    "object ('builtins', 'object')\n"
+    "type ('builtins', 'type')\n"
+    "range ('builtins', 'range')\n"
+    "slice ('builtins', 'slice')\n"
+    "map ('builtins', 'map')\n"
+    "filter ('builtins', 'filter')\n"
+    "zip ('builtins', 'zip')\n"
+    "enumerate ('builtins', 'enumerate')\n"
+    "reversed ('builtins', 'reversed')\n"
+    "memoryview ('builtins', 'memoryview')\n"
+    "property ('builtins', 'property')\n"
+    "staticmethod ('builtins', 'staticmethod')\n"
+    "classmethod ('builtins', 'classmethod')\n"
+    "super ('builtins', 'super')\n"
+    "BaseException ('builtins', 'BaseException')\n"
+    "Exception ('builtins', 'Exception')\n"
+    "ValueError ('builtins', 'ValueError')\n"
+    "KeyError ('builtins', 'KeyError')\n"
+    "StopIteration ('builtins', 'StopIteration')\n"
+    "NoneType ('builtins', 'NoneType')\n"
+    "builtin_function_or_method ('builtins', 'builtin_function_or_method')\n"
+    "function ('builtins', 'function')\n"
+    "list_iterator ('builtins', 'list_iterator')\n"
+    "user ('__main__', 'User', 'User.Inner', 'f.<locals>.Local')\n"
+    "instance ('builtins', 'str')\n"
+    "repr (\"<class 'int'>\", \"<class 'ValueError'>\", \"<class 'NoneType'>\", \"<class '__main__.User'>\")\n"
+    "abc ('abc', 'ABC', 'ABC', \"<class 'abc.ABC'>\")\n"
+    "stdout ('_io', 'TextIOWrapper', 'TextIOWrapper')\n"
+    "pattern ('re', 'Pattern', \"<class 're.Pattern'>\")\n"
+    "match ('re', 'Match')\n"
+    "method ('builtins', 'builtin_function_or_method')\n"
+    "nonetype ('builtins', \"<class 'NoneType'>\", \"<class 'NotImplementedType'>\", 'ellipsis')\n"
+    "exc-instance ('builtins', 'OSError', 'builtins')\n"
+)
+
+
+def test_builtin_type_module_qualname_and_name_match_cpython(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    src = tmp_path / "builtin_type_metadata.py"
+    exe = tmp_path / "builtin_type_metadata.out"
+    src.write_text(METADATA_PROGRAM)
+    ref = subprocess.run([sys.executable, str(src)], capture_output=True, text=True, timeout=60)
+    assert ref.returncode == 0, ref.stderr
+    assert ref.stdout == METADATA_EXPECTED
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
+    native = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    assert native.returncode == 0, native.stderr
+    assert native.stdout == METADATA_EXPECTED

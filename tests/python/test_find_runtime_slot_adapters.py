@@ -86,7 +86,7 @@ class FindMemory(str_support.StringMemory):
             "_utf8_byte_offset_for_codepoint", "py_str_find_range",
         })
         _load_functions(self.ns, "py_obj_stubs.py", {
-            "_type_of", "_bytes_data", "py_bytes_len", "py_bytes_find_range",
+            "_type_of", "_bytes_data", "_bytearray_length_exact", "py_bytes_len", "py_bytes_find_range",
         })
         _load_functions(self.ns, "py_obj_ops_dispatch.py", {
             "_py_bound_method", "_py_bound_method_entry", "_cstr_append",
@@ -220,7 +220,8 @@ def test_find_bounds_callbacks_remain_owned_during_relocation(receiver, phase):
     assert memory.invoke_find(receiver, needle, Index("start", 2), Index("end", 6)) == ("value", 4)
     assert events == (["start", "end"] if isinstance(receiver, str) else ["start", "end", "needle"])
     if phase not in ("register", "allocation"):
-        assert memory.moves > 0
+        # One collector: the point is reached and moves nothing (item 2 (d)).
+        assert memory.collections > 0 and memory.moves == 0
 
 
 @pytest.mark.parametrize("receiver", (b"abc", bytearray(b"abc"), "abc"))

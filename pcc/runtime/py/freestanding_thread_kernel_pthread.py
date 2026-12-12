@@ -7,6 +7,10 @@ contracts formerly mixed into ``pcc_threads.c``.
 """
 
 __pcc_runtime_port__ = True
+# The layout offsets and masks below are compile-time constants: their uses
+# in the lock, no-park and native-frame paths take immediates instead of
+# loading module variables that share cache lines with lock words.
+__pcc_fold_private_int_constants__ = True
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -19,8 +23,12 @@ from pcc.unsafe import (
     atomic_store_i32,
     atomic_store_i64,
     call_ptr1,
+    call_void_ptr2,
+    capture_gc_registers,
     define_global_i32,
     define_global_i64,
+    define_global_i64_array,
+    define_global_null_ptr_array,
     define_global_ptr_null,
     define_thread_local_i32,
     define_thread_local_ptr_null,
@@ -35,7 +43,10 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     malloc,
+    memcpy,
+    memset,
     null,
+    ptr_add,
     ptr_is_null,
     ptr_to_int,
     stack_alloc,
@@ -49,10 +60,23 @@ from pcc.unsafe import (
 # must come to a safepoint. Set with the stop request and cleared once
 # every other mutator is parked or exited, so the owner's own polls while
 # it holds the world take the fast path.
+#
+# Every poll of every thread reads these two words and only a stop writes
+# them. The world counters after them change whenever a thread parks or
+# blocks, and the words before them belong to whichever module the linker
+# placed there. Keep the poll flags on lines of their own.
+define_global_i64_array(
+    "pcc_thread_stop_flags_isolation_before",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 define_global_i32("pcc_thread_stop_requested", 0)
 # Whether a stopped-world epoch is active, from the request to the resume;
 # registration, blocking leaves and the locked safepoint loop wait on it.
 define_global_i32("pcc_thread_world_stop_py", 0)
+define_global_i64_array(
+    "pcc_thread_stop_flags_isolation_after",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 define_thread_local_i32("pcc_native_thread_identity_token", 0)
 define_thread_local_ptr_null("pcc_tls_thread_id_py")
 # This thread's lock, lease and stop state in one word, so the object-graph
@@ -68,9 +92,21 @@ define_thread_local_ptr_null("pcc_tls_thread_id_py")
 # Only the owning thread reads or writes it.
 define_thread_local_ptr_null("pcc_tls_thread_state_py")
 define_thread_local_i32("pcc_tls_unregister_in_progress_py", 0)
+# 1 while this thread runs under _thread_trampoline, whose exit always
+# reaches pcc_thread_unregister_current. A raw pthread the runtime registers
+# lazily has no such exit, so per-thread state it publishes elsewhere must
+# not outlive its use (py_substrate's exception root).
+define_thread_local_i32("pcc_tls_exit_unregisters_py", 0)
 define_thread_local_ptr_null("pcc_tls_parked_epoch_py")
 define_global_ptr_null("pcc_world_lock_py")
 define_global_ptr_null("pcc_world_cond_py")
+# A stop's owner waits on a condition of its own until every other mutator
+# is parked or exited; parked peers wait on the world condition, for the
+# resume alone. The active pointer names the owner's condition while a stop
+# is held. Both pointers are protected by the world lock; the ready
+# condition lives as long as the world condition.
+define_global_ptr_null("pcc_world_ready_cond_py")
+define_global_ptr_null("pcc_world_active_ready_cond_py")
 define_global_i32("pcc_world_init_state_py", 0)
 define_global_i64("pcc_next_thread_id_py", 1)
 define_global_i64("pcc_live_thread_count_py", 0)
@@ -92,6 +128,28 @@ define_global_i64("pcc_exited_thread_count_py", 0)
 #      registered root and is reloaded after the poll); 0 in runtime code.
 define_global_ptr_null("pcc_thread_records_head_py")
 define_thread_local_ptr_null("pcc_tls_thread_record_py")
+# Enabled only by the tracing prototype before managed allocation. Snapshots
+# include raw runtime locals which precise application stack maps do not own.
+define_global_i32("pcc_thread_conservative_roots_enabled", 0)
+# The handle a native root binding answers when the conservative scan
+# already roots its slots (_native_slots_conservative): nothing is bound.
+define_global_i64("pcc_thread_native_root_stack_handle", 0)
+# Layout of the borrowed, thread-owned descriptor in freestanding_process_main.
+_PROCESS_MAIN_FRAME: int = 0
+_PROCESS_MAIN_LIMIT: int = 8
+pcc_process_main_boundary = extern("pcc_process_main_boundary", (), c_ptr)
+
+_THREAD_OUTERMOST_FRAME: int = 32
+_THREAD_FRAME_RECORD_BYTES: int = 16
+_THREAD_MAX_STACK_SNAPSHOT_BYTES: int = 1073741824
+_THREAD_ROOT_DATA: int = 48
+_THREAD_ROOT_BYTES: int = 56
+_THREAD_ROOT_CAPACITY: int = 64
+_THREAD_LOCAL_ROOT_ARENA: int = 72
+_THREAD_ROOT_REGISTERS: int = 80
+_THREAD_ROOT_REGISTER_BYTES: int = 128
+_THREAD_NATIVE_FRAME_HEAD: int = 208
+_THREAD_RECORD_BYTES: int = 216
 
 # Only contended acquisitions use these cold structures. A context is keyed by
 # the actual lock-word address, not a hash bucket: unrelated lock critical
@@ -110,6 +168,14 @@ _GRAPH_CONTEXT_NEXT: i64 = 8
 _GRAPH_CONTEXT_TAIL: i64 = 16
 _GRAPH_CONTEXT_ALLOCATION: i64 = 24
 _GRAPH_QUEUED_BIT: i64 = 4503599627370496
+
+# Per-object container locks (GC0): one 0/1 word per 128-byte stripe (64
+# stripes, 8 KiB: 512 stripes cost one worker an L1 miss per transaction),
+# chosen by the object's address, so every transaction on one object takes
+# the same word and transactions on unrelated objects rarely share one. A holder sets bit 53 (9007199254740992) of the thread state word
+# next to its no-park level. The state word is a plain int, so the masks
+# below are literals.
+define_global_null_ptr_array("pcc_container_lock_stripes", 1024)
 
 
 pthread_create = extern(
@@ -137,6 +203,7 @@ pcc_gc_thread_unregister_buffers = extern(
     "pcc_gc_thread_unregister_buffers", (), c_void
 )
 py_clear_exception = extern("py_clear_exception", (), c_void)
+py_tls_exc_retire_root = extern("py_tls_exc_retire_root", (), c_void)
 pcc_diagnostics_runtime_log_event_code = extern(
     "pcc_diagnostics_runtime_log_event_code",
     (c_int64, c_int64, c_int64, c_int64, c_ptr),
@@ -237,15 +304,18 @@ def _world_init() -> int:
     if observed == 0:
         mutex = pcc_mutex_new()
         cond = pcc_cond_new()
-        if ptr_is_null(mutex) or ptr_is_null(cond):
+        ready = pcc_cond_new()
+        if ptr_is_null(mutex) or ptr_is_null(cond) or ptr_is_null(ready):
             pcc_mutex_free(mutex)
             pcc_cond_free(cond)
+            pcc_cond_free(ready)
             atomic_store_i32(
                 global_addr("pcc_world_init_state_py"), 0, 0, "release"
             )
             return -1
         global_store_ptr("pcc_world_lock_py", mutex)
         global_store_ptr("pcc_world_cond_py", cond)
+        global_store_ptr("pcc_world_ready_cond_py", ready)
         atomic_store_i32(
             global_addr("pcc_world_init_state_py"), 0, 2, "release"
         )
@@ -440,6 +510,26 @@ def pcc_cond_broadcast(cond) -> int:
     return 0
 
 
+def _signal_stop_owner_when_ready(ready) -> None:
+    # Under the world mutex, park and enter-exited only improve this
+    # predicate. An exited peer cannot run again until final resume.
+    # Unregistration tests it after updating both parked and live counts.
+    live: int = _world_i64(global_addr("pcc_live_thread_count_py"))
+    if (live <= 1 or _world_i64(global_addr("pcc_parked_thread_count_py"))
+            + _world_i64(global_addr("pcc_exited_thread_count_py")) >= live - 1):
+        if pcc_cond_signal(ready) != 0:
+            pcc_platform_abort()
+
+
+def _notify_stop_owner_ready() -> None:
+    # Only a stop's owner waits for arrivals, on its own ready condition,
+    # and is told once, when the last peer is in. Every thread waiting on
+    # the world condition waits for the resume, which no arrival brings.
+    ready = global_load_ptr("pcc_world_active_ready_cond_py")
+    if not ptr_is_null(ready):
+        _signal_stop_owner_when_ready(ready)
+
+
 pcc_allocator_thread_cache_enter = extern(
     "pcc_allocator_thread_cache_enter", (), c_void
 )
@@ -529,6 +619,48 @@ def pcc_thread_registered() -> int:
     return 0
 
 
+@c_abi_export("pcc_thread_exit_unregisters")
+def pcc_thread_exit_unregisters() -> int:
+    """Whether this thread's exit is certain to unregister it."""
+    return load_i32(global_addr("pcc_tls_exit_unregisters_py"), 0)
+
+
+@c_abi_export("pcc_thread_is_running")
+def pcc_thread_is_running() -> int:
+    """Whether this thread is admitted and currently participates as running.
+
+    An ID alone is insufficient: blocking/exited threads keep their ID while
+    stop-the-world excludes them. This predicate never consumes a blocking
+    token or implicitly readmits a callback; its caller keeps the cold path.
+    """
+    state: int = load_i64(global_addr("pcc_tls_thread_state_py"), 0)
+    if (state & 562949953421312) == 0:
+        return 0
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(record) != 0:
+        return 0
+    return 1 if load_i64(record, 16) == 0 else 0
+
+
+def _running_thread_record_for(state: int):
+    """pcc_thread_is_running's verdict for an already loaded thread-state
+    word, as the record it read: this thread's record while it participates
+    as running, else null. A caller that needs the record next reads each
+    thread-local once (on Darwin every lookup is a _tlv_get_addr call)."""
+    if (state & 562949953421312) == 0:
+        return null()
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(record) != 0:
+        return null()
+    if load_i64(record, 16) != 0:
+        return null()
+    return record
+
+
+def _running_thread_record():
+    return _running_thread_record_for(load_i64(global_addr("pcc_tls_thread_state_py"), 0))
+
+
 def _outermost_frame_pointer() -> int:
     frame = frame_address()
     outer: int = ptr_to_int(frame)
@@ -547,7 +679,7 @@ def _outermost_frame_pointer() -> int:
 
 def _thread_record_link(thread_id: int) -> None:
     # Caller holds the world lock and has just counted this thread live.
-    record = malloc(48)
+    record = malloc(_THREAD_RECORD_BYTES)
     if ptr_is_null(record):
         pcc_platform_abort()
         return
@@ -555,8 +687,13 @@ def _thread_record_link(thread_id: int) -> None:
     store_i64(record, 8, thread_id)
     store_i64(record, 16, 0)
     store_ptr(record, 24, null())
-    store_i64(record, 32, _outermost_frame_pointer())
+    store_i64(record, _THREAD_OUTERMOST_FRAME, _outermost_frame_pointer())
     store_i64(record, 40, 0)
+    store_ptr(record, _THREAD_ROOT_DATA, null())
+    store_i64(record, _THREAD_ROOT_BYTES, 0)
+    store_i64(record, _THREAD_ROOT_CAPACITY, 0)
+    store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, null())
+    store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, null())
     global_store_ptr("pcc_thread_records_head_py", record)
     global_store_ptr("pcc_tls_thread_record_py", record)
 
@@ -566,6 +703,16 @@ def _thread_record_unlink() -> None:
     record = global_load_ptr("pcc_tls_thread_record_py")
     if ptr_is_null(record):
         return
+    if ptr_is_null(load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)) == 0:
+        pcc_platform_abort()
+        return
+    arena = load_ptr(record, _THREAD_LOCAL_ROOT_ARENA)
+    if ptr_is_null(arena) == 0:
+        if load_i64(arena, 24) != 0 or load_i64(arena, 32) != 0:
+            pcc_platform_abort()
+            return
+        pcc_gc_local_frame_destroy(arena)
+        store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, null())
     global_store_ptr("pcc_tls_thread_record_py", null())
     previous = null()
     node = global_load_ptr("pcc_thread_records_head_py")
@@ -580,14 +727,85 @@ def _thread_record_unlink() -> None:
         else:
             previous = node
             node = load_ptr(node, 0)
+    free(load_ptr(record, _THREAD_ROOT_DATA))
     free(record)
 
 
+def _thread_conservative_stack_high(record, low: int) -> int:
+    outer: int = load_i64(record, _THREAD_OUTERMOST_FRAME)
+    fallback: int = outer + _THREAD_FRAME_RECORD_BYTES
+    anchor = pcc_process_main_boundary()
+    if ptr_is_null(anchor) != 0:
+        return fallback
+    entry: int = ptr_to_int(load_ptr(anchor, _PROCESS_MAIN_FRAME))
+    # The startup constructor that registered us may have run from a
+    # different extent of the stack. Use today's anchored chain, not its
+    # saved end, to validate an application start boundary.
+    if entry == 0 or (entry & 7) != 0:
+        return fallback
+    limit: int = ptr_to_int(load_ptr(anchor, _PROCESS_MAIN_LIMIT))
+    # A copied stack, a foreign carrier or a call outside main must not
+    # use a boundary merely because an address has been published.
+    if limit < low or limit > entry or (limit & 7) != 0:
+        return fallback
+    frame = frame_address()
+    current: int = ptr_to_int(frame)
+    if entry < current or entry - current > _THREAD_MAX_STACK_SNAPSHOT_BYTES:
+        return fallback
+    steps: int = 0
+    while current < entry and steps < 100000:
+        caller = load_ptr(frame, 0)
+        next_frame: int = ptr_to_int(caller)
+        if next_frame <= current or next_frame > entry or (next_frame & 7) != 0:
+            return fallback
+        frame = caller
+        current = next_frame
+        steps = steps + 1
+    return limit if current == entry else fallback
+
+
+def _thread_snapshot_roots(record) -> None:
+    """Freeze machine words before publishing a parked or exited state.
+
+    A blocking-enter helper can return before the kernel wait. Its spill area
+    can then be overwritten, so retaining only its SP is insufficient. Copy
+    the words while the entire capture frame is live, together with GPRs that
+    have not been spilled. The world lock protects snapshot replacement.
+    """
+    low = capture_gc_registers(ptr_add(record, _THREAD_ROOT_REGISTERS))
+    high: int = _thread_conservative_stack_high(record, ptr_to_int(low))
+    size: int = high - ptr_to_int(low)
+    if (ptr_to_int(low) & 7) != 0 or size <= 0 or size > 1073741824:
+        pcc_platform_abort()
+        return
+    if size > load_i64(record, _THREAD_ROOT_CAPACITY):
+        data = malloc(size)
+        if ptr_is_null(data):
+            pcc_platform_abort()
+            return
+        free(load_ptr(record, _THREAD_ROOT_DATA))
+        store_ptr(record, _THREAD_ROOT_DATA, data)
+        store_i64(record, _THREAD_ROOT_CAPACITY, size)
+    memcpy(load_ptr(record, _THREAD_ROOT_DATA), low, size)
+    store_i64(record, _THREAD_ROOT_BYTES, size)
+
+
+@c_abi_export("pcc_thread_enable_conservative_roots")
+def pcc_thread_enable_conservative_roots() -> None:
+    """One-way startup admission; the collector freezes this before allocation."""
+    atomic_store_i32(global_addr("pcc_thread_conservative_roots_enabled"), 0, 1, "release")
+
+
 def _thread_record_mark(state: int, frame) -> None:
-    # Caller holds the world lock.
+    # Caller holds the world lock. Publish before advertising parked/exited;
+    # the raw flush neither allocates nor polls nor acquires another lock.
     record = global_load_ptr("pcc_tls_thread_record_py")
     if ptr_is_null(record):
         return
+    if state != 0 and atomic_load_i32(
+        global_addr("pcc_thread_conservative_roots_enabled"), 0, "acquire"
+    ) != 0:
+        _thread_snapshot_roots(record)
     store_i64(record, 16, state)
     store_ptr(record, 24, frame)
 
@@ -692,7 +910,7 @@ def _enter_exited(frame) -> int:
         global_addr("pcc_exited_thread_count_py"),
         _world_i64(global_addr("pcc_exited_thread_count_py")) + 1,
     )
-    pcc_cond_broadcast(global_load_ptr("pcc_world_cond_py"))
+    _notify_stop_owner_ready()
     pthread_mutex_unlock(lock)
     return 1
 
@@ -862,9 +1080,11 @@ def _graph_wait_acquire(lock_word) -> int:
         atomic_store_i64(predecessor, _GRAPH_WAIT_NEXT, ptr_to_int(node), "release")
         while atomic_load_i64(node, _GRAPH_WAIT_READY, "acquire") == 0:
             pass
-    # A grant selects the sole queued contender; it does not own lock_word.
-    # Fast arrivals may barge. While the word is held, poll it read-only:
-    # followers remain on their own node instead of all issuing LL/SC.
+        # The queued predecessor retained lock_word=1. Its release grant
+        # transfers physical ownership and publishes the critical section.
+        return 1
+    # A predecessor-less head still competes with an unqueued owner or fast
+    # arrival. Poll read-only while held; followers wait on their own nodes.
     acquired: int = 0
     while acquired == 0:
         if atomic_load_i32(lock_word, 0, "acquire") == 0:
@@ -873,7 +1093,7 @@ def _graph_wait_acquire(lock_word) -> int:
     return 1
 
 
-def _graph_wait_release() -> None:
+def _graph_wait_release(lock_word) -> None:
     node = global_load_ptr("pcc_tls_graph_wait_node_py")
     if ptr_is_null(node) != 0:
         pcc_platform_abort()
@@ -887,6 +1107,9 @@ def _graph_wait_release() -> None:
         if atomic_cas_i64(context, _GRAPH_CONTEXT_TAIL, ptr_to_int(node), 0,
                           "release", "relaxed") == ptr_to_int(node):
             store_ptr(node, _GRAPH_WAIT_CONTEXT, null())
+            # A new predecessor-less head may already have exchanged tail,
+            # but must acquire the word after this release, never by grant.
+            atomic_store_i32(lock_word, 0, 0, "release")
             return
         # A successor exchanged tail but has not published predecessor.next.
         # Both nodes remain live/no-park until this publication completes.
@@ -894,17 +1117,30 @@ def _graph_wait_release() -> None:
             successor_bits = i64(atomic_load_i64(node, _GRAPH_WAIT_NEXT, "acquire"))
     successor = int_to_ptr(successor_bits)
     store_ptr(node, _GRAPH_WAIT_CONTEXT, null())
+    # Keep lock_word=1: only this linked successor may take ownership.
     atomic_store_i64(successor, _GRAPH_WAIT_READY, 1, "release")
     # No subsequent access to successor or any shared field of this node.
 
 
+pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
+pcc_gc_record_graph_lock_wait = extern(
+    "pcc_gc_record_graph_lock_wait", (c_int64, c_int64, c_int64), c_void
+)
+
+
 @c_abi_export("pcc_thread_graph_lock_acquire")
 def pcc_thread_graph_lock_acquire(lock_word) -> None:
+    pcc_thread_graph_lock_acquire_for(lock_word, 0)
+
+
+@c_abi_export("pcc_thread_graph_lock_acquire_for")
+def pcc_thread_graph_lock_acquire_for(lock_word, site: i64) -> None:
     """Keep the 0/1 fast word; queue only contended outer acquisitions.
 
     A queued thread stays registered and no-park through dequeue. A stop waits
     for that finite queue to drain; a grant can never target a parked waiter.
-    Only queued waiters are FIFO: a fresh fast CAS may still barge.
+    Linked successors inherit ownership directly. A fresh fast CAS may
+    still barge before a predecessor-less queued head acquires the word.
     """
     state_slot = global_addr("pcc_tls_thread_state_py")
     state: int = load_i64(state_slot, 0)
@@ -915,15 +1151,32 @@ def pcc_thread_graph_lock_acquire(lock_word) -> None:
             return
         store_i64(state_slot, 0, state + 16777216)
         return
+    # 9007199254740992: the container-lock held bit.
+    if (state & 9007199254740992) != 0:
+        # The graph lock is taken outside a container lock, never inside:
+        # waiting for it here could wait on a holder that waits for us.
+        pcc_platform_abort()
+        return
     if (state & 562949953421312) == 0:
         if pcc_current_thread_id() <= 0:
             pcc_platform_abort()
             return
+        # Registration may change this thread's state. The registered fast
+        # path has no state writer between its initial load and the CAS.
+        state = load_i64(state_slot, 0)
     acquired: int = 0
     queued: int = 0
+    contended: int = 0
+    wait_started: i64 = 0
+    wait_finished: i64 = 0
     if atomic_cas_i32(lock_word, 0, 0, 1, "acq_rel", "acquire") == 0:
         acquired = 1
     else:
+        # Measure the slow acquisition, including any pending-stop service,
+        # queue setup and OOM fallback polls. Fast CAS and recursive entries
+        # read no clock. This is not critical-section or pure-spin time.
+        contended = 1
+        wait_started = i64(pcc_platform_monotonic_us())
         # Service a pending stop before publishing a waiter. An existing
         # outer no-park scope retains the normal poll suppression contract.
         pcc_thread_safepoint()
@@ -936,25 +1189,30 @@ def pcc_thread_graph_lock_acquire(lock_word) -> None:
                 acquired = 1
             else:
                 pcc_thread_safepoint()
-    state = load_i64(state_slot, 0)
+        wait_finished = i64(pcc_platform_monotonic_us())
+        # Polls and queue entry can change the no-park and queued bits.
+        state = load_i64(state_slot, 0)
     if queued != 0:
         # The queue entered no-park before linking; do not count it twice.
         store_i64(state_slot, 0, state + 16777216)
+        pcc_gc_record_graph_lock_wait(site, wait_started, wait_finished)
         return
     if (state & 16777215) == 16777215:
         pcc_platform_abort()
         return
     store_i64(state_slot, 0, state + 16777217)
+    if contended != 0:
+        pcc_gc_record_graph_lock_wait(site, wait_started, wait_finished)
 
 
 @c_abi_export("pcc_thread_graph_lock_release")
 def pcc_thread_graph_lock_release(lock_word) -> int:
     """Release one object-graph lock level with one thread-local lookup.
 
-    The outermost release frees the word, then leaves no-park (polling a
-    pending stop) and returns 0; when a tripwire was deferred while the lock
-    was held it returns 1 before leaving no-park, and the caller reports the
-    tripwire and then calls pcc_thread_no_park_exit. A release without a
+    The outermost release frees or hands off the word, then leaves no-park
+    (polling a pending stop) and returns 0; when a tripwire was deferred while
+    the lock was held it returns 1 before leaving no-park. The caller reports
+    the tripwire and then calls pcc_thread_no_park_exit. A release without a
     held level returns 0 and changes nothing."""
     state_slot = global_addr("pcc_tls_thread_state_py")
     state: int = load_i64(state_slot, 0)
@@ -964,13 +1222,14 @@ def pcc_thread_graph_lock_release(lock_word) -> int:
     if (state & 281474959933440) != 0:
         store_i64(state_slot, 0, state)
         return 0
-    atomic_store_i32(lock_word, 0, 0, "release")
     queued_state: i64 = i64(state)
     if (queued_state & _GRAPH_QUEUED_BIT) != 0:
         # Dequeue before the deferred-tripwire return or any possible park.
         # This slow branch is the only release path that reads queue TLS.
-        _graph_wait_release()
+        _graph_wait_release(lock_word)
         state = int(queued_state & ~_GRAPH_QUEUED_BIT)
+    else:
+        atomic_store_i32(lock_word, 0, 0, "release")
     if (state & 2251799813685248) != 0:
         store_i64(state_slot, 0, state - 2251799813685248)
         return 1
@@ -997,6 +1256,160 @@ def pcc_thread_graph_lock_depth() -> int:
     ) // 16777216
 
 
+def _container_stripe_index(obj) -> int:
+    address: int = ptr_to_int(obj)
+    return ((address >> 4) ^ (address >> 13)) & 63
+
+
+def _container_stripe_word(index: int):
+    return ptr_add(global_addr("pcc_container_lock_stripes"), index * 128)
+
+
+def _container_stripe(obj):
+    return _container_stripe_word(_container_stripe_index(obj))
+
+
+def _container_enter() -> None:
+    """Mark this thread as a no-park container-lock holder."""
+    state_slot = global_addr("pcc_tls_thread_state_py")
+    state: int = load_i64(state_slot, 0)
+    if (state & 9007199254740992) != 0 or (state & 16777215) == 16777215:
+        pcc_platform_abort()
+        return
+    if (state & 562949953421312) == 0:
+        if pcc_current_thread_id() <= 0:
+            pcc_platform_abort()
+            return
+        state = load_i64(state_slot, 0)
+    store_i64(state_slot, 0, state + 9007199254740992 + 1)
+
+
+def _container_acquire(word) -> None:
+    # An uncontended stripe is one CAS on a straight path; a held stripe
+    # spins as before, reading until it looks free and then trying the CAS.
+    if atomic_cas_i32(word, 0, 0, 1, "acquire", "relaxed") == 0:
+        return
+    acquired: int = 0
+    while acquired == 0:
+        if atomic_load_i32(word, 0, "relaxed") == 0:
+            if atomic_cas_i32(word, 0, 0, 1, "acquire", "relaxed") == 0:
+                acquired = 1
+
+
+def _container_exit() -> None:
+    state_slot = global_addr("pcc_tls_thread_state_py")
+    state: int = load_i64(state_slot, 0)
+    if (state & 9007199254740992) == 0 or (state & 16777215) == 0:
+        pcc_platform_abort()
+        return
+    state = state - 9007199254740992 - 1
+    store_i64(state_slot, 0, state)
+    if (state & 16777215) == 0:
+        # As in pcc_thread_no_park_exit.
+        if (state & 281474976710656) != 0:
+            pcc_platform_abort()
+            return
+        if atomic_load_i32(global_addr("pcc_thread_stop_requested"), 0, "acquire") != 0:
+            pcc_thread_safepoint()
+
+
+@c_abi_export("pcc_container_lock")
+def pcc_container_lock(obj) -> None:
+    """Lock one container for a transaction on its own memory (GC0).
+
+    The graph lock may be held outside. The holder takes neither the graph
+    lock nor another container lock (both abort), runs no user code and
+    releases displaced values after unlocking. Holder and waiter are
+    no-park, as the graph lock's: a stop waits for the transactions ahead of
+    it, and none of them waits on anything but its own stripes. One body,
+    no calls on the uncontended path (_container_enter, _container_stripe
+    and _container_acquire written out).
+    """
+    state_slot = global_addr("pcc_tls_thread_state_py")
+    state: int = load_i64(state_slot, 0)
+    if (state & 9007199254740992) != 0 or (state & 16777215) == 16777215:
+        pcc_platform_abort()
+        return
+    if (state & 562949953421312) == 0:
+        if pcc_current_thread_id() <= 0:
+            pcc_platform_abort()
+            return
+        state = load_i64(state_slot, 0)
+    store_i64(state_slot, 0, state + 9007199254740992 + 1)
+    address: int = ptr_to_int(obj)
+    word = ptr_add(
+        global_addr("pcc_container_lock_stripes"),
+        (((address >> 4) ^ (address >> 13)) & 63) * 128,
+    )
+    # As _container_acquire: one CAS when the stripe is free, the spin loop
+    # only when it is held.
+    if atomic_cas_i32(word, 0, 0, 1, "acquire", "relaxed") == 0:
+        return
+    acquired: int = 0
+    while acquired == 0:
+        if atomic_load_i32(word, 0, "relaxed") == 0:
+            if atomic_cas_i32(word, 0, 0, 1, "acquire", "relaxed") == 0:
+                acquired = 1
+
+
+@c_abi_export("pcc_container_unlock")
+def pcc_container_unlock(obj) -> None:
+    """Release pcc_container_lock (_container_exit written out)."""
+    address: int = ptr_to_int(obj)
+    atomic_store_i32(
+        ptr_add(
+            global_addr("pcc_container_lock_stripes"),
+            (((address >> 4) ^ (address >> 13)) & 63) * 128,
+        ),
+        0, 0, "release",
+    )
+    state_slot = global_addr("pcc_tls_thread_state_py")
+    state: int = load_i64(state_slot, 0)
+    if (state & 9007199254740992) == 0 or (state & 16777215) == 0:
+        pcc_platform_abort()
+        return
+    state = state - 9007199254740992 - 1
+    store_i64(state_slot, 0, state)
+    if (state & 16777215) == 0:
+        # As in pcc_thread_no_park_exit.
+        if (state & 281474976710656) != 0:
+            pcc_platform_abort()
+            return
+        if atomic_load_i32(global_addr("pcc_thread_stop_requested"), 0, "acquire") != 0:
+            pcc_thread_safepoint()
+
+
+@c_abi_export("pcc_container_lock_pair")
+def pcc_container_lock_pair(first, second) -> None:
+    """Lock two containers for one transaction over both (GC0).
+
+    The stripes are taken in index order, a shared stripe once. A waiter
+    then holds only stripes below the one it waits for, so no wait closes a
+    cycle. The holder rules are pcc_container_lock's.
+    """
+    low: int = _container_stripe_index(first)
+    high: int = _container_stripe_index(second)
+    swap: int = 0
+    if high < low:
+        swap = low
+        low = high
+        high = swap
+    _container_enter()
+    _container_acquire(_container_stripe_word(low))
+    if high != low:
+        _container_acquire(_container_stripe_word(high))
+
+
+@c_abi_export("pcc_container_unlock_pair")
+def pcc_container_unlock_pair(first, second) -> None:
+    low: int = _container_stripe_index(first)
+    high: int = _container_stripe_index(second)
+    if high != low:
+        atomic_store_i32(_container_stripe_word(high), 0, 0, "release")
+    atomic_store_i32(_container_stripe_word(low), 0, 0, "release")
+    _container_exit()
+
+
 @c_abi_export("pcc_thread_note_deferred_tripwire")
 def pcc_thread_note_deferred_tripwire() -> None:
     """Have the outermost graph-lock release report a deferred tripwire."""
@@ -1016,9 +1429,8 @@ def pcc_thread_no_park_exit() -> None:
     if (state & 16777215) == 0:
         # Leaving the last no-park level is pcc_thread_safepoint's poll. This
         # thread is registered (entering no-park required it) and not marked
-        # parked (it is running), so with no stop pending that poll returns
-        # at once; the stop-flag read is the same acquire load it makes. A
-        # pending stop takes the real locked path.
+        # parked (it is running). A stop request is the only one a poll
+        # serves: no collector requests gray-batch publication any more.
         if (state & 281474976710656) != 0:
             pcc_platform_abort()
             return
@@ -1043,6 +1455,8 @@ def pcc_thread_safepoint() -> None:
     if (state & 281474976710656) != 0:
         pcc_platform_abort()
         return
+    # No collector records gray batches (only the removed tracing
+    # collectors did), so a poll has no batch to publish.
     # Nothing requested and nothing to undo: this thread is registered
     # (pcc_current_thread_id admits a newcomer under the world lock), it is
     # not still marked parked from an earlier stop, and either no stop is
@@ -1097,7 +1511,7 @@ def pcc_thread_safepoint() -> None:
                 global_addr("pcc_parked_thread_count_py"),
                 _world_i64(global_addr("pcc_parked_thread_count_py")) + 1,
             )
-            pcc_cond_broadcast(cond)
+            _notify_stop_owner_ready()
         if trace_count <= 8:
             offset: int = (trace_count - 1) * 16 + 8
             store_i64(trace_records, offset, load_i64(trace_records, offset) + 1)
@@ -1155,8 +1569,12 @@ def pcc_thread_registration_waiter_count() -> int:
 
 @c_abi_export("pcc_stop_the_world")
 def pcc_stop_the_world() -> int:
-    # A scheduler-lock owner cannot wait for mutators that need this lock.
-    if (load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 281474976710656) != 0:
+    # A scheduler-lock owner cannot wait for mutators that need this lock,
+    # nor a container-lock owner for mutators waiting on its container.
+    if (
+        load_i64(global_addr("pcc_tls_thread_state_py"), 0)
+        & (281474976710656 | 9007199254740992)
+    ) != 0:
         pcc_platform_abort()
         return -1
     if _world_init() != 0:
@@ -1193,7 +1611,7 @@ def pcc_stop_the_world() -> int:
                 global_addr("pcc_parked_thread_count_py"),
                 _world_i64(global_addr("pcc_parked_thread_count_py")) + 1,
             )
-            pcc_cond_broadcast(cond)
+            _notify_stop_owner_ready()
         if trace_count <= 8:
             offset: int = (trace_count - 1) * 16 + 8
             store_i64(trace_records, offset, load_i64(trace_records, offset) + 1)
@@ -1213,6 +1631,10 @@ def pcc_stop_the_world() -> int:
         _flush_suspend_trace(trace_records, trace_count, trace_epoch, self_id)
         _thread_trace(18, epoch, depth, null())
         return 0
+    if atomic_load_i32(
+        global_addr("pcc_thread_conservative_roots_enabled"), 0, "acquire"
+    ) != 0:
+        _thread_snapshot_roots(global_load_ptr("pcc_tls_thread_record_py"))
     atomic_store_i32(
         global_addr("pcc_thread_world_stop_py"), 0, 1, "release"
     )
@@ -1226,6 +1648,15 @@ def pcc_stop_the_world() -> int:
         epoch = 1
     _world_store_i64(global_addr("pcc_stop_epoch_py"), epoch)
     _world_store_i64(global_addr("pcc_parked_thread_count_py"), 0)
+    # The owner waits on its ready condition, which an arrival signals once
+    # every other mutator is parked or exited. Waiting on the world
+    # condition, where parked peers wait, each arrival had to broadcast it:
+    # k arrivals woke the peers already parked about k*k/2 times, each to
+    # take this lock only to wait again, and the last arrival queued for the
+    # lock behind them.
+    ready = global_load_ptr("pcc_world_ready_cond_py")
+    global_store_ptr("pcc_world_active_ready_cond_py", ready)
+    # Awakening mutators from a prior epoch still uses the world condition.
     pcc_cond_broadcast(cond)
     while _world_i64(global_addr("pcc_live_thread_count_py")) > 1 and _world_i64(
         global_addr("pcc_parked_thread_count_py")
@@ -1234,7 +1665,7 @@ def pcc_stop_the_world() -> int:
     ) - 1:
         if _suspend_permitted(lock) == 0:
             return -1
-        pthread_cond_wait(cond, lock)
+        pthread_cond_wait(ready, lock)
     # Every other mutator is parked or exited: none of them polls before the
     # world resumes (a thread leaving an exited wait or registering checks
     # the stopped world under this lock), so this thread's own polls while
@@ -1246,6 +1677,8 @@ def pcc_stop_the_world() -> int:
     pthread_mutex_unlock(lock)
     _flush_suspend_trace(trace_records, trace_count, trace_epoch, self_id)
     _thread_trace(17, epoch, live, null())
+    # Every parked thread's staged allocations enter the object list and
+    # index before the holder walks either.
     return 0
 
 
@@ -1257,6 +1690,10 @@ def pcc_resume_world() -> int:
     lock = global_load_ptr("pcc_world_lock_py")
     cond = global_load_ptr("pcc_world_cond_py")
     _thread_trace(19, 0, 0, null())
+    # A stop that moved objects rewrites every reference to them before any
+    # mutator runs again: running threads load slots without asking whether
+    # a value was forwarded. Only the owner writes these words while it owns
+    # the world, and only its outermost resume releases it.
     pthread_mutex_lock(lock)
     epoch = _world_i64(global_addr("pcc_stop_epoch_py"))
     if load_i32(global_addr("pcc_thread_world_stop_py"), 0) == 0 or _world_i64(
@@ -1280,10 +1717,49 @@ def pcc_resume_world() -> int:
     _world_store_i64(global_addr("pcc_stop_owner_thread_id_py"), 0)
     _world_store_i64(global_addr("pcc_stop_depth_py"), 0)
     _world_store_i64(global_addr("pcc_parked_thread_count_py"), 0)
+    global_store_ptr("pcc_world_active_ready_cond_py", null())
     pcc_cond_broadcast(cond)
     pthread_mutex_unlock(lock)
     _thread_trace(20, epoch, 0, null())
     return 0
+
+
+@c_abi_export("pcc_thread_world_release_held")
+def pcc_thread_world_release_held() -> int:
+    """Resume the world this thread holds, at every nested depth.
+
+    A collector runs user code -- finalizers, weakref callbacks -- only with
+    the world running (CPython's gc_collect_internal does the same): a
+    parked mutator may hold a lock that code takes. Returns the depth to
+    restore with pcc_thread_world_reacquire_held, or 0 when this thread holds
+    no stopped world and nothing was resumed.
+    """
+    if pcc_thread_world_stop_epoch_held() < 0:
+        return 0
+    depth: int = _world_i64(global_addr("pcc_stop_depth_py"))
+    released: int = 0
+    while released < depth:
+        if pcc_resume_world() != 0:
+            pcc_platform_abort()
+            return released
+        released = released + 1
+    return depth
+
+
+@c_abi_export("pcc_thread_world_reacquire_held")
+def pcc_thread_world_reacquire_held(depth: int) -> None:
+    """Stop the world again to the depth pcc_thread_world_release_held gave.
+
+    Each stop takes a new epoch, so verdicts of the released world are
+    revalidated by their owners; a stop that must wait parks at a safepoint.
+    """
+    stopped: int = 0
+    while stopped < depth:
+        stw: int = pcc_stop_the_world()
+        while stw != 0:
+            pcc_thread_safepoint()
+            stw = pcc_stop_the_world()
+        stopped = stopped + 1
 
 
 pcc_allocator_thread_cache_drain = extern(
@@ -1304,7 +1780,23 @@ def pcc_thread_unregister_current() -> None:
         return
     if _tls_i64(global_addr("pcc_tls_thread_id_py")) == 0:
         return
-    # The owner must finish the active stop before leaving the live set.  This
+    # Exited threads are excluded from the stop's live-running set. They must
+    # complete their original blocking_leave token before cleanup or detach;
+    # otherwise a stopped-world visitor could read their disappearing stack.
+    # A running thread remains counted through cleanup and cannot disappear
+    # after the collector has completed its stop admission.
+    if pcc_thread_is_running() == 0:
+        pcc_platform_abort()
+        return
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)) == 0:
+        pcc_platform_abort()
+        return
+    arena = load_ptr(record, _THREAD_LOCAL_ROOT_ARENA)
+    if ptr_is_null(arena) == 0 and (load_i64(arena, 24) != 0 or load_i64(arena, 32) != 0):
+        pcc_platform_abort()
+        return
+    # The owner must finish the active stop before leaving the live set. This
     # check precedes exception/buffer cleanup because either can decref and
     # reenter runtime code.
     if pcc_thread_owns_stopped_world() != 0:
@@ -1313,8 +1805,11 @@ def pcc_thread_unregister_current() -> None:
     store_i32(global_addr("pcc_tls_unregister_in_progress_py"), 0, 1)
     # The current-exception slot owns its reference and, in the pcc-Python
     # runtime, publishes its native-TLS address through the common GC root
-    # registry.  Retire both before the pthread's TLS storage disappears.
+    # registry, which a live thread keeps while its slot is empty.  Retire
+    # both before the pthread's TLS storage disappears.
     py_clear_exception()
+    py_tls_exc_retire_root()
+    store_i32(global_addr("pcc_tls_exit_unregisters_py"), 0, 0)
     pcc_gc_thread_unregister_buffers()
     pcc_allocator_thread_cache_drain()
     if _world_init() != 0:
@@ -1325,7 +1820,7 @@ def pcc_thread_unregister_current() -> None:
     self_id = _tls_i64(global_addr("pcc_tls_thread_id_py"))
     # Cleanup above can decref and reenter.  Revalidate depth and STW
     # ownership under the same lock that protects live/owner accounting.
-    if pcc_thread_no_park_depth() != 0 or (
+    if pcc_thread_no_park_depth() != 0 or pcc_thread_is_running() == 0 or (
         self_id != 0
         and load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0
         and _world_i64(global_addr("pcc_stop_owner_thread_id_py")) == self_id
@@ -1351,6 +1846,11 @@ def pcc_thread_unregister_current() -> None:
         live = _world_i64(global_addr("pcc_live_thread_count_py"))
         if live > 0:
             _world_store_i64(global_addr("pcc_live_thread_count_py"), live - 1)
+        # The normal wakeup may also serve a registration/resume waiter.
+        # A changed live count must reach a private stop-owner wait as well.
+        ready = global_load_ptr("pcc_world_active_ready_cond_py")
+        if not ptr_is_null(ready):
+            _signal_stop_owner_when_ready(ready)
         pcc_cond_broadcast(global_load_ptr("pcc_world_cond_py"))
     pthread_mutex_unlock(lock)
     # All exception/buffer/allocator cleanup that can reenter graph locking
@@ -1374,6 +1874,7 @@ def _thread_trampoline(start):
     handle = load_ptr(start, 16)
     free(start)
     pcc_current_thread_id()
+    store_i32(global_addr("pcc_tls_exit_unregisters_py"), 0, 1)
     pcc_thread_safepoint()
     _thread_log(thread_enter_event, 0, handle)
     result = call_ptr1(entry, arg)
@@ -1539,3 +2040,293 @@ def pcc_thread_detach(handle) -> None:
         pcc_cond_free(load_ptr(handle, 32))
         pcc_mutex_free(state_lock)
         free(handle)
+
+
+pcc_gc_local_frame_destroy = extern("pcc_gc_local_frame_destroy", (c_ptr,), c_void)
+pcc_gc_local_frame_contains = extern("pcc_gc_local_frame_contains", (c_ptr, c_ptr), c_int64)
+pcc_gc_local_frame_visit_stopped = extern("pcc_gc_local_frame_visit_stopped", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
+pcc_gc_local_frame_slot_count = extern("pcc_gc_local_frame_slot_count", (c_ptr,), c_int64)
+
+
+@c_abi_export("pcc_thread_local_root_arena_get")
+def pcc_thread_local_root_arena_get():
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(record):
+        return null()
+    return load_ptr(record, _THREAD_LOCAL_ROOT_ARENA)
+
+
+@c_abi_export("pcc_thread_local_root_arena_set")
+def pcc_thread_local_root_arena_set(arena) -> None:
+    if pcc_thread_is_running() == 0 or pcc_thread_no_park_depth() <= 0:
+        pcc_platform_abort()
+        return
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(arena) or ptr_is_null(load_ptr(record, _THREAD_LOCAL_ROOT_ARENA)) == 0 or load_i64(arena, 48) != load_i64(record, 8):
+        pcc_platform_abort()
+        return
+    store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, arena)
+
+
+@c_abi_export("pcc_thread_local_root_slots_stopped")
+def pcc_thread_local_root_slots_stopped() -> int:
+    if pcc_thread_owns_stopped_world() == 0:
+        pcc_platform_abort()
+        return -1
+    total: int = 0
+    record = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(record) == 0:
+        total = total + pcc_gc_local_frame_slot_count(load_ptr(record, _THREAD_LOCAL_ROOT_ARENA))
+        record = load_ptr(record, 0)
+    return total
+
+
+# Native root frames are caller-owned stack descriptors, never registry nodes.
+# Frame: previous@0, range storage@8, used@16, capacity@24, owner thread id@32.
+# Range: slot base@0, signed count@8 (negative = borrowed, positive = owned).
+# This kernel is built with implicit polls disabled. Only the current thread
+# mutates its head/ranges; collectors read them while holding the stopped world.
+_NATIVE_FRAME_PREVIOUS: int = 0
+_NATIVE_FRAME_RANGES: int = 8
+_NATIVE_FRAME_CAPACITY: int = 24
+_NATIVE_FRAME_USED: int = 16
+_NATIVE_FRAME_OWNER: int = 32
+_NATIVE_FRAME_BYTES: int = 40
+_NATIVE_RANGE_BYTES: int = 16
+
+
+@c_abi_export("pcc_gc_native_frame_enter")
+def pcc_gc_native_frame_enter(frame, ranges, capacity: int) -> int:
+    if (ptr_is_null(frame) or ptr_is_null(ranges) or capacity <= 0
+            or capacity > 576460752303423487):
+        pcc_platform_abort()
+        return -1
+    # One state load serves the no-park depth (its low 24 bits, as in
+    # pcc_thread_no_park_depth) and the running check.
+    state: int = load_i64(global_addr("pcc_tls_thread_state_py"), 0)
+    if (state & 16777215) == 0:
+        pcc_platform_abort()
+        return -1
+    record = _running_thread_record_for(state)
+    if ptr_is_null(record) != 0:
+        pcc_platform_abort()
+        return -1
+    if load_i64(frame, _NATIVE_FRAME_OWNER) != 0:
+        pcc_platform_abort()
+        return -1
+    memset(ranges, 0, capacity * _NATIVE_RANGE_BYTES)
+    store_ptr(frame, _NATIVE_FRAME_PREVIOUS, load_ptr(record, _THREAD_NATIVE_FRAME_HEAD))
+    store_ptr(frame, _NATIVE_FRAME_RANGES, ranges)
+    store_i64(frame, _NATIVE_FRAME_CAPACITY, capacity)
+    store_i64(frame, _NATIVE_FRAME_USED, 0)
+    store_i64(frame, _NATIVE_FRAME_OWNER, load_i64(record, 8))
+    store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, frame)
+    return 0
+
+
+@c_abi_export("pcc_gc_native_frame_leave")
+def pcc_gc_native_frame_leave(frame) -> int:
+    # No poll, callback, allocation or deallocation after the last root leaves.
+    # A raw result is captured/transferred by the enclosing no-poll adapter.
+    if ptr_is_null(frame):
+        pcc_platform_abort()
+        return -1
+    record = _running_thread_record()
+    if ptr_is_null(record) != 0:
+        pcc_platform_abort()
+        return -1
+    if (ptr_to_int(load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)) != ptr_to_int(frame)
+            or load_i64(frame, _NATIVE_FRAME_OWNER) != load_i64(record, 8)):
+        pcc_platform_abort()
+        return -1
+    store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, load_ptr(frame, _NATIVE_FRAME_PREVIOUS))
+    store_ptr(frame, _NATIVE_FRAME_PREVIOUS, null())
+    store_i64(frame, _NATIVE_FRAME_OWNER, 0)
+    return 0
+
+
+@c_abi_export("pcc_thread_native_slots_conservative")
+def _native_slots_conservative(slots) -> int:
+    """1 when the conservative stack scan already roots ``slots``: the
+    count-free collectors scan every word of every stopped thread's stack
+    and keep in place what those words name, so a native root range in
+    this thread's own stack needs no binding (as a scheduler root in the
+    stack needs no registration, pcc_gc_stack_slot_root_is_conservative)."""
+    if atomic_load_i32(
+        global_addr("pcc_thread_conservative_roots_enabled"), 0, "acquire"
+    ) == 0:
+        return 0
+    high: int = pcc_thread_stack_high()
+    address: int = ptr_to_int(slots)
+    if high == 0 or address < ptr_to_int(frame_address()) or address >= high:
+        return 0
+    return 1
+
+
+@c_abi_export("pcc_gc_native_root_bind_range")
+def pcc_gc_native_root_bind_range(slots, signed_count: int):
+    if (ptr_is_null(slots) or signed_count == 0 or signed_count < -1152921504606846975
+            or signed_count > 1152921504606846975):
+        pcc_platform_abort()
+        return null()
+    if _native_slots_conservative(slots) != 0:
+        return global_addr("pcc_thread_native_root_stack_handle")
+    record = _running_thread_record()
+    if ptr_is_null(record) != 0:
+        pcc_platform_abort()
+        return null()
+    frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
+    if ptr_is_null(frame) or load_i64(frame, _NATIVE_FRAME_OWNER) != load_i64(record, 8):
+        pcc_platform_abort()
+        return null()
+    ranges = load_ptr(frame, _NATIVE_FRAME_RANGES)
+    used: int = load_i64(frame, _NATIVE_FRAME_USED)
+    index: int = 0
+    while index < used:
+        entry = ptr_add(ranges, index * _NATIVE_RANGE_BYTES)
+        if ptr_is_null(load_ptr(entry, 0)):
+            store_i64(entry, 8, signed_count)
+            store_ptr(entry, 0, slots)
+            return entry
+        index = index + 1
+    if used >= load_i64(frame, _NATIVE_FRAME_CAPACITY):
+        pcc_platform_abort()
+        return null()
+    entry = ptr_add(ranges, used * _NATIVE_RANGE_BYTES)
+    store_i64(entry, 8, signed_count)
+    store_ptr(entry, 0, slots)
+    store_i64(frame, _NATIVE_FRAME_USED, used + 1)
+    return entry
+
+
+@c_abi_export("pcc_gc_native_root_unbind")
+def pcc_gc_native_root_unbind(entry) -> None:
+    if ptr_is_null(entry):
+        return
+    if ptr_to_int(entry) == ptr_to_int(global_addr("pcc_thread_native_root_stack_handle")):
+        return
+    record = _running_thread_record()
+    if ptr_is_null(record) != 0:
+        pcc_platform_abort()
+        return
+    frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
+    while ptr_is_null(frame) == 0:
+        ranges = load_ptr(frame, _NATIVE_FRAME_RANGES)
+        offset: int = ptr_to_int(entry) - ptr_to_int(ranges)
+        if offset >= 0 and offset < load_i64(frame, _NATIVE_FRAME_USED) * _NATIVE_RANGE_BYTES and (offset & 15) == 0:
+            if (load_i64(frame, _NATIVE_FRAME_OWNER) != load_i64(record, 8)
+                    or ptr_is_null(load_ptr(entry, 0))):
+                pcc_platform_abort()
+                return
+            store_ptr(entry, 0, null())
+            store_i64(entry, 8, 0)
+            return
+        frame = load_ptr(frame, _NATIVE_FRAME_PREVIOUS)
+    pcc_platform_abort()
+
+
+@c_abi_export("pcc_gc_native_root_unbind_slots")
+def pcc_gc_native_root_unbind_slots(slots) -> None:
+    if ptr_is_null(slots):
+        return
+    if _native_slots_conservative(slots) != 0:
+        return
+    record = _running_thread_record()
+    if ptr_is_null(record) != 0:
+        pcc_platform_abort()
+        return
+    frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
+    while ptr_is_null(frame) == 0:
+        ranges = load_ptr(frame, _NATIVE_FRAME_RANGES)
+        index: int = load_i64(frame, _NATIVE_FRAME_USED)
+        while index > 0:
+            index = index - 1
+            entry = ptr_add(ranges, index * _NATIVE_RANGE_BYTES)
+            if ptr_to_int(load_ptr(entry, 0)) == ptr_to_int(slots):
+                store_ptr(entry, 0, null())
+                store_i64(entry, 8, 0)
+                return
+        frame = load_ptr(frame, _NATIVE_FRAME_PREVIOUS)
+    pcc_platform_abort()
+
+
+@c_abi_export("pcc_thread_native_root_contains")
+def pcc_thread_native_root_contains(slot) -> int:
+    if ptr_is_null(slot) or pcc_thread_is_running() == 0:
+        return 0
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
+    while ptr_is_null(frame) == 0:
+        ranges = load_ptr(frame, _NATIVE_FRAME_RANGES)
+        index: int = 0
+        while index < load_i64(frame, _NATIVE_FRAME_USED):
+            entry = ptr_add(ranges, index * _NATIVE_RANGE_BYTES)
+            base = load_ptr(entry, 0)
+            count: int = load_i64(entry, 8)
+            if count < 0:
+                count = 0 - count
+            offset: int = ptr_to_int(slot) - ptr_to_int(base)
+            if ptr_is_null(base) == 0 and offset >= 0 and offset < count * 8 and (offset & 7) == 0:
+                return 1
+            index = index + 1
+        frame = load_ptr(frame, _NATIVE_FRAME_PREVIOUS)
+    return pcc_gc_local_frame_contains(load_ptr(record, _THREAD_LOCAL_ROOT_ARENA), slot)
+
+
+@c_abi_export("pcc_thread_visit_native_root_frames")
+def pcc_thread_visit_native_root_frames(visitor, context) -> int:
+    # Every thread record and every other thread's native stack remain live
+    # through this cut. No raw frame pointer escapes to a later GC3 slice.
+    if ptr_is_null(visitor) or pcc_thread_owns_stopped_world() == 0:
+        pcc_platform_abort()
+        return -1
+    count: int = 0
+    record = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(record) == 0:
+        arena = load_ptr(record, _THREAD_LOCAL_ROOT_ARENA)
+        if ptr_is_null(arena) == 0 and load_i64(arena, 48) != load_i64(record, 8):
+            pcc_platform_abort()
+            return -1
+        # Owned local ranges precede borrowed aliases, including aliases in
+        # explicit native frames. GC3 must transfer the physical slot owner
+        # before a borrowed visit heals that same cell.
+        count = count + pcc_gc_local_frame_visit_stopped(arena, visitor, context, 0)
+        frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
+        while ptr_is_null(frame) == 0:
+            if load_i64(frame, _NATIVE_FRAME_OWNER) != load_i64(record, 8):
+                pcc_platform_abort()
+                return -1
+            # Valid callbacks can push/pop nested frames, not pop their caller's
+            # enclosing frame. A leave requires both exact top and owner.
+            previous = load_ptr(frame, _NATIVE_FRAME_PREVIOUS)
+            call_void_ptr2(visitor, frame, context)
+            frame = previous
+            count = count + 1
+        count = count + pcc_gc_local_frame_visit_stopped(arena, visitor, context, 1)
+        record = load_ptr(record, 0)
+    return count
+
+
+@c_abi_export("pcc_gc_native_frame_bind_map")
+def pcc_gc_native_frame_bind_map(frame_map, slots) -> None:
+    # The signed homogeneous map is the same owned/borrowed contract used by
+    # compiled frames. Preserve GC0's optional frame-root policy; scheduler
+    # replacements bind directly and therefore remain unconditional roots.
+    # The nonmoving count-free GC1/GC2 enter no native list frame
+    # (pcc_gc_nonmoving_count_free): their stopped-world conservative stack
+    # scans find these slots.
+    if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
+        return
+    if ptr_is_null(frame_map) or ptr_is_null(slots):
+        pcc_platform_abort()
+        return
+    count: int = load_i32(frame_map, 0)
+    if count != 0:
+        pcc_gc_native_root_bind_range(slots, count)
+
+
+@c_abi_export("pcc_gc_native_frame_unbind_map")
+def pcc_gc_native_frame_unbind_map(slots) -> None:
+    if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
+        return
+    pcc_gc_native_root_unbind_slots(slots)

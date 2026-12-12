@@ -78,14 +78,15 @@ def _grow(backend):
         "_ptr_is_list": lambda pointer: True,
         "_debug_bad_container": lambda pointer, code: None,
         "stack_alloc": lambda size: 1 << 16,
-        "pcc_gc_scheduler_root_register_handle": lambda slot: 7,
-        "pcc_gc_scheduler_root_unregister_handle": lambda handle: None,
+        "pcc_gc_native_root_bind_range": lambda slot, count: 7 if count == -1 else pytest.fail("growth input must be borrowed"),
+        "pcc_gc_native_root_unbind": lambda handle: None,
         "pcc_py_gc_minor_graph_lock": lambda: memory.calls.append(("lock",)),
         "pcc_py_gc_minor_graph_unlock": lambda: memory.calls.append(("unlock",)),
+        # The list's transaction lock (container or graph lock).
+        "_list_lock": lambda _list: memory.calls.append(("lock",)),
+        "_list_unlock": lambda _list: memory.calls.append(("unlock",)),
         "pcc_gc_load_ptr": barrier_load,
         "pcc_gc_note_slot_write_barrier": write_barrier,
-        "pcc_gc_backend4_retarget_mutator_payload_locked": lambda *args: 1,
-        "pcc_gc_backend4_zpage_register_owner_payload_span": lambda *args: None,
         "load_ptr": memory.load, "load_i64": memory.load, "load_i32": memory.load,
         "store_ptr": memory.store, "store_i64": memory.store,
         "ptr_add": lambda pointer, offset: pointer + offset,
@@ -127,16 +128,6 @@ def test_gc0_grow_copies_owners_without_barriers_or_pair_table():
     assert ("copy", 32) in calls
     assert not any(call[0] in ("barrier_load", "write_barrier") for call in calls)
     assert [call for call in calls if call[0] == "malloc"] == [("malloc", 64)]
-
-
-@pytest.mark.parametrize("backend", [1, 2, 3, 4])
-def test_other_collectors_keep_their_grow_barriers(backend):
-    calls = _grow(backend)
-    # GC3/GC4 also reload the list owner through the barrier; count items.
-    item_loads = [call for call in calls if call[0] == "barrier_load" and call[1] != 1 << 16]
-    assert len(item_loads) == 4
-    assert sum(call[0] == "write_barrier" for call in calls) == 4
-    assert [call for call in calls if call[0] == "malloc"] == [("malloc", 64), ("malloc", 64)]
 
 
 PROGRAM = r'''
@@ -181,9 +172,9 @@ def test_concurrent_growth_on_four_carriers_and_five_collectors(tmp_path, thread
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "list_grow"
     compile_python(str(source), str(executable), backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         for attempt in range(3):
             ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                                  env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))

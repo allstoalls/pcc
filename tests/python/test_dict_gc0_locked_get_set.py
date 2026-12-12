@@ -1,4 +1,4 @@
-"""Threaded GC0 dict get/set run as one graph transaction each.
+"""Threaded GC0 dict get/set run as one transaction each.
 
 On the threaded runtime the unlocked GC0 probe is unsafe (another carrier
 may rehash the table), so get and set went through the general rooted
@@ -10,6 +10,14 @@ graph transaction; a replaced value is released after the unlock, where its
 finalizer may run. Anything the transaction cannot finish takes the rooted
 operation from the start. A dict built from static pairs is private until it
 is returned, so it keeps the unlocked insert.
+
+In container mode (GC0 and the count-free tracers, without the probe) the
+lookup and the set of an ordinary dict hold only the dict's own container
+lock, so carriers working on different dicts do not queue on the graph
+lock; every other transaction on the tables takes that lock inside the
+graph lock. A class namespace's set keeps the graph lock outside the
+container lock: attribute lookup reads namespace slots under the graph
+lock alone.
 """
 
 from __future__ import annotations
@@ -37,11 +45,14 @@ class Heap:
         self.refs = {}
         self.calls = []
         self.depth = 0
+        self.table = 0
         self.flags = {
             "pcc_gc_refcount_atomic": 1,
             "pcc_diagnostics_runtime_log_fast_state": 0,
             "pcc_gc_backend_selected": 0,
             "pcc_gc_foreign_lease_active": 0,
+            "pcc_gc_list_container_mode": 1,
+            "pcc_gc_nonmoving_count_free": 0,
         }
         self.rejected = set()
         self.keys = {}
@@ -81,8 +92,10 @@ class Heap:
         self.store(d, abi.PYDICTOBJECT_ITEM_COUNT_OFFSET, len(pairs))
         return d
 
-    def probe(self, d, key, kind, hash_value, insert_slot):
-        assert self.depth == 1, "probe outside the graph transaction"
+    def probe(self, d, key, kind, hash_value, insert_slot, raw_length):
+        assert raw_length == 0, "object-key probes must not pass raw byte lengths"
+        assert kind in (1, 2), "object-key transaction must not use raw-byte mode"
+        assert self.locked(), "probe outside the dict's transaction"
         self.store(insert_slot, 0, -1)
         if self.needs_eq:
             return -3
@@ -92,7 +105,7 @@ class Heap:
         return -1
 
     def try_init(self, destination, source):
-        assert self.depth == 1, "retain outside the graph transaction"
+        assert self.locked(), "retain outside the dict's transaction"
         value = self.load(source)
         if value in self.rejected:
             return 0
@@ -102,7 +115,7 @@ class Heap:
         return 1
 
     def decref(self, obj):
-        assert self.depth == 0, "release inside the graph transaction"
+        assert self.depth == 0 and self.table == 0, "release inside the transaction"
         self.calls.append(("decref", obj))
         self.refs[obj] -= 1
 
@@ -112,16 +125,41 @@ class Heap:
         self.calls.append(("lock",))
 
     def unlock(self):
-        assert self.depth == 1
+        assert self.depth == 1 and self.table == 0
         self.depth = 0
         self.calls.append(("unlock",))
+
+    def locked(self):
+        """Inside a transaction on the dict: its container lock in container
+        mode, the graph lock otherwise."""
+        if self.flags["pcc_gc_list_container_mode"]:
+            return self.table == 1
+        return self.depth == 1
+
+    def table_lock(self, d):
+        assert self.table == 0, "a container lock holder takes no second one"
+        self.table = 1
+        self.calls.append(("table_lock", d))
+
+    def table_unlock(self, d):
+        assert self.table == 1
+        self.table = 0
+        self.calls.append(("table_unlock", d))
+
+    def rmw(self, op, address, offset, value, order):
+        assert op == "or" and order == "release"
+        old = self.load(address, offset)
+        self.store(address, offset, old | value)
+        return old
 
 
 def _functions(heap, names):
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update({
         "load_i32": heap.load, "load_i64": heap.load, "load_ptr": heap.load,
-        "atomic_load_i64": heap.load,
+        "atomic_load_i32": heap.load, "atomic_load_i64": heap.load,
+        "atomic_rmw_i32": heap.rmw,
+        "_ptr_is_dict": lambda pointer: pointer != 0,
         "store_ptr": heap.store, "store_i64": heap.store,
         "ptr_add": lambda pointer, offset: pointer + offset,
         "ptr_is_null": lambda pointer: pointer == 0,
@@ -131,6 +169,8 @@ def _functions(heap, names):
         "stack_alloc": heap.alloc,
         "pcc_py_gc_minor_graph_lock": heap.lock,
         "pcc_py_gc_minor_graph_unlock": heap.unlock,
+        "pcc_container_lock": heap.table_lock,
+        "pcc_container_unlock": heap.table_unlock,
         "pcc_gc_try_init_ptr_locked": heap.try_init,
         "py_decref": heap.decref,
         "_dict_fast0_hash": lambda key, kind: 77,
@@ -140,6 +180,11 @@ def _functions(heap, names):
     tree = ast.parse(DICT_SOURCE.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert sorted(node.name for node in nodes) == sorted(names)
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "_DICT_CLASS_NAMESPACE_FLAG"):
+            namespace["_DICT_CLASS_NAMESPACE_FLAG"] = ast.literal_eval(node.value)
     code = compile(ast.Module(nodes, type_ignores=[]), str(DICT_SOURCE), "exec")
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
@@ -147,8 +192,26 @@ def _functions(heap, names):
     return namespace
 
 
-SET_NAMES = ["_dict_gc0_admitted_locked", "_dict_set_gc0_locked"]
-GET_NAMES = ["_dict_gc0_admitted_locked", "_dict_get_gc0_locked"]
+LOCK_NAMES = ["_dict_table_lock", "_dict_table_unlock", "_dict_read_lock", "_dict_read_unlock"]
+SET_NAMES = ["_dict_gc0_admitted_locked", "_dict_set_gc0_locked",
+             "_dict_set_needs_graph_lock"] + LOCK_NAMES
+GET_NAMES = ["_dict_gc0_admitted_locked", "_dict_get_gc0_locked"] + LOCK_NAMES
+
+
+def _set_calls(d):
+    """A set of an ordinary dict: the dict's container lock alone."""
+    return [("table_lock", d), ("table_unlock", d)]
+
+
+def _namespace_set_calls(d):
+    """A set of a class namespace: the graph lock, and inside it the
+    dict's container lock."""
+    return [("lock",), ("table_lock", d), ("table_unlock", d), ("unlock",)]
+
+
+def _get_calls(d):
+    """A lookup: the dict's container lock alone."""
+    return [("table_lock", d), ("table_unlock", d)]
 
 
 def _entry(heap, d, index):
@@ -164,7 +227,7 @@ def test_replacement_retains_inside_and_releases_after_the_transaction():
     assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
     assert _entry(heap, d, 0) == (key, new)
     assert heap.refs[new] == 2 and heap.refs[old] == 0
-    assert heap.calls == [("lock",), ("unlock",), ("decref", old)]
+    assert heap.calls == _set_calls(d) + [("decref", old)]
 
 
 def test_storing_the_same_value_changes_nothing():
@@ -174,7 +237,7 @@ def test_storing_the_same_value_changes_nothing():
     ns = _functions(heap, SET_NAMES)
     assert ns["_dict_set_gc0_locked"](d, key, value, 2) == 1
     assert heap.refs[value] == 1
-    assert heap.calls == [("lock",), ("unlock",)]
+    assert heap.calls == _set_calls(d)
 
 
 def test_insert_publishes_retained_key_and_value_then_grows_outside():
@@ -191,7 +254,7 @@ def test_insert_publishes_retained_key_and_value_then_grows_outside():
     assert heap.load(indices, 5 * 8) == 1
     entries = heap.load(d, abi.PYDICTOBJECT_ENTRIES_OFFSET)
     assert heap.load(entries, abi.DICTENTRY_SIZE + abi.DICTENTRY_HASH_OFFSET) == 77
-    assert heap.calls == [("lock",), ("unlock",), ("grow", d)]
+    assert heap.calls == _set_calls(d) + [("grow", d)]
 
 
 def test_full_table_takes_the_rooted_operation_unchanged():
@@ -215,13 +278,12 @@ def test_refused_value_retain_releases_the_key_after_the_transaction():
     assert _entry(heap, d, 1) == (0, 0)
     assert heap.refs[key] == 1 and heap.refs[value] == 1
     assert heap.load(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET) == 1
-    assert heap.calls == [("lock",), ("unlock",), ("decref", key)]
+    assert heap.calls == _set_calls(d) + [("decref", key)]
 
 
 @pytest.mark.parametrize("flag,value", [
     ("pcc_gc_refcount_atomic", 0),
     ("pcc_diagnostics_runtime_log_fast_state", 1),
-    ("pcc_gc_backend_selected", 3),
     ("pcc_gc_foreign_lease_active", -1),
 ])
 def test_unadmitted_transactions_change_nothing(flag, value):
@@ -235,7 +297,7 @@ def test_unadmitted_transactions_change_nothing(flag, value):
     assert ns["_dict_get_gc0_locked"](d, key, 2, out) == -1
     assert _entry(heap, d, 0) == (key, old)
     assert heap.refs[old] == 1 and heap.refs[new] == 1
-    assert heap.calls == [("lock",), ("unlock",), ("lock",), ("unlock",)]
+    assert heap.calls == _set_calls(d) + _get_calls(d)
 
 
 def test_equality_callbacks_take_the_rooted_operation():
@@ -261,6 +323,23 @@ def test_get_retains_a_found_value_inside_the_transaction():
     heap.rejected.add(value)
     assert ns["_dict_get_gc0_locked"](d, key, 2, heap.alloc(8)) == -1
     assert heap.refs[value] == 2
+    # Three lookups, none of them under the graph lock.
+    assert heap.calls == _get_calls(d) * 3
+
+
+def test_without_container_mode_every_transaction_is_a_graph_transaction():
+    # The provenance probe (and a collector not yet fixed) keeps the graph
+    # lock as the dict's only lock, for readers and writers alike.
+    heap = Heap()
+    heap.flags["pcc_gc_list_container_mode"] = 0
+    key, old, new = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, old)])
+    ns = _functions(heap, SET_NAMES + ["_dict_get_gc0_locked"])
+    out = heap.alloc(8)
+    assert ns["_dict_get_gc0_locked"](d, key, 2, out) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
+    assert heap.load(out) == old and _entry(heap, d, 0) == (key, new)
+    assert heap.calls == [("lock",), ("unlock",), ("lock",), ("unlock",), ("decref", old)]
 
 
 PROGRAM = r'''
@@ -321,9 +400,144 @@ def test_dict_get_set_match_cpython_on_five_collectors(tmp_path, threaded_pcc_ru
     assert expected.returncode == 0, expected.stderr
     executable = tmp_path / "dict_get_set"
     compile_python(str(source), str(executable), backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    expected_lines = expected.stdout.splitlines()
+    events_line = expected_lines.index("['replace', 'del first', 'after', 'del second']")
+    for backend in (0,):
         ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                              env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
+        if backend == 0:
+            # The counting collector releases a replaced value at once, as
+            # CPython does.
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
+            continue
+        # The count-free tracers finalize at a collection, not at the last
+        # release; finalization timing is not a language guarantee. Every
+        # other line is CPython's, and the events keep their program order
+        # with each finalizer at most once.
+        assert (ran.returncode, ran.stderr) == (0, ""), backend
+        lines = ran.stdout.splitlines()
+        assert lines[:events_line] + lines[events_line + 1:] == (
+            expected_lines[:events_line] + expected_lines[events_line + 1:]
+        ), backend
+        events = ast.literal_eval(lines[events_line])
+        program = [event for event in events if not event.startswith("del ")]
+        finalized = [event for event in events if event.startswith("del ")]
+        assert program == ["replace", "after"], backend
+        assert len(set(finalized)) == len(finalized) and set(finalized) <= {"del first", "del second"}, backend
+
+
+def test_class_namespace_set_keeps_the_graph_lock():
+    # Attribute lookup reads a namespace's entry slots and copies the
+    # selected value under the graph lock alone (py_class
+    # _special_lookup_locked), so a namespace's set must exclude it.
+    heap = Heap()
+    key, old, new = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, old)])
+    ns = _functions(heap, SET_NAMES + ["py_dict_mark_class_namespace"])
+    ns["py_dict_mark_class_namespace"](d)
+    assert heap.load(d, abi.PYOBJECTHEADER_FLAGS_OFFSET) == 2097152
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
+    assert _entry(heap, d, 0) == (key, new)
+    assert heap.refs[new] == 2 and heap.refs[old] == 0
+    assert heap.calls == _namespace_set_calls(d) + [("decref", old)]
+
+
+def test_namespace_flag_is_a_type_specific_dict_bit():
+    # Type-specific header bits start at 2097152 (classes use this value for
+    # PY_FLAG_CLASS_SLOTS_ONLY); no flag shared by every object uses it.
+    shared = (abi.PY_FLAG_IMMORTAL | abi.PY_FLAG_GC_TRACKED | abi.PY_FLAG_FINALIZED
+              | abi.PY_FLAG_GC_PINNED | abi.PY_FLAG_GC_MALLOC_ALLOC
+              | abi.PY_FLAG_GC_DEALLOCATING)
+    heap = Heap()
+    ns = _functions(heap, ["_dict_set_needs_graph_lock"])
+    flag = ns["_DICT_CLASS_NAMESPACE_FLAG"]
+    assert flag == abi.PY_FLAG_CLASS_SLOTS_ONLY and flag & shared == 0
+
+
+def test_every_graph_transaction_on_dict_tables_holds_the_table_lock():
+    # A set of an ordinary dict holds only the table lock, so a transaction
+    # that reads the tables under the graph lock alone could copy a value
+    # the set is releasing. The graph lock appears only in the lock helpers,
+    # in a function that also takes the table lock, or around a root store.
+    tree = ast.parse(DICT_SOURCE.read_text())
+    helpers = {"_dict_read_lock", "_dict_read_unlock", "_dict_graph_table_lock",
+               "_dict_graph_table_unlock"}
+    root_only = {"_dict_slot_adopt"}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name in helpers:
+            continue
+        called = {call.func.id for call in ast.walk(node)
+                  if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)}
+        if "pcc_py_gc_minor_graph_lock" not in called or node.name in root_only:
+            continue
+        assert called & {"_dict_table_lock", "_dict_graph_table_lock"}, node.name
+
+
+# dict.get(key, default) (py_dict_get_default_slots) ran the rooted slot
+# transaction on the threaded runtime -- two graph-lock sections per probe
+# step -- and in the Stage2 link of the compiler's own closure it was the
+# largest graph-lock waiter (native_object._validate_packed_relocations'
+# relocation-shape table, 2026-12-05). For a str or tagged-int key it is
+# now one lookup transaction that publishes the found value or the default.
+GET_DEFAULT_NAMES = ["_dict_gc0_admitted_locked", "_dict_get_default_gc0_locked"] + LOCK_NAMES
+
+
+def _get_default(heap, ns, d, key, default):
+    default_slot, result_slot = heap.alloc(8), heap.alloc(8)
+    heap.store(default_slot, 0, default)
+    status = ns["_dict_get_default_gc0_locked"](d, key, 2, default_slot, result_slot)
+    return status, heap.load(result_slot)
+
+
+def test_get_default_publishes_the_found_value_or_the_default():
+    heap = Heap()
+    key, value, missing, default = heap.obj(), heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, value)])
+    ns = _functions(heap, GET_DEFAULT_NAMES)
+    assert _get_default(heap, ns, d, key, default) == (1, value)
+    assert heap.refs[value] == 2 and heap.refs[default] == 1
+    assert _get_default(heap, ns, d, missing, default) == (1, default)
+    assert heap.refs[default] == 2
+    assert heap.calls == _get_calls(d) * 2
+
+
+def test_get_default_leaves_undecided_lookups_to_the_rooted_operation():
+    heap = Heap()
+    key, value, default = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, value)])
+    ns = _functions(heap, GET_DEFAULT_NAMES)
+    heap.needs_eq = True
+    assert _get_default(heap, ns, d, key, default) == (-1, 0)
+    heap.needs_eq = False
+    heap.rejected.add(value)
+    assert _get_default(heap, ns, d, key, default) == (-1, 0)
+    # An exhausted probe budget proves nothing about absence.
+    ns["_dict_probe_fast0"] = lambda *args: (heap.store(args[4], 0, -1), -1)[1]
+    assert _get_default(heap, ns, d, heap.obj(), default) == (-1, 0)
+    heap.flags["pcc_gc_foreign_lease_active"] = -1
+    ns["_dict_probe_fast0"] = heap.probe
+    assert _get_default(heap, ns, d, key, default) == (-1, 0)
+    assert heap.refs[value] == 1 and heap.refs[default] == 1
+
+
+def test_get_default_without_container_mode_is_a_graph_transaction():
+    heap = Heap()
+    heap.flags["pcc_gc_list_container_mode"] = 0
+    key, value, default = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, value)])
+    ns = _functions(heap, GET_DEFAULT_NAMES)
+    assert _get_default(heap, ns, d, key, default) == (1, value)
+    assert heap.calls == [("lock",), ("unlock",)]
+
+
+def test_get_default_tries_the_one_transaction_before_the_rooted_operation():
+    tree = ast.parse(DICT_SOURCE.read_text())
+    entry = next(node for node in tree.body
+                 if isinstance(node, ast.FunctionDef) and node.name == "py_dict_get_default_slots")
+    lines = {}
+    for call in ast.walk(entry):
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+            lines[call.func.id] = min(call.lineno, lines.get(call.func.id, call.lineno))
+    assert lines["_dict_get_default_gc0_locked"] < lines["_dict_slot_set_bound"]

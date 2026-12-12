@@ -8,7 +8,7 @@ pointer.  The only platform boundary is ``pcc.unsafe.page_alloc/page_free``.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_ptr
 from pcc.unsafe import (
     logical_shift_right_i64,
     atomic_cas_i64,
@@ -23,10 +23,12 @@ from pcc.unsafe import (
     define_thread_local_ptr_null,
     define_thread_local_i32,
     frame_address,
+    getpid,
     global_addr,
     global_load_ptr,
     global_store_ptr,
     int_to_ptr,
+    kill,
     load_i8,
     load_i32,
     load_i64,
@@ -34,17 +36,21 @@ from pcc.unsafe import (
     mul_overflow_i64,
     null,
     page_alloc,
+    page_discard,
     page_free,
     ptr_add,
     ptr_diff,
     ptr_eq,
     ptr_is_null,
+    process_exit,
     ptr_to_int,
+    stack_alloc,
     store_i64,
     store_i8,
     store_i32,
     store_ptr,
     wrapping_mul_i64,
+    write,
 )
 
 __pcc_freestanding__ = True
@@ -80,6 +86,12 @@ GRANULE_REQUESTED_SIZE_OFFSET = -24
 GRANULE_USABLE_SIZE_OFFSET = -16
 GRANULE_ALIGNMENT_OFFSET = -8
 RAW_SLAB_CACHE_MARKER = -2
+# Internal compact managed cells keep the three free/realloc words at their
+# existing offsets. State replaces the 16-byte fixed alignment word.
+COMPACT_OBJECT_MARKER = -3
+COMPACT_STATE_OFFSET = -8
+OBJECT_PREFIX_LEGACY = 48
+OBJECT_PREFIX_COMPACT = 32
 
 
 # Every magazine refill and drain takes this lock. Its word used to share a
@@ -671,6 +683,27 @@ define_global_i64_array(
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
+# Legacy public spans retain their exact positive cache without burdening
+# the common compact predicate. Fixed 2 KiB, no per-cell metadata.
+define_global_i64_array(
+    "pcc_allocator_legacy_exact_object_cache",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 define_global_i32("pcc_allocator_granule_span_cache_fill", 1)
 define_global_i64("pcc_allocator_metadata_mapped", 0)
 # Live requested/usable bytes are kept in 64 shards, one 128-byte stride
@@ -753,27 +786,15 @@ define_global_i64("pcc_allocator_fully_free_slabs", 0)
 # here names the second free instead.  PCC_GC_COUNTER_ALLOCATOR_DOUBLE_FREES.
 define_global_i64("pcc_allocator_double_frees", 0)
 define_global_i32("pcc_allocator_double_free_reported", 0)
-
-# Reporting a double free needs a write and an abort, both freestanding
-# platform exports; the allocator itself stays free of any managed runtime
-# reference.
-pcc_platform_write = extern(
-    "pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64
-)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+# The allocator's own audit level: 2 reports the first double free on
+# stderr, 3 also aborts. The collector's configuration copies
+# PCC_GC_REFCOUNT_PROVENANCE_PROBE here, so the allocator reads no collector
+# state. It reports and aborts through the owned platform intrinsics (the
+# platform ABI: libSystem on Darwin, raw system calls on Linux) and stays an
+# object closed over that ABI.
+define_global_i32("pcc_allocator_double_free_audit", 0)
 define_global_ptr_null("pcc_allocator_trim_queue")
 define_global_ptr_null("pcc_allocator_free_16")
-define_global_ptr_null("pcc_allocator_free_obj_16")
-define_global_ptr_null("pcc_allocator_free_obj_32")
-define_global_ptr_null("pcc_allocator_free_obj_64")
-define_global_ptr_null("pcc_allocator_free_obj_128")
-define_global_ptr_null("pcc_allocator_free_obj_256")
-define_global_ptr_null("pcc_allocator_free_obj_512")
-define_global_ptr_null("pcc_allocator_free_obj_1024")
-define_global_ptr_null("pcc_allocator_free_obj_2048")
-define_global_ptr_null("pcc_allocator_free_obj_4096")
-define_global_ptr_null("pcc_allocator_free_obj_8192")
-define_global_ptr_null("pcc_allocator_free_obj_16384")
 define_global_ptr_null("pcc_allocator_free_32")
 define_global_ptr_null("pcc_allocator_free_64")
 define_global_ptr_null("pcc_allocator_free_128")
@@ -821,7 +842,8 @@ def _allocator_stat_sum(field: i64) -> i64:
     while index < 64:
         total = total + atomic_load_i64(shards, index * 128 + field, "relaxed")
         index = index + 1
-    return total
+    # Cells a thread cache serves are counted in that thread's page.
+    return total + _magazine_stat_sum(MAGAZINE_STAT_REQUESTED + field)
 
 
 @c_abi_export("pcc_allocator_account_allocate")
@@ -895,6 +917,41 @@ def pcc_allocator_size_class(size: i64) -> i64:
         return 32
     if size <= 64:
         return 64
+    if size <= 128:
+        return 128
+    if size <= 256:
+        return 256
+    if size <= 512:
+        return 512
+    if size <= 1024:
+        return 1024
+    if size <= 2048:
+        return 2048
+    if size <= 4096:
+        return 4096
+    if size <= 8192:
+        return 8192
+    if size <= 16384:
+        return 16384
+    return 0
+
+
+@c_abi_export("pcc_allocator_object_size_class")
+def pcc_allocator_object_size_class(size: i64) -> i64:
+    # Object-only dense class. The raw malloc ABI, free lists and raw cache
+    # classes keep their existing powers of two.
+    # Mirror the raw selector's fixed branch chain so native inlining does
+    # not add a second selector call to ordinary object allocations.
+    if size <= 16:
+        return 16
+    if size <= 32:
+        return 32
+    if size <= 48:
+        return 48
+    if size <= 64:
+        return 64
+    if size <= 80:
+        return 80
     if size <= 128:
         return 128
     if size <= 256:
@@ -1029,6 +1086,14 @@ def pcc_allocator_initialize_small(user, slab, usable: i64) -> None:
     store_i64(user, GRANULE_ALIGNMENT_OFFSET, 16)
 
 
+@c_abi_export("pcc_allocator_initialize_compact_object")
+def _initialize_compact_object(user, usable: i64) -> None:
+    store_i64(user, COMPACT_STATE_OFFSET, GC_STATE_FREE)
+    store_i64(user, GRANULE_MAPPING_SIZE_OFFSET, COMPACT_OBJECT_MARKER)
+    store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, 0)
+    store_i64(user, GRANULE_USABLE_SIZE_OFFSET, usable)
+
+
 
 
 # ---- slab-granule provenance map (allocator-owned; ARCH-P0, v2) ----
@@ -1060,6 +1125,76 @@ define_global_i64("pcc_allocator_granule_radix_node_count", 0)
 # metadata: object spans are never retired, so neither is their side array.
 define_global_ptr_null("pcc_allocator_side_arena")
 define_global_i64("pcc_allocator_side_arena_used", 0)
+# Newest object span with an object-node record array; see
+# pcc_allocator_record_span_first.
+define_global_ptr_null("pcc_allocator_record_span_head")
+
+# A span descriptor: kind@0, stride@8, slab base@16, cell count@24, free-cell
+# count@32 (raw slabs), side-word array@40 and object-node record array@48
+# (object slabs, both allocated on first use), and @56 the next object span
+# that has a record array (pcc_allocator_record_span_first).
+SPAN_PARTIAL_MASK = 96
+SPAN_TRIM_NEXT = 104
+SPAN_TRIM_QUEUED = 112
+SPAN_PREFIX_OFFSET = 120
+SPAN_BYTES = 128
+_OBJECT_SLAB_BYTES = 65536
+_DISCARD_UNIT = 16384
+_DISCARD_UNITS = 4
+_MAX_SLAB_CELLS = 1365
+SPAN_NODE_RECORDS_OFFSET = 48
+SPAN_RECORD_NEXT_OFFSET = 56
+# The central free cells of the object family. Every object slab keeps its
+# own free cells: the span counts them (SPAN_FREE_CELLS_OFFSET) and heads
+# their list (SPAN_FREE_HEAD_OFFSET; a cell links through its first word).
+# Each size class keeps its spans that have free cells in lists by how full
+# the slab is:
+#   SPAN_LIST_DENSE      fewer than half of the cells are free
+#   SPAN_LIST_SPARSE     half or more are free
+#   SPAN_LIST_EMPTY      all are free
+#   SPAN_LIST_DISCARDED  all were free and the pages were given back
+# A cell is taken from a dense slab first, then a sparse one, then an empty
+# one. New objects so fill the slabs that are nearly full, and a sparse
+# slab is left to empty as its objects die: nothing is moved, and a slab
+# that only short-lived objects shared returns to the system. A slab that
+# holds long-lived objects can return its entirely free page ranges.
+SPAN_FREE_CELLS_OFFSET = 32
+SPAN_FREE_HEAD_OFFSET = 64
+SPAN_LIST_NEXT_OFFSET = 72
+SPAN_LIST_PREV_OFFSET = 80
+SPAN_LIST_OFFSET = 88
+SPAN_LIST_DENSE = 1
+SPAN_LIST_SPARSE = 2
+SPAN_LIST_EMPTY = 3
+SPAN_LIST_DISCARDED = 4
+# List heads: thirteen object size classes, four lists each (class * 4 + list - 1).
+define_global_i64_array(
+    "pcc_allocator_object_span_lists",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0,
+    0, 0, 0, 0,
+)
+# Object slabs given back so far, carved again so far, and the bytes
+# given back at the moment.
+define_global_i64_array("pcc_allocator_sparse_trim_heads", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+define_global_i64("pcc_allocator_partial_discarded_bytes", 0)
+define_global_i64("pcc_allocator_object_slabs_discarded", 0)
+define_global_i64("pcc_allocator_object_slabs_reused", 0)
+define_global_i64("pcc_allocator_object_discarded_bytes", 0)
+# One object-node record per object cell: the tracing collectors' object node
+# (layout owned by freestanding_gc_object_nodes) followed by its index key.
+OBJECT_NODE_RECORD_BYTES = 96
+# The same mapping, after the records, holds the slab's GC page: a header
+# (generation@0, flags@8, live bytes@16; see freestanding_gc_page_marks)
+# and two mark bitmaps of one bit per cell, used in alternate cycles.
+GC_PAGE_HEADER_BYTES = 64
+# The GC page's flags word and its evacuating bit (PAGE_FLAGS,
+# PAGE_FLAG_EVACUATING of freestanding_gc_page_marks).
+GC_PAGE_FLAGS = 8
+GC_PAGE_FLAG_EVACUATING = 1
 
 
 @c_abi_export("pcc_allocator_granule_stride_count")
@@ -1068,8 +1203,12 @@ def _granule_stride_count(stride: i64) -> i64:
         return 1024
     if stride == 80:
         return 819
+    if stride == 96:
+        return 682
     if stride == 112:
         return 585
+    if stride == 128:
+        return 512
     if stride == 176:
         return 372
     if stride == 304:
@@ -1089,11 +1228,11 @@ def _granule_stride_count(stride: i64) -> i64:
     return 0
 
 
-@c_abi_export("pcc_allocator_span_new")
-def _span_new(kind: i64, stride: i64, base) -> c_ptr:
+@c_abi_export("pcc_allocator_span_new_layout")
+def _span_new_layout(kind: i64, stride: i64, base, prefix: i64) -> c_ptr:
     arena = global_load_ptr("pcc_allocator_span_arena")
     used: i64 = load_i64(global_addr("pcc_allocator_span_arena_used"), 0)
-    if ptr_is_null(arena) != 0 or used + 48 > 65536:
+    if ptr_is_null(arena) != 0 or used + SPAN_BYTES > 65536:
         arena = page_alloc(65536)
         if ptr_is_null(arena):
             return null()
@@ -1113,20 +1252,40 @@ def _span_new(kind: i64, stride: i64, base) -> c_ptr:
         global_store_ptr("pcc_allocator_span_arena", arena)
         used = 0
     span = ptr_add(arena, used)
-    store_i64(global_addr("pcc_allocator_span_arena_used"), 0, used + 48)
+    store_i64(global_addr("pcc_allocator_span_arena_used"), 0, used + SPAN_BYTES)
     store_i64(span, 0, kind)
     store_i64(span, 8, stride)
     store_ptr(span, 16, base)
     # Cell count cached in the descriptor so the hot objecthood probe never
     # re-derives it through the 11-way stride table.
-    store_i64(span, 24, _granule_stride_count(stride))
-    # Per-slab free-cell counter for empty-slab reclamation (raw kind-2
-    # slabs only); kind-1 readers never read offset 32.
+    count: i64 = _granule_stride_count(stride)
+    if prefix == OBJECT_PREFIX_COMPACT:
+        count = 65536 // stride
+    store_i64(span, 24, count)
+    store_i64(span, SPAN_PREFIX_OFFSET, prefix)
+    # Per-slab free-cell counter for empty-slab reclamation: the cells on
+    # the central lists (SPAN_FREE_CELLS_OFFSET).
     store_i64(span, 32, 0)
     # Object slabs: per-cell side words, allocated on first use (see
     # pcc_allocator_object_side_slot).
     store_ptr(span, 40, null())
+    # Object slabs: per-cell object-node records, allocated on first use (see
+    # pcc_allocator_object_node_record_ensure).
+    store_ptr(span, SPAN_NODE_RECORDS_OFFSET, null())
+    store_ptr(span, SPAN_RECORD_NEXT_OFFSET, null())
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, null())
+    store_ptr(span, SPAN_LIST_NEXT_OFFSET, null())
+    store_ptr(span, SPAN_LIST_PREV_OFFSET, null())
+    store_i64(span, SPAN_LIST_OFFSET, 0)
+    store_i64(span, SPAN_PARTIAL_MASK, 0)
+    store_ptr(span, SPAN_TRIM_NEXT, null())
+    store_i64(span, SPAN_TRIM_QUEUED, 0)
     return span
+
+
+@c_abi_export("pcc_allocator_span_new")
+def _span_new(kind: i64, stride: i64, base) -> c_ptr:
+    return _span_new_layout(kind, stride, base, OBJECT_PREFIX_LEGACY)
 
 
 @c_abi_export("pcc_allocator_granule_hash")
@@ -1339,27 +1498,13 @@ def _granule_radix_leaf_slot_locked(key: i64) -> c_ptr:
     return ptr_add(int_to_ptr(leaf_bits), (key & 4095) * 8)
 
 
-@c_abi_export("pcc_allocator_granule_radix_span_key")
-def _granule_radix_span_key(key: i64) -> c_ptr:
-    if key <= 0 or logical_shift_right_i64(key, 48) != 0:
-        return null()
-    # The object-start probe's direct-mapped span cache, consulted here too so
-    # free(), publish and retire stop walking four radix levels per object.
-    # Any reader may cache an object (kind 1) span -- those are never retired
-    # and a key is never rebound.  Raw (kind 2) spans are cached only by
-    # allocator-lock holders (``_granule_span_locked``) and retirement clears
-    # them before the address can be reused, so a hit is exactly what the
-    # radix leaf would answer.  A hit is accepted only when the cached slab's
-    # sixteen granules cover this page.
-    cache = global_addr("pcc_allocator_granule_span_cache")
-    cache_slot: i64 = (logical_shift_right_i64(key, 4) & 255) * 8
-    cached_bits: i64 = load_i64(cache, cache_slot)
-    if cached_bits != 0:
-        cached_page: i64 = key - logical_shift_right_i64(
-            ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
-        )
-        if cached_page >= 0 and cached_page < 16:
-            return int_to_ptr(cached_bits)
+@c_abi_export("pcc_allocator_granule_radix_walk")
+def _granule_radix_walk(key: i64) -> c_ptr:
+    """The span the radix leaf maps ``key`` (an address >> 12) to, or NULL.
+
+    Reads only: acquire loads of published radix levels.  The caller has
+    checked that ``key`` is in range.
+    """
     root_bits: i64 = atomic_load_i64(
         global_addr("pcc_allocator_granule_radix_root"), 0, "acquire"
     )
@@ -1385,13 +1530,57 @@ def _granule_radix_span_key(key: i64) -> c_ptr:
     )
     if leaf_bits == 0:
         return null()
-    span_bits: i64 = atomic_load_i64(
-        int_to_ptr(leaf_bits), (key & 4095) * 8, "acquire"
+    return int_to_ptr(
+        atomic_load_i64(int_to_ptr(leaf_bits), (key & 4095) * 8, "acquire")
     )
-    if span_bits != 0 and load_i64(int_to_ptr(span_bits), 0) == 1:
+
+
+@c_abi_export("pcc_allocator_granule_radix_span_probe")
+def _granule_radix_span_probe(key: i64) -> c_ptr:
+    """``_granule_radix_span_key`` without filling the span cache: a lookup
+    that reads only, for callers that must not write (the object index's
+    lock-free find)."""
+    if key <= 0 or logical_shift_right_i64(key, 48) != 0:
+        return null()
+    cached_bits: i64 = load_i64(
+        global_addr("pcc_allocator_granule_span_cache"),
+        (logical_shift_right_i64(key, 4) & 255) * 8,
+    )
+    if cached_bits != 0:
+        cached_page: i64 = key - logical_shift_right_i64(
+            ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
+        )
+        if cached_page >= 0 and cached_page < 16:
+            return int_to_ptr(cached_bits)
+    return _granule_radix_walk(key)
+
+
+@c_abi_export("pcc_allocator_granule_radix_span_key")
+def _granule_radix_span_key(key: i64) -> c_ptr:
+    if key <= 0 or logical_shift_right_i64(key, 48) != 0:
+        return null()
+    # The object-start probe's direct-mapped span cache, consulted here too so
+    # free(), publish and retire stop walking four radix levels per object.
+    # Any reader may cache an object (kind 1) span -- those are never retired
+    # and a key is never rebound.  Raw (kind 2) spans are cached only by
+    # allocator-lock holders (``_granule_span_locked``) and retirement clears
+    # them before the address can be reused, so a hit is exactly what the
+    # radix leaf would answer.  A hit is accepted only when the cached slab's
+    # sixteen granules cover this page.
+    cache = global_addr("pcc_allocator_granule_span_cache")
+    cache_slot: i64 = (logical_shift_right_i64(key, 4) & 255) * 8
+    cached_bits: i64 = load_i64(cache, cache_slot)
+    if cached_bits != 0:
+        cached_page: i64 = key - logical_shift_right_i64(
+            ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
+        )
+        if cached_page >= 0 and cached_page < 16:
+            return int_to_ptr(cached_bits)
+    span = _granule_radix_walk(key)
+    if ptr_is_null(span) == 0 and load_i64(span, 0) == 1:
         if load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0) != 0:
-            store_i64(cache, cache_slot, span_bits)
-    return int_to_ptr(span_bits)
+            store_i64(cache, cache_slot, ptr_diff(span, null()))
+    return span
 
 
 @c_abi_export("pcc_gc_granule_span")
@@ -1431,14 +1620,20 @@ def pcc_gc_granule_kind(ptr) -> i64:
     return load_i64(span, 0)
 
 
-@c_abi_export("pcc_allocator_granule_register_slab_locked")
-def _granule_register_slab_locked(slab, kind: i64, stride: i64) -> i64:
+@c_abi_export("pcc_allocator_granule_register_slab_layout_locked")
+def _granule_register_slab_layout_locked(slab, kind: i64, stride: i64, prefix: i64) -> i64:
     """Register one slab while the caller holds the allocator lock."""
     if ptr_is_null(slab) != 0 or kind <= 0:
         return -1
     if ptr_diff(slab, null()) & 4095 != 0:
         return -1
-    if kind == 1:
+    if prefix == OBJECT_PREFIX_COMPACT:
+        usable: i64 = stride - OBJECT_PREFIX_COMPACT
+        if kind != 1 or usable < 16 or usable > 16384 or pcc_allocator_object_size_class(usable) != usable:
+            return -1
+    elif prefix != OBJECT_PREFIX_LEGACY:
+        return -1
+    elif kind == 1:
         if _granule_stride_count(stride) == 0:
             return -1
     base_key: i64 = logical_shift_right_i64(ptr_diff(slab, null()), 12)
@@ -1468,7 +1663,7 @@ def _granule_register_slab_locked(slab, kind: i64, stride: i64) -> i64:
         ) != 0:
             return -1
         page_index = page_index + 1
-    span = _span_new(kind, stride, slab)
+    span = _span_new_layout(kind, stride, slab, prefix)
     if ptr_is_null(span) != 0:
         return -1
     page_index = 0
@@ -1483,6 +1678,11 @@ def _granule_register_slab_locked(slab, kind: i64, stride: i64) -> i64:
         )
         page_index = page_index + 1
     return 1
+
+
+@c_abi_export("pcc_allocator_granule_register_slab_locked")
+def _granule_register_slab_locked(slab, kind: i64, stride: i64) -> i64:
+    return _granule_register_slab_layout_locked(slab, kind, stride, OBJECT_PREFIX_LEGACY)
 
 
 @c_abi_export("pcc_gc_granule_register_slab")
@@ -1635,127 +1835,350 @@ def pcc_allocator_trim() -> i64:
     return reclaimed
 
 
+@c_abi_export("pcc_allocator_object_span_list_slot")
+def _span_list_slot(index: i64, which: i64) -> c_ptr:
+    return ptr_add(
+        global_addr("pcc_allocator_object_span_lists"), (index * 4 + which - 1) * 8
+    )
+
+
+@c_abi_export("pcc_allocator_object_span_unlink")
+def _span_unlink(span, index: i64) -> None:
+    which: i64 = load_i64(span, SPAN_LIST_OFFSET)
+    if which == 0:
+        return
+    previous = load_ptr(span, SPAN_LIST_PREV_OFFSET)
+    following = load_ptr(span, SPAN_LIST_NEXT_OFFSET)
+    if ptr_is_null(previous) != 0:
+        store_ptr(_span_list_slot(index, which), 0, following)
+    else:
+        store_ptr(previous, SPAN_LIST_NEXT_OFFSET, following)
+    if ptr_is_null(following) == 0:
+        store_ptr(following, SPAN_LIST_PREV_OFFSET, previous)
+    store_ptr(span, SPAN_LIST_NEXT_OFFSET, null())
+    store_ptr(span, SPAN_LIST_PREV_OFFSET, null())
+    store_i64(span, SPAN_LIST_OFFSET, 0)
+
+
+@c_abi_export("pcc_allocator_object_span_link")
+def _span_link(span, index: i64, which: i64) -> None:
+    slot = _span_list_slot(index, which)
+    head = load_ptr(slot, 0)
+    store_ptr(span, SPAN_LIST_PREV_OFFSET, null())
+    store_ptr(span, SPAN_LIST_NEXT_OFFSET, head)
+    if ptr_is_null(head) == 0:
+        store_ptr(head, SPAN_LIST_PREV_OFFSET, span)
+    store_ptr(slot, 0, span)
+    store_i64(span, SPAN_LIST_OFFSET, which)
+
+
+@c_abi_export("pcc_allocator_object_span_place")
+def _span_place(span, index: i64) -> None:
+    """Move the span to the list its free-cell count asks for."""
+    free_cells: i64 = load_i64(span, SPAN_FREE_CELLS_OFFSET)
+    cells: i64 = load_i64(span, 24)
+    wanted: i64 = 0
+    if free_cells >= cells:
+        wanted = SPAN_LIST_EMPTY
+    elif free_cells * 2 >= cells:
+        wanted = SPAN_LIST_SPARSE
+    elif free_cells > 0:
+        wanted = SPAN_LIST_DENSE
+    previous: i64 = load_i64(span, SPAN_LIST_OFFSET)
+    # Only newly sparse spans and subsequent occupancy milestones need
+    # reconsideration. A full collection does not walk all object slabs.
+    if wanted == SPAN_LIST_SPARSE and (previous != wanted or free_cells == cells - 1
+                                       or free_cells == cells * 3 // 4):
+        if load_i64(span, SPAN_TRIM_QUEUED) == 0:
+            queue = ptr_add(global_addr("pcc_allocator_sparse_trim_heads"), index * 8)
+            store_ptr(span, SPAN_TRIM_NEXT, load_ptr(queue, 0))
+            store_ptr(queue, 0, span)
+            store_i64(span, SPAN_TRIM_QUEUED, 1)
+    if previous != wanted:
+        _span_unlink(span, index)
+        if wanted != 0:
+            _span_link(span, index, wanted)
+
+
 @c_abi_export("pcc_allocator_take_small_object")
 def pcc_allocator_take_small_object(usable: i64) -> c_ptr:
-    if usable == 16:
-        head = global_load_ptr("pcc_allocator_free_obj_16")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_16", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 32:
-        head = global_load_ptr("pcc_allocator_free_obj_32")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_32", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 64:
-        head = global_load_ptr("pcc_allocator_free_obj_64")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_64", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 128:
-        head = global_load_ptr("pcc_allocator_free_obj_128")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_128", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 256:
-        head = global_load_ptr("pcc_allocator_free_obj_256")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_256", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 512:
-        head = global_load_ptr("pcc_allocator_free_obj_512")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_512", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 1024:
-        head = global_load_ptr("pcc_allocator_free_obj_1024")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_1024", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 2048:
-        head = global_load_ptr("pcc_allocator_free_obj_2048")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_2048", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 4096:
-        head = global_load_ptr("pcc_allocator_free_obj_4096")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_4096", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    if usable == 8192:
-        head = global_load_ptr("pcc_allocator_free_obj_8192")
-        if ptr_is_null(head) == 0:
-            global_store_ptr("pcc_allocator_free_obj_8192", load_ptr(head, 0))
-            store_i64(head, 8, 0)
-        return head
-    head = global_load_ptr("pcc_allocator_free_obj_16384")
-    if ptr_is_null(head) == 0:
-        global_store_ptr("pcc_allocator_free_obj_16384", load_ptr(head, 0))
-        store_i64(head, 8, 0)
-    return head
+    """Take one central free cell of this size class, from the fullest kind
+    of slab that has one; NULL when the class has none. Allocator lock
+    held."""
+    index: i64 = _object_magazine_class(usable)
+    span = load_ptr(_span_list_slot(index, SPAN_LIST_DENSE), 0)
+    if ptr_is_null(span) != 0:
+        span = load_ptr(_span_list_slot(index, SPAN_LIST_SPARSE), 0)
+    if ptr_is_null(span) != 0:
+        span = load_ptr(_span_list_slot(index, SPAN_LIST_EMPTY), 0)
+    if ptr_is_null(span) != 0:
+        return null()
+    cell = load_ptr(span, SPAN_FREE_HEAD_OFFSET)
+    if ptr_is_null(cell) != 0:
+        _restore_discarded_cells(span, usable)
+        cell = load_ptr(span, SPAN_FREE_HEAD_OFFSET)
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, load_ptr(cell, 0))
+    store_i64(span, SPAN_FREE_CELLS_OFFSET, load_i64(span, SPAN_FREE_CELLS_OFFSET) - 1)
+    _span_place(span, index)
+    store_i64(cell, 8, 0)
+    return cell
 
 
 @c_abi_export("pcc_allocator_put_small_object")
 def pcc_allocator_put_small_object(ptr, usable: i64) -> None:
+    """Return one cell to its slab's central free list. Allocator lock held."""
     # Only the successful object-slab carve and kind-1 free route reach this
     # list. Preserve that origin in the allocator prefix for later frees.
-    store_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET, -1)
-    # Retire the slot before the payload becomes a free-list link.  Managed
-    # readers acquire-load this state, so none can observe overwritten object
-    # bytes while the slot still advertises LIVE.
-    atomic_store_i64(ptr, GRANULE_STATE_OFFSET, GC_STATE_FREE, "release")
+    span = pcc_gc_granule_span(ptr)
+    if ptr_is_null(span) != 0 or load_i64(span, 0) != 1:
+        return
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if prefix == OBJECT_PREFIX_COMPACT:
+        store_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET, COMPACT_OBJECT_MARKER)
+        atomic_store_i64(ptr, COMPACT_STATE_OFFSET, GC_STATE_FREE, "release")
+    elif prefix == OBJECT_PREFIX_LEGACY:
+        store_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET, -1)
+        atomic_store_i64(ptr, GRANULE_STATE_OFFSET, GC_STATE_FREE, "release")
+    else:
+        return
+    # Retire before replacing any payload, for both immutable layouts.
     store_i64(ptr, 8, FREE_LIST_POISON)
-    if usable == 16:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_16"))
-        global_store_ptr("pcc_allocator_free_obj_16", ptr)
+    store_ptr(ptr, 0, load_ptr(span, SPAN_FREE_HEAD_OFFSET))
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, ptr)
+    store_i64(span, SPAN_FREE_CELLS_OFFSET, load_i64(span, SPAN_FREE_CELLS_OFFSET) + 1)
+    _span_place(span, _object_magazine_class(usable))
+
+
+@c_abi_export("pcc_allocator_cell_page_mask")
+def _cell_page_mask(offset: i64, stride: i64) -> i64:
+    # Includes both the allocator prefix and the payload of a crossing cell.
+    first: i64 = offset // _DISCARD_UNIT
+    last: i64 = (offset + stride - 1) // _DISCARD_UNIT
+    return (1 << (last + 1)) - (1 << first)
+
+
+@c_abi_export("pcc_allocator_clear_partial_accounting")
+def _clear_partial_accounting(span) -> None:
+    mask: i64 = load_i64(span, SPAN_PARTIAL_MASK)
+    if mask != 0:
+        size: i64 = 0
+        while mask != 0:
+            size = size + (mask & 1) * _DISCARD_UNIT
+            mask = logical_shift_right_i64(mask, 1)
+        atomic_rmw_i64("sub", global_addr("pcc_allocator_partial_discarded_bytes"), 0, size, "relaxed")
+        store_i64(span, SPAN_PARTIAL_MASK, 0)
+
+
+@c_abi_export("pcc_allocator_restore_discarded_cells")
+def _restore_discarded_cells(span, usable: i64) -> None:
+    # A discarded range intersected only centrally free cells. No magazine
+    # could have taken one while its intrusive list entry was absent.
+    mask: i64 = load_i64(span, SPAN_PARTIAL_MASK)
+    stride: i64 = load_i64(span, 8)
+    slab = load_ptr(span, 16)
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    head = load_ptr(span, SPAN_FREE_HEAD_OFFSET)
+    index: i64 = 0
+    while index < load_i64(span, 24):
+        offset: i64 = index * stride
+        if (_cell_page_mask(offset, stride) & mask) != 0:
+            cell = ptr_add(slab, offset + prefix)
+            if prefix == OBJECT_PREFIX_COMPACT:
+                _initialize_compact_object(cell, usable)
+            else:
+                pcc_allocator_initialize_small(cell, slab, usable)
+                store_i64(cell, GRANULE_MAPPING_SIZE_OFFSET, -1)
+            store_i64(cell, 8, FREE_LIST_POISON)
+            store_ptr(cell, 0, head)
+            head = cell
+        index = index + 1
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, head)
+    _clear_partial_accounting(span)
+
+
+@c_abi_export("pcc_allocator_clear_scratch")
+def _clear_scratch(buffer, size: i64) -> None:
+    # The freestanding allocator also links on its own. A variable-size
+    # llvm.memset can introduce a libc import even for a local bitmap.
+    # These cold, bounded buffers need no allocation or external call.
+    index: i64 = 0
+    while index < size:
+        store_i8(buffer, index, 0)
+        index = index + 1
+
+
+@c_abi_export("pcc_allocator_trim_sparse_span_locked")
+def _trim_sparse_span_locked(span) -> None:
+    if load_i64(span, SPAN_LIST_OFFSET) != SPAN_LIST_SPARSE:
         return
-    if usable == 32:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_32"))
-        global_store_ptr("pcc_allocator_free_obj_32", ptr)
+    cells: i64 = load_i64(span, 24)
+    stride: i64 = load_i64(span, 8)
+    slab = load_ptr(span, 16)
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or cells <= 0 or cells > _MAX_SLAB_CELLS:
         return
-    if usable == 64:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_64"))
-        global_store_ptr("pcc_allocator_free_obj_64", ptr)
+    central = stack_alloc(_MAX_SLAB_CELLS)
+    _clear_scratch(central, cells)
+    free_cell = load_ptr(span, SPAN_FREE_HEAD_OFFSET)
+    while ptr_is_null(free_cell) == 0:
+        index: i64 = (ptr_diff(free_cell, slab) - prefix) // stride
+        store_i8(central, index, 1)
+        free_cell = load_ptr(free_cell, 0)
+
+    old: i64 = load_i64(span, SPAN_PARTIAL_MASK)
+    eligible: i64 = ((1 << _DISCARD_UNITS) - 1) & ~old
+    index: i64 = 0
+    while index < cells and eligible != 0:
+        pages: i64 = _cell_page_mask(index * stride, stride)
+        if load_i8(central, index) == 0 and (pages & old) == 0:
+            eligible = eligible & ~pages
+        index = index + 1
+
+    discarded: i64 = old
+    page: i64 = 0
+    while eligible != 0:
+        if (eligible & 1) != 0:
+            if page_discard(ptr_add(slab, page * _DISCARD_UNIT), _DISCARD_UNIT) == 0:
+                discarded = discarded | (1 << page)
+                atomic_rmw_i64("add", global_addr("pcc_allocator_partial_discarded_bytes"), 0, _DISCARD_UNIT, "relaxed")
+        eligible = logical_shift_right_i64(eligible, 1)
+        page = page + 1
+    if discarded == old:
         return
-    if usable == 128:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_128"))
-        global_store_ptr("pcc_allocator_free_obj_128", ptr)
-        return
-    if usable == 256:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_256"))
-        global_store_ptr("pcc_allocator_free_obj_256", ptr)
-        return
-    if usable == 512:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_512"))
-        global_store_ptr("pcc_allocator_free_obj_512", ptr)
-        return
-    if usable == 1024:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_1024"))
-        global_store_ptr("pcc_allocator_free_obj_1024", ptr)
-        return
-    if usable == 2048:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_2048"))
-        global_store_ptr("pcc_allocator_free_obj_2048", ptr)
-        return
-    if usable == 4096:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_4096"))
-        global_store_ptr("pcc_allocator_free_obj_4096", ptr)
-        return
-    if usable == 8192:
-        store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_8192"))
-        global_store_ptr("pcc_allocator_free_obj_8192", ptr)
-        return
-    store_ptr(ptr, 0, global_load_ptr("pcc_allocator_free_obj_16384"))
-    global_store_ptr("pcc_allocator_free_obj_16384", ptr)
+    # Old links on discarded pages are gone. Rebuild from the saved
+    # membership, leaving the dormant free cells represented by the mask.
+    head = null()
+    index = 0
+    while index < cells:
+        if load_i8(central, index) != 0 and (_cell_page_mask(index * stride, stride) & discarded) == 0:
+            cell = ptr_add(slab, index * stride + prefix)
+            store_ptr(cell, 0, head)
+            head = cell
+        index = index + 1
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, head)
+    store_i64(span, SPAN_PARTIAL_MASK, discarded)
+
+
+@c_abi_export("pcc_allocator_trim_object_class_locked")
+def _trim_object_class_locked(index: i64) -> i64:
+    """Give back the pages of this size class's empty slabs, all but the
+    one emptied last, which the class may need again at once. Returns how
+    many slabs went. The mapping and the span stay: lock-free provenance
+    readers may still read a cell's state word, which then holds zero or
+    stale FREE bytes, never LIVE."""
+    discarded: i64 = 0
+    span = load_ptr(_span_list_slot(index, SPAN_LIST_EMPTY), 0)
+    if ptr_is_null(span) == 0:
+        span = load_ptr(span, SPAN_LIST_NEXT_OFFSET)
+    while ptr_is_null(span) == 0:
+        following = load_ptr(span, SPAN_LIST_NEXT_OFFSET)
+        if page_discard(load_ptr(span, 16), _OBJECT_SLAB_BYTES) != 0:
+            span = following
+            continue
+        _clear_partial_accounting(span)
+        _span_unlink(span, index)
+        store_ptr(span, SPAN_FREE_HEAD_OFFSET, null())
+        store_i64(span, SPAN_FREE_CELLS_OFFSET, 0)
+        _span_link(span, index, SPAN_LIST_DISCARDED)
+        discarded = discarded + 1
+        span = following
+    if discarded > 0:
+        atomic_rmw_i64(
+            "add", global_addr("pcc_allocator_object_slabs_discarded"), 0, discarded, "relaxed"
+        )
+        atomic_rmw_i64(
+            "add", global_addr("pcc_allocator_object_discarded_bytes"), 0, discarded * 65536, "relaxed"
+        )
+    return discarded
+
+
+@c_abi_export("pcc_allocator_trim_objects")
+def pcc_allocator_trim_objects() -> i64:
+    """Give the pages of the fully free object slabs back to the system;
+    returns the slabs given back.
+
+    A slab is fully free when all of its cells are on its central list, so
+    the calling thread's cached cells go there first; cells other threads
+    cache keep their slabs. The work follows the number of empty slabs, not
+    the number of free cells, and the allocator lock is taken once per size
+    class.
+    """
+    state = global_load_ptr("pcc_allocator_object_magazine")
+    discarded: i64 = 0
+    index: i64 = 0
+    while index < OBJECT_MAGAZINE_CLASSES:
+        usable: i64 = _object_magazine_usable(index)
+        pcc_allocator_lock_acquire()
+        if ptr_is_null(state) == 0:
+            _object_magazine_drain_locked(state, index, usable, 0)
+        discarded = discarded + _trim_object_class_locked(index)
+        queue = ptr_add(global_addr("pcc_allocator_sparse_trim_heads"), index * 8)
+        pending = load_ptr(queue, 0)
+        store_ptr(queue, 0, null())
+        pcc_allocator_lock_release()
+        while ptr_is_null(pending) == 0:
+            pcc_allocator_lock_acquire()
+            following = load_ptr(pending, SPAN_TRIM_NEXT)
+            store_i64(pending, SPAN_TRIM_QUEUED, 0)
+            _trim_sparse_span_locked(pending)
+            pcc_allocator_lock_release()
+            pending = following
+        index = index + 1
+    return discarded
+
+
+@c_abi_export("pcc_allocator_recarve_object_slab_locked")
+def _recarve_object_slab_locked(span, usable: i64, stride: i64, count: i64) -> c_ptr:
+    """Carve a discarded slab again: its pages hold unspecified bytes, so
+    every cell header is written anew. The span was never unpublished; a
+    lock-free reader meanwhile sees FREE, zero or stale FREE state words.
+    Returns the first cell, as a fresh carve does; the others go to the
+    slab's free list."""
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or stride != usable + prefix or stride != load_i64(span, 8) or count != load_i64(span, 24) or count != 65536 // stride:
+        return null()
+    index: i64 = _object_magazine_class(usable)
+    _span_unlink(span, index)
+    slab = load_ptr(span, 16)
+    first = ptr_add(slab, prefix)
+    cursor = first
+    initialized: i64 = 0
+    while initialized < count:
+        if prefix == OBJECT_PREFIX_COMPACT:
+            _initialize_compact_object(cursor, usable)
+        else:
+            pcc_allocator_initialize_small(cursor, slab, usable)
+        cursor = ptr_add(cursor, stride)
+        initialized = initialized + 1
+    if prefix == OBJECT_PREFIX_LEGACY:
+        store_i64(first, GRANULE_MAPPING_SIZE_OFFSET, -1)
+    cursor = first
+    position: i64 = 1
+    while position < count:
+        cursor = ptr_add(cursor, stride)
+        pcc_allocator_put_small_object(cursor, usable)
+        position = position + 1
+    atomic_rmw_i64("add", global_addr("pcc_allocator_object_slabs_reused"), 0, 1, "relaxed")
+    atomic_rmw_i64(
+        "sub", global_addr("pcc_allocator_object_discarded_bytes"), 0, 65536, "relaxed"
+    )
+    return first
+
+
+@c_abi_export("pcc_allocator_object_slab_counter")
+def pcc_allocator_object_slab_counter(which: i64) -> i64:
+    """0: object slabs given back so far. 1: carved again so far. 2: bytes
+    in fully discarded slabs; 3: bytes currently discarded in partial slabs."""
+    if which == 0:
+        return atomic_load_i64(global_addr("pcc_allocator_object_slabs_discarded"), 0, "relaxed")
+    if which == 1:
+        return atomic_load_i64(global_addr("pcc_allocator_object_slabs_reused"), 0, "relaxed")
+    if which == 2:
+        return atomic_load_i64(global_addr("pcc_allocator_object_discarded_bytes"), 0, "relaxed")
+    if which == 3:
+        return atomic_load_i64(global_addr("pcc_allocator_partial_discarded_bytes"), 0, "relaxed")
+    return 0
+
 
 @c_abi_export("pcc_allocator_refill_small")
 def pcc_allocator_refill_small(usable: i64) -> c_ptr:
@@ -1831,39 +2254,18 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
     the granule map (one shared span descriptor) so exact objecthood can
     later be answered structurally.
     """
-    stride: i64 = 64
-    count: i64 = 1024
-    if usable == 32:
-        stride: i64 = 80
-        count: i64 = 819
-    elif usable == 64:
-        stride: i64 = 112
-        count: i64 = 585
-    elif usable == 128:
-        stride: i64 = 176
-        count: i64 = 372
-    elif usable == 256:
-        stride: i64 = 304
-        count: i64 = 215
-    elif usable == 512:
-        stride: i64 = 560
-        count: i64 = 117
-    elif usable == 1024:
-        stride: i64 = 1072
-        count: i64 = 61
-    elif usable == 2048:
-        stride: i64 = 2096
-        count: i64 = 31
-    elif usable == 4096:
-        stride: i64 = 4144
-        count: i64 = 15
-    elif usable == 8192:
-        stride: i64 = 8240
-        count: i64 = 7
-    elif usable == 16384:
-        stride: i64 = 16432
-        count: i64 = 3
+    if usable < 16 or usable > 16384 or pcc_allocator_object_size_class(usable) != usable:
+        return null()
+    stride: i64 = usable + OBJECT_PREFIX_COMPACT
+    count: i64 = 65536 // stride
 
+    # A slab of this size class whose pages were given back comes first:
+    # its mapping and span already exist.
+    discarded = load_ptr(
+        _span_list_slot(_object_magazine_class(usable), SPAN_LIST_DISCARDED), 0
+    )
+    if ptr_is_null(discarded) == 0:
+        return _recarve_object_slab_locked(discarded, usable, load_i64(discarded, 8), load_i64(discarded, 24))
     slab = page_alloc(65536)
     if ptr_is_null(slab):
         return null()
@@ -1874,20 +2276,32 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
     # Otherwise a lock-free reader could find a kind-1 span while its cell
     # headers still contain fresh page contents.  No cell is reachable from a
     # free list until registration chooses the object or raw family below.
-    first = ptr_add(slab, 48)
-    pcc_allocator_initialize_small(first, slab, usable)
+    first = ptr_add(slab, OBJECT_PREFIX_COMPACT)
+    _initialize_compact_object(first, usable)
     cursor = first
     initialized: i64 = 1
     while initialized < count:
         cursor = ptr_add(cursor, stride)
-        pcc_allocator_initialize_small(cursor, slab, usable)
+        _initialize_compact_object(cursor, usable)
         initialized = initialized + 1
-    if _granule_register_slab_locked(slab, 1, stride) < 0:
+    if _granule_register_slab_layout_locked(slab, 1, stride, OBJECT_PREFIX_COMPACT) < 0:
         # Failure-atomic registration published no metadata.  Reuse
         # THIS slab as a raw carve -- the mapping is already accounted, so
         # allocating another slab here would leak this one.  free() misses
         # the granule and routes the cells to the raw family, matching the
         # carve; provenance stays exact via the per-object set.
+        # No compact descriptor was published. Re-carve EVERY slot in the
+        # existing 48-byte raw geometry, including non-dense classes.
+        usable = pcc_allocator_size_class(usable)
+        stride = usable + OBJECT_PREFIX_LEGACY
+        count = 65536 // stride
+        first = ptr_add(slab, OBJECT_PREFIX_LEGACY)
+        raw_cursor = first
+        raw_index: i64 = 0
+        while raw_index < count:
+            pcc_allocator_initialize_small(raw_cursor, slab, usable)
+            raw_cursor = ptr_add(raw_cursor, stride)
+            raw_index = raw_index + 1
         fallback_first = first
         fallback_cursor = first
         fallback_index: i64 = 1
@@ -1896,9 +2310,7 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
             pcc_allocator_put_small(fallback_cursor, usable)
             fallback_index = fallback_index + 1
         return fallback_first
-    # Registration succeeded; the first cell does not pass through the free
-    # list before its initial allocation, so stamp its origin here as well.
-    store_i64(first, GRANULE_MAPPING_SIZE_OFFSET, -1)
+    # Compact origin was stamped on each private slot before publication.
     cursor = first
     i: i64 = 1
     while i < count:
@@ -1942,9 +2354,9 @@ def pcc_allocator_allocate_raw(size: i64, alignment: i64) -> c_ptr:
     return user
 
 
-@c_abi_export("pcc_allocator_granule_object_slot")
-def _granule_object_slot(ptr) -> c_ptr:
-    """Return ``ptr`` only when it is an exact object-family slot start."""
+@c_abi_export("pcc_allocator_granule_exact_object_span")
+def _granule_exact_object_span(ptr) -> c_ptr:
+    """Return its immutable span only for an exact object-family slot."""
     span = pcc_gc_granule_span(ptr)
     if ptr_is_null(span) != 0:
         return null()
@@ -1966,14 +2378,22 @@ def _granule_object_slot(ptr) -> c_ptr:
     if ptr_is_null(base) != 0 or (ptr_diff(base, null()) & 4095) != 0:
         return null()
     slab_offset: i64 = ptr_diff(ptr, base)
-    if slab_offset < 48 or slab_offset >= 65536:
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or slab_offset < prefix or slab_offset >= 65536:
         return null()
-    carve_offset: i64 = slab_offset - 48
+    carve_offset: i64 = slab_offset - prefix
     # One division: cell = offset // stride, then verify exact alignment by
     # multiply-back.  The independently recomputed count and slab bounds keep
     # the cached descriptor fields from weakening structural validation.
     cell: i64 = carve_offset // stride
     if cell * stride != carve_offset or cell >= count:
+        return null()
+    return span
+
+
+@c_abi_export("pcc_allocator_granule_object_slot")
+def _granule_object_slot(ptr) -> c_ptr:
+    if ptr_is_null(_granule_exact_object_span(ptr)) != 0:
         return null()
     return ptr
 
@@ -2037,9 +2457,10 @@ def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:
     if ptr_is_null(base) != 0 or (ptr_diff(base, null()) & 4095) != 0:
         return null()
     slab_offset: i64 = ptr_diff(ptr, base)
-    if slab_offset < 48 or slab_offset >= 65536:
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or slab_offset < prefix or slab_offset >= 65536:
         return null()
-    carve_offset: i64 = slab_offset - 48
+    carve_offset: i64 = slab_offset - prefix
     cell: i64 = carve_offset // stride
     if cell * stride != carve_offset or cell >= count:
         return null()
@@ -2060,6 +2481,94 @@ def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:
     return ptr_add(int_to_ptr(side_bits), cell * 8)
 
 
+@c_abi_export("pcc_allocator_object_cell_number")
+def _object_cell_number(span: c_ptr, ptr) -> i64:
+    """``ptr``'s cell number in object span ``span``, or -1 unless ``ptr`` is
+    exactly a cell's start (``_granule_object_slot``'s validation: an
+    interior or foreign pointer must never alias another cell). Reads only."""
+    if ptr_is_null(span) != 0 or load_i64(span, 0) != 1:
+        return -1
+    stride: i64 = load_i64(span, 8)
+    count: i64 = load_i64(span, 24)
+    if count <= 0 or stride <= 0:
+        return -1
+    base = load_ptr(span, 16)
+    if ptr_is_null(base) != 0 or (ptr_diff(base, null()) & 4095) != 0:
+        return -1
+    slab_offset: i64 = ptr_diff(ptr, base)
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or slab_offset < prefix or slab_offset >= 65536:
+        return -1
+    carve_offset: i64 = slab_offset - prefix
+    cell: i64 = carve_offset // stride
+    if cell * stride != carve_offset or cell >= count:
+        return -1
+    return cell
+
+
+@c_abi_export("pcc_allocator_object_node_record_find")
+def pcc_allocator_object_node_record_find(ptr) -> c_ptr:
+    """Address of an object-family cell's object-node record, or NULL.
+
+    Each object slab can carry one OBJECT_NODE_RECORD_BYTES record per cell;
+    the tracing collectors keep a cell's object node there, so registering
+    and retiring a slab object needs no node allocation and no hash index.
+    NULL means ``ptr`` is not an exact object-family cell or its slab has no
+    record array yet. Reads only, without locks: the object index's
+    lock-free find runs it. The array is immortal like the span itself, so a
+    record address never dangles; its contents belong to the GC.
+    """
+    if ptr_is_null(ptr) != 0:
+        return null()
+    span = _granule_radix_span_probe(
+        logical_shift_right_i64(ptr_diff(ptr, null()), 12)
+    )
+    cell: i64 = _object_cell_number(span, ptr)
+    if cell < 0:
+        return null()
+    records_bits: i64 = atomic_load_i64(span, SPAN_NODE_RECORDS_OFFSET, "acquire")
+    if records_bits == 0:
+        return null()
+    return int_to_ptr(records_bits + cell * OBJECT_NODE_RECORD_BYTES)
+
+
+# pcc_allocator_object_cell_locate's answer: the cell's span and number.
+CELL_LOCATE_SPAN = 0
+CELL_LOCATE_CELL = 8
+CELL_LOCATE_BYTES = 16
+
+
+@c_abi_export("pcc_allocator_record_span_page")
+def pcc_allocator_record_span_page(span: c_ptr) -> c_ptr:
+    """A listed span's GC page header, just after its records; its two mark
+    bitmaps follow it (pcc_allocator_record_span_mark_words words each)."""
+    records_bits: i64 = atomic_load_i64(span, SPAN_NODE_RECORDS_OFFSET, "acquire")
+    if records_bits == 0:
+        return null()
+    return int_to_ptr(records_bits + load_i64(span, 24) * OBJECT_NODE_RECORD_BYTES)
+
+
+@c_abi_export("pcc_allocator_record_span_mark_words")
+def pcc_allocator_record_span_mark_words(span: c_ptr) -> i64:
+    return (load_i64(span, 24) + 63) // 64
+
+
+@c_abi_export("pcc_allocator_object_cell_span")
+def pcc_allocator_object_cell_span(ptr) -> c_ptr:
+    """The span of an exact object-family cell with a record array, else
+    NULL. Reads only, like pcc_allocator_object_node_record_find."""
+    if ptr_is_null(ptr) != 0:
+        return null()
+    span = _granule_radix_span_probe(
+        logical_shift_right_i64(ptr_diff(ptr, null()), 12)
+    )
+    if _object_cell_number(span, ptr) < 0:
+        return null()
+    if atomic_load_i64(span, SPAN_NODE_RECORDS_OFFSET, "acquire") == 0:
+        return null()
+    return span
+
+
 @c_abi_export("pcc_gc_granule_object_publish")
 def pcc_gc_granule_object_publish(ptr) -> i64:
     """Publish a fully initialized object-family slot.
@@ -2069,12 +2578,18 @@ def pcc_gc_granule_object_publish(ptr) -> i64:
     a state that cannot be published.  The compare/exchange prevents a
     concurrent retire from being overwritten by a stale publish.
     """
-    slot = _granule_object_slot(ptr)
-    if ptr_is_null(slot) != 0:
+    span = _granule_exact_object_span(ptr)
+    if ptr_is_null(span) != 0:
         return 0
+    slot = ptr
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    compact: i64 = 0
+    if load_i64(span, SPAN_PREFIX_OFFSET) == OBJECT_PREFIX_COMPACT:
+        state_offset = COMPACT_STATE_OFFSET
+        compact = 1
     observed: i64 = atomic_cas_i64(
         slot,
-        GRANULE_STATE_OFFSET,
+        state_offset,
         GC_STATE_RESERVED,
         GC_STATE_LIVE,
         "release",
@@ -2094,19 +2609,11 @@ def pcc_gc_granule_object_publish(ptr) -> i64:
         # address, slot arithmetic and relaxed ordering as the one the miss
         # path already performs after its own validation.
         published_bits: i64 = ptr_diff(ptr, null())
-        atomic_store_i64(
-            global_addr("pcc_allocator_exact_object_cache"),
-            (
-                (
-                    logical_shift_right_i64(published_bits, 4)
-                    ^ logical_shift_right_i64(published_bits, 12)
-                )
-                & 8191
-            )
-            * 8,
-            published_bits,
-            "relaxed",
-        )
+        cache_slot: i64 = ((logical_shift_right_i64(published_bits, 4) ^ logical_shift_right_i64(published_bits, 12)) & 8191) * 8
+        if compact != 0:
+            atomic_store_i64(global_addr("pcc_allocator_exact_object_cache"), cache_slot, published_bits, "relaxed")
+        else:
+            atomic_store_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), cache_slot & 2040, published_bits, "relaxed")
         return 1
     return -1
 
@@ -2119,17 +2626,21 @@ def pcc_gc_granule_object_retire(ptr) -> i64:
     returns 0 and a corrupt/transitioned slot returns -1.  A single CAS avoids
     overwriting a different lifecycle transition observed after validation.
     """
-    slot = _granule_object_slot(ptr)
-    if ptr_is_null(slot) != 0:
+    span = _granule_exact_object_span(ptr)
+    if ptr_is_null(span) != 0:
         return 0
-    state: i64 = atomic_load_i64(slot, GRANULE_STATE_OFFSET, "acquire")
+    slot = ptr
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    if load_i64(span, SPAN_PREFIX_OFFSET) == OBJECT_PREFIX_COMPACT:
+        state_offset = COMPACT_STATE_OFFSET
+    state: i64 = atomic_load_i64(slot, state_offset, "acquire")
     if state == GC_STATE_FREE:
         return 1
     if state != GC_STATE_LIVE and state != GC_STATE_RESERVED:
         return -1
     observed: i64 = atomic_cas_i64(
         slot,
-        GRANULE_STATE_OFFSET,
+        state_offset,
         state,
         GC_STATE_FREE,
         "release",
@@ -2138,6 +2649,86 @@ def pcc_gc_granule_object_retire(ptr) -> i64:
     if observed == state or observed == GC_STATE_FREE:
         return 1
     return -1
+
+
+@c_abi_export("pcc_allocator_object_publish_fresh")
+def pcc_allocator_object_publish_fresh(ptr) -> i64:
+    """pcc_gc_granule_object_publish for an allocation that
+    pcc_allocator_alloc_object (or its evacuation-aware variant) has just
+    returned, with that function's results: 1 published, 0 not an object
+    cell (a large raw mapping, which keeps exact-set provenance), -1 a state
+    that cannot be published.
+
+    Only the allocator's own result may come here. Its prefix exists, and an
+    object cell carries the MAPPING_SIZE -1 origin that only the object-slab
+    carve and the object free lists stamp (free() routes on it the same
+    way), so the radix walk that validates an arbitrary pointer is not
+    repeated for every allocation. The exact-cache seed is the one publish
+    performs.
+    """
+    origin: i64 = load_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET)
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    compact: i64 = 0
+    if origin == COMPACT_OBJECT_MARKER:
+        state_offset = COMPACT_STATE_OFFSET
+        compact = 1
+    elif origin != -1:
+        return 0
+    observed: i64 = atomic_cas_i64(
+        ptr,
+        state_offset,
+        GC_STATE_RESERVED,
+        GC_STATE_LIVE,
+        "release",
+        "relaxed",
+    )
+    if observed != GC_STATE_RESERVED and observed != GC_STATE_LIVE:
+        return -1
+    published_bits: i64 = ptr_diff(ptr, null())
+    cache_slot: i64 = ((logical_shift_right_i64(published_bits, 4) ^ logical_shift_right_i64(published_bits, 12)) & 8191) * 8
+    if compact != 0:
+        atomic_store_i64(global_addr("pcc_allocator_exact_object_cache"), cache_slot, published_bits, "relaxed")
+    else:
+        atomic_store_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), cache_slot & 2040, published_bits, "relaxed")
+    return 1
+
+
+@c_abi_export("pcc_allocator_object_retire_live")
+def pcc_allocator_object_retire_live(ptr) -> i64:
+    """pcc_gc_granule_object_retire for an object whose caller has just
+    seen pcc_gc_granule_is_object_start answer 1: a structurally exact,
+    LIVE object-family cell. Spans are immortal and object bindings
+    permanent, so that answer still holds and only the lifecycle CAS
+    remains. 1 when this call moved LIVE to FREE; 0 when the word no
+    longer reads LIVE, leaving the caller's ordinary retirement to decide.
+    """
+    object_bits: i64 = ptr_diff(ptr, null())
+    if (object_bits & 15) != 0 or object_bits == 0:
+        return 0
+    object_slot: i64 = ((logical_shift_right_i64(object_bits, 4) ^ logical_shift_right_i64(object_bits, 12)) & 8191) * 8
+    cached: i64 = atomic_load_i64(global_addr("pcc_allocator_exact_object_cache"), object_slot, "relaxed")
+    state_offset: i64 = COMPACT_STATE_OFFSET
+    if cached != object_bits:
+        state_offset = GRANULE_STATE_OFFSET
+        legacy_cached: i64 = atomic_load_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), object_slot & 2040, "relaxed")
+        if legacy_cached != object_bits:
+            # Positive was displaced; derive layout from permanent descriptor.
+            span = _granule_exact_object_span(ptr)
+            if ptr_is_null(span) != 0:
+                return 0
+            if load_i64(span, SPAN_PREFIX_OFFSET) == OBJECT_PREFIX_COMPACT:
+                state_offset = COMPACT_STATE_OFFSET
+    observed: i64 = atomic_cas_i64(
+        ptr,
+        state_offset,
+        GC_STATE_LIVE,
+        GC_STATE_FREE,
+        "release",
+        "relaxed",
+    )
+    if observed == GC_STATE_LIVE:
+        return 1
+    return 0
 
 
 @c_abi_export("pcc_gc_granule_is_object_start")
@@ -2185,7 +2776,7 @@ def pcc_gc_granule_is_object_start(ptr) -> i64:
     object_slot: i64 = ((logical_shift_right_i64(object_bits, 4) ^ logical_shift_right_i64(object_bits, 12)) & 8191) * 8
     object_cache = global_addr("pcc_allocator_exact_object_cache")
     if atomic_load_i64(object_cache, object_slot, "relaxed") == object_bits:
-        if atomic_load_i64(ptr, GRANULE_STATE_OFFSET, "acquire") == GC_STATE_LIVE:
+        if atomic_load_i64(ptr, COMPACT_STATE_OFFSET, "acquire") == GC_STATE_LIVE:
             return 1
         return -1
     return _granule_object_start_uncached(ptr, object_bits, object_slot)
@@ -2195,6 +2786,12 @@ def pcc_gc_granule_is_object_start(ptr) -> i64:
 def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i64:
     # Keep descriptor/radix validation out of the exact-cache hit path.
     object_cache = global_addr("pcc_allocator_exact_object_cache")
+    legacy_cache = global_addr("pcc_allocator_legacy_exact_object_cache")
+    # This cache only contains exact permanent legacy-span pointers.
+    if atomic_load_i64(legacy_cache, object_slot & 2040, "relaxed") == object_bits:
+        if atomic_load_i64(ptr, GRANULE_STATE_OFFSET, "acquire") == GC_STATE_LIVE:
+            return 1
+        return -1
     key: i64 = logical_shift_right_i64(ptr_diff(ptr, null()), 12)
     if key <= 0 or logical_shift_right_i64(key, 48) != 0:
         return -1
@@ -2207,7 +2804,7 @@ def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i
     if cached_bits != 0:
         cached_base = load_ptr(int_to_ptr(cached_bits), 16)
         cached_offset: i64 = ptr_diff(ptr, cached_base)
-        if cached_offset >= 48 and cached_offset < 65536:
+        if cached_offset >= OBJECT_PREFIX_COMPACT and cached_offset < 65536:
             span_bits = cached_bits
     if span_bits == 0:
         root_bits: i64 = atomic_load_i64(
@@ -2257,9 +2854,10 @@ def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i
     if ptr_is_null(base) != 0 or (ptr_diff(base, null()) & 4095) != 0:
         return -1
     slab_offset: i64 = ptr_diff(ptr, base)
-    if slab_offset < 48 or slab_offset >= 65536:
+    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+    if (prefix != OBJECT_PREFIX_LEGACY and prefix != OBJECT_PREFIX_COMPACT) or slab_offset < prefix or slab_offset >= 65536:
         return -1
-    carve_offset: i64 = slab_offset - 48
+    carve_offset: i64 = slab_offset - prefix
     # A cached multiply-by-reciprocal was measured here and DENIED: 24
     # alternating pairs split 12/12 with a paired median 1.4% against it, so
     # the extra descriptor load and guard cost as much as the division saves.
@@ -2267,10 +2865,266 @@ def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i
     cell: i64 = carve_offset // stride
     if cell * stride != carve_offset or cell >= count:
         return -1
-    if atomic_load_i64(ptr, GRANULE_STATE_OFFSET, "acquire") != GC_STATE_LIVE:
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    compact: i64 = 0
+    if prefix == OBJECT_PREFIX_COMPACT:
+        state_offset = COMPACT_STATE_OFFSET
+        compact = 1
+    if atomic_load_i64(ptr, state_offset, "acquire") != GC_STATE_LIVE:
         return -1
-    atomic_store_i64(object_cache, object_slot, object_bits, "relaxed")
+    if compact != 0:
+        atomic_store_i64(object_cache, object_slot, object_bits, "relaxed")
+    else:
+        atomic_store_i64(legacy_cache, object_slot & 2040, object_bits, "relaxed")
     return 1
+
+
+@c_abi_export("pcc_allocator_object_cells_enumerate")
+def pcc_allocator_object_cells_enumerate(out, capacity: i64, required_flags: i64) -> i64:
+    """Collect the LIVE object-family cells whose header flags hold every bit
+    of ``required_flags``.
+
+    Writes at most ``capacity`` object pointers to ``out`` and returns the
+    number of matches, which may exceed ``capacity``: callers count with a
+    zero capacity, allocate, then fill. The caller has stopped the world, so
+    no allocation, free or slab registration changes the granule table, a
+    lifecycle word or a header flag during the walk. Every 64 KiB slab binds
+    sixteen granule keys to one span; only the key of the slab's first page
+    walks it, so each cell is visited once. Large objects are not in slabs
+    (see pcc_gc_managed_pointer_index_enumerate).
+    """
+    table = global_load_ptr("pcc_allocator_granule_table")
+    if ptr_is_null(table) != 0:
+        return 0
+    cap: i64 = load_i64(table, 0)
+    keys = ptr_add(table, 64)
+    spans = ptr_add(table, 64 + cap * 8)
+    total: i64 = 0
+    index: i64 = 0
+    while index < cap:
+        # 0 is an empty slot and -1 a retired raw slab's tombstone.
+        key: i64 = atomic_load_i64(keys, index * 8, "acquire")
+        if key > 0:
+            span = int_to_ptr(load_i64(spans, index * 8))
+            if load_i64(span, 0) == 1 and load_i64(span, SPAN_LIST_OFFSET) != SPAN_LIST_DISCARDED:
+                base = load_ptr(span, 16)
+                if logical_shift_right_i64(ptr_diff(base, null()), 12) == key:
+                    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+                    state_offset: i64 = GRANULE_STATE_OFFSET
+                    if prefix == OBJECT_PREFIX_COMPACT:
+                        state_offset = COMPACT_STATE_OFFSET
+                    stride: i64 = load_i64(span, 8)
+                    count: i64 = load_i64(span, 24)
+                    cell: i64 = 0
+                    while cell < count:
+                        obj = ptr_add(base, prefix + cell * stride)
+                        if atomic_load_i64(obj, state_offset, "acquire") == GC_STATE_LIVE:
+                            if (load_i32(obj, 12) & required_flags) == required_flags:
+                                if total < capacity:
+                                    store_ptr(out, total * 8, obj)
+                                total = total + 1
+                        cell = cell + 1
+        index = index + 1
+    return total
+
+
+# Position of pcc_allocator_object_cells_enumerate_slice in its caller's
+# four-word cursor.
+CELL_CURSOR_TABLE = 0
+CELL_CURSOR_SLOT = 8
+CELL_CURSOR_CELL = 16
+CELL_CURSOR_DONE = 24
+
+
+@c_abi_export("pcc_allocator_object_cells_enumerate_slice")
+def pcc_allocator_object_cells_enumerate_slice(
+    out, capacity: i64, required_flags: i64, excluded_flags: i64, cursor, budget: i64
+) -> i64:
+    """A bounded part of pcc_allocator_object_cells_enumerate, for a walk
+    that spans several stopped worlds.
+
+    Writes at most ``capacity`` LIVE cells whose header flags hold every bit
+    of ``required_flags`` and none of ``excluded_flags``, after examining at
+    most ``budget`` table slots and cells, and returns how many it wrote.
+    ``cursor`` (four zeroed words at first) keeps the position; its last
+    word becomes 1 when the table has been walked to the end.
+
+    The world runs between two calls. Cells freed or allocated behind the
+    position are not reported again, and a table that grew meanwhile was
+    rehashed, so the walk starts over on it: the caller must recognise the
+    cells it already has.
+    """
+    table = global_load_ptr("pcc_allocator_granule_table")
+    if ptr_is_null(table) != 0:
+        store_i64(cursor, CELL_CURSOR_DONE, 1)
+        return 0
+    if ptr_diff(table, null()) != load_i64(cursor, CELL_CURSOR_TABLE):
+        store_i64(cursor, CELL_CURSOR_TABLE, ptr_diff(table, null()))
+        store_i64(cursor, CELL_CURSOR_SLOT, 0)
+        store_i64(cursor, CELL_CURSOR_CELL, 0)
+    cap: i64 = load_i64(table, 0)
+    keys = ptr_add(table, 64)
+    spans = ptr_add(table, 64 + cap * 8)
+    slot: i64 = load_i64(cursor, CELL_CURSOR_SLOT)
+    cell: i64 = load_i64(cursor, CELL_CURSOR_CELL)
+    total: i64 = 0
+    examined: i64 = 0
+    while slot < cap and total < capacity and examined < budget:
+        finished: i64 = 1
+        key: i64 = atomic_load_i64(keys, slot * 8, "acquire")
+        if key > 0:
+            span = int_to_ptr(load_i64(spans, slot * 8))
+            if load_i64(span, 0) == 1 and load_i64(span, SPAN_LIST_OFFSET) != SPAN_LIST_DISCARDED:
+                base = load_ptr(span, 16)
+                if logical_shift_right_i64(ptr_diff(base, null()), 12) == key:
+                    prefix: i64 = load_i64(span, SPAN_PREFIX_OFFSET)
+                    state_offset: i64 = GRANULE_STATE_OFFSET
+                    if prefix == OBJECT_PREFIX_COMPACT:
+                        state_offset = COMPACT_STATE_OFFSET
+                    stride: i64 = load_i64(span, 8)
+                    count: i64 = load_i64(span, 24)
+                    while cell < count and total < capacity and examined < budget:
+                        obj = ptr_add(base, prefix + cell * stride)
+                        if atomic_load_i64(obj, state_offset, "acquire") == GC_STATE_LIVE:
+                            flags: i64 = load_i32(obj, 12)
+                            if (flags & required_flags) == required_flags and (flags & excluded_flags) == 0:
+                                store_ptr(out, total * 8, obj)
+                                total = total + 1
+                        cell = cell + 1
+                        examined = examined + 1
+                    if cell < count:
+                        finished = 0
+        examined = examined + 1
+        if finished != 0:
+            slot = slot + 1
+            cell = 0
+    store_i64(cursor, CELL_CURSOR_SLOT, slot)
+    store_i64(cursor, CELL_CURSOR_CELL, cell)
+    if slot >= cap:
+        store_i64(cursor, CELL_CURSOR_DONE, 1)
+    return total
+
+
+# Cold histogram of physical LIVE object-family slab cells. The existing
+# size classes are powers of two; preserve exact requested-size attribution
+# below 512 B, then aggregate the five larger classes. The aligned lane is a
+# hypothetical 16-byte-aligned lower bound, not a proposed allocator/RSS.
+_LIVE_OBJECT_SIZE_BINS = 37
+_LIVE_OBJECT_SIZE_BYTES = 1184
+
+
+@c_abi_export("pcc_allocator_live_object_requested_stopped")
+def pcc_allocator_live_object_requested_stopped(obj) -> i64:
+    """Cold-only trusted LIVE slab enumerator result, never arbitrary memory.
+
+    Return exact requested bytes; reject geometry/state inconsistency.
+    Compact and legacy layouts preserve the requested/usable offsets.
+    No semantic header inspection, no mutation, no allocation.
+    """
+    if ptr_is_null(obj) != 0:
+        return -1
+    origin: i64 = load_i64(obj, GRANULE_MAPPING_SIZE_OFFSET)
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    if origin == COMPACT_OBJECT_MARKER:
+        state_offset = COMPACT_STATE_OFFSET
+    elif origin != -1:
+        return -1
+    if atomic_load_i64(obj, state_offset, "acquire") != GC_STATE_LIVE:
+        return -1
+    requested: i64 = load_i64(obj, GRANULE_REQUESTED_SIZE_OFFSET)
+    usable: i64 = load_i64(obj, GRANULE_USABLE_SIZE_OFFSET)
+    if requested < 0 or requested > 16384 or usable <= 0 or usable != pcc_allocator_object_size_class(requested):
+        return -1
+    return requested
+
+
+@c_abi_export("pcc_allocator_live_object_size_snapshot_add_stopped")
+def _live_object_size_snapshot_add(obj, out) -> i64:
+    # Only the exact allocator slab enumerator can supply obj. Verify that
+    # its owned prefix is still a LIVE object-family allocation; never use
+    # this helper for arbitrary pointers or managed-index/static entries.
+    if ptr_is_null(obj) != 0:
+        return -1
+    origin: i64 = load_i64(obj, GRANULE_MAPPING_SIZE_OFFSET)
+    state_offset: i64 = GRANULE_STATE_OFFSET
+    if origin == COMPACT_OBJECT_MARKER:
+        state_offset = COMPACT_STATE_OFFSET
+    elif origin != -1:
+        return -1
+    if atomic_load_i64(obj, state_offset, "acquire") != GC_STATE_LIVE:
+        return -1
+    requested: i64 = load_i64(obj, GRANULE_REQUESTED_SIZE_OFFSET)
+    usable: i64 = load_i64(obj, GRANULE_USABLE_SIZE_OFFSET)
+    if requested < 0 or requested > 16384 or usable <= 0 or usable != pcc_allocator_object_size_class(requested):
+        return -1
+    aligned: i64 = (requested + 15) & -16
+    if aligned < 16:
+        aligned = 16
+    if aligned > usable:
+        return -1
+    lane: i64 = 0
+    if requested <= 512:
+        lane = (aligned >> 4) - 1
+    else:
+        lane = 32
+        upper: i64 = 1024
+        while upper < usable:
+            upper = upper * 2
+            lane = lane + 1
+    if lane < 0 or lane >= _LIVE_OBJECT_SIZE_BINS:
+        return -1
+    offset: i64 = lane * 32
+    count: i64 = load_i64(out, offset)
+    requested_sum: i64 = load_i64(out, offset + 8)
+    usable_sum: i64 = load_i64(out, offset + 16)
+    aligned_sum: i64 = load_i64(out, offset + 24)
+    # Never wrap an aggregate or return a partially valid receipt. The
+    # caller discards every bin if any inconsistency/overflow is seen.
+    if (count < 0 or count == 9223372036854775807
+            or requested_sum < 0 or requested_sum > 9223372036854775807 - requested
+            or usable_sum < 0 or usable_sum > 9223372036854775807 - usable
+            or aligned_sum < 0 or aligned_sum > 9223372036854775807 - aligned):
+        return -1
+    store_i64(out, offset, count + 1)
+    store_i64(out, offset + 8, requested_sum + requested)
+    store_i64(out, offset + 16, usable_sum + usable)
+    store_i64(out, offset + 24, aligned_sum + aligned)
+    return 0
+
+
+@c_abi_export("pcc_allocator_live_object_size_snapshot_stopped")
+def pcc_allocator_live_object_size_snapshot_stopped(out) -> i64:
+    """Allocator-owned cold diagnostic; caller already holds one STW.
+
+    37*32 B output: count, requested bytes, usable bytes and minimum
+    hypothetical 16-byte-aligned payload bytes. Bins are rounded requests
+    16..512, then existing class upper bounds 1024..16384. Unlike Python's
+    tracked-object graph, this physical ledger includes every LIVE slab
+    cell, even one whose semantic object is terminal but not yet retired.
+    RESERVED, free/raw slabs, static/index-only and large mapped objects
+    are outside scope. No managed allocation, heap copy or root retention.
+    """
+    if ptr_is_null(out) != 0:
+        return -1
+    _clear_scratch(out, _LIVE_OBJECT_SIZE_BYTES)
+    batch = stack_alloc(2048)
+    cursor = stack_alloc(32)
+    _clear_scratch(cursor, 32)
+    while load_i64(cursor, 24) == 0:
+        # Preserve one stopped world across every cursor continuation.
+        # Only LIVE object-family slab cells are returned, and the owner
+        # enumerator visits each span once. Do not inspect the Python flags.
+        count: i64 = pcc_allocator_object_cells_enumerate_slice(
+            batch, 256, 0, 0, cursor, 4096
+        )
+        if count < 0 or count > 256:
+            return -1
+        index: i64 = 0
+        while index < count:
+            if _live_object_size_snapshot_add(load_ptr(batch, index * 8), out) != 0:
+                return -1
+            index = index + 1
+    return 0
 
 
 @c_abi_export("pcc_allocator_granule_span_cache_set_fill")
@@ -2298,16 +3152,103 @@ def pcc_allocator_granule_span_cache_set_fill(enabled: i64) -> i64:
 # Each registered thread owns one page with disjoint object/raw cache views.
 # Object descriptors never retire. Raw cached cells reserve their slab counts
 # until a central drain, so trim cannot reclaim storage underneath a cache.
-OBJECT_MAGAZINE_CLASSES = 11
+OBJECT_MAGAZINE_CLASSES = 13
 OBJECT_MAGAZINE_HEADS = 0
-OBJECT_MAGAZINE_COUNTS = 88
+OBJECT_MAGAZINE_COUNTS = 104
 OBJECT_MAGAZINE_PAGE_BYTES = 4096
-RAW_MAGAZINE_BASE = 176
+RAW_MAGAZINE_BASE = 208
 RAW_MAGAZINE_CLASSES = 8
 RAW_MAGAZINE_MAX_USABLE = 2048
+# The page also keeps the live-byte and object-allocation counts of the
+# allocations and frees its thread serves through it. Only that thread
+# writes them, with plain stores on a line it already holds: the central
+# shards cost a frame-address call and two atomic adds on every
+# allocation and every free. Readers add every registered page to the
+# shards under the allocator lock; a draining thread folds its page into
+# the shards and unlinks it. One thread may free what another allocated,
+# so a single page's counts can be negative; only the sum is meaningful.
+MAGAZINE_STAT_REQUESTED = 384
+MAGAZINE_STAT_USABLE = 392
+MAGAZINE_STAT_OBJECT_ALLOCATIONS = 400
+MAGAZINE_LINK_NEXT = 408
+MAGAZINE_LINK_PREVIOUS = 416
 
 define_thread_local_ptr_null("pcc_allocator_object_magazine")
 define_thread_local_i32("pcc_allocator_object_magazine_enabled", 0)
+# Registered pages, linked under pcc_allocator_lock.
+define_global_ptr_null("pcc_allocator_magazine_list")
+# Object-family allocations made without a thread page.
+define_global_i64("pcc_allocator_object_allocations", 0)
+
+
+@c_abi_export("pcc_allocator_magazine_account")
+def _magazine_account(state, requested: i64, usable: i64) -> None:
+    # The owner's plain read-modify-write; readers load the word whole.
+    atomic_store_i64(
+        state, MAGAZINE_STAT_REQUESTED,
+        load_i64(state, MAGAZINE_STAT_REQUESTED) + requested, "relaxed",
+    )
+    atomic_store_i64(
+        state, MAGAZINE_STAT_USABLE,
+        load_i64(state, MAGAZINE_STAT_USABLE) + usable, "relaxed",
+    )
+
+
+@c_abi_export("pcc_allocator_magazine_stat_sum")
+def _magazine_stat_sum(offset: i64) -> i64:
+    total: i64 = 0
+    pcc_allocator_lock_acquire()
+    state = global_load_ptr("pcc_allocator_magazine_list")
+    while ptr_is_null(state) == 0:
+        total = total + atomic_load_i64(state, offset, "relaxed")
+        state = load_ptr(state, MAGAZINE_LINK_NEXT)
+    pcc_allocator_lock_release()
+    return total
+
+
+@c_abi_export("pcc_gc_metric_allocation_count")
+def pcc_gc_metric_allocation_count() -> i64:
+    """Object-family allocations served so far, by every thread.
+
+    Every managed allocation takes one such cell, so this is the managed
+    runtime's allocation count too; the allocator keeps it because its
+    thread pages are where the count costs nothing.
+    """
+    return (
+        atomic_load_i64(global_addr("pcc_allocator_object_allocations"), 0, "relaxed")
+        + _magazine_stat_sum(MAGAZINE_STAT_OBJECT_ALLOCATIONS)
+    )
+
+
+@c_abi_export("pcc_allocator_magazine_register_locked")
+def _magazine_register_locked(state) -> None:
+    head = global_load_ptr("pcc_allocator_magazine_list")
+    store_ptr(state, MAGAZINE_LINK_NEXT, head)
+    store_ptr(state, MAGAZINE_LINK_PREVIOUS, null())
+    if ptr_is_null(head) == 0:
+        store_ptr(head, MAGAZINE_LINK_PREVIOUS, state)
+    global_store_ptr("pcc_allocator_magazine_list", state)
+
+
+@c_abi_export("pcc_allocator_magazine_retire_locked")
+def _magazine_retire_locked(state) -> None:
+    # Fold the page's counts into the shared words, then unlink it: a
+    # reader holding the lock sees them in exactly one place.
+    shards = global_addr("pcc_allocator_stat_shards")
+    atomic_rmw_i64("add", shards, 0, load_i64(state, MAGAZINE_STAT_REQUESTED), "relaxed")
+    atomic_rmw_i64("add", shards, 8, load_i64(state, MAGAZINE_STAT_USABLE), "relaxed")
+    atomic_rmw_i64(
+        "add", global_addr("pcc_allocator_object_allocations"), 0,
+        load_i64(state, MAGAZINE_STAT_OBJECT_ALLOCATIONS), "relaxed",
+    )
+    previous = load_ptr(state, MAGAZINE_LINK_PREVIOUS)
+    following = load_ptr(state, MAGAZINE_LINK_NEXT)
+    if ptr_is_null(previous) == 0:
+        store_ptr(previous, MAGAZINE_LINK_NEXT, following)
+    else:
+        global_store_ptr("pcc_allocator_magazine_list", following)
+    if ptr_is_null(following) == 0:
+        store_ptr(following, MAGAZINE_LINK_PREVIOUS, previous)
 
 
 @c_abi_export("pcc_allocator_thread_cache_enter")
@@ -2324,8 +3265,12 @@ def _object_magazine_class(usable: i64) -> i64:
     if usable <= 32:
         return 1
     if usable <= 64:
+        if usable == 48:
+            return 11
         return 2
     if usable <= 128:
+        if usable == 80:
+            return 12
         return 3
     if usable <= 256:
         return 4
@@ -2342,11 +3287,24 @@ def _object_magazine_class(usable: i64) -> i64:
     return 10
 
 
+@c_abi_export("pcc_allocator_object_magazine_usable")
+def _object_magazine_usable(index: i64) -> i64:
+    if index == 11:
+        return 48
+    if index == 12:
+        return 80
+    return 16 << index
+
+
 @c_abi_export("pcc_allocator_object_magazine_limit")
 def _object_magazine_limit(usable: i64) -> i64:
-    limit: i64 = 4096 // usable
-    if limit > 32:
-        limit = 32
+    # 32768 // usable is at least 256 up to 128 bytes, so the clamp below
+    # answers 256 there; the common small cells skip the division.
+    if usable <= 128:
+        return 256
+    limit: i64 = 32768 // usable
+    if limit > 256:
+        limit = 256
     if limit < 1:
         limit = 1
     return limit
@@ -2368,6 +3326,9 @@ def _object_magazine_current() -> c_ptr:
         "add", global_addr("pcc_allocator_mapped"), 0,
         OBJECT_MAGAZINE_PAGE_BYTES, "relaxed",
     )
+    pcc_allocator_lock_acquire()
+    _magazine_register_locked(state)
+    pcc_allocator_lock_release()
     global_store_ptr("pcc_allocator_object_magazine", state)
     return state
 
@@ -2408,8 +3369,14 @@ def _object_magazine_drain_locked(
 @c_abi_export("pcc_allocator_object_magazine_take")
 def _object_magazine_take(state, usable: i64) -> c_ptr:
     index: i64 = _object_magazine_class(usable)
-    cell = _object_magazine_pop(state, index)
+    # The common object-cache hit owns the detached cell. Read the head
+    # once and update its list and count before clearing the free poison.
+    head_offset: i64 = OBJECT_MAGAZINE_HEADS + index * 8
+    count_offset: i64 = OBJECT_MAGAZINE_COUNTS + index * 8
+    cell = load_ptr(state, head_offset)
     if ptr_is_null(cell) == 0:
+        store_ptr(state, head_offset, load_ptr(cell, 0))
+        store_i64(state, count_offset, load_i64(state, count_offset) - 1)
         store_i64(cell, 8, 0)
         return cell
     limit: i64 = _object_magazine_limit(usable) // 2
@@ -2432,9 +3399,16 @@ def _object_magazine_take(state, usable: i64) -> c_ptr:
 @c_abi_export("pcc_allocator_object_magazine_put")
 def _object_magazine_put(state, cell, usable: i64) -> None:
     index: i64 = _object_magazine_class(usable)
-    _object_magazine_push(state, index, cell)
+    # The caller already owns the FREE, poisoned cell. Keep the just
+    # incremented count in a scalar for the drain decision.
+    head_offset: i64 = OBJECT_MAGAZINE_HEADS + index * 8
+    count_offset: i64 = OBJECT_MAGAZINE_COUNTS + index * 8
+    store_ptr(cell, 0, load_ptr(state, head_offset))
+    store_ptr(state, head_offset, cell)
+    count: i64 = load_i64(state, count_offset) + 1
+    store_i64(state, count_offset, count)
     limit: i64 = _object_magazine_limit(usable)
-    if load_i64(state, OBJECT_MAGAZINE_COUNTS + index * 8) >= limit:
+    if count >= limit:
         pcc_allocator_lock_acquire()
         _object_magazine_drain_locked(state, index, usable, limit // 2)
         pcc_allocator_lock_release()
@@ -2550,12 +3524,11 @@ def pcc_allocator_thread_cache_drain() -> None:
     global_store_ptr("pcc_allocator_object_magazine", null())
     pcc_allocator_lock_acquire()
     index: i64 = 0
-    usable: i64 = 16
     while index < OBJECT_MAGAZINE_CLASSES:
-        _object_magazine_drain_locked(state, index, usable, 0)
-        usable = usable * 2
+        _object_magazine_drain_locked(state, index, _object_magazine_usable(index), 0)
         index = index + 1
     _raw_magazine_drain_all_locked(state)
+    _magazine_retire_locked(state)
     pcc_allocator_lock_release()
     if page_free(state, OBJECT_MAGAZINE_PAGE_BYTES) == 0:
         atomic_rmw_i64(
@@ -2572,7 +3545,7 @@ def pcc_allocator_alloc_object(size: i64) -> c_ptr:
     mapping path; those objects keep per-object provenance registration."""
     if size < 0:
         return null()
-    usable: i64 = pcc_allocator_size_class(size)
+    usable: i64 = pcc_allocator_object_size_class(size)
     if usable != 0:
         magazine = _object_magazine_current()
         if ptr_is_null(magazine) == 0:
@@ -2587,12 +3560,28 @@ def pcc_allocator_alloc_object(size: i64) -> c_ptr:
             # A detached free cell belongs exclusively to this allocation.
             # Publish RESERVED before the caller initializes the full header;
             # pcc_gc_pointer_register remains the only LIVE publication.
-            atomic_store_i64(user, GRANULE_STATE_OFFSET, GC_STATE_RESERVED, "release")
+            if load_i64(user, GRANULE_MAPPING_SIZE_OFFSET) == COMPACT_OBJECT_MARKER:
+                atomic_store_i64(user, COMPACT_STATE_OFFSET, GC_STATE_RESERVED, "release")
+            else:
+                atomic_store_i64(user, GRANULE_STATE_OFFSET, GC_STATE_RESERVED, "release")
         if ptr_is_null(user):
             return null()
         store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, size)
-        pcc_allocator_account_allocate(size, usable, 0)
+        # A managed-only refill may have fallen back to the unregistered
+        # next raw class. Debit the actual usable size free() will see.
+        if usable == 48 or usable == 80:
+            usable = load_i64(user, GRANULE_USABLE_SIZE_OFFSET)
+        if ptr_is_null(magazine) == 0:
+            _magazine_account(magazine, size, usable)
+            atomic_store_i64(
+                magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS,
+                load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1, "relaxed",
+            )
+        else:
+            pcc_allocator_account_allocate(size, usable, 0)
+            atomic_rmw_i64("add", global_addr("pcc_allocator_object_allocations"), 0, 1, "relaxed")
         return user
+    atomic_rmw_i64("add", global_addr("pcc_allocator_object_allocations"), 0, 1, "relaxed")
     return pcc_allocator_allocate_raw(size, 16)
 
 
@@ -2614,7 +3603,10 @@ def pcc_malloc(size: i64) -> c_ptr:
         if ptr_is_null(user):
             return null()
         store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, size)
-        pcc_allocator_account_allocate(size, usable, 0)
+        if ptr_is_null(magazine) == 0:
+            _magazine_account(magazine, size, usable)
+        else:
+            pcc_allocator_account_allocate(size, usable, 0)
         return user
     return pcc_allocator_allocate_raw(size, 16)
 
@@ -2626,22 +3618,33 @@ def pcc_free(ptr) -> None:
     requested: i64 = load_i64(ptr, GRANULE_REQUESTED_SIZE_OFFSET)
     usable: i64 = load_i64(ptr, GRANULE_USABLE_SIZE_OFFSET)
     mapping_size: i64 = load_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET)
-    pcc_allocator_account_free(requested, usable)
+    # The two cell origins a thread cache can take back read the cache once;
+    # the debit goes to its page, or to the shards without one.
+    magazine = null()
+    if mapping_size == COMPACT_OBJECT_MARKER or mapping_size == -1 or (
+        mapping_size == RAW_SLAB_CACHE_MARKER and usable <= RAW_MAGAZINE_MAX_USABLE
+    ):
+        magazine = _object_magazine_current()
+    if ptr_is_null(magazine) == 0:
+        _magazine_account(magazine, 0 - requested, 0 - usable)
+    else:
+        pcc_allocator_account_free(requested, usable)
     if mapping_size <= 0:
         if mapping_size == RAW_SLAB_CACHE_MARKER and usable <= RAW_MAGAZINE_MAX_USABLE:
-            magazine = _object_magazine_current()
             if ptr_is_null(magazine) == 0:
                 _raw_magazine_put(magazine, ptr, usable)
                 return
         # The origin was established by the allocator's object-list producer.
         # Raw and externally registered, unmarked cells keep the original
         # locked granule lookup below; PyObject flags do not admit this path.
-        if mapping_size == -1:
-            magazine = _object_magazine_current()
+        if mapping_size == COMPACT_OBJECT_MARKER or mapping_size == -1:
             if ptr_is_null(magazine) == 0:
                 # Retire before replacing any payload. Atomically claim the
                 # poison so concurrent duplicate frees cannot cache it twice.
-                atomic_store_i64(ptr, GRANULE_STATE_OFFSET, GC_STATE_FREE, "release")
+                if mapping_size == COMPACT_OBJECT_MARKER:
+                    atomic_store_i64(ptr, COMPACT_STATE_OFFSET, GC_STATE_FREE, "release")
+                else:
+                    atomic_store_i64(ptr, GRANULE_STATE_OFFSET, GC_STATE_FREE, "release")
                 previous: i64 = atomic_rmw_i64(
                     "xchg", ptr, 8, FREE_LIST_POISON, "acq_rel"
                 )
@@ -2684,13 +3687,13 @@ def pcc_free(ptr) -> None:
                 # mapping path can still fail inside page_free.
                 pcc_allocator_account_allocate(requested, usable, 0)
                 audit: i64 = load_i32(
-                    global_addr("pcc_gc_refcount_provenance_probe"), 0
+                    global_addr("pcc_allocator_double_free_audit"), 0
                 )
                 if audit >= 2:
                     reported = global_addr("pcc_allocator_double_free_reported")
                     if load_i32(reported, 0) == 0:
                         store_i32(reported, 0, 1)
-                        pcc_platform_write(
+                        write(
                             2,
                             cstr(
                                 "pcc runtime: object cell freed twice "
@@ -2700,7 +3703,9 @@ def pcc_free(ptr) -> None:
                         )
                         if audit == 3:
                             pcc_allocator_lock_release()
-                            pcc_platform_abort()
+                            # SIGABRT, so the crash report names the caller.
+                            kill(getpid(), 6)
+                            process_exit(134)
                 pcc_allocator_lock_release()
                 return
             pcc_allocator_put_small_object(ptr, usable)
@@ -2785,7 +3790,9 @@ def pcc_realloc(ptr, size: i64) -> c_ptr:
         )
         return ptr
 
-    alignment: i64 = load_i64(ptr, GRANULE_ALIGNMENT_OFFSET)
+    alignment: i64 = 16
+    if load_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET) != COMPACT_OBJECT_MARKER:
+        alignment = load_i64(ptr, GRANULE_ALIGNMENT_OFFSET)
     if alignment == 16 and size <= 2048:
         replacement = pcc_malloc(size)
     else:

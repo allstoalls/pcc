@@ -63,7 +63,7 @@ SOURCE = r'''
     }
 
     int main(void) {
-        if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
         const char *fields[1] = {"x"};
         PyClassObject *cls = py_class_new("Obj", NULL, 0, fields, 1);
         if (cls == NULL) return 2;
@@ -121,7 +121,7 @@ def test_cached_attribute_outcomes_follow_mutation(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ) -> None:
-    for backend in range(5):
+    for backend in (0,):
         backend_source = SOURCE.replace("CACHE_BACKEND", str(backend))
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),
@@ -183,7 +183,7 @@ ABSENT_AND_DESCRIPTOR_SOURCE = r'''
     }
 
     int main(void) {
-        if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
         const char *fields[1] = {"x"};
         PyClassObject *cls = py_class_new("Node", NULL, 0, fields, 1);
         if (cls == NULL) return 2;
@@ -253,7 +253,7 @@ def test_absent_descriptor_and_field_store_outcomes_follow_mutation(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ) -> None:
-    for backend in range(5):
+    for backend in (0,):
         backend_source = ABSENT_AND_DESCRIPTOR_SOURCE.replace(
             "CACHE_BACKEND", str(backend)
         )

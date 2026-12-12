@@ -10,6 +10,7 @@ from __future__ import annotations
 # bind to it, so the builtin is spelled ``builtins.open`` (as zipfile does).
 import builtins
 import os
+import sys
 from os import path as _op
 
 
@@ -273,10 +274,11 @@ class PurePath(os.PathLike):
 class _StatResult:
     """The ``os.stat_result`` fields ``Path.stat`` provides."""
 
-    def __init__(self, mode: int, size: int, mtime: float) -> None:
+    def __init__(self, mode: int, size: int, mtime: float, mtime_ns: int) -> None:
         self.st_mode = mode
         self.st_size = size
         self.st_mtime = mtime
+        self.st_mtime_ns = mtime_ns
 
 
 class Path(PurePath):
@@ -465,20 +467,13 @@ class Path(PurePath):
     def chmod(self, mode: int) -> None:
         os.chmod(self._raw, mode)
 
-    def stat(self) -> "_StatResult":
-        """``st_mode`` (file type bits only), ``st_size`` and ``st_mtime``.
-
-        A narrowing like ``resolve``'s: the owned ``os`` has no ``stat``
-        yet, and these three are what this tree reads.
-        """
-        mtime = _op.getmtime(self._raw)
-        size = _op.getsize(self._raw)
-        mode = 0
-        if _op.isdir(self._raw):
-            mode = 0o040000
-        elif _op.isfile(self._raw):
-            mode = 0o100000
-        return _StatResult(mode, size, mtime)
+    def stat(self):
+        """Read exact metadata, including integer modification nanoseconds."""
+        if sys.implementation.name == "pcc" and os.name == "nt":
+            # The Windows provider still lacks full os.stat_result identity.
+            mode, size, mtime, mtime_ns = os._stat_path_basic(self._raw)
+            return _StatResult(mode, size, mtime, mtime_ns)
+        return os.stat(self._raw)
 
     def open(self, mode: str = "r", buffering: int = -1, encoding=None,
              errors=None, newline=None):

@@ -3,6 +3,7 @@
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import (
+    PYCPYHANDLEOBJECT_C_OWNERS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -59,6 +60,10 @@ __pcc_freestanding__ = True
 
 pcc_gc_forwarding_index_find = extern("pcc_gc_forwarding_index_find", (c_ptr,), c_ptr)
 pcc_gc_object_index_find = extern("pcc_gc_object_index_find", (c_ptr,), c_ptr)
+pcc_gc_object_index_find_stable = extern(
+    "pcc_gc_object_index_find_stable", (c_ptr,), c_ptr
+)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
@@ -265,43 +270,6 @@ def _mode_lease_release_shard(index: i64) -> i64:
     return -3
 
 
-@c_abi_export("pcc_gc_mode_leases_freeze")
-def pcc_gc_mode_leases_freeze() -> i64:
-    """Freeze all empty mode counters under graph and central exclusion.
-
-    The caller must already own central -1. Return zero only after every
-    shard is frozen; on failure restore precisely the acquired prefix before
-    the caller restores the central word. Never wait for a live lease.
-    """
-    if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") != -1:
-        return -1
-    shards = global_addr("pcc_gc_mode_lease_shards")
-    index: i64 = 0
-    while index < MODE_LEASE_SHARD_COUNT:
-        if atomic_cas_i64(
-            shards, index * MODE_LEASE_SHARD_STRIDE,
-            0, -1, "acq_rel", "acquire"
-        ) != 0:
-            while index > 0:
-                index -= 1
-                atomic_store_i64(
-                    shards, index * MODE_LEASE_SHARD_STRIDE, 0, "release"
-                )
-            return -1
-        index += 1
-    return 0
-
-
-@c_abi_export("pcc_gc_mode_leases_thaw")
-def pcc_gc_mode_leases_thaw() -> None:
-    """Release a complete freeze before its caller clears central -1."""
-    shards = global_addr("pcc_gc_mode_lease_shards")
-    index: i64 = 0
-    while index < MODE_LEASE_SHARD_COUNT:
-        atomic_store_i64(shards, index * MODE_LEASE_SHARD_STRIDE, 0, "release")
-        index += 1
-
-
 @c_abi_export("pcc_gc_foreign_lease_count_quiescent")
 def pcc_gc_foreign_lease_count_quiescent() -> i64:
     """Sum reservations only when callers have quiesced concurrent changes.
@@ -324,16 +292,6 @@ def pcc_gc_foreign_lease_count_quiescent() -> i64:
         total += active
         index += 1
     return total
-
-
-@c_abi_export("pcc_gc_gray_count_load_acquire")
-def pcc_gc_gray_count_load_acquire() -> i64:
-    return atomic_load_i32(global_addr("pcc_gc_gray_count"), 0, "acquire")
-
-
-@c_abi_export("pcc_gc_gray_count_store_release")
-def pcc_gc_gray_count_store_release(value: i64) -> None:
-    atomic_store_i32(global_addr("pcc_gc_gray_count"), 0, value, "release")
 
 
 @c_abi_export("pcc_gc_gray_count_increment_acq_rel")
@@ -360,26 +318,64 @@ def pcc_gc_gray_count_decrement_acq_rel() -> None:
         old = observed
 
 
-@c_abi_export("pcc_gc_set_mark_color")
-def pcc_gc_set_mark_color(obj, color: i64) -> None:
-    # The graph lock serializes color transitions and gray-count accounting,
-    # not all header writers: terminal decref and pin/unpin publish their
-    # bits atomically without that lock. Retry against the current word so
-    # coloring cannot erase those updates. One CAS also avoids a transient
-    # colorless word, which GC1/2 refcount operations treat as uninitialized.
+@c_abi_export("pcc_gc_shade_gray_atomic")
+def pcc_gc_shade_gray_atomic(obj, allow_black: i64) -> None:
+    """Make ``obj`` gray once, counting only a real transition to gray.
+
+    A container write barrier shades without the graph lock while the marker
+    and graph-locked barriers shade under it, so the color test and the
+    gray-count increment must be one transition. The count is raised before
+    the color CAS and returned if another shader won: it may briefly exceed
+    the gray objects, never fall below them, so a drain cannot finish early
+    and a late decrement cannot strand an unmatched increment. Black stays
+    black unless ``allow_black`` asks for a re-scan.
+    """
     old: i64 = atomic_load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, "acquire")
+    if (old & (16 | 524288)) != 0 or (
+        allow_black == 0 and pcc_gc_object_is_black(obj, old) != 0
+    ):
+        return
+    # Graying marks: an object cell's page bit is set with its colour.
+    pcc_gc_page_mark_set(obj)
+    pcc_gc_gray_count_increment_acq_rel()
     while True:
-        desired: i64 = (old & ~56) | color
+        if (old & (16 | 524288)) != 0 or (
+            allow_black == 0 and (old & 32) != 0
+            and pcc_gc_page_mark_test(obj) < 0
+        ):
+            pcc_gc_gray_count_decrement_acq_rel()
+            return
+        desired: i64 = (old & ~56) | 16
         observed: i64 = atomic_cas_i32(
             obj, PYOBJECTHEADER_FLAGS_OFFSET, old, desired, "acq_rel", "acquire"
         )
         if observed == old:
+            # Caller holds the graph lock/STW or an existing no-park lease.
+            # Publish work only for the winning color transition; no phase
+            # gate here, because initial and resurrection seeds run inactive.
             return
         old = observed
 
 
+@c_abi_export("pcc_gc_object_is_known_stable")
+def pcc_gc_object_is_known_stable(obj) -> i64:
+    """Known-object query for a rooted/leased caller without graph exclusion.
+
+    Validate the matched key/node before dereferencing the node: a concurrent
+    shift can otherwise substitute a different object's unprotected node.
+    The caller keeps obj and its own node alive through this no-park query.
+    """
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return 0
+    node = pcc_gc_object_index_find_stable(obj)
+    if ptr_is_null(node) != 0 or load_i64(node, 32) != 0:
+        return 0
+    return 0 if (load_i32(obj, 12) & 524288) != 0 else 1
+
+
 @c_abi_export("pcc_gc_object_is_known_no_lock")
 def pcc_gc_object_is_known_no_lock(obj) -> i64:
+    """Known-object query under the caller's graph exclusion or quiescence."""
     if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
         return 0
     node = pcc_gc_object_index_find(obj)
@@ -402,51 +398,83 @@ def pcc_gc_mark_root_gray_if_known(obj) -> None:
             obj = resolved
     if pcc_gc_object_is_known_no_lock(obj) == 0:
         return
-    flags: i64 = load_i32(obj, 12)
-    if (flags & 16) == 0:
-        pcc_gc_gray_count_increment_acq_rel()
-    pcc_gc_set_mark_color(obj, 16)
+    pcc_gc_shade_gray_atomic(obj, 1)
+    # A stopped-world remark traces its roots from the tracer's stack.
 
 
-@c_abi_export("pcc_gc_resolve_root_slot_unlocked")
-def pcc_gc_resolve_root_slot_unlocked(slot_base, slot_offset: i64):
+@c_abi_export("pcc_gc_resolve_root_slot_mode")
+def _resolve_root_slot_mode(slot_base, slot_offset: i64, borrowed: i64):
     value = load_ptr(slot_base, slot_offset)
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return value
-    if pcc_gc_object_is_known_no_lock(value) == 0:
-        forwarding_unknown = pcc_gc_forwarding_index_find(value)
-        if ptr_is_null(forwarding_unknown) == 0:
-            resolved_unknown = load_ptr(forwarding_unknown, 8)
-            if (
-                ptr_is_null(resolved_unknown) == 0
-                and ptr_eq(resolved_unknown, value) == 0
-            ):
-                if load_i32(global_addr("pcc_gc_backend_selected"), 0) == 4:
-                    store_ptr(slot_base, slot_offset, resolved_unknown)
-                    return resolved_unknown
-                py_incref(resolved_unknown)
-                store_ptr(slot_base, slot_offset, resolved_unknown)
-                py_decref(value)
-                return resolved_unknown
+    if (
+        load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0
+        and load_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0) == 0
+        and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0
+    ):
+        # As in pcc_gc_note_relocation_read, only GC3/4 can forward a
+        # managed object. A configured nonmoving collector is already the
+        # identity here; no object/forwarding-index probe can change it.
+        # Keep pre-configuration and diagnostic paths on the checked walk.
         return value
-    flags: i64 = load_i32(value, 12)
-    if (flags & 2048) == 0:
-        return value
+    known: i64 = pcc_gc_object_is_known_no_lock(value)
+    flags: i64 = 0
+    if known != 0:
+        flags = load_i32(value, 12)
+        if (flags & 2048) == 0:
+            return value
     forwarding = pcc_gc_forwarding_index_find(value)
     if ptr_is_null(forwarding) != 0:
-        store_i32(value, 12, flags & ~2048)
+        if known != 0:
+            # Graph exclusion does not serialize lock-free pin/unpin bits.
+            atomic_rmw_i32("and", value, 12, ~2048, "relaxed")
         return value
     resolved = load_ptr(forwarding, 8)
     if ptr_is_null(resolved) != 0 or ptr_eq(resolved, value) != 0:
-        store_i32(value, 12, flags & ~2048)
+        # Preserve the historical zero-hop stale-hint repair. Once a valid
+        # hop is followed, malformed metadata must never publish a prefix.
+        if known != 0:
+            atomic_rmw_i32("and", value, 12, ~2048, "relaxed")
         return value
-    if load_i32(global_addr("pcc_gc_backend_selected"), 0) == 4:
+    # Callers hold graph exclusion. Validate the entire chain before the
+    # single slot write and ownership transfer; do not compress its edges.
+    # Each hop consumes one indexed edge, so population bounds cycles too.
+    remaining: i64 = load_i32(global_addr("pcc_gc_forwarding_population"), 0)
+    while True:
+        if remaining <= 0 or is_tagged_int(resolved) != 0:
+            pcc_platform_abort()
+            return value
+        remaining -= 1
+        forwarding = pcc_gc_forwarding_index_find(resolved)
+        if ptr_is_null(forwarding) != 0:
+            if pcc_gc_object_is_known_no_lock(resolved) == 0:
+                pcc_platform_abort()
+                return value
+            break
+        target = load_ptr(forwarding, 8)
+        if ptr_is_null(target) != 0 or ptr_eq(target, resolved) != 0:
+            pcc_platform_abort()
+            return value
+        resolved = target
+    if borrowed != 0:
         store_ptr(slot_base, slot_offset, resolved)
         return resolved
     py_incref(resolved)
     store_ptr(slot_base, slot_offset, resolved)
     py_decref(value)
     return resolved
+
+
+@c_abi_export("pcc_gc_resolve_root_slot_unlocked")
+def pcc_gc_resolve_root_slot_unlocked(slot_base, slot_offset: i64):
+    return _resolve_root_slot_mode(slot_base, slot_offset, 0)
+
+
+@c_abi_export("pcc_gc_resolve_borrowed_root_slot_unlocked")
+def pcc_gc_resolve_borrowed_root_slot_unlocked(slot_base, slot_offset: i64):
+    # Resolve only an existing forwarding edge. A borrowed alias does not
+    # own a reference to transfer, and a gray/rewrite visit must not oldify.
+    return _resolve_root_slot_mode(slot_base, slot_offset, 1)
 
 
 # Foreign-address leases are separate from legacy Boolean pin/unpin. The slot
@@ -473,6 +501,19 @@ def pcc_gc_borrowed_lease_acquire(slot) -> i64:
 def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
     if ptr_is_null(slot) != 0:
         return -1
+    # Collectors 0-3 never move an object, and none can be replaced once an
+    # object exists (pcc_gc_set_backend), so an address lease there guards
+    # nothing: its mode reservation only fenced a collector switch. Every
+    # value answers 0 there, so decide before reading the slot. The refcount
+    # provenance probe keeps the checked path below.
+    if (
+        load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0 and load_i32(global_addr('pcc_gc_refcount_provenance_probe'), 0) == 0
+    ):
+        return 0
+    # The caller keeps its owning slot stable while leased. In this thread's
+    # stack it names its object to every count-free collector's conservative
+    # scan, which keeps that object alive and in place for the whole lease,
+    # wherever the callee keeps its address: the lease guards nothing.
     # The caller keeps its owning slot stable while leased. Collectors can
     # rewrite only object pointers: NULL/tagged words carry no address and
     # need neither relocation protection nor a backend-mode reservation.
@@ -489,7 +530,8 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
             or ptr_eq(immediate, global_addr("py_true_storage")) != 0
             or ptr_eq(immediate, global_addr("py_false_storage")) != 0
             or ptr_eq(immediate, global_addr("py_notimplemented_storage")) != 0
-            or ptr_eq(immediate, global_addr("py_ellipsis_storage")) != 0):
+            or ptr_eq(immediate, global_addr("py_ellipsis_storage")) != 0
+            or ptr_eq(immediate, global_addr("pcc_empty_tuple_storage")) != 0):
         return 0
     if pcc_gc_static_literal_contains(immediate) != 0:
         return 0
@@ -527,14 +569,7 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
         return -1
     obj = null()
     if borrowed != 0:
-        obj = load_ptr(slot, 0)
-        if ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0:
-            forwarding = pcc_gc_forwarding_index_find(obj)
-            if ptr_is_null(forwarding) == 0:
-                resolved = load_ptr(forwarding, 8)
-                if ptr_is_null(resolved) == 0 and ptr_eq(resolved, obj) == 0:
-                    store_ptr(slot, 0, resolved)
-                    obj = resolved
+        obj = pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0)
     else:
         obj = pcc_gc_resolve_root_slot_unlocked(slot, 0)
     status: i64 = -1
@@ -564,29 +599,13 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
             status = 0
         elif (flags & 524288) == 0 and (pcc_gc_granule_is_object_start(obj) == 1
                   or pcc_gc_managed_pointer_index_contains(obj) != 0):
-            backend: i64 = load_i32(global_addr("pcc_gc_backend_selected"), 0)
             tag: i64 = load_i32(obj, 8)
-            # GC0/1/2 never move. GC3/4 no-node malloc graph leaves are
-            # intentionally refcount-only; nursery/zpage owners are not.
+            # GC0-GC3 never move. GC4 no-node malloc graph leaves are
+            # intentionally refcount-only; zpage owners are not.
             # A no-node immortal (the malloc'd standard streams and object
             # class roots) is stable storage outside the object graph, so
-            # GC3/4 never move it either.
-            if backend >= 0 and backend <= 2:
-                status = 2
-            elif (backend == 3 or backend == 4) and (flags & (4096 | 65536)) == 0:
-                if (
-                    tag == PY_TYPE_NONE
-                    or tag == PY_TYPE_BOOL
-                    or tag == PY_TYPE_INT
-                    or tag == PY_TYPE_FLOAT
-                    or tag == PY_TYPE_STR
-                    or tag == PY_TYPE_COMPLEX
-                    or tag == PY_TYPE_BYTES
-                    or tag == PY_TYPE_BYTEARRAY
-                    or tag == PY_TYPE_CPY_HANDLE
-                    or (flags & 1) != 0
-                ):
-                    status = 2
+            # GC4 never moves it either.
+            status = 2
     if status == 2:
         # Graph exclusion fixes this resolved value through publication. Token
         # 2 keeps its public meaning; release derives the same stable address.
@@ -606,6 +625,7 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
             if observed == active:
                 if status == 1:
                     store_i64(node, 80, load_i64(node, 80) + 1)
+                    _notice_callback_pin(flags)
                 break
             active = observed
     pcc_py_gc_minor_graph_unlock()
@@ -631,8 +651,17 @@ def pcc_gc_foreign_lease_release(slot, acquired: i64) -> i64:
     status: i64 = -3
     active: i64 = atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire")
     if active > 0:
-        obj = pcc_gc_resolve_root_slot_unlocked(slot, 0)
-        node = pcc_gc_object_index_find(obj)
+        # Reuse exact live identity; forwarding or uncertainty must resolve
+        # and look up again because resolution can rewrite the slot/call RC.
+        # Exact lookup neither writes nor polls. Under graph ownership the
+        # stable lease slot is unchanged, so reload instead of retaining its
+        # object pointer across the lookup call.
+        node = pcc_gc_object_index_find(load_ptr(slot, 0))
+        if (ptr_is_null(node) != 0
+                or load_i64(node, 32) != 0
+                or (load_i32(load_ptr(slot, 0), PYOBJECTHEADER_FLAGS_OFFSET) & (2048 | 524288)) != 0):
+            obj = pcc_gc_resolve_root_slot_unlocked(slot, 0)
+            node = pcc_gc_object_index_find(obj)
         if ptr_is_null(node) == 0 and load_i64(node, 32) == 0:
             count: i64 = load_i64(node, 80)
             if count > 0:
@@ -650,6 +679,11 @@ def pcc_gc_foreign_lease_release(slot, acquired: i64) -> i64:
     return status
 
 
+pcc_gc_page_mark_set = extern("pcc_gc_page_mark_set", (c_ptr,), c_int64)
+pcc_gc_object_is_black = extern("pcc_gc_object_is_black", (c_ptr, c_int64), c_int64)
+pcc_gc_page_mark_test = extern("pcc_gc_page_mark_test", (c_ptr,), c_int64)
+
+
 @c_abi_export("pcc_gc_try_init_ptr_locked")
 def pcc_gc_try_init_ptr_locked(destination, source) -> i64:
     """Retain an authoritative source into a private, unowned new field.
@@ -659,12 +693,15 @@ def pcc_gc_try_init_ptr_locked(destination, source) -> i64:
     safepoint occurs; a miss leaves both slots and counts untouched. Tracing,
     moving, diagnostic, dying and contended cases keep the ordinary protocol.
     """
-    if ptr_is_null(destination) != 0 or ptr_is_null(source) != 0 or ptr_eq(destination, source) != 0:
+    if (load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0 or load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0 or atomic_load_i64(global_addr('pcc_gc_foreign_lease_active'), 0, 'acquire') < 0):
         return 0
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0
-            or load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0
-            or atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0):
+    return pcc_gc_init_admitted_ptr_locked(destination, source)
+
+
+@c_abi_export("pcc_gc_init_admitted_ptr_locked")
+def pcc_gc_init_admitted_ptr_locked(destination, source) -> i64:
+    """Initialize a fresh field under its owner's lock after atomic-mode admission."""
+    if ptr_is_null(destination) != 0 or ptr_is_null(source) != 0 or ptr_eq(destination, source) != 0:
         return 0
     value = load_ptr(source, 0)
     if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
@@ -702,14 +739,18 @@ def pcc_gc_release_nonterminal_tail(slots, count: i64) -> i64:
         return count
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         return count
-    # Reserve this owner array's mode-lease shard, not the central counter:
-    # every thread's list and tuple deallocations come here, and the shared
-    # word contended (a failed reservation sent the fields down the per-field
-    # path). A backend switch freezes every shard, so the reserved one keeps
-    # the raw field addresses nonmoving as the central reservation did.
+    # A mode-lease reservation only fences a collector switch. Once an
+    # object exists the collector is fixed (pcc_gc_set_backend refuses every
+    # other one) and GC0 never moves an object, so a destroyed owner's raw
+    # field addresses need no reservation; every list and tuple deallocation
+    # comes here. Before the freeze, reserve this owner array's shard (not
+    # the central counter): a switch freezes every shard.
     shard: i64 = _mode_lease_shard_index(slots)
-    if _mode_lease_reserve_shard(shard) != 0:
-        return count
+    reserved: i64 = 0
+    if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
+        if _mode_lease_reserve_shard(shard) != 0:
+            return count
+        reserved = 1
     # A switch may have completed between the first gate and reservation.
     # Holding the reservation now keeps every raw field address nonmoving.
     remaining: i64 = count
@@ -740,7 +781,8 @@ def pcc_gc_release_nonterminal_tail(slots, count: i64) -> i64:
                 break
             remaining -= 1
             scanned += 1
-    _mode_lease_release_shard(shard)
+    if reserved != 0:
+        _mode_lease_release_shard(shard)
     return remaining
 
 
@@ -760,7 +802,8 @@ def pcc_gc_object_is_address_pinned(obj) -> i64:
 
 
 # Hot per-operation statistics: the pin balance at offset 0 and the
-# allocation count at offset 8 of one 128-byte stride per shard. A thread
+# allocation count at offset 8 and store count at offset 16 of one
+# 128-byte stride per shard. A thread
 # updates the shard of its own stack region, so cores do not share one
 # written word on every pin, unpin and allocation; readers sum the shards.
 define_global_i64_array(
@@ -855,24 +898,49 @@ def pcc_gc_metric_pin_balance() -> i64:
     return pcc_gc_metric_shard_sum(0)
 
 
-@c_abi_export("pcc_gc_metric_allocation_count")
-def pcc_gc_metric_allocation_count() -> i64:
-    return pcc_gc_metric_shard_sum(8)
+# pcc_gc_metric_allocation_count is the allocator's: every managed
+# allocation takes an object-family cell, counted in the allocating
+# thread's cache page (freestanding_allocator.py).
 
 
-@c_abi_export("pcc_gc_metric_shard_reset")
-def pcc_gc_metric_shard_reset(field: i64) -> None:
-    shards = global_addr("pcc_gc_metric_shards")
-    index: i64 = 0
-    while index < 64:
-        atomic_store_i64(shards, index * 128 + field, 0, "relaxed")
-        index = index + 1
+@c_abi_export("pcc_gc_metric_store_count")
+def pcc_gc_metric_store_count() -> i64:
+    return pcc_gc_metric_shard_sum(16)
+
+
+# Candidate and callback-phase flags are stable until a cooperative stop.
+# Only an owning transition on a pending candidate needs to notify the
+# stopped callback remark. There is no per-write journal.
+_CALLBACK_PIN_CANDIDATE = 1024
+_CALLBACK_PIN_MARK_WINDOW = 2
+
+
+@c_abi_export("pcc_gc_notice_callback_pin")
+def _notice_callback_pin(flags: i64) -> None:
+    if ((flags & _CALLBACK_PIN_CANDIDATE) != 0
+            and atomic_load_i32(global_addr("pcc_gc_mark_active"), 0, "acquire") == _CALLBACK_PIN_MARK_WINDOW):
+        atomic_store_i32(global_addr("pcc_gc_callback_candidate_pin_dirty"), 0, 1, "release")
+
+
+@c_abi_export("pcc_gc_reassert_pin")
+def pcc_gc_reassert_pin(obj) -> None:
+    """Set the Boolean header pin without changing the balance metric.
+
+    For the nonparking return/exception paths that restore a prior pin
+    flag (or transfer the raw pin on a result), not the normal pin API.
+    The caller has already validated the header.
+    """
+    previous: i64 = atomic_rmw_i32("or", obj, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, "relaxed")
+    _notice_callback_pin(previous)
 
 
 # Pin acquisition/release must not park before touching their raw object arg.
 # Keep this existing header/metric protocol in the strict primitive owner.
 @c_abi_export("pcc_gc_pin")
 def pcc_gc_pin(o) -> None:
+    # GC0 never moves an object and reads no pin (pcc_gc_pins_inert).
+    if load_i32(global_addr("pcc_gc_pins_inert"), 0) != 0:
+        return
     if ptr_is_null(o) != 0:
         return
     if is_tagged_int(o) != 0:
@@ -884,11 +952,12 @@ def pcc_gc_pin(o) -> None:
             or ptr_eq(o, global_addr("py_false_storage")) != 0
             or ptr_eq(o, global_addr("py_none_storage")) != 0
             or ptr_eq(o, global_addr("py_notimplemented_storage")) != 0
-            or ptr_eq(o, global_addr("py_ellipsis_storage")) != 0):
+            or ptr_eq(o, global_addr("py_ellipsis_storage")) != 0
+            or ptr_eq(o, global_addr("pcc_empty_tuple_storage")) != 0):
         return
     # Other threads and collector workers update the same flags word: the
     # pin bit is one atomic or, never a lost read-modify-write.
-    atomic_rmw_i32("or", o, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, "relaxed")
+    pcc_gc_reassert_pin(o)
     # pcc_gc_note_pin(1), inline: codegen pins around most calls. The shard
     # is computed here too, so pinning calls nothing before it returns.
     region: i64 = logical_shift_right_i64(ptr_to_int(frame_address()), 19)
@@ -899,6 +968,8 @@ def pcc_gc_pin(o) -> None:
 
 @c_abi_export("pcc_gc_unpin")
 def pcc_gc_unpin(o) -> None:
+    if load_i32(global_addr("pcc_gc_pins_inert"), 0) != 0:
+        return
     if ptr_is_null(o) != 0:
         return
     if is_tagged_int(o) != 0:
@@ -910,7 +981,8 @@ def pcc_gc_unpin(o) -> None:
             or ptr_eq(o, global_addr("py_false_storage")) != 0
             or ptr_eq(o, global_addr("py_none_storage")) != 0
             or ptr_eq(o, global_addr("py_notimplemented_storage")) != 0
-            or ptr_eq(o, global_addr("py_ellipsis_storage")) != 0):
+            or ptr_eq(o, global_addr("py_ellipsis_storage")) != 0
+            or ptr_eq(o, global_addr("pcc_empty_tuple_storage")) != 0):
         return
     atomic_rmw_i32("and", o, PYOBJECTHEADER_FLAGS_OFFSET, ~PY_FLAG_GC_PINNED, "relaxed")
     # pcc_gc_note_pin(-1), inline, with the same inline shard selection.
@@ -920,6 +992,20 @@ def pcc_gc_unpin(o) -> None:
     return
 
 
+
+
+@c_abi_export("pcc_gc_take_slot")
+def pcc_gc_take_slot(slot):
+    # The one collector's take: the caller owns one reference stored in this
+    # stable slot and has finished every operation that can park, including
+    # frame unregistration. Transfer it out without a callback, park or
+    # refcount change. No object moves and none is pinned, so there is no
+    # pin to drop or prior pin to restore.
+    if ptr_is_null(slot) != 0:
+        return null()
+    value = load_ptr(slot, 0)
+    store_ptr(slot, 0, null())
+    return value
 
 
 @c_abi_export("pcc_gc_take_pinned_slot")
@@ -934,7 +1020,7 @@ def pcc_gc_take_pinned_slot(slot, prior_pin: i64):
     pcc_gc_unpin(value)
     if (prior_pin & PY_FLAG_GC_PINNED) != 0:
         if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-            atomic_rmw_i32("or", value, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, "relaxed")
+            pcc_gc_reassert_pin(value)
     return value
 
 

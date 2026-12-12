@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from pcc.ir.compat import ir
+from pcc.ir.optimization.inline import SAFEPOINT_POLL_LOAD_ORDERING
 
+from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
+from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
+_I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
+# Function frame descriptors; see py_recursion_runtime's PCC_FRAME_DESC_*.
+_FRAME_CODE_PREFIX = ".pcc.frame.code."
 
 
 def _instruction_opname_text(instr) -> str:
@@ -133,12 +140,22 @@ class CoreHelperMixin:
         """Emit the cheap thread safepoint poll used by loop/function gates."""
         if not getattr(self, "_thread_safepoints_enabled", False):
             return
+        if (self.current_function is not None
+                and self.current_function.name in NO_SAFEPOINT_RUNTIME_FUNCTIONS):
+            # The completed definition is checked for calls and cycles.
+            return
         if self._builder_block_is_terminated():
             return
+        # The stop request is the only one. The second request a poll used
+        # to read, pcc_gc_gray_worklist_flush_requested, asked the removed
+        # tracing collectors' mutators to publish their gray batches;
+        # nothing has set it since the one collector, yet every loop
+        # back edge loaded it and or-ed it in (6 instructions instead of 3,
+        # 512 polls per handler request).
         flag_gv = declare_runtime_global(self.module, "pcc_thread_stop_requested")
         flag = self.builder.load_atomic(
             flag_gv,
-            "acquire",
+            SAFEPOINT_POLL_LOAD_ORDERING,
             4,
             name=self._fresh("thread.safepoint.flag"),
         )
@@ -196,8 +213,15 @@ class CoreHelperMixin:
         self.builder.branch(continuation)
         self.builder.position_at_end(continuation)
 
-    def _instrument_python_activation(self, fn) -> None:
-        """Pair an active Python entry with every normal or exceptional return."""
+    def _instrument_python_activation(self, fn, qualname=None, module_frame=False) -> None:
+        """Pair an active Python entry with every normal or exceptional return.
+
+        The entry also links a two-word frame record, in this native frame,
+        onto the thread's chain of Python frames that ``sys._getframe``
+        walks; its static descriptor names the code. A module body
+        (``module_frame``) links its record without counting toward the
+        recursion limit, so its entry cannot fail.
+        """
         if (
             self._freestanding_module or self._runtime_port_module
             or not fn.blocks or fn.blocks[0].name == "strict.nolib.stub"
@@ -209,17 +233,35 @@ class CoreHelperMixin:
         original_entry = fn.blocks[0]
         guard = fn.append_basic_block(name=self._fresh("activation.entry"))
         fn.blocks.insert(0, fn.blocks.pop())
-        failure = fn.append_basic_block(name=self._fresh("activation.failure"))
         builder = ir.IRBuilder(guard)
-        entered = builder.call(self.runtime["py_recursion_enter"], [], name="activation.entered")
-        success = builder.icmp_signed("!=", entered, ir.Constant(ir.IntType(64), 0))
-        builder.cbranch(success, original_entry, failure)
-        builder.position_at_end(failure)
-        return_type = fn.function_type.return_type
-        if isinstance(return_type, ir.VoidType):
-            builder.ret_void()
+        record_storage = builder.alloca(ir.ArrayType(_CSTR, 2), name="activation.frame")
+        record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
+        descriptor_global = self._python_frame_descriptor(fn, qualname, module_frame)
+        descriptor = builder.bitcast(descriptor_global, _CSTR, name="activation.frame.code")
+        if module_frame:
+            table = self._python_frame_code_table(descriptor_global)
+            if table is not None:
+                builder.call(
+                    self.runtime["py_frame_code_register"],
+                    [builder.bitcast(table, _CSTR, name="activation.frame.table")],
+                )
+            builder.call(self.runtime["py_frame_push"], [record, descriptor])
+            builder.branch(original_entry)
+            entered = None
         else:
-            builder.ret(self._zero_of(return_type))
+            failure = fn.append_basic_block(name=self._fresh("activation.failure"))
+            entered = builder.call(
+                self.runtime["py_recursion_enter"], [record, descriptor],
+                name="activation.entered",
+            )
+            success = builder.icmp_signed("!=", entered, ir.Constant(ir.IntType(64), 0))
+            builder.cbranch(success, original_entry, failure)
+            builder.position_at_end(failure)
+            return_type = fn.function_type.return_type
+            if isinstance(return_type, ir.VoidType):
+                builder.ret_void()
+            else:
+                builder.ret(self._zero_of(return_type))
         for block in fn.blocks:
             terminator = block._instrs[-1]
             if _instruction_opname_text(terminator) in ("ret", "ret void", "ret_void"):
@@ -229,7 +271,74 @@ class CoreHelperMixin:
                         anchor = handoff
                         break
                 builder.position_before(anchor)
-                builder.call(self.runtime["py_recursion_leave"], [entered])
+                if entered is None:
+                    builder.call(self.runtime["py_frame_pop"], [record])
+                else:
+                    builder.call(self.runtime["py_recursion_leave"], [record, entered])
+
+    def _python_frame_descriptor(self, fn, qualname, module_frame) -> ir.GlobalVariable:
+        """The constant {module, name, qualname, filename, firstlineno,
+        flags} descriptor a frame record of ``fn`` points at
+        (py_recursion_runtime's ``PCC_FRAME_DESC_*``)."""
+        symbol = _FRAME_CODE_PREFIX + fn.name
+        existing = self.module.globals.get(symbol)
+        if isinstance(existing, ir.GlobalVariable):
+            return existing
+        module_name = self.ast_module.name or "__main__"
+        fd = None if module_frame else self.current_func_def
+        span = getattr(fd, "span", None) if fd is not None else None
+        if fd is None:
+            name = "<module>"
+            qualname = "<module>"
+            filename = debug_source_path(self.ast_module)
+            firstlineno = 1
+        else:
+            if not qualname:
+                qualname = getattr(self, "_hoisted_qualnames", {}).get(fd.name) or fd.name
+            name = qualname.rsplit(".", 1)[-1]
+            filename = (span.file if span is not None else None) or ""
+            firstlineno = int(span.line) if span is not None else 0
+        if not filename:
+            filename = "<unknown>"
+        struct_type = ir.LiteralStructType([_CSTR, _CSTR, _CSTR, _CSTR, _I64, _I64])
+        descriptor = ir.GlobalVariable(self.module, struct_type, name=symbol)
+        descriptor.linkage = "internal"
+        descriptor.global_constant = True
+        descriptor.initializer = ir.Constant(struct_type, [
+            ir.Constant(_CSTR, self._pooled_cstr_global(module_name, ".pcc.frame.module")),
+            ir.Constant(_CSTR, self._pooled_cstr_global(name, ".pcc.frame.name")),
+            ir.Constant(_CSTR, self._pooled_cstr_global(qualname, ".pcc.frame.qualname")),
+            ir.Constant(_CSTR, self._pooled_cstr_global(filename, ".pcc.frame.file")),
+            ir.Constant(_I64, firstlineno),
+            ir.Constant(_I64, 1 if module_frame else 0),
+        ])
+        return descriptor
+
+    def _python_frame_code_table(self, module_descriptor) -> "ir.GlobalVariable | None":
+        """The {module name, count, descriptors} table of this module's
+        function frame descriptors, which a function's lazily built
+        ``__code__`` reads its file, first line and qualname from
+        (py_frame_code_register). The module body is generated last, so
+        every instrumented function of the module is already described."""
+        descriptors = [
+            value for name, value in self.module.globals.items()
+            if name.startswith(_FRAME_CODE_PREFIX) and value is not module_descriptor
+        ]
+        if not descriptors:
+            return None
+        # Functions record the module's __name__ as __module__.
+        public_name = (self.ast_module.name or "__main__") if self._skip_program_main else "__main__"
+        array_type = ir.ArrayType(_CSTR, len(descriptors))
+        struct_type = ir.LiteralStructType([_CSTR, _I64, array_type])
+        table = ir.GlobalVariable(self.module, struct_type, name=self._fresh(".pcc.frame.table"))
+        table.linkage = "internal"
+        table.global_constant = True
+        table.initializer = ir.Constant(struct_type, [
+            ir.Constant(_CSTR, self._pooled_cstr_global(public_name, ".pcc.frame.module")),
+            ir.Constant(_I64, len(descriptors)),
+            ir.Constant(array_type, [value.bitcast(_CSTR) for value in descriptors]),
+        ])
+        return table
 
     def _alloca_in_entry(
         self,
@@ -280,7 +389,7 @@ class CoreHelperMixin:
         end_marker = self.builder._END
         self.builder._block = entry
         self.builder._pos = insert_index
-        alloca = self.builder.alloca(ir_ty, name=name)
+        alloca = self.builder.alloca(ir_ty, name=identifier_symbol(name))
         emitted = 1
         if init_null and isinstance(ir_ty, ir.PointerType):
             if self._ir_type_matches(ir_ty, _CSTR):
@@ -303,4 +412,11 @@ class CoreHelperMixin:
                 self.builder._pos = saved_pos + emitted
             else:
                 self.builder._pos = saved_pos
+        from pcc.frontends.python.codegen.private_frame_scopes import record_private_root_address
+        root_capacity = 0
+        if isinstance(ir_ty, ir.PointerType):
+            root_capacity = 1
+        elif isinstance(ir_ty, ir.ArrayType) and isinstance(ir_ty.element, ir.PointerType):
+            root_capacity = ir_ty.count
+        record_private_root_address(self, alloca, root_capacity)
         return alloca

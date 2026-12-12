@@ -168,6 +168,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "free": ("free",),
         "page_alloc": ("mmap",),
         "page_free": ("munmap",),
+        "page_discard": ("mmap",),
         "strlen": ("strlen",),
         "memset": ("memset",),
         "memcpy": ("memcpy",),
@@ -187,7 +188,12 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "rename_file": ("rename", "__error"),
         "chmod_file": ("chmod", "__error"),
         "utime_file": ("utime",),
+        "symlink_file": ("symlink", "__error"),
+        "utimens_file": ("utimensat", "__error"),
         "sync_file": ("fsync", "__error"),
+        "fstat_fields": ("fstat", "__error"),
+        "stat_fields": ("stat", "__error"),
+        "lstat_fields": ("lstat", "__error"),
         "socket_open": ("socket", "__error"),
         "socket_connect": ("connect", "__error"),
         "socket_bind": ("bind", "__error"),
@@ -267,6 +273,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "call_void_i32": ("__pcc_verified_indirect_call__",),
         "call_void_ptr0": ("__pcc_verified_indirect_call__",),
         "call_void_ptr1": ("__pcc_verified_indirect_call__",),
+        "call_void_ptr2": ("__pcc_verified_indirect_call__",),
         "call_void_ptr_i64_ptr": ("__pcc_verified_indirect_call__",),
         "call_ptr2": ("__pcc_verified_indirect_call__",),
         "call_ptr4": ("__pcc_verified_indirect_call__",),
@@ -358,6 +365,11 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
     # become a general escape hatch for arbitrary runtime externs.
     freestanding_machine_abis = {
         "pcc_errno_set": ("(c_int32,)", "c_void"),
+        # Private owned numeric services writing two f64 values into the
+        # caller's 16-byte raw buffer. The exact PCC symbols are implemented
+        # by freestanding_libc_numeric; no public sin/exp/libm extern is admitted.
+        "pcc_numeric_complex_hyperbolic_into": ("(c_double,c_double,c_int64,c_ptr)", "c_void"),
+        "pcc_numeric_complex_tanh_into": ("(c_double,c_double,c_ptr)", "c_void"),
         # Process-control signals are an explicitly named platform ABI.  They
         # are available to Darwin's libSystem-owned gateway control and to
         # libc-labeled Linux deployments; they do not satisfy Linux zero-libc.
@@ -370,7 +382,9 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         freestanding_module_scope_extern_bindings(source)
     ):
         expected = process_entry_abis.get(symbol)
-        if expected == (compact_params, return_name):
+        if expected == (compact_params, return_name) or (
+            symbol == "main" and (compact_params, return_name) == ("(c_int,c_ptr,c_ptr,c_ptr)", "c_int")
+        ):
             allowed.add(symbol)
         expected = freestanding_machine_abis.get(symbol)
         if expected == (compact_params, return_name):
@@ -559,8 +573,19 @@ def validate_freestanding_ir(
     if allowed_external_symbols is None:
         allowed_external_symbols = set()
     defined_symbols = []
+    # Data symbols (``@name = ... global ...``), such as global_addr()
+    # targets. A verified call-pointer intrinsic given such a constant
+    # address prints as ``call ... @name(``, but it calls through a data
+    # address the source named explicitly; it is not a pcc.extern function.
+    data_symbols = []
     for raw_line in ir_text.splitlines():
         stripped = raw_line.strip()
+        if (
+            stripped.startswith("@")
+            and " = " in stripped
+            and (" global " in stripped or " constant " in stripped)
+        ):
+            data_symbols.append(stripped[1:].split(" = ", 1)[0].strip('"'))
         if not stripped.startswith("define ") or "@" not in stripped:
             continue
         after_at = stripped.split("@", 1)[1]
@@ -652,6 +677,10 @@ def validate_freestanding_ir(
             if (
                 "__pcc_verified_indirect_call__" in allowed_external_symbols
                 and "@" not in stripped
+            ):
+                continue
+            if "__pcc_verified_indirect_call__" in allowed_external_symbols and any(
+                "@" + symbol + "(" in stripped for symbol in data_symbols
             ):
                 continue
             if any(

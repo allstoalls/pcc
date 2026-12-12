@@ -428,7 +428,7 @@ main()
     executable = tmp_path / "managed_exit.exe"
     try:
         compile_python(
-            str(source), str(executable), backend="self", libpython_mode="off",
+            str(source), str(executable), backend="self",
             ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime),
         )
     finally:
@@ -436,7 +436,7 @@ main()
         (tmp_path / "compile.stdout").write_text(captured.out)
         (tmp_path / "compile.stderr").write_text(captured.err)
     executions = []
-    for backend in range(5):
+    for backend in (0,):
         result = run_process_group_timeout(
             [str(executable)],
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)), timeout=10,

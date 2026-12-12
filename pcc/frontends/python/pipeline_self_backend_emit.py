@@ -17,6 +17,18 @@ class SelfBackendEmitError(RuntimeError):
     """A self-backend emitter worker contract was invalid."""
 
 
+# Peak footprint of one host CPython emit worker, by the largest input of its
+# batch: about 12 MB plus 45 bytes per IR byte on sampled Stage1 inputs
+# (an 18.3 MB module peaked at 834 MB), rounded up.  Compiled workers retain
+# far more per input byte and keep their own lanes and admission.
+HOST_EMIT_WORKER_BASE_BYTES = 67108864
+HOST_EMIT_WORKER_BYTES_PER_INPUT_BYTE = 48
+# Without a declared worker tree budget, host emit admission spends at most
+# what the former two-worker huge lane could hold for the largest Stage1
+# module (two ~1.6 GB workers), with headroom.
+HOST_EMIT_UNDECLARED_BUDGET_BYTES = 4294967296
+
+
 def write_aarch64_linux_reference_object(target_id: str, asm_text: str,
                                          obj_path: str) -> bool:
     """Encode internal AArch64 text for an explicitly selected host linker."""
@@ -59,7 +71,7 @@ def _worker_phase_diagnostic(
         # Labels are internal constants, never commands, paths or IR. Sizes
         # retain the scheduler's units: unsplit text length or split file bytes.
         # -1 means unavailable. Requested jobs are not observed concurrency.
-        if lane not in ("split", "oversized", "huge", "medium", "small"):
+        if lane not in ("split", "oversized", "huge", "medium", "small", "host"):
             lane = "other"
         message = (
             "pcc self backend phase event=" + event
@@ -158,8 +170,17 @@ def emit_packed_object_in_process(
     parse_target_triple,
     host_target_triple,
 ) -> Optional[tuple[str, bytes]]:
-    """Keep Linux x86 stack-map plans owned until final object offsets exist."""
-    from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+    """Encode the worker's object without rendering and reparsing assembly.
+
+    AArch64 Darwin keeps instruction records from the emitter through the
+    assembler (the runtime build's route). Linux x86 keeps its stack-map plans
+    owned until final object offsets exist. Other targets return None and the
+    worker uses the text route.
+    """
+    from pcc.backend.self_backend_target_match import (
+        is_aarch64_darwin_triple,
+        is_x86_64_linux_triple,
+    )
 
     triple = parse_target_triple(ir_text)
     if triple == "unknown-unknown-unknown":
@@ -169,6 +190,8 @@ def emit_packed_object_in_process(
         # placeholder; keep in-process capability/ABI checks equally bound.
         from .pipeline_targets import self_backend_ir_text
         ir_text = self_backend_ir_text(ir_text, host_target_triple=triple)
+    if is_aarch64_darwin_triple(triple):
+        return _emit_aarch64_darwin_structured_object(ir_text)
     if not is_x86_64_linux_triple(triple):
         return None
     from pcc.backend.self_backend_x86_64_linux import _emit_x86_64_module
@@ -189,6 +212,32 @@ def emit_packed_object_in_process(
         # Validation failures deliberately retain caller-owned plans in the
         # encoder. This worker owns its private list and must release it too.
         plans.clear()
+
+
+def _emit_aarch64_darwin_structured_object(ir_text: str) -> tuple[str, bytes]:
+    """The text route's emitter and optimizer, without its assembly text.
+
+    The emitter's text peepholes and the assembler's line parser were 22-35%
+    of AArch64 emit time on sampled Stage1 modules; the structured transport
+    produces the same object bytes from the same verified passes.
+    """
+    from pcc.backend.native_object import encode_native_object_from_sections
+    from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+
+    module = parse_self_backend_module(ir_text)
+    transport = emit_aarch64_darwin_indexed_transport(
+        module, optimize=True, structured_instructions=True,
+        profile_ir_text=ir_text,
+    )
+    try:
+        sections, undefined = transport.assemble_sections()
+    finally:
+        if transport.encoded_line_records is not None:
+            transport.encoded_line_records.close()
+    return "self-aarch64-darwin-v0", encode_native_object_from_sections(
+        sections, undefined=undefined,
+    )
 
 
 def emit_via_host_python(
@@ -358,6 +407,12 @@ def run_emit_worker(
             result_payload = obj_path
         elif obj_path:
             asm_path = obj_path if not cc else result_path + ".s"
+            if cc and target_id == "self-aarch64-darwin-v0":
+                from pcc.backend.self_backend_aarch64_darwin import (
+                    relax_far_branches_for_system_assembler,
+                )
+
+                asm_text = relax_far_branches_for_system_assembler(asm_text)
             if timing_enabled:
                 timing_phase = "assembly_write"
                 _worker_item_phase_diagnostic("begin", timing_phase, timing_pid, timing_item)
@@ -417,6 +472,12 @@ def run_emit_batch_worker(
             raise SelfBackendEmitError(
                 "self backend emit batch has invalid item fields"
             )
+        # Legacy nested workers inherit environment vectors. Only publish
+        # to this manifest's own admitted report, never to the parent task.
+        report_enabled = os.environ.get("PCC_WORKER_RESOURCE_REPORT", "") == manifest_path + ".rss"
+        if report_enabled:
+            from pcc.frontends.python.worker_resource_plan import publish_worker_resource
+            publish_worker_resource("manifest")
         index = 0
         while index < len(payload):
             status = emit_worker(
@@ -428,6 +489,8 @@ def run_emit_batch_worker(
             if status != 0:
                 return status
             index += 4
+        if report_enabled:
+            publish_worker_resource("complete")
         return 0
     except Exception as exc:
         sys.stderr.write(
@@ -571,6 +634,7 @@ def run_emit_worker_pool(
     admission_width: int = 2,
     diagnostic_input_size_total: int = -1,
     diagnostic_input_size_max: int = -1,
+    run_weighted_worker_commands=None,
 ) -> int:
     if not worker_items:
         return 0
@@ -607,12 +671,18 @@ def run_emit_worker_pool(
                 diagnostic_input_size_total += input_size
                 diagnostic_input_size_max = max(diagnostic_input_size_max, input_size)
     command_bytes: list[int] = []
+    command_peak_bytes: list[int] = []
     commands: list[str] = []
     for batch_index, batch in enumerate(batches):
         batch_weight = 0
+        batch_peak = 0
         for batch_item in batch:
-            batch_weight = batch_weight + bytes_by_item.get(batch_item, 0)
+            item_weight = bytes_by_item.get(batch_item, 0)
+            batch_weight = batch_weight + item_weight
+            if item_weight > batch_peak:
+                batch_peak = item_weight
         command_bytes.append(batch_weight)
+        command_peak_bytes.append(batch_peak)
         manifest_path = str(
             os.path.join(
                 tmp_dir,
@@ -679,10 +749,36 @@ def run_emit_worker_pool(
         len(worker_items), len(commands), diagnostic_input_size_total, diagnostic_input_size_max,
         min(max_parallel, len(commands)),
     )
-    run_worker_commands(
-        commands,
-        max_parallel=min(max_parallel, len(commands)),
-    )
+    if (
+        batch_label == "host"
+        and run_weighted_worker_commands is not None
+        and bytes_by_item
+    ):
+        # One host lane: start the heaviest batches first and admit each by
+        # its worker's modeled peak, so no lane barrier idles the cores.
+        order = sorted(
+            range(len(commands)),
+            key=lambda index: (-command_bytes[index], index),
+        )
+        ordered_commands: list[str] = []
+        reservations: list[int] = []
+        for index in order:
+            ordered_commands.append(commands[index])
+            reservations.append(
+                HOST_EMIT_WORKER_BASE_BYTES
+                + HOST_EMIT_WORKER_BYTES_PER_INPUT_BYTE * command_peak_bytes[index]
+            )
+        run_weighted_worker_commands(
+            ordered_commands,
+            reservations,
+            min(max_parallel, len(commands)),
+            HOST_EMIT_UNDECLARED_BUDGET_BYTES,
+        )
+    else:
+        run_worker_commands(
+            commands,
+            max_parallel=min(max_parallel, len(commands)),
+        )
     _worker_phase_diagnostic(
         timing_enabled, "END", "emit", batch_label, 1,
         len(worker_items), len(commands), diagnostic_input_size_total, diagnostic_input_size_max,
@@ -738,6 +834,8 @@ def emit_objects_many_in_process(
     split_large_modules: bool,
     profile: Optional[dict],
     internal_link: bool = False,
+    consume_ir_texts: bool = False,
+    release_ir_texts=None,
     parse_target_triple,
     host_target_triple,
     target_supported,
@@ -767,7 +865,14 @@ def emit_objects_many_in_process(
     join_strings,
     oversized_admission=None,
 ) -> Optional[list[tuple[str, str]]]:
-    """Emit one target's modules through its owned in-process/worker route."""
+    """Emit one target's modules through its owned in-process/worker route.
+
+    By default the caller retains its text list unchanged. With explicit
+    ownership transfer, worker inputs are consumed after materialization and
+    admission, before emission starts; later worker/cache failures may leave
+    that list empty. Unsupported and in-process routes retain the inputs for
+    their caller's fallback. Native split workers still precede this boundary.
+    """
     if not ir_texts:
         return []
     if not internal_link and sys.implementation.name == "pcc":
@@ -955,6 +1060,7 @@ def emit_objects_many_in_process(
         oversized_worker_items: list[tuple[int, tuple[str, str, str]]] = []
         large_worker_items: list[tuple[int, tuple[str, str, str]]] = []
         small_worker_items: list[tuple[str, str, str]] = []
+        small_worker_bytes: list[int] = []
         small_input_size_total = 0
         small_input_size_max = 0
         safe_emit_input_sizes: list[int] = []
@@ -986,6 +1092,7 @@ def emit_objects_many_in_process(
             else:
                 safe_emit_input_sizes.append(input_bytes)
                 small_worker_items.append(worker_item)
+                small_worker_bytes.append(input_bytes)
                 if timing_enabled:
                     small_input_size_total += input_bytes
                     small_input_size_max = max(small_input_size_max, input_bytes)
@@ -1086,6 +1193,16 @@ def emit_objects_many_in_process(
                 else 0
             ),
         )
+        if consume_ir_texts:
+            # Files now own the worker payload. All text-dependent scheduling,
+            # cache planning and profile counters above have completed, so
+            # release both original texts and any source-mode split copies.
+            # Do not collect the heap: dropping these owners is sufficient.
+            inputs.clear()
+            ir_texts.clear()
+            ir_text = ""
+            if release_ir_texts is not None:
+                release_ir_texts()
         oversized_pool_processes = 0
         if oversized_worker_items:
             oversized_emit_t = profile_begin(profile)
@@ -1108,7 +1225,30 @@ def emit_objects_many_in_process(
             )
         safe_pool_processes = 0
         safe_emit_t = profile_begin(profile)
-        if large_worker_items:
+        # Host CPython workers peak near 48 bytes per input byte, so the lane
+        # widths below (a memory mitigation for compiled workers) only add
+        # barriers.  They run every safe item in one weighted lane instead.
+        host_lane = not native_worker
+        if host_lane and (large_worker_items or small_worker_items):
+            host_items: list[tuple[str, str, str]] = []
+            host_bytes: list[int] = []
+            for input_bytes, worker_item in large_worker_items:
+                host_items.append(worker_item)
+                host_bytes.append(input_bytes)
+            for small_index in range(len(small_worker_items)):
+                host_items.append(small_worker_items[small_index])
+                host_bytes.append(small_worker_bytes[small_index])
+            safe_pool_processes += run_emit_worker_pool(
+                worker_command_prefix,
+                host_items,
+                "" if internal_link else cc,
+                tmp_dir,
+                "host",
+                safe_emit_jobs,
+                bool(native_worker),
+                item_bytes=host_bytes,
+            )
+        if large_worker_items and not host_lane:
             huge_items: list[tuple[str, str, str]] = []
             huge_bytes: list[int] = []
             medium_items: list[tuple[str, str, str]] = []
@@ -1142,7 +1282,7 @@ def emit_objects_many_in_process(
                     bool(native_worker),
                     item_bytes=medium_bytes,
                 )
-        if small_worker_items:
+        if small_worker_items and not host_lane:
             safe_pool_processes += run_emit_worker_pool(
                 worker_command_prefix,
                 small_worker_items,
@@ -1260,6 +1400,12 @@ def emit_objects_many_in_process(
             if target_id != selected_target:
                 raise SelfBackendEmitError("self emitter returned a different target platform")
             asm_text = native_result[1]
+            if not internal_link and target_id == "self-aarch64-darwin-v0":
+                from pcc.backend.self_backend_aarch64_darwin import (
+                    relax_far_branches_for_system_assembler,
+                )
+
+                asm_text = relax_far_branches_for_system_assembler(asm_text)
             with open(asm_path, "w", encoding="utf-8") as f:
                 f.write(asm_text)
             if not internal_link:
@@ -1294,6 +1440,8 @@ def emit_objects_many_via_host_python(
     split_large_modules: bool = False,
     profile: Optional[dict] = None,
     internal_link: bool = False,
+    consume_ir_texts: bool = False,
+    release_ir_texts=None,
     emit_in_process_many,
     profile_begin,
     profile_end,
@@ -1305,14 +1453,26 @@ def emit_objects_many_via_host_python(
     small_int_decimal,
     profile_counter,
 ) -> list[tuple[str, str]]:
-    native_results = emit_in_process_many(
-        ir_texts,
-        tmp_dir,
-        cc,
-        split_large_modules=split_large_modules,
-        profile=profile,
-        internal_link=internal_link,
-    )
+    if consume_ir_texts:
+        native_results = emit_in_process_many(
+            ir_texts,
+            tmp_dir,
+            cc,
+            split_large_modules=split_large_modules,
+            profile=profile,
+            internal_link=internal_link,
+            consume_ir_texts=True,
+            release_ir_texts=release_ir_texts,
+        )
+    else:
+        native_results = emit_in_process_many(
+            ir_texts,
+            tmp_dir,
+            cc,
+            split_large_modules=split_large_modules,
+            profile=profile,
+            internal_link=internal_link,
+        )
     if native_results is not None:
         return native_results
     if sys.implementation.name == "pcc":

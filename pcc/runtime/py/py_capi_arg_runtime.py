@@ -2,7 +2,7 @@
 
 Replaces the PyArg_ParseTuple / ParseTupleAndKeywords / UnpackTuple /
 VaParseTupleAndKeywords + pcc_capi_parse_one / format_counts / is_parse_code /
-skip_parse_dest block of py_capi_shim.c.  Variadic forms consume a va_list
+skip_parse_dest block of the removed py_capi_shim.c.  Variadic forms consume a va_list
 via the pcc.unsafe va_* intrinsics; dest pointers are read with va_arg_ptr and
 written with the matching store intrinsic.
 
@@ -18,7 +18,7 @@ Private exception codes remain owned by the C-API argument contract:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_INT, PY_TYPE_STR, PY_TYPE_TUPLE
 
 from pcc.extern import (
     c_abi_typed_export,
@@ -57,6 +57,11 @@ py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
+# A str, int or float subclass instance holds its exact value in a payload
+# slot: py_str_payload borrows the str (NULL for anything but a str), and
+# py_number_payload the int or float (the value itself for an exact one).
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -95,7 +100,23 @@ def _is_parse_code(c: int) -> int:
     return 0
 
 
+def _int_item(item):
+    """``item``, or the exact int an int subclass instance holds."""
+    if ptr_is_null(item) or is_tagged_int(item):
+        return item
+    payload = py_number_payload(item)
+    if ptr_is_null(payload):
+        return item
+    if is_tagged_int(payload) or load_i32(payload, 8) == PY_TYPE_INT:
+        return payload
+    return item
+
+
 def _parse_one(item, code: int, object_modifier: int, cursor) -> int:
+    if code == 108 or code == 105 or code == 110:  # 'l' 'i' 'n'
+        item = _int_item(item)
+    elif code == 115:  # 's'
+        item = py_str_payload(item)
     if code == 108:  # 'l'
         out = va_arg_ptr(cursor)
         # py_int_to_i64's overflow out-param is a C `int*`: allocate and read
@@ -185,6 +206,7 @@ def _parse_one_hash(item, code: int, cursor) -> int:
     out = va_arg_ptr(cursor)
     len_out = va_arg_ptr(cursor)
     if code == 115:  # 's'
+        item = py_str_payload(item)
         if ptr_is_null(item) or is_tagged_int(item):
             return 0
         if load_i32(item, 8) != PY_TYPE_STR:

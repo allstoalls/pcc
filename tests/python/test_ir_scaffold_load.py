@@ -58,6 +58,15 @@ _USE_LOAD_PROGRAM = textwrap.dedent(
     """
 )
 
+# OFF mode: the builder comes from the caller. A program outside the pcc tree
+# cannot import the compiler's pcc.ir.compat, which it does not contain.
+_USE_LOAD_PARAMETER_PROGRAM = textwrap.dedent(
+    """
+    def use_load(builder, ptr):
+        return builder.load(ptr)
+    """
+)
+
 
 def test_on_mode_emits_load_extern():
     ir_text = _compile_to_ll(_USE_LOAD_PROGRAM, "load_on", mode="on")
@@ -94,9 +103,17 @@ def test_off_mode_still_uses_py_cpy_for_load():
     durable invariant is that the ON-mode-only scaffold extern stays
     out of OFF-mode IR (so the two modes don't share scaffold-extern
     references), and that whatever OFF mode does emit is no *worse*
-    than ON in terms of libpython surface."""
+    than ON in terms of libpython surface.
+
+    Without the scaffold, pcc.ir.compat is a compiler module the compiled
+    program does not contain, so its import is rejected at compile time;
+    the OFF program receives its builder from the caller instead."""
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    with pytest.raises(L1CodegenError, match="PCC-PY-IMPORT-COMPILER-MODULE"):
+        _compile_to_ll(_USE_LOAD_PROGRAM, "load_off_import", mode="off")
     ir_text = _compile_to_ll(
-        _USE_LOAD_PROGRAM, "load_off", mode="off",
+        _USE_LOAD_PARAMETER_PROGRAM, "load_off", mode="off",
     )
     assert "@user_pcc_ir_ir_IRBuilder_load" not in ir_text
     body = _function_body(ir_text, "use_load")

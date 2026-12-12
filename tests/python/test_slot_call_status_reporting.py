@@ -49,7 +49,9 @@ def test_generated_static_method_table_is_current(monkeypatch):
 
 
 class _InlineReference(L1CodeGen):
-    """The former per-site control flow, using unchanged real raise lowering."""
+    """The per-site control flow, using unchanged real raise lowering: an
+    exception the operation left pending passes through this line, so it
+    gets the site's frame as a reported one does."""
 
     def _slot_call_check_status(self, status, operation, span=None):
         failed = self.builder.icmp_signed("<", status, ir.Constant(_I64, 0))
@@ -63,7 +65,15 @@ class _InlineReference(L1CodeGen):
         target = self._current_try_err_block()
         if target is None:
             target = self._ensure_fn_err_exit()
-        self.builder.cbranch(has_error, target, report)
+        if span is None:
+            self.builder.cbranch(has_error, target, report)
+        else:
+            raised = self.current_function.append_basic_block(self._fresh("call.slot.raised"))
+            self.builder.cbranch(has_error, raised, report)
+            self.builder.position_at_end(raised)
+            frame_exc = self.builder.call(self.runtime["py_current_exception"], [])
+            self._emit_exception_frame(frame_exc, span)
+            self.builder.branch(target)
         self.builder.position_at_end(report)
         self._emit_builtin_exception_and_branch(
             "RuntimeError", "slot-call " + operation + " failed", span,
@@ -130,9 +140,22 @@ class _RuntimeTrace:
             return None
         if name == "py_current_exception":
             return self.current
-        if name == "py_exc_append_frame_source":
+        if name == "py_exc_append_frame_carets":
             return None
         raise AssertionError("unexpected runtime call: " + name)
+
+
+def _frame_text(span):
+    """The site's displayed source and packed caret line, as CPython draws
+    them for the cached ``  call(value='雪')  `` line (a span over its
+    indentation draws an empty caret line, kept as a trailing newline)."""
+    if span.line != 1:
+        return "", 0
+    from pcc.frontends.python.codegen.exception_lowering import traceback_frame_display
+
+    return traceback_frame_display(
+        ["  call(value='雪')  "], span.line, span.col, span.end_line, span.end_col,
+    )
 
 
 def _execute(function, arguments, runtime):
@@ -217,7 +240,14 @@ def test_status_and_existing_exception_have_identical_runtime_trace(status, pend
         assert events == []
         assert selected is (original if pending else None)
     elif pending:
-        assert events == [("py_err_occurred", ())]
+        frame = [] if span is None else [
+            ("py_current_exception", ()),
+            ("py_exc_append_frame_carets", (
+                original, "caller", span.file or "<unknown>",
+                _frame_text(span)[0], span.line, _frame_text(span)[1],
+            )),
+        ]
+        assert events == [("py_err_occurred", ())] + frame
         assert selected is original
     else:
         assert events[:5] == [
@@ -230,9 +260,9 @@ def test_status_and_existing_exception_have_identical_runtime_trace(status, pend
         assert selected is current
         assert len(events) == (5 if span is None else 6)
         if span is not None:
-            assert events[5] == ("py_exc_append_frame_source", (
+            assert events[5] == ("py_exc_append_frame_carets", (
                 current, "caller", span.file or "<unknown>",
-                "call(value='雪')" if span.line == 1 else "", span.line,
+                _frame_text(span)[0], span.line, _frame_text(span)[1],
             ))
 
 
@@ -375,7 +405,7 @@ def test_actual_owned_inlining_never_recreates_per_site_reporter(mode):
     helper = codegen.runtime[_KEY]
     text = str(codegen.module)
     if mode == "pipeline":
-        result = run_owned_passes(text, ["instsimplify", "simplifycfg", "inline", "inline-defined", "dce"], True)
+        result = run_owned_passes(text, ["instsimplify", "simplifycfg", "inline", "inline-defined", "dce"])
     else:
         result, _ = inline_module(text, include_definitions=mode == "inline-defined",
                                   require_alwaysinline=mode == "always-inline")
@@ -420,7 +450,6 @@ def test_real_caller_roots_and_generator_flags_pass_precise_stackmaps(target, bo
     module = infer_module(parse_and_lift("def probe(callee, value):\n" + body, "status.py", "status"))
     for cls in (_InlineReference, L1CodeGen):
         codegen = cls(module, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         text = str(codegen.generate(module))
         assert codegen._slot_call_root_records

@@ -8,6 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
@@ -55,10 +56,11 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names as _ast_field_names
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key
+from pcc.frontends.python.codegen.vthread_tcp_frame import TCP_ARGUMENTS, TCP_FIELDS
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -70,6 +72,29 @@ _STOP_ITERATION_TAG = 8
 
 
 _GENERATOR_OPERAND_ROOT_GROUP_SIZE = 16
+_GENERATOR_TERMINAL_CLEAR_GROUP_SIZE = 16
+# Performance admission only, not an ownership proof. Restrict additional
+# park control flow to large static frames with many proven delegate sites;
+# small hot request/scheduler functions keep their original inline saves.
+_SHARED_DELEGATE_MIN_STATIC_SLOTS = 64
+_SHARED_DELEGATE_MIN_SITES = 16
+
+
+def generator_save_suffix_matches(plan, longest, start: int) -> bool:
+    """Only contiguous owned entries with an exact common identity prefix.
+
+    The retained plan owns its slot and flag objects until deferred emission;
+    equal names or value equality do not prove the same activation owner.
+    Excluded save indices and nonowned values keep the original inline path.
+    """
+    for offset, (index, slot, flag) in enumerate(plan):
+        if index != start + offset or flag is None:
+            return False
+        if offset < len(longest):
+            prior = longest[offset]
+            if prior[0] != index or prior[1] is not slot or prior[2] is not flag:
+                return False
+    return True
 
 
 def generator_operand_root_group(host, slot):
@@ -135,7 +160,7 @@ def allocate_generator_operand_root(host, name):
     )
     host.builder.position_at_end(saved_block)
     group["used"] = index + 1
-    members[id(slot)] = (slot, group)
+    members[id(slot)] = (slot, group, index)
     return slot
 
 
@@ -151,6 +176,29 @@ def _generator_borrowed_frame_map(host, count: int) -> ir.GlobalVariable:
     return frame_map
 
 
+def emit_generator_borrowed_owner_retirement(host) -> None:
+    """Retire the resume body's private borrowed copies after their last use.
+
+    Unregistering the root group does not erase its stack payload. A later
+    conservative scan can revisit this returned frame and retain a generator
+    through that stale pair. These are borrowed cells, so retirement needs no
+    decref or runtime call. Patch the completed body before activation guards
+    add a failure return that never initialized the pair.
+    """
+    ctx = host._generator_ctx_stack[-1]
+    fn = ctx["resume_function"]
+    for block in fn.blocks:
+        if not block._instrs:
+            continue
+        terminator = block._instrs[-1]
+        if host._instruction_opname_text(terminator) not in ("ret", "ret void", "ret_void"):
+            continue
+        builder = ir.IRBuilder(block)
+        builder.position_before(terminator)
+        builder.store(ir.Constant(_CSTR, None), ctx["gen_root"])
+        builder.store(ir.Constant(_CSTR, None), ctx["frame_root"])
+
+
 def register_generator_operand_root(host, name, slot, flag) -> None:
     """Give one generated operand the same persistent lifetime as a local.
 
@@ -163,6 +211,12 @@ def register_generator_operand_root(host, name, slot, flag) -> None:
     index = len(ctx["frame_slots"])
     ctx["frame_names"].append(name)
     ctx["frame_slots"][name] = (index, slot)
+    if "operand_restore_bb" in ctx:
+        member = ctx.get("operand_root_group_members", {}).get(id(slot))
+        group = generator_operand_root_group(host, slot)
+        cell = member[2] if group is not None else -1
+        ctx.setdefault("operand_restores", []).append((index, slot, flag, group, cell))
+        return
     saved = host.builder._block
     # SwitchInstr is a wrapper, not an InstructionRecord. Anchor to the
     # dispatch block's actual terminator record, preserving any state read
@@ -172,6 +226,67 @@ def register_generator_operand_root(host, name, slot, flag) -> None:
     current = host._generator_frame_take(frame, index, host._fresh("gen.operand.restore"))
     host.builder.store(current, slot)
     host.builder.store(ir.Constant(_I1, 1), flag)
+    host.builder.position_at_end(saved)
+
+
+def emit_generator_operand_restores(host) -> None:
+    """Restore in original order, batching only adjacent existing owning cells.
+
+    Delaying emission until the body is complete gives a fixed count without
+    mutating projected IR. Imports and other nongroup cells split a run. The
+    scalar branch retains each original take/store/owned-flag sequence.
+    """
+    ctx = host._generator_ctx_stack[-1]
+    saved = host.builder._block
+    host.builder.position_at_end(ctx["operand_restore_bb"])
+    records = ctx.get("operand_restores", [])
+    cursor = 0
+    while cursor < len(records):
+        first = records[cursor]
+        group = first[3]
+        end = cursor + 1
+        if (group is not None and group["registered"]
+                and host._generator_frame_helper("get").name == "py_gen_frame_get"):
+            while end < len(records) and end - cursor < _GENERATOR_OPERAND_ROOT_GROUP_SIZE:
+                following = records[end]
+                if (following[3] is not group
+                        or following[0] != first[0] + end - cursor
+                        or following[4] != first[4] + end - cursor):
+                    break
+                end += 1
+        run = records[cursor:end]
+        joined = None
+        if len(run) > 1:
+            frame = host.builder.load(ctx["frame_root"], name=host._fresh("gen.operand.frame"))
+            taken = host.builder.call(
+                host.runtime["py_gen_frame_take_group"],
+                [frame, ir.Constant(_I64, first[0]), ir.Constant(_I64, len(run)),
+                 host._as_gc_ptr(first[1], name=host._fresh("gen.operand.outputs"))],
+                name=host._fresh("gen.operand.group.taken"),
+            )
+            fast = host.current_function.append_basic_block(host._fresh("gen.operand.group.owned"))
+            slow = host.current_function.append_basic_block(host._fresh("gen.operand.scalar"))
+            joined = host.current_function.append_basic_block(host._fresh("gen.operand.restored"))
+            host.builder.cbranch(
+                host.builder.icmp_signed("!=", taken, ir.Constant(_I64, 0)), fast, slow,
+            )
+            host.builder.position_at_end(fast)
+            for _, _, flag, _, _ in run:
+                host.builder.store(ir.Constant(_I1, 1), flag)
+            host.builder.branch(joined)
+            host.builder.position_at_end(slow)
+        for index, slot, flag, _, _ in run:
+            # The group can decline after parking. Never reuse the raw frame
+            # SSA passed into it, or a preceding scalar take's raw receiver.
+            frame = host.builder.load(ctx["frame_root"], name=host._fresh("gen.operand.frame"))
+            current = host._generator_frame_take(frame, index, host._fresh("gen.operand.restore"))
+            host.builder.store(current, slot)
+            host.builder.store(ir.Constant(_I1, 1), flag)
+        if joined is not None:
+            host.builder.branch(joined)
+            host.builder.position_at_end(joined)
+        cursor = end
+    host.builder.branch(ctx["dispatch_bb"])
     host.builder.position_at_end(saved)
 
 
@@ -186,12 +301,22 @@ def _inline_generator_frames(host) -> bool:
     )
 
 
+def _generator_qualname(host, fd, class_info) -> str:
+    """The generator function's ``__qualname__``: ``Class.method`` for a
+    method, ``outer.<locals>.inner`` for a hoisted nested def, else its
+    source name."""
+    hoisted = getattr(host, "_hoisted_qualnames", {})
+    if class_info is not None:
+        return (hoisted.get(class_info.name) or class_info.name) + "." + _source_name(fd)
+    return hoisted.get(fd.name) or _source_name(fd)
+
+
 def emit_generator_terminal_frame_clear(host) -> None:
     """Retire only the heap cells of this compiler-owned generator frame.
 
     The generator and its frame container may outlive completion. The current
     activation still owns its restored locals; release saved heap-cell owners
-    before those locals, with an updateable frame root and a temporary pin.
+    before those locals, with an updateable frame root.
     """
     ctx = host._generator_ctx_stack[-1]
     frame = host.builder.call(
@@ -199,13 +324,7 @@ def emit_generator_terminal_frame_clear(host) -> None:
         [ir.Constant(_CSTR, None), host._as_gc_ptr(ctx["frame_root"])],
         name=host._fresh("gen.terminal.frame"),
     )
-    # The private factory always supplies a managed list frame. Preserve an
-    # existing pin lease while balancing this helper's own temporary pin.
-    flags_addr = host.builder.gep(frame, [ir.Constant(_I64, 12)])
-    flags_ptr = host.builder.bitcast(flags_addr, _I32.as_pointer())
-    flags = host.builder.load(flags_ptr, name=host._fresh("gen.frame.pin.flags"))
-    prior = host.builder.and_(flags, ir.Constant(_I32, 64))
-    prior = host.builder.zext(prior, _I64)
+    # The private factory always supplies a managed list frame.
     keeper = host._enter_container_temp_root(frame, host._fresh("gen.terminal.frame.keeper"))
     none = host._emit_none_literal()
     # Later-emitted operands can extend the frame after an earlier return
@@ -218,7 +337,45 @@ def emit_generator_terminal_frame_clear(host) -> None:
     test = host.current_function.append_basic_block(host._fresh("gen.terminal.test"))
     clear = host.current_function.append_basic_block(host._fresh("gen.terminal.clear"))
     done = host.current_function.append_basic_block(host._fresh("gen.terminal.done"))
-    host.builder.branch(test)
+    if host._generator_frame_helper("set").name == "py_gen_frame_set":
+        # This try primitive admits ONLY whole nonowning ranges (NULL,
+        # tagged ints and actual None). Any heap cell leaves the original
+        # serial remainder untouched, including its callback/error order.
+        group_test = host.current_function.append_basic_block(host._fresh("gen.terminal.group.test"))
+        group_try = host.current_function.append_basic_block(host._fresh("gen.terminal.group.try"))
+        group_done = host.current_function.append_basic_block(host._fresh("gen.terminal.group.accepted"))
+        host.builder.branch(group_test)
+        host.builder.position_at_end(group_test)
+        group_index = host.builder.load(index_slot)
+        remaining = host.builder.sub(length, group_index, name=host._fresh("gen.terminal.remaining"))
+        host.builder.cbranch(
+            host.builder.icmp_signed(">=", remaining, ir.Constant(_I64, 2)),
+            group_try, test,
+        )
+        host.builder.position_at_end(group_try)
+        limit = ir.Constant(_I64, _GENERATOR_TERMINAL_CLEAR_GROUP_SIZE)
+        count = host.builder.select(
+            host.builder.icmp_signed("<", remaining, limit), remaining, limit,
+            name=host._fresh("gen.terminal.group.count"),
+        )
+        current = host.builder.call(
+            host.runtime["pcc_gc_load_ptr"],
+            [ir.Constant(_CSTR, None), host._as_gc_ptr(keeper)],
+            name=host._fresh("gen.terminal.group.frame.current"),
+        )
+        cleared = host.builder.call(
+            host.runtime["py_gen_frame_clear_group"], [current, group_index, count],
+            name=host._fresh("gen.terminal.group.cleared"),
+        )
+        host.builder.cbranch(
+            host.builder.icmp_signed("==", cleared, ir.Constant(_I64, 1)),
+            group_done, test,
+        )
+        host.builder.position_at_end(group_done)
+        host.builder.store(host.builder.add(group_index, count), index_slot)
+        host.builder.branch(group_test)
+    else:
+        host.builder.branch(test)
     host.builder.position_at_end(test)
     index = host.builder.load(index_slot)
     host.builder.cbranch(host.builder.icmp_signed("<", index, length), clear, done)
@@ -235,8 +392,8 @@ def emit_generator_terminal_frame_clear(host) -> None:
     if not (host.current_func_def is not None and getattr(host, "_runtime_threads_enabled", False)):
         host._emit_gc_frame_leave_lifo_for_slot(keeper)
     owned_frame = host.builder.call(
-        host.runtime["pcc_gc_take_pinned_slot"],
-        [host._as_gc_ptr(keeper), prior],
+        host.runtime["pcc_gc_take_slot"],
+        [host._as_gc_ptr(keeper)],
         name=host._fresh("gen.terminal.frame.take"),
     )
     host._gc_release(owned_frame)
@@ -327,10 +484,6 @@ def emit_generator_may_park_call(
 def _release_may_park_arg_provenance(host, pinned_arg_provenance) -> None:
     for value, managed, raw, owned in pinned_arg_provenance:
         if managed:
-            host.builder.call(
-                host.runtime["pcc_gc_unpin"],
-                [host._value_available_at_insertion_point(value)],
-            )
             if owned:
                 host._gc_release(
                     value,
@@ -359,13 +512,11 @@ def emit_generator_may_park_sync(
     child (outside a virtual thread every parking primitive blocks) and
     returns an owned ``StopIteration.value``.
     """
-    host._gc_pin(child)
     result = host.builder.call(
         host.runtime["py_gen_run_may_park_sync"],
         [child],
         name=host._fresh("vthread.sync.result"),
     )
-    host._gc_unpin(child)
     host._gc_release(child)
     _release_may_park_arg_provenance(host, pinned_arg_provenance)
     host._emit_post_call_err_check(host._expr_span_or_none(expr))
@@ -399,6 +550,57 @@ def emit_generator_may_park_sync(
     return native_result
 
 
+def _delegated_park_handoff_slot(host):
+    """One activation-only owner cell for a delegate's fresh yielded result.
+
+    Unlike the persistent child-frame slot, this cell is never saved: its
+    sole nonnull store lies on a park edge and that edge has no continuation
+    or error branch before the existing yielded-result take. Each resume
+    activation initializes it to NULL and registers it before any body call.
+    """
+    ctx = host._generator_ctx_stack[-1]
+    if (ctx.get("frame_slot_prefix_count", 0) < _SHARED_DELEGATE_MIN_STATIC_SLOTS
+            or ctx.get("delegate_site_count", 0) < _SHARED_DELEGATE_MIN_SITES
+            or str(os.environ.get("PCC_GENERATOR_SHARED_FRAME_SAVE", "1") or "1").strip() == "0"
+            or str(os.environ.get("PCC_GENERATOR_SHARED_EXIT", "1") or "1").strip() == "0"
+            or any(entry[0] is host.current_function for entry in host._handled_exception_scopes)
+            or host._generator_frame_helper("set").name != "py_gen_frame_set"):
+        return None
+    for record in host._fn_valueclass_payload_root_slots.get(host.current_function.name, ()):
+        if not record[3]:
+            return None
+    # A park that cannot share its exact leading save plan buys nothing
+    # from this extra registered cell. Check the same conservative flag
+    # inventory before allocating it; the save emitter validates again.
+    prefix_count = ctx["frame_slot_prefix_count"]
+    skipped = ctx.get("cpy_skip_save_names", ())
+    for name, (index, slot) in ctx["frame_slots"].items():
+        if index >= prefix_count:
+            break
+        if (name in skipped or name not in host._owned_local_names
+                or name not in host._owned_local_has_value
+                or host._owned_local_flag_allocas.get(name) is not slot
+                or host._owned_local_flag_slots.get(name) is None):
+            return None
+    entry = ctx.get("delegated_park_handoff")
+    if entry is not None:
+        name, slot = entry
+        # Structured lowering may restore a cloned lexical environment.
+        # The activation root registry owns the original slot, regardless.
+        if name not in host.env:
+            host.env[name] = (slot, _CSTR, DynType(name="dyn"))
+        return slot
+    name = host._fresh("gen.delegate.handoff")
+    slot = host._alloca_in_entry(_CSTR, name=name, init_null=True)
+    host.env[name] = (slot, _CSTR, DynType(name="dyn"))
+    # This slot is an owning frame root while the yielded value crosses the
+    # save/cleanup calls. It is not a source local or a persistent operand:
+    # ordinary local cleanup must not drop the owner before the handoff.
+    host._ensure_local_gc_frame_root(name, slot, _CSTR, host._gc_one_slot_frame_map())
+    ctx["delegated_park_handoff"] = (name, slot)
+    return slot
+
+
 def emit_generator_may_park_child(
     host,
     expr: Call,
@@ -425,14 +627,9 @@ def emit_generator_may_park_child(
         host, expr, callee_name
     )
     if not child_already_rooted:
-        host.builder.call(host.runtime["pcc_gc_pin"], [child])
         host.builder.call(
             host.runtime["pcc_gc_store_root"],
             [initial_child_root_ptr, child],
-        )
-        host.builder.call(
-            host.runtime["pcc_gc_unpin"],
-            [host._value_available_at_insertion_point(child)],
         )
         # The root store retained the replacement and released the slot's prior
         # owner. Consume the direct call's owned temporary so the hidden slot
@@ -555,9 +752,18 @@ def emit_generator_may_park_child(
     child_unwind_bb = parent_fn.append_basic_block(
         name=host._fresh("vthread.delegate.child.unwind")
     )
+    handoff_slot = _delegated_park_handoff_slot(host)
+    if handoff_slot is not None:
+        # From py_gen_next_direct's fresh owner to this edge the only
+        # emitted instructions are scalar loads, comparisons and branches.
+        # No intervening call may collect, finalize, or inspect the value.
+        # The cell starts NULL on every activation and every publication
+        # terminates in exactly one take; a raw store transfers this owner.
+        host.builder.store(yielded, handoff_slot)
     host._emit_generator_yield_value(
         yielded,
         resume_err_target=child_unwind_bb,
+        result_slot=handoff_slot,
     )
     resume_ok_bb = host.builder._block
     host.builder.position_at_end(child_unwind_bb)
@@ -888,7 +1094,7 @@ def _dataclass_field_names(obj):
     if obj is None:
         return ()
     if isinstance(obj, Call):
-        return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal")
+        return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
     if isinstance(obj, Name):
         return ("span", "ty", "ident")
     if isinstance(obj, TupleExpr):
@@ -1149,7 +1355,7 @@ def _spill_call(host, call, fd, owner, state):
         listed = ListExpr(span=call.args[0].span, ty=call.args[0].ty, elems=tuple(spilled))
         return Call(span=call.span, ty=call.ty, func=call.func, args=(listed,),
                     kwargs=call.kwargs, operand_order=call.operand_order,
-                    is_set_literal=True)
+                    is_set_literal=True, builtin_callee=call.builtin_callee)
     order = []
     if call.operand_order:
         for kind, index in call.operand_order:
@@ -1187,7 +1393,8 @@ def _spill_call(host, call, fd, owner, state):
             kwargs[index] = (kwargs[index][0], value)
     return Call(span=call.span, ty=call.ty, func=new_func, args=tuple(args),
                 kwargs=tuple(kwargs), operand_order=call.operand_order,
-                is_set_literal=call.is_set_literal)
+                is_set_literal=call.is_set_literal,
+                builtin_callee=call.builtin_callee)
 
 
 def _spill_normalize(host, expr, fd, owner, state):
@@ -1596,11 +1803,11 @@ def _bind_spill_root(host, spills, ident, root, hint) -> None:
     host.env[ident] = host.env[owner_name]
     added = []
     rooted = getattr(host, "_gc_rooted_local_names", None)
-    borrowed = getattr(host, "_borrowed_gc_rooted_local_names", None)
+    borrowed = host._borrowed_gc_rooted_local_names
     if rooted is not None and owner_name in rooted:
         rooted.add(ident)
         added.append(rooted)
-    if borrowed is not None and owner_name in borrowed:
+    if owner_name in borrowed:
         borrowed.add(ident)
         added.append(borrowed)
     if hint is not None:
@@ -1650,8 +1857,48 @@ def _emit_conditional_spill(host, operand):
     return root
 
 
-def begin_generator_statement_spills(host, hoists):
-    """Evaluate each spilled operand into a frame root and bind its name."""
+def _generator_spill_last_uses(hoists, consumer, inplace=None):
+    """Last completed hoist using each root, or the final consumer boundary.
+
+    Count references in every later operand and the rebuilt statement, not
+    emitted Name loads: a borrowed load is not an ownership handoff, and an
+    augmented target can read the same receiver/index again when storing.
+    Unreferenced roots conservatively keep their statement-wide lifetime.
+    """
+    final = len(hoists)
+    last = {ident: final for ident, _operand in hoists}
+    consumers = [operand for _ident, operand in hoists] + [consumer]
+    if inplace is not None:
+        consumers[-1] = (consumer, inplace[3])
+    for index, operand in enumerate(consumers):
+        pending = [operand]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, Name):
+                if node.ident in last:
+                    last[node.ident] = index
+                continue
+            if isinstance(node, tuple):
+                pending.extend(node)
+                continue
+            for field in _dataclass_field_names(node):
+                if field != "span" and field != "ty":
+                    pending.append(_dataclass_field_value(node, field, None))
+    if inplace is not None:
+        # These two uses are encoded as identifiers, not AST Name nodes.
+        last[inplace[1]] = final
+        last[inplace[2]] = final
+    return last
+
+
+def begin_generator_statement_spills(host, hoists, consumer, inplace=None):
+    """Root each hoist, then retire roots whose last expression completed.
+
+    The operand emitter returns only after publishing its result and retiring
+    input leases. Releasing a dependency here is therefore safe even when the
+    result aliases it. Roots needed by later hoists or the final consumer stay
+    live; errors before completion still enter the existing cleanup chain.
+    """
     previous = host._current_try_err_block()
     spills = {
         "roots": [],
@@ -1660,12 +1907,27 @@ def begin_generator_statement_spills(host, hoists):
         "cpy": host._cpy_operand_cleanup_block,
         "target": previous if previous is not None else host._ensure_fn_err_exit(),
     }
-    for ident, operand in hoists:
+    last_uses = _generator_spill_last_uses(hoists, consumer, inplace)
+    retire_after = [[] for _operand in hoists]
+    for ident, index in last_uses.items():
+        if index < len(hoists):
+            retire_after[index].append(ident)
+    live = {}
+    for index, (ident, operand) in enumerate(hoists):
         hint = host._class_hint_for_expr(operand)
         root = (_emit_conditional_spill(host, operand)
                 if isinstance(operand, (BoolExpr, IfExpr))
                 else host._emit_slot_call_operand(operand, "spill"))
         _bind_spill_root(host, spills, ident, root, hint)
+        live[ident] = root
+        retired = tuple(live.pop(name) for name in retire_after[index])
+        if retired:
+            host._release_slot_call_roots(retired)
+            spills["roots"] = list(live.values())
+            host._try_err_block = host._slot_call_cleanup_block(
+                tuple(spills["roots"]), spills["target"],
+            )
+            host._cpy_operand_cleanup_block = host._try_err_block
     return spills
 
 
@@ -1679,7 +1941,7 @@ def emit_generator_operand_spills(host, operand, label):
     plan = plan_generator_expression_spills(host, operand)
     if plan is None:
         return None
-    spills = begin_generator_statement_spills(host, plan[0])
+    spills = begin_generator_statement_spills(host, plan[0], plan[1])
     try:
         result = host._emit_slot_call_operand(plan[1], label)
         finish_generator_statement_spills(host, spills)
@@ -2033,6 +2295,7 @@ class GeneratorLoweringMixin:
         self,
         fd: FuncDef,
         owner_class_name: Optional[str] = None,
+        delegate_sites=None,
     ) -> list[str]:
         names: list[str] = []
         global_names = self._collect_explicit_global_names(fd.body)
@@ -2212,12 +2475,14 @@ class GeneratorLoweringMixin:
                     "pcc.virtual_thread.tcp_recv",
                     "pcc.virtual_thread.tcp_send_all",
                 ):
-                    # Sequential TCP evaluates its Python operands once, then
-                    # keeps them and operation progress in this traced hidden
-                    # frame slot while readiness parks the parent generator.
-                    hidden = vthread_delegate_frame_name(node, primitive_key)
-                    if hidden not in names:
-                        names.append(hidden)
+                    if _inline_generator_frames(self) and not self._has_starred_unpack(node.args):
+                        for name in TCP_ARGUMENTS[:len(node.args)]:
+                            if name not in names:
+                                names.append(name)
+                    else:
+                        hidden = vthread_delegate_frame_name(node, primitive_key)
+                        if hidden not in names:
+                            names.append(hidden)
                 elif self._vthread_dynamic_callback_call(node, fd):
                     hidden = vthread_delegate_frame_name(
                         node,
@@ -2225,6 +2490,8 @@ class GeneratorLoweringMixin:
                     )
                     if hidden not in names:
                         names.append(hidden)
+                    if delegate_sites is not None:
+                        delegate_sites.add(hidden)
                 elif (
                     isinstance(node, Call)
                     and isinstance(node.func, Name)
@@ -2239,6 +2506,8 @@ class GeneratorLoweringMixin:
                     hidden = vthread_delegate_frame_name(node, node.func.ident)
                     if hidden not in names:
                         names.append(hidden)
+                    if delegate_sites is not None:
+                        delegate_sites.add(hidden)
                 elif isinstance(node, Call) and isinstance(node.func, Attr):
                     method_key = vthread_proven_method_call_key(
                         node,
@@ -2255,6 +2524,8 @@ class GeneratorLoweringMixin:
                         )
                         if hidden not in names:
                             names.append(hidden)
+                        if delegate_sites is not None:
+                            delegate_sites.add(hidden)
                         # A local method cannot simultaneously be a compiled
                         # sibling module export, so skip that independent
                         # resolution path.
@@ -2281,6 +2552,8 @@ class GeneratorLoweringMixin:
                         )
                         if hidden not in names:
                             names.append(hidden)
+                        if delegate_sites is not None:
+                            delegate_sites.add(hidden)
                         for slot_name in _dataclass_field_names(node):
                             if slot_name == "span":
                                 continue
@@ -2305,6 +2578,8 @@ class GeneratorLoweringMixin:
                             )
                             if hidden not in names:
                                 names.append(hidden)
+                            if delegate_sites is not None:
+                                delegate_sites.add(hidden)
                 for slot_name in _dataclass_field_names(node):
                     if slot_name == "span":
                         continue
@@ -2335,9 +2610,11 @@ class GeneratorLoweringMixin:
         owner_class_name = None
         if class_info is not None:
             owner_class_name = class_info.name
+        delegate_sites: set[str] = set()
         frame_names = self._collect_generator_frame_names(
             fd,
             owner_class_name,
+            delegate_sites,
         )
         if worker_timing:
             sys.stderr.write(
@@ -2357,6 +2634,7 @@ class GeneratorLoweringMixin:
             symbol_name,
             class_info,
             method_kind,
+            len(delegate_sites),
         )
         if worker_timing:
             sys.stderr.write(
@@ -2415,7 +2693,13 @@ class GeneratorLoweringMixin:
         bulk_frame_init = str(
             os.environ.get("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", "0") or "0"
         ).strip().lower() not in ("1", "true", "yes", "on")
-        if bulk_frame_init:
+        if TCP_ARGUMENTS[0] in frame_names:
+            frame = self.builder.call(
+                self.runtime["py_gen_inline_frame_new_sized"],
+                [ir.Constant(_I64, len(frame_names)), ir.Constant(_I64, len(TCP_FIELDS))],
+                name=self._fresh("gen.frame"),
+            )
+        elif bulk_frame_init:
             frame = self.builder.call(
                 self.runtime["py_gen_inline_frame_new" if _inline_generator_frames(self) else "py_gen_frame_new"],
                 [ir.Constant(_I64, len(frame_names))],
@@ -2430,7 +2714,6 @@ class GeneratorLoweringMixin:
         # The private frame is an owned construction temporary until gen_new
         # retains it. Root and pin only this construction lease.
         frame_slot = self._alloca_in_entry(_CSTR, name=self._fresh("gen.wrapper.frame"), init_null=True)
-        self._gc_pin(frame)
         self.builder.call(self.runtime["pcc_gc_store_root_take"], [frame_slot, frame])
         self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), frame_slot)
         arg_by_name = {
@@ -2504,6 +2787,12 @@ class GeneratorLoweringMixin:
             [resume_ptr, frame],
             name=self._fresh(f"{fd.name}.gen"),
         )
+        # The generator reports its function's __qualname__ (and __name__,
+        # the last dotted part) and shows it in its repr, as CPython does.
+        self.builder.call(
+            self.runtime["py_gen_set_qualname"],
+            [gen, self._pooled_cstr_ptr(_generator_qualname(self, fd, class_info), ".pygen.qualname")],
+        )
         # Source generators preserve their parking effect marker, but a
         # virtual-thread call must return them as data instead of delegating.
         # Explicit continuation factories keep their established protocol.
@@ -2524,17 +2813,15 @@ class GeneratorLoweringMixin:
                 or id(fd) in getattr(self, "_vthread_may_park_method_ids", set())):
             self.builder.call(self.runtime["py_gen_set_may_park"], [gen])
         # No unrooted result may survive the construction-owner cleanup.
-        self._gc_pin(gen)
         self._emit_gc_frame_leave_lifo_for_slot(frame_slot)
         owned_frame = self.builder.call(
-            self.runtime["pcc_gc_take_pinned_slot"],
-            [frame_slot, ir.Constant(_I64, 0)],
+            self.runtime["pcc_gc_take_slot"],
+            [frame_slot],
             name=self._fresh("gen.wrapper.frame.take"),
         )
         self._gc_release(owned_frame)
         if argument_roots is not None:
             self._emit_gc_frame_leave_lifo_for_slot(argument_roots)
-        self._gc_unpin(gen)
         self.builder.ret(gen)
 
         self._strict_stub_user_function_with_cpy_fallback(resume_fn, fd)
@@ -2555,6 +2842,7 @@ class GeneratorLoweringMixin:
         symbol_name: Optional[str] = None,
         class_info=None,
         method_kind: Optional[str] = None,
+        delegate_site_count: int = 0,
     ) -> ir.Function:
         base_name = symbol_name or self._user_symbol(fd.name)
         name = f"{base_name}__gen_resume"
@@ -2582,18 +2870,10 @@ class GeneratorLoweringMixin:
         saved_owned_local_names = self._owned_local_names
         saved_owned_local_has_value = self._owned_local_has_value
         saved_owned_local_flag_slots = self._owned_local_flag_slots
-        saved_owned_local_flag_allocas = getattr(
-            self,
-            "_owned_local_flag_allocas",
-            {},
-        )
+        saved_owned_local_flag_allocas = self._owned_local_flag_allocas
         saved_gc_rooted_local_names = self._gc_rooted_local_names
         saved_gc_rooted_local_order = getattr(self, "_gc_rooted_local_order", [])
-        saved_borrowed_gc_rooted_local_names = getattr(
-            self,
-            "_borrowed_gc_rooted_local_names",
-            set(),
-        )
+        saved_borrowed_gc_rooted_local_names = self._borrowed_gc_rooted_local_names
         saved_pinned_gc_rooted_local_names = self._pinned_gc_rooted_local_names
         saved_class = self.current_class
         saved_method_kind = self.current_method_kind
@@ -2655,7 +2935,13 @@ class GeneratorLoweringMixin:
 
         frame_slots: dict[str, tuple[int, ir.Value]] = {}
         for idx, local_name in enumerate(frame_names):
-            slot = self._alloca_in_entry(_CSTR, name=f"{local_name}.addr")
+            # Root registration is hoisted ahead of the first application
+            # safepoint, while frame restores below may execute afterwards.
+            # Initialize every managed cell at allocation, before publication;
+            # the later parameter/None/restored-owner stores retain their order.
+            slot = self._alloca_in_entry(
+                _CSTR, name=f"{local_name}.addr", init_null=True,
+            )
             if first_entry_init and local_name not in argument_names:
                 # The private factory filled these slots with immortal None.
                 # Keep the same owned locals and roots without a retaining
@@ -2701,6 +2987,11 @@ class GeneratorLoweringMixin:
                 [gen_current],
                 name=self._fresh("gen.state"),
             )
+        # Keep the state read at its original point, then restore operands
+        # before the state switch. The body discovers the final group sizes.
+        operand_restore_bb = dispatch_bb
+        dispatch_bb = fn.append_basic_block(name="gen.select")
+        self.builder.position_at_end(dispatch_bb)
         switch_inst = self.builder.switch(state, start_bb)
         self.builder.position_at_end(start_bb)
         # The body reads the generator and its frame through these rooted
@@ -2713,6 +3004,8 @@ class GeneratorLoweringMixin:
                 "resume_function": fn,
                 "frame_root": frame_root,
                 "frame_slots": frame_slots,
+                "frame_slot_prefix_count": len(frame_slots),
+                "delegate_site_count": delegate_site_count,
                 "frame_names": frame_names,
                 "dispatch_bb": dispatch_bb,
                 "switch": switch_inst,
@@ -2720,6 +3013,8 @@ class GeneratorLoweringMixin:
                 "active_exception_unwind_roots": [],
                 "operand_root_groups": [],
                 "operand_root_group_members": {},
+                "operand_restore_bb": operand_restore_bb,
+                "operand_restores": [],
             }
         )
 
@@ -2730,15 +3025,47 @@ class GeneratorLoweringMixin:
             sys.stderr.write(
                 "pcc frontend generator body start function=" + fd.name + "\n"
             )
-        self._emit_stmts(fd.body)
+        # A statement can stop mid-way on a CPython value it cannot bridge.
+        # An ordinary function then becomes a strict fail-closed stub; the
+        # wrapper stubs this resume function the same way once it holds a
+        # CPython call. So stop the body there, put back the per-statement
+        # state a completed body would have restored, and let the wrapper
+        # stub it.
+        saved_try_err_block = self._try_err_block
+        saved_cpy_operand_cleanup_block = self._cpy_operand_cleanup_block
+        saved_entry_block = self._current_entry_block
+        saved_active_handler_excs = self._active_handler_excs
+        saved_container_temp_root_slot_names = self._container_temp_root_slot_names
+        saved_except_binding_names = self._except_binding_names
+        body_abandoned = False
+        try:
+            self._emit_stmts(fd.body)
+        except CPythonValueRequired:
+            if self._strict_first_cpy_call(fn) is None:
+                raise
+            body_abandoned = True
+            self._try_err_block = saved_try_err_block
+            self._cpy_operand_cleanup_block = saved_cpy_operand_cleanup_block
+            self._current_entry_block = saved_entry_block
+            self._active_handler_excs = saved_active_handler_excs
+            self._container_temp_root_slot_names = saved_container_temp_root_slot_names
+            self._except_binding_names = saved_except_binding_names
         if worker_timing:
             sys.stderr.write(
                 "pcc frontend generator body done function=" + fd.name + "\n"
             )
-        if not self._builder_block_is_terminated():
-            self._emit_generator_finish()
+        if not body_abandoned:
+            if not self._builder_block_is_terminated():
+                self._emit_generator_finish()
+            self._emit_generator_shared_exits(self._generator_ctx_stack[-1])
 
-        self._instrument_python_activation(fn)
+            emit_generator_operand_restores(self)
+            emit_generator_borrowed_owner_retirement(self)
+            frame_qualname = None
+            if class_info is not None:
+                # A method generator's frame shows ``Class.method``.
+                frame_qualname = _generator_qualname(self, fd, class_info)
+            self._instrument_python_activation(fn, frame_qualname)
         self.builder = saved_builder
         self.current_function = saved_fn
         self.current_func_def = saved_fd
@@ -2763,6 +3090,182 @@ class GeneratorLoweringMixin:
         self.current_class = saved_class
         self.current_method_kind = saved_method_kind
         return fn
+
+    def _generator_shared_exit(self, ctx, kind: str):
+        """The resume function's one shared exit of KIND ("park" or "finish").
+
+        Every park and every return ends the activation, and each used to
+        release every owned local inline, so a resume function's cleanup grew
+        with parks times owned locals (a 263-line gateway function lowered to
+        21935 release sequences). Each exit now does its own part and
+        branches here; the exit releases the union of the exits' owned locals
+        once, each by its runtime flag, after the body is complete. A park
+        stores its state, the slot of the yielded owner to take (or null) and
+        otherwise the value to return in entry slots the exit reads; no phi
+        names the parks, so nothing depends on which block a park's branch
+        ends up in (Stage1's direct capture rejected the first, phi-based
+        exits). Returns None where an exit keeps its inline cleanup: a
+        function with owned valueclass payload roots, or
+        ``PCC_GENERATOR_SHARED_EXIT=0``.
+        """
+        if str(os.environ.get("PCC_GENERATOR_SHARED_EXIT", "1") or "1").strip() == "0":
+            return None
+        fn = self.current_function
+        records = self._fn_valueclass_payload_root_slots.get(fn.name, ())
+        for record in records:
+            if not record[3]:
+                return None
+        exits = ctx.setdefault("shared_exits", {})
+        shared = exits.get(kind)
+        if shared is not None:
+            return shared
+        label = "gen.shared.finish"
+        if kind == "park":
+            label = "gen.shared.exit"
+        block = fn.append_basic_block(name=self._fresh(label))
+        shared = {
+            "kind": kind,
+            "block": block,
+            "value": self._alloca_in_entry(
+                _CSTR, name=self._fresh("gen.exit.value"), init_null=True,
+            ),
+            "owned": {},
+            "rooted": {},
+        }
+        if kind == "park":
+            shared["state"] = self._alloca_in_entry(_I64, name=self._fresh("gen.exit.state"))
+            shared["take"] = self._alloca_in_entry(
+                _CSTR, name=self._fresh("gen.exit.take"), init_null=True,
+            )
+        exits[kind] = shared
+        return shared
+
+    def _generator_shared_exit_merge(self, shared, skip_name) -> None:
+        """Add this exit's cleanup plan (its exact slots and flags) to SHARED."""
+        plan = self._owned_local_cleanup_plan(skip_name)
+        for owned_entry in plan[0]:
+            key = (id(owned_entry[1]), id(owned_entry[2]))
+            if key not in shared["owned"]:
+                shared["owned"][key] = owned_entry
+        for root_entry in plan[1]:
+            key = id(root_entry[1])
+            if key not in shared["rooted"]:
+                shared["rooted"][key] = root_entry
+
+    def _emit_generator_shared_suffix_spine(self, ctx, info):
+        """Emit the common owned suffix once, stopping at each state's cutoff.
+
+        The static prefix has already run and its state value dominates this
+        spine. Every eligible suffix is an exact prefix of the retained plan;
+        no state runs an entry that its original suffix did not contain.
+        Each continuation still owns its original park-specific cleanup.
+        """
+        longest = info[4]
+        by_cutoff = {}
+        for state_id, target, cutoff in info[5]:
+            by_cutoff.setdefault(cutoff, []).append((state_id, target))
+        state = info[1]
+        entry = self.current_function.append_basic_block(self._fresh("gen.save.spine"))
+        self.builder.position_at_end(entry)
+        frame = self._generator_current_frame(ctx)
+        begin = 0
+        for cutoff in sorted(by_cutoff):
+            self._emit_generator_frame_save_plan(ctx, longest[begin:cutoff], frame)
+            cases = by_cutoff[cutoff]
+            if cutoff == len(longest):
+                if len(cases) == 1:
+                    self.builder.branch(cases[0][1])
+                else:
+                    dispatch = self.builder.switch(state, cases[0][1])
+                    for state_id, target in cases[1:]:
+                        dispatch.add_case(ir.Constant(_I64, state_id), target)
+                break
+            next_block = self.current_function.append_basic_block(self._fresh("gen.save.spine"))
+            if len(cases) == 1:
+                state_id, target = cases[0]
+                is_cutoff = self.builder.icmp_unsigned(
+                    "==", state, ir.Constant(_I64, state_id),
+                    name=self._fresh("gen.save.cutoff"),
+                )
+                self.builder.cbranch(is_cutoff, target, next_block)
+            else:
+                dispatch = self.builder.switch(state, next_block)
+                for state_id, target in cases:
+                    dispatch.add_case(ir.Constant(_I64, state_id), target)
+            self.builder.position_at_end(next_block)
+            begin = cutoff
+        return entry
+
+    def _emit_generator_shared_exits(self, ctx) -> None:
+        """Fill the shared exits once the body has registered every slot."""
+        # Finish each deferred save dispatch only now. The direct indexed
+        # switch representation stores one contiguous case span: interleaving
+        # its cases with the resume dispatch's cases while lowering the body
+        # would corrupt both spans. All resume cases are complete here.
+        for info in ctx.get("shared_frame_saves", {}).values():
+            self.builder.position_at_end(info[0])
+            cases = info[3]
+            if info[5]:
+                spine = self._emit_generator_shared_suffix_spine(ctx, info)
+                self.builder.position_at_end(info[0])
+                if not cases:
+                    self.builder.branch(spine)
+                else:
+                    dispatch = self.builder.switch(info[1], spine)
+                    for state_id, target in cases:
+                        dispatch.add_case(ir.Constant(_I64, state_id), target)
+                continue
+            if len(cases) == 1:
+                self.builder.branch(cases[0][1])
+            else:
+                dispatch = self.builder.switch(info[1], cases[0][1])
+                for state_id, target in cases[1:]:
+                    dispatch.add_case(ir.Constant(_I64, state_id), target)
+        exits = ctx.get("shared_exits", {})
+        for kind in ("park", "finish"):
+            shared = exits.get(kind)
+            if shared is None:
+                continue
+            self.builder.position_at_end(shared["block"])
+            for owned_entry in shared["owned"].values():
+                self._emit_release_owned_slot_if_flagged(
+                    owned_entry[0], owned_entry[1], owned_entry[2],
+                )
+            for root_entry in shared["rooted"].values():
+                self._emit_cleanup_root_clear(root_entry[1], root_entry[2])
+            self._emit_exit_frame_leaves()
+            # The exit's value slot is a plain entry cell: clear it after the
+            # read so the returned frame keeps no stale object address.
+            value = self.builder.load(shared["value"], name=self._fresh("gen.exit.value.load"))
+            self.builder.store(ir.Constant(_CSTR, None), shared["value"])
+            if kind == "finish":
+                self.builder.ret(value)
+                continue
+            state = self.builder.load(shared["state"], name=self._fresh("gen.exit.state.load"))
+            self.builder.call(
+                self.runtime["py_gen_set_state"],
+                [self._generator_current_object(ctx), state],
+            )
+            take_slot = self.builder.load(shared["take"], name=self._fresh("gen.exit.take.load"))
+            # A null slot takes nothing (pcc_gc_take_slot returns null): that
+            # park returns its value instead.
+            taken = self.builder.call(
+                self.runtime["pcc_gc_take_slot"],
+                [take_slot],
+                name=self._fresh("gen.yield.owner"),
+            )
+            self._return_handoff_sites.append((
+                self.current_function, self.builder._block,
+                self.builder._block._instrs[-1],
+            ))
+            no_take = self.builder.icmp_unsigned(
+                "==", take_slot, ir.Constant(_CSTR, None),
+                name=self._fresh("gen.exit.no.take"),
+            )
+            result = self.builder.select(
+                no_take, value, taken, name=self._fresh("gen.exit.result"),
+            )
+            self.builder.ret(result)
 
     def _emit_generator_add_case(
         self,
@@ -2814,24 +3317,112 @@ class GeneratorLoweringMixin:
         )
         return value
 
-    def _emit_generator_save_frame(self) -> None:
-        ctx = self._generator_ctx_stack[-1]
-        # One load serves the whole save: its runtime calls reach no gate.
-        frame = self._generator_current_frame(ctx)
-        # cpy for-loop targets hold raw libpython pointers while their
-        # loop is being emitted; those must never be stored into the
-        # frame py_list (its barriers/dealloc dereference pcc headers).
-        # The cpy for lowering proves the name is not read across a
-        # suspension before registering it here.
+    def _generator_frame_save_plan(self, ctx):
+        # cpy for-loop targets hold raw libpython pointers while their loop
+        # is being emitted; the lowering proves that these names are not read
+        # across a suspension before registering them here.
         skip_names = ctx.get("cpy_skip_save_names", ())
+        move_owned = self._generator_frame_helper("set").name == "py_gen_frame_set"
+        plan = []
         for name, (idx, slot) in ctx["frame_slots"].items():
             if name in skip_names:
+                continue
+            flag = (self._owned_local_flag_slots.get(name)
+                    if (move_owned and name in self._owned_local_names
+                        and name in self._owned_local_has_value
+                        and self._owned_local_flag_allocas.get(name) is slot) else None)
+            plan.append((idx, slot, flag))
+        return plan
+
+    def _emit_generator_frame_save_plan(self, ctx, plan, frame=None) -> None:
+        # One load serves the whole save: its runtime calls reach no gate.
+        if frame is None:
+            frame = self._generator_current_frame(ctx)
+        for idx, slot, flag in plan:
+            if flag is not None:
+                # The activation cleanup that follows would release this
+                # owned local: move its reference into the frame instead of
+                # a retained copy plus that release.
+                owned = self.builder.zext(
+                    self.builder.load(flag, name=self._fresh("gen.save.owned")),
+                    _I64, name=self._fresh("gen.save.owned.i64"),
+                )
+                self.builder.call(
+                    self.runtime["py_gen_frame_move"],
+                    [frame, ir.Constant(_I64, idx), self._as_gc_ptr(slot), owned],
+                )
+                self.builder.store(ir.Constant(ir.IntType(1), 0), flag)
                 continue
             value = self.builder.load(slot, name=self._fresh("gen.save"))
             self.builder.call(
                 self._generator_frame_helper("set"),
                 [frame, ir.Constant(_I64, idx), value],
             )
+
+    def _emit_generator_save_frame(self) -> None:
+        ctx = self._generator_ctx_stack[-1]
+        self._emit_generator_frame_save_plan(ctx, self._generator_frame_save_plan(ctx))
+
+    def _generator_store_park_exit(self, shared, state_id, result_slot, value) -> None:
+        self.builder.store(ir.Constant(_I64, state_id), shared["state"])
+        if result_slot is not None:
+            self.builder.store(self._as_gc_ptr(result_slot), shared["take"])
+            self.builder.store(ir.Constant(_CSTR, None), shared["value"])
+        else:
+            self.builder.store(ir.Constant(_CSTR, None), shared["take"])
+            self.builder.store(value, shared["value"])
+
+    def _emit_shared_generator_frame_save(self, ctx, shared, state_id, result_slot, value) -> bool:
+        """Share the static frame-save prefix of parks with the same owners.
+
+        The early shared edge reaches the same root-stack state as the
+        existing shared park exit: no handled exception scopes, and the
+        frame save itself enters/leaves no activation root frames. The
+        dedicated registered delegate handoff carries the fresh owner.
+        The park-specific suffix keeps exactly its original slots and flags.
+        """
+        count = ctx["frame_slot_prefix_count"]
+        plan = self._generator_frame_save_plan(ctx)
+        # An omitted initial slot (e.g. the yielded owner) or any non-owned
+        # prefix entry keeps the original inline save. Since the prefix was
+        # registered at entry, its exact slot/flag identities dominate all
+        # eligible parks.
+        prefix = plan[:count]
+        if len(prefix) != count:
+            return False
+        for index, (position, _slot, flag) in enumerate(prefix):
+            if position != index or flag is None:
+                return False
+        key = tuple((id(slot), id(flag)) for _idx, slot, flag in prefix)
+        saved = ctx.setdefault("shared_frame_saves", {})
+        info = saved.get(key)
+        suffix = self.current_function.append_basic_block(self._fresh("gen.save.suffix"))
+        self._generator_store_park_exit(shared, state_id, result_slot, value)
+        if info is None:
+            block = self.current_function.append_basic_block(self._fresh("gen.save.shared"))
+            self.builder.branch(block)
+            self.builder.position_at_end(block)
+            self._emit_generator_frame_save_plan(ctx, prefix)
+            state = self.builder.load(shared["state"], name=self._fresh("gen.save.state"))
+            # The terminator and all its cases are emitted together after
+            # the main resume dispatch has received its last case.
+            info = [block, state, prefix, [], [], []]
+            saved[key] = info
+        else:
+            self.builder.branch(info[0])
+        self.builder.position_at_end(suffix)
+        tail = plan[count:]
+        if tail and generator_save_suffix_matches(tail, info[4], count):
+            if len(tail) > len(info[4]):
+                info[4] = tail
+            info[5].append((state_id, suffix, len(tail)))
+        else:
+            # Preserve the original program for nonowned, skipped or
+            # different-identity plans, and avoid a new edge for empty saves.
+            info[3].append((state_id, suffix))
+            if tail:
+                self._emit_generator_frame_save_plan(ctx, tail)
+        return True
 
     def _emit_generator_stop_iteration(
         self,
@@ -2878,8 +3469,14 @@ class GeneratorLoweringMixin:
         # StopIteration now owns the return value, including an alias of a
         # saved cell. Keep that result while retiring frame/activation refs.
         emit_generator_terminal_frame_clear(self)
-        self._emit_owned_local_cleanup()
-        self.builder.ret(result)
+        shared = self._generator_shared_exit(ctx, "finish")
+        if shared is None:
+            self._emit_owned_local_cleanup()
+            self.builder.ret(result)
+            return
+        self._generator_shared_exit_merge(shared, None)
+        self.builder.store(result, shared["value"])
+        self.builder.branch(shared["block"])
 
     def _emit_generator_return(self, stmt: Return) -> None:
         if stmt.value is None:
@@ -2950,10 +3547,9 @@ class GeneratorLoweringMixin:
     ) -> None:
         ctx = self._generator_ctx_stack[-1]
         result_name = None
-        prior_pin = None
         if result_slot is not None:
-            # The producer published before any cleanup. Pin that registered
-            # owner while activation roots are retired, then take it only
+            # The producer published before any cleanup. Its registered owner
+            # stays rooted while activation roots are retired; take it only
             # after the final operation that can park.
             for local_name, local in self.env.items():
                 if local[0] is result_slot:
@@ -2961,11 +3557,6 @@ class GeneratorLoweringMixin:
                     break
             if result_name is None:
                 raise L1CodegenError("yield result has no registered local owner")
-            self.builder.call(self.runtime["pcc_py_gc_minor_graph_lock"], [])
-            current = self.builder.load(result_slot)
-            prior_pin = self._extern_prior_pin(current)
-            self._gc_pin(current)
-            self.builder.call(self.runtime["pcc_py_gc_minor_graph_unlock"], [])
         worker_timing = str(
             os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or ""
         ).strip().lower() in ("1", "true", "yes", "on")
@@ -2979,36 +3570,66 @@ class GeneratorLoweringMixin:
         saved_skip = ctx.get("cpy_skip_save_names", ())
         if result_name is not None:
             ctx["cpy_skip_save_names"] = tuple(saved_skip) + (result_name,)
-        self._emit_generator_save_frame()
+        shared = None
+        shared_save = False
+        # Only the previously admitted, dedicated delegated-owner cell
+        # uses this early common save edge. Ordinary yields, await outputs
+        # and small hot virtual-thread functions retain the inline program.
+        handoff = ctx.get("delegated_park_handoff")
+        if handoff is not None and result_slot is handoff[1]:
+            shared = self._generator_shared_exit(ctx, "park")
+            if shared is not None:
+                shared_save = self._emit_shared_generator_frame_save(
+                    ctx, shared, state_id, result_slot, value,
+                )
+        if not shared_save:
+            self._emit_generator_save_frame()
         ctx["cpy_skip_save_names"] = saved_skip
         if worker_timing:
             sys.stderr.write("pcc frontend generator yield save-frame done\n")
             sys.stderr.write("pcc frontend generator yield cleanup start\n")
         self._emit_suspend_handled_exception_scopes()
-        self._emit_owned_local_cleanup(skip_name=result_name)
-        if worker_timing:
-            sys.stderr.write("pcc frontend generator yield cleanup done\n")
-        self.builder.call(
-            self.runtime["py_gen_set_state"],
-            [self._generator_current_object(ctx), ir.Constant(_I64, state_id)],
-        )
-        if worker_timing:
-            sys.stderr.write("pcc frontend generator yield add-case start\n")
-        self._emit_generator_add_case(state_id, cont_bb)
-        if worker_timing:
-            sys.stderr.write("pcc frontend generator yield add-case done\n")
-        if result_slot is not None:
-            value = self.builder.call(
-                self.runtime["pcc_gc_take_pinned_slot"],
-                [self._as_gc_ptr(result_slot), prior_pin],
-                name=self._fresh("gen.yield.owner"),
+        if shared is None:
+            shared = self._generator_shared_exit(ctx, "park")
+        if shared is not None:
+            # The shared park exit releases the union of every park's owned
+            # locals, each by its flag; clear the yielded owner's flag so it
+            # stays in its slot for the take after the cleanup.
+            self._generator_shared_exit_merge(shared, result_name)
+            if result_name is not None:
+                result_flag = self._owned_local_flag_for(result_name, result_slot)
+                if result_flag is not None:
+                    self.builder.store(ir.Constant(_I1, 0), result_flag)
+            self._emit_generator_add_case(state_id, cont_bb)
+            if not shared_save:
+                self._generator_store_park_exit(shared, state_id, result_slot, value)
+            self.builder.branch(shared["block"])
+            self.builder.position_at_end(cont_bb)
+        else:
+            self._emit_owned_local_cleanup(skip_name=result_name)
+            if worker_timing:
+                sys.stderr.write("pcc frontend generator yield cleanup done\n")
+            self.builder.call(
+                self.runtime["py_gen_set_state"],
+                [self._generator_current_object(ctx), ir.Constant(_I64, state_id)],
             )
-            self._return_handoff_sites.append((
-                self.current_function, self.builder._block,
-                self.builder._block._instrs[-1],
-            ))
-        self.builder.ret(value)
-        self.builder.position_at_end(cont_bb)
+            if worker_timing:
+                sys.stderr.write("pcc frontend generator yield add-case start\n")
+            self._emit_generator_add_case(state_id, cont_bb)
+            if worker_timing:
+                sys.stderr.write("pcc frontend generator yield add-case done\n")
+            if result_slot is not None:
+                value = self.builder.call(
+                    self.runtime["pcc_gc_take_slot"],
+                    [self._as_gc_ptr(result_slot)],
+                    name=self._fresh("gen.yield.owner"),
+                )
+                self._return_handoff_sites.append((
+                    self.current_function, self.builder._block,
+                    self.builder._block._instrs[-1],
+                ))
+            self.builder.ret(value)
+            self.builder.position_at_end(cont_bb)
         if resume_args_target is not None:
             # Original throw arguments are ordinary managed values, never a
             # fake pending exception. Consume them before restoring handled
@@ -3068,7 +3689,7 @@ class GeneratorLoweringMixin:
     ) -> bool:
         if not isinstance(value.type, ir.PointerType):
             return False
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return False
         if self._expr_returns_unsafe_raw_pointer(expr):
             return False
@@ -3187,6 +3808,11 @@ class GeneratorLoweringMixin:
         self.builder.branch(end_bb)
 
         self.builder.position_at_end(propagate_bb)
+        # The delegate's error passes through this frame at the yield from.
+        self._emit_exception_frame(
+            self.builder.call(self.runtime["py_current_exception"], [], name=self._fresh("gen.yf.frame.exc")),
+            expr.span,
+        )
         err_target = getattr(self, "_try_err_block", None)
         if err_target is None:
             err_target = self._ensure_fn_err_exit()

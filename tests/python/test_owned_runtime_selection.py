@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +20,58 @@ TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-w
 
 def _forbidden(*_args, **_kwargs):
     raise AssertionError("unexpected old archive shortcut, subprocess, or rebuild")
+
+
+@pytest.fixture
+def hermetic_runtime_admission(monkeypatch):
+    """Admit only an explicitly requested, in-process orchestration model.
+
+    Keep the real reservation guard installed everywhere else. Install the
+    compiler/worker/process tripwires before a test supplies its tiny frontend
+    or archive model, and recheck them at the local admission boundary.
+    """
+    from pcc.driver import native_provisioning
+    from pcc.frontends.python import pipeline
+
+    real_guard = native_provisioning.require_native_provisioning_allowed
+    real_compile = owned._compile_runtime_module
+    marker = Path(native_provisioning.__file__).resolve().parents[2] / "build" / native_provisioning.GUARD_NAME
+
+    def reservation():
+        return (os.environ.get("PCC_TEST_NO_NATIVE_PROVISIONING"),
+                marker.read_bytes() if marker.exists() else None)
+
+    original_reservation = reservation()
+    escapes = (
+        (owned, "_build_runtime_modules_in_workers"),
+        (owned, "run_worker_processes"),
+        (pipeline, "compile_python"),
+        (pipeline, "_run_runtime_make"),
+        (subprocess, "Popen"),
+        (subprocess, "run"),
+        (subprocess, "check_call"),
+        (subprocess, "check_output"),
+        (os, "system"),
+    )
+    for owner, name in escapes:
+        monkeypatch.setattr(owner, name, _forbidden)
+    monkeypatch.setattr(owned, "_compile_runtime_module", _forbidden)
+
+    def check_model():
+        assert all(getattr(owner, name) is _forbidden for owner, name in escapes)
+        assert owned._compile_runtime_module is not real_compile
+        assert native_provisioning.require_native_provisioning_allowed is real_guard
+        assert reservation() == original_reservation
+
+    def admit():
+        check_model()
+        # Patch only this imported binding, after the model is isolated. The
+        # driver/test-fixture admission functions and marker remain unchanged.
+        monkeypatch.setattr(owned, "require_native_provisioning_allowed", check_model)
+
+    yield admit
+    assert native_provisioning.require_native_provisioning_allowed is real_guard
+    assert reservation() == original_reservation
 
 
 def _manifest(runtime_dir, target, *, threads=True, refcount="atomic"):
@@ -62,21 +116,22 @@ def test_diagnostic_boolean_lowering_separates_runtime_receipts(runtime_root, mo
 def _selection_options(root):
     callbacks = {
         name: _forbidden for name in (
-            "archive_stale_check", "c_bundle_valid", "archive_requires_provenance",
+            "archive_stale_check", "archive_requires_provenance",
             "archive_provenance_valid", "archive_codegen_stale", "archive_manifest",
             "archive_target_matches", "compiler_sources_newer", "resolve_pcc_binary",
             "runtime_host_python", "run_make", "write_archive_target_stamp",
         )
     }
-    return dict(callbacks, needs_libpython=False, runtime_dir_default=str(root),
+    return dict(callbacks, runtime_dir_default=str(root),
                 archive_pcc_py=str(root / "libpy_runtime_pcc_py.a"),
-                archive_pcc_py_libpython=str(root / "libpy_runtime_pcc_py_libpython.a"),
                 wheel_matches=lambda _path: False, logger=lambda *_args: None)
 
 
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("initial_refcount", ["atomic", "biased"])
-def test_native_runtime_switches_configuration_in_both_directions(runtime_root, monkeypatch, target, initial_refcount):
+def test_native_runtime_switches_configuration_in_both_directions(
+    runtime_root, monkeypatch, hermetic_runtime_admission, target, initial_refcount,
+):
     # Every runtime is threaded; the refcount strategy is the remaining
     # configuration axis, and the removed single-thread runtime fails.
     monkeypatch.setattr(selection, "sys", SimpleNamespace(platform="win32" if "windows" in target else "linux"))
@@ -101,6 +156,7 @@ def test_native_runtime_switches_configuration_in_both_directions(runtime_root, 
     other = "biased" if initial_refcount == "atomic" else "atomic"
     monkeypatch.setattr(provenance, "verify_runtime_archive_manifest", verify)
     monkeypatch.setattr(owned, "build_runtime_archive", build)
+    hermetic_runtime_admission()
     monkeypatch.setenv("PCC_REFCOUNT_KIND", initial_refcount)
     assert selection.ensure_runtime(False, **options) == str(packaged)
     assert builds == []
@@ -208,7 +264,9 @@ def test_runtime_dir_override_applies_to_cross_target_cache(runtime_root, tmp_pa
     assert owned.ensure_target_runtime(str(tmp_path / "absent-default"), target) == str(expected)
 
 
-def test_fresh_owned_build_must_pass_current_codegen_admission(runtime_root, monkeypatch):
+def test_fresh_owned_build_must_pass_current_codegen_admission(
+    runtime_root, monkeypatch, hermetic_runtime_admission,
+):
     target = TARGETS[3]
     builds = []
 
@@ -219,19 +277,10 @@ def test_fresh_owned_build_must_pass_current_codegen_admission(runtime_root, mon
     monkeypatch.setattr(owned, "build_runtime_archive", build)
     monkeypatch.setattr(provenance, "verify_runtime_archive_manifest", lambda *_a, **_k: _manifest(runtime_root, target))
     monkeypatch.setattr(provenance, "manifest_is_stale_for_current_codegen", lambda _receipt: True)
+    hermetic_runtime_admission()
     with pytest.raises(ValueError, match="stale codegen provenance"):
         owned.ensure_target_runtime(str(runtime_root), target)
     assert len(builds) == 1
-
-
-def test_native_libpython_request_rejected_before_explicit_fast_path(runtime_root, monkeypatch):
-    monkeypatch.setattr(selection, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(runtime_root / "arbitrary.a"))
-    monkeypatch.setattr(owned, "ensure_target_runtime", _forbidden)
-    options = _selection_options(runtime_root)
-    options["needs_libpython"] = True
-    with pytest.raises(selection.RuntimeArchiveError, match="does not include libpython"):
-        selection.ensure_runtime(False, **options)
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -309,13 +358,15 @@ def test_owned_runtime_frontend_uses_runtime_pass_policy_and_restores_applicatio
     owned._compile_runtime_module(owned._THREAD_KERNEL_MODULE, "source.py", str(tmp_path / "module.ll"), TARGETS[3])
     import os
     assert observed[0][0:3] == ("mem2reg,sroa", "0", None)
-    assert observed[0][3] == dict(emit_llvm_only=True, python_library=True, libpython_mode="off", backend="self", target_triple=TARGETS[3])
+    assert observed[0][3] == dict(emit_llvm_only=True, python_library=True, backend="self", target_triple=TARGETS[3])
     assert os.environ["PCC_PYTHON_IR_PASSES"] == "application-only"
     assert os.environ["PCC_WITH_THREADS"] == "1"
     assert os.environ["PCC_DIRECT_INDEXED_KERNEL_CAPTURE"] == "1"
 
 
-def test_simulated_owned_darwin_builder_preserves_public_and_private_capi_inventory(runtime_root, monkeypatch):
+def test_simulated_owned_darwin_builder_preserves_public_and_private_capi_inventory(
+    runtime_root, monkeypatch, hermetic_runtime_admission,
+):
     from pcc.backend.macho_obj import Section, TextSymbol, emit_object
     from pcc.backend import owned_object_emit
     from pcc.ir.optimization import driver as optimizer
@@ -345,6 +396,7 @@ def test_simulated_owned_darwin_builder_preserves_public_and_private_capi_invent
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", emit_member)
     monkeypatch.setattr(selection.subprocess, "run", _forbidden)
     monkeypatch.setattr(provenance, "codegen_checksum", lambda: "0" * 64)
+    hermetic_runtime_admission()
     archive = runtime_root / "simulated.a"
     owned.build_runtime_archive(str(runtime_root), str(archive), target)
     assert len(emitted) == len(names)
@@ -516,3 +568,69 @@ def test_public_runtime_routes_validate_real_archive_config(runtime_root, monkey
     with pytest.raises(pipeline.PyPipelineError, match="target/source configuration"):
         select()
     assert os.environ["PCC_RUNTIME_ARCHIVE"] == previous
+
+
+def test_x64_mir_diagnostic_configuration_separates_receipts(runtime_root,monkeypatch):
+    target="x86_64-unknown-linux-gnu"
+    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR",raising=False)
+    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR_COMPACT",raising=False)
+    ordinary=owned.runtime_build_config()
+    receipt=_manifest(runtime_root,target)
+    assert ordinary=={"threads":True,"refcount":"atomic"}
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","1")
+    mir=owned.runtime_build_config()
+    assert mir=={**ordinary,"x86_typed_mir":True}
+    assert not owned._manifest_matches_config(receipt,str(runtime_root),target,mir)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT","1")
+    compact=owned.runtime_build_config()
+    assert compact=={**mir,"x86_typed_mir_compact":True}
+    provenance._validate_runtime_build_config(compact)
+    for member in receipt["members"]:member["runtime_build_config"]=dict(compact)
+    assert owned._manifest_matches_config(receipt,str(runtime_root),target,compact)
+    assert not owned._manifest_matches_config(receipt,str(runtime_root),target,mir)
+    assert not owned._manifest_matches_config(receipt,str(runtime_root),target,ordinary)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","0")
+    assert owned.runtime_build_config()==ordinary
+
+
+@pytest.mark.parametrize("config",[
+    {"threads":True,"refcount":"atomic","x86_typed_mir":False},
+    {"threads":True,"refcount":"atomic","x86_typed_mir":"1"},
+    {"threads":True,"refcount":"atomic","x86_typed_mir_compact":True},
+    {"threads":True,"refcount":"atomic","x86_typed_mir":True,"x86_typed_mir_compact":False},
+])
+def test_x64_mir_configuration_rejects_false_or_orphan_override(config):
+    with pytest.raises(provenance.ProvenanceError,match="MIR|configuration"):
+        provenance._validate_runtime_build_config(config)
+
+
+def test_x64_mir_runtime_cache_paths_and_explicit_identity(runtime_root,monkeypatch,hermetic_runtime_admission):
+    target="x86_64-unknown-linux-gnu"
+    receipts={};builds=[]
+    monkeypatch.setattr(provenance,"manifest_codegen_staleness_reason",lambda _receipt:"")
+    monkeypatch.setattr(provenance,"verify_runtime_archive_manifest",lambda path,**_kwargs:receipts[str(path)])
+    def build(root,output,selected_target):
+        assert selected_target==target
+        Path(output).write_bytes(b"owned archive")
+        config=owned.runtime_build_config()
+        receipt=_manifest(Path(root),target)
+        for member in receipt["members"]:member["runtime_build_config"]=dict(config)
+        receipts[output]=receipt
+        builds.append(output)
+    monkeypatch.setattr(owned,"build_runtime_archive",build)
+    hermetic_runtime_admission()
+    paths=[]
+    for mir,compact in (("0","0"),("1","0"),("1","1"),("0","0")):
+        monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR",mir)
+        monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT",compact)
+        paths.append(owned.ensure_target_runtime(str(runtime_root),target))
+    assert len(set(paths))==3
+    assert paths[0]==paths[3]
+    assert len(builds)==3
+    assert "threads-atomic" in paths[0] and "x64-mir" not in paths[0]
+    assert "x64-mir" in paths[1] and "compact" not in paths[1]
+    assert "x64-mir-compact" in paths[2]
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","1")
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT","1")
+    with pytest.raises(ValueError,match="runtime build configuration differs"):
+        owned.ensure_target_runtime(str(runtime_root),target,explicit_archive=paths[0])

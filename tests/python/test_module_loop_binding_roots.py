@@ -18,7 +18,7 @@ def test_module_loop_object_reads_have_a_real_global_root(loop,tmp_path):
     (tmp_path/'program.ll').write_text(text)
     assert bool(re.search(r'^@\.modvar\.binding\.item = global ptr null$', text, re.M)), 'missing module target object slot'
     assert '@.modvar.binding.item_initialized' in text
-    assert re.search(r'\bcall [^\n]*@pcc_gc_root_copy_lease\([^\n]*',text)
+    assert re.search(r'\bcall [^\n]*@pcc_gc_root_copy\([^\n]*',text)
     assert 'item.for.obj.addr' not in text
     assert '.pcc.for.binding.module' in text
 
@@ -191,7 +191,7 @@ def test_unpack_error_roots_and_restores_pending_exception(tmp_path):
     release = next(name for name in re.findall(r'label %([\w.$]+)', body)
                    if '.owned.release.' in name)
     assert restored in _reachable(blocks, release)
-    assert '@pcc_gc_frame_leave_lifo(' in restore_body
+    assert re.search(r'@pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?\(', restore_body)
 
 
 def test_unpack_temporary_state_has_initialized_native_host_layout(tmp_path):
@@ -214,7 +214,6 @@ def test_unpack_temporary_state_has_initialized_native_host_layout(tmp_path):
     modules, exports, _ = build_closed_world_context([str(source)], [module_name])
     typed = infer_module(modules[0])
     codegen = L1CodeGen(typed, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     (tmp_path / 'layout.ll').write_text(str(codegen.generate(typed)))
     fields = codegen.class_lowering.classes['L1CodeGen'].field_names
     exported = exports[module_name]['L1CodeGen']['field_names']
@@ -248,13 +247,17 @@ def test_unpack_cleanup_native_export_matches_live_signature(tmp_path):
     module = infer_module(parse_and_lift(source, 'binding.py', 'binding'),
                           external_exports=exports)
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._native_module_exports = exports
     text = str(codegen.generate(module))
     (tmp_path / 'caller.ll').write_text(text)
     symbol = 'user_pcc_frontends_python_codegen_layer1_L1CodeGen_' + name
-    call = re.search(r'call [^\n]*@' + symbol + r'\(([^\n]*)\)', text)
-    assert call and len(call[1].split(',')) == len(parameters)
+    calls = re.findall(r'call [^\n]*@' + symbol + r'\(([^\n]*)\)', text)
+    # A direct call needs the provider's proof (cd15c2185); otherwise the
+    # caller loads the live method from the receiver and calls it. A direct
+    # call passes exactly the exported parameters.
+    assert all(len(arguments.split(',')) == len(parameters) for arguments in calls)
+    assert calls or re.search(
+        r'@py_obj_load_method\([^\n]*@\.pyattr\.' + name + r'\b', text)
     assert not re.search(r'\bcall [^\n]*@py_cpy_', text)
 
 

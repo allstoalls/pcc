@@ -12,11 +12,11 @@ from .self_backend_aarch64_darwin_abi import (
     aggregate_returned_indirect_indexed,
     aggregate_passed_indirect,
     aggregate_passed_indirect_indexed,
+    assign_abi_arg_layout,
     assign_abi_arg_regs,
     reg_name,
     stack_arg_alignment,
     stack_arg_alignment_indexed,
-    stack_arg_offsets,
     stack_arg_storage_size,
     stack_arg_storage_size_indexed,
     variadic_stack_arg_storage_size,
@@ -25,6 +25,7 @@ from .self_backend_aarch64_darwin_abi import (
 )
 from .self_backend_aarch64_darwin_flow import emit_bit_count_intrinsic_call
 from .self_backend_aarch64_darwin_regalloc import (
+    allocated_register_name,
     commit_allocated_scalar_result,
     commit_allocated_scalar_result_indexed,
 )
@@ -45,9 +46,16 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_compare_register_line,
     emitted_cset_line,
     emitted_direct_call_line,
+    emitted_fixed_instruction_line,
     emitted_global_address_lines,
+    emitted_indirect_branch_line,
     emitted_memory_instruction_line,
+    emitted_move_register_line,
     emitted_movewide_instruction_line,
+    emitted_pair_instruction_line,
+    emitted_scalar_immediate_line,
+    emitted_scalar_register_line,
+    emitted_vector_instruction_line,
 )
 from .self_backend_aarch64_darwin_regs import emit_add_offset, emit_const_to_reg
 from .self_backend_aarch64_darwin_ops import sign_extend_int_reg
@@ -142,9 +150,8 @@ def _emit_aligned_simd_block_copy(
     lines.extend(materialize_pointer(func, src_value, 10, module_symbols))
     offset = 0
     while offset < size:
-        address_suffix = "" if offset == 0 else f", #{offset}"
-        lines.append(f"  ldr q0, [x10{address_suffix}]")
-        lines.append(f"  str q0, [x9{address_suffix}]")
+        lines.append(emitted_memory_instruction_line("ldr", "q0", "x10", offset))
+        lines.append(emitted_memory_instruction_line("str", "q0", "x9", offset))
         offset += 16
     return lines
 
@@ -156,11 +163,10 @@ def _emit_aligned_simd_block_zero(
     module_symbols: PreparedModuleSymbols,
 ) -> list[str]:
     lines = materialize_pointer(func, dst_value, 9, module_symbols)
-    lines.append("  movi v0.16b, #0")
+    lines.append(emitted_vector_instruction_line('movi', 0))
     offset = 0
     while offset < size:
-        address_suffix = "" if offset == 0 else f", #{offset}"
-        lines.append(f"  str q0, [x9{address_suffix}]")
+        lines.append(emitted_memory_instruction_line("str", "q0", "x9", offset))
         offset += 16
     return lines
 
@@ -190,10 +196,9 @@ def emit_vararg_start(
         from .self_backend_aarch64_linux import emit_linux_vararg_start
         return emit_linux_vararg_start(func, ap_ptr, module_symbols)
     arg_types = [arg.type for arg in func.args]
-    assignments = assign_abi_arg_regs(arg_types)
-    stack_offsets = stack_arg_offsets(arg_types, assignments)
-    fixed_stack_offsets = [offset for offset in stack_offsets if offset is not None]
-    first_vararg_offset = 16 if not fixed_stack_offsets else fixed_stack_offsets[-1] + 8
+    # The fixed tail can be compact or wider than one slot. Unnamed Darwin
+    # arguments start at the next eight-byte boundary after the complete tail.
+    first_vararg_offset = _align_to(assign_abi_arg_layout(arg_types)[4], 8)
     lines = materialize_pointer(func, ap_ptr, 9, module_symbols)
     lines.append(
         emitted_addsub_immediate_line(
@@ -382,7 +387,7 @@ def emit_minmax_intrinsic_call(
         lines.extend(sign_extend_int_reg(lhs_type, lhs_reg))
         lines.extend(sign_extend_int_reg(rhs_type, rhs_reg))
     lines.append(emitted_compare_register_line(lhs_reg, rhs_reg))
-    lines.append(f"  csel {dst_reg}, {lhs_reg}, {rhs_reg}, {selected_cc}")
+    lines.append(emitted_scalar_register_line('csel', dst_reg, lhs_reg, rhs_reg, selected_cc))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -450,7 +455,7 @@ def _emit_vector_minmax_intrinsic_call(
             lines.extend(sign_extend_int_reg(lane_type, lhs_reg))
             lines.extend(sign_extend_int_reg(lane_type, rhs_reg))
         lines.append(emitted_compare_register_line(lhs_reg, rhs_reg))
-        lines.append(f"  csel {dst_reg}, {lhs_reg}, {rhs_reg}, {selected_cc}")
+        lines.append(emitted_scalar_register_line('csel', dst_reg, lhs_reg, rhs_reg, selected_cc))
         lines.extend(store_value_to_address(dst_addr, lane_type, 11))
     return lines
 
@@ -533,11 +538,11 @@ def _emit_vector_bswap_intrinsic_call(
             dst_addr = "x14"
         lines.extend(load_value_from_address(src_addr, lane_type, 9))
         if lane_type.width == 16:
-            lines.append("  rev16 w10, w9")
+            lines.append(emitted_scalar_register_line('rev16', 'w10', 'w9'))
         elif lane_type.width == 32:
-            lines.append("  rev w10, w9")
+            lines.append(emitted_scalar_register_line('rev', 'w10', 'w9'))
         else:
-            lines.append("  rev x10, x9")
+            lines.append(emitted_scalar_register_line('rev', 'x10', 'x9'))
         lines.extend(store_value_to_address(dst_addr, lane_type, 10))
     return lines
 
@@ -591,11 +596,11 @@ def emit_bswap_intrinsic_call(
         )
     lines = materialize_value(func, value, arg_type, 9, module_symbols)
     if arg_type.width == 16:
-        lines.append("  rev16 w10, w9")
+        lines.append(emitted_scalar_register_line('rev16', 'w10', 'w9'))
     elif arg_type.width == 32:
-        lines.append("  rev w10, w9")
+        lines.append(emitted_scalar_register_line('rev', 'w10', 'w9'))
     elif arg_type.width == 64:
-        lines.append("  rev x10, x9")
+        lines.append(emitted_scalar_register_line('rev', 'x10', 'x9'))
     else:
         raise BackendUnavailable(
             f"self backend {callee} intrinsic currently only supports i16/i32/i64 in {func.name!r}"
@@ -802,7 +807,7 @@ def emit_vector_reduce_mul_intrinsic_call(
             addr_reg = "x14"
         lines.extend(load_value_from_address(addr_reg, lane_type, 10))
         lane_reg = "x10" if lane_type.width > 32 else "w10"
-        lines.append(f"  mul {acc_reg}, {acc_reg}, {lane_reg}")
+        lines.append(emitted_scalar_register_line('mul', acc_reg, acc_reg, lane_reg))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -845,7 +850,7 @@ def emit_vector_reduce_or_intrinsic_call(
             lines.extend(emit_add_offset("x14", "x15", lane_index * lane_stride))
             addr_reg = "x14"
         lines.extend(load_value_from_address(addr_reg, lane_type, 10))
-        lines.append(f"  orr {acc_reg}, {acc_reg}, {lane_reg}")
+        lines.append(emitted_scalar_register_line('orr', acc_reg, acc_reg, lane_reg))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -889,7 +894,7 @@ def emit_vector_reduce_umax_intrinsic_call(
             addr_reg = "x14"
         lines.extend(load_value_from_address(addr_reg, lane_type, 10))
         lines.append(emitted_compare_register_line(acc_reg, lane_reg))
-        lines.append(f"  csel {acc_reg}, {acc_reg}, {lane_reg}, hs")
+        lines.append(emitted_scalar_register_line('csel', acc_reg, acc_reg, lane_reg, 'hs'))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -963,9 +968,9 @@ def emit_usub_sat_intrinsic_call(
         dst_reg = "x11" if ret_type.width > 32 else "w11"
         zero_reg = "xzr" if ret_type.width > 32 else "wzr"
         lines.append(
-            f"  subs {dst_reg}, {reg_name(ret_type, 9)}, {reg_name(ret_type, 10)}"
+            emitted_scalar_register_line('subs', dst_reg, reg_name(ret_type, 9), reg_name(ret_type, 10))
         )
-        lines.append(f"  csel {dst_reg}, {dst_reg}, {zero_reg}, hs")
+        lines.append(emitted_scalar_register_line('csel', dst_reg, dst_reg, zero_reg, 'hs'))
         lines.extend(store_value_regs_to_value_slot(func, dest, 11))
         return lines
     lane_type, lane_stride = _vector_lane_stride(ret_type)
@@ -988,9 +993,9 @@ def emit_usub_sat_intrinsic_call(
         lines.extend(load_value_from_address(lhs_addr, lane_type, 9))
         lines.extend(load_value_from_address(rhs_addr, lane_type, 10))
         lines.append(
-            f"  subs {dst_reg}, {reg_name(lane_type, 9)}, {reg_name(lane_type, 10)}"
+            emitted_scalar_register_line('subs', dst_reg, reg_name(lane_type, 9), reg_name(lane_type, 10))
         )
-        lines.append(f"  csel {dst_reg}, {dst_reg}, {zero_reg}, hs")
+        lines.append(emitted_scalar_register_line('csel', dst_reg, dst_reg, zero_reg, 'hs'))
         lines.extend(store_value_to_address(dst_addr, lane_type, 11))
     return lines
 
@@ -1024,9 +1029,9 @@ def emit_uadd_sat_intrinsic_call(
         dst_reg = "x11" if ret_type.width > 32 else "w11"
         zero_reg = "xzr" if ret_type.width > 32 else "wzr"
         lines.append(
-            f"  adds {dst_reg}, {reg_name(ret_type, 9)}, {reg_name(ret_type, 10)}"
+            emitted_scalar_register_line('adds', dst_reg, reg_name(ret_type, 9), reg_name(ret_type, 10))
         )
-        lines.append(f"  csinv {dst_reg}, {dst_reg}, {zero_reg}, lo")
+        lines.append(emitted_scalar_register_line('csinv', dst_reg, dst_reg, zero_reg, 'lo'))
         lines.extend(store_value_regs_to_value_slot(func, dest, 11))
         return lines
     lane_type, lane_stride = _vector_lane_stride(ret_type)
@@ -1049,9 +1054,9 @@ def emit_uadd_sat_intrinsic_call(
         lines.extend(load_value_from_address(lhs_addr, lane_type, 9))
         lines.extend(load_value_from_address(rhs_addr, lane_type, 10))
         lines.append(
-            f"  adds {dst_reg}, {reg_name(lane_type, 9)}, {reg_name(lane_type, 10)}"
+            emitted_scalar_register_line('adds', dst_reg, reg_name(lane_type, 9), reg_name(lane_type, 10))
         )
-        lines.append(f"  csinv {dst_reg}, {dst_reg}, {zero_reg}, lo")
+        lines.append(emitted_scalar_register_line('csinv', dst_reg, dst_reg, zero_reg, 'lo'))
         lines.extend(store_value_to_address(dst_addr, lane_type, 11))
     return lines
 
@@ -1096,17 +1101,17 @@ def emit_umul_overflow_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     if lhs_type.width == 64:
-        lines.append("  mul x11, x9, x10")
-        lines.append("  umulh x12, x9, x10")
+        lines.append(emitted_scalar_register_line('mul', 'x11', 'x9', 'x10'))
+        lines.append(emitted_scalar_register_line('umulh', 'x12', 'x9', 'x10'))
         lines.append(emitted_compare_immediate_line("x12", 0))
         lines.append(emitted_cset_line("w12", "ne"))
     else:
-        lines.append("  umull x11, w9, w10")
-        lines.append("  lsr x12, x11, #32")
+        lines.append(emitted_scalar_register_line('umull', 'x11', 'w9', 'w10'))
+        lines.append(emitted_scalar_immediate_line('lsr', 'x12', 'x11', 32))
         lines.append(emitted_compare_immediate_line("x12", 0))
         lines.append(emitted_cset_line("w12", "ne"))
-        lines.append("  uxtw x11, w11")
-        lines.append("  orr x11, x11, x12, lsl #32")
+        lines.append(emitted_scalar_register_line('uxtw', 'x11', 'w11'))
+        lines.append(emitted_scalar_register_line('orr', 'x11', 'x11', 'x12', shift=32))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1155,12 +1160,12 @@ def emit_unsigned_addsub_overflow_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     if lhs_type.width == 64:
-        lines.append(f"  {mnemonic} x11, x9, x10")
+        lines.append(emitted_scalar_register_line(mnemonic, 'x11', 'x9', 'x10'))
         lines.append(emitted_cset_line("w12", condition))
     else:
-        lines.append(f"  {mnemonic} w11, w9, w10")
+        lines.append(emitted_scalar_register_line(mnemonic, 'w11', 'w9', 'w10'))
         lines.append(emitted_cset_line("w12", condition))
-        lines.append("  orr x11, x11, x12, lsl #32")
+        lines.append(emitted_scalar_register_line('orr', 'x11', 'x11', 'x12', shift=32))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1242,12 +1247,12 @@ def emit_signed_addsub_overflow_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     if lhs_type.width == 64:
-        lines.append(f"  {mnemonic} x11, x9, x10")
+        lines.append(emitted_scalar_register_line(mnemonic, 'x11', 'x9', 'x10'))
         lines.append(emitted_cset_line("w12", "vs"))
     else:
-        lines.append(f"  {mnemonic} w11, w9, w10")
+        lines.append(emitted_scalar_register_line(mnemonic, 'w11', 'w9', 'w10'))
         lines.append(emitted_cset_line("w12", "vs"))
-        lines.append("  orr x11, x11, x12, lsl #32")
+        lines.append(emitted_scalar_register_line('orr', 'x11', 'x11', 'x12', shift=32))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1318,18 +1323,18 @@ def emit_smul_overflow_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     if lhs_type.width == 64:
-        lines.append("  mul x11, x9, x10")
-        lines.append("  smulh x12, x9, x10")
-        lines.append("  asr x13, x11, #63")
+        lines.append(emitted_scalar_register_line('mul', 'x11', 'x9', 'x10'))
+        lines.append(emitted_scalar_register_line('smulh', 'x12', 'x9', 'x10'))
+        lines.append(emitted_scalar_immediate_line('asr', 'x13', 'x11', 63))
         lines.append(emitted_compare_register_line("x12", "x13"))
         lines.append(emitted_cset_line("w12", "ne"))
     else:
-        lines.append("  smull x11, w9, w10")
-        lines.append("  sxtw x13, w11")
+        lines.append(emitted_scalar_register_line('smull', 'x11', 'w9', 'w10'))
+        lines.append(emitted_scalar_register_line('sxtw', 'x13', 'w11'))
         lines.append(emitted_compare_register_line("x11", "x13"))
         lines.append(emitted_cset_line("w12", "ne"))
-        lines.append("  uxtw x11, w11")
-        lines.append("  orr x11, x11, x12, lsl #32")
+        lines.append(emitted_scalar_register_line('uxtw', 'x11', 'w11'))
+        lines.append(emitted_scalar_register_line('orr', 'x11', 'x11', 'x12', shift=32))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1391,12 +1396,12 @@ def emit_fshl_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     lines.extend(materialize_value(func, shift, shift_type, 11, module_symbols))
-    lines.append(f"  and {shift_reg}, {shift_reg}, #{width_mask}")
-    lines.append(f"  neg {width_reg}12, {shift_reg}")
-    lines.append(f"  and {width_reg}12, {width_reg}12, #{width_mask}")
-    lines.append(f"  lslv {dst_reg}, {lhs_reg}, {shift_reg}")
-    lines.append(f"  lsrv {width_reg}13, {rhs_reg}, {width_reg}12")
-    lines.append(f"  orr {dst_reg}, {dst_reg}, {width_reg}13")
+    lines.append(emitted_scalar_immediate_line('and', shift_reg, shift_reg, width_mask))
+    lines.append(emitted_scalar_register_line('neg', f'{width_reg}12', shift_reg))
+    lines.append(emitted_scalar_immediate_line('and', f'{width_reg}12', f'{width_reg}12', width_mask))
+    lines.append(emitted_scalar_register_line('lslv', dst_reg, lhs_reg, shift_reg))
+    lines.append(emitted_scalar_register_line('lsrv', f'{width_reg}13', rhs_reg, f'{width_reg}12'))
+    lines.append(emitted_scalar_register_line('orr', dst_reg, dst_reg, f'{width_reg}13'))
     lines.extend(store_value_regs_to_value_slot(func, dest, 14))
     return lines
 
@@ -1488,16 +1493,16 @@ def _emit_vector_funnel_shift_intrinsic_call(
         )
         lhs_reg = reg_name(lane_type, 9)
         rhs_reg = reg_name(lane_type, 10)
-        lines.append(f"  and {shift_reg}, {shift_reg}, #{width_mask}")
-        lines.append(f"  neg {width_reg}12, {shift_reg}")
-        lines.append(f"  and {width_reg}12, {width_reg}12, #{width_mask}")
+        lines.append(emitted_scalar_immediate_line('and', shift_reg, shift_reg, width_mask))
+        lines.append(emitted_scalar_register_line('neg', f'{width_reg}12', shift_reg))
+        lines.append(emitted_scalar_immediate_line('and', f'{width_reg}12', f'{width_reg}12', width_mask))
         if direction == "fshl":
-            lines.append(f"  lslv {dst_reg}, {lhs_reg}, {shift_reg}")
-            lines.append(f"  lsrv {width_reg}12, {rhs_reg}, {width_reg}12")
+            lines.append(emitted_scalar_register_line('lslv', dst_reg, lhs_reg, shift_reg))
+            lines.append(emitted_scalar_register_line('lsrv', f'{width_reg}12', rhs_reg, f'{width_reg}12'))
         else:
-            lines.append(f"  lsrv {dst_reg}, {rhs_reg}, {shift_reg}")
-            lines.append(f"  lslv {width_reg}12, {lhs_reg}, {width_reg}12")
-        lines.append(f"  orr {dst_reg}, {dst_reg}, {width_reg}12")
+            lines.append(emitted_scalar_register_line('lsrv', dst_reg, rhs_reg, shift_reg))
+            lines.append(emitted_scalar_register_line('lslv', f'{width_reg}12', lhs_reg, f'{width_reg}12'))
+        lines.append(emitted_scalar_register_line('orr', dst_reg, dst_reg, f'{width_reg}12'))
         lines.extend(store_value_to_address(dst_addr, lane_type, 13))
     return lines
 
@@ -1559,12 +1564,12 @@ def emit_fshr_intrinsic_call(
     lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
     lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
     lines.extend(materialize_value(func, shift, shift_type, 11, module_symbols))
-    lines.append(f"  and {shift_reg}, {shift_reg}, #{width_mask}")
-    lines.append(f"  neg {width_reg}12, {shift_reg}")
-    lines.append(f"  and {width_reg}12, {width_reg}12, #{width_mask}")
-    lines.append(f"  lsrv {dst_reg}, {rhs_reg}, {shift_reg}")
-    lines.append(f"  lslv {width_reg}13, {lhs_reg}, {width_reg}12")
-    lines.append(f"  orr {dst_reg}, {dst_reg}, {width_reg}13")
+    lines.append(emitted_scalar_immediate_line('and', shift_reg, shift_reg, width_mask))
+    lines.append(emitted_scalar_register_line('neg', f'{width_reg}12', shift_reg))
+    lines.append(emitted_scalar_immediate_line('and', f'{width_reg}12', f'{width_reg}12', width_mask))
+    lines.append(emitted_scalar_register_line('lsrv', dst_reg, rhs_reg, shift_reg))
+    lines.append(emitted_scalar_register_line('lslv', f'{width_reg}13', lhs_reg, f'{width_reg}12'))
+    lines.append(emitted_scalar_register_line('orr', dst_reg, dst_reg, f'{width_reg}13'))
     lines.extend(store_value_regs_to_value_slot(func, dest, 14))
     return lines
 
@@ -1595,13 +1600,13 @@ def emit_dynamic_alloca_call(
             f"self backend dynamic alloca alignment must be a power of two in {func.name!r}"
         )
     lines = materialize_value(func, size_value, size_type, 9, module_symbols)
-    lines.append("  add x9, x9, #15")
-    lines.append("  and x9, x9, #0xfffffffffffffff0")
-    lines.append("  mov x10, sp")
-    lines.append("  sub x10, x10, x9")
+    lines.append(emitted_addsub_immediate_line('add', 'x9', 'x9', 15))
+    lines.append(emitted_scalar_immediate_line('and', 'x9', 'x9', 0xfffffffffffffff0, radix=16))
+    lines.append(emitted_move_register_line('x10', 'sp'))
+    lines.append(emitted_scalar_register_line('sub', 'x10', 'x10', 'x9'))
     if align > 16:
-        lines.append("  and x10, x10, #" + hex((1 << 64) - align))
-    lines.append("  mov sp, x10")
+        lines.append(emitted_scalar_immediate_line("and", "x10", "x10", (1 << 64) - align, radix=16))
+    lines.append(emitted_move_register_line('sp', 'x10'))
     if dest is not None and parsed_function_has_value_slot(func, dest):
         lines.extend(store_value_regs_to_value_slot(func, dest, 10))
     return lines
@@ -1636,7 +1641,7 @@ def emit_abs_intrinsic_call(
     lines = materialize_value(func, value, value_type, 9, module_symbols)
     lines.extend(sign_extend_int_reg(value_type, src_reg))
     lines.append(emitted_compare_immediate_line(src_reg, 0))
-    lines.append(f"  cneg {dst_reg}, {src_reg}, mi")
+    lines.append(emitted_scalar_register_line('cneg', dst_reg, src_reg, 'mi'))
     lines.extend(store_value_regs_to_value_slot(func, dest, 10))
     return lines
 
@@ -1673,23 +1678,23 @@ def emit_copysign_intrinsic_call(
     if lhs_type.width == 32:
         lines.extend(
             [
-                "  fmov w11, s9",
-                "  fmov w12, s10",
-                "  and w11, w11, #0x7fffffff",
-                "  and w12, w12, #0x80000000",
-                "  orr w11, w11, w12",
-                "  fmov s11, w11",
+                emitted_scalar_register_line('fmov', 'w11', reg_name(lhs_type, 9)),
+                emitted_scalar_register_line('fmov', 'w12', reg_name(rhs_type, 10)),
+                emitted_scalar_immediate_line('and', 'w11', 'w11', 0x7fffffff, radix=16),
+                emitted_scalar_immediate_line('and', 'w12', 'w12', 0x80000000, radix=16),
+                emitted_scalar_register_line('orr', 'w11', 'w11', 'w12'),
+                emitted_scalar_register_line('fmov', reg_name(lhs_type, 11), 'w11'),
             ]
         )
     else:
         lines.extend(
             [
-                "  fmov x11, d9",
-                "  fmov x12, d10",
-                "  and x11, x11, #0x7fffffffffffffff",
-                "  and x12, x12, #0x8000000000000000",
-                "  orr x11, x11, x12",
-                "  fmov d11, x11",
+                emitted_scalar_register_line('fmov', 'x11', reg_name(lhs_type, 9)),
+                emitted_scalar_register_line('fmov', 'x12', reg_name(rhs_type, 10)),
+                emitted_scalar_immediate_line('and', 'x11', 'x11', 0x7fffffffffffffff, radix=16),
+                emitted_scalar_immediate_line('and', 'x12', 'x12', 0x8000000000000000, radix=16),
+                emitted_scalar_register_line('orr', 'x11', 'x11', 'x12'),
+                emitted_scalar_register_line('fmov', reg_name(lhs_type, 11), 'x11'),
             ]
         )
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
@@ -1720,7 +1725,7 @@ def emit_fabs_intrinsic_call(
             f"self backend {callee} intrinsic currently only supports float/double in {func.name!r}"
         )
     lines = materialize_value(func, value, value_type, 9, module_symbols)
-    lines.append(f"  fabs {reg_name(ret_type, 11)}, {reg_name(value_type, 9)}")
+    lines.append(emitted_scalar_register_line('fabs', reg_name(ret_type, 11), reg_name(value_type, 9)))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1803,7 +1808,7 @@ def _emit_frint_intrinsic_call(
             f"self backend {callee} intrinsic currently only supports float/double in {func.name!r}"
         )
     lines = materialize_value(func, value, value_type, 9, module_symbols)
-    lines.append(f"  {asm_op} {reg_name(ret_type, 11)}, {reg_name(value_type, 9)}")
+    lines.append(emitted_scalar_register_line(asm_op, reg_name(ret_type, 11), reg_name(value_type, 9)))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1832,7 +1837,7 @@ def emit_sqrt_intrinsic_call(
             f"self backend {callee} intrinsic currently only supports float/double in {func.name!r}"
         )
     lines = materialize_value(func, value, value_type, 9, module_symbols)
-    lines.append(f"  fsqrt {reg_name(ret_type, 11)}, {reg_name(value_type, 9)}")
+    lines.append(emitted_scalar_register_line('fsqrt', reg_name(ret_type, 11), reg_name(value_type, 9)))
     lines.extend(store_value_regs_to_value_slot(func, dest, 11))
     return lines
 
@@ -1876,7 +1881,7 @@ def emit_is_fpclass_intrinsic_call(
     fraction_mask = 0x000FFFFFFFFFFFFF if value_type.width > 32 else 0x007FFFFF
     quiet_nan_bit = 0x0008000000000000 if value_type.width > 32 else 0x00400000
     lines = materialize_value(func, value, value_type, 9, module_symbols)
-    lines.append(f"  fmov {bits_reg}, {reg_name(value_type, 9)}")
+    lines.append(emitted_scalar_register_line('fmov', bits_reg, reg_name(value_type, 9)))
     lines.append(emitted_movewide_instruction_line("movz", "w11", 0))
     handled_mask = 0
 
@@ -1887,51 +1892,51 @@ def emit_is_fpclass_intrinsic_call(
             lines.extend(emit_const_to_reg(int_type, mask_reg, value_bits))
             lines.append(emitted_compare_register_line(bits_reg, mask_reg))
         lines.append(emitted_cset_line("w14", "eq"))
-        lines.append("  orr w11, w11, w14")
+        lines.append(emitted_scalar_register_line('orr', 'w11', 'w11', 'w14'))
 
     def _start_sign_predicate(negative: bool) -> None:
         lines.extend(emit_const_to_reg(int_type, mask_reg, sign_bit))
-        lines.append(f"  tst {bits_reg}, {mask_reg}")
+        lines.append(emitted_scalar_register_line('tst', bits_reg, mask_reg))
         lines.append(emitted_cset_line("w14", "ne" if negative else "eq"))
 
     def _and_exponent_zero(expected_zero: bool) -> None:
         lines.extend(emit_const_to_reg(int_type, mask_reg, exponent_mask))
-        lines.append(f"  and {tmp_reg}, {bits_reg}, {mask_reg}")
+        lines.append(emitted_scalar_register_line('and', tmp_reg, bits_reg, mask_reg))
         lines.append(emitted_compare_immediate_line(tmp_reg, 0))
         lines.append(emitted_cset_line("w15", "eq" if expected_zero else "ne"))
-        lines.append("  and w14, w14, w15")
+        lines.append(emitted_scalar_register_line('and', 'w14', 'w14', 'w15'))
 
     def _and_exponent_all(expected_all: bool) -> None:
         lines.extend(emit_const_to_reg(int_type, mask_reg, exponent_mask))
-        lines.append(f"  and {tmp_reg}, {bits_reg}, {mask_reg}")
+        lines.append(emitted_scalar_register_line('and', tmp_reg, bits_reg, mask_reg))
         lines.append(emitted_compare_register_line(tmp_reg, mask_reg))
         lines.append(emitted_cset_line("w15", "eq" if expected_all else "ne"))
-        lines.append("  and w14, w14, w15")
+        lines.append(emitted_scalar_register_line('and', 'w14', 'w14', 'w15'))
 
     def _and_fraction_zero(expected_zero: bool) -> None:
         lines.extend(emit_const_to_reg(int_type, mask_reg, fraction_mask))
-        lines.append(f"  and {tmp2_reg}, {bits_reg}, {mask_reg}")
+        lines.append(emitted_scalar_register_line('and', tmp2_reg, bits_reg, mask_reg))
         lines.append(emitted_compare_immediate_line(tmp2_reg, 0))
         lines.append(emitted_cset_line("w15", "eq" if expected_zero else "ne"))
-        lines.append("  and w14, w14, w15")
+        lines.append(emitted_scalar_register_line('and', 'w14', 'w14', 'w15'))
 
     def _and_quiet_nan_bit_set(expected_set: bool) -> None:
         lines.extend(emit_const_to_reg(int_type, mask_reg, quiet_nan_bit))
-        lines.append(f"  tst {bits_reg}, {mask_reg}")
+        lines.append(emitted_scalar_register_line('tst', bits_reg, mask_reg))
         lines.append(emitted_cset_line("w15", "ne" if expected_set else "eq"))
-        lines.append("  and w14, w14, w15")
+        lines.append(emitted_scalar_register_line('and', 'w14', 'w14', 'w15'))
 
     def _or_normal(negative: bool) -> None:
         _start_sign_predicate(negative)
         _and_exponent_zero(False)
         _and_exponent_all(False)
-        lines.append("  orr w11, w11, w14")
+        lines.append(emitted_scalar_register_line('orr', 'w11', 'w11', 'w14'))
 
     def _or_subnormal(negative: bool) -> None:
         _start_sign_predicate(negative)
         _and_exponent_zero(True)
         _and_fraction_zero(False)
-        lines.append("  orr w11, w11, w14")
+        lines.append(emitted_scalar_register_line('orr', 'w11', 'w11', 'w14'))
 
     def _or_nan(signaling: bool) -> None:
         # LLVM defines these mask bits in llvm/ADT/FloatingPointMode.h's
@@ -1943,7 +1948,7 @@ def emit_is_fpclass_intrinsic_call(
             _and_quiet_nan_bit_set(False)
         else:
             _and_quiet_nan_bit_set(True)
-        lines.append("  orr w11, w11, w14")
+        lines.append(emitted_scalar_register_line('orr', 'w11', 'w11', 'w14'))
 
     if mask & 0x1:
         _or_nan(signaling=True)
@@ -2053,6 +2058,111 @@ def _store_indexed_scalar_result(
     return [emitted_memory_instruction_line(op, reg, "x29", -offset)]
 
 
+_PARALLEL_MOVE_PARK = 16
+
+
+def _register_argument_source(
+    func: ParsedFunction,
+    kernel: IndexedFunctionKernel,
+    value: str,
+    type_id: int,
+    value_id: int,
+) -> int:
+    """The register an operand's materialization copies from, or -1.
+
+    Mirrors ``materialize_scalar_value_indexed``: with the indexed slot
+    projection and a value ID, the kernel's assignment; otherwise (an
+    operand that reaches the call by name only, as the direct indexed
+    capture records some) ``materialize_value``'s lookup by name. Any
+    operand that is a register copy must join the parallel move: copied
+    in the load phase it would read an argument register an earlier load
+    already wrote (pcc1's ``Function.__init__`` passed one value as both
+    ``Argument(ty, index)`` arguments).
+    """
+    kind = kernel.type_kind_id(type_id)
+    if kind != TYPE_KIND_INT and kind != TYPE_KIND_PTR:
+        return -1
+    if value_id >= 0 and func.indexed_slot_projection:
+        if kernel.alloca_offset(value_id) >= 0:
+            return -1
+        allocated = kernel.value_register(value_id)
+        if allocated is None:
+            return -1
+        return allocated
+    name = allocated_register_name(func, value, kernel.type_desc(type_id))
+    if name is None:
+        return -1
+    return int(name[1:])
+
+
+def emit_scalar_register_arguments(
+    func: ParsedFunction,
+    kernel: IndexedFunctionKernel,
+    entries: list[tuple[int, str, int, int]],
+    module_symbols: PreparedModuleSymbols,
+) -> list[str]:
+    """Write scalar register arguments ``(register, value, type, value id)``.
+
+    An operand of a call that ``call_operands_may_use_caller_registers``
+    admits may itself sit in x0-x8, so the copies form a parallel move:
+    first every copy from an allocated register, each written only once no
+    other pending copy still reads its destination, a cycle parked in x16;
+    then every operand loaded from a slot or a constant, which reads no
+    argument register. Other calls keep their operands in x19-x28 or slots,
+    where this order changes nothing.
+    """
+
+    lines: list[str] = []
+    moves: list[list[int]] = []
+    loads: list[tuple[int, str, int, int]] = []
+    for entry in entries:
+        register_index, value, type_id, value_id = entry
+        source = _register_argument_source(func, kernel, value, type_id, value_id)
+        if source >= 0:
+            moves.append([register_index, source, type_id])
+        else:
+            loads.append(entry)
+    while moves:
+        ready = -1
+        index = 0
+        while ready < 0 and index < len(moves):
+            destination = moves[index][0]
+            blocked = False
+            other = 0
+            while not blocked and other < len(moves):
+                if other != index and moves[other][1] == destination:
+                    blocked = True
+                other += 1
+            if not blocked:
+                ready = index
+            index += 1
+        if ready < 0:
+            victim = moves[0]
+            lines.append(emitted_move_register_line(
+                "x" + str(_PARALLEL_MOVE_PARK), "x" + str(victim[1]),
+            ))
+            victim[1] = _PARALLEL_MOVE_PARK
+            continue
+        move = moves.pop(ready)
+        destination_register = reg_name_indexed(kernel, move[2], move[0])
+        source_register = reg_name_indexed(kernel, move[2], move[1])
+        if destination_register != source_register:
+            lines.append(emitted_move_register_line(destination_register, source_register))
+    for register_index, value, type_id, value_id in loads:
+        lines.extend(
+            materialize_scalar_value_indexed(
+                func,
+                kernel,
+                value,
+                type_id,
+                register_index,
+                module_symbols,
+                value_id=value_id,
+            )
+        )
+    return lines
+
+
 def emit_call_instruction_indexed(
     func: ParsedFunction,
     kernel: IndexedFunctionKernel,
@@ -2082,6 +2192,11 @@ def emit_call_instruction_indexed(
         raise BackendUnavailable(
             "indexed regular-call lowering received an LLVM intrinsic"
         )
+    if not is_indirect and callee.startswith("pcc_gc_frame_"):
+        from .self_backend_aarch64_gc_calls import gc_walked_frame_call_elided
+
+        if gc_walked_frame_call_elided(callee, module_symbols):
+            return []
     if is_vararg_call and fixed_arg_count > arg_count:
         raise BackendUnavailable(
             f"self backend saw malformed variadic call in {func.name!r}: fixed args exceed actual args"
@@ -2096,6 +2211,7 @@ def emit_call_instruction_indexed(
     indirect_stack_ptr_entries: list[tuple[int, int]] = []
     pending_indirect_stack_literals: list[tuple[int, int]] = []
     pending_indirect_reg_literals: list[tuple[int, str]] = []
+    scalar_register_args: list[tuple[int, str, int, int]] = []
     lines: list[str] = []
     stack_offset = 0
     gpr_index = 0
@@ -2156,8 +2272,9 @@ def emit_call_instruction_indexed(
             if not linux_known:
                 linux = is_aarch64_linux_triple(module_symbols.target_triple)
                 linux_known = True
-            if linux:
-                stack_offset = _align_to(stack_offset, stack_arg_alignment_indexed(kernel, arg_type_id))
+            stack_offset = _align_to(
+                stack_offset, stack_arg_alignment_indexed(kernel, arg_type_id, linux=linux)
+            )
             if arg_is_indirect:
                 ptr_offset = stack_offset
                 stack_offset += 8
@@ -2172,7 +2289,7 @@ def emit_call_instruction_indexed(
             else:
                 stack_arg_entries.append((stack_offset, arg_index))
                 stack_offset += (
-                    stack_arg_storage_size_indexed(kernel, arg_type_id)
+                    stack_arg_storage_size_indexed(kernel, arg_type_id, linux=linux)
                 )
             arg_index += 1
             continue
@@ -2207,21 +2324,19 @@ def emit_call_instruction_indexed(
                 )
             )
         else:
-            lines.extend(
-                materialize_scalar_value_indexed(
-                    func,
-                    kernel,
-                    value,
-                    arg_type_id,
-                    first_register_index,
-                    module_symbols,
-                    value_id=raw.second,
-                )
+            # Written below as one parallel move, after every other operand.
+            scalar_register_args.append(
+                (first_register_index, value, arg_type_id, raw.second)
             )
         arg_index += 1
+    scalar_lines = emit_scalar_register_arguments(
+        func, kernel, scalar_register_args, module_symbols,
+    )
+    lines.extend(scalar_lines)
 
     while arg_index < arg_count:
         raw: CompilerInt4 = kernel.call_arg(header.fourth + arg_index)
+        stack_offset = _align_to(stack_offset, 8)
         stack_arg_entries.append((stack_offset, arg_index))
         variadic_kind_id = kernel.type_kind_id(raw.first)
         stack_offset += (
@@ -2377,7 +2492,7 @@ def emit_call_instruction_indexed(
                 value_id=callee_value_id,
             )
         )
-        lines.append("  blr x12")
+        lines.append(emitted_indirect_branch_line('blr', 'x12'))
     else:
         from .self_backend_aarch64_gc_calls import gc_short_call_lines
 
@@ -2385,12 +2500,18 @@ def emit_call_instruction_indexed(
         if (not is_vararg_call and not stack_size
                 and callee.startswith("pcc_gc_")
                 and "__pcc_owned_gc_short_paths_v1" in module_symbols.internal_symbols):
+            arg_kinds: list[int] = []
+            for i in range(arg_count):
+                arg: CompilerInt4 = kernel.call_arg(header.fourth + i)
+                arg_kinds.append(kernel.type_kind_id(arg.first))
             fast_call = gc_short_call_lines(
-                func, callee, call_id, ret_kind_id,
-                tuple(kernel.type_kind_id(kernel.call_arg(header.fourth + i).first)
-                      for i in range(arg_count)), module_symbols,
+                func, callee, func.platform_intrinsic_labels + 1, ret_kind_id,
+                tuple(arg_kinds), module_symbols,
             )
         if fast_call is not None:
+            # Call payload IDs follow construction order, which need not match
+            # final block order. Labels follow emission on both indexed routes.
+            func.platform_intrinsic_labels += 1
             lines.extend(fast_call)
         else:
             lines.append(
@@ -2508,7 +2629,7 @@ def emit_call_instruction(
             raise BackendUnavailable(
                 f"self backend llvm.trap expects 0 args in {func.name!r}"
             )
-        return ["  brk #0"]
+        return [emitted_fixed_instruction_line('brk #0')]
     if not is_indirect and callee in ("llvm.threadlocal.address", "llvm.threadlocal.address.p0"):
         if (len(args) != 1 or not ret_type.is_ptr or not args[0][0].is_ptr
                 or not args[0][1].startswith("@")
@@ -2531,7 +2652,7 @@ def emit_call_instruction(
             symbol = asm_symbol(args[0][1][1:], module_symbols)
             lines = emitted_global_address_lines("x0", symbol, False)
             lines.append(emitted_memory_instruction_line("ldr", "x16", "x0"))
-            lines.append("  blr x16")
+            lines.append(emitted_indirect_branch_line('blr', 'x16'))
             result_register = 0
         committed = commit_allocated_scalar_result(
             func, dest, ret_type, "x" + str(result_register),
@@ -2539,6 +2660,22 @@ def emit_call_instruction(
         if committed is None:
             committed = store_value_regs_to_value_slot(func, dest, result_register)
         lines.extend(committed)
+        return lines
+    if not is_indirect and callee == "llvm.pcc.capture.gc.registers":
+        if len(args) != 1 or not args[0][0].is_ptr or not ret_type.is_ptr:
+            raise BackendUnavailable("GC register capture requires one pointer and returns a pointer")
+        # x9/x10 are emitter scratch registers, outside the allocated x19-x28
+        # callee-preserved pool. Materializing the buffer cannot erase a root.
+        lines = materialize_value(func, args[0][1], args[0][0], 9, module_symbols)
+        for first in range(19, 31, 2):
+            offset = (first - 19) * 8
+            lines.append(emitted_pair_instruction_line('stp', f'x{first}', f'x{first + 1}', 'x9', offset, explicit_offset=True))
+        lines.extend([
+            emitted_move_register_line('x10', 'sp'), emitted_pair_instruction_line('stp', 'x10', 'xzr', 'x9', 96, explicit_offset=True),
+            emitted_pair_instruction_line('stp', 'xzr', 'xzr', 'x9', 112, explicit_offset=True),
+        ])
+        if dest is not None and parsed_function_has_value_slot(func, dest):
+            lines.extend(store_value_regs_to_value_slot(func, dest, 10))
         return lines
     if not is_indirect and callee.startswith("llvm.frameaddress."):
         # Every prologue saves the caller's x29/x30 and points x29 at them; a
@@ -2549,7 +2686,7 @@ def emit_call_instruction(
             )
         if dest is None or not parsed_function_has_value_slot(func, dest):
             return []
-        lines = ["  mov x10, x29"]
+        lines = [emitted_move_register_line('x10', 'x29')]
         lines.extend(store_value_regs_to_value_slot(func, dest, 10))
         return lines
     if not is_indirect and callee.startswith("llvm.bswap."):
@@ -2693,11 +2830,12 @@ def emit_call_instruction(
             )
         indirect_callee_value_id = indexed_use0
         indexed_use_index = 1
-    darwin_varargs = is_vararg_call and not is_aarch64_linux_triple(module_symbols.target_triple)
+    linux = is_aarch64_linux_triple(module_symbols.target_triple)
+    darwin_varargs = is_vararg_call and not linux
     fixed_args = args[:fixed_arg_count] if darwin_varargs else args
     vararg_args = args[fixed_arg_count:] if darwin_varargs else ()
     fixed_types = [arg_type for arg_type, _value in fixed_args]
-    arg_regs = assign_abi_arg_regs(fixed_types, linux=is_aarch64_linux_triple(module_symbols.target_triple))
+    arg_regs = assign_abi_arg_regs(fixed_types, linux=linux)
     stack_arg_entries: list[tuple[int, TypeDesc, str, int]] = []
     indirect_stack_ptr_entries: list[tuple[int, TypeDesc, str, int]] = []
     pending_indirect_stack_literals: list[tuple[int, TypeDesc, str]] = []
@@ -2723,11 +2861,10 @@ def emit_call_instruction(
                 )
             indexed_use_index += 1
         if not regs:
-            if is_aarch64_linux_triple(module_symbols.target_triple):
-                stack_offset = _align_to(stack_offset, stack_arg_alignment(arg_type))
+            stack_offset = _align_to(stack_offset, stack_arg_alignment(arg_type, linux=linux))
             if aggregate_passed_indirect(arg_type):
                 ptr_offset = stack_offset
-                stack_offset += stack_arg_storage_size(arg_type)
+                stack_offset += stack_arg_storage_size(arg_type, linux=linux)
                 if _can_spill_aggregate_constant(value):
                     pending_indirect_stack_literals.append(
                         (ptr_offset, arg_type, value)
@@ -2740,7 +2877,7 @@ def emit_call_instruction(
             stack_arg_entries.append(
                 (stack_offset, arg_type, value, arg_value_id)
             )
-            stack_offset += stack_arg_storage_size(arg_type)
+            stack_offset += stack_arg_storage_size(arg_type, linux=linux)
             continue
         if aggregate_passed_indirect(arg_type):
             if _can_spill_aggregate_constant(value):
@@ -2767,6 +2904,7 @@ def emit_call_instruction(
             )
         )
     for arg_type, value in vararg_args:
+        stack_offset = _align_to(stack_offset, 8)
         arg_value_id = -1
         if indexed_use_count >= 0 and is_local_value_ref(value):
             if indexed_use_index >= indexed_use_count:
@@ -2894,7 +3032,7 @@ def emit_call_instruction(
                 value_id=indirect_callee_value_id,
             )
         )
-        lines.append("  blr x12")
+        lines.append(emitted_indirect_branch_line('blr', 'x12'))
     else:
         lines.append(
             emitted_direct_call_line(

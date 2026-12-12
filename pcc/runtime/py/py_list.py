@@ -1,4 +1,4 @@
-"""Phase 4c.13: pcc-Python port of py_list.c.
+"""pcc-Python runtime ported from the removed C file py_list.c.
 
 Growable PyObject* array with owned references.
 
@@ -24,7 +24,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PYLISTOBJECT_CAPACITY_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYLISTOBJECT_LENGTH_OFFSET, PYLISTOBJECT_SIZE, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_TUPLE
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_DICT, PY_TYPE_SET, PY_TYPE_STR
-from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED
+from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PY_FLAG_GC_DEALLOCATING,
@@ -49,7 +49,6 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
-    realloc,
     stack_alloc,
     store_i32,
     store_i64,
@@ -58,7 +57,40 @@ from pcc.unsafe import (
     untag_int,
 )
 
+# No-poll public entries own each native temporary-root frame.
+pcc_list_grow_for_mutation = extern("pcc_list_grow_for_mutation", (c_ptr, c_int64), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_from_static_items = extern("py_list_from_static_items", (c_ptr, c_int64), c_ptr)
+py_list_from_owned_roots = extern("py_list_from_owned_roots", (c_ptr, c_int64, c_ptr), c_int64)
+py_list_append_from_slots = extern("py_list_append_from_slots", (c_ptr, c_ptr, c_int64), c_void)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_append_fresh_native_instance = extern("py_list_append_fresh_native_instance", (c_ptr, c_ptr), c_void)
+py_list_getitem = extern("py_list_getitem", (c_ptr, c_int64), c_ptr)
+py_list_get_i64 = extern("py_list_get_i64", (c_ptr, c_int64), c_int64)
+py_list_get_i64_nonnegative = extern("py_list_get_i64_nonnegative", (c_ptr, c_int64), c_int64)
+py_list_set = extern("py_list_set", (c_ptr, c_int64, c_ptr), c_void)
+py_list_get_for_frame = extern("py_list_get_for_frame", (c_ptr, c_int64), c_ptr)
+py_list_set_from_owned_root = extern("py_list_set_from_owned_root", (c_ptr, c_int64, c_ptr, c_ptr), c_void)
+py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
+py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
+py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
+py_list_contains = extern("py_list_contains", (c_ptr, c_ptr), c_int64)
+py_list_slice = extern("py_list_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_list_del_slice = extern("py_list_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_list_insert = extern("py_list_insert", (c_ptr, c_int64, c_ptr), c_void)
+py_list_pop = extern("py_list_pop", (c_ptr, c_int64), c_ptr)
+py_list_remove = extern("py_list_remove", (c_ptr, c_ptr), c_void)
+py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
+py_list_index = extern("py_list_index", (c_ptr, c_ptr), c_int64)
+py_list_index_range = extern("py_list_index_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_list_count = extern("py_list_count", (c_ptr, c_ptr), c_int64)
+py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
+
 py_incref = extern("py_incref", (c_ptr,), c_void)
+pcc_gc_init_admitted_ptr_locked = extern("pcc_gc_init_admitted_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
@@ -68,7 +100,6 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -77,46 +108,23 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_try_store_ptr_take = extern("pcc_gc_try_store_ptr_take", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_gc_try_take_ptr = extern("pcc_gc_try_take_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_store_ptr_fresh_native_instance = extern(
-    "pcc_gc_store_ptr_fresh_native_instance",
-    (c_ptr, c_ptr, c_ptr),
-    c_void,
-)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_load_borrowed_ptr = extern("pcc_gc_load_borrowed_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_slot_lease_acquire = extern("pcc_gc_slot_lease_acquire", (c_ptr, c_int64), c_int64)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_gc_note_slot_write_barrier = extern(
-    "pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void
-)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_resolve_root_slot_unlocked = extern(
     "pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr
 )
-pcc_gc_note_store = extern("pcc_gc_note_store", (), c_void)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_void
 )
-pcc_gc_backend4_zpage_register_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_register_owner_payload_span",
-    (c_ptr, c_ptr, c_int64),
-    c_int64,
-)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
+pcc_gc_native_root_bind_range = extern(
+    "pcc_gc_native_root_bind_range", (c_ptr, c_int64), c_ptr
 )
-pcc_gc_scheduler_root_register_handle = extern(
-    "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
-)
-pcc_gc_scheduler_root_unregister_handle = extern(
-    "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
+pcc_gc_native_root_unbind = extern(
+    "pcc_gc_native_root_unbind", (c_ptr,), c_void
 )
 pcc_py_gc_minor_graph_lock = extern(
     "pcc_py_gc_minor_graph_lock", (), c_void
@@ -124,11 +132,10 @@ pcc_py_gc_minor_graph_lock = extern(
 pcc_py_gc_minor_graph_unlock = extern(
     "pcc_py_gc_minor_graph_unlock", (), c_void
 )
-pcc_gc_backend4_retarget_mutator_payload_locked = extern(
-    "pcc_gc_backend4_retarget_mutator_payload_locked",
-    (c_ptr, c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64),
-    c_int64,
-)
+pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
+pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
+pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
+pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
 pcc_gc_retain_plan_prepare_locked = extern(
     "pcc_gc_retain_plan_prepare_locked", (c_ptr, c_ptr), c_ptr
 )
@@ -151,6 +158,7 @@ pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_bytearray_clear = extern("py_bytearray_clear", (c_ptr,), c_void)
 py_obj_load_method = extern("py_obj_load_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_method = extern("py_obj_call_method", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -169,6 +177,17 @@ pcc_gc_pointer_is_managed = extern(
 
 
 def _ptr_can_have_header(o) -> bool:
+    """Whether the Python value ``o`` has a readable header.
+
+    Every caller passes a value it holds (an operation's operand or item),
+    so ``o`` is NULL, a tagged integer or an object: once the debug cache
+    is known off, that is the answer, as _gc0_owner_fast_path's owners and
+    pcc_gc_store_root read headers. PCC_DEBUG_RUNTIME validates a value
+    before reading its header, so it keeps the provenance probe, which was
+    45 of a list.append's 412 instructions and of a list read's 284.
+    """
+    if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) == 0:
+        return ptr_is_null(o) == 0 and is_tagged_int(o) == 0
     return pcc_gc_pointer_is_managed(o) != 0
 
 
@@ -176,6 +195,97 @@ def _ptr_is_list(o) -> bool:
     if not _ptr_can_have_header(o):
         return False
     return load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST
+
+
+def _list_lock(lst) -> None:
+    """Lock ``lst`` for a transaction on its own length, capacity and items.
+
+    pcc_gc_fix_backend sets pcc_gc_list_container_mode before the first
+    object exists: GC0 without the refcount provenance probe takes the
+    list's container lock; the tracing and moving collectors (whose markers
+    and relocation take the graph lock) and the probe (whose checked lease
+    path takes it inside a transaction) keep the graph lock. Every site that
+    reads or writes a list's length, capacity or items goes through
+    _list_lock or pcc_list_lock, so a list keeps one discipline for the
+    process. The flag is read inline here: a mode function was not inlined,
+    and its call and entry poll ran twice per transaction. A container-lock
+    holder takes no other lock, runs no user code, allocates nothing and
+    releases displaced values after unlocking.
+    """
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(lst)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _list_unlock(lst) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(lst)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
+def _list_lock_pair(lst, other) -> None:
+    """Lock ``lst`` and ``other`` for one transaction over both.
+
+    ``other`` may be ``lst`` itself (a self-extend), which takes one lock.
+    """
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock_pair(lst, other)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _list_unlock_pair(lst, other) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock_pair(lst, other)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
+@c_abi_export("pcc_list_lock")
+def pcc_list_lock(lst) -> None:
+    """_list_lock for the modules outside py_list that touch list internals."""
+    _list_lock(lst)
+
+
+@c_abi_export("pcc_list_unlock")
+def pcc_list_unlock(lst) -> None:
+    _list_unlock(lst)
+
+
+def _list_type_ok(lst, code: int) -> bool:
+    """Whether ``lst`` is a list, judged by its type tag alone.
+
+    Another thread changes a shared list's length, capacity and items under
+    the list's lock; read without it they may come from different updates
+    and look inconsistent. _list_is_sane checks them under the lock.
+    """
+    if ptr_is_null(lst) != 0:
+        return False
+    if not _ptr_is_list(lst):
+        _debug_bad_container(lst, code)
+        return False
+    return True
+
+
+def _list_shape_ok(lst, code: int) -> bool:
+    """Whether a list's length, capacity and items agree.
+
+    Read under the list's lock, after _list_type_ok accepted the pointer:
+    _list_is_sane would repeat the type and provenance probe.
+    """
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    capacity: int = load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)
+    if (
+        length < 0
+        or capacity < length
+        or capacity > 134217728
+        or ptr_is_null(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)) != 0
+    ):
+        _debug_bad_container(lst, code)
+        return False
+    return True
 
 
 def _list_is_sane(lst, code: int) -> bool:
@@ -228,25 +338,11 @@ def _int_to_i64_or_zero(o) -> int:
     return py_int_value_i64(o)
 
 
-def _prepare_moving_root(slot, handle_slot) -> int:
-    store_ptr(handle_slot, 0, null())
-    value = load_ptr(slot, 0)
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return 0
-    backend: int = pcc_gc_backend()
-    if backend != 3 and backend != 4:
-        return 0
-    handle = pcc_gc_scheduler_root_register_handle(slot)
-    if ptr_is_null(handle) != 0:
-        return -1
-    store_ptr(handle_slot, 0, handle)
-    value = pcc_gc_load_ptr(null(), slot)
-    store_ptr(slot, 0, value)
-    if ptr_is_null(value) != 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
-        store_ptr(handle_slot, 0, null())
-        return -1
-    return 0
+# This is an actual no-poll entry, not a normal-poll Python shim. Every
+# caller supplies the owning/borrowed role explicitly before publication.
+_prepare_moving_root = extern(
+    "pcc_list_native_prepare_root", (c_ptr, c_ptr, c_int64), c_int64
+)
 
 
 def _reload_moving_root(slot, handle_slot):
@@ -260,72 +356,42 @@ def _reload_moving_root(slot, handle_slot):
 def _finish_moving_root(handle_slot) -> None:
     handle = load_ptr(handle_slot, 0)
     if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
+        pcc_gc_native_root_unbind(handle)
         store_ptr(handle_slot, 0, null())
 
 
 def _grow_if_needed(l, want: int):
-    initial_backend: int = pcc_gc_backend()
-    threads: int = pcc_threads_enabled()
-    capacity: int = 0
-    # Only a threads-off archive can realloc its shared item array without
-    # a synchronized snapshot/revalidation. Threaded GC0 uses the same
-    # replacement-array publication protocol as the tracing backends.
-    if threads == 0:
-        if not _list_is_sane(l, -102):
-            return null()
-        capacity = load_i64(l, PYLISTOBJECT_CAPACITY_OFFSET)
-        if capacity >= want:
-            return l
-    elif not _ptr_is_list(l):
+    # Another carrier may be reading the item array, so growth publishes a
+    # replacement array from a synchronized snapshot and revalidation, on
+    # GC0 as on the tracing backends.
+    if not _ptr_is_list(l):
         _debug_bad_container(l, -102)
         return null()
-    if initial_backend == 0 and threads == 0:
-        cap_fast: int = capacity
-        if cap_fast <= 0:
-            cap_fast = 4
-        while cap_fast < want:
-            if cap_fast > 134217728:
-                return null()
-            cap_fast = cap_fast * 2
-        items_fast = load_ptr(l, PYLISTOBJECT_ITEMS_OFFSET)
-        new_items_fast = realloc(items_fast, cap_fast * 8)
-        if ptr_is_null(new_items_fast) != 0:
-            return null()
-        store_ptr(l, PYLISTOBJECT_ITEMS_OFFSET, new_items_fast)
-        store_i64(l, PYLISTOBJECT_CAPACITY_OFFSET, cap_fast)
-        return l
 
     owner_slot = stack_alloc(8)
     store_ptr(owner_slot, 0, l)
     owner_handle = null()
-    if initial_backend == 3 or initial_backend == 4:
-        owner_handle = pcc_gc_scheduler_root_register_handle(owner_slot)
-        if ptr_is_null(owner_handle) != 0:
-            return null()
 
     # A retry means another mutator changed the list meanwhile, so the loop
     # makes progress; giving up after a fixed count reported a contended
     # growth as an allocation failure.
     while True:
-        pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            break
+        locked = load_ptr(owner_slot, 0)
+        _list_lock(locked)
         if ptr_is_null(owner_handle) == 0:
             l = pcc_gc_load_ptr(null(), owner_slot)
             store_ptr(owner_slot, 0, l)
         old_items = load_ptr(l, PYLISTOBJECT_ITEMS_OFFSET)
         old_capacity: int = load_i64(l, PYLISTOBJECT_CAPACITY_OFFSET)
         old_length: int = load_i64(l, PYLISTOBJECT_LENGTH_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         if ptr_is_null(old_items) != 0 or old_capacity <= 0:
             break
         if old_length < 0 or old_length > old_capacity or old_capacity > 134217728:
             break
         if old_capacity >= want:
             if ptr_is_null(owner_handle) == 0:
-                pcc_gc_scheduler_root_unregister_handle(owner_handle)
+                pcc_gc_native_root_unbind(owner_handle)
             return l
         cap: int = old_capacity
         while cap < want:
@@ -339,11 +405,8 @@ def _grow_if_needed(l, want: int):
         slot_pairs = null()
         # GC0 has no read barrier, relocation or concurrent marking: its
         # owners move to the new array as raw words, with no pair table.
-        if old_length > 0 and initial_backend != 0:
-            slot_pairs = malloc(old_length * 16)
         if (
             ptr_is_null(new_items) != 0
-            or (old_length > 0 and initial_backend != 0 and ptr_is_null(slot_pairs) != 0)
         ):
             free(slot_pairs)
             free(new_items)
@@ -352,32 +415,24 @@ def _grow_if_needed(l, want: int):
         if ptr_is_null(slot_pairs) == 0:
             memset(slot_pairs, 0, old_length * 16)
 
-        pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            free(slot_pairs)
-            free(new_items)
-            break
+        locked = load_ptr(owner_slot, 0)
+        _list_lock(locked)
         if ptr_is_null(owner_handle) == 0:
             l = pcc_gc_load_ptr(null(), owner_slot)
             store_ptr(owner_slot, 0, l)
         if load_i64(l, PYLISTOBJECT_CAPACITY_OFFSET) >= want:
             # Another mutator grew the array far enough.
-            pcc_py_gc_minor_graph_unlock()
+            _list_unlock(locked)
             free(slot_pairs)
             free(new_items)
             if ptr_is_null(owner_handle) == 0:
-                pcc_gc_scheduler_root_unregister_handle(owner_handle)
+                pcc_gc_native_root_unbind(owner_handle)
             return l
         current_length: int = load_i64(l, PYLISTOBJECT_LENGTH_OFFSET)
         if (
-            ptr_eq(load_ptr(l, PYLISTOBJECT_ITEMS_OFFSET), old_items) == 0
-            or load_i64(l, PYLISTOBJECT_CAPACITY_OFFSET) != old_capacity
-            or current_length < 0
-            or current_length > cap
-            or (initial_backend != 0 and current_length > old_length)
+            ptr_eq(load_ptr(l, PYLISTOBJECT_ITEMS_OFFSET), old_items) == 0 or load_i64(l, PYLISTOBJECT_CAPACITY_OFFSET) != old_capacity or current_length < 0 or (current_length > cap)
         ):
-            pcc_py_gc_minor_graph_unlock()
+            _list_unlock(locked)
             free(slot_pairs)
             free(new_items)
             continue
@@ -385,60 +440,31 @@ def _grow_if_needed(l, want: int):
         # snapshot only change the count (the pair table has room for it).
         old_length = current_length
         retargeted: int = 1
-        if initial_backend == 0:
-            # Still GC0 under the lock (checked above).
-            memmove(new_items, old_items, old_length * 8)
-        else:
-            item_index: int = 0
-            while item_index < old_length:
-                old_slot = ptr_add(old_items, item_index * 8)
-                new_slot = ptr_add(new_items, item_index * 8)
-                item = pcc_gc_load_ptr(l, old_slot)
-                store_ptr(new_slot, 0, item)
-                store_ptr(slot_pairs, item_index * 16, old_slot)
-                store_ptr(slot_pairs, item_index * 16 + 8, new_slot)
-                item_index = item_index + 1
-            retargeted = pcc_gc_backend4_retarget_mutator_payload_locked(
-                l,
-                old_items,
-                old_capacity * 8,
-                new_items,
-                cap * 8,
-                slot_pairs,
-                old_length,
-            )
-            if retargeted == 0:
-                pcc_py_gc_minor_graph_unlock()
-                free(slot_pairs)
-                free(new_items)
-                break
-            item_index = 0
-            while item_index < old_length:
-                new_slot = ptr_add(new_items, item_index * 8)
-                pcc_gc_note_slot_write_barrier(
-                    l, new_slot, load_ptr(new_slot, 0)
-                )
-                item_index = item_index + 1
+        # Still GC0 under the lock (checked above).
+        memmove(new_items, old_items, old_length * 8)
+        # The old inline tail remains inside the live list, but it no
+        # longer owns these references. Clear it under the transaction.
+        old_inline: int = ptr_eq(old_items, ptr_add(l, PYLISTOBJECT_SIZE))
         store_ptr(l, PYLISTOBJECT_ITEMS_OFFSET, new_items)
         store_i64(l, PYLISTOBJECT_CAPACITY_OFFSET, cap)
-        if retargeted == 2:
-            pcc_gc_backend4_zpage_register_owner_payload_span(
-                l, new_items, cap * 8
-            )
-        pcc_py_gc_minor_graph_unlock()
-        free(old_items)
+        if old_inline != 0:
+            memset(old_items, 0, 4 * C_POINTER_SIZE)
+        _list_unlock(locked)
+        if old_inline == 0:
+            free(old_items)
         free(slot_pairs)
         if ptr_is_null(owner_handle) == 0:
-            pcc_gc_scheduler_root_unregister_handle(owner_handle)
+            pcc_gc_native_root_unbind(owner_handle)
         return l
 
     if ptr_is_null(owner_handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(owner_handle)
+        pcc_gc_native_root_unbind(owner_handle)
     return null()
 
 
-@c_abi_export("pcc_list_grow_for_mutation")
-def pcc_list_grow_for_mutation(l, want: int):
+@c_abi_export("pcc_list_body_pcc_list_grow_for_mutation")
+def _native_body_pcc_list_grow_for_mutation(_native_inputs, want: int):
+    l = load_ptr(_native_inputs, 0 * 8)
     return _grow_if_needed(l, want)
 
 
@@ -464,91 +490,83 @@ def _normalize_index(i: int, length: int, clip: int) -> int:
 define_global_i32("pcc_list_factory_owned_map", 2)
 
 
-def _list_factory_finish(slots, token: int, success: int):
+def _list_factory_finish(slots, success: int):
     error = ptr_add(slots, 8)
     if success == 0:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("list: out of memory")))
         py_tls_exc_swap_slot(error)
-        if token >= 0:
-            if pcc_gc_foreign_lease_release(slots, token) < 0:
-                pcc_platform_abort()
-                return null()
         pcc_gc_store_root(slots, null())
         py_clear_exception()
         py_tls_exc_swap_slot(error)
-        pcc_gc_frame_leave(slots)
+        pcc_gc_native_frame_unbind_map(slots)
         return null()
-    # Successful construction still owns its address lease and this private
-    # root. The collector cannot relocate the value while that lease lives;
-    # convert it to the terminal pin before releasing the lease. No shared
-    # list mutation or graph transaction is needed for this handoff.
-    value = pcc_gc_load_ptr(null(), slots)
-    prior: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(value)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slots, token) < 0:
-            pcc_platform_abort()
-            return null()
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(slots, prior)
+    # Successful construction owns this private root. The one collector
+    # never moves the value, so the root's owner is taken with no lease or
+    # terminal pin (item 2 (d)). No shared list mutation or graph
+    # transaction is needed for this handoff.
+    pcc_gc_native_frame_unbind_map(slots)
+    return pcc_gc_take_slot(slots)
 
 
-def _list_allocate_unpublished(output, requested: i64, lease_state) -> i64:
+def _list_allocate_unpublished(output, requested: i64) -> i64:
     """Allocate traceable storage in an existing root; defer public tracking.
 
-    lease_state records the token even on failure, so the caller can preserve
-    its exception while retiring the lease and partial owner.
+    On failure the caller preserves its exception while retiring the
+    partial owner.
     """
-    store_i64(lease_state, 0, -1)
-    store_ptr(output, 0, pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, 0))
+    cap: i64 = requested
+    if cap < 4:
+        cap = 4
+    # A nonmoving container can own its initial four slots in the same
+    # allocation. The public header/length/capacity/item-pointer ABI stays
+    # identical; only this fresh owner's payload points at its zero-filled
+    # tail. A future relocating container must continue to use separate
+    # storage until it can retarget this self-relative pointer.
+    inline: int = 0
+    object_size: int = PYLISTOBJECT_SIZE
+    if cap == 4 and load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        inline = 1
+        object_size = object_size + 4 * C_POINTER_SIZE
+    store_ptr(output, 0, pcc_gc_alloc(object_size, PY_TYPE_LIST, 0))
     if ptr_is_null(load_ptr(output, 0)) != 0:
         return -1
     # Initialize the collector-visible shape before the first parking call.
     l = load_ptr(output, 0)
     store_i64(l, PYLISTOBJECT_LENGTH_OFFSET, 0)
-    cap: i64 = requested
-    if cap < 4:
-        cap = 4
     store_ptr(l, PYLISTOBJECT_ITEMS_OFFSET, null())
     store_i64(l, PYLISTOBJECT_CAPACITY_OFFSET, cap)
-    token: i64 = i64(pcc_gc_foreign_lease_acquire(output))
-    store_i64(lease_state, 0, token)
-    if token < 0:
-        return -1
-    l = load_ptr(output, 0)
-    pcc_gc_note_slot_write_barrier(null(), output, l)
+    if inline != 0:
+        # pcc_gc_alloc zeroes the entire requested object extent.
+        store_ptr(l, PYLISTOBJECT_ITEMS_OFFSET, ptr_add(l, PYLISTOBJECT_SIZE))
+        return 0
     stride: i64 = i64(C_POINTER_SIZE)
     items = malloc(cap * stride)
     if ptr_is_null(items):
         return -1
     l = load_ptr(output, 0)
     store_ptr(l, PYLISTOBJECT_ITEMS_OFFSET, items)
-    pcc_gc_backend4_zpage_register_owner_payload_span(l, items, cap * stride)
     return 0
 
 
-@c_abi_export("py_list_new")
-def py_list_new(initial_capacity: int):
+@c_abi_export("pcc_list_body_py_list_new")
+def _native_body_py_list_new(initial_capacity: int):
     if initial_capacity > 134217728:
         _debug_bad_container(null(), -100)
         return null()
     slots = stack_alloc(16)
     memset(slots, 0, 16)
-    pcc_gc_frame_enter(global_addr("pcc_list_factory_owned_map"), slots)
-    lease_state = stack_alloc(C_POINTER_SIZE)
-    status: i64 = _list_allocate_unpublished(slots, i64(initial_capacity), lease_state)
-    token: int = load_i64(lease_state, 0)
+    pcc_gc_native_frame_bind_map(global_addr("pcc_list_factory_owned_map"), slots)
+    status: i64 = _list_allocate_unpublished(slots, i64(initial_capacity))
     if status != 0:
-        return _list_factory_finish(slots, token, 0)
+        return _list_factory_finish(slots, 0)
     l = load_ptr(slots, 0)
     py_gc_track(l)
-    pcc_gc_publish_initialized(l)
-    return _list_factory_finish(slots, token, 1)
+    return _list_factory_finish(slots, 1)
 
 
-@c_abi_export("py_list_from_static_items")
-def py_list_from_static_items(items, count: int):
+@c_abi_export("pcc_list_body_py_list_from_static_items")
+def _native_body_py_list_from_static_items(items, count: int):
     """Build a list from a static ``[i0, i1, ...]`` pointer array.
 
     Same contract as py_dict_from_static_pairs / py_tuple_from_static_items:
@@ -561,41 +579,39 @@ def py_list_from_static_items(items, count: int):
     l = py_list_new(count)
     if ptr_is_null(l):
         return null()
+    list_slot = stack_alloc(8)
+    store_ptr(list_slot, 0, l)
     index: int = 0
     while index < count:
-        py_list_append(l, load_ptr(items, index * 8))
+        py_list_append(load_ptr(list_slot, 0), load_ptr(items, index * 8))
         index = index + 1
-    return l
+    return load_ptr(list_slot, 0)
 
 
 define_global_i32("pcc_list_construction_error_map", 1)
 
 
-def _list_owned_construction_failed(output, token: i64) -> i64:
+def _list_owned_construction_failed(output) -> i64:
     error = stack_alloc(C_POINTER_SIZE)
     store_ptr(error, 0, null())
-    pcc_gc_frame_enter(global_addr("pcc_list_construction_error_map"), error)
+    pcc_gc_native_frame_bind_map(global_addr("pcc_list_construction_error_map"), error)
     if py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("list: out of memory")))
     py_tls_exc_swap_slot(error)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(output, token) < 0:
-            pcc_platform_abort()
-            return -1
     pcc_gc_store_root(output, null())
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_gc_frame_leave(error)
+    pcc_gc_native_frame_unbind_map(error)
     return -1
 
 
-@c_abi_export("py_list_from_owned_roots")
-def py_list_from_owned_roots(sources, count: i64, output) -> i64:
+@c_abi_export("pcc_list_body_py_list_from_owned_roots")
+def _native_body_py_list_from_owned_roots(sources, count: i64, output) -> i64:
     """Consume distinct owning operand roots into a newly allocated list.
 
-    Sources is a stable array of addresses of registered, unleased owning
-    roots. Output is a distinct, registered empty root. The compiler keeps
-    every root registered until this returns. Each consumed source becomes
+    Sources is a stable array of addresses of registered owning roots.
+    Output is a distinct, registered empty root. The compiler keeps every
+    root registered until this returns. Each consumed source becomes
     empty; on failure the caller still owns output and all remaining sources.
     No existing/shared list is admitted by this construction-only interface.
     """
@@ -605,47 +621,48 @@ def py_list_from_owned_roots(sources, count: i64, output) -> i64:
     if ptr_is_null(load_ptr(output, 0)) == 0 or (count > 0 and ptr_is_null(sources) != 0):
         py_runtime_error_if_unset(cstr("py_list_from_owned_roots"), cstr("list construction requires empty output"))
         return -1
-    lease_state = stack_alloc(C_POINTER_SIZE)
-    status: i64 = _list_allocate_unpublished(output, count, lease_state)
-    token: i64 = i64(load_i64(lease_state, 0))
+    status: i64 = _list_allocate_unpublished(output, count)
     if status != 0:
-        return _list_owned_construction_failed(output, token)
+        return _list_owned_construction_failed(output)
     stride: i64 = i64(C_POINTER_SIZE)
+    private_gc0: int = 0
+    if load_i32(global_addr('pcc_gc_list_container_mode'), 0) != 0:
+        private_gc0 = 1
     index: i64 = 0
     while index < count:
         # Reload authoritative roots after the lock's possible parking edge.
         # No raw element pointer crosses a lock release or loop safepoint.
-        pcc_py_gc_minor_graph_lock()
+        # GC0 cannot scan this private owner concurrently. GC1/GC2 can:
+        # their shape and source-root transfer use the marker's container
+        # transaction. Relocating collectors retain their graph transaction.
+        locked = load_ptr(output, 0)
+        if private_gc0 == 0:
+            _list_lock(locked)
         owner = load_ptr(output, 0)
         source = load_ptr(sources, index * stride)
-        value = pcc_gc_resolve_root_slot_unlocked(source, 0)
+        value = load_ptr(source, 0)
+        if private_gc0 == 0:
+            value = pcc_gc_resolve_root_slot_unlocked(source, 0)
         items = load_ptr(owner, PYLISTOBJECT_ITEMS_OFFSET)
         destination = ptr_add(items, index * stride)
-        if pcc_gc_backend() != 0:
-            pcc_gc_note_store()
-        pcc_gc_note_slot_write_barrier(owner, destination, value)
         # Exactly one existing owner moves from source to the new field.
         # The list's published length advances only after that field is valid.
         store_ptr(destination, 0, value)
         store_ptr(source, 0, null())
         store_i64(owner, PYLISTOBJECT_LENGTH_OFFSET, index + 1)
-        pcc_py_gc_minor_graph_unlock()
+        if private_gc0 == 0:
+            _list_unlock(locked)
         index += 1
     # The complete list becomes publicly tracked only after all input owners
     # have moved. Collector-safe partial shape alone is not a privacy proof.
     owner = load_ptr(output, 0)
     py_gc_track(owner)
-    pcc_gc_publish_initialized(owner)
-    if pcc_gc_foreign_lease_release(output, token) < 0:
-        pcc_platform_abort()
-        return -1
     return 0
 
 
-def _append_rooted(lst, item, fresh: int) -> int:
+def _append_rooted(lst, item) -> int:
     """Commit against the current length; prepare capacity outside the lock.
 
-    Both ordinary and fresh-instance appends share the publication protocol.
     Store-plan finish and moving-root teardown happen after unlocking, so
     refcount callbacks and collector bookkeeping cannot run in the commit.
     """
@@ -655,13 +672,13 @@ def _append_rooted(lst, item, fresh: int) -> int:
     item_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(item_slot, 0, item)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
+    if _prepare_moving_root(list_slot, list_handle_slot, 0) != 0:
         return -1
-    if _prepare_moving_root(item_slot, item_handle_slot) != 0:
+    if _prepare_moving_root(item_slot, item_handle_slot, 0) != 0:
         _finish_moving_root(list_handle_slot)
         return -1
     result: int = _append_rooted_slots(
-        list_slot, item_slot, list_handle_slot, item_handle_slot, fresh
+        list_slot, item_slot, list_handle_slot, item_handle_slot
     )
     _finish_moving_root(item_handle_slot)
     _finish_moving_root(list_handle_slot)
@@ -669,7 +686,7 @@ def _append_rooted(lst, item, fresh: int) -> int:
 
 
 def _append_rooted_slots(
-    list_slot, item_slot, list_handle_slot, item_handle_slot, fresh: int,
+    list_slot, item_slot, list_handle_slot, item_handle_slot,
     caller_item_root: int = 0,
 ) -> int:
     """Append through existing authoritative roots without taking them over.
@@ -678,21 +695,17 @@ def _append_rooted_slots(
     caller's address protection across the raw growth entry, just as at the
     public append boundary; item addresses are reloaded under the graph lock.
     """
-    use_store_plan: int = 1
-    if fresh != 0 and pcc_threads_enabled() == 0:
-        use_store_plan = 0
     store_plan = stack_alloc(128)
     result: int = -1
     while True:
-        if use_store_plan != 0:
-            pcc_gc_store_ptr_plan_init(
-                store_plan, load_ptr(list_slot, 0), pcc_gc_backend()
-            )
-        # The graph lock serializes mutations for every threaded backend,
-        # including GC0. Its threads-off implementation is already elided.
-        pcc_py_gc_minor_graph_lock()
+        pcc_gc_store_ptr_plan_init(
+            store_plan, load_ptr(list_slot, 0), pcc_gc_backend()
+        )
+        # The list lock serializes mutations on every backend.
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
         if caller_item_root != 0:
-            # The caller's list lease survives growth. The item stays in its
+            # The caller's list root survives growth. The item stays in its
             # traced owner until this transaction retains it into the list;
             # no raw item address crosses unlock or a growth allocation.
             lst = load_ptr(list_slot, 0)
@@ -704,7 +717,7 @@ def _append_rooted_slots(
             lst = _reload_moving_root(list_slot, list_handle_slot)
             item = _reload_moving_root(item_slot, item_handle_slot)
         if not _list_is_sane(lst, -101):
-            pcc_py_gc_minor_graph_unlock()
+            _list_unlock(locked)
             result = -2
             break
         length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
@@ -713,23 +726,16 @@ def _append_rooted_slots(
             items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
             slot = ptr_add(items, length * 8)
             store_ptr(slot, 0, null())
-            committed: int = 1
-            if use_store_plan != 0:
-                committed = pcc_gc_store_ptr_plan_commit_locked(
-                    store_plan, lst, slot, item
-                )
-            else:
-                # Fresh-instance stores only run here without native threads;
-                # NULL is the prior value, so no finalizer can run here.
-                pcc_gc_store_ptr_fresh_native_instance(lst, slot, item)
+            committed: int = pcc_gc_store_ptr_plan_commit_locked(
+                store_plan, lst, slot, item
+            )
             if committed != 0:
                 store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
-            pcc_py_gc_minor_graph_unlock()
-            if use_store_plan != 0:
-                pcc_gc_store_ptr_plan_finish(store_plan)
+            _list_unlock(locked)
+            pcc_gc_store_ptr_plan_finish(store_plan)
             result = 0
             break
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         # Another mutator may grow or append while this allocation runs.
         # Growth revalidates its snapshot, and the next commit reloads length.
         grown = _grow_if_needed(lst, length + 1)
@@ -739,190 +745,241 @@ def _append_rooted_slots(
     return result
 
 
+def _container_fast_admitted() -> int:
+    """GC0's container transactions also serve the nonmoving count-free GC1/GC2.
+
+    Both keep every list in place under its own container lock. GC0 retains
+    with one atomic add; GC1/GC2 retain by reachability, and their first
+    store shades while a cycle is active (pcc_gc_try_init_ptr_locked).
+    """
+    if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
+        return 0
+    return load_i32(global_addr("pcc_gc_refcount_atomic"), 0)
+
+
+def _append_mode_admitted_locked() -> int:
+    """Admit the atomic initialization once for this locked append transaction."""
+    if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0:
+        return 0
+    if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
+        return 0
+    if (load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0):
+        return 0
+    return 1
+
+
 def _append_existing_capacity_gc0(list_slot, item_slot) -> int:
     """One nonparking transaction for an existing private append position."""
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
-        return 0
-    pcc_py_gc_minor_graph_lock()
-    # Configuration reserves -1 before dropping this lock for a transition.
-    # Recheck the selected backend too: the atomic admission flag is updated
-    # later in that transition, so its pre-lock value is not sufficient.
-    if (load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0
-            or atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0
-            or load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
-        pcc_py_gc_minor_graph_unlock()
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    # Admit once under the lock that also protects length and the new slot.
+    if _append_mode_admitted_locked() == 0:
+        _list_unlock(locked)
         return 0
     # Nonmoving GC0 and the graph lock protect these existing roots and the
     # items buffer. A failed attempt exposes no raw pointer to the caller.
     lst = load_ptr(list_slot, 0)
     if not _list_is_sane(lst, -101):
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         return -2
     if (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0:
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         return 0
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     capacity: int = load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)
     if length >= capacity:
-        pcc_py_gc_minor_graph_unlock()
-        return 0
+        full_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+        _list_unlock(locked)
+        return _append_grow_gc0(list_slot, item_slot, full_items, capacity)
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    result: int = pcc_gc_try_init_ptr_locked(ptr_add(items, length * C_POINTER_SIZE), item_slot)
+    result: int = pcc_gc_init_admitted_ptr_locked(ptr_add(items, length * C_POINTER_SIZE), item_slot)
     if result != 0:
         store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
-    pcc_py_gc_minor_graph_unlock()
+    _list_unlock(locked)
     return result
 
 
-@c_abi_export("py_list_append_from_slots")
-def py_list_append_from_slots(list_slot, item_slot, borrowed_mask: int) -> None:
-    """Borrow stable source slots without adding another root or item lease.
+def _append_grow_gc0(list_slot, item_slot, old_items, old_capacity: int) -> int:
+    """Double a full GC0 list's owner array and take the append with it.
+
+    The general route was four more graph transactions. The new
+    array is allocated outside the lock; the commit rechecks that the list
+    still owns the same array and capacity, copies the owners as raw words
+    (as _grow_if_needed does on GC0), publishes the array and retains the
+    item into the first free position. Any change in between, or a failed
+    retain, leaves the general path, which finds the room or grows again.
+    """
+    if ptr_is_null(old_items) != 0 or old_capacity <= 0 or old_capacity > 67108864:
+        return 0
+    new_capacity: int = old_capacity * 2
+    new_items = malloc(new_capacity * C_POINTER_SIZE)
+    if ptr_is_null(new_items) != 0:
+        return 0
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    if _append_mode_admitted_locked() == 0:
+        _list_unlock(locked)
+        free(new_items)
+        return 0
+    lst = load_ptr(list_slot, 0)
+    if not _list_is_sane(lst, -101):
+        _list_unlock(locked)
+        free(new_items)
+        return -2
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if ((load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0
+            or ptr_eq(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), old_items) == 0
+            or load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) != old_capacity
+            or length < 0 or length > old_capacity):
+        _list_unlock(locked)
+        free(new_items)
+        return 0
+    memmove(new_items, old_items, length * C_POINTER_SIZE)
+    memset(ptr_add(new_items, length * C_POINTER_SIZE), 0, (new_capacity - length) * C_POINTER_SIZE)
+    old_inline: int = ptr_eq(old_items, ptr_add(lst, PYLISTOBJECT_SIZE))
+    store_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET, new_items)
+    store_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET, new_capacity)
+    if old_inline != 0:
+        memset(old_items, 0, 4 * C_POINTER_SIZE)
+    result: int = pcc_gc_init_admitted_ptr_locked(ptr_add(new_items, length * C_POINTER_SIZE), item_slot)
+    if result != 0:
+        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
+    _list_unlock(locked)
+    if old_inline == 0:
+        free(old_items)
+    return result
+
+
+@c_abi_export("pcc_list_body_py_list_append_from_slots")
+def _native_body_py_list_append_from_slots(list_slot, item_slot, borrowed_mask: int) -> None:
+    """Borrow stable source slots without adding another root.
 
     Both source addresses stay valid for the call. They are traced owning or
     unchanged borrowed roots; a compiler-proven permanent item may use a plain
     stack slot. Bit 0/1 records a borrowed list/item, never an exact-type claim.
-    Only the list needs address protection across growth; the item is loaded
-    under the graph lock immediately before the existing retaining commit.
+    The item is loaded under the graph lock immediately before the existing
+    retaining commit; the one collector moves neither across growth.
     """
     if _append_existing_capacity_gc0(list_slot, item_slot) != 0:
-        return
-    token: int = pcc_gc_slot_lease_acquire(list_slot, borrowed_mask & 1)
-    if token < 0:
-        py_runtime_error_if_unset(cstr("py_list_append_from_slots"), cstr("list argument lease failed"))
         return
     item_kind: int = 1
     if (borrowed_mask & 2) != 0:
         item_kind = 2
     result: int = _append_rooted_slots(
-        list_slot, item_slot, null(), null(), 0, item_kind
+        list_slot, item_slot, null(), null(), item_kind
     )
-    if pcc_gc_foreign_lease_release(list_slot, token) < 0:
-        pcc_platform_abort()
-        return
     if result == -1:
         py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
 
 
-@c_abi_export("py_list_append")
-def py_list_append(lst, item) -> None:
+@c_abi_export("pcc_list_body_py_list_append")
+def _native_body_py_list_append(_native_inputs) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
     if ptr_is_null(lst) != 0:
         return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        if not _list_is_sane(lst, -101):
+    # GC0's container-lock transaction, the one compiled appends take. (The
+    # single-thread path that stood here never ran: the runtime is always
+    # threaded.) The caller's references keep both objects alive and GC0
+    # moves nothing, so plain cells can stand in for the operand slots. A
+    # 0 leaves the general path below.
+    if ptr_is_null(item) == 0:
+        cells = stack_alloc(16)
+        store_ptr(cells, 0, lst)
+        store_ptr(cells, 8, item)
+        if _append_existing_capacity_gc0(cells, ptr_add(cells, 8)) != 0:
             return
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_grown = _grow_if_needed(lst, fast_length + 1)
-        if ptr_is_null(fast_grown) != 0:
-            py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
-            return
-        fast_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-        store_ptr(fast_items, fast_length * 8, null())
-        pcc_gc_store_ptr(
-            fast_grown, ptr_add(fast_items, fast_length * 8), item
-        )
-        store_i64(
-            fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_length + 1
-        )
-        return
-    if _append_rooted(lst, item, 0) == -1:
+    if _append_rooted(lst, item) == -1:
         py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
 
 
-@c_abi_export("py_list_append_fresh_native_instance")
-def py_list_append_fresh_native_instance(lst, item) -> None:
-    if ptr_is_null(lst) != 0:
-        return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        if not _list_is_sane(lst, -101):
-            return
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_grown = _grow_if_needed(lst, fast_length + 1)
-        if ptr_is_null(fast_grown) != 0:
-            py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
-            return
-        fast_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-        store_ptr(fast_items, fast_length * 8, null())
-        pcc_gc_store_ptr_fresh_native_instance(
-            fast_grown,
-            ptr_add(fast_items, fast_length * 8),
-            item,
-        )
-        store_i64(
-            fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_length + 1
-        )
-        return
-    if _append_rooted(lst, item, 1) == -1:
-        py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
+@c_abi_export("pcc_list_body_py_list_append_fresh_native_instance")
+def _native_body_py_list_append_fresh_native_instance(_native_inputs) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    py_list_append(lst, item)
 
 
-
-@c_abi_export("py_list_get")
-def py_list_get(lst, i: int):
-    if not _list_is_sane(lst, -103):
+@c_abi_export("pcc_list_body_py_list_get")
+def _native_body_py_list_get(_native_inputs, i: int):
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(lst, -103):
         return null()
-    # Shared list fields can be replaced while a reader acquires its owner.
-    # Threaded GC0 must load and retain under the writer's graph lock.
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_idx: int = _normalize_index(i, fast_length, 0)
-        if fast_idx < 0:
-            return null()
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_value = load_ptr(fast_items, fast_idx * 8)
-        py_incref(fast_value)
-        return fast_value
+    taken = stack_alloc(8)
+    fast = _list_get_gc0(lst, i, 0, taken)
+    if load_i64(taken, 0) != 0:
+        return fast
     return _list_get_owned_rooted(lst, i, 0)
 
 
-@c_abi_export("py_list_getitem")
-def py_list_getitem(lst, i: int):
-    # a[i] subscript: like py_list_get but raises IndexError on out-of-range so
-    # try/except can catch it. Mirrors py_list_getitem in py_list.c; py_list_get
-    # stays non-raising for other callers. Negative indices normalize.
-    if not _list_is_sane(lst, -103):
+@c_abi_export("pcc_list_body_py_list_getitem")
+def _native_body_py_list_getitem(_native_inputs, i: int):
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(lst, -103):
         return null()
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_idx: int = _normalize_index(i, fast_length, 0)
-        if fast_idx < 0:
-            py_raise_owned(py_exc_new(5, cstr("list index out of range")))
-            return null()
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_value = load_ptr(fast_items, fast_idx * 8)
-        py_incref(fast_value)
-        return fast_value
+    taken = stack_alloc(8)
+    fast = _list_get_gc0(lst, i, 1, taken)
+    if load_i64(taken, 0) != 0:
+        return fast
     return _list_get_owned_rooted(lst, i, 1)
+
+
+def _list_get_gc0(lst, i: int, raising: int, taken):
+    """GC0's container-lock read: the owner under the writers' lock.
+
+    Shared list fields can be replaced while a reader acquires its owner,
+    so the item is loaded and retained (one atomic add) under the list's
+    lock, as appends store it. ``taken`` says whether this answered (a value,
+    or an index error); otherwise the general rooted path runs. (The
+    single-thread reads that stood in both callers never ran: the runtime
+    is always threaded.)
+    """
+    store_i64(taken, 0, 0)
+    if _container_fast_admitted() == 0:
+        return null()
+    _list_lock(lst)
+    if (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0:
+        _list_unlock(lst)
+        return null()
+    index: int = _normalize_index(i, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), 0)
+    if index < 0:
+        _list_unlock(lst)
+        store_i64(taken, 0, 1)
+        if raising != 0:
+            py_raise_owned(py_exc_new(5, cstr("list index out of range")))
+        return null()
+    cell = stack_alloc(8)
+    store_ptr(cell, 0, null())
+    source = ptr_add(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), index * C_POINTER_SIZE)
+    if pcc_gc_try_init_ptr_locked(cell, source) == 0:
+        _list_unlock(lst)
+        return null()
+    _list_unlock(lst)
+    store_i64(taken, 0, 1)
+    return load_ptr(cell, 0)
 
 
 def _list_get_owned_rooted(lst, i: int, raising: int):
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return null()
     result_slot = stack_alloc(8)
     store_ptr(result_slot, 0, null())
     result_handle = null()
-    backend: int = pcc_gc_backend()
-    if backend == 3 or backend == 4:
-        # Register an empty slot before reading the NEW element. Registration
-        # itself can park; the first object store happens under the graph lease.
-        result_handle = pcc_gc_scheduler_root_register_handle(result_slot)
-        if ptr_is_null(result_handle) != 0:
-            _finish_moving_root(list_handle_slot)
-            return null()
     retain_plan = stack_alloc(56)
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    if not _list_shape_ok(lst, -103):
+        _list_unlock(locked)
+        if ptr_is_null(result_handle) == 0:
+            pcc_gc_native_root_unbind(result_handle)
+        return null()
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     idx: int = _normalize_index(i, length, 0)
     if idx < 0:
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         if ptr_is_null(result_handle) == 0:
-            pcc_gc_scheduler_root_unregister_handle(result_handle)
-        _finish_moving_root(list_handle_slot)
+            pcc_gc_native_root_unbind(result_handle)
         if raising != 0:
             py_raise_owned(py_exc_new(5, cstr("list index out of range")))
         return null()
@@ -930,263 +987,159 @@ def _list_get_owned_rooted(lst, i: int, raising: int):
     v = pcc_gc_load_ptr(lst, ptr_add(items, idx * 8))
     v = pcc_gc_retain_plan_prepare_locked(retain_plan, v)
     store_ptr(result_slot, 0, v)
-    pcc_py_gc_minor_graph_unlock()
+    _list_unlock(locked)
     pcc_gc_retain_plan_finish(retain_plan)
     if ptr_is_null(result_handle) != 0:
-        # GC0/1/2 cannot relocate; return the retained owner directly.
-        _finish_moving_root(list_handle_slot)
+        # GC0/1/2 cannot relocate, and the count-free GC3/GC4 do not move
+        # what this stack slot holds: return the retained owner directly.
         return v
-    return _list_get_finish(result_slot, result_handle, list_handle_slot)
+    return _list_get_finish(result_slot, result_handle)
 
 
-def _list_get_finish(result_slot, result_handle, list_handle_slot):
-    # Keep the result movable during normal work. Only the final root teardown
-    # needs a short pin, acquired while its address is protected by the lease.
-    pcc_py_gc_minor_graph_lock()
-    result = pcc_gc_load_ptr(null(), result_slot)
-    prior_pin: int = 0
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        prior_pin = load_i32(result, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(result)
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_scheduler_root_unregister_handle(result_handle)
-    _finish_moving_root(list_handle_slot)
-    # No callback/park/refcount change after removing the last result root;
-    # the existing primitive also restores a pin held before this getter.
-    return pcc_gc_take_pinned_slot(result_slot, prior_pin)
+def _list_get_finish(result_slot, result_handle):
+    pcc_gc_native_root_unbind(result_handle)
+    # No callback/park/refcount change after removing the last result root.
+    return pcc_gc_take_slot(result_slot)
 
 
-@c_abi_export("py_list_get_i64")
-def py_list_get_i64(lst, i: int) -> int:
+@c_abi_export("pcc_list_body_py_list_get_i64")
+def _native_body_py_list_get_i64(_native_inputs, i: int) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
     if ptr_is_null(lst) != 0:
         return 0
     # The owning field and its boxed integer can be retired by replacement;
     # growth can also retire the items buffer. Keep conversion inside the
-    # writer's graph transaction whenever native threads are enabled.
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_idx: int = _normalize_index(i, fast_length, 0)
-        if fast_idx < 0:
-            return 0
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        return _int_to_i64_or_zero(load_ptr(fast_items, fast_idx * 8))
+    # writer's transaction.
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return 0
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     idx: int = _normalize_index(i, length, 0)
     if idx < 0:
-        pcc_py_gc_minor_graph_unlock()
-        _finish_moving_root(list_handle_slot)
+        _list_unlock(locked)
         return 0
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     v = pcc_gc_load_ptr(lst, ptr_add(items, idx * 8))
     result: int = _int_to_i64_or_zero(v)
-    pcc_py_gc_minor_graph_unlock()
-    _finish_moving_root(list_handle_slot)
+    _list_unlock(locked)
     return result
 
 
-@c_abi_export("py_list_get_i64_nonnegative")
-def py_list_get_i64_nonnegative(lst, i: int) -> int:
+@c_abi_export("pcc_list_body_py_list_get_i64_nonnegative")
+def _native_body_py_list_get_i64_nonnegative(_native_inputs, i: int) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
     if ptr_is_null(lst) != 0:
         return 0
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        if i < 0 or i >= fast_length:
-            return 0
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        return _int_to_i64_or_zero(load_ptr(fast_items, i * 8))
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return 0
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     if i < 0 or i >= length:
-        pcc_py_gc_minor_graph_unlock()
-        _finish_moving_root(list_handle_slot)
+        _list_unlock(locked)
         return 0
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
     result: int = _int_to_i64_or_zero(v)
-    pcc_py_gc_minor_graph_unlock()
-    _finish_moving_root(list_handle_slot)
+    _list_unlock(locked)
     return result
 
 
 def _list_set_item_transaction(lst, i: int, item) -> int:
-    if not _list_is_sane(lst, -104):
+    if not _list_type_ok(lst, -104):
         return -1
     # The root-copy reader retains the selected owning field under the
     # graph lock. Its writer must use the same transaction so replacement
     # cannot retire that owner between the reader's load and retain.
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_idx: int = _normalize_index(i, fast_length, 0)
-        if fast_idx < 0:
-            return -1
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        pcc_gc_store_ptr(lst, ptr_add(fast_items, fast_idx * 8), item)
-        return 0
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     item_slot = stack_alloc(8)
-    item_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(item_slot, 0, item)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return -1
-    if _prepare_moving_root(item_slot, item_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        return -1
     backend: int = pcc_gc_backend()
     store_plan = stack_alloc(128)
     pcc_gc_store_ptr_plan_init(
         store_plan, load_ptr(list_slot, 0), backend
     )
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
-    item = _reload_moving_root(item_slot, item_handle_slot)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    item = load_ptr(item_slot, 0)
+    length: int = -1
+    if _list_shape_ok(lst, -104):
+        length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     idx: int = _normalize_index(i, length, 0)
-    if idx < 0:
-        pcc_py_gc_minor_graph_unlock()
+    if length < 0 or idx < 0:
+        _list_unlock(locked)
         pcc_gc_store_ptr_plan_finish(store_plan)
-        _finish_moving_root(item_handle_slot)
-        _finish_moving_root(list_handle_slot)
         return -1
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     committed: int = pcc_gc_store_ptr_plan_commit_locked(
         store_plan, lst, ptr_add(items, idx * 8), item
     )
-    pcc_py_gc_minor_graph_unlock()
+    _list_unlock(locked)
     pcc_gc_store_ptr_plan_finish(store_plan)
-    _finish_moving_root(item_handle_slot)
-    _finish_moving_root(list_handle_slot)
     if committed == 0:
         return -1
     return 0
 
 
-@c_abi_export("py_list_set")
-def py_list_set(lst, i: int, item) -> None:
-    # Internal non-raising setter: callers (sort/insert shifts, generator
-    # frames) index within bounds by construction. User-visible subscript
-    # stores go through py_list_setitem below.
+@c_abi_export("pcc_list_body_py_list_set")
+def _native_body_py_list_set(_native_inputs, i: int) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
     _list_set_item_transaction(lst, i, item)
 
 
-@c_abi_export("py_list_get_for_frame")
-def py_list_get_for_frame(lst, i: int):
-    if pcc_gc_backend() == 0:
-        if not _list_is_sane(lst, -103):
-            return null()
-        index: int = _normalize_index(i, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), 0)
-        if index < 0:
-            return null()
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        return pcc_gc_try_take_ptr(lst, ptr_add(items, index * 8))
-    return py_list_get(lst, i)
+@c_abi_export("pcc_list_body_py_list_get_for_frame")
+def _native_body_py_list_get_for_frame(_native_inputs, i: int):
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_is_sane(lst, -103):
+        return null()
+    index: int = _normalize_index(i, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), 0)
+    if index < 0:
+        return null()
+    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+    return pcc_gc_try_take_ptr(lst, ptr_add(items, index * 8))
 
 
-@c_abi_export("py_list_set_from_owned_root")
-def py_list_set_from_owned_root(lst, i: int, source_slot, owned_flag) -> None:
+@c_abi_export("pcc_list_body_py_list_set_from_owned_root")
+def _native_body_py_list_set_from_owned_root(_native_inputs, i: int, source_slot, owned_flag) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
     if ptr_is_null(source_slot) or ptr_is_null(owned_flag):
         return
-    if pcc_gc_backend() == 0:
-        item = load_ptr(source_slot, 0)
-        if (load_i8(owned_flag, 0) & 1) != 0 and _list_is_sane(lst, -104):
-            index: int = _normalize_index(i, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), 0)
-            if index >= 0:
-                items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-                if pcc_gc_try_store_ptr_take(lst, ptr_add(items, index * 8), item) != 0:
-                    store_i8(owned_flag, 0, 0)
-                    return
-        py_list_set(lst, i, item)
-        return
-    py_list_set(lst, i, pcc_gc_load_ptr(null(), source_slot))
+    item = load_ptr(source_slot, 0)
+    if (load_i8(owned_flag, 0) & 1) != 0 and _list_is_sane(lst, -104):
+        index: int = _normalize_index(i, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), 0)
+        if index >= 0:
+            items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+            if pcc_gc_try_store_ptr_take(lst, ptr_add(items, index * 8), item) != 0:
+                store_i8(owned_flag, 0, 0)
+                return
+    py_list_set(lst, i, item)
+    return
 
 
-@c_abi_export("py_list_setitem")
-def py_list_setitem(lst, i: int, item) -> int:
-    # items[i] = v subscript store: like py_list_set but raises IndexError on
-    # out-of-range so try/except can catch it (CPython: "list assignment index
-    # out of range"). Mirrors py_list_setitem in py_list.c; py_list_set stays
-    # non-raising for internal callers. Negative indices normalize.
+@c_abi_export("pcc_list_body_py_list_setitem")
+def _native_body_py_list_setitem(_native_inputs, i: int) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
     if _list_set_item_transaction(lst, i, item) != 0:
         py_raise_owned(py_exc_new(5, cstr("list assignment index out of range")))  # PY_EXC_INDEXERROR
         return -1
     return 0
 
 
-@c_abi_export("py_list_len")
-def py_list_len(lst) -> int:
+@c_abi_export("pcc_list_body_py_list_len")
+def _native_body_py_list_len(_native_inputs) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
     if ptr_is_null(lst) != 0:
         return 0
-    if pcc_gc_backend() == 0:
-        return load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
-    store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return 0
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    pcc_py_gc_minor_graph_unlock()
-    _finish_moving_root(list_handle_slot)
-    return length
-
-
-def _append_snapshot_items(
-    out_slot, source, source_length: int, repeat_count: int
-) -> int:
-    if ptr_is_null(out_slot) != 0:
-        return -1
-    if ptr_is_null(load_ptr(out_slot, 0)) != 0 or ptr_is_null(source) != 0:
-        return -1
-    out_handle_slot = stack_alloc(8)
-    source_slot = stack_alloc(8)
-    source_handle_slot = stack_alloc(8)
-    store_ptr(source_slot, 0, source)
-    if _prepare_moving_root(out_slot, out_handle_slot) != 0:
-        return -1
-    if _prepare_moving_root(source_slot, source_handle_slot) != 0:
-        _finish_moving_root(out_handle_slot)
-        return -1
-    repeat: int = 0
-    while repeat < repeat_count:
-        i: int = 0
-        while i < source_length:
-            source = _reload_moving_root(source_slot, source_handle_slot)
-            out = _reload_moving_root(out_slot, out_handle_slot)
-            value = py_list_get(source, i)
-            if ptr_is_null(value) != 0:
-                _finish_moving_root(source_handle_slot)
-                _finish_moving_root(out_handle_slot)
-                return -1
-            py_list_append(out, value)
-            py_decref(value)
-            if py_err_occurred() != 0:
-                out = _reload_moving_root(out_slot, out_handle_slot)
-                store_ptr(out_slot, 0, out)
-                _finish_moving_root(source_handle_slot)
-                _finish_moving_root(out_handle_slot)
-                return -1
-            i = i + 1
-        repeat = repeat + 1
-    out = _reload_moving_root(out_slot, out_handle_slot)
-    store_ptr(out_slot, 0, out)
-    _finish_moving_root(source_handle_slot)
-    _finish_moving_root(out_handle_slot)
-    return 0
+    # A list that cannot move while this thread runs: its length is one
+    # word.
+    return load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
 
 
 _LIST_CONCAT_LEFT = 0
@@ -1197,217 +1150,143 @@ _LIST_CONCAT_ERROR = 4
 _LIST_CONCAT_SLOT_COUNT = 5
 
 
-def _list_concat_pin_value(value) -> int:
-    prior_pin: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior_pin = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    return prior_pin
+def _list_concat_gc0(a, b):
+    """a + b as one transaction over both lists (GC0).
 
-
-def _list_concat_pin_slot(slot) -> int:
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    store_ptr(slot, 0, value)
-    prior_pin: int = _list_concat_pin_value(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior_pin
-
-
-def _list_concat_restore_slot(slot, prior_pin: int) -> None:
-    store_ptr(slot, 0, pcc_gc_take_pinned_slot(slot, prior_pin))
-
-
-def _list_concat_release_slot(slot) -> None:
-    prior_pin: int = _list_concat_pin_slot(slot)
-    py_decref(pcc_gc_take_pinned_slot(slot, prior_pin))
-
-
-def _list_concat_fill(slots, handles) -> int:
-    left_slot = ptr_add(slots, _LIST_CONCAT_LEFT * C_POINTER_SIZE)
-    right_slot = ptr_add(slots, _LIST_CONCAT_RIGHT * C_POINTER_SIZE)
-    result_slot = ptr_add(slots, _LIST_CONCAT_RESULT * C_POINTER_SIZE)
-    item_slot = ptr_add(slots, _LIST_CONCAT_ITEM * C_POINTER_SIZE)
-    result_handle_slot = ptr_add(handles, _LIST_CONCAT_RESULT * C_POINTER_SIZE)
-    item_handle_slot = ptr_add(handles, _LIST_CONCAT_ITEM * C_POINTER_SIZE)
-    left_length: int = load_i64(pcc_gc_load_ptr(null(), left_slot), PYLISTOBJECT_LENGTH_OFFSET)
-    right_length: int = load_i64(pcc_gc_load_ptr(null(), right_slot), PYLISTOBJECT_LENGTH_OFFSET)
-    store_ptr(result_slot, 0, py_list_new(left_length + right_length))
-    if ptr_is_null(load_ptr(result_slot, 0)):
-        if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(19, cstr("list concat: out of memory")))
-        return 0
-    position: int = 0
-    while position < left_length + right_length:
-        source_slot = left_slot
-        source_index: int = position
-        if position >= left_length:
-            source_slot = right_slot
-            source_index = position - left_length
-        source_pin: int = _list_concat_pin_slot(source_slot)
-        # The getter returns a new owner; publish it before restoring the
-        # borrowed source pin or polling errors.
-        store_ptr(item_slot, 0, py_list_get(load_ptr(source_slot, 0), source_index))
-        _list_concat_restore_slot(source_slot, source_pin)
-        if ptr_is_null(load_ptr(item_slot, 0)) or py_err_occurred() != 0:
+    The new list is private: its room is allocated before locking and
+    rechecked under the locks, and lists that grew meanwhile are copied
+    again at their new lengths.
+    """
+    want: int = 4
+    out = null()
+    done: int = 0
+    while done == 0:
+        out = py_list_new(want)
+        if ptr_is_null(out):
             if py_err_occurred() == 0:
-                py_raise_owned(py_exc_new(7, cstr("list changed during concatenation")))
-            return 0
-        result_pin: int = _list_concat_pin_slot(result_slot)
-        # The item is already owned by this registered root. Pass that root
-        # to the shared append transaction, which reloads after lock waits,
-        # instead of pinning a raw item and constructing another root pair.
-        appended: int = _append_rooted_slots(
-            result_slot, item_slot, result_handle_slot, item_handle_slot, 0
-        )
-        if appended == -1:
-            py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
-        _list_concat_restore_slot(result_slot, result_pin)
-        if py_err_occurred() != 0:
-            return 0
-        _list_concat_release_slot(item_slot)
-        position = position + 1
-    return 1
-
-
-@c_abi_export("py_list_concat")
-def py_list_concat(a, b):
-    if not _list_is_sane(a, -106):
-        return null()
-    if not _list_is_sane(b, -106):
-        return null()
-    slots = stack_alloc(_LIST_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_LIST_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(slots, 0, _LIST_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(handles, 0, _LIST_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    left_slot = ptr_add(slots, _LIST_CONCAT_LEFT * C_POINTER_SIZE)
-    right_slot = ptr_add(slots, _LIST_CONCAT_RIGHT * C_POINTER_SIZE)
-    result_slot = ptr_add(slots, _LIST_CONCAT_RESULT * C_POINTER_SIZE)
-    item_slot = ptr_add(slots, _LIST_CONCAT_ITEM * C_POINTER_SIZE)
-    error_slot = ptr_add(slots, _LIST_CONCAT_ERROR * C_POINTER_SIZE)
-    store_ptr(left_slot, 0, a)
-    store_ptr(right_slot, 0, b)
-    left_pin: int = _list_concat_pin_value(a)
-    right_pin: int = _list_concat_pin_value(b)
-    if ptr_eq(a, b):
-        right_pin = left_pin
-    count: int = 0
-    while count < _LIST_CONCAT_SLOT_COUNT:
-        handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * C_POINTER_SIZE))
-        if ptr_is_null(handle):
-            while count > 0:
-                count = count - 1
-                pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-            _list_concat_restore_slot(left_slot, left_pin)
-            _list_concat_restore_slot(right_slot, right_pin)
-            py_raise_owned(py_exc_new(19, cstr("list concat: root allocation failed")))
+                py_raise_owned(py_exc_new(19, cstr("list concat: out of memory")))
             return null()
-        store_ptr(handles, count * C_POINTER_SIZE, handle)
-        count = count + 1
-    _list_concat_restore_slot(left_slot, left_pin)
-    _list_concat_restore_slot(right_slot, right_pin)
-    success: int = _list_concat_fill(slots, handles)
-    if success == 0:
-        store_ptr(error_slot, 0, py_current_exception())
-        error_pin: int = _list_concat_pin_slot(error_slot)
-        py_incref(load_ptr(error_slot, 0))
-        py_clear_exception()
-        _list_concat_restore_slot(error_slot, error_pin)
-        _list_concat_release_slot(item_slot)
-        _list_concat_release_slot(result_slot)
-        py_clear_exception()
-        result_slot = error_slot
-    result_pin: int = _list_concat_pin_slot(result_slot)
-    while count > 0:
-        count = count - 1
-        pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-    result = pcc_gc_take_pinned_slot(result_slot, result_pin)
-    if success == 0:
-        if ptr_is_null(result) == 0:
-            py_raise_owned(result)
-        return null()
-    return result
-
-
-@c_abi_export("py_list_copy")
-def py_list_copy(src):
-    # list.copy() — shallow copy: fresh list, same elements (element refs
-    # shared with the source, incref'd once each). Mirrors py_list_copy in
-    # py_list.c. Empty source -> fresh empty list.
-    if not _list_is_sane(src, -106):
-        return null()
-    n: int = load_i64(src, PYLISTOBJECT_LENGTH_OFFSET)
-    cap_hint: int = n
-    if cap_hint <= 0:
-        cap_hint = 4
-    out = py_list_new(cap_hint)
-    if ptr_is_null(out):
-        return null()
-    if pcc_gc_backend() != 0:
-        out_slot = stack_alloc(8)
-        store_ptr(out_slot, 0, out)
-        if _append_snapshot_items(out_slot, src, n, 1) != 0:
-            py_decref(load_ptr(out_slot, 0))
+        _list_lock_pair(a, b)
+        if not _list_shape_ok(a, -106) or not _list_shape_ok(b, -106):
+            _list_unlock_pair(a, b)
+            py_decref(out)
             return null()
-        return load_ptr(out_slot, 0)
-    out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-    src_items = load_ptr(src, PYLISTOBJECT_ITEMS_OFFSET)
-    i: int = 0
-    while i < n:
-        v = pcc_gc_load_ptr(src, ptr_add(src_items, i * 8))
-        py_incref(v)
-        store_ptr(out_items, i * 8, v)
-        i = i + 1
-    store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, n)
+        left: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
+        right: int = load_i64(b, PYLISTOBJECT_LENGTH_OFFSET)
+        if left + right <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
+            out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
+            items = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
+            index: int = 0
+            while index < left:
+                value = pcc_gc_load_ptr(a, ptr_add(items, index * 8))
+                py_incref(value)
+                store_ptr(out_items, index * 8, value)
+                index = index + 1
+            items = load_ptr(b, PYLISTOBJECT_ITEMS_OFFSET)
+            index = 0
+            while index < right:
+                value = pcc_gc_load_ptr(b, ptr_add(items, index * 8))
+                py_incref(value)
+                store_ptr(out_items, (left + index) * 8, value)
+                index = index + 1
+            store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, left + right)
+            done = 1
+        want = left + right
+        _list_unlock_pair(a, b)
+        if done == 0:
+            py_decref(out)
     return out
 
 
-@c_abi_export("py_list_repeat")
-def py_list_repeat(src, count: int):
-    if not _list_is_sane(src, -107):
+@c_abi_export("pcc_list_body_py_list_concat")
+def _native_body_py_list_concat(_native_inputs):
+    a = load_ptr(_native_inputs, 0 * 8)
+    b = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(a, -106) or not _list_type_ok(b, -106):
         return null()
-    sl: int = load_i64(src, PYLISTOBJECT_LENGTH_OFFSET)
+    return _list_concat_gc0(a, b)
+
+
+def _list_snapshot_gc0(src, repeat_count: int, code: int):
+    """A new list holding ``src``'s items ``repeat_count`` times (GC0).
+
+    One transaction on the source copies a consistent snapshot. The new list
+    stays private until returned and needs no lock; its room is allocated
+    before locking (an allocation can collect) and rechecked under the lock,
+    so a source that grew meanwhile is copied again at its new length. A
+    result longer than a list can hold raises MemoryError, as CPython does.
+    """
+    want: int = 0
+    out = null()
+    done: int = 0
+    while done == 0:
+        room: int = want
+        if room <= 0:
+            room = 4
+        out = py_list_new(room)
+        if ptr_is_null(out):
+            return null()
+        locked = src
+        _list_lock(locked)
+        if not _list_shape_ok(src, code):
+            _list_unlock(locked)
+            py_decref(out)
+            return null()
+        length: int = load_i64(src, PYLISTOBJECT_LENGTH_OFFSET)
+        total: int = 0
+        if length > 0 and repeat_count > 0:
+            if repeat_count > 134217728 // length:
+                total = -1
+            else:
+                total = length * repeat_count
+        if total >= 0 and total <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
+            out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
+            src_items = load_ptr(src, PYLISTOBJECT_ITEMS_OFFSET)
+            position: int = 0
+            k: int = 0
+            while k < repeat_count and length > 0:
+                i: int = 0
+                while i < length:
+                    value = pcc_gc_load_ptr(src, ptr_add(src_items, i * 8))
+                    py_incref(value)
+                    store_ptr(out_items, position * 8, value)
+                    position = position + 1
+                    i = i + 1
+                k = k + 1
+            store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, total)
+            done = 1
+        want = total
+        _list_unlock(locked)
+        if done == 0:
+            py_decref(out)
+            if want < 0:
+                py_raise_owned(py_exc_new(19, cstr("list repeat: out of memory")))  # PY_EXC_MEMORYERROR
+                return null()
+    return out
+
+
+@c_abi_export("pcc_list_body_py_list_copy")
+def _native_body_py_list_copy(_native_inputs):
+    src = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(src, -106):
+        return null()
+    return _list_snapshot_gc0(src, 1, -106)
+
+
+@c_abi_export("pcc_list_body_py_list_repeat")
+def _native_body_py_list_repeat(_native_inputs, count: int):
+    src = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(src, -107):
+        return null()
     real_count: int = count
     if real_count < 0:
         real_count = 0
-    out_len: int = sl * real_count
-    cap_hint: int = out_len
-    if cap_hint <= 0:
-        cap_hint = 4
-    out = py_list_new(cap_hint)
-    if ptr_is_null(out):
-        return null()
-    if pcc_gc_backend() != 0:
-        out_slot = stack_alloc(8)
-        store_ptr(out_slot, 0, out)
-        if _append_snapshot_items(
-            out_slot, src, sl, real_count
-        ) != 0:
-            py_decref(load_ptr(out_slot, 0))
-            return null()
-        return load_ptr(out_slot, 0)
-    out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-    src_items = load_ptr(src, PYLISTOBJECT_ITEMS_OFFSET)
-    pos: int = 0
-    k: int = 0
-    while k < real_count:
-        i: int = 0
-        while i < sl:
-            v = pcc_gc_load_ptr(src, ptr_add(src_items, i * 8))
-            py_incref(v)
-            store_ptr(out_items, pos * 8, v)
-            pos = pos + 1
-            i = i + 1
-        k = k + 1
-    store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, out_len)
-    return out
+    return _list_snapshot_gc0(src, real_count, -107)
 
 
 def _list_eq_at_callback(
     list_slot,
-    list_handle_slot,
     query_slot,
-    query_handle_slot,
     candidate_slot,
     index: int,
     keep_equal: int = 0,
@@ -1415,20 +1294,21 @@ def _list_eq_at_callback(
     # With keep_equal, an equal candidate stays retained in candidate_slot
     # for the caller; every other outcome releases it here.
     retain_plan = stack_alloc(56)
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     if index < 0 or index >= length:
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
         return 2
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     candidate = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
     candidate = pcc_gc_retain_plan_prepare_locked(retain_plan, candidate)
     store_ptr(candidate_slot, 0, candidate)
-    pcc_py_gc_minor_graph_unlock()
+    _list_unlock(locked)
     pcc_gc_retain_plan_finish(retain_plan)
 
-    query = _reload_moving_root(query_slot, query_handle_slot)
+    query = load_ptr(query_slot, 0)
     equal: int = py_obj_eq(load_ptr(candidate_slot, 0), query)
     had_error: int = py_err_occurred()
 
@@ -1445,142 +1325,110 @@ def _list_eq_at_callback(
     return 0
 
 
+def _list_scan_simple_locked(
+    list_slot, query_slot,
+    start: int, stop: int, index_slot,
+) -> int:
+    """Compare from ``start`` while no callback can decide, in one transaction.
+
+    Returns 1 with the first equal element's index in index_slot, 2 with the
+    index of the first element whose comparison may run a callback (the
+    caller compares it through the per-element protocol), 0 when no element
+    before ``stop`` (the end when negative) is equal, or -1 when the list
+    fails its sanity check.
+    """
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    if not _list_shape_ok(lst, -108):
+        _list_unlock(locked)
+        return -1
+    query = load_ptr(query_slot, 0)
+    query_kind: int = 0
+    if is_tagged_int(query) != 0:
+        query_kind = 1
+    elif ptr_is_null(query) == 0 and _type_of(query) == PY_TYPE_STR:
+        query_kind = 2
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if stop >= 0 and stop < length:
+        length = stop
+    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+    result: int = 0
+    index: int = start
+    while result == 0 and index < length:
+        verdict: int = _list_simple_eq(
+            pcc_gc_load_ptr(lst, ptr_add(items, index * 8)), query, query_kind
+        )
+        if verdict != 0:
+            result = 1 if verdict > 0 else 2
+        else:
+            index = index + 1
+    _list_unlock(locked)
+    store_i64(index_slot, 0, index)
+    return result
+
+
 def _list_equality_scan(
     lst, item, start: int, stop: int, mode: int
 ) -> int:
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     query_slot = stack_alloc(8)
-    query_handle_slot = stack_alloc(8)
     candidate_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(query_slot, 0, item)
     store_ptr(candidate_slot, 0, null())
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return -1 if mode == 1 else 0
-    if _prepare_moving_root(query_slot, query_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        return -1 if mode == 1 else 0
-    candidate_handle = pcc_gc_scheduler_root_register_handle(candidate_slot)
+    candidate_handle = pcc_gc_native_root_bind_range(candidate_slot, 1)
     if ptr_is_null(candidate_handle) != 0:
-        _finish_moving_root(query_handle_slot)
-        _finish_moving_root(list_handle_slot)
         return -1 if mode == 1 else 0
+    index_slot = stack_alloc(8)
     index: int = start
     total: int = 0
     while stop < 0 or index < stop:
-        compared: int = _list_eq_at_callback(
-            list_slot,
-            list_handle_slot,
-            query_slot,
-            query_handle_slot,
-            candidate_slot,
-            index,
+        # Elements no callback can compare are scanned in one transaction;
+        # the first that needs one is retained and compared after unlocking.
+        simple: int = _list_scan_simple_locked(
+            list_slot, query_slot,
+            index, stop, index_slot,
         )
+        compared: int = 2
+        if simple == 1:
+            index = load_i64(index_slot, 0)
+            compared = 1
+        elif simple == 2:
+            index = load_i64(index_slot, 0)
+            compared = _list_eq_at_callback(
+                list_slot,
+                query_slot,
+                candidate_slot,
+                index,
+            )
         if compared < 0:
-            pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-            _finish_moving_root(query_handle_slot)
-            _finish_moving_root(list_handle_slot)
+            pcc_gc_native_root_unbind(candidate_handle)
             return -1 if mode == 1 else 0
         if compared == 2:
             break
         if compared == 1:
             if mode == 0:
-                pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-                _finish_moving_root(query_handle_slot)
-                _finish_moving_root(list_handle_slot)
+                pcc_gc_native_root_unbind(candidate_handle)
                 return 1
             if mode == 1:
-                pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-                _finish_moving_root(query_handle_slot)
-                _finish_moving_root(list_handle_slot)
+                pcc_gc_native_root_unbind(candidate_handle)
                 return index
             total = total + 1
         index = index + 1
-    pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-    _finish_moving_root(query_handle_slot)
-    _finish_moving_root(list_handle_slot)
+    pcc_gc_native_root_unbind(candidate_handle)
     if mode == 1:
         return -1
     return total
 
 
-@c_abi_export("py_list_contains")
-def py_list_contains(lst, item) -> int:
-    if not _list_is_sane(lst, -108):
+@c_abi_export("pcc_list_body_py_list_contains")
+def _native_body_py_list_contains(_native_inputs) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(lst, -108):
         return 0
-    if pcc_gc_backend() != 0:
-        return _list_equality_scan(lst, item, 0, -1, 0)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    i: int = 0
-    while i < length:
-        v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        equal: int = py_obj_eq(v, item)
-        if py_err_occurred() != 0:
-            return 0
-        if equal != 0:
-            return 1
-        i = i + 1
-    return 0
-
-
-def _push_to_list(out, v):
-    # Helper: append v to out with grow-check; return canonical out or NULL.
-    if not _list_is_sane(out, -109):
-        return null()
-    if pcc_gc_backend() == 0:
-        fast_length: int = load_i64(out, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_grown = _grow_if_needed(out, fast_length + 1)
-        if ptr_is_null(fast_grown) != 0:
-            return null()
-        fast_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-        store_ptr(fast_items, fast_length * 8, null())
-        pcc_gc_store_ptr(
-            fast_grown, ptr_add(fast_items, fast_length * 8), v
-        )
-        store_i64(
-            fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_length + 1
-        )
-        return fast_grown
-    out_slot = stack_alloc(8)
-    out_handle_slot = stack_alloc(8)
-    value_slot = stack_alloc(8)
-    value_handle_slot = stack_alloc(8)
-    store_ptr(out_slot, 0, out)
-    store_ptr(value_slot, 0, v)
-    if _prepare_moving_root(out_slot, out_handle_slot) != 0:
-        return null()
-    if _prepare_moving_root(value_slot, value_handle_slot) != 0:
-        _finish_moving_root(out_handle_slot)
-        return null()
-    out = _reload_moving_root(out_slot, out_handle_slot)
-    out_len: int = load_i64(out, PYLISTOBJECT_LENGTH_OFFSET)
-    grown = _grow_if_needed(out, out_len + 1)
-    if ptr_is_null(grown) != 0:
-        _finish_moving_root(value_handle_slot)
-        _finish_moving_root(out_handle_slot)
-        return null()
-    store_ptr(out_slot, 0, grown)
-    store_plan = stack_alloc(128)
-    pcc_gc_store_ptr_plan_init(
-        store_plan, load_ptr(out_slot, 0), pcc_gc_backend()
-    )
-    pcc_py_gc_minor_graph_lock()
-    out = _reload_moving_root(out_slot, out_handle_slot)
-    v = _reload_moving_root(value_slot, value_handle_slot)
-    out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-    store_ptr(out_items, out_len * 8, null())
-    committed: int = pcc_gc_store_ptr_plan_commit_locked(
-        store_plan, out, ptr_add(out_items, out_len * 8), v
-    )
-    if committed != 0:
-        store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, out_len + 1)
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_store_ptr_plan_finish(store_plan)
-    _finish_moving_root(value_handle_slot)
-    _finish_moving_root(out_handle_slot)
-    return out
+    return _list_equality_scan(lst, item, 0, -1, 0)
 
 
 def _seq_len(seq) -> int:
@@ -1628,42 +1476,6 @@ def _slice_count(lo: int, hi: int, step: int) -> int:
             n = n + 1
             i = i + step
     return n
-
-
-def _list_delete_index(lst, idx: int) -> None:
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    slot = ptr_add(items, idx * 8)
-    old = pcc_gc_load_ptr(lst, slot)
-    store_ptr(items, idx * 8, null())
-    if ptr_is_null(old) == 0:
-        py_decref(old)
-    if idx < length - 1:
-        src = ptr_add(items, (idx + 1) * 8)
-        dst = ptr_add(items, idx * 8)
-        memmove(dst, src, (length - idx - 1) * 8)
-    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
-
-
-def _list_delete_range(lst, lo: int, hi: int) -> int:
-    if hi <= lo:
-        return 0
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    i: int = lo
-    while i < hi:
-        slot = ptr_add(items, i * 8)
-        old = pcc_gc_load_ptr(lst, slot)
-        store_ptr(items, i * 8, null())
-        if ptr_is_null(old) == 0:
-            py_decref(old)
-        i = i + 1
-    if hi < length:
-        src = ptr_add(items, hi * 8)
-        dst = ptr_add(items, lo * 8)
-        memmove(dst, src, (length - hi) * 8)
-    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - (hi - lo))
-    return 0
 
 
 def _normalize_delete_slice_scalars(
@@ -1728,163 +1540,104 @@ def py_raise_zero_slice_step() -> None:
         py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))
 
 
-@c_abi_export("py_list_slice")
-def py_list_slice(lst, lo, hi, step):
-    if not _list_is_sane(lst, -110):
-        return null()
-    source_slot = stack_alloc(8)
-    source_handle_slot = stack_alloc(8)
-    store_ptr(source_slot, 0, lst)
-    if _prepare_moving_root(source_slot, source_handle_slot) != 0:
-        return null()
-    lst = _reload_moving_root(source_slot, source_handle_slot)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+def _list_slice_gc0(lst, lo, hi, step):
+    """lst[lo:hi:step] as one transaction on the source (GC0).
 
+    The bounds are converted first, since __index__ may run Python code that
+    changes the list; under the lock they are adjusted to the length the
+    copy sees, as CPython adjusts them to the size after conversion. The new
+    list is private: its room is allocated before locking and rechecked
+    under the lock.
+    """
     step_v: int = 1
     if _is_none_or_null(step) == 0:
         step_v = py_obj_index_i64(step)
         if py_err_occurred() != 0:
-            _finish_moving_root(source_handle_slot)
             return null()
         if step_v == 0:
-            _finish_moving_root(source_handle_slot)
             py_raise_zero_slice_step()
             return null()
-
-    lo_v: int = 0
-    hi_v: int = length
-    if step_v > 0:
-        if _is_none_or_null(lo) != 0:
-            lo_v = 0
-        else:
-            lo_v = py_obj_index_i64(lo)
-            if py_err_occurred() != 0:
-                _finish_moving_root(source_handle_slot)
-                return null()
-        if _is_none_or_null(hi) != 0:
-            hi_v = length
-        else:
-            hi_v = py_obj_index_i64(hi)
-            if py_err_occurred() != 0:
-                _finish_moving_root(source_handle_slot)
-                return null()
-    else:
-        if _is_none_or_null(lo) != 0:
-            lo_v = length - 1
-        else:
-            lo_v = py_obj_index_i64(lo)
-            if py_err_occurred() != 0:
-                _finish_moving_root(source_handle_slot)
-                return null()
-        if _is_none_or_null(hi) != 0:
-            hi_v = -1
-        else:
-            hi_v = py_obj_index_i64(hi)
-            if py_err_occurred() != 0:
-                _finish_moving_root(source_handle_slot)
-                return null()
-
-    if step_v > 0:
-        if lo_v < 0:
-            lo_v = lo_v + length
-            if lo_v < 0:
-                lo_v = 0
-        if lo_v > length:
-            lo_v = length
-        if hi_v < 0:
-            hi_v = hi_v + length
-            if hi_v < 0:
-                hi_v = 0
-        if hi_v > length:
-            hi_v = length
-    else:
-        if lo_v < 0:
-            lo_v = lo_v + length
-            if lo_v < 0:
-                lo_v = -1
-        if lo_v >= length:
-            lo_v = length - 1
-        if hi_v < 0:
-            if _is_none_or_null(hi) != 0:
-                hi_v = -1
-            else:
-                hi_v = hi_v + length
-                if hi_v < 0:
-                    hi_v = -1
-        if hi_v >= length:
-            hi_v = length - 1
-
-    out = py_list_new(4)
-    if ptr_is_null(out):
-        _finish_moving_root(source_handle_slot)
-        return null()
-
-    if step_v > 0:
-        i: int = lo_v
-        while i < hi_v:
-            lst = _reload_moving_root(source_slot, source_handle_slot)
+    lo_none: int = _is_none_or_null(lo)
+    hi_none: int = _is_none_or_null(hi)
+    raw_lo: int = 0
+    raw_hi: int = 0
+    if lo_none == 0:
+        raw_lo = py_obj_index_i64(lo)
+        if py_err_occurred() != 0:
+            return null()
+    if hi_none == 0:
+        raw_hi = py_obj_index_i64(hi)
+        if py_err_occurred() != 0:
+            return null()
+    bounds = stack_alloc(16)
+    want: int = 4
+    out = null()
+    done: int = 0
+    while done == 0:
+        out = py_list_new(want)
+        if ptr_is_null(out):
+            return null()
+        locked = lst
+        _list_lock(locked)
+        if not _list_shape_ok(lst, -110):
+            _list_unlock(locked)
+            py_decref(out)
+            return null()
+        length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+        _normalize_delete_slice_scalars(
+            lo_none, hi_none, raw_lo, raw_hi, step_v, length,
+            bounds, ptr_add(bounds, 8),
+        )
+        index: int = load_i64(bounds, 0)
+        count: int = _slice_count(index, load_i64(bounds, 8), step_v)
+        if count <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
             items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-            v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-            grown_out = _push_to_list(out, v)
-            if ptr_is_null(grown_out) != 0:
-                py_decref(out)
-                _finish_moving_root(source_handle_slot)
-                return null()
-            out = grown_out
-            i = i + step_v
-    else:
-        i: int = lo_v
-        while i > hi_v:
-            if i < 0 or i >= length:
-                # break loop
-                hi_v = i  # force exit
-            else:
-                lst = _reload_moving_root(source_slot, source_handle_slot)
-                items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-                v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-                grown_out = _push_to_list(out, v)
-                if ptr_is_null(grown_out) != 0:
-                    py_decref(out)
-                    _finish_moving_root(source_handle_slot)
-                    return null()
-                out = grown_out
-                i = i + step_v
-    _finish_moving_root(source_handle_slot)
+            out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
+            n: int = 0
+            while n < count:
+                value = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
+                py_incref(value)
+                store_ptr(out_items, n * 8, value)
+                index = index + step_v
+                n = n + 1
+            store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, count)
+            done = 1
+        want = count
+        _list_unlock(locked)
+        if done == 0:
+            py_decref(out)
     return out
 
 
-@c_abi_export("py_list_del_slice")
-def py_list_del_slice(lst, lo, hi, step) -> int:
-    if not _list_is_sane(lst, -112):
+@c_abi_export("pcc_list_body_py_list_slice")
+def _native_body_py_list_slice(_native_inputs):
+    lst = load_ptr(_native_inputs, 0 * 8)
+    lo = load_ptr(_native_inputs, 1 * 8)
+    hi = load_ptr(_native_inputs, 2 * 8)
+    step = load_ptr(_native_inputs, 3 * 8)
+    if not _list_type_ok(lst, -110):
+        return null()
+    return _list_slice_gc0(lst, lo, hi, step)
+
+
+@c_abi_export("pcc_list_body_py_list_del_slice")
+def _native_body_py_list_del_slice(_native_inputs) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    lo = load_ptr(_native_inputs, 1 * 8)
+    hi = load_ptr(_native_inputs, 2 * 8)
+    step = load_ptr(_native_inputs, 3 * 8)
+    if not _list_type_ok(lst, -112):
         return -1
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     lo_slot = stack_alloc(8)
-    lo_handle_slot = stack_alloc(8)
     hi_slot = stack_alloc(8)
-    hi_handle_slot = stack_alloc(8)
     step_slot = stack_alloc(8)
-    step_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(lo_slot, 0, lo)
     store_ptr(hi_slot, 0, hi)
     store_ptr(step_slot, 0, step)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return -1
-    if _prepare_moving_root(lo_slot, lo_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        return -1
-    if _prepare_moving_root(hi_slot, hi_handle_slot) != 0:
-        _finish_moving_root(lo_handle_slot)
-        _finish_moving_root(list_handle_slot)
-        return -1
-    if _prepare_moving_root(step_slot, step_handle_slot) != 0:
-        _finish_moving_root(hi_handle_slot)
-        _finish_moving_root(lo_handle_slot)
-        _finish_moving_root(list_handle_slot)
-        return -1
 
-    step = _reload_moving_root(step_slot, step_handle_slot)
+    step = load_ptr(step_slot, 0)
     step_none: int = _is_none_or_null(step)
     step_v: int = 1
     if step_none == 0:
@@ -1892,87 +1645,38 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
         if py_err_occurred() != 0 or step_v == 0:
             if step_v == 0:
                 py_raise_zero_slice_step()
-            _finish_moving_root(step_handle_slot)
-            _finish_moving_root(hi_handle_slot)
-            _finish_moving_root(lo_handle_slot)
-            _finish_moving_root(list_handle_slot)
             return -1
-    lo = _reload_moving_root(lo_slot, lo_handle_slot)
+    lo = load_ptr(lo_slot, 0)
     lo_none: int = _is_none_or_null(lo)
     raw_lo: int = 0
     if lo_none == 0:
         raw_lo = py_obj_index_i64(lo)
         if py_err_occurred() != 0:
-            _finish_moving_root(step_handle_slot)
-            _finish_moving_root(hi_handle_slot)
-            _finish_moving_root(lo_handle_slot)
-            _finish_moving_root(list_handle_slot)
             return -1
-    hi = _reload_moving_root(hi_slot, hi_handle_slot)
+    hi = load_ptr(hi_slot, 0)
     hi_none: int = _is_none_or_null(hi)
     raw_hi: int = 0
     if hi_none == 0:
         raw_hi = py_obj_index_i64(hi)
         if py_err_occurred() != 0:
-            _finish_moving_root(step_handle_slot)
-            _finish_moving_root(hi_handle_slot)
-            _finish_moving_root(lo_handle_slot)
-            _finish_moving_root(list_handle_slot)
             return -1
-    _finish_moving_root(step_handle_slot)
-    _finish_moving_root(hi_handle_slot)
-    _finish_moving_root(lo_handle_slot)
 
     backend: int = pcc_gc_backend()
     lo_out = stack_alloc(8)
     hi_out = stack_alloc(8)
-    # Deleting in place without the graph lock is single-threaded only.
-    if backend == 0 and pcc_threads_enabled() == 0:
-        lst = _reload_moving_root(list_slot, list_handle_slot)
-        length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        _normalize_delete_slice_scalars(
-            lo_none,
-            hi_none,
-            raw_lo,
-            raw_hi,
-            step_v,
-            length,
-            lo_out,
-            hi_out,
-        )
-        lo_v: int = load_i64(lo_out, 0)
-        hi_v: int = load_i64(hi_out, 0)
-        if step_v == 1:
-            result: int = _list_delete_range(lst, lo_v, hi_v)
-            _finish_moving_root(list_handle_slot)
-            return result
-        count: int = _slice_count(lo_v, hi_v, step_v)
-        if count > 0:
-            if step_v > 0:
-                idx: int = lo_v + (count - 1) * step_v
-                n: int = 0
-                while n < count:
-                    _list_delete_index(lst, idx)
-                    idx = idx - step_v
-                    n = n + 1
-            else:
-                idx = lo_v
-                n = 0
-                while n < count:
-                    _list_delete_index(lst, idx)
-                    idx = idx + step_v
-                    n = n + 1
-        _finish_moving_root(list_handle_slot)
-        return 0
 
     attempt: int = 0
     while attempt < 8:
         attempt = attempt + 1
-        pcc_py_gc_minor_graph_lock()
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
+        sane: int = 1 if _list_shape_ok(lst, -112) else 0
         length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
         capacity: int = load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
+        if sane == 0:
+            return -1
         _normalize_delete_slice_scalars(
             lo_none,
             hi_none,
@@ -1987,13 +1691,10 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
         hi_v = load_i64(hi_out, 0)
         count = _slice_count(lo_v, hi_v, step_v)
         if count <= 0:
-            _finish_moving_root(list_handle_slot)
             return 0
         if length <= 0 or count > length:
-            _finish_moving_root(list_handle_slot)
             return -1
         if length > 576460752303423487 or count > 72057594037927935:
-            _finish_moving_root(list_handle_slot)
             return -1
         remove_mask = malloc(length)
         plans = malloc(count * 128)
@@ -2006,7 +1707,6 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
             free(slot_pairs)
             free(plans)
             free(remove_mask)
-            _finish_moving_root(list_handle_slot)
             return -1
         memset(remove_mask, 0, length)
         memset(plans, 0, count * 128)
@@ -2025,14 +1725,13 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
             )
             i = i + 1
 
-        pcc_py_gc_minor_graph_lock()
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
         if (
-            pcc_gc_backend() != backend
-            or load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) != length
-            or load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) != capacity
+            load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) != length or load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) != capacity
         ):
-            pcc_py_gc_minor_graph_unlock()
+            _list_unlock(locked)
             i = 0
             while i < count:
                 pcc_gc_store_ptr_plan_finish(ptr_add(plans, i * 128))
@@ -2055,25 +1754,6 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
                     pair_count = pair_count + 1
                 dst = dst + 1
             src = src + 1
-        if pcc_gc_backend4_retarget_mutator_payload_locked(
-            lst,
-            items,
-            capacity * 8,
-            items,
-            capacity * 8,
-            slot_pairs,
-            pair_count,
-        ) == 0:
-            pcc_py_gc_minor_graph_unlock()
-            i = 0
-            while i < count:
-                pcc_gc_store_ptr_plan_finish(ptr_add(plans, i * 128))
-                i = i + 1
-            free(slot_pairs)
-            free(plans)
-            free(remove_mask)
-            _finish_moving_root(list_handle_slot)
-            return -1
         plan_i: int = 0
         src = 0
         while src < length:
@@ -2085,7 +1765,7 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
                     null(),
                 )
                 if committed == 0:
-                    pcc_py_gc_minor_graph_unlock()
+                    _list_unlock(locked)
                     pcc_platform_abort()
                     return -1
                 plan_i = plan_i + 1
@@ -2097,9 +1777,6 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
                 if dst != src:
                     value = pcc_gc_load_ptr(lst, ptr_add(items, src * 8))
                     store_ptr(items, dst * 8, value)
-                    pcc_gc_note_slot_write_barrier(
-                        lst, ptr_add(items, dst * 8), value
-                    )
                 dst = dst + 1
             src = src + 1
         i = dst
@@ -2107,7 +1784,7 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
             store_ptr(items, i * 8, null())
             i = i + 1
         store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, dst)
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
 
         i = 0
         while i < count:
@@ -2116,9 +1793,7 @@ def py_list_del_slice(lst, lo, hi, step) -> int:
         free(slot_pairs)
         free(plans)
         free(remove_mask)
-        _finish_moving_root(list_handle_slot)
         return 0
-    _finish_moving_root(list_handle_slot)
     return -1
 
 
@@ -2134,67 +1809,52 @@ _LIST_EXTEND_SLOT_BYTES = 8
 
 define_global_i32("pcc_list_extend_borrowed_map", -2)
 define_global_i32("pcc_list_extend_owned_map", 5)
-pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
-pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_native_frame_bind_map = extern("pcc_gc_native_frame_bind_map", (c_ptr, c_ptr), c_void)
+pcc_gc_native_frame_unbind_map = extern("pcc_gc_native_frame_unbind_map", (c_ptr,), c_void)
+pcc_gc_frame_roots_disabled_fast = extern("pcc_gc_frame_roots_disabled_fast", (), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_root_copy_borrowed_lease = extern(
-    "pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64,
+pcc_gc_root_copy_borrowed = extern(
+    "pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64,
 )
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 
 
-def _list_extend_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * _LIST_EXTEND_SLOT_BYTES)
-    token: int = load_i64(tokens, index * _LIST_EXTEND_SLOT_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
-            return
-    store_i64(tokens, index * _LIST_EXTEND_SLOT_BYTES, -1)
-    pcc_gc_store_root(slot, null())
+def _list_extend_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * _LIST_EXTEND_SLOT_BYTES), null())
 
 
-def _list_extend_acquire(slots, tokens, index: int) -> int:
-    slot = ptr_add(slots, index * _LIST_EXTEND_SLOT_BYTES)
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    store_i64(tokens, index * _LIST_EXTEND_SLOT_BYTES, token)
-    if token < 0:
-        if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(7, cstr("cannot lease list extension value")))
-        return 0
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    return 1
+def _list_extend_bind_range(frame_map: c_ptr, slots: c_ptr) -> c_ptr:
+    # Same admissions as the void map adapter: a bypassing list entry has
+    # no native descriptor. Keep the bind's actual ticket when admitted;
+    # neither a user iterator nor its finalizer may select how this ends.
+    if (pcc_gc_frame_roots_disabled_fast() != 0):
+        return null()
+    count: int = load_i32(frame_map, 0)
+    if count == 0:
+        return null()
+    return pcc_gc_native_root_bind_range(slots, count)
 
 
 def _list_extend_iterable(destination, source) -> None:
     borrowed = stack_alloc(2 * _LIST_EXTEND_SLOT_BYTES)
     store_ptr(borrowed, 0, destination)
     store_ptr(borrowed, _LIST_EXTEND_SLOT_BYTES, source)
-    pcc_gc_frame_enter(global_addr("pcc_list_extend_borrowed_map"), borrowed)
+    borrowed_range = _list_extend_bind_range(global_addr("pcc_list_extend_borrowed_map"), borrowed)
     slots = stack_alloc(_LIST_EXTEND_SLOT_COUNT * _LIST_EXTEND_SLOT_BYTES)
-    tokens = stack_alloc(_LIST_EXTEND_SLOT_COUNT * _LIST_EXTEND_SLOT_BYTES)
     memset(slots, 0, _LIST_EXTEND_SLOT_COUNT * _LIST_EXTEND_SLOT_BYTES)
-    index: int = 0
-    while index < _LIST_EXTEND_SLOT_COUNT:
-        store_i64(tokens, index * _LIST_EXTEND_SLOT_BYTES, -1)
-        index = index + 1
-    pcc_gc_frame_enter(global_addr("pcc_list_extend_owned_map"), slots)
+    owned_range = _list_extend_bind_range(global_addr("pcc_list_extend_owned_map"), slots)
     destination_slot = ptr_add(slots, _LIST_EXTEND_DESTINATION * _LIST_EXTEND_SLOT_BYTES)
     source_slot = ptr_add(slots, _LIST_EXTEND_SOURCE * _LIST_EXTEND_SLOT_BYTES)
     iterator_slot = ptr_add(slots, _LIST_EXTEND_ITERATOR * _LIST_EXTEND_SLOT_BYTES)
     item_slot = ptr_add(slots, _LIST_EXTEND_ITEM * _LIST_EXTEND_SLOT_BYTES)
     error_slot = ptr_add(slots, _LIST_EXTEND_ERROR * _LIST_EXTEND_SLOT_BYTES)
     ok: int = 1
-    index = 0
+    index: int = 0
     while index < 2 and ok != 0:
-        token: int = pcc_gc_root_copy_borrowed_lease(
+        if pcc_gc_root_copy_borrowed(
             ptr_add(slots, index * _LIST_EXTEND_SLOT_BYTES),
             ptr_add(borrowed, index * _LIST_EXTEND_SLOT_BYTES),
-        )
-        store_i64(tokens, index * _LIST_EXTEND_SLOT_BYTES, token)
-        if token < 0:
+        ) < 0:
             if py_err_occurred() == 0:
                 py_raise_owned(py_exc_new(7, cstr("cannot retain list extension input")))
             ok = 0
@@ -2212,49 +1872,37 @@ def _list_extend_iterable(destination, source) -> None:
             if py_err_occurred() == 0:
                 py_raise_owned(py_exc_new(3, cstr("object is not iterable")))
             ok = 0
-        else:
-            ok = _list_extend_acquire(slots, tokens, _LIST_EXTEND_ITERATOR)
     while ok != 0:
         # Each actual NEW value reaches its pre-registered owner before any
-        # call, error inspection, lease release, or iterator disposal.
+        # call, error inspection, or iterator disposal.
         store_ptr(item_slot, 0, py_obj_next(load_ptr(iterator_slot, 0)))
         if ptr_is_null(load_ptr(item_slot, 0)) != 0:
             if py_err_occurred() != 0:
                 py_tls_exc_swap_slot(error_slot)
-                matched: int = 0
-                if _list_extend_acquire(slots, tokens, _LIST_EXTEND_ERROR) != 0:
-                    matched = py_exc_matches(load_ptr(error_slot, 0), stop_class)
-                if matched != 0:
-                    _list_extend_drop(slots, tokens, _LIST_EXTEND_ERROR)
+                if py_exc_matches(load_ptr(error_slot, 0), stop_class) != 0:
+                    _list_extend_drop(slots, _LIST_EXTEND_ERROR)
                 else:
                     ok = 0
             break
-        ok = _list_extend_acquire(slots, tokens, _LIST_EXTEND_ITEM)
+        py_list_append(load_ptr(destination_slot, 0), load_ptr(item_slot, 0))
+        if py_err_occurred() != 0:
+            ok = 0
         if ok != 0:
-            py_list_append(load_ptr(destination_slot, 0), load_ptr(item_slot, 0))
-            if py_err_occurred() != 0:
-                ok = 0
-        if ok != 0:
-            _list_extend_drop(slots, tokens, _LIST_EXTEND_ITEM)
+            _list_extend_drop(slots, _LIST_EXTEND_ITEM)
     if ptr_is_null(load_ptr(error_slot, 0)) != 0:
         py_tls_exc_swap_slot(error_slot)
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, _LIST_EXTEND_SLOT_BYTES, null())
     index = _LIST_EXTEND_ITEM
     while index >= 0:
-        _list_extend_drop(slots, tokens, index)
+        _list_extend_drop(slots, index)
         index = index - 1
     # Disposal errors cannot replace the iterator/append exception. Transfer
     # it back to TLS before leaving the now-empty owning and borrowed frames.
     py_clear_exception()
-    token = load_i64(tokens, _LIST_EXTEND_ERROR * _LIST_EXTEND_SLOT_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(error_slot, token) < 0:
-            pcc_platform_abort()
-            return
     py_tls_exc_swap_slot(error_slot)
-    pcc_gc_frame_leave(slots)
-    pcc_gc_frame_leave(borrowed)
+    pcc_gc_native_root_unbind(owned_range)
+    pcc_gc_native_root_unbind(borrowed_range)
 
 
 def _list_extend_source_length(source, tag: int) -> int:
@@ -2269,15 +1917,16 @@ def _list_extend_source_items(source, tag: int):
     return load_ptr(source, PYLISTOBJECT_ITEMS_OFFSET)
 
 
-def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_slot, tag: int) -> int:
+def _list_extend_locked(list_slot, source_slot, tag: int) -> int:
     """Append a list's or tuple's items, at most 1024 per graph transaction.
 
     Each transaction rereads the target length, its room and the source under
     the lock, so a concurrent clear, append or extend never leaves a hole and
     an extend of at most 1024 items is atomic. The first transaction fixes
     how many items are appended (a self-extend appends its original items);
-    a source that shrinks meanwhile appends what is left. Returns 0, or -1
-    after an allocation failure.
+    a source that shrinks meanwhile appends what is left. Returns 0, -1
+    after an allocation failure, or -2 when a list fails its sanity check
+    (reported under PCC_DEBUG_RUNTIME, as the check before the lock was).
     """
     # Plans for the current chunk only: a fixed 1024-plan buffer made every
     # small extend allocate and release 128 KiB.
@@ -2288,8 +1937,8 @@ def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_
     limit: int = -1
     finished: int = 0
     while finished == 0:
-        a = _reload_moving_root(list_slot, list_handle_slot)
-        b = _reload_moving_root(source_slot, source_handle_slot)
+        a = load_ptr(list_slot, 0)
+        b = load_ptr(source_slot, 0)
         planned: int = _list_extend_source_length(b, tag) - copied
         if limit >= 0:
             planned = limit - copied
@@ -2318,10 +1967,20 @@ def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_
                     pcc_gc_store_ptr_plan_init(ptr_add(plans, index * 128), grown, backend)
                     index = index + 1
                 committed: int = 0
-                pcc_py_gc_minor_graph_lock()
-                a = _reload_moving_root(list_slot, list_handle_slot)
-                b = _reload_moving_root(source_slot, source_handle_slot)
-                available: int = _list_extend_source_length(b, tag)
+                locked = load_ptr(list_slot, 0)
+                # A tuple's items never change once it is shared.
+                source_locked = locked
+                if tag != PY_TYPE_TUPLE:
+                    source_locked = load_ptr(source_slot, 0)
+                _list_lock_pair(locked, source_locked)
+                a = load_ptr(list_slot, 0)
+                b = load_ptr(source_slot, 0)
+                sane: int = 1 if _list_shape_ok(a, -113) else 0
+                if sane != 0 and tag != PY_TYPE_TUPLE and not _list_shape_ok(b, -117):
+                    sane = 0
+                available: int = 0
+                if sane != 0:
+                    available = _list_extend_source_length(b, tag)
                 if limit < 0:
                     limit = available
                 count: int = limit - copied
@@ -2330,7 +1989,9 @@ def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_
                 if count > 1024:
                     count = 1024
                 length: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
-                if count > planned or length + count > load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
+                if sane == 0:
+                    count = -2
+                elif count > planned or length + count > load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
                     # More than planned or no room: plan and grow again.
                     count = -1
                 else:
@@ -2347,12 +2008,15 @@ def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_
                         else:
                             committed = committed + 1
                     store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + committed)
-                pcc_py_gc_minor_graph_unlock()
+                _list_unlock_pair(locked, source_locked)
                 index = 0
                 while index < planned:
                     pcc_gc_store_ptr_plan_finish(ptr_add(plans, index * 128))
                     index = index + 1
-                if count >= 0:
+                if count == -2:
+                    status = -2
+                    finished = 1
+                elif count >= 0:
                     copied = copied + committed
                     if committed < count or count == 0 or copied >= limit:
                         finished = 1
@@ -2360,173 +2024,77 @@ def _list_extend_locked(list_slot, list_handle_slot, source_slot, source_handle_
     return status
 
 
-@c_abi_export("py_list_extend")
-def py_list_extend(a, b) -> None:
-    if not _list_is_sane(a, -113):
+@c_abi_export("pcc_list_body_py_list_extend")
+def _native_body_py_list_extend(_native_inputs) -> None:
+    a = load_ptr(_native_inputs, 0 * 8)
+    b = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(a, -113):
         return
     if ptr_is_null(b):
         return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_tag: int = _type_of(b)
-        if fast_tag == PY_TYPE_LIST:
-            if not _list_is_sane(b, -117):
-                return
-            fast_bl: int = load_i64(b, PYLISTOBJECT_LENGTH_OFFSET)
-            fast_la: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
-            fast_grown = _grow_if_needed(a, fast_la + fast_bl)
-            if ptr_is_null(fast_grown) != 0:
-                py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
-                return
-            fast_a_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-            fast_b_items = load_ptr(b, PYLISTOBJECT_ITEMS_OFFSET)
-            fast_i: int = 0
-            while fast_i < fast_bl:
-                fast_v = load_ptr(fast_b_items, fast_i * 8)
-                store_ptr(fast_a_items, (fast_la + fast_i) * 8, null())
-                pcc_gc_store_ptr(
-                    fast_grown,
-                    ptr_add(fast_a_items, (fast_la + fast_i) * 8),
-                    fast_v,
-                )
-                fast_i = fast_i + 1
-            store_i64(
-                fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_la + fast_bl
-            )
-            return
-        if fast_tag == PY_TYPE_TUPLE:
-            fast_bl: int = load_i64(b, PYTUPLEOBJECT_LEN_OFFSET)
-            if fast_bl < 0 or fast_bl > 134217728:
-                _debug_bad_container(b, -118)
-                return
-            fast_la: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
-            fast_grown = _grow_if_needed(a, fast_la + fast_bl)
-            if ptr_is_null(fast_grown) != 0:
-                py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
-                return
-            fast_a_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-            fast_b_items = ptr_add(b, PYTUPLEOBJECT_ITEMS_OFFSET)
-            fast_i: int = 0
-            while fast_i < fast_bl:
-                fast_v = load_ptr(fast_b_items, fast_i * 8)
-                store_ptr(fast_a_items, (fast_la + fast_i) * 8, null())
-                pcc_gc_store_ptr(
-                    fast_grown,
-                    ptr_add(fast_a_items, (fast_la + fast_i) * 8),
-                    fast_v,
-                )
-                fast_i = fast_i + 1
-            store_i64(
-                fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_la + fast_bl
-            )
-            return
-        _list_extend_iterable(a, b)
-        return
 
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     source_slot = stack_alloc(8)
-    source_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, a)
     store_ptr(source_slot, 0, b)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
-        return
-    if _prepare_moving_root(source_slot, source_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
-        return
-    a = _reload_moving_root(list_slot, list_handle_slot)
-    b = _reload_moving_root(source_slot, source_handle_slot)
+    a = load_ptr(list_slot, 0)
+    b = load_ptr(source_slot, 0)
     btag: int = _type_of(b)
-    if btag == PY_TYPE_LIST and not _list_is_sane(b, -117):
-        _finish_moving_root(source_handle_slot)
-        _finish_moving_root(list_handle_slot)
+    if btag == PY_TYPE_LIST and not _list_type_ok(b, -117):
         return
     if btag == PY_TYPE_TUPLE:
         tuple_length: int = load_i64(b, PYTUPLEOBJECT_LEN_OFFSET)
         if tuple_length < 0 or tuple_length > 134217728:
             _debug_bad_container(b, -118)
-            _finish_moving_root(source_handle_slot)
-            _finish_moving_root(list_handle_slot)
             return
     if btag == PY_TYPE_LIST or btag == PY_TYPE_TUPLE:
         status: int = _list_extend_locked(
-            list_slot, list_handle_slot, source_slot, source_handle_slot, btag
+            list_slot, source_slot, btag
         )
-        _finish_moving_root(source_handle_slot)
-        _finish_moving_root(list_handle_slot)
-        if status != 0:
+        if status == -1:
             py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))  # PY_EXC_MEMORYERROR
         return
-    a = _reload_moving_root(list_slot, list_handle_slot)
-    b = _reload_moving_root(source_slot, source_handle_slot)
+    a = load_ptr(list_slot, 0)
+    b = load_ptr(source_slot, 0)
     _list_extend_iterable(a, b)
-    _finish_moving_root(source_handle_slot)
-    _finish_moving_root(list_handle_slot)
 
 
-@c_abi_export("py_list_insert")
-def py_list_insert(lst, i: int, item) -> None:
-    if not _list_is_sane(lst, -119):
-        return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_idx: int = _normalize_index(i, fast_length, 1)
-        fast_grown = _grow_if_needed(lst, fast_length + 1)
-        if ptr_is_null(fast_grown) != 0:
-            py_raise_owned(py_exc_new(19, cstr("list insert: out of memory")))
-            return
-        fast_items = load_ptr(fast_grown, PYLISTOBJECT_ITEMS_OFFSET)
-        if fast_idx < fast_length:
-            memmove(
-                ptr_add(fast_items, (fast_idx + 1) * 8),
-                ptr_add(fast_items, fast_idx * 8),
-                (fast_length - fast_idx) * 8,
-            )
-        store_ptr(fast_items, fast_idx * 8, null())
-        pcc_gc_store_ptr(
-            fast_grown, ptr_add(fast_items, fast_idx * 8), item
-        )
-        store_i64(
-            fast_grown, PYLISTOBJECT_LENGTH_OFFSET, fast_length + 1
-        )
+@c_abi_export("pcc_list_body_py_list_insert")
+def _native_body_py_list_insert(_native_inputs, i: int) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(lst, -119):
         return
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     item_slot = stack_alloc(8)
-    item_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(item_slot, 0, item)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        py_raise_owned(py_exc_new(19, cstr("list insert: out of memory")))
-        return
-    if _prepare_moving_root(item_slot, item_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        py_raise_owned(py_exc_new(19, cstr("list insert: out of memory")))
-        return
     store_plan = stack_alloc(128)
     inserted: int = 0
     while inserted == 0:
         # Growth allocates outside the transaction. Another mutator may
         # insert or delete meanwhile, so the length, the index and the room
         # are read again under the graph lock before the tail shifts.
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        lst = load_ptr(list_slot, 0)
         grown = _grow_if_needed(lst, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) + 1)
         if ptr_is_null(grown) != 0:
-            _finish_moving_root(item_handle_slot)
-            _finish_moving_root(list_handle_slot)
             py_raise_owned(py_exc_new(19, cstr("list insert: out of memory")))  # PY_EXC_MEMORYERROR
             return
         store_ptr(list_slot, 0, grown)
         pcc_gc_store_ptr_plan_init(
             store_plan, load_ptr(list_slot, 0), pcc_gc_backend()
         )
-        pcc_py_gc_minor_graph_lock()
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
+        if not _list_shape_ok(lst, -119):
+            _list_unlock(locked)
+            pcc_gc_store_ptr_plan_finish(store_plan)
+            return
         length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
         if length < load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET):
             idx: int = _normalize_index(i, length, 1)
-            item = _reload_moving_root(item_slot, item_handle_slot)
+            item = load_ptr(item_slot, 0)
             items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
             if idx < length:
                 # Shift tail [idx, length) right by one.
@@ -2549,57 +2117,33 @@ def py_list_insert(lst, i: int, item) -> None:
                     (length - idx) * 8,
                 )
             inserted = 1
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
     pcc_gc_store_ptr_plan_finish(store_plan)
-    _finish_moving_root(item_handle_slot)
-    _finish_moving_root(list_handle_slot)
 
 
-@c_abi_export("py_list_pop")
-def py_list_pop(lst, i: int):
-    if not _list_is_sane(lst, -120):
+@c_abi_export("pcc_list_body_py_list_pop")
+def _native_body_py_list_pop(_native_inputs, i: int):
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(lst, -120):
         return null()
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        if fast_length == 0:
-            py_raise_owned(py_exc_new(5, cstr("pop from empty list")))
-            return null()
-        fast_idx: int = 0
-        if i == -1:
-            fast_idx = fast_length - 1
-        else:
-            fast_idx = _normalize_index(i, fast_length, 0)
-            if fast_idx < 0:
-                py_raise_owned(py_exc_new(5, cstr("pop index out of range")))
-                return null()
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_value = load_ptr(fast_items, fast_idx * 8)
-        if fast_idx < fast_length - 1:
-            memmove(
-                ptr_add(fast_items, fast_idx * 8),
-                ptr_add(fast_items, (fast_idx + 1) * 8),
-                (fast_length - fast_idx - 1) * 8,
-            )
-        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, fast_length - 1)
-        return fast_value
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return null()
     result_slot = stack_alloc(8)
     store_ptr(result_slot, 0, null())
-    result_handle = pcc_gc_scheduler_root_register_handle(result_slot)
+    result_handle = pcc_gc_native_root_bind_range(result_slot, 1)
     if ptr_is_null(result_handle) != 0:
-        _finish_moving_root(list_handle_slot)
         return null()
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    if not _list_shape_ok(lst, -120):
+        _list_unlock(locked)
+        pcc_gc_native_root_unbind(result_handle)
+        return null()
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     if length == 0:
-        pcc_py_gc_minor_graph_unlock()
-        pcc_gc_scheduler_root_unregister_handle(result_handle)
-        _finish_moving_root(list_handle_slot)
+        _list_unlock(locked)
+        pcc_gc_native_root_unbind(result_handle)
         py_raise_owned(py_exc_new(5, cstr("pop from empty list")))  # PY_EXC_INDEXERROR
         return null()
     idx: int = 0
@@ -2608,9 +2152,8 @@ def py_list_pop(lst, i: int):
     else:
         idx = _normalize_index(i, length, 0)
         if idx < 0:
-            pcc_py_gc_minor_graph_unlock()
-            pcc_gc_scheduler_root_unregister_handle(result_handle)
-            _finish_moving_root(list_handle_slot)
+            _list_unlock(locked)
+            pcc_gc_native_root_unbind(result_handle)
             py_raise_owned(py_exc_new(5, cstr("pop index out of range")))  # PY_EXC_INDEXERROR
             return null()
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
@@ -2621,9 +2164,8 @@ def py_list_pop(lst, i: int):
         dst = ptr_add(items, idx * 8)
         memmove(dst, src, (length - idx - 1) * 8)
     store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
-    pcc_py_gc_minor_graph_unlock()
-    _finish_moving_root(list_handle_slot)
-    pcc_gc_scheduler_root_unregister_handle(result_handle)
+    _list_unlock(locked)
+    pcc_gc_native_root_unbind(result_handle)
     return load_ptr(result_slot, 0)
 
 
@@ -2649,17 +2191,22 @@ def _list_simple_eq(item, query, query_kind: int) -> int:
     return -1
 
 
-def _list_remove_simple_locked(list_slot, list_handle_slot, query_slot, query_handle_slot, removed_slot) -> int:
+def _list_remove_simple_locked(list_slot, query_slot, removed_slot) -> int:
     """Delete the first element equal to the query in one transaction.
 
     Returns 1 after the deletion (the list's reference moves into the
     registered removed_slot), 0 when no element is equal, or 2 + index of
     the first element whose comparison may run a callback; the caller then
-    compares from that index through the per-element protocol.
+    compares from that index through the per-element protocol. Returns -1
+    when the list fails its sanity check.
     """
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
-    query = _reload_moving_root(query_slot, query_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    if not _list_shape_ok(lst, -121):
+        _list_unlock(locked)
+        return -1
+    query = load_ptr(query_slot, 0)
     query_kind: int = 0
     if is_tagged_int(query) != 0:
         query_kind = 1
@@ -2687,66 +2234,35 @@ def _list_remove_simple_locked(list_slot, list_handle_slot, query_slot, query_ha
             result = 1
         else:
             index = index + 1
-    pcc_py_gc_minor_graph_unlock()
+    _list_unlock(locked)
     return result
 
 
-@c_abi_export("py_list_remove")
-def py_list_remove(lst, item) -> None:
-    if not _list_is_sane(lst, -121):
-        return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_i: int = 0
-        while fast_i < fast_length:
-            fast_value = load_ptr(fast_items, fast_i * 8)
-            equal: int = py_obj_eq(fast_value, item)
-            if py_err_occurred() != 0:
-                return
-            if equal != 0:
-                store_ptr(fast_items, fast_i * 8, null())
-                py_decref(fast_value)
-                if fast_i < fast_length - 1:
-                    memmove(
-                        ptr_add(fast_items, fast_i * 8),
-                        ptr_add(fast_items, (fast_i + 1) * 8),
-                        (fast_length - fast_i - 1) * 8,
-                    )
-                store_i64(
-                    lst, PYLISTOBJECT_LENGTH_OFFSET, fast_length - 1
-                )
-                return
-            fast_i = fast_i + 1
-        py_raise_owned(py_exc_new(2, cstr("list.remove(x): x not in list")))
+@c_abi_export("pcc_list_body_py_list_remove")
+def _native_body_py_list_remove(_native_inputs) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(lst, -121):
         return
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     query_slot = stack_alloc(8)
-    query_handle_slot = stack_alloc(8)
     candidate_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     store_ptr(query_slot, 0, item)
     store_ptr(candidate_slot, 0, null())
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return
-    if _prepare_moving_root(query_slot, query_handle_slot) != 0:
-        _finish_moving_root(list_handle_slot)
-        return
-    candidate_handle = pcc_gc_scheduler_root_register_handle(candidate_slot)
+    candidate_handle = pcc_gc_native_root_bind_range(candidate_slot, 1)
     if ptr_is_null(candidate_handle) != 0:
-        _finish_moving_root(query_handle_slot)
-        _finish_moving_root(list_handle_slot)
         return
     # Comparisons that run no callback scan and delete in one transaction,
     # so a concurrent shift cannot move the element past the scan.
     simple: int = _list_remove_simple_locked(
-        list_slot, list_handle_slot, query_slot, query_handle_slot, candidate_slot
+        list_slot, query_slot, candidate_slot
     )
+    if simple < 0:
+        pcc_gc_native_root_unbind(candidate_handle)
+        return
     if simple == 1:
-        _finish_moving_root(query_handle_slot)
-        _finish_moving_root(list_handle_slot)
-        pcc_gc_scheduler_root_unregister_handle(candidate_handle)
+        pcc_gc_native_root_unbind(candidate_handle)
         removed = load_ptr(candidate_slot, 0)
         if ptr_is_null(removed) == 0:
             py_decref(removed)
@@ -2759,105 +2275,82 @@ def py_list_remove(lst, item) -> None:
     while index >= 0:
         compared: int = _list_eq_at_callback(
             list_slot,
-            list_handle_slot,
             query_slot,
-            query_handle_slot,
             candidate_slot,
             index,
             1,
         )
         if compared < 0:
-            pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-            _finish_moving_root(query_handle_slot)
-            _finish_moving_root(list_handle_slot)
+            pcc_gc_native_root_unbind(candidate_handle)
             return
         if compared == 2:
             break
         if compared == 0:
             index = index + 1
             continue
-        # The equal candidate is still retained. Delete it only if it is
-        # still at index: an insert or delete by another mutator during the
-        # comparison shifts the list, and the scan then starts over.
-        matched: int = 0
-        pcc_py_gc_minor_graph_lock()
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        # The comparison is true: delete the slice [index:index+1] as
+        # CPython's listremove does (list_ass_slice), whatever element is at
+        # index now. A callback that inserted before it or shortened the list
+        # changes what is deleted, never whether remove returns: rescanning
+        # instead compared again forever while the callback kept inserting.
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
         length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
         candidate = pcc_gc_load_ptr(null(), candidate_slot)
-        if index >= 0 and index < length:
+        removed = null()
+        if index < length:
             items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-            if ptr_eq(pcc_gc_load_ptr(lst, ptr_add(items, index * 8)), candidate) != 0:
-                matched = 1
-                store_ptr(items, index * 8, null())
-                if index < length - 1:
-                    memmove(
-                        ptr_add(items, index * 8),
-                        ptr_add(items, (index + 1) * 8),
-                        (length - index - 1) * 8,
-                    )
-                store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
-        if matched == 0:
-            store_ptr(candidate_slot, 0, null())
-        pcc_py_gc_minor_graph_unlock()
-        # Drop the comparison's reference. After a removal the root keeps
-        # the list's former reference through the root teardown below.
+            removed = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
+            store_ptr(items, index * 8, null())
+            if index < length - 1:
+                memmove(
+                    ptr_add(items, index * 8),
+                    ptr_add(items, (index + 1) * 8),
+                    (length - index - 1) * 8,
+                )
+            store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
+        # The root keeps the list's former reference to the removed element
+        # (none when the list shrank below index) until the teardown below.
+        store_ptr(candidate_slot, 0, removed)
+        _list_unlock(locked)
+        # Drop the comparison's reference.
         py_decref(candidate)
-        if matched != 0:
-            _finish_moving_root(query_handle_slot)
-            _finish_moving_root(list_handle_slot)
-            pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-            removed = load_ptr(candidate_slot, 0)
-            if ptr_is_null(removed) == 0:
-                py_decref(removed)
-            return
-        index = 0
-    pcc_gc_scheduler_root_unregister_handle(candidate_handle)
-    _finish_moving_root(query_handle_slot)
-    _finish_moving_root(list_handle_slot)
+        pcc_gc_native_root_unbind(candidate_handle)
+        if ptr_is_null(removed) == 0:
+            py_decref(removed)
+        return
+    pcc_gc_native_root_unbind(candidate_handle)
     # Not found: raise ValueError (private exception-table tag 2; 12 is
     # ArithmeticError) with CPython's message.
     py_raise_owned(py_exc_new(2, cstr("list.remove(x): x not in list")))
 
 
-@c_abi_export("py_list_clear")
-def py_list_clear(lst) -> None:
-    if not _list_is_sane(lst, -122):
-        return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, 0)
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_i: int = 0
-        while fast_i < fast_length:
-            fast_value = load_ptr(fast_items, fast_i * 8)
-            store_ptr(fast_items, fast_i * 8, null())
-            if ptr_is_null(fast_value) == 0:
-                py_decref(fast_value)
-            fast_i = fast_i + 1
+@c_abi_export("pcc_list_body_py_list_clear")
+def _native_body_py_list_clear(_native_inputs) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(lst, -122):
         return
 
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return
     backend: int = pcc_gc_backend()
     attempt: int = 0
     while attempt < 8:
         attempt = attempt + 1
-        pcc_py_gc_minor_graph_lock()
-        lst = _reload_moving_root(list_slot, list_handle_slot)
-        length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
+        length: int = -1
+        if _list_shape_ok(lst, -122):
+            length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+        _list_unlock(locked)
         if length <= 0:
-            _finish_moving_root(list_handle_slot)
             return
         if length > 72057594037927935:
-            _finish_moving_root(list_handle_slot)
             return
         plans = malloc(length * 128)
         if ptr_is_null(plans) != 0:
-            _finish_moving_root(list_handle_slot)
             return
         memset(plans, 0, length * 128)
         plan_i: int = 0
@@ -2867,19 +2360,11 @@ def py_list_clear(lst) -> None:
             )
             plan_i = plan_i + 1
 
-        pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != backend:
-            pcc_py_gc_minor_graph_unlock()
-            plan_i = 0
-            while plan_i < length:
-                pcc_gc_store_ptr_plan_finish(ptr_add(plans, plan_i * 128))
-                plan_i = plan_i + 1
-            free(plans)
-            _finish_moving_root(list_handle_slot)
-            return
-        lst = _reload_moving_root(list_slot, list_handle_slot)
+        locked = load_ptr(list_slot, 0)
+        _list_lock(locked)
+        lst = load_ptr(list_slot, 0)
         if load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) != length:
-            pcc_py_gc_minor_graph_unlock()
+            _list_unlock(locked)
             plan_i = 0
             while plan_i < length:
                 pcc_gc_store_ptr_plan_finish(ptr_add(plans, plan_i * 128))
@@ -2896,21 +2381,19 @@ def py_list_clear(lst) -> None:
                 null(),
             )
             if committed == 0:
-                pcc_py_gc_minor_graph_unlock()
+                _list_unlock(locked)
                 pcc_platform_abort()
                 return
             plan_i = plan_i + 1
         store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, 0)
-        pcc_py_gc_minor_graph_unlock()
+        _list_unlock(locked)
 
         plan_i = 0
         while plan_i < length:
             pcc_gc_store_ptr_plan_finish(ptr_add(plans, plan_i * 128))
             plan_i = plan_i + 1
         free(plans)
-        _finish_moving_root(list_handle_slot)
         return
-    _finish_moving_root(list_handle_slot)
 
 
 @c_abi_export("py_obj_clear")
@@ -2922,7 +2405,8 @@ def py_obj_clear(obj) -> None:
     if tag == PY_TYPE_DICT:  # PY_TYPE_DICT
         py_dict_clear(obj)
         return
-    if tag == PY_TYPE_SET:
+    if tag == PY_TYPE_SET and py_set_is_frozen(obj) == 0:
+        # A frozenset has no clear(): the method lookup below raises.
         py_set_clear(obj)
         return
     if tag == PY_TYPE_BYTEARRAY:
@@ -2944,35 +2428,21 @@ def py_obj_clear(obj) -> None:
         py_decref(result)
 
 
-@c_abi_export("py_list_index")
-def py_list_index(lst, item) -> int:
-    if not _list_is_sane(lst, -123):
+@c_abi_export("pcc_list_body_py_list_index")
+def _native_body_py_list_index(_native_inputs) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(lst, -123):
         return -1
-    if pcc_gc_backend() != 0:
-        return _list_equality_scan(lst, item, 0, -1, 1)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    i: int = 0
-    while i < length:
-        v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        equal: int = py_obj_eq(v, item)
-        if py_err_occurred() != 0:
-            return -1
-        if equal != 0:
-            return i
-        i = i + 1
-    return -1
+    return _list_equality_scan(lst, item, 0, -1, 1)
 
 
-@c_abi_export("py_list_index_range")
-def py_list_index_range(lst, item, start: int, end: int) -> int:
-    # Range-aware list.index(item, start, end). Negative bounds offset by the
-    # length once, then both clamp into [0, length]; the half-open window
-    # [start, end) is scanned. Raise ValueError (PY_EXC_VALUEERROR == 2) and
-    # return -1 when absent, matching CPython list.index. The frontend checks
-    # py_err_occurred() after the call.
+@c_abi_export("pcc_list_body_py_list_index_range")
+def _native_body_py_list_index_range(_native_inputs, start: int, end: int) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
     length: int = 0
-    if _list_is_sane(lst, -126):
+    if _list_type_ok(lst, -126):
         length = py_list_len(lst)
     if start < 0:
         start = start + length
@@ -2986,84 +2456,42 @@ def py_list_index_range(lst, item, start: int, end: int) -> int:
             end = 0
     elif end > length:
         end = length
-    if pcc_gc_backend() != 0:
+    if length > 0:
         found: int = _list_equality_scan(lst, item, start, end, 1)
         if found >= 0:
             return found
         if py_err_occurred() != 0:
             return -1
-    elif length > 0:
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        i: int = start
-        while i < end:
-            v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-            equal: int = py_obj_eq(v, item)
-            if py_err_occurred() != 0:
-                return -1
-            if equal != 0:
-                return i
-            i = i + 1
     py_raise_owned(py_exc_new(2, cstr("list.index(x): x not in list")))
     return -1
 
 
-@c_abi_export("py_list_count")
-def py_list_count(lst, item) -> int:
-    if not _list_is_sane(lst, -124):
+@c_abi_export("pcc_list_body_py_list_count")
+def _native_body_py_list_count(_native_inputs) -> int:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    item = load_ptr(_native_inputs, 1 * 8)
+    if not _list_type_ok(lst, -124):
         return 0
-    if pcc_gc_backend() != 0:
-        return _list_equality_scan(lst, item, 0, -1, 2)
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    total: int = 0
-    i: int = 0
-    while i < length:
-        v = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        equal: int = py_obj_eq(v, item)
-        if py_err_occurred() != 0:
-            return 0
-        if equal != 0:
-            total = total + 1
-        i = i + 1
-    return total
+    return _list_equality_scan(lst, item, 0, -1, 2)
 
 
-@c_abi_export("py_list_reverse")
-def py_list_reverse(lst) -> None:
-    if not _list_is_sane(lst, -125):
-        return
-    if pcc_gc_backend() == 0 and pcc_threads_enabled() == 0:
-        fast_length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        fast_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        fast_i: int = 0
-        fast_j: int = fast_length - 1
-        while fast_i < fast_j:
-            fast_left = load_ptr(fast_items, fast_i * 8)
-            fast_right = load_ptr(fast_items, fast_j * 8)
-            py_incref(fast_left)
-            py_incref(fast_right)
-            pcc_gc_store_ptr(
-                lst, ptr_add(fast_items, fast_i * 8), fast_right
-            )
-            pcc_gc_store_ptr(
-                lst, ptr_add(fast_items, fast_j * 8), fast_left
-            )
-            py_decref(fast_left)
-            py_decref(fast_right)
-            fast_i = fast_i + 1
-            fast_j = fast_j - 1
+@c_abi_export("pcc_list_body_py_list_reverse")
+def _native_body_py_list_reverse(_native_inputs) -> None:
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _list_type_ok(lst, -125):
         return
     list_slot = stack_alloc(8)
-    list_handle_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
-    if _prepare_moving_root(list_slot, list_handle_slot) != 0:
-        return
     # Reversal permutes the owners already in the array: no count changes,
     # and one graph transaction, so a concurrent pop or insert sees the
     # whole reversal or none of it. Loads take the read barrier and every
     # rewritten slot notes the write barrier.
-    pcc_py_gc_minor_graph_lock()
-    lst = _reload_moving_root(list_slot, list_handle_slot)
+    locked = load_ptr(list_slot, 0)
+    _list_lock(locked)
+    lst = load_ptr(list_slot, 0)
+    if not _list_shape_ok(lst, -125):
+        _list_unlock(locked)
+        return
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     i: int = 0
     j: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) - 1
@@ -3073,10 +2501,7 @@ def py_list_reverse(lst) -> None:
         left = pcc_gc_load_ptr(lst, left_slot)
         right = pcc_gc_load_ptr(lst, right_slot)
         store_ptr(left_slot, 0, right)
-        pcc_gc_note_slot_write_barrier(lst, left_slot, right)
         store_ptr(right_slot, 0, left)
-        pcc_gc_note_slot_write_barrier(lst, right_slot, left)
         i = i + 1
         j = j - 1
-    pcc_py_gc_minor_graph_unlock()
-    _finish_moving_root(list_handle_slot)
+    _list_unlock(locked)

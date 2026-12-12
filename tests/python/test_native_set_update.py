@@ -54,7 +54,10 @@ def test_set_update_uses_native_spread(mode):
     body = _function_body(ir, "f")
     assert body is not None
     assert "@py_set_new" in body, body
-    assert "@py_set_add" in body, body
+    # update() runs in the runtime's slot-owned set method call, which
+    # binds its iterables (it replaced an inline py_set_add spread).
+    assert re.search(r"call i64[^\n]*@py_set_call_method_slots\(", body), body
+    assert "@py_obj_call_slots" not in body, body
     assert "cpy.fn.update" not in body, body
     assert "cpy.call1.update" not in body, body
 

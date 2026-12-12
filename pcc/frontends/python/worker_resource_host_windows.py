@@ -64,6 +64,49 @@ def _worker_resource_rename_information(path, pointer_bytes):
     return header + filename + b"\0" * 4
 
 
+def _note_unsupported_rename_volume(kernel, ctypes, handle, error):
+    """Best-effort capability evidence for the exact failed publication."""
+    try:
+        if getattr(error, "winerror", None) != 50:
+            return
+        note = ("worker RSS rename capability: rename_winerror=50 "
+                "fs_name=unknown posix_unlink_rename=unknown")
+        try:
+            # Same open temporary-file handle and same-directory destination.
+            # Request only filesystem name and flags, never volume name,
+            # serial number, paths or any additional handle/access rights.
+            query = kernel.GetVolumeInformationByHandleW
+            query.argtypes = [
+                ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32,
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_wchar_p, ctypes.c_uint32,
+            ]
+            query.restype = ctypes.c_int32
+            name = ctypes.create_unicode_buffer(261)
+            flags = ctypes.c_uint32()
+            if query(handle, None, 0, None, None, ctypes.byref(flags), name, 261):
+                # Report known filesystem type names only; never arbitrary
+                # driver-provided text in the existing error receipt.
+                fs_name = name.value
+                if not fs_name.isascii() or fs_name.upper() not in (
+                    "NTFS", "REFS", "FAT", "FAT32", "EXFAT", "CDFS", "UDF", "CSVFS", "RAW",
+                ):
+                    fs_name = "unknown"
+                supported = "true" if flags.value & 0x400 else "false"
+                note = ("worker RSS rename capability: rename_winerror=50 "
+                        "fs_name=" + fs_name + " posix_unlink_rename=" + supported)
+            else:
+                query_error = ctypes.get_last_error() & 0xffffffff
+                note += " query_winerror=" + str(query_error)
+        except BaseException:
+            # No raw error text or retry when the optional query is unavailable.
+            pass
+        error.add_note(note)
+    except BaseException:
+        # A diagnostic must never replace the original publication error.
+        pass
+
+
 def replace_worker_resource(temporary, path):
     """Atomically publish only this RSS destination's closed .tmp file.
 
@@ -118,6 +161,10 @@ def replace_worker_resource(temporary, path):
                        "worker RSS rename committed but API return handling failed")
             failure = RuntimeError(message)
         failure.publication_committed = committed
+        if committed is False:
+            # The original WinError is already captured, so the query may
+            # clobber LastError without altering the publication outcome.
+            _note_unsupported_rename_volume(kernel, ctypes, handle, error)
         failure.handle_close_attempted = True
         failure.handle_close_confirmed = False
         try:

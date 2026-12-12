@@ -7,6 +7,10 @@ This module owns only the raw backend-0 collection state machine.
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.runtime.py.py_abi_constants import (
+    PY_FLAG_GC_DEALLOCATING, PY_FLAG_GC_TRACKED, PY_TYPE_DICT, PY_TYPE_DESCRIBED_LAYOUT, PY_TYPE_LIST,
+    PY_TYPE_SET, PY_TYPE_TUPLE,
+)
 from pcc.unsafe import (
     atomic_load_i32,
     abi_constant,
@@ -23,6 +27,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     ptr_eq,
+    stack_alloc,
     store_i32,
     store_i64,
     store_ptr,
@@ -37,6 +42,7 @@ py_dealloc_float = extern("py_dealloc_float", (c_ptr,), c_void)
 py_dealloc_str = extern("py_dealloc_str", (c_ptr,), c_void)
 py_dealloc_list = extern("py_dealloc_list", (c_ptr,), c_void)
 py_dealloc_tuple = extern("py_dealloc_tuple", (c_ptr,), c_void)
+py_dealloc_described_layout = extern("py_dealloc_described_layout", (c_ptr,), c_void)
 py_dealloc_dict = extern("py_dealloc_dict", (c_ptr,), c_void)
 py_dealloc_set = extern("py_dealloc_set", (c_ptr,), c_void)
 py_dealloc_func = extern("py_dealloc_func", (c_ptr,), c_void)
@@ -58,18 +64,25 @@ py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
 py_dealloc_generic = extern("py_dealloc_generic", (c_ptr,), c_void)
 py_user_del_dispatch = extern("py_user_del_dispatch", (c_ptr,), c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
+py_weakref_invalidate_gc0_candidates = extern(
+    "py_weakref_invalidate_gc0_candidates", (), c_int64
+)
+py_weakref_clear_gc0_candidates = extern(
+    "py_weakref_clear_gc0_candidates", (), c_int64
+)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
 pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
 pcc_resume_world = extern("pcc_resume_world", (), c_int64)
+pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
+pcc_gc_record_collection_stw_pause = extern(
+    "pcc_gc_record_collection_stw_pause", (c_int64, c_int64), c_void
+)
 pcc_gc_reclaim_retired_index_tables = extern(
     "pcc_gc_reclaim_retired_index_tables", (), c_int64
 )
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
-pcc_gc_trace_continuation_roots = extern(
-    "pcc_gc_trace_continuation_roots", (), c_int64
-)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern(
     "pcc_capi_is_cext_type_tag", (c_int64,), c_int64
@@ -80,17 +93,34 @@ py_gc_index_remove = extern("py_gc_index_remove", (c_ptr,), c_ptr)
 pcc_gc_default_unlink_tracked_node = extern(
     "pcc_gc_default_unlink_tracked_node", (c_ptr,), c_void
 )
-pcc_gc_default_drain_deferred_nodes = extern(
-    "pcc_gc_default_drain_deferred_nodes", (), c_void
-)
 pcc_gc_default_table_lock = extern("pcc_gc_default_table_lock", (), c_void)
+py_incref = extern("py_incref", (c_ptr,), c_void)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+py_decref = extern("py_decref", (c_ptr,), c_void)
+py_user_del_pending = extern("py_user_del_pending", (c_ptr,), c_int64)
+pcc_capi_cext_finalize_pending = extern("pcc_capi_cext_finalize_pending", (c_ptr,), c_int64)
+pcc_capi_finalize_cext_object = extern("pcc_capi_finalize_cext_object", (c_ptr,), c_int64)
+py_weakref_queue_gc0_batch = extern(
+    "py_weakref_queue_gc0_batch", (c_ptr, c_ptr, c_int64), c_int64
+)
+py_weakref_run_queued_callbacks = extern(
+    "py_weakref_run_queued_callbacks", (c_ptr, c_int64), c_void
+)
+pcc_thread_world_release_held = extern("pcc_thread_world_release_held", (), c_int64)
+pcc_thread_world_reacquire_held = extern(
+    "pcc_thread_world_reacquire_held", (c_int64,), c_void
+)
+pcc_gc_tracked_materialize = extern("pcc_gc_tracked_materialize", (), c_int64)
+pcc_gc_tracked_dematerialize = extern("pcc_gc_tracked_dematerialize", (c_int64,), c_void)
 pcc_gc_default_table_unlock = extern(
     "pcc_gc_default_table_unlock", (), c_void
 )
 pcc_gc_backend0_visit_subtract = extern(
     "pcc_gc_backend0_visit_subtract", (c_ptr,), c_void
 )
-pcc_gc_visit_walked_stack_roots = extern("pcc_gc_visit_walked_stack_roots", (c_int64, c_int64), c_int64)
+pcc_gc_visit_native_root_frames = extern(
+    "pcc_gc_visit_native_root_frames", (c_int64, c_int64), c_int64
+)
 pcc_gc_backend0_mark_reachable = extern(
     "pcc_gc_backend0_mark_reachable", (c_ptr,), c_void
 )
@@ -104,12 +134,34 @@ pcc_gc_backend0_clear_referents = extern(
 # duplicate entries, and recycled addresses cannot prove garbage by themselves.
 _SUBSET_NODE = 0
 _SUBSET_OBJECT = 8
+_RETIRED_NODE_POLL_INTERVAL = 64
 _SUBSET_RECORD_BYTES = 16
 _SUBSET_CANDIDATE = 4
 _SUBSET_REACHABLE = 1
 # This cycle collector owns zeros produced by its own finalizers. They are
 # distinct from a mutator parked after a last decrement and before untrack.
 _COLLECTOR_FINALIZED_ZERO = 8
+# The fixed disposal set for early callbacks and silent late weakref clearing.
+_COLLECTOR_WEAK_CANDIDATE = 16
+# The collection holds one reference to each member of its batch while
+# finalizers and weak callbacks run with the world resumed (CPython's
+# unreachable worklist reference); reachability discounts it.
+_COLLECTOR_HELD = 32
+
+
+pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
+
+
+@c_abi_export("pcc_gc_backend0_is_weak_candidate")
+def pcc_gc_backend0_is_weak_candidate(obj) -> i64:
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return 0
+    if load_i32(global_addr("py_gc_collecting"), 0) == 0:
+        return 0
+    node = py_gc_index_find(obj)
+    if ptr_is_null(node) != 0 or ptr_eq(load_ptr(node, 0), obj) == 0:
+        return 0
+    return 1 if (load_i32(node, 16) & _COLLECTOR_WEAK_CANDIDATE) != 0 else 0
 
 
 @c_abi_export("pcc_gc_backend0_subset_node")
@@ -137,7 +189,9 @@ def _prepare_subset(pairs, count: i64) -> i64:
         obj = load_ptr(source, _SUBSET_OBJECT)
         node = py_gc_index_find(obj)
         if ptr_is_null(node) == 0 and ptr_eq(node, load_ptr(source, _SUBSET_NODE)) != 0:
-            if ptr_eq(load_ptr(node, 0), obj) != 0 and (load_i32(node, 16) & _SUBSET_CANDIDATE) == 0:
+            # 64: the node of a full collection in bounded stops is in no
+            # stopped-world view, so it is no candidate record either.
+            if ptr_eq(load_ptr(node, 0), obj) != 0 and (load_i32(node, 16) & (_SUBSET_CANDIDATE | 64)) == 0:
                 destination = ptr_add(owned, valid * _SUBSET_RECORD_BYTES)
                 store_ptr(destination, _SUBSET_NODE, node)
                 store_ptr(destination, _SUBSET_OBJECT, obj)
@@ -176,8 +230,12 @@ def _recompute_subset() -> None:
         node = _subset_node(index)
         if ptr_is_null(node) == 0:
             obj = load_ptr(node, 0)
-            store_i64(node, 8, load_i64(obj, 0))
-            store_i32(node, 16, _SUBSET_CANDIDATE | (load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO))
+            kept: i64 = load_i32(node, 16) & (_COLLECTOR_FINALIZED_ZERO | _COLLECTOR_HELD)
+            held: i64 = 0
+            if (kept & _COLLECTOR_HELD) != 0:
+                held = 1
+            store_i64(node, 8, load_i64(obj, 0) - held)
+            store_i32(node, 16, _SUBSET_CANDIDATE | kept)
         index = index + 1
     index = 0
     while index < count:
@@ -282,8 +340,13 @@ def _mark_runtime_roots() -> None:
         )
 
     # Mapped stack frames of every mutator (they do not register while the
-    # precise walk is active), then the registered frames.
-    pcc_gc_visit_walked_stack_roots(6, 0)
+    # precise walk is active), then the registered frames. Without frame
+    # roots, GC0 finds stack references through their counts and its frames
+    # register nothing, so it does not walk.
+    # Native handles replace scheduler roots and remain roots even when
+    # optional compiled frame roots are disabled. Optional native frame
+    # groups are omitted at binding, preserving the GC0 policy.
+    pcc_gc_visit_native_root_frames(6, 0)
     frame = global_load_ptr("pcc_gc_frame_head")
     while ptr_is_null(frame) == 0:
         frame_map = load_ptr(frame, 0)
@@ -300,7 +363,6 @@ def _mark_runtime_roots() -> None:
             _visit_mapped_root_slots(frame_map, slots)
         continuation = load_ptr(continuation, 16)
 
-    pcc_gc_trace_continuation_roots()
     _visit_scheduler_root_slots()
 
 
@@ -312,8 +374,12 @@ def _recompute_reachability() -> None:
     node = global_load_ptr("py_gc_head")
     while ptr_is_null(node) == 0:
         obj = load_ptr(node, 0)
-        store_i64(node, 8, load_i64(obj, 0))
-        store_i32(node, 16, load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO)
+        kept: i64 = load_i32(node, 16) & (_COLLECTOR_FINALIZED_ZERO | _COLLECTOR_HELD)
+        held: i64 = 0
+        if (kept & _COLLECTOR_HELD) != 0:
+            held = 1
+        store_i64(node, 8, load_i64(obj, 0) - held)
+        store_i32(node, 16, kept)
         node = load_ptr(node, 32)
 
     node = global_load_ptr("py_gc_head")
@@ -349,7 +415,13 @@ def _maybe_finalize_unreachable(unreachable, count: i64) -> i64:
             obj = load_ptr(node, 0)
         if ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0:
             tag: i64 = load_i32(obj, 8)
-            if (
+            if pcc_capi_is_cext_type_tag(tag) != 0:
+                # An extension object's tp_finalize (PEP 442). The batch hold
+                # keeps it alive while it runs, and the recomputed
+                # reachability shows whether it resurrected the object.
+                if pcc_capi_finalize_cext_object(obj) != 0:
+                    finalized = 1
+            elif (
                 (
                     tag == abi_constant("object.type.instance")
                     or tag == abi_constant("object.type.gen")
@@ -389,6 +461,8 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_list(obj)
     elif tag == abi_constant("object.type.tuple"):
         py_dealloc_tuple(obj)
+    elif tag == abi_constant("object.type.described_layout"):
+        py_dealloc_described_layout(obj)
     elif tag == abi_constant("object.type.dict"):
         py_dealloc_dict(obj)
     elif tag == abi_constant("object.type.set"):
@@ -463,31 +537,46 @@ def _collect(pairs, candidate_count: i64) -> i64:
     while stw != 0:
         pcc_thread_safepoint()
         stw = pcc_stop_the_world()
+    collection_stw_start: i64 = pcc_platform_monotonic_us()
     pcc_gc_reclaim_retired_index_tables()
     pcc_gc_default_table_lock()
-    if ptr_is_null(pairs) == 0 and load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0:
-        pcc_gc_default_table_unlock()
-        pcc_resume_world()
-        return 0
     store_i32(collecting_slot, 0, 1)
 
+    # Flag-only tracking keeps no nodes between collections: a full
+    # collection first builds them from the live objects carrying the
+    # tracked flag (a no-op returning 0 outside flag mode).
+    materialized: i64 = 0
+    materialization_owned: i64 = 0
+    if ptr_is_null(pairs) != 0:
+        if (load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0) != 0
+                and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0):
+            materialization_owned = 1
+        materialized = pcc_gc_tracked_materialize()
+        if materialized < 0:
+            materialization_owned = 0
+    pcc_gc_tracked_count_flush()
     tracked: i64 = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
+    # An acquired view counts every node in this verdict, even when empty.
+    if materialization_owned != 0 or materialized > tracked:
+        tracked = materialized
     if ptr_is_null(pairs) == 0:
         tracked = _prepare_subset(pairs, candidate_count)
-    if tracked <= 0:
+    if materialized < 0 or tracked <= 0:
         _finish_subset()
-        pcc_gc_default_drain_deferred_nodes()
         store_i32(collecting_slot, 0, 0)
+        pcc_gc_tracked_dematerialize(materialization_owned)
         pcc_gc_default_table_unlock()
+        pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
         pcc_resume_world()
         return 0
 
     unreachable = malloc(tracked * 8)
     if ptr_is_null(unreachable):
         _finish_subset()
-        pcc_gc_default_drain_deferred_nodes()
         store_i32(collecting_slot, 0, 0)
+        pcc_gc_tracked_dematerialize(materialization_owned)
         pcc_gc_default_table_unlock()
+        pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
         pcc_resume_world()
         return 0
 
@@ -514,8 +603,76 @@ def _collect(pairs, candidate_count: i64) -> i64:
                     store_ptr(unreachable, count * 8, node)
                     count = count + 1
             node = load_ptr(node, 32)
-    if _maybe_finalize_unreachable(unreachable, count) != 0:
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_WEAK_CANDIDATE)
+        i = i + 1
+    # Hold every member of the batch (CPython's unreachable worklist
+    # reference): with the world resumed below, a mutator that reaches one
+    # through a late weak ref and drops it again must not free it under the
+    # collection. Reachability discounts the hold (_COLLECTOR_HELD).
+    user_code: i64 = 0
+    i = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            obj = load_ptr(node, 0)
+            py_incref(obj)
+            store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_HELD)
+            if user_code == 0 and (
+                py_user_del_pending(obj) != 0
+                or pcc_capi_cext_finalize_pending(obj) != 0
+            ):
+                user_code = 1
+        i = i + 1
+    # Clear the entire isolate's weak links before any weakref callback or
+    # finalizer can observe another still-live link. Callbacks on weakrefs
+    # which are themselves in this isolate are suppressed.
+    pending_cell = stack_alloc(16)
+    store_ptr(pending_cell, 0, null())
+    store_ptr(pending_cell, 8, null())
+    # Visits only the batch members' own refs (target directory), not every
+    # live weakref in the process on each collection.
+    weak_callbacks: i64 = py_weakref_queue_gc0_batch(pending_cell, unreachable, count)
+    finalized: i64 = 0
+    if weak_callbacks > 0 or user_code != 0:
+        # Callbacks and finalizers are user code: they run with the world
+        # resumed and the table unlocked, as CPython's gc_collect_internal
+        # calls them after _PyEval_StartTheWorld. One may wait for a lock a
+        # parked mutator holds. py_gc_collecting keeps every other GC0
+        # collection out until this one ends.
+        pcc_gc_default_table_unlock()
+        depth: i64 = pcc_thread_world_release_held()
+        if weak_callbacks > 0:
+            py_weakref_run_queued_callbacks(pending_cell, 1)
+        _maybe_finalize_unreachable(unreachable, count)
+        pcc_thread_world_reacquire_held(depth)
+        pcc_gc_default_table_lock()
+        # Mutators ran: any of them may have resurrected a member.
+        finalized = 1
+    if weak_callbacks != 0 or finalized != 0:
         _recompute_reachability()
+        # Recompute erased the batch bit; rearm only the original disposal
+        # set's still-unreachable members. Resurrected and newly allocated
+        # targets do not belong to this cut.
+        i = 0
+        while i < count:
+            node = load_ptr(unreachable, i * 8)
+            if (
+                ptr_is_null(node) == 0
+                and ptr_is_null(load_ptr(node, 0)) == 0
+                and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
+            ):
+                store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_WEAK_CANDIDATE)
+            i = i + 1
+    # As in CPython 3.15, refs without callbacks kept their targets through
+    # finalizers, and finalizers or callbacks may have created refs: clear
+    # those to still-dead targets silently before any tp_clear-equivalent
+    # work can expose a partially cleared peer. The early pass's late list
+    # holds exactly these refs, so this visits no other weakref.
+    py_weakref_clear_gc0_candidates()
 
     i: i64 = 0
     while i < count:
@@ -524,7 +681,9 @@ def _collect(pairs, candidate_count: i64) -> i64:
             # Revalidation is complete. Clear this collection-only distinction
             # even on resurrected survivors before callbacks can create new
             # terminal ownership; never carry it into a future collection.
-            store_i32(node, 16, load_i32(node, 16) & ~_COLLECTOR_FINALIZED_ZERO)
+            store_i32(node, 16, load_i32(node, 16)
+                      & ~(_COLLECTOR_FINALIZED_ZERO | _COLLECTOR_WEAK_CANDIDATE
+                          | _COLLECTOR_HELD))
         if (
             ptr_is_null(node) == 0
             and ptr_is_null(load_ptr(node, 0)) == 0
@@ -538,8 +697,15 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # A class is not freed here: its instances and subclasses own counted
     # references to it and read it while they are freed, so it dies by
     # reference count when the last of them releases it.
+    # A freed member's hold ends with its storage. Every other member (a
+    # resurrected one, a class) keeps its hold until the world runs again:
+    # releasing it there may finalize or free, which is user code.
     i: i64 = 0
     collected: i64 = 0
+    survivors = malloc((count + 1) * 8)
+    if ptr_is_null(survivors) != 0:
+        pcc_platform_abort()
+    survivor_count: i64 = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
         if (
@@ -551,19 +717,49 @@ def _collect(pairs, candidate_count: i64) -> i64:
             obj = load_ptr(node, 0)
             pcc_gc_default_unlink_tracked_node(node)
             py_gc_index_remove(obj)
-            flags: i64 = load_i32(obj, 12)
-            store_i32(obj, 12, flags & ~2)
+            flags: i64 = load_i32(obj, 12) & ~PY_FLAG_GC_TRACKED
+            tag: i64 = load_i32(obj, 8)
+            if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_DESCRIBED_LAYOUT:
+                # The exact verdict is final and these built-ins have had
+                # their owning slots cleared. Publish terminal ownership as
+                # the ordinary last decrement does. The free owner still
+                # checks exact provenance, identity and free-watch state.
+                flags = flags | PY_FLAG_GC_DEALLOCATING
+            store_i32(obj, 12, flags)
             store_i64(obj, 0, 0)
-            free(node)
+            # The verdict array has no further readers of its consumed
+            # prefix. Compact just the detached node pointers there (collected
+            # <= i), not object addresses or nodes that are still indexed.
+            store_ptr(unreachable, collected * 8, node)
             pcc_gc_note_object_freeing(obj)
             _dealloc_unreachable(obj)
             collected = collected + 1
+        elif ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            store_ptr(survivors, survivor_count * 8, load_ptr(node, 0))
+            survivor_count = survivor_count + 1
         i = i + 1
 
-    free(unreachable)
     _finish_subset()
-    pcc_gc_default_drain_deferred_nodes()
     store_i32(collecting_slot, 0, 0)
+    pcc_gc_tracked_dematerialize(materialization_owned)
     pcc_gc_default_table_unlock()
+    pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
     pcc_resume_world()
+    # Private metadata only. Object destruction above and survivor release
+    # below keep their original order. By now even the subset's cached node
+    # identities are gone; a later collection cannot see this retired batch.
+    # Poll between release batches so that a new stop need not wait for
+    # the whole private drain (raw free need not poll).
+    i = 0
+    while i < collected:
+        free(load_ptr(unreachable, i * 8))
+        i = i + 1
+        if (i & (_RETIRED_NODE_POLL_INTERVAL - 1)) == 0:
+            pcc_thread_safepoint()
+    free(unreachable)
+    i = 0
+    while i < survivor_count:
+        py_decref(load_ptr(survivors, i * 8))
+        i = i + 1
+    free(survivors)
     return collected

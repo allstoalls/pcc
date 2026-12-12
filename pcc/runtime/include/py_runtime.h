@@ -56,6 +56,8 @@ enum {
     PY_TYPE_ELLIPSIS = 33,
     /* Immortal, pointer-free NotImplemented singleton; no heap instances. */
     PY_TYPE_NOTIMPLEMENTED = 34,
+    /* Compiler-described backing; allocate only through its private geometry owner. */
+    PY_TYPE_DESCRIBED_LAYOUT = 35,
     PY_TYPE_USER = 100,
     PY_TYPE_PROPERTY = 101,
     PY_TYPE_CLASSMETHOD = 102,
@@ -215,7 +217,6 @@ int64_t pcc_gc_granule_object_publish(void *ptr);
 int64_t pcc_gc_granule_object_retire(void *ptr);
 /* Diagnostic alias for the production LIVE-positive predicate.  Production
  * callers use the normal managed-pointer API; this helper has no callers. */
-int64_t pcc_gc_granule_s2_candidate_positive(PyObject *obj);
 int64_t pcc_gc_pointer_unregister(PyObject *obj);
 PyObject *pcc_gc_retain(PyObject *o);
 void      pcc_gc_release(PyObject *o);
@@ -230,6 +231,8 @@ void      pcc_gc_store_root_known(PyObject **slot, PyObject *value);
 void      pcc_gc_store_root_take_known(PyObject **slot, PyObject *value);
 void      pcc_gc_set_known_ref_checks(int64_t enabled);
 extern int32_t pcc_thread_stop_requested;
+/* Publication request only: neither a stop nor a completed-mark signal. */
+extern int32_t pcc_gc_gray_worklist_flush_requested;
 void      pcc_debug_check_release(const char *name, void *obj);
 void      pcc_debug_bad_str_concat(void *a, void *b,
                                    int64_t tag_a, int64_t tag_b);
@@ -238,7 +241,14 @@ PyObject *pcc_gc_load_borrowed_ptr(PyObject *owner, PyObject **slot);
 PyObject *pcc_gc_resolve_owned_ptr(PyObject *value);
 void      pcc_gc_store_ptr(PyObject *owner, PyObject **slot, PyObject *value);
 void      pcc_gc_store_root(PyObject **slot, PyObject *value);
+/* A function's shared return slot: a root that owns no reference (GC0
+   stores it uncounted; tracing collectors use pcc_gc_store_root). */
+void      pcc_gc_store_return_root(PyObject **slot, PyObject *value);
 void      pcc_gc_store_root_take(PyObject **slot, PyObject *value); /* consumes value's reference */
+/* A literal's fresh container while it is filled: uncounted and unpinned in
+ * container mode, the counted pinned root otherwise; cleared only by leave. */
+void      pcc_gc_temp_root_enter_fresh(PyObject **slot, PyObject *value);
+void      pcc_gc_temp_root_leave_fresh(PyObject **slot);
 /* The private, registered slot already owns a freshly returned reference. */
 int64_t   pcc_gc_publish_owned_root(PyObject **slot);
 /* Consume value into a heap slot under GC0. Other collectors return 0 with
@@ -263,7 +273,6 @@ void     *pcc_gc_register_continuation_root_node(const void *frame_map, PyObject
 void      pcc_gc_unregister_continuation_root_node(void *node);
 void      pcc_gc_unregister_continuation_root(PyObject **slots);
 int64_t   pcc_gc_trace_continuation_roots(void);
-int64_t   pcc_gc_rewrite_continuation_roots(void);
 
 /* Opaque external-device resources live in the C-level kernel, outside the
  * PyObject graph. The same registry is consumed by every GC backend and by
@@ -336,15 +345,21 @@ int64_t   pcc_dlpack_capsule_consume(
 );
 int64_t   pcc_dlpack_managed_tensor_release(void *managed_tensor);
 
-PccGcSchedulerQueue *pcc_gc_scheduler_queue_new(void);
-void      pcc_gc_scheduler_queue_free(PccGcSchedulerQueue *queue);
 int64_t   pcc_gc_scheduler_queue_push(PccGcSchedulerQueue *queue, PyObject *value);
 int64_t   pcc_gc_scheduler_queue_pop_into(PccGcSchedulerQueue *queue, PyObject **out_slot);
-int64_t   pcc_gc_scheduler_queue_len(PccGcSchedulerQueue *queue);
 /* Frame map format, v0: frame_map points at a signed int32 slot count.
  * Positive counts are owning roots; negative counts are borrowed roots.
  * slots points at a contiguous PyObject* local/root array. Future precise
  * maps can extend this block; a NULL frame_map means "no roots". */
+/* Compiler-proven activation-private roots; never shared/persistent. */
+void      pcc_gc_frame_enter_local(const void *frame_map, PyObject **slots);
+void      pcc_gc_frame_leave_local(PyObject **slots);
+void      pcc_gc_frame_enter_local_mapped(const void *frame_map, PyObject **slots);
+void      pcc_gc_frame_leave_local_mapped(PyObject **slots);
+void      pcc_gc_frame_enter_lifo_local(const void *frame_map, PyObject **slots);
+void      pcc_gc_frame_leave_lifo_local(PyObject **slots);
+void      pcc_gc_frame_enter_lifo_local_mapped(const void *frame_map, PyObject **slots);
+void      pcc_gc_frame_leave_lifo_local_mapped(PyObject **slots);
 void      pcc_gc_frame_enter(const void *frame_map, PyObject **slots);
 void      pcc_gc_frame_leave(PyObject **slots);
 void      pcc_gc_frame_enter_lifo(const void *frame_map, PyObject **slots);
@@ -356,7 +371,6 @@ void      pcc_gc_frame_leave_mapped(PyObject **slots);
 void      pcc_gc_frame_enter_lifo_mapped(const void *frame_map, PyObject **slots);
 void      pcc_gc_frame_leave_lifo_mapped(PyObject **slots);
 int64_t   pcc_gc_frame_slots_walked(PyObject **slots);
-int64_t   pcc_gc_visit_walked_stack_roots(int64_t mode, int64_t resolve);
 /* Differential consumer for pcc precise-stackmap v1.  backend3/4 may mark
  * (mode=1) or rewrite (mode=3) the exact PC record.  backend0/1/2 are no-op;
  * negative results are fail-closed ABI/PC errors.  Registered slots remain
@@ -428,6 +442,21 @@ int64_t   pcc_gc_root_copy_borrowed_lease(PyObject **destination, PyObject **sou
  * Returns zero on success; later raw-address consumers acquire their own lease. */
 int64_t pcc_gc_root_copy_local(PyObject **destination, PyObject **source,
                               int64_t source_borrowed);
+/* The one collector's root copies. Retain source's value into a distinct,
+ * empty, registered destination and return a status only: no lease token
+ * exists and nothing is released afterwards. Source is an owning root or a
+ * traced owning slot whose container the caller keeps alive; for _borrowed,
+ * an authoritative borrowed root whose owner stays live. 0 on success; -1
+ * invalid slots or a terminal object, -4 a nonempty destination or a
+ * failed store, with both owners unchanged. No Python exception changes. */
+int64_t pcc_gc_root_copy(PyObject **destination, PyObject **source);
+int64_t pcc_gc_root_copy_borrowed(PyObject **destination, PyObject **source);
+/* The one collector's split copy inside an existing transaction (the lock
+ * the lease form required). plan128 is writable 128-byte storage; finish it
+ * with pcc_gc_store_root_plan_finish after the OUTERMOST unlock, on success
+ * and failure alike. Status only, with pcc_gc_root_copy's codes. */
+int64_t pcc_gc_root_copy_prepare_locked(PyObject **destination, PyObject **source,
+                                        int64_t source_borrowed, void *plan128);
 /* Split form for atomic lookup/selection callers already holding graph lock.
  * Runtime configuration is complete; plan256 is writable 256-byte storage.
  * Prepare initializes it and never runs deferred refcount/log work. Always
@@ -457,38 +486,23 @@ int64_t pcc_gc_try_init_ptr_locked(PyObject **destination, PyObject **source);
  * NULL slot/value and tagged immediates are accepted without pin-metric changes.
  * The caller must consume/root/pin the returned owner before it can park. */
 PyObject *pcc_gc_take_pinned_slot(PyObject **slot, int64_t prior_pin);
+PyObject *pcc_gc_take_slot(PyObject **slot);
 
 void      pcc_gc_immortalize(PyObject *o);
-int64_t   pcc_gc_object_id(PyObject *o);
 int64_t   py_obj_id(PyObject *o);
-void      pcc_gc_reset_relocation_set(void);
-int64_t   pcc_gc_select_relocation_set(int64_t budget);
-int64_t   pcc_gc_backend4_evacuation_drain(int64_t budget);
-int64_t   pcc_gc_backend4_evacuation_page_drain(int64_t page_budget);
-int64_t   pcc_gc_relocation_set_contains(PyObject *o);
-int64_t   pcc_gc_relocation_set_size(void);
 /* Historical raw edge installer.  Returns -3 without mutation when the
  * selected backend needs relocation/oldification payload-commit adjuncts
  * which this public seam cannot provide. */
-int64_t   pcc_gc_install_forwarding(PyObject *from, PyObject *to);
-PyObject *pcc_gc_relocate_copy(PyObject *o, int64_t size);
 /* Raw graph-lock-held cross-object transaction used by relocation-source
  * retirement.  prepare allocates and snapshots without mutation; commit
  * detaches owner store/remembered/zpage metadata without decref; finish
  * releases the detached store-buffer references.  prepare/preflight may
  * report failure; an invariant failure after commit starts mutating is an
  * unconditional fail-stop and never returns partial state to the caller. */
-void     *pcc_gc_backend4_source_side_table_plan_prepare(PyObject *owner);
-int64_t   pcc_gc_backend4_source_side_table_plan_commit(void *plan);
-void      pcc_gc_backend4_source_side_table_plan_finish(
-    void *plan,
-    PyObject *decref_exclusion
-);
 /* Relocation-source ownership cleanup.  The caller holds the GC graph lock
  * and preserves the source forwarding edge/flags through this call.  The
  * transaction also removes any still-live source zpage owner/payload-span
  * accounting before independent raw payload storage is freed. */
-int64_t   pcc_gc_relocation_retire_source_payload(PyObject *o);
 PyObject *pcc_gc_note_relocation_read(PyObject *o);
 
 enum {
@@ -655,12 +669,83 @@ enum {
     /* Object cells handed to the free list while already free.  Non-zero means
      * two owners share one address; the allocator leaks the cell rather than
      * linking it twice, and under audit mode reports the second free. */
-    PCC_GC_COUNTER_ALLOCATOR_DOUBLE_FREES = 118
+    PCC_GC_COUNTER_ALLOCATOR_DOUBLE_FREES = 118,
+    /* Complete collection-owned STW windows, from successful stop acquisition
+     * to just before resume. Includes nested mark/sweep/remap steps, excludes
+     * rendezvous and callbacks outside STW. Separate from PAUSE_* step/call
+     * metrics: never sum these inclusive scopes. Histogram gives ranges, not
+     * an exact p99. Direct pcc_gc_step/pcc_gc_collect_tracing stops outside
+     * explicit/automatic collection entrypoints are not counted here.
+     * Each slot is an atomic 64-bit counter, not a joint seven-value snapshot.
+     * Reset/read with collectors quiescent for consistent interval results. */
+    PCC_GC_COUNTER_COLLECTION_STW_COUNT = 119,
+    PCC_GC_COUNTER_COLLECTION_STW_SUM_US = 120,
+    PCC_GC_COUNTER_COLLECTION_STW_MAX_US = 121,
+    PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_100US = 122,
+    PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_1MS = 123,
+    PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_10MS = 124,
+    PCC_GC_COUNTER_COLLECTION_STW_HIST_GE_10MS = 125,
+    /* Local tracing sweep phases (GC1..4), independently accumulated, not
+     * additional STW windows. NODES counts ObjectNode list visits, including
+     * inactive nodes and repeat passes; it excludes nested root/mark walks.
+     * CANDIDATE counts uncached discovery walks only and excludes lock wait;
+     * FOUND counts walks returning true, not the whole candidate population.
+     * PASS0 counts actual user-finalizer runs, PASS1 completed clear calls,
+     * PASS2 completed typed-deallocation calls (not physical allocator frees
+     * or released pages). RECHECK counts removed candidate verdicts, including
+     * forwarding shells; it is not a resurrection count. SUM_US includes
+     * callback/root work and their internal waits, with a 1-us minimum per valid
+     * clock pair; invalid clocks still count work but add no time. Slots are
+     * atomic; quiescent read/reset is required for an interval snapshot. */
+    PCC_GC_COUNTER_SWEEP_CANDIDATE_CALLS = 126,
+    PCC_GC_COUNTER_SWEEP_CANDIDATE_NODES = 127,
+    PCC_GC_COUNTER_SWEEP_CANDIDATE_FOUND = 128,
+    PCC_GC_COUNTER_SWEEP_CANDIDATE_SUM_US = 129,
+    PCC_GC_COUNTER_SWEEP_PASS0_CALLS = 130,
+    PCC_GC_COUNTER_SWEEP_PASS0_NODES = 131,
+    PCC_GC_COUNTER_SWEEP_PASS0_FINALIZER_RUNS = 132,
+    PCC_GC_COUNTER_SWEEP_PASS0_SUM_US = 133,
+    PCC_GC_COUNTER_SWEEP_PASS1_CALLS = 134,
+    PCC_GC_COUNTER_SWEEP_PASS1_NODES = 135,
+    PCC_GC_COUNTER_SWEEP_PASS1_CLEARED = 136,
+    PCC_GC_COUNTER_SWEEP_PASS1_SUM_US = 137,
+    PCC_GC_COUNTER_SWEEP_PASS2_CALLS = 138,
+    PCC_GC_COUNTER_SWEEP_PASS2_NODES = 139,
+    PCC_GC_COUNTER_SWEEP_PASS2_RECLAIMED = 140,
+    PCC_GC_COUNTER_SWEEP_PASS2_SUM_US = 141,
+    PCC_GC_COUNTER_SWEEP_RECHECK_CALLS = 142,
+    PCC_GC_COUNTER_SWEEP_RECHECK_NODES = 143,
+    PCC_GC_COUNTER_SWEEP_RECHECK_CANDIDATES_CLEARED = 144,
+    PCC_GC_COUNTER_SWEEP_RECHECK_SUM_US = 145,
+    /* Completed contended outer graph-lock acquisition calls, by the site
+     * that actually waits: OTHER includes unclassified calls; BARRIER is
+     * note_slot_write_barrier; ALLOCATION is pointer_register,
+     * note_object_allocated_sized, try_zpage_alloc and publish_initialized;
+     * STORE is store_ptr, store_field_ptr and store_field_ptr_if_empty.
+     * Nested acquisitions do not wait and are not counted again. Fast CAS
+     * success and recursive entries read no clock. SUM/MAX_US cover first
+     * CAS failure to acquisition, including pending-stop service, queue
+     * setup and OOM fallback polls, but not the critical section or recorder.
+     * This is acquisition latency, not pure spin or mutex-only wait time.
+     * Concurrent waits can overlap; their sum is not elapsed wall time.
+     * COUNT includes invalid clocks; SUM/MAX omit them. Valid zero duration
+     * remains zero. Slots are individually atomic, not a joint snapshot;
+     * read/reset only while collectors and mutators are quiescent. */
+    PCC_GC_COUNTER_GRAPH_WAIT_OTHER_COUNT = 146,
+    PCC_GC_COUNTER_GRAPH_WAIT_OTHER_SUM_US = 147,
+    PCC_GC_COUNTER_GRAPH_WAIT_OTHER_MAX_US = 148,
+    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_COUNT = 149,
+    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_SUM_US = 150,
+    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_MAX_US = 151,
+    PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_COUNT = 152,
+    PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_SUM_US = 153,
+    PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_MAX_US = 154,
+    PCC_GC_COUNTER_GRAPH_WAIT_STORE_COUNT = 155,
+    PCC_GC_COUNTER_GRAPH_WAIT_STORE_SUM_US = 156,
+    PCC_GC_COUNTER_GRAPH_WAIT_STORE_MAX_US = 157
 };
 
 int64_t   pcc_gc_backend(void);
-int64_t   pcc_gc_set_backend(int64_t backend);
-const char *pcc_gc_backend_name(int64_t backend);
 int64_t   pcc_gc_telemetry(int64_t metric);
 /* G-P3-LONGRUN: process RSS sampling (C-only; -1 on failure). */
 int64_t   pcc_os_current_rss_bytes(void);
@@ -689,126 +774,18 @@ PyObject *py_int_to_bytes(PyObject *v, int64_t length, PyObject *byteorder);
 PyObject *py_int_to_bytes_args(PyObject *v, PyObject *length, PyObject *byteorder, PyObject *signed_value);
 PyObject *py_int_from_bytes(PyObject *bytes_obj, PyObject *byteorder);
 PyObject *py_int_from_bytes_signed(PyObject *bytes_obj, PyObject *byteorder, int64_t is_signed);
-void      pcc_gc_telemetry_reset(void);
-int64_t   pcc_gc_step(int64_t budget);
-int64_t   pcc_gc_backend4_verify_no_old_addresses(void);
-int64_t   pcc_gc_backend4_fragmentation_score(void);
-int64_t   pcc_gc_backend4_forwarding_entries(void);
-int64_t   pcc_gc_backend4_stable_id_entries(void);
-int64_t   pcc_gc_backend4_generation_barrier_score(void);
-int64_t   pcc_gc_backend4_store_buffer_entries(void);
-int64_t   pcc_gc_backend4_generation_promotion_score(void);
-int64_t   pcc_gc_backend4_evacuation_candidate_score(void);
-int64_t   pcc_gc_backend4_evacuated_bytes(void);
-int64_t   pcc_gc_backend4_page_policy_score(void);
-int64_t   pcc_gc_backend4_large_object_defer_score(void);
-int64_t   pcc_gc_backend4_large_object_deferred_bytes(void);
-int64_t   pcc_gc_backend4_small_page_candidate_score(void);
-int64_t   pcc_gc_backend4_medium_page_candidate_score(void);
-int64_t   pcc_gc_backend4_evacuation_candidate_bytes(void);
-int64_t   pcc_gc_backend4_small_page_candidate_bytes(void);
-int64_t   pcc_gc_backend4_medium_page_candidate_bytes(void);
-int64_t   pcc_gc_backend4_evacuation_candidate_zpage_bytes(void);
-int64_t   pcc_gc_backend4_small_page_candidate_zpage_bytes(void);
-int64_t   pcc_gc_backend4_medium_page_candidate_zpage_bytes(void);
-int64_t   pcc_gc_backend4_evacuation_page_candidate_score(void);
 /* Deterministic diagnostic seam for relocation-reseed revalidation and OOM
  * tests. pause is a phase bitmask (1=count/prepare, 2=aggregate, 4=page scan).
  * Defaults are
  * pause=0/allocation_limit=-1; production callers should not configure it. */
-void      pcc_gc_backend4_reseed_plan_probe_config(
-    int64_t pause,
-    int64_t allocation_limit
-);
-int64_t   pcc_gc_backend4_reseed_plan_probe_state(void);
 /* Deterministic Backend-3 remembered-owner OOM seam.  -1 is the production
  * default, 0 forces overflow fallback, and positive values allow that many
  * remembered-node allocations before forcing fallback. */
-void      pcc_gc_backend3_remembered_scan_probe_config(
-    int64_t allocation_limit
-);
-int64_t   pcc_gc_backend4_evacuation_page_candidate_bytes(void);
-int64_t   pcc_gc_backend4_evacuation_page_dirty_cards(void);
-int64_t   pcc_gc_backend4_store_buffer_drain_batches(void);
-int64_t   pcc_gc_backend4_store_buffer_drained_entries(void);
-int64_t   pcc_gc_backend4_store_buffer_duplicate_skips(void);
-int64_t   pcc_gc_backend4_store_buffer_high_water(void);
-int64_t   pcc_gc_backend4_page_pressure_score(void);
-int64_t   pcc_gc_backend4_store_buffer_owner_fanout_high_water(void);
-int64_t   pcc_gc_backend4_store_buffer_owner_count_high_water(void);
-int64_t   pcc_gc_backend4_store_buffer_incomplete_drains(void);
-int64_t   pcc_gc_backend4_evacuation_incomplete_batches(void);
-int64_t   pcc_gc_backend4_store_buffer_batch_capacity(void);
-int64_t   pcc_gc_backend4_store_buffer_max_batch_size(void);
-int64_t   pcc_gc_backend4_store_buffer_full_batches(void);
-int64_t   pcc_gc_backend4_store_buffer_medium_capacity(void);
-int64_t   pcc_gc_backend4_store_buffer_medium_pending(void);
-int64_t   pcc_gc_backend4_store_buffer_medium_flushes(void);
-int64_t   pcc_gc_backend4_store_buffer_medium_flushed_entries(void);
-int64_t   pcc_gc_backend4_store_buffer_medium_full_flushes(void);
-int64_t   pcc_gc_backend4_store_buffer_cross_thread_medium_flushes(void);
-int64_t   pcc_gc_backend4_store_buffer_cross_thread_medium_flushed_entries(void);
-int64_t   pcc_gc_backend4_remembered_set_entries(void);
-int64_t   pcc_gc_backend4_remembered_set_duplicate_skips(void);
-int64_t   pcc_gc_backend4_remembered_set_high_water(void);
-int64_t   pcc_gc_backend4_remembered_page_entries(void);
-int64_t   pcc_gc_backend4_remembered_page_slot_entries(void);
-int64_t   pcc_gc_backend4_remembered_page_high_water(void);
-int64_t   pcc_gc_backend4_remembered_page_contains_slot(PyObject **slot);
-int64_t   pcc_gc_backend4_remembered_page_clear_slot(PyObject **slot);
-int64_t   pcc_gc_backend4_zpage_contains_remembered_card(PyObject *owner, PyObject **slot);
-int64_t   pcc_gc_backend4_zpage_clear_remembered_card(PyObject *owner, PyObject **slot);
 #ifndef PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES
 #define PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES 512
 #endif
-int64_t   pcc_gc_backend4_zpage_owner_offset_bytes(PyObject *owner);
-int64_t   pcc_gc_backend4_zpage_owner_size_bytes(PyObject *owner);
-int64_t   pcc_gc_backend4_zpage_owner_span_card(PyObject *owner);
-int64_t   pcc_gc_backend4_zpage_owner_slot_span_card(PyObject *owner, PyObject **slot);
-int64_t   pcc_gc_backend4_zpage_register_owner_payload_span(PyObject *owner, void *base, int64_t size_bytes);
 int64_t   pcc_gc_backend4_zpage_unregister_owner_payload_span(PyObject *owner, void *base);
 int64_t   pcc_gc_backend4_zpage_retarget_owner_payload_span(PyObject *owner, void *old_base, void *new_base, int64_t size_bytes);
-int64_t   pcc_gc_backend4_zpage_count(void);
-int64_t   pcc_gc_backend4_zpage_capacity_bytes(void);
-int64_t   pcc_gc_backend4_zpage_fragmentation_bytes(void);
-int64_t   pcc_gc_backend4_zpage_large_pages(void);
-int64_t   pcc_gc_backend4_zpage_used_bytes(void);
-int64_t   pcc_gc_backend4_zpage_allocated_bytes(void);
-int64_t   pcc_gc_backend4_zpage_reclaimable_gap_bytes(void);
-int64_t   pcc_gc_backend4_zpage_span_bytes(void);
-int64_t   pcc_gc_backend4_zpage_fragmentation_per_mille(void);
-int64_t   pcc_gc_backend4_zpage_policy_score(void);
-int64_t   pcc_gc_backend4_zpage_remembered_slots(void);
-int64_t   pcc_gc_backend4_zpage_remembered_cards(void);
-int64_t   pcc_gc_backend4_zpage_remembered_card_ratio_per_mille(void);
-int64_t   pcc_gc_backend4_zpage_dirty_pages(void);
-int64_t   pcc_gc_backend4_zpage_fragmented_pages(void);
-int64_t   pcc_gc_backend4_zpage_young_pages(void);
-int64_t   pcc_gc_backend4_zpage_old_pages(void);
-int64_t   pcc_gc_backend4_zpage_free_pages(void);
-int64_t   pcc_gc_backend4_zpage_free_capacity_bytes(void);
-int64_t   pcc_gc_backend4_zpage_free_span_bytes(void);
-int64_t   pcc_gc_backend4_evacuation_efficiency_per_mille(void);
-int64_t   pcc_gc_backend4_fragmentation_backlog_bytes(void);
-int64_t   pcc_gc_backend4_fragmentation_policy_score(void);
-int64_t   pcc_gc_backend4_small_page_limit_bytes(void);
-int64_t   pcc_gc_backend4_medium_page_limit_bytes(void);
-int64_t   pcc_gc_backend4_large_defer_limit_bytes(void);
-int64_t   pcc_gc_backend4_large_object_reconsiderations(void);
-int64_t   pcc_gc_backend4_young_object_count(void);
-int64_t   pcc_gc_backend4_old_object_count(void);
-int64_t   pcc_gc_backend4_young_bytes(void);
-int64_t   pcc_gc_backend4_old_bytes(void);
-int64_t   pcc_gc_backend4_small_page_object_count(void);
-int64_t   pcc_gc_backend4_medium_page_object_count(void);
-int64_t   pcc_gc_backend4_large_page_object_count(void);
-int64_t   pcc_gc_backend4_small_page_live_bytes(void);
-int64_t   pcc_gc_backend4_medium_page_live_bytes(void);
-int64_t   pcc_gc_backend4_large_page_live_bytes(void);
-int64_t   pcc_gc_backend2_production_score(void);
-int64_t   pcc_gc_backend2_worker_buffer_score(void);
-int64_t   pcc_gc_backend3_minor_productivity_score(void);
-int64_t   pcc_gc_backend3_remembered_update_score(void);
 int64_t   pcc_gc_scheduler_root_count(void);
 int64_t   pcc_gc_frame_root_slot_count(void);
 int64_t   pcc_gc_continuation_root_slot_count(void);
@@ -846,6 +823,7 @@ int64_t pcc_thread_stack_high(void);
 int64_t pcc_thread_blocking_enter(void *frame);
 void    pcc_thread_blocking_leave(int64_t entered);
 int64_t pcc_thread_collect_stopped_frames(void *frames, int64_t capacity);
+void pcc_thread_enable_conservative_roots(void);
 int64_t pcc_current_thread_id(void);
 void   *pcc_current_native_thread_token(void);
 int64_t pcc_refcount_strategy(void);
@@ -896,11 +874,18 @@ int64_t pcc_resume_world(void);
 int64_t pcc_runtime_now_us(void);
 int64_t pcc_runtime_monotonic_us(void);
 int64_t pcc_runtime_sleep_ns(int64_t delay_ns);
-void   *pcc_py_gc_minor_current_get(void);
 void    pcc_py_gc_minor_current_set(void *block);
 void   *pcc_py_gc_pending_minor_block_get(void);
 void    pcc_py_gc_pending_minor_block_set(void *block);
 void    pcc_py_gc_minor_graph_lock(void);
+/* Classification applies to this outer contended acquisition only. */
+enum {
+    PCC_GC_GRAPH_LOCK_SITE_OTHER = 0,
+    PCC_GC_GRAPH_LOCK_SITE_BARRIER = 1,
+    PCC_GC_GRAPH_LOCK_SITE_ALLOCATION = 2,
+    PCC_GC_GRAPH_LOCK_SITE_STORE = 3
+};
+void    pcc_py_gc_minor_graph_lock_for(int64_t site);
 void    pcc_py_gc_minor_graph_unlock(void);
 /* ---- Native threading module substrate -------------------------------- */
 /* Low-level C ABI backing the Python-visible threading shim. These helpers
@@ -910,7 +895,14 @@ int64_t   py_threading_get_ident(void);
 PyObject *py_threading_current_thread(void);
 PyObject *py_threading_lock_new(void);
 int64_t   py_threading_lock_acquire(PyObject *lock);
+/* Resumable Lock/RLock/Semaphore acquire: 0 acquired, 1 queued and parked,
+ * -1 error. A notification does not transfer ownership; callers retry the
+ * same acquire after every resume and enter the critical section only on 0.
+ * Compiler and runtime receipts must agree on this continuation protocol. */
 int64_t   py_threading_lock_acquire_vthread(PyObject *lock);
+/* Abandon a parked acquire on close/cancellation and forward a free unit's
+ * notification. Does not release a lock already owned by the caller. */
+int64_t   py_threading_acquire_wait_cancel(PyObject *resource);
 int64_t   py_threading_lock_release(PyObject *lock);
 PyObject *py_threading_rlock_new(void);
 int64_t   py_threading_rlock_acquire(PyObject *lock);
@@ -1013,6 +1005,7 @@ PyObject *py_obj_as_int_object_args(PyObject *o, PyObject *base); /* NULL base m
 /* ---- Float ------------------------------------------------------------- */
 PyObject *py_float_from_f64(double v);
 double    py_float_to_f64(PyObject *o);
+double    py_float_to_f64_checked(PyObject *o);
 double    py_float_value_of(PyObject *o);  /* float(x): str-aware (parses) */
 PyObject *py_float_add(PyObject *a, PyObject *b);
 PyObject *py_float_sub(PyObject *a, PyObject *b);
@@ -1118,6 +1111,8 @@ int64_t   py_bytearray_del_slice(PyObject *o, PyObject *lo, PyObject *hi, PyObje
 PyObject *py_str_new(const char *utf8, int64_t byte_len);
 int64_t   py_str_len(PyObject *s);             /* in codepoints */
 int64_t   py_str_byte_len(PyObject *s);        /* in UTF-8 bytes */
+/* Compiler-only exact ASCII 40-bit polynomial, or -1 for codepoint fallback. */
+int64_t   pcc_compiler_ascii_text_bucket(PyObject *s);
 const char *py_str_utf8(PyObject *s);          /* borrowed, NUL-terminated */
 const char *pcc_capi_str_utf8_pinned(PyObject *s);
 int64_t   py_str_ord(PyObject *s);             /* first codepoint, -1 on empty/invalid */
@@ -1151,7 +1146,9 @@ PyObject *py_str_casefold(PyObject *s);
 PyObject *py_str_expandtabs(PyObject *s, int64_t tabsize);
 PyObject *py_str_rpartition(PyObject *s, PyObject *sep);
 PyObject *py_str_translate(PyObject *s, PyObject *table);  /* dict {ord:ord|str|None} */
+PyObject *py_str_maketrans1(PyObject *x);                  /* str.maketrans(dict) */
 PyObject *py_str_maketrans(PyObject *x, PyObject *y);      /* {ord(x[i]):ord(y[i])} */
+PyObject *py_str_maketrans3(PyObject *x, PyObject *y, PyObject *z); /* plus z -> None */
 PyObject *py_textwrap_dedent(PyObject *s);
 PyObject *py_str_strip(PyObject *s);
 PyObject *py_str_split(PyObject *s, PyObject *sep);  /* returns list */
@@ -1166,6 +1163,8 @@ int64_t   py_str_tailmatch_range(PyObject *s, PyObject *needle,
 PyObject *py_re_finditer_flags(PyObject *pattern, PyObject *text, int64_t flags);
 PyObject *py_chr_from_i64(int64_t codepoint);
 PyObject *py_json_loads(PyObject *text);
+/* Private AST sidecar parser: NEW dict / NEW None (unsupported) / NULL + error. */
+PyObject *pcc_json_try_loads_owned_ast(PyObject *text);
 PyObject *py_json_dumps(PyObject *obj);
 PyObject *py_json_dumps_ex(PyObject *obj, int64_t sort_keys);
 PyObject *py_copy_copy(PyObject *o);
@@ -1233,6 +1232,9 @@ PyObject *py_dict_popitem(PyObject *d);
 void      py_dict_clear(PyObject *d);
 int64_t   py_dict_len(PyObject *d);
 int64_t   py_dict_entries_used(PyObject *d);
+/* 0 while d still holds expected items; else -1 with CPython's
+   "dictionary changed size during iteration" RuntimeError. */
+int64_t   py_dict_watch_check(PyObject *d, int64_t expected);
 PyObject *py_dict_entry_key_at(PyObject *d, int64_t i);
 PyObject *py_dict_entry_value_at(PyObject *d, int64_t i);
 PyObject *py_dict_keys(PyObject *d);                 /* new list ref */
@@ -1242,10 +1244,8 @@ void      py_dict_update(PyObject *dst, PyObject *src);
 
 /* ---- Tuple ------------------------------------------------------------- */
 PyObject *py_tuple_new(int64_t n);
-/* Consume distinct, registered unleased roots into a fresh tuple output. */
+/* Consume distinct, registered roots into a fresh tuple output: 0 or -1. */
 int64_t py_tuple_from_owned_roots(void *sources, int64_t count, void *output);
-/* As above, but return the output lease token; the caller must release it. */
-int64_t pcc_tuple_from_owned_roots_lease(void *sources, int64_t count, void *output);
 PyObject *py_tuple_from_static_items(PyObject *const *items, int64_t count);
 PyObject *py_tuple_from_list(PyObject *lst);         /* new tuple from list elems */
 PyObject *py_tuple_from_splat(PyObject *seq);        /* new tuple from tuple/list/len+getitem seq */
@@ -1281,7 +1281,9 @@ void      py_set_intersection_update(PyObject *dst, PyObject *other);
 void      py_set_difference_update(PyObject *dst, PyObject *other);
 void      py_set_symmetric_difference_update(PyObject *dst, PyObject *other);
 int64_t   py_set_issubset(PyObject *a, PyObject *b);
+int64_t   py_set_tables_equal(PyObject *a, PyObject *b);
 int64_t   py_set_issuperset(PyObject *a, PyObject *b);
+int64_t   py_set_isdisjoint(PyObject *a, PyObject *b);
 PyObject *py_set_items(PyObject *s);                 /* new list ref */
 PyObject *py_set_pop(PyObject *s);                   /* set.pop(); KeyError if empty */
 /* Returns 1 if item is in the set, 0 otherwise. Returns int64_t so the
@@ -1308,6 +1310,9 @@ PyObject *py_obj_call_default_sync(PyObject *callable, PyObject *args_tuple, PyO
 PyObject *py_obj_call_sync(PyObject *, PyObject *, PyObject *);
 int64_t py_obj_call_context_is_deferred(void);
 PyObject *py_obj_call_deferred(PyObject *, PyObject *, PyObject *);
+/* Descriptor lookup has already selected method and optional bound receiver.
+ * Invoke with defer semantics without allocating another bound-method object. */
+PyObject *py_obj_call_method_deferred(PyObject *method, PyObject *receiver, PyObject *args);
 PyObject *py_obj_call_forward(PyObject *, PyObject *, PyObject *);
 /* Already-bound positional slots, including self; do not rebind */
 PyObject *py_func_call_bound_forward(PyObject *, PyObject *);
@@ -1331,10 +1336,14 @@ int64_t   py_weak_key_dict_set(PyObject *dict, PyObject *key, PyObject *value);
 int64_t   py_weak_key_dict_len(PyObject *dict);
 void      py_dealloc_weakref(PyObject *ref);
 PyObject *py_obj_getattr(PyObject *o, const char *name);
+PyObject *py_obj_getattr_with_default(PyObject *o, PyObject *fallback, const char *name);
 PyObject *py_obj_load_method(PyObject *obj, const char *name, PyObject **out_self);
 PyObject *py_obj_call_method(PyObject *method, PyObject *self_obj, PyObject *args);
 PyObject *py_obj_call_loaded_method(PyObject *method, PyObject *receiver, PyObject *args,
                                     int64_t has_self);
+int64_t py_obj_call_value_roots(void *callable_slot, void *sources, int64_t count, void *result_slot);
+int64_t py_obj_call_loaded_method_owned_roots(void *method_slot, void *receiver_slot, void *sources, int64_t count, void *result_slot);
+int64_t py_obj_call_vector_borrowed_roots(void *callable_slot, void *receiver_slot, void *sources, int64_t count, void *result_slot, int64_t loaded_method);
 PyObject *py_obj_call_method_kwargs(PyObject *method, PyObject *self_obj, PyObject *args, PyObject *kwargs);
 PyObject *py_obj_getattr_default(PyObject *o, const char *name);
 PyObject *py_obj_getattr_maybe(PyObject *o, const char *name);
@@ -1361,6 +1370,8 @@ int64_t   py_obj_assign_subscript(PyObject *o, PyObject *k, PyObject *v);
 int64_t   py_obj_delete_subscript(PyObject *o, PyObject *k);
 int64_t   py_obj_len(PyObject *o);
 int64_t   py_obj_contains(PyObject *container, PyObject *item);
+/* Traced private slots; exact strings return 0/1, others require leased dispatch. */
+int64_t   py_obj_contains_builtin_rooted(PyObject **container, PyObject **item);
 PyObject *py_str_splitlines(PyObject *s);
 PyObject *py_str_splitlines_keepends(PyObject *s, int keepends);
 PyObject *py_str_lstrip(PyObject *s);
@@ -1405,6 +1416,7 @@ int64_t py_obj_sorted_reverse_slots(PyObject **source_slot, PyObject **key_slot,
                                     PyObject **compare_slot, PyObject **reverse_slot,
                                     PyObject **result_slot);
 /* Registered owning inputs; distinct empty output. Returns 0 or -1. */
+PyObject *py_obj_mul_values(PyObject *a, PyObject *b);
 int64_t py_obj_mul_slots(PyObject **left_owner, PyObject **right_owner,
                          PyObject **output_owner);
 /* int64_t returns for pcc-Python ABI parity (default-int lowering). */
@@ -1412,6 +1424,9 @@ int64_t   py_obj_truthy(PyObject *o);                /* 0 or 1 */
 int64_t   py_obj_type_tag(PyObject *o);
 int64_t   py_obj_eq(PyObject *a, PyObject *b);       /* identity-or-equality for containers */
 int64_t   py_obj_eq_value(PyObject *a, PyObject *b); /* direct Python value equality */
+/* Traced private input slots; 0/1 for exact primitives, -1 requires leases.
+ * op uses rich-compare codes (0,1,2,4,5); != negates the equality result. */
+int64_t   py_obj_compare_builtin_rooted(PyObject **left, PyObject **right, int64_t op);
 #define PY_OBJ_CMP_UNORDERED 2
 /* int (or bool) against a double by exact value, as CPython's
  * float_richcompare: -1 / 0 / 1, or PY_OBJ_CMP_UNORDERED when f is NaN. */
@@ -1438,6 +1453,9 @@ PyObject *py_obj_str(PyObject *o);
 int64_t   py_obj_isinstance(PyObject *o, PyObject *cls);
 int64_t   py_obj_issubclass(PyObject *derived, PyObject *cls);
 PyObject *py_obj_iter(PyObject *o);
+/* Compiler-private nonsuspending loop, cursor is a raw i64 local. */
+PyObject *py_obj_private_for_begin(PyObject *o, int64_t *cursor);
+PyObject *py_obj_private_for_next(PyObject **owner_slot, int64_t *cursor);
 PyObject *py_obj_next(PyObject *it);
 /* Consumer entry: NULL may be ordinary exhaustion without an exception.
  * StopIteration from a user/generator/wrapper path must still be consumed. */
@@ -1471,6 +1489,8 @@ int64_t   py_module_attr_set(const char *module_name,
                              const char *attr_name,
                              PyObject *value);
 PyObject *py_module_attr_get(const char *module_name, const char *attr_name);
+PyObject *py_module_attr_get_site(void *site, const char *module_name,
+                                  const char *attr_name);
 int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
@@ -1520,9 +1540,17 @@ int64_t py_func_new_static_def(
     const char *module_name, const char *qualname, PyObject *doc,
     int64_t role, PyObject **cache, PyObject **output_slot
 );
+/* Record a compiled function's static vector-call descriptor
+ * `{PyObject *(*entry)(PyObject **frame), int64_t arity}`. The frame is a
+ * registered root array: inner captures, then `arity` positional arguments. */
+void py_func_set_vector_entry(PyObject *fn, const void *descriptor);
 /* Canonical builtin function values return one owner; the cache is a traced
  * global root shared by all compiled modules. */
 PyObject *py_builtin_function_value(void *entry, const char *name);
+/* Publish a compiled wrapper as the one builtin function of `module` named
+ * `name` (sys.exit), cached under `key`; returns the published owner. */
+PyObject *py_builtin_function_publish_in(PyObject *candidate, const char *module,
+                                         const char *name, const char *key);
 PyObject *py_builtin_abs_entry(PyObject *captures_tuple, PyObject *args_tuple);
 PyObject *py_func_new_bound(
     void *entry,
@@ -1574,6 +1602,8 @@ int64_t py_exception_subclass_init_slots(PyObject **receiver_slot,
 int64_t py_dict_set_slots(PyObject **dict_slot, PyObject **key_slot,
     PyObject **value_slot);
 int64_t py_dict_update_slots(PyObject **dict_slot, PyObject **source_slot);
+/* Dictionary displays accept mappings only. Later values replace earlier ones. */
+int64_t py_dict_merge_mapping_slots(PyObject **dict_slot, PyObject **source_slot);
 int64_t py_dict_setdefault_slots(PyObject **dict_slot, PyObject **key_slot,
     PyObject **default_slot, PyObject **result_slot);
 /* Read-only lookup: retaining result publication into an EMPTY caller root;
@@ -1591,6 +1621,7 @@ int64_t   py_obj_is_slice(PyObject *o);
 PyObject *py_gen_frame_new(int64_t slot_count); /* fixed-size, None-filled list frame */
 /* GC0 private generator storage; other collectors return a list frame. */
 PyObject *py_gen_inline_frame_new(int64_t slot_count);
+PyObject *py_gen_inline_frame_new_sized(int64_t slot_count, int64_t scalar_words);
 PyObject *py_gen_from_inline_frame(void *resume, PyObject *frame);
 int64_t py_gen_frame_len(PyObject *frame);
 /* Compiler-private fixed-size frames: caller owns the frame, every slot is
@@ -1599,7 +1630,19 @@ int64_t py_gen_frame_len(PyObject *frame);
  * list operations and their existing barriers. */
 PyObject *py_gen_frame_get(PyObject *frame, int64_t index);
 PyObject *py_gen_frame_take(PyObject *frame, int64_t index);
+/* Try 2..16 consecutive cells. outputs must be empty, disjoint caller-owned
+ * root slots registered before entry and kept registered after return.
+ * Returns 1 after consuming every cell, 0 without consuming any. On 0 the
+ * caller reloads its frame root before the original scalar take sequence. */
+int64_t py_gen_frame_take_group(PyObject *frame, int64_t start, int64_t count,
+                                PyObject **outputs);
 void      py_gen_frame_set(PyObject *frame, int64_t index, PyObject *value);
+/* Try replacing 2..16 consecutive NULL/tagged-int/actual-None cells with None.
+ * Heap-owned ranges decline. Caller keeps a live frame owner.
+ * Returns 1 after every cell is replaced, 0 with all cells
+ * unchanged. On 0 reload the caller root and retain the serial setter/error
+ * sequence. Managed generator terminal lowering may try this primitive. */
+int64_t py_gen_frame_clear_group(PyObject *frame, int64_t start, int64_t count);
 /* Save compiler-owned, rooted local slots. Returns 0 without mutation when
  * the collector/frame is not eligible; callers retain their ordinary path. */
 int64_t py_gen_frame_save(PyObject *frame, void *slot_addresses, int64_t slot_count);
@@ -1684,6 +1727,9 @@ int64_t   py_virtual_thread_cancel_timer(PyObject *vthread);
 int64_t   py_virtual_thread_poll_timers(void);
 int64_t   py_virtual_thread_timer_count(void);
 int64_t   py_virtual_thread_block_on_fd(PyObject *vthread, int64_t fd, int64_t events, int64_t timeout_ms);
+/* Register without a synchronous poll; returns 0 parked or -1 on failure.
+ * Readiness before/during registration must still wake the task. */
+int64_t   py_virtual_thread_wait_on_fd(PyObject *vthread, int64_t fd, int64_t events, int64_t timeout_ms);
 int64_t   py_virtual_thread_poll_io(int64_t timeout_ms);
 int64_t   py_virtual_thread_io_wait_count(void);
 int64_t   py_virtual_thread_io_wait_active(void);
@@ -1854,6 +1900,7 @@ void      py_task_set_waiter(PyObject *task, PyObject *waiter);
 PyObject *py_task_get_coro(PyObject *task);
 PyObject *py_task_get_result(PyObject *task);
 PyObject *py_task_get_waiter(PyObject *task);
+int64_t py_context_check(PyObject *manager);
 PyObject *py_context_enter(PyObject *manager);
 int64_t   py_context_exit(PyObject *manager, PyObject *exc_type, PyObject *exc, PyObject *tb);
 PyObject *py_obj_format(PyObject *o, PyObject *spec);
@@ -1919,6 +1966,8 @@ PyObject *py_call_merge_kwargs_for_call(PyObject *base_kwargs, PyObject *star_kw
 int64_t py_call_validate_kwargs(PyObject *kwargs);
 /* Inputs keep an independent counted address lease throughout these calls. */
 int64_t py_obj_special_present(PyObject *value, const char *name);
+/* 1 when both are native instances whose classes select no __eq__. */
+int64_t py_instances_lack_eq(PyObject *a, PyObject *b);
 int64_t py_call_require_star_iterable(PyObject *value);
 /* print(..., file=<object>): writes through file.write; -1 on error. */
 int64_t   py_print_to_file(PyObject *file, PyObject *args_tuple, PyObject *sep,
@@ -2025,6 +2074,7 @@ int       py_os_path_isdir(PyObject *path);
 PyObject *py_fcntl_flock(PyObject *fd, PyObject *operation, PyObject *keeper);
 PyObject *py_msvcrt_locking(PyObject *fd, PyObject *mode, PyObject *nbytes);
 PyObject *py_os_path_getmtime(PyObject *path);
+int64_t py_os_path_stat_fields(PyObject *path, void *output, int64_t operation);
 PyObject *py_os_path_getsize(PyObject *path);
 PyObject *py_os_path_abspath(PyObject *path);
 PyObject *py_os_path_expanduser(PyObject *path);
@@ -2197,12 +2247,23 @@ void py_exc_append_frame_indexed(PyObject *exc,
                                  const char *filename,
                                  const int32_t *lines,
                                  const char *const *sources,
+                                 const int64_t *carets,
                                  int32_t index);
 void py_exc_append_frame_source(PyObject *exc,
                                 const char *func_name,
                                 const char *filename,
                                 const char *source_line,
                                 int32_t line);
+/* As py_exc_append_frame_source, with the packed caret line printed under
+ * the source line (0 for none; see PyFrameRecord). */
+void py_exc_append_frame_carets(PyObject *exc,
+                                const char *func_name,
+                                const char *filename,
+                                const char *source_line,
+                                int32_t line,
+                                int64_t carets);
+/* Move source's frame records to the end of destination's. */
+void py_exc_take_frames(PyObject *destination, PyObject *source);
 
 /* Turn a runtime helper's otherwise-silent failure into a RuntimeError and
  * attach an innermost synthetic traceback frame naming the helper.  Existing

@@ -8,10 +8,11 @@ policy.
 
 The scheduler keeps a baseline carrier count of one for the calling thread,
 matching the C oracle ABI.  A native pool adds at most 64 carrier threads.
-Ready work is distributed over fixed per-carrier queues, and an empty carrier
-checks each peer at most once before consulting the injection queue.  The
-bounded scan makes work stealing observable without allowing an unbounded
-search under the scheduler mutex.
+Ready work uses bounded per-carrier deques with independently locked node
+pools. Local execution and stealing do not take the scheduler mutex in the
+ordinary case; external submissions, overflow, wait registrations and stale
+claim retirement retain it. Periodic oldest-item and injection polling keep
+local LIFO scheduling from starving older work.
 """
 
 __pcc_runtime_port__ = True
@@ -20,6 +21,7 @@ from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import PCC_VTHREAD_CHANNEL_KIND_CORE, PCC_VTHREAD_CHANNEL_KIND_RECEIVER, PCC_VTHREAD_CHANNEL_KIND_SENDER, PCC_VTHREAD_CHANNEL_MAX_CAPACITY, PCC_VTHREAD_CHANNEL_MODE_MPSC, PCC_VTHREAD_CHANNEL_MODE_ONESHOT, PCC_VTHREAD_CHANNEL_RECV_RECEIVER_CLOSED, PCC_VTHREAD_CHANNEL_RECV_SENDER_CLOSED, PCC_VTHREAD_CHANNEL_RECV_VALUE, PCC_VTHREAD_WAIT_CHANNEL_RECV, PCC_VTHREAD_WAIT_CHANNEL_SELECT2, PCC_VTHREAD_WAIT_CHANNEL_SEND, PY_TYPE_CONTINUATION, PY_TYPE_GEN, PY_TYPE_VTHREAD_CHANNEL, PY_TYPE_VIRTUAL_THREAD, PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET, PYVIRTUALTHREADOBJECT_SIZE
 from pcc.unsafe import (
     atomic_cas_i64,
+    atomic_fence,
     atomic_load_i64,
     atomic_rmw_i64,
     atomic_store_i64,
@@ -64,6 +66,11 @@ from pcc.unsafe import (
 # Scheduler state. Raw node layouts are documented at each allocator below.
 define_global_ptr_null("pcc_vthread_ready_head_py")
 define_global_ptr_null("pcc_vthread_ready_tail_py")
+define_global_ptr_null("pcc_vthread_io_ready_head_py")
+define_global_ptr_null("pcc_vthread_io_ready_tail_py")
+define_global_ptr_null("pcc_vthread_io_ready_priority_py")
+define_global_i64("pcc_vthread_io_ready_pending_py", 0)
+define_global_i32("pcc_vthread_io_ready_turn_py", 0)
 define_global_ptr_null("pcc_vthread_ready_free_py")
 define_global_ptr_null("pcc_vthread_timer_head_py")
 define_global_ptr_null("pcc_vthread_timer_free_py")
@@ -76,6 +83,7 @@ define_global_ptr_null("pcc_vthread_io_free_py")
 define_global_ptr_null("pcc_vthread_io_resource_head_py")
 define_global_i64("pcc_vthread_io_resource_generation_py", 0)
 define_global_i64("pcc_vthread_ready_count_py", 0)
+define_global_i64("pcc_vthread_injection_pending_py", 0)
 define_global_i64("pcc_vthread_io_count_py", 0)
 define_global_i64("pcc_vthread_ready_alloc_py", 0)
 define_global_i64("pcc_vthread_ready_reuse_py", 0)
@@ -109,6 +117,8 @@ define_global_i64_array(
 define_global_ptr_null("pcc_vthread_effect_buffer_py")
 define_global_i64("pcc_vthread_effect_count_py", 0)
 define_global_i64("pcc_vthread_effect_dropped_py", 0)
+# Set by py_virtual_thread_effect_reset: effects are recorded only after it.
+define_global_i32("pcc_vthread_effects_enabled_py", 0)
 define_thread_local_ptr_null("pcc_current_virtual_thread_py")
 # Source of PyVirtualThreadObject.identity; incremented atomically.
 define_global_i64("pcc_vthread_identity_counter_py", 0)
@@ -128,10 +138,17 @@ define_global_i64("pcc_vthread_scheduler_cond_bits_py", 0)
 # A wakeup requested inside a scheduler critical section; read and written
 # only under the scheduler mutex (see _scheduler_unlock).
 define_global_i64("pcc_vthread_scheduler_signal_pending_py", 0)
-define_global_null_ptr_array("pcc_vthread_carrier_heads_py", 64)
-define_global_null_ptr_array("pcc_vthread_carrier_tails_py", 64)
+# Three independently locked free lists: ready, join, and channel nodes.
+# Each lock owns 128 bytes, plus one alignment allowance for the array base.
+define_global_null_ptr_array("pcc_vthread_node_pool_locks_py", 64)
+# 64 records, each a 128-byte header and 256 raw ready-node slots, plus
+# 128 bytes so the effective base can be aligned independently of linking.
+# Nodes retain their separately registered GC roots while queued here.
+define_global_null_ptr_array("pcc_vthread_carrier_queues_py", 17424)
 define_global_i64("pcc_vthread_carrier_queue_count_py", 0)
-define_global_i64("pcc_vthread_next_carrier_enqueue_py", 0)
+define_thread_local_i32("pcc_vthread_local_poll_budget_py", 0)
+define_thread_local_i32("pcc_vthread_io_ready_budget_py", 0)
+define_global_i64("pcc_vthread_sleepers_py", 0)
 define_global_i64("pcc_vthread_carrier_count_py", 1)
 define_global_i64("pcc_vthread_carrier_steal_count_py", 0)
 define_global_i64("pcc_vthread_carrier_failures_py", 0)
@@ -153,21 +170,12 @@ pcc_gc_free_object_memory = extern(
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_note_relocation_read = extern(
-    "pcc_gc_note_relocation_read", (c_ptr,), c_ptr
-)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern(
-    "pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64
-)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -386,7 +394,7 @@ def _scheduler_unlock() -> None:
         # Do not erase ownership or let outer exit park after a failed unlock.
         pcc_platform_abort()
         return
-    if pending != 0:
+    if pending != 0 and _counter(global_addr("pcc_vthread_sleepers_py")) > 0:
         cond = _scheduler_cond()
         if ptr_is_null(cond) == 0:
             pcc_cond_signal(cond)
@@ -403,11 +411,25 @@ def _scheduler_signal() -> None:
     store_i64(global_addr("pcc_vthread_scheduler_signal_pending_py"), 0, 1)
 
 
+def _scheduler_signal_unlocked() -> None:
+    # Pair publication with the sleeper's registration-before-check fence.
+    # A condition signal alone could precede its actual wait: if a sleeper
+    # exists, acquire its mutex so wait and notification cannot cross.
+    atomic_fence("seq_cst")
+    if _counter(global_addr("pcc_vthread_sleepers_py")) == 0:
+        return
+    if _scheduler_lock() != 0:
+        pcc_platform_abort()
+        return
+    _scheduler_signal()
+    _scheduler_unlock()
+
+
 def _checked(vthread):
     if ptr_is_null(vthread) or is_tagged_int(vthread):
         py_raise_owned(py_exc_new(3, cstr("object is not a virtual thread")))
         return null()
-    resolved = pcc_gc_note_relocation_read(vthread)
+    resolved = vthread
     if ptr_is_null(resolved) == 0:
         vthread = resolved
     if load_i32(vthread, 8) != PY_TYPE_VIRTUAL_THREAD:
@@ -430,6 +452,11 @@ def _effect_buffer():
 
 
 def _effect(kind: int, detail: int, root_delta: int, state: int) -> None:
+    # An observation facility: py_virtual_thread_effect_reset turns it on.
+    # Until then a scheduler event touches no shared counter (each took one
+    # or two atomics on one cache line, from every carrier).
+    if load_i32(global_addr("pcc_vthread_effects_enabled_py"), 0) == 0:
+        return
     buffer = _effect_buffer()
     index = atomic_rmw_i64(
         "add", global_addr("pcc_vthread_effect_count_py"), 0, 1, "acq_rel"
@@ -459,6 +486,7 @@ def py_virtual_thread_effect_reset() -> int:
     _effect_buffer()
     _counter_set(global_addr("pcc_vthread_effect_count_py"), 0)
     _counter_set(global_addr("pcc_vthread_effect_dropped_py"), 0)
+    store_i32(global_addr("pcc_vthread_effects_enabled_py"), 0, 1)
     return 0
 
 
@@ -520,21 +548,76 @@ def pcc_vthread_waiter_pool_note_cached(count: int) -> None:
     _counter_set(global_addr("pcc_vthread_waiter_cached_py"), count)
 
 
-# Ready node: thread@0, next@8, root_handle@16, pool_kind@24 (32 bytes).
+def _raw_queue_lock(word) -> None:
+    # Admit before taking ownership. A holder and its spinning waiters must
+    # not park at compiler-inserted loop polls while a collector waits for
+    # every carrier. No allocation, GC barrier or other lock is taken inside.
+    pcc_current_thread_id()
+    pcc_thread_no_park_enter()
+    while True:
+        if atomic_load_i64(word, 0, "relaxed") == 0:
+            if atomic_cas_i64(word, 0, 0, 1, "acquire", "relaxed") == 0:
+                return
+
+
+def _raw_queue_unlock(word) -> None:
+    atomic_store_i64(word, 0, 0, "release")
+    pcc_thread_no_park_exit()
+
+
+def _node_pool_lock_word(kind: int):
+    storage: int = ptr_to_int(global_addr("pcc_vthread_node_pool_locks_py"))
+    aligned = int_to_ptr((storage + 127) & ~127)
+    return ptr_add(aligned, (kind - 1) * 128)
+
+
+# ReadyNode keeps the shared 32-byte waiter prefix and an I/O-deque back link.
+# thread@0, next@8, root_handle@16, pool_kind@24, previous@32, deadline@40.
+# Join/channel nodes keep their own layouts and never enter the I/O deque.
+READY_NODE_SIZE = 48
+READY_NODE_PREVIOUS_OFFSET = 32
+READY_NODE_DEADLINE_OFFSET = 40
+READY_NODE_NO_DEADLINE = 9223372036854775807
+
+
+def _pooled_node_root(node):
+    # A cached node keeps its empty slot registered. Reusing that stable
+    # address needs only the normal root write barrier, not registry mutation.
+    handle = load_ptr(node, 16)
+    if ptr_is_null(handle):
+        handle = pcc_gc_scheduler_root_register_handle(node)
+        store_ptr(node, 16, handle)
+    return handle
+
+
+def _pooled_node_dispose(node) -> None:
+    # Only an empty, uncached node reaches here, outside every pool lock.
+    handle = load_ptr(node, 16)
+    if ptr_is_null(handle) == 0:
+        store_ptr(node, 16, null())
+        pcc_gc_scheduler_root_unregister_handle(handle)
+    free(node)
+
+
 def _ready_alloc():
+    word = _node_pool_lock_word(1)
+    _raw_queue_lock(word)
     node = global_load_ptr("pcc_vthread_ready_free_py")
     if ptr_is_null(node) == 0:
         global_store_ptr("pcc_vthread_ready_free_py", load_ptr(node, 8))
         _counter_add(global_addr("pcc_vthread_ready_cached_py"), -1)
         _counter_add(global_addr("pcc_vthread_ready_reuse_py"), 1)
-    else:
-        node = malloc(32)
+    _raw_queue_unlock(word)
+    if ptr_is_null(node):
+        node = malloc(READY_NODE_SIZE)
         if ptr_is_null(node) == 0:
+            store_ptr(node, 16, null())
             _counter_add(global_addr("pcc_vthread_ready_alloc_py"), 1)
     if ptr_is_null(node) == 0:
         store_ptr(node, 0, null())
         store_ptr(node, 8, null())
-        store_ptr(node, 16, null())
+        store_ptr(node, READY_NODE_PREVIOUS_OFFSET, null())
+        store_i64(node, READY_NODE_DEADLINE_OFFSET, READY_NODE_NO_DEADLINE)
         store_i64(node, 24, 1)
     return node
 
@@ -544,19 +627,22 @@ def _ready_alloc():
 # next@56/prev@64/group@72.  Links only name stable raw arms (never an address
 # inside a relocatable core), giving select-loser removal O(1) safely.
 def _channel_group_alloc():
+    word = _node_pool_lock_word(3)
+    _raw_queue_lock(word)
     group = global_load_ptr("pcc_vthread_channel_free_py")
     if ptr_is_null(group) == 0:
         global_store_ptr("pcc_vthread_channel_free_py", load_ptr(group, 8))
         _counter_add(global_addr("pcc_vthread_channel_free_count_py"), -1)
         pcc_vthread_waiter_pool_note_reuse()
-    else:
+    _raw_queue_unlock(word)
+    if ptr_is_null(group):
         group = malloc(80)
         if ptr_is_null(group) == 0:
+            store_ptr(group, 16, null())
             pcc_vthread_waiter_pool_note_allocation()
     if ptr_is_null(group) == 0:
         store_ptr(group, 0, null())
         store_ptr(group, 8, null())
-        store_ptr(group, 16, null())
         store_i64(group, 24, 3)
         store_ptr(group, 32, null())
         store_ptr(group, 40, null())
@@ -571,7 +657,6 @@ def _channel_group_alloc():
 
 
 def _channel_group_recycle(group) -> None:
-    store_ptr(group, 16, null())
     store_i64(group, 24, 3)
     store_ptr(group, 32, null())
     store_ptr(group, 40, null())
@@ -579,20 +664,23 @@ def _channel_group_recycle(group) -> None:
     store_ptr(group, 56, null())
     store_ptr(group, 64, null())
     store_ptr(group, 72, group)
+    word = _node_pool_lock_word(3)
+    _raw_queue_lock(word)
     cached = _counter(global_addr("pcc_vthread_channel_free_count_py"))
     if cached >= 4096:
-        free(group)
+        _raw_queue_unlock(word)
+        _pooled_node_dispose(group)
         return
     store_ptr(group, 8, global_load_ptr("pcc_vthread_channel_free_py"))
     global_store_ptr("pcc_vthread_channel_free_py", group)
     _counter_add(global_addr("pcc_vthread_channel_free_count_py"), 1)
     pcc_vthread_waiter_pool_note_cached(cached + 1)
+    _raw_queue_unlock(word)
 
 
 def _channel_group_release(group) -> None:
     handle = load_ptr(group, 16)
     if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
         pcc_vthread_effect_note_waiter_root_leave()
     pcc_gc_store_root(group, null())
     _channel_group_recycle(group)
@@ -602,11 +690,10 @@ def _channel_group_reserve(vthread):
     group = _channel_group_alloc()
     if ptr_is_null(group):
         return null()
-    handle = pcc_gc_scheduler_root_register_handle(group)
+    handle = _pooled_node_root(group)
     if ptr_is_null(handle):
         _channel_group_release(group)
         return null()
-    store_ptr(group, 16, handle)
     pcc_vthread_effect_note_waiter_root_enter()
     pcc_gc_store_root(group, vthread)
     return group
@@ -616,7 +703,6 @@ def _ready_release(node) -> None:
     pool_kind = load_i64(node, 24)
     handle = load_ptr(node, 16)
     if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
         if pool_kind == 2:
             _effect(2, 1, -1, -1)
         elif pool_kind == 3:
@@ -630,28 +716,38 @@ def _ready_release(node) -> None:
     if pool_kind == 3:
         _channel_group_recycle(node)
         return
-    store_ptr(node, 8, global_load_ptr("pcc_vthread_ready_free_py"))
-    store_ptr(node, 16, null())
+    store_ptr(node, READY_NODE_PREVIOUS_OFFSET, null())
     store_i64(node, 24, 1)
+    word = _node_pool_lock_word(1)
+    _raw_queue_lock(word)
+    if _counter(global_addr("pcc_vthread_ready_cached_py")) >= 4096:
+        _raw_queue_unlock(word)
+        _pooled_node_dispose(node)
+        return
+    store_ptr(node, 8, global_load_ptr("pcc_vthread_ready_free_py"))
     global_store_ptr("pcc_vthread_ready_free_py", node)
     _counter_add(global_addr("pcc_vthread_ready_cached_py"), 1)
+    _raw_queue_unlock(word)
 
 
 # Join node shares the ready prefix and carries pool_kind=2 at offset 24.
 def _join_alloc():
+    word = _node_pool_lock_word(2)
+    _raw_queue_lock(word)
     node = global_load_ptr("pcc_vthread_join_free_py")
     if ptr_is_null(node) == 0:
         global_store_ptr("pcc_vthread_join_free_py", load_ptr(node, 8))
         _counter_add(global_addr("pcc_vthread_join_free_count_py"), -1)
         pcc_vthread_waiter_pool_note_reuse()
-    else:
+    _raw_queue_unlock(word)
+    if ptr_is_null(node):
         node = malloc(32)
         if ptr_is_null(node) == 0:
+            store_ptr(node, 16, null())
             pcc_vthread_waiter_pool_note_allocation()
     if ptr_is_null(node) == 0:
         store_ptr(node, 0, null())
         store_ptr(node, 8, null())
-        store_ptr(node, 16, null())
         store_i64(node, 24, 2)
     pcc_vthread_waiter_pool_note_cached(
         _counter(global_addr("pcc_vthread_join_free_count_py"))
@@ -660,28 +756,32 @@ def _join_alloc():
 
 
 def _join_recycle(node) -> None:
-    store_ptr(node, 16, null())
     store_i64(node, 24, 2)
+    word = _node_pool_lock_word(2)
+    _raw_queue_lock(word)
     cached = _counter(global_addr("pcc_vthread_join_free_count_py"))
     if cached >= 4096:
-        free(node)
+        _raw_queue_unlock(word)
+        _pooled_node_dispose(node)
         return
     store_ptr(node, 8, global_load_ptr("pcc_vthread_join_free_py"))
     global_store_ptr("pcc_vthread_join_free_py", node)
     _counter_add(global_addr("pcc_vthread_join_free_count_py"), 1)
     pcc_vthread_waiter_pool_note_cached(cached + 1)
+    _raw_queue_unlock(word)
 
 
 def _join_release(node) -> None:
     handle = load_ptr(node, 16)
     if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
         pcc_vthread_effect_note_waiter_root_leave()
     pcc_gc_store_root(node, null())
     _join_recycle(node)
 
 
 def _queue_push(head_slot, tail_slot, node) -> None:
+    # The shared injection FIFO publishes under the scheduler lock. Its hint
+    # avoids taking that lock when the queue is empty.
     store_ptr(node, 8, null())
     tail = load_ptr(tail_slot, 0)
     if ptr_is_null(tail):
@@ -689,29 +789,124 @@ def _queue_push(head_slot, tail_slot, node) -> None:
     else:
         store_ptr(tail, 8, node)
     store_ptr(tail_slot, 0, node)
+    _counter_set(global_addr("pcc_vthread_injection_pending_py"), 1)
 
 
-def _carrier_head_slot(index: int):
-    return ptr_add(global_addr("pcc_vthread_carrier_heads_py"), index * 8)
+def _io_ready_push(node) -> None:
+    # The scheduler mutex owns both links. Only _ready_reserve nodes enter
+    # this queue, so the extended ReadyNode layout is always available.
+    # Keep one deadline-selected candidate inside the FIFO, not in a separate
+    # ownership lane. Later long-budget wakeups cannot bury an urgent owner
+    # in the middle of a co-ready batch. Equal deadlines favour new work;
+    # alternate FIFO dispatch still guarantees progress for older owners.
+    priority = global_load_ptr("pcc_vthread_io_ready_priority_py")
+    if (
+        ptr_is_null(priority)
+        or load_i64(node, READY_NODE_DEADLINE_OFFSET)
+        <= load_i64(priority, READY_NODE_DEADLINE_OFFSET)
+    ):
+        global_store_ptr("pcc_vthread_io_ready_priority_py", node)
+    tail = global_load_ptr("pcc_vthread_io_ready_tail_py")
+    store_ptr(node, 8, null())
+    store_ptr(node, READY_NODE_PREVIOUS_OFFSET, tail)
+    if ptr_is_null(tail):
+        global_store_ptr("pcc_vthread_io_ready_head_py", node)
+    else:
+        store_ptr(tail, 8, node)
+    global_store_ptr("pcc_vthread_io_ready_tail_py", node)
+    _counter_set(global_addr("pcc_vthread_io_ready_pending_py"), 1)
 
 
-def _carrier_tail_slot(index: int):
-    return ptr_add(global_addr("pcc_vthread_carrier_tails_py"), index * 8)
+def _carrier_queue(index: int):
+    # CarrierDeque: lock@0, begin@8, length@16, owner_turn@24,
+    # padding through 128, then 256 raw ready-node pointers.
+    storage: int = ptr_to_int(global_addr("pcc_vthread_carrier_queues_py"))
+    aligned = int_to_ptr((storage + 127) & ~127)
+    return ptr_add(aligned, index * 2176)
+
+
+def _carrier_begin_slot(queue):
+    return ptr_add(queue, 8)
+
+
+def _carrier_length_slot(queue):
+    return ptr_add(queue, 16)
+
+
+def _carrier_turn_slot(queue):
+    return ptr_add(queue, 24)
+
+
+def _carrier_ring_slot(queue, index: int):
+    return ptr_add(queue, 128 + index * 8)
+
+
+def _carrier_push(index: int, node) -> int:
+    queue = _carrier_queue(index)
+    _raw_queue_lock(queue)
+    # Closing publishes zero before draining under the same queue locks.
+    # An outsider that sampled the old count cannot strand a late node.
+    active = _counter(global_addr("pcc_vthread_carrier_queue_count_py"))
+    length_slot = _carrier_length_slot(queue)
+    length = load_i64(length_slot, 0)
+    if index >= active or length >= 256:
+        _raw_queue_unlock(queue)
+        return 0
+    begin = load_i64(_carrier_begin_slot(queue), 0)
+    store_ptr(_carrier_ring_slot(queue, (begin + length) % 256), 0, node)
+    store_i64(length_slot, 0, length + 1)
+    _raw_queue_unlock(queue)
+    return 1
+
+
+def _carrier_pop_locked(queue, owner: int):
+    length_slot = _carrier_length_slot(queue)
+    length = load_i64(length_slot, 0)
+    if length == 0:
+        return null()
+    begin_slot = _carrier_begin_slot(queue)
+    begin = load_i64(begin_slot, 0)
+    take_front: int = 1
+    if owner != 0:
+        turn_slot = _carrier_turn_slot(queue)
+        turn = load_i64(turn_slot, 0)
+        # Alternate old work and newly readied work. Pure FIFO under a large
+        # cohort put a newly woken I/O owner behind the whole cohort; mostly
+        # LIFO let a hot tail repeatedly overtake old work. Each end now gets
+        # one of every two owner pops, while thieves still take the front.
+        take_front = turn & 1
+        store_i64(turn_slot, 0, take_front ^ 1)
+    index = begin
+    if take_front == 0:
+        index = (begin + length - 1) % 256
+    else:
+        store_i64(begin_slot, 0, (begin + 1) % 256)
+    slot = _carrier_ring_slot(queue, index)
+    node = load_ptr(slot, 0)
+    store_ptr(slot, 0, null())
+    store_i64(length_slot, 0, length - 1)
+    return node
+
+
+def _carrier_pop(index: int, owner: int):
+    queue = _carrier_queue(index)
+    _raw_queue_lock(queue)
+    node = null()
+    if index < _counter(global_addr("pcc_vthread_carrier_queue_count_py")):
+        node = _carrier_pop_locked(queue, owner)
+    _raw_queue_unlock(queue)
+    return node
 
 
 def _push_ready_node(node) -> None:
+    """Publish under the scheduler lock, acquiring at most one local lock."""
     carrier_count = _counter(
         global_addr("pcc_vthread_carrier_queue_count_py")
     )
-    if carrier_count > 0:
-        sequence = _counter_add(
-            global_addr("pcc_vthread_next_carrier_enqueue_py"), 1
-        ) - 1
-        index = sequence % carrier_count
-        _queue_push(
-            _carrier_head_slot(index), _carrier_tail_slot(index), node
-        )
-        return
+    index = load_i32(global_addr("pcc_current_virtual_thread_carrier_py"), 0)
+    if index >= 0 and index < carrier_count:
+        if _carrier_push(index, node) != 0:
+            return
     _queue_push(
         global_addr("pcc_vthread_ready_head_py"),
         global_addr("pcc_vthread_ready_tail_py"),
@@ -719,7 +914,7 @@ def _push_ready_node(node) -> None:
     )
 
 
-def _publish_ready_node(vthread, node) -> None:
+def _publish_ready_node(vthread, node, io_ready: int = 0) -> None:
     """Queue READY ``vthread`` on its rooted ``node``, or leave it to the step.
 
     Offset 40 is 2 while a carrier runs the thread, from its dequeue until
@@ -733,24 +928,35 @@ def _publish_ready_node(vthread, node) -> None:
     (1) is not queued twice: a second node let a carrier dequeue it again
     while another ran it, after the stale pop cleared the running mark.
     """
-    if load_i64(vthread, 40) != 0:
+    if atomic_cas_i64(vthread, 40, 0, 1, "acq_rel", "acquire") != 0:
         _ready_release(node)
         return
-    _push_ready_node(node)
-    store_i64(vthread, 40, 1)
+    # Claim the queue entry and count it before a consumer can see the node.
+    # A consumer may immediately claim mark 1 -> 2; publishing must never
+    # overwrite that running mark or increment the count after its decrement.
     _counter_add(global_addr("pcc_vthread_ready_count_py"), 1)
     _effect(3, 0, 0, 1)
+    if io_ready != 0:
+        _io_ready_push(node)
+    else:
+        _push_ready_node(node)
     _scheduler_signal()
 
 
 def _step_finished(vthread) -> int:
     """The carrier no longer runs ``vthread``: queue a wakeup it kept."""
+    # A thread that finished in this step had its run mark cleared by
+    # complete/fail on this carrier, after publishing FINISHED. A finished
+    # thread is never woken or queued again, so the locked check below
+    # (which acts only on a mark of 2) has nothing to do.
+    if (atomic_load_i64(vthread, 32, "acquire") == 4
+            and atomic_load_i64(vthread, 40, "acquire") == 0):
+        return 0
     if _scheduler_lock() != 0:
         return -1
     result: int = 0
-    if load_i64(vthread, 40) == 2:
-        store_i64(vthread, 40, 0)
-        if load_i64(vthread, 32) == 1:
+    if atomic_cas_i64(vthread, 40, 2, 0, "acq_rel", "acquire") == 2:
+        if atomic_load_i64(vthread, 32, "acquire") == 1:
             result = _enqueue(vthread)
     _scheduler_unlock()
     return result
@@ -768,24 +974,19 @@ def _carrier_queues_open(carrier_count: int) -> int:
         return -1
     index = 0
     while index < carrier_count:
-        store_ptr(_carrier_head_slot(index), 0, null())
-        store_ptr(_carrier_tail_slot(index), 0, null())
+        queue = _carrier_queue(index)
+        _raw_queue_lock(queue)
+        if load_i64(_carrier_length_slot(queue), 0) != 0:
+            pcc_platform_abort()
+        store_i64(_carrier_begin_slot(queue), 0, 0)
+        store_i64(_carrier_turn_slot(queue), 0, 0)
+        _raw_queue_unlock(queue)
         index = index + 1
-    _counter_set(global_addr("pcc_vthread_next_carrier_enqueue_py"), 0)
     _counter_set(
         global_addr("pcc_vthread_carrier_queue_count_py"), carrier_count
     )
 
-    # Work may have been submitted before the carrier pool was opened. Move
-    # the injection queue into the same round-robin ownership policy without
-    # touching the live ready count or the node/root ownership.
-    node = global_load_ptr("pcc_vthread_ready_head_py")
-    global_store_ptr("pcc_vthread_ready_head_py", null())
-    global_store_ptr("pcc_vthread_ready_tail_py", null())
-    while ptr_is_null(node) == 0:
-        after = load_ptr(node, 8)
-        _push_ready_node(node)
-        node = after
+    # Previously injected work keeps its FIFO position and root ownership.
     return 0
 
 
@@ -793,44 +994,34 @@ def _carrier_queues_close() -> None:
     carrier_count = _counter(
         global_addr("pcc_vthread_carrier_queue_count_py")
     )
+    _counter_set(global_addr("pcc_vthread_carrier_queue_count_py"), 0)
     index = 0
     while index < carrier_count:
-        head_slot = _carrier_head_slot(index)
-        tail_slot = _carrier_tail_slot(index)
-        head = load_ptr(head_slot, 0)
-        tail = load_ptr(tail_slot, 0)
-        if ptr_is_null(head) == 0:
-            global_tail = global_load_ptr("pcc_vthread_ready_tail_py")
-            if ptr_is_null(global_tail):
-                global_store_ptr("pcc_vthread_ready_head_py", head)
-            else:
-                store_ptr(global_tail, 8, head)
-            global_store_ptr("pcc_vthread_ready_tail_py", tail)
-        store_ptr(head_slot, 0, null())
-        store_ptr(tail_slot, 0, null())
+        queue = _carrier_queue(index)
+        _raw_queue_lock(queue)
+        node = _carrier_pop_locked(queue, 0)
+        while ptr_is_null(node) == 0:
+            _queue_push(global_addr("pcc_vthread_ready_head_py"),
+                        global_addr("pcc_vthread_ready_tail_py"), node)
+            node = _carrier_pop_locked(queue, 0)
+        _raw_queue_unlock(queue)
         index = index + 1
-    _counter_set(global_addr("pcc_vthread_carrier_queue_count_py"), 0)
-    _counter_set(global_addr("pcc_vthread_next_carrier_enqueue_py"), 0)
 
 
 def _enqueue(vthread) -> int:
-    if load_i64(vthread, 40) != 0 or load_i64(vthread, 32) != 1:
+    if (atomic_load_i64(vthread, 40, "acquire") != 0
+            or atomic_load_i64(vthread, 32, "acquire") != 1):
         return 0
     node = _ready_alloc()
     if ptr_is_null(node):
         return -1
-    handle = pcc_gc_scheduler_root_register_handle(node)
+    handle = _pooled_node_root(node)
     if ptr_is_null(handle):
-        free(node)
+        _pooled_node_dispose(node)
         return -1
-    store_ptr(node, 16, handle)
     pcc_gc_store_root(node, vthread)
-    _push_ready_node(node)
-    store_i64(vthread, 40, 1)
-    _counter_add(global_addr("pcc_vthread_ready_count_py"), 1)
     _effect(1, 0, 1, -1)
-    _effect(3, 0, 0, 1)
-    _scheduler_signal()
+    _publish_ready_node(vthread, node)
     return 0
 
 
@@ -839,27 +1030,33 @@ def _ready_reserve(vthread):
     node = _ready_alloc()
     if ptr_is_null(node):
         return null()
-    handle = pcc_gc_scheduler_root_register_handle(node)
+    handle = _pooled_node_root(node)
     if ptr_is_null(handle):
         _ready_release(node)
         return null()
-    store_ptr(node, 16, handle)
     pcc_gc_store_root(node, vthread)
     _effect(1, 0, 1, -1)
     return node
 
 
-def _ready_commit(vthread, node) -> None:
+def _ready_commit(vthread, node, io_ready: int = 0) -> None:
     """Publish a previously rooted ready or join node."""
-    store_i64(vthread, 32, 1)
     store_i64(vthread, 120, 0)
-    _publish_ready_node(vthread, node)
+    atomic_store_i64(vthread, 32, 1, "release")
+    _publish_ready_node(vthread, node, io_ready)
 
 
 def _make_ready(vthread) -> int:
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread):
         return 0
-    store_i64(vthread, 32, 1)
+    state = atomic_load_i64(vthread, 32, "acquire")
+    while state != 1:
+        if state == 4:
+            return 0
+        observed = atomic_cas_i64(vthread, 32, state, 1, "acq_rel", "acquire")
+        if observed == state:
+            break
+        state = observed
     return _enqueue(vthread)
 
 
@@ -867,11 +1064,10 @@ def _join_enqueue(target, waiter) -> int:
     node = _join_alloc()
     if ptr_is_null(node):
         return -1
-    handle = pcc_gc_scheduler_root_register_handle(node)
+    handle = _pooled_node_root(node)
     if ptr_is_null(handle):
         _join_release(node)
         return -1
-    store_ptr(node, 16, handle)
     pcc_vthread_effect_note_waiter_root_enter()
     pcc_gc_store_root(node, waiter)
     tail = load_ptr(target, 96)
@@ -882,9 +1078,7 @@ def _join_enqueue(target, waiter) -> int:
     store_ptr(target, 96, node)
     store_ptr(waiter, 104, node)
     store_i64(waiter, 120, 4)
-    if load_i64(waiter, 40) != 2:
-        store_i64(waiter, 40, 0)
-    store_i64(waiter, 32, 3)
+    atomic_store_i64(waiter, 32, 3, "release")
     _effect(5, 1, 0, 3)
     return 0
 
@@ -898,9 +1092,9 @@ def _join_wake_all(target) -> int:
             and is_tagged_int(waiter) == 0
             and load_i32(waiter, 8) == PY_TYPE_VIRTUAL_THREAD
             and ptr_eq(load_ptr(waiter, 104), node) != 0
-            and load_i64(waiter, 32) == 3
+            and atomic_load_i64(waiter, 32, "acquire") == 3
             # Not queued; 2 is a waiter whose carrier is still leaving it.
-            and load_i64(waiter, 40) != 1
+            and atomic_load_i64(waiter, 40, "acquire") != 1
         )
         if valid:
             after = load_ptr(node, 8)
@@ -909,9 +1103,11 @@ def _join_wake_all(target) -> int:
                 store_ptr(target, 96, null())
             store_ptr(waiter, 104, null())
             store_i64(waiter, 120, 0)
-            store_i64(waiter, 32, 1)
+            atomic_store_i64(waiter, 32, 1, "release")
             _publish_ready_node(waiter, node)
-            _effect(6, 1, 0, load_i64(waiter, 32))
+            # Publication transfers the last root: another carrier may have
+            # already run and freed this waiter. Record the published state.
+            _effect(6, 1, 0, 1)
             continue
         after = load_ptr(node, 8)
         store_ptr(target, 88, after)
@@ -1009,7 +1205,7 @@ def _channel_arm_index(group, arm) -> int:
 def _channel_valid_object(obj, kind: int):
     if ptr_is_null(obj) or is_tagged_int(obj):
         return null()
-    obj = pcc_gc_note_relocation_read(obj)
+    obj = obj
     if ptr_is_null(obj) or load_i32(obj, 8) != PY_TYPE_VTHREAD_CHANNEL:
         return null()
     if load_i64(obj, 16) != kind:
@@ -1442,10 +1638,10 @@ def py_virtual_thread_channel_sender_clone(sender):
 
 def _channel_current_running(vthread) -> int:
     current = global_load_ptr("pcc_current_virtual_thread_py")
-    current = pcc_gc_note_relocation_read(current)
+    current = current
     if ptr_is_null(current) or ptr_eq(current, vthread) == 0:
         return 0
-    if load_i64(vthread, 32) != 2 or load_i64(vthread, 120) != 0:
+    if atomic_load_i64(vthread, 32, "acquire") != 2 or load_i64(vthread, 120) != 0:
         return 0
     if ptr_is_null(load_ptr(vthread, 152)) == 0:
         return 0
@@ -1577,9 +1773,7 @@ def py_virtual_thread_channel_send_begin(vthread, sender, value) -> int:
     store_i64(vthread, 176, -1)
     store_i64(vthread, 184, -1)
     store_i64(vthread, 120, PCC_VTHREAD_WAIT_CHANNEL_SEND)
-    if load_i64(vthread, 40) != 2:
-        store_i64(vthread, 40, 0)
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     _channel_queue_push(core, 88, 96, arm)
     _scheduler_unlock()
     return 0
@@ -1648,9 +1842,7 @@ def py_virtual_thread_channel_recv_begin(vthread, receiver) -> int:
     store_i64(vthread, 176, -1)
     store_i64(vthread, 184, -1)
     store_i64(vthread, 120, PCC_VTHREAD_WAIT_CHANNEL_RECV)
-    if load_i64(vthread, 40) != 2:
-        store_i64(vthread, 40, 0)
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     _channel_queue_push(core, 104, 112, arm)
     _scheduler_unlock()
     return 0
@@ -1900,9 +2092,7 @@ def py_virtual_thread_channel_select2_begin(
     store_i64(vthread, 176, -1)
     store_i64(vthread, 184, -1)
     store_i64(vthread, 120, PCC_VTHREAD_WAIT_CHANNEL_SELECT2)
-    if load_i64(vthread, 40) != 2:
-        store_i64(vthread, 40, 0)
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     _channel_queue_push(left_core, 104, 112, left_arm)
     _channel_queue_push(right_core, 104, 112, right_arm)
     _scheduler_unlock()
@@ -1917,7 +2107,50 @@ def py_virtual_thread_channel_select2_result(vthread):
     return _channel_result_tuple(vthread, 1)
 
 
+def _ready_node_take(node, scheduler_locked: int):
+    """Transfer a detached node's root to a running claim, outside queue locks.
+
+    The caller is no-park through the root transfer and state CAS, as the old
+    scheduler-mutex holder was. A failed READY CAS takes the scheduler mutex
+    before retiring mark 2: a wakeup that saw that mark must be consumed here
+    or published by a later waker, never left READY without a queue entry.
+    """
+    _counter_add(global_addr("pcc_vthread_ready_count_py"), -1)
+    thread = pcc_gc_load_ptr(null(), node)
+    if ptr_is_null(thread) == 0:
+        py_incref(thread)
+    _ready_release(node)
+    if (
+        ptr_is_null(thread) == 0
+        and is_tagged_int(thread) == 0
+        and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
+    ):
+        if atomic_cas_i64(thread, 40, 1, 2, "acq_rel", "acquire") == 1:
+            if atomic_cas_i64(thread, 32, 1, 2, "acq_rel", "acquire") == 1:
+                _effect(7, 0, 0, 2)
+                return thread
+            if scheduler_locked == 0:
+                if _scheduler_lock() != 0:
+                    pcc_platform_abort()
+                    return null()
+            resumed: int = 0
+            if atomic_load_i64(thread, 40, "acquire") == 2:
+                if atomic_cas_i64(thread, 32, 1, 2, "acq_rel", "acquire") == 1:
+                    resumed = 1
+                else:
+                    atomic_cas_i64(thread, 40, 2, 0, "acq_rel", "acquire")
+            if scheduler_locked == 0:
+                _scheduler_unlock()
+            if resumed != 0:
+                _effect(7, 0, 0, 2)
+                return thread
+    if ptr_is_null(thread) == 0:
+        py_decref(thread)
+    return null()
+
+
 def _dequeue_from(head_slot, tail_slot):
+    # Only the injection FIFO uses this helper, under the scheduler mutex.
     while True:
         node = load_ptr(head_slot, 0)
         if ptr_is_null(node):
@@ -1926,31 +2159,99 @@ def _dequeue_from(head_slot, tail_slot):
         store_ptr(head_slot, 0, next_node)
         if ptr_is_null(next_node):
             store_ptr(tail_slot, 0, null())
-        _counter_add(global_addr("pcc_vthread_ready_count_py"), -1)
-        thread = pcc_gc_load_ptr(null(), node)
+        thread = _ready_node_take(node, 1)
         if ptr_is_null(thread) == 0:
-            py_incref(thread)
-        _ready_release(node)
-        if (
-            ptr_is_null(thread) == 0
-            and is_tagged_int(thread) == 0
-            and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-        ):
-            # A node popped for a thread no longer READY is stale; it must
-            # not clear a mark that another carrier's run owns (2).
-            if load_i64(thread, 40) == 1:
-                store_i64(thread, 40, 0)
-            if load_i64(thread, 32) == 1 and load_i64(thread, 40) == 0:
-                store_i64(thread, 32, 2)
-                # Running on this carrier until _step_finished.
-                store_i64(thread, 40, 2)
-                _effect(7, 0, 0, 2)
-                return thread
+            return thread
+
+
+def _dequeue_global():
+    if _scheduler_lock() != 0:
+        return null()
+    thread = _dequeue_from(global_addr("pcc_vthread_ready_head_py"),
+                           global_addr("pcc_vthread_ready_tail_py"))
+    pending: int = 0
+    if ptr_is_null(global_load_ptr("pcc_vthread_ready_head_py")) == 0:
+        pending = 1
+    _counter_set(global_addr("pcc_vthread_injection_pending_py"), pending)
+    _scheduler_unlock()
+    return thread
+
+
+def _dequeue_io_ready():
+    if _scheduler_lock() != 0:
+        return null()
+    thread = null()
+    while True:
+        node = global_load_ptr("pcc_vthread_io_ready_head_py")
+        if ptr_is_null(node):
+            break
+        # Alternate the deadline-selected candidate and the oldest owner.
+        # The candidate is already linked and rooted; detaching it needs no
+        # scan, allocation or new syscall. This is not a global EDF heap:
+        # when no candidate remains, old work continues in FIFO order until
+        # another readiness observation supplies one.
+        turn_slot = global_addr("pcc_vthread_io_ready_turn_py")
+        turn = load_i32(turn_slot, 0)
+        priority = global_load_ptr("pcc_vthread_io_ready_priority_py")
+        if turn == 0 and ptr_is_null(priority) == 0:
+            node = priority
+            store_i32(turn_slot, 0, 1)
+        else:
+            store_i32(turn_slot, 0, 0)
+        previous = load_ptr(node, READY_NODE_PREVIOUS_OFFSET)
+        after = load_ptr(node, 8)
+        if ptr_is_null(previous):
+            global_store_ptr("pcc_vthread_io_ready_head_py", after)
+        else:
+            store_ptr(previous, 8, after)
+        if ptr_is_null(after):
+            global_store_ptr("pcc_vthread_io_ready_tail_py", previous)
+        else:
+            store_ptr(after, READY_NODE_PREVIOUS_OFFSET, previous)
+        if ptr_eq(priority, node):
+            global_store_ptr("pcc_vthread_io_ready_priority_py", null())
+        store_ptr(node, 8, null())
+        store_ptr(node, READY_NODE_PREVIOUS_OFFSET, null())
+        thread = _ready_node_take(node, 1)
         if ptr_is_null(thread) == 0:
-            py_decref(thread)
+            break
+    pending: int = 0
+    if ptr_is_null(global_load_ptr("pcc_vthread_io_ready_head_py")) == 0:
+        pending = 1
+    _counter_set(global_addr("pcc_vthread_io_ready_pending_py"), pending)
+    _scheduler_unlock()
+    return thread
+
+
+def _dequeue_carrier(index: int, owner: int):
+    while True:
+        node = _carrier_pop(index, owner)
+        if ptr_is_null(node):
+            return null()
+        thread = _ready_node_take(node, 0)
+        if ptr_is_null(thread) == 0:
+            return thread
 
 
 def _dequeue():
+    if _counter(global_addr("pcc_vthread_ready_count_py")) == 0:
+        return null()
+    io_pending = atomic_load_i64(
+        global_addr("pcc_vthread_io_ready_pending_py"), 0, "acquire"
+    )
+    if io_pending != 0:
+        # Ready I/O must not wait behind a cohort of new application tasks.
+        # Give ordinary work at least one opportunity after eight I/O tasks;
+        # an empty ordinary queue falls back to I/O without an idle sleep.
+        io_budget_slot = global_addr("pcc_vthread_io_ready_budget_py")
+        io_budget = load_i32(io_budget_slot, 0)
+        if io_budget < 8:
+            store_i32(io_budget_slot, 0, io_budget + 1)
+            thread = _dequeue_io_ready()
+            if ptr_is_null(thread) == 0:
+                return thread
+        else:
+            store_i32(io_budget_slot, 0, 0)
     carrier_count = _counter(
         global_addr("pcc_vthread_carrier_queue_count_py")
     )
@@ -1958,17 +2259,25 @@ def _dequeue():
         global_addr("pcc_current_virtual_thread_carrier_py"), 0
     )
     if carrier_count > 0 and own >= 0 and own < carrier_count:
-        thread = _dequeue_from(
-            _carrier_head_slot(own), _carrier_tail_slot(own)
-        )
+        budget_slot = global_addr("pcc_vthread_local_poll_budget_py")
+        budget = load_i32(budget_slot, 0)
+        store_i32(budget_slot, 0, (budget + 1) % 32)
+        injected = _counter(global_addr("pcc_vthread_injection_pending_py"))
+        if budget == 31 or (injected != 0 and budget % 2 == 1):
+            # Share service with an actual injection backlog. One global
+            # item per 32 local steps multiplied the wait of an overflow
+            # cohort by 32. Keep periodic polling even without the hint;
+            # a missed/empty poll still proceeds to local work.
+            thread = _dequeue_global()
+            if ptr_is_null(thread) == 0:
+                return thread
+        thread = _dequeue_carrier(own, 1)
         if ptr_is_null(thread) == 0:
             return thread
         offset = 1
         while offset < carrier_count:
             victim = (own + offset) % carrier_count
-            thread = _dequeue_from(
-                _carrier_head_slot(victim), _carrier_tail_slot(victim)
-            )
+            thread = _dequeue_carrier(victim, 0)
             if ptr_is_null(thread) == 0:
                 _counter_add(
                     global_addr("pcc_vthread_carrier_steal_count_py"), 1
@@ -1978,16 +2287,14 @@ def _dequeue():
     elif carrier_count > 0:
         index = 0
         while index < carrier_count:
-            thread = _dequeue_from(
-                _carrier_head_slot(index), _carrier_tail_slot(index)
-            )
+            thread = _dequeue_carrier(index, 0)
             if ptr_is_null(thread) == 0:
                 return thread
             index = index + 1
-    return _dequeue_from(
-        global_addr("pcc_vthread_ready_head_py"),
-        global_addr("pcc_vthread_ready_tail_py"),
-    )
+    thread = _dequeue_global()
+    if ptr_is_null(thread) == 0 or io_pending == 0:
+        return thread
+    return _dequeue_io_ready()
 
 
 # Timer node: thread@0, deadline@8, next@16, root_handle@24 (32 bytes).
@@ -2040,7 +2347,7 @@ def _timer_cancel(vthread) -> int:
             if load_i64(vthread, 120) == 1:
                 store_i64(vthread, 120, 0)
             _timer_release(node)
-            _effect(12, 2, 0, load_i64(vthread, 32))
+            _effect(12, 2, 0, atomic_load_i64(vthread, 32, "acquire"))
             return 1
         previous = node
         node = load_ptr(node, 16)
@@ -2088,7 +2395,7 @@ def _timer_add(vthread, deadline: int) -> int:
         store_ptr(previous, 16, node)
     store_ptr(vthread, 56, node)
     store_i64(vthread, 120, 1)
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     _effect(8, 2, 0, 3)
     return 0
 
@@ -2274,7 +2581,7 @@ def _io_cancel(vthread) -> int:
             _counter_add(global_addr("pcc_vthread_io_count_py"), -1)
             _io_release(node)
             refresh_result = _io_refresh(fd)
-            _effect(13, 3, 0, load_i64(vthread, 32))
+            _effect(13, 3, 0, atomic_load_i64(vthread, 32, "acquire"))
             if refresh_result != 0:
                 return -1
             return 1
@@ -2309,7 +2616,7 @@ def _io_close_waiters_locked(fd: int) -> int:
             and is_tagged_int(thread) == 0
             and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
             and ptr_eq(load_ptr(thread, 64), node) != 0
-            and load_i64(thread, 32) == 3
+            and atomic_load_i64(thread, 32, "acquire") == 3
             and (load_i64(thread, 120) == 2 or load_i64(thread, 120) == 3)
         )
         if valid:
@@ -2342,7 +2649,7 @@ def _io_close_waiters_locked(fd: int) -> int:
             and is_tagged_int(thread) == 0
             and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
             and ptr_eq(load_ptr(thread, 64), node) != 0
-            and load_i64(thread, 32) == 3
+            and atomic_load_i64(thread, 32, "acquire") == 3
             and (load_i64(thread, 120) == 2 or load_i64(thread, 120) == 3)
         )
         if ptr_is_null(previous):
@@ -2357,7 +2664,7 @@ def _io_close_waiters_locked(fd: int) -> int:
             store_ptr(thread, 64, null())
             store_i64(thread, 120, 0)
             _ready_commit(thread, ready)
-            _effect(11, 3, 0, load_i64(thread, 32))
+            _effect(11, 3, 0, 1)
         elif (
             ptr_is_null(thread) == 0
             and is_tagged_int(thread) == 0
@@ -2405,7 +2712,7 @@ def _io_add(vthread, fd: int, events: int, deadline: int) -> int:
         _io_cancel(vthread)
         return -1
     _effect(1, 3, 1, -1)
-    _effect(10, 3, 0, load_i64(vthread, 32))
+    _effect(10, 3, 0, atomic_load_i64(vthread, 32, "acquire"))
     return 0
 
 
@@ -2447,14 +2754,58 @@ def py_virtual_thread_new(continuation):
     return vthread
 
 
+def _start_fresh_on_carrier(vthread) -> int:
+    """1 when a new thread was started locally, 0 for the coordinated path."""
+    index = load_i32(global_addr("pcc_current_virtual_thread_carrier_py"), 0)
+    count = _counter(global_addr("pcc_vthread_carrier_queue_count_py"))
+    if index < 0 or index >= count or atomic_load_i64(vthread, 32, "acquire") != 0:
+        return 0
+    pcc_current_thread_id()
+    pcc_thread_no_park_enter()
+    node = _ready_reserve(vthread)
+    if ptr_is_null(node):
+        pcc_thread_no_park_exit()
+        return -1
+    if atomic_cas_i64(vthread, 32, 0, 1, "acq_rel", "acquire") != 0:
+        _ready_release(node)
+        pcc_thread_no_park_exit()
+        return 0
+    if atomic_cas_i64(vthread, 40, 0, 1, "acq_rel", "acquire") == 0:
+        _counter_add(global_addr("pcc_vthread_ready_count_py"), 1)
+        _effect(3, 0, 0, 1)
+        if _carrier_push(index, node) != 0:
+            _scheduler_signal_unlocked()
+        else:
+            # The bounded local queue is full. Never acquire the scheduler
+            # mutex while holding a queue/pool lock; overflow keeps its root.
+            if _scheduler_lock() != 0:
+                pcc_platform_abort()
+                return -1
+            _queue_push(global_addr("pcc_vthread_ready_head_py"),
+                        global_addr("pcc_vthread_ready_tail_py"), node)
+            _scheduler_signal()
+            _scheduler_unlock()
+    else:
+        # Cancellation/readiness won publication after our NEW -> READY CAS.
+        _ready_release(node)
+    _effect(4, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
+    pcc_thread_no_park_exit()
+    return 1
+
+
 @c_abi_export("py_virtual_thread_start")
 def py_virtual_thread_start(vthread) -> int:
     vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
+        return -1
+    started = _start_fresh_on_carrier(vthread)
+    if started > 0:
+        return 0
+    if started < 0:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     if load_i64(vthread, 120) >= 4 or ptr_is_null(load_ptr(vthread, 104)) == 0:
@@ -2462,12 +2813,12 @@ def py_virtual_thread_start(vthread) -> int:
         return -1
     _timer_cancel(vthread)
     _io_cancel(vthread)
-    state = load_i64(vthread, 32)
+    state = atomic_load_i64(vthread, 32, "acquire")
     if state == 0 or state == 3:
-        store_i64(vthread, 32, 1)
+        atomic_cas_i64(vthread, 32, state, 1, "acq_rel", "acquire")
     result = _enqueue(vthread)
     if result == 0:
-        _effect(4, 0, 0, load_i64(vthread, 32))
+        _effect(4, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
     _scheduler_unlock()
     return result
 
@@ -2475,17 +2826,17 @@ def py_virtual_thread_start(vthread) -> int:
 @c_abi_export("py_virtual_thread_park")
 def py_virtual_thread_park(vthread) -> int:
     vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     if load_i64(vthread, 120) != 0:
         _scheduler_unlock()
         return -1
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     _effect(5, 0, 0, 3)
     _scheduler_unlock()
     return 0
@@ -2494,11 +2845,11 @@ def py_virtual_thread_park(vthread) -> int:
 @c_abi_export("py_virtual_thread_unpark")
 def py_virtual_thread_unpark(vthread) -> int:
     vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     if load_i64(vthread, 120) >= 4 or ptr_is_null(load_ptr(vthread, 104)) == 0:
@@ -2508,7 +2859,7 @@ def py_virtual_thread_unpark(vthread) -> int:
     _io_cancel(vthread)
     result = _make_ready(vthread)
     if result == 0:
-        _effect(6, 0, 0, load_i64(vthread, 32))
+        _effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
     _scheduler_unlock()
     return result
 
@@ -2516,11 +2867,11 @@ def py_virtual_thread_unpark(vthread) -> int:
 @c_abi_export("py_virtual_thread_sleep")
 def py_virtual_thread_sleep(vthread, delay_ms: int) -> int:
     vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     if load_i64(vthread, 120) >= 4 or ptr_is_null(load_ptr(vthread, 104)) == 0:
@@ -2531,7 +2882,7 @@ def py_virtual_thread_sleep(vthread, delay_ms: int) -> int:
         _timer_cancel(vthread)
         result = _make_ready(vthread)
         if result == 0:
-            _effect(6, 0, 0, load_i64(vthread, 32))
+            _effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
         _scheduler_unlock()
         return result
     result = _timer_add(vthread, _now_ms() + delay_ms)
@@ -2572,7 +2923,7 @@ def py_virtual_thread_poll_timers() -> int:
             and is_tagged_int(thread) == 0
             and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
             and ptr_eq(load_ptr(thread, 56), node) != 0
-            and load_i64(thread, 32) == 3
+            and atomic_load_i64(thread, 32, "acquire") == 3
             and load_i64(thread, 120) == 1
         )
         ready_node = null()
@@ -2589,7 +2940,7 @@ def py_virtual_thread_poll_timers() -> int:
             store_i64(thread, 120, 0)
             _ready_commit(thread, ready_node)
             woken = woken + 1
-            _effect(9, 2, 0, load_i64(thread, 32))
+            _effect(9, 2, 0, 1)
         elif (
             ptr_is_null(thread) == 0
             and is_tagged_int(thread) == 0
@@ -2710,45 +3061,45 @@ def py_virtual_thread_io_resource_close_begin(fd: int) -> int:
     return 0
 
 
-@c_abi_export("py_virtual_thread_block_on_fd_generation")
-def py_virtual_thread_block_on_fd_generation(
-    vthread,
-    fd: int,
-    generation: int,
-    events: int,
-    timeout_ms: int,
+def _block_on_fd_common(
+    vthread, fd: int, events: int, timeout_ms: int,
+    generation: int, check_generation: int, probe_ready: int,
 ) -> int:
+    """One registration/cancellation protocol for both observation styles."""
     vthread = _checked(vthread)
     if (
         ptr_is_null(vthread)
-        or load_i64(vthread, 32) == 4
+        or atomic_load_i64(vthread, 32, "acquire") == 4
         or fd < 0
-        or generation <= 0
+        or (check_generation != 0 and generation <= 0)
     ):
         return -1
     if events == 0:
         events = 1
     if _scheduler_lock() != 0:
         return -1
-    resource = _io_resource_find(fd)
-    if ptr_is_null(resource) or load_i64(resource, 8) != generation:
-        _scheduler_unlock()
-        py_raise_owned(py_exc_new(14, cstr("TCP descriptor was closed")))
-        return -1
-    if load_i64(vthread, 32) == 4:
+    if check_generation != 0:
+        resource = _io_resource_find(fd)
+        if ptr_is_null(resource) or load_i64(resource, 8) != generation:
+            _scheduler_unlock()
+            py_raise_owned(py_exc_new(14, cstr("TCP descriptor was closed")))
+            return -1
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     if load_i64(vthread, 120) >= 4 or ptr_is_null(load_ptr(vthread, 104)) == 0:
         _scheduler_unlock()
         return -1
-    ready = poll_fd(fd, events, 0)
-    if ready < 0:
-        _scheduler_unlock()
-        return -1
+    ready: int = 0
+    if probe_ready != 0:
+        ready = poll_fd(fd, events, 0)
+        if ready < 0:
+            _scheduler_unlock()
+            return -1
     _timer_cancel(vthread)
     _io_cancel(vthread)
     if ready != 0:
-        if load_i64(vthread, 32) == 2:
+        if atomic_load_i64(vthread, 32, "acquire") == 2:
             _scheduler_unlock()
             return 1
         if _make_ready(vthread) != 0:
@@ -2759,51 +3110,35 @@ def py_virtual_thread_block_on_fd_generation(
     deadline = -1
     if timeout_ms >= 0:
         deadline = _now_ms() + timeout_ms
-    store_i64(vthread, 32, 3)
+    atomic_store_i64(vthread, 32, 3, "release")
     result = _io_add(vthread, fd, events, deadline)
     _scheduler_unlock()
     return result
+
+
+@c_abi_export("py_virtual_thread_block_on_fd_generation")
+def py_virtual_thread_block_on_fd_generation(
+    vthread, fd: int, generation: int, events: int, timeout_ms: int,
+) -> int:
+    return _block_on_fd_common(vthread, fd, events, timeout_ms, generation, 1, 1)
 
 
 @c_abi_export("py_virtual_thread_block_on_fd")
 def py_virtual_thread_block_on_fd(
-    vthread, fd: int, events: int, timeout_ms: int
+    vthread, fd: int, events: int, timeout_ms: int,
 ) -> int:
-    vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4 or fd < 0:
-        return -1
-    if events == 0:
-        events = 1
-    if _scheduler_lock() != 0:
-        return -1
-    if load_i64(vthread, 32) == 4:
-        _scheduler_unlock()
-        return -1
-    if load_i64(vthread, 120) >= 4 or ptr_is_null(load_ptr(vthread, 104)) == 0:
-        _scheduler_unlock()
-        return -1
-    ready = poll_fd(fd, events, 0)
-    if ready < 0:
-        _scheduler_unlock()
-        return -1
-    _timer_cancel(vthread)
-    _io_cancel(vthread)
-    if ready != 0:
-        if load_i64(vthread, 32) == 2:
-            _scheduler_unlock()
-            return 1
-        if _make_ready(vthread) != 0:
-            _scheduler_unlock()
-            return -1
-        _scheduler_unlock()
-        return 1
-    deadline = -1
-    if timeout_ms >= 0:
-        deadline = _now_ms() + timeout_ms
-    store_i64(vthread, 32, 3)
-    result = _io_add(vthread, fd, events, deadline)
-    _scheduler_unlock()
-    return result
+    return _block_on_fd_common(vthread, fd, events, timeout_ms, 0, 0, 1)
+
+
+@c_abi_export("py_virtual_thread_wait_on_fd")
+def py_virtual_thread_wait_on_fd(
+    vthread, fd: int, events: int, timeout_ms: int,
+) -> int:
+    # The caller has already attempted its nonblocking operation. Registering
+    # interest observes readiness that arrives before or during registration;
+    # a separate synchronous poll would repeat that observation. This entry
+    # deliberately suspends even if the fd is already ready.
+    return _block_on_fd_common(vthread, fd, events, timeout_ms, 0, 0, 0)
 
 
 def _result_bits(result, fd: int) -> int:
@@ -2914,7 +3249,7 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
                 and is_tagged_int(thread) == 0
                 and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
                 and ptr_eq(load_ptr(thread, 64), node) != 0
-                and load_i64(thread, 32) == 3
+                and atomic_load_i64(thread, 32, "acquire") == 3
                 and (
                     load_i64(thread, 120) == 2
                     or load_i64(thread, 120) == 3
@@ -2938,9 +3273,20 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
             if valid:
                 store_ptr(thread, 64, null())
                 store_i64(thread, 120, 0)
-                _ready_commit(thread, ready_node)
+                deadline = load_i64(node, 24)
+                if deadline >= 0:
+                    store_i64(ready_node, READY_NODE_DEADLINE_OFFSET, deadline)
+                # A disconnect cohort still needs cleanup, but must
+                # not fill the priority lane ahead of new read/write events.
+                # Ordinary service remains bounded by the I/O dispatch budget.
+                # Keep timeout wakeups prompt: they may drive a listener's
+                # periodic accept check as well as request deadline handling.
+                io_ready: int = 1
+                if (bits & 56) != 0:
+                    io_ready = 0
+                _ready_commit(thread, ready_node, io_ready)
                 woken = woken + 1
-                _effect(11, 3, 0, load_i64(thread, 32))
+                _effect(11, 3, 0, 1)
             elif (
                 ptr_is_null(thread) == 0
                 and is_tagged_int(thread) == 0
@@ -3012,20 +3358,17 @@ def py_virtual_thread_io_backend() -> int:
 
 @c_abi_export("py_virtual_thread_poll_ready")
 def py_virtual_thread_poll_ready():
-    if _scheduler_lock() != 0:
-        return null()
+    pcc_current_thread_id()
+    pcc_thread_no_park_enter()
     ready = _dequeue()
-    _scheduler_unlock()
+    pcc_thread_no_park_exit()
     return ready
 
 
 @c_abi_export("py_virtual_thread_ready_count")
 def py_virtual_thread_ready_count() -> int:
-    if _scheduler_lock() != 0:
-        return -1
-    count = _counter(global_addr("pcc_vthread_ready_count_py"))
-    _scheduler_unlock()
-    return count
+    # One atomic word: the lock around its load added only contention.
+    return _counter(global_addr("pcc_vthread_ready_count_py"))
 
 
 @c_abi_export("py_virtual_thread_node_pool_stat")
@@ -3077,20 +3420,17 @@ def py_virtual_thread_carrier_queue_count() -> int:
 
 @c_abi_export("py_virtual_thread_carrier_queue_depth")
 def py_virtual_thread_carrier_queue_depth(index: int) -> int:
-    if _scheduler_lock() != 0:
-        return -1
     carrier_count = _counter(
         global_addr("pcc_vthread_carrier_queue_count_py")
     )
     if index < 0 or index >= carrier_count:
-        _scheduler_unlock()
         return -1
-    depth = 0
-    node = load_ptr(_carrier_head_slot(index), 0)
-    while ptr_is_null(node) == 0:
-        depth = depth + 1
-        node = load_ptr(node, 8)
-    _scheduler_unlock()
+    queue = _carrier_queue(index)
+    _raw_queue_lock(queue)
+    depth: int = -1
+    if index < _counter(global_addr("pcc_vthread_carrier_queue_count_py")):
+        depth = load_i64(_carrier_length_slot(queue), 0)
+    _raw_queue_unlock(queue)
     return depth
 
 
@@ -3113,22 +3453,17 @@ def _run_ready_step() -> int:
     ready = py_virtual_thread_poll_ready()
     if ptr_is_null(ready):
         return 0
-    # The resume runs compiled code, whose application gates may relocate
-    # objects. This frame and _resume_generator_owned keep the thread and
-    # its continuation as raw pointers after the resume returns: reading the
-    # moved thread's old copy found it still RUNNING and completed it with
-    # None. A counted lease keeps each where it is until the step is done.
-    ready_cell = stack_alloc(8)
-    store_ptr(ready_cell, 0, ready)
-    ready_lease = pcc_gc_foreign_lease_acquire(ready_cell)
-    continuation_cell = stack_alloc(8)
-    store_ptr(continuation_cell, 0, pcc_gc_load_ptr(ready, ptr_add(ready, 16)))
-    continuation_lease = pcc_gc_foreign_lease_acquire(continuation_cell)
-    result = _run_ready_thread(ready, load_ptr(continuation_cell, 0))
-    if continuation_lease > 0:
-        pcc_gc_foreign_lease_release(continuation_cell, continuation_lease)
-    if ready_lease > 0:
-        pcc_gc_foreign_lease_release(ready_cell, ready_lease)
+    # This frame and _resume_generator_owned keep the thread and its
+    # continuation as raw pointers after the resume returns; the one
+    # collector never moves either, so no address lease is needed.
+    continuation_slot = ptr_add(ready, 16)
+    result = _run_ready_thread(ready, pcc_gc_load_ptr(ready, continuation_slot))
+    if result == 2:
+        # This step finished the task, and its resume no longer borrows the
+        # continuation. Drop captures here, outside scheduler locks, instead
+        # of retaining them until a later batch retires the task handles.
+        pcc_gc_store_ptr(ready, continuation_slot, null())
+        result = 1
     py_decref(ready)
     return result
 
@@ -3177,9 +3512,19 @@ def _run_ready_thread(ready, continuation) -> int:
                     result = -1
             elif rc != 0:
                 result = -1
-    if result == 1 and load_i64(ready, 32) == 2:
-        if py_virtual_thread_complete(ready, global_load_ptr("py_None")) != 0:
-            result = -1
+    if result == 1:
+        state = atomic_load_i64(ready, 32, "acquire")
+        if state == 2:
+            if py_virtual_thread_complete(ready, global_load_ptr("py_None")) != 0:
+                result = -1
+            else:
+                result = 2
+        elif state == 4:
+            result = 2
+    # Private result 2 means terminal in this owned step. Do not infer this
+    # after _step_finished: another carrier may already be resuming the task.
+    # _run_ready_step releases its continuation lease before dropping captures
+    # and maps this result back to the public one-step result of 1.
     if _step_finished(ready) != 0:
         return -1
     return result
@@ -3362,6 +3707,16 @@ def py_virtual_thread_run_carrier_pool(carrier_count: int, max_steps: int) -> in
     return ran
 
 
+def _carrier_wait_locked() -> None:
+    sleepers = global_addr("pcc_vthread_sleepers_py")
+    atomic_rmw_i64("add", sleepers, 0, 1, "seq_cst")
+    atomic_fence("seq_cst")
+    if (_counter(global_addr("pcc_vthread_persistent_pool_stop_py")) == 0
+            and _counter(global_addr("pcc_vthread_ready_count_py")) == 0):
+        pcc_cond_timedwait_ms(_scheduler_cond(), _scheduler_mutex(), 1)
+    atomic_rmw_i64("add", sleepers, 0, -1, "seq_cst")
+
+
 @c_abi_export("pcc_vthread_persistent_carrier_worker_py")
 def _persistent_carrier_worker(arg):
     carrier_index = load_i64(arg, 0)
@@ -3382,12 +3737,32 @@ def _persistent_carrier_worker(arg):
     while (
         _counter(global_addr("pcc_vthread_persistent_pool_stop_py")) == 0
     ):
+        # A resumed task can introduce an fd wait after this batch was chosen.
+        # Observe live waits before the next ready step instead of retaining a
+        # stale compute/I/O batch allowance. This is one scalar load; a purely
+        # compute-ready cohort still amortizes polling over its original batch.
+        if (
+            ready_steps_remaining > 0
+            and atomic_load_i64(
+                global_addr("pcc_vthread_io_count_py"), 0, "acquire"
+            ) > 0
+        ):
+            ready_steps_remaining = 0
         if ready_steps_remaining <= 0:
             py_virtual_thread_poll_timers()
             py_virtual_thread_poll_io(0)
             ready_steps_remaining = py_virtual_thread_ready_count()
-            if ready_steps_remaining > ready_batch_limit:
-                ready_steps_remaining = ready_batch_limit
+            batch_limit = ready_batch_limit
+            # Readiness needs both prompt polling and prompt dispatch. Keep
+            # compute-only batches intact, but do not make pending socket I/O
+            # wait through 64 application continuations before observing it.
+            if (
+                atomic_load_i64(global_addr("pcc_vthread_io_count_py"), 0, "acquire") > 0
+                or atomic_load_i64(global_addr("pcc_vthread_io_ready_pending_py"), 0, "acquire") != 0
+            ):
+                batch_limit = 8
+            if ready_steps_remaining > batch_limit:
+                ready_steps_remaining = batch_limit
         step = _run_ready_step()
         ready_steps_remaining = ready_steps_remaining - 1
         if step < 0:
@@ -3399,15 +3774,7 @@ def _persistent_carrier_worker(arg):
         if step == 0:
             ready_steps_remaining = 0
         if step == 0 and _scheduler_lock() == 0:
-            if (
-                _counter(
-                    global_addr("pcc_vthread_persistent_pool_stop_py")
-                ) == 0
-                and _counter(global_addr("pcc_vthread_ready_count_py")) == 0
-            ):
-                pcc_cond_timedwait_ms(
-                    _scheduler_cond(), _scheduler_mutex(), 1
-                )
+            _carrier_wait_locked()
             _scheduler_unlock()
             pcc_thread_safepoint()
     _counter_add(global_addr("pcc_vthread_carrier_count_py"), -1)
@@ -3700,13 +4067,13 @@ def py_virtual_thread_cancel(vthread) -> int:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    state = load_i64(vthread, 32)
+    state = atomic_load_i64(vthread, 32, "acquire")
     if state == 4 or load_i64(vthread, 128) != 0:
         _scheduler_unlock()
         return 0
     if (
         state == 1
-        and load_i64(vthread, 40) != 0
+        and atomic_load_i64(vthread, 40, "acquire") != 0
         and load_i64(vthread, 120) == 0
         and load_i64(vthread, 176) >= 0
     ):
@@ -3724,7 +4091,7 @@ def py_virtual_thread_cancel(vthread) -> int:
     needs_ready = (
         state == 0
         or state == 3
-        or (state == 1 and load_i64(vthread, 40) == 0)
+        or (state == 1 and atomic_load_i64(vthread, 40, "acquire") == 0)
     )
     wait_kind = load_i64(vthread, 120)
     if (
@@ -3755,15 +4122,21 @@ def py_virtual_thread_cancel(vthread) -> int:
             _scheduler_unlock()
             return -1
 
-    store_i64(vthread, 128, 1)
+    # A running thread can claim completion (3) without this lock, after the
+    # checks above; it then finishes with its result, as if first.
+    if atomic_cas_i64(vthread, 128, 0, 1, "acq_rel", "acquire") != 0:
+        if ptr_is_null(ready_node) == 0:
+            _ready_release(ready_node)
+        _scheduler_unlock()
+        return 0
     if ptr_is_null(channel_group) == 0:
         _ready_commit(vthread, channel_group)
-        _effect(6, 4, 0, load_i64(vthread, 32))
+        _effect(6, 4, 0, atomic_load_i64(vthread, 32, "acquire"))
     elif ptr_is_null(join_node) == 0:
         # Join and ready nodes share their rooted prefix. Hand the existing
         # node directly to the ready queue without allocation or root churn.
         _ready_commit(vthread, join_node)
-        _effect(6, 1, 0, load_i64(vthread, 32))
+        _effect(6, 1, 0, atomic_load_i64(vthread, 32, "acquire"))
     elif ptr_is_null(ready_node) == 0:
         _timer_cancel(vthread)
         _io_cancel(vthread)
@@ -3772,7 +4145,7 @@ def py_virtual_thread_cancel(vthread) -> int:
         # committed: a stale aggregate kernel registration has no live task
         # node and a later refresh will remove it.
         _ready_commit(vthread, ready_node)
-        _effect(6, 0, 0, load_i64(vthread, 32))
+        _effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
     _scheduler_unlock()
     return 1
 
@@ -3791,7 +4164,7 @@ def _cancel_publish_locked(vthread) -> int:
     store_ptr(vthread, 104, null())
     store_i64(vthread, 80, 3)
     atomic_store_i64(vthread, 32, 4, "release")
-    store_i64(vthread, 40, 0)
+    atomic_store_i64(vthread, 40, 0, "release")
     store_i64(vthread, 120, 0)
     store_i64(vthread, 128, 0)
     if _join_wake_all(vthread) != 0:
@@ -3807,7 +4180,7 @@ def py_virtual_thread_cancel_complete(vthread) -> int:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         already_cancelled = load_i64(vthread, 80) == 3
         _scheduler_unlock()
         if already_cancelled:
@@ -3928,7 +4301,7 @@ def py_virtual_thread_join(vthread, target) -> int:
     current = global_load_ptr("pcc_current_virtual_thread_py")
     if ptr_is_null(current):
         return -1
-    resolved = pcc_gc_note_relocation_read(current)
+    resolved = current
     if ptr_is_null(resolved) == 0:
         current = resolved
     if ptr_eq(current, waiter) == 0:
@@ -3936,14 +4309,14 @@ def py_virtual_thread_join(vthread, target) -> int:
     if _scheduler_lock() != 0:
         return -1
     if (
-        load_i64(waiter, 32) != 2
+        atomic_load_i64(waiter, 32, "acquire") != 2
         or ptr_is_null(load_ptr(waiter, 104)) == 0
         or ptr_is_null(pcc_gc_load_ptr(waiter, ptr_add(waiter, 112))) == 0
     ):
         _scheduler_unlock()
         return -1
     pcc_gc_store_ptr(waiter, ptr_add(waiter, 112), joined)
-    if load_i64(joined, 32) == 4:
+    if atomic_load_i64(joined, 32, "acquire") == 4:
         store_i64(waiter, 120, 0)
         _scheduler_unlock()
         return 1
@@ -3951,6 +4324,20 @@ def py_virtual_thread_join(vthread, target) -> int:
         pcc_gc_store_ptr(waiter, ptr_add(waiter, 112), null())
         _scheduler_unlock()
         return -1
+    # complete() may finish ``joined`` without this lock: it publishes
+    # FINISHED and then reads the waiter list, each behind a full fence.
+    # Behind ours, reread the state: if it finished meanwhile, it may not
+    # have seen this waiter, so leave the list and report it done.
+    atomic_fence("seq_cst")
+    if atomic_load_i64(joined, 32, "acquire") == 4:
+        node = _join_unlink_waiter(waiter)
+        if ptr_is_null(node) == 0:
+            _join_release(node)
+        pcc_gc_store_ptr(waiter, ptr_add(waiter, 112), joined)
+        atomic_store_i64(waiter, 32, 2, "release")
+        store_i64(waiter, 120, 0)
+        _scheduler_unlock()
+        return 1
     _scheduler_unlock()
     return 0
 
@@ -3973,7 +4360,7 @@ def py_virtual_thread_join_result(vthread):
         py_raise(exception)
         py_decref(exception)
         return null()
-    if load_i64(target, 32) != 4:
+    if atomic_load_i64(target, 32, "acquire") != 4:
         _scheduler_unlock()
         exception = py_exc_new(7, cstr("join target is not done"))
         py_raise(exception)
@@ -4017,14 +4404,64 @@ def py_virtual_thread_state(vthread) -> int:
     return atomic_load_i64(vthread, 32, "acquire")
 
 
+def _complete_running_unlocked(vthread, result) -> int:
+    """Complete the thread this carrier runs without the scheduler lock.
+
+    1 when done, 0 when the locked path must run, -1 on failure. Only the
+    common case qualifies: running here (state 2, mark 2), no outcome yet,
+    no wait, timer, IO or own join registration. Those fields change only
+    under the lock and only while the thread waits, so this carrier owns
+    them. Cancellation is the one concurrent writer: 3 at offset 128 claims
+    completion against it, and a request already there keeps the locked
+    path, which publishes it. Joiners link themselves under the lock and
+    then reread the state; FINISHED is published before the waiter list is
+    read, each behind a full fence, so one side always sees the other.
+    """
+    if (atomic_load_i64(vthread, 32, "acquire") != 2 or atomic_load_i64(vthread, 40, "acquire") != 2
+            or load_i64(vthread, 80) != 0 or load_i64(vthread, 120) != 0
+            or ptr_is_null(load_ptr(vthread, 56)) == 0
+            or ptr_is_null(load_ptr(vthread, 64)) == 0
+            or ptr_is_null(load_ptr(vthread, 104)) == 0):
+        return 0
+    if atomic_cas_i64(vthread, 128, 0, 3, "acq_rel", "acquire") != 0:
+        return 0
+    if ptr_is_null(result):
+        result = global_load_ptr("py_None")
+    pcc_gc_store_ptr(vthread, ptr_add(vthread, 24), result)
+    pcc_gc_store_ptr(vthread, ptr_add(vthread, 72), null())
+    pcc_gc_store_ptr(vthread, ptr_add(vthread, 112), null())
+    _channel_task_clear(vthread, 1)
+    store_i64(vthread, 176, -1)
+    store_i64(vthread, 184, -1)
+    store_i64(vthread, 80, 1)
+    atomic_store_i64(vthread, 40, 0, "release")
+    atomic_store_i64(vthread, 32, 4, "release")
+    atomic_store_i64(vthread, 128, 0, "release")
+    atomic_fence("seq_cst")
+    if atomic_load_i64(vthread, 88, "acquire") != 0:
+        if _scheduler_lock() != 0:
+            return -1
+        woke = _join_wake_all(vthread)
+        _scheduler_unlock()
+        if woke != 0:
+            return -1
+    _effect(14, 0, 0, 4)
+    return 1
+
+
 @c_abi_export("py_virtual_thread_complete")
 def py_virtual_thread_complete(vthread, result) -> int:
     vthread = _checked(vthread)
     if ptr_is_null(vthread):
         return -1
+    unlocked: int = _complete_running_unlocked(vthread, result)
+    if unlocked > 0:
+        return 0
+    if unlocked < 0:
+        return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4 and load_i64(vthread, 80) != 0:
+    if atomic_load_i64(vthread, 32, "acquire") == 4 and load_i64(vthread, 80) != 0:
         already_returned = load_i64(vthread, 80) == 1
         _scheduler_unlock()
         if already_returned:
@@ -4059,7 +4496,7 @@ def py_virtual_thread_complete(vthread, result) -> int:
     store_ptr(vthread, 104, null())
     store_i64(vthread, 80, 1)
     atomic_store_i64(vthread, 32, 4, "release")
-    store_i64(vthread, 40, 0)
+    atomic_store_i64(vthread, 40, 0, "release")
     store_i64(vthread, 120, 0)
     store_i64(vthread, 128, 0)
     if _join_wake_all(vthread) != 0:
@@ -4078,7 +4515,7 @@ def py_virtual_thread_fail(vthread, exception) -> int:
     if _scheduler_lock() != 0:
         return -1
     outcome = load_i64(vthread, 80)
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         already_raised = outcome == 2
         _scheduler_unlock()
         if already_raised:
@@ -4111,7 +4548,7 @@ def py_virtual_thread_fail(vthread, exception) -> int:
     store_ptr(vthread, 104, null())
     store_i64(vthread, 80, 2)
     atomic_store_i64(vthread, 32, 4, "release")
-    store_i64(vthread, 40, 0)
+    atomic_store_i64(vthread, 40, 0, "release")
     store_i64(vthread, 120, 0)
     store_i64(vthread, 128, 0)
     if _join_wake_all(vthread) != 0:
@@ -4249,16 +4686,14 @@ def py_virtual_thread_pin_reason_dropped_count() -> int:
 @c_abi_export("py_virtual_thread_pin_enter")
 def py_virtual_thread_pin_enter(vthread, reason) -> int:
     vthread = _checked(vthread)
-    if ptr_is_null(vthread) or load_i64(vthread, 32) == 4:
+    if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
         return -1
     if _scheduler_lock() != 0:
         return -1
-    if load_i64(vthread, 32) == 4:
+    if atomic_load_i64(vthread, 32, "acquire") == 4:
         _scheduler_unlock()
         return -1
     pinned = load_i64(vthread, 48)
-    if pinned == 0:
-        pcc_gc_pin(vthread)
     pinned = pinned + 1
     store_i64(vthread, 48, pinned)
     _counter_add(global_addr("pcc_vthread_pin_depth_py"), 1)
@@ -4281,8 +4716,6 @@ def py_virtual_thread_pin_leave(vthread) -> int:
         store_i64(vthread, 48, pinned)
         if _counter(global_addr("pcc_vthread_pin_depth_py")) > 0:
             _counter_add(global_addr("pcc_vthread_pin_depth_py"), -1)
-        if pinned == 0:
-            pcc_gc_unpin(vthread)
     _scheduler_unlock()
     return pinned
 

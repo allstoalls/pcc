@@ -50,8 +50,8 @@ main()
        .replace("EXPECTED", "1" if payload == "objects" else "0"))
     binary = tmp_path / "isinstance_owner"
     python_program_compiler(str(source), str(binary), backend="self",
-                            libpython_mode="off", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+                            runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                              env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
         assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)

@@ -187,7 +187,7 @@ class AssignmentStoreLoweringMixin:
                 # A borrowed parameter's registration has a different tracing
                 # contract. Rebound parameters normally have a prepared owned
                 # slot already; keep that distinction physical if one remains.
-                if (lhs.ident in getattr(self, "_borrowed_gc_rooted_local_names", ())
+                if (lhs.ident in self._borrowed_gc_rooted_local_names
                         and self._owned_local_flag_for(lhs.ident, alloca) is None):
                     alloca = self._alloca_in_entry(_CSTR, name=lhs.ident + ".unpack.addr", init_null=True)
                     self.env[lhs.ident] = (alloca, _CSTR, declared_ty)
@@ -221,10 +221,8 @@ class AssignmentStoreLoweringMixin:
         # Scalar conversion and container/global stores can run arbitrary
         # callbacks. A counted address lease keeps their raw operand valid;
         # the temporary root continues owning it through success or failure.
-        token = self.builder.call(
-            self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(root)],
-            name=self._fresh("unpack.literal.lease"),
-        )
+        # One collector: an address lease is token 0 and its release answers 0.
+        token = ir.Constant(_I64, 0)
         self._slot_call_check_status(token, "literal assignment lease", lhs.span)
         previous = self._current_try_err_block()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -233,10 +231,8 @@ class AssignmentStoreLoweringMixin:
         try:
             value = self.builder.load(root, name=self._fresh("unpack.literal.current"))
             self._store_unpack_target(lhs, value, value_ty, value_is_owned=False)
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(root), token],
-                name=self._fresh("unpack.literal.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
             self._slot_call_check_status(released, "literal assignment lease release", lhs.span)
@@ -245,6 +241,24 @@ class AssignmentStoreLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
 
     def _store_unpack_target(
+        self,
+        lhs: Expr,
+        value: ir.Value,
+        value_ty: Type,
+        value_is_owned: Optional[bool] = None,
+    ) -> None:
+        """Store ``value`` into ``lhs``; a store or unpack that fails is
+        located at ``lhs``, as CPython locates STORE_* and UNPACK_*."""
+        previous_span = self._error_expr_span
+        span = getattr(lhs, "span", None)
+        if span is not None:
+            self._error_expr_span = span
+        try:
+            self._store_unpack_target_lowered(lhs, value, value_ty, value_is_owned)
+        finally:
+            self._error_expr_span = previous_span
+
+    def _store_unpack_target_lowered(
         self,
         lhs: Expr,
         value: ir.Value,
@@ -339,7 +353,7 @@ class AssignmentStoreLoweringMixin:
                     and self._ir_type_matches(ir_ty, _CSTR)
                     and lhs.ident not in getattr(self, "_current_global_names", set())
                     and lhs.ident not in getattr(self, "_current_param_names", set())
-                    and not getattr(self, "_cpy_env_flags", {}).get(lhs.ident, False)
+                    and not self._cpy_env_flags.get(lhs.ident, False)
                 ):
                     self._emit_release_owned_local_if_flagged(lhs.ident, alloca)
             self._store_value_at_name(
@@ -407,9 +421,7 @@ class AssignmentStoreLoweringMixin:
     ) -> None:
         """Store a pre-computed SSA value to a local / module global."""
         self.env_class_hint.pop(target.ident, None)
-        if not hasattr(self, "_cpy_env_flags"):
-            self._cpy_env_flags = {}
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             self._cpy_env_flags[target.ident] = True
         else:
             self._cpy_env_flags.pop(target.ident, None)
@@ -439,7 +451,7 @@ class AssignmentStoreLoweringMixin:
                     )
             else:
                 value = self._coerce(value, value_ty, declared_ty)
-            if value in getattr(self, "_cpy_values", ()):
+            if value in self._cpy_values:
                 self._cpy_module_flags[target.ident] = True
                 is_cpy_value = True
             else:
@@ -510,7 +522,7 @@ class AssignmentStoreLoweringMixin:
                 )
             incoming = value
             incoming_owned = bool(value_is_owned)
-            if incoming in getattr(self, "_cpy_values", ()):
+            if incoming in self._cpy_values:
                 incoming = self._emit_value_as_pcc_object_or_bridge(
                     incoming,
                     value_ty,
@@ -536,12 +548,10 @@ class AssignmentStoreLoweringMixin:
             # behind makes the next Name load reinterpret this pcc pointer as
             # a CPython PyObject*.
             self._cpy_env_flags.pop(target.ident, None)
-            self._gc_pin(incoming)
             self.builder.call(
                 self.runtime["pcc_gc_store_root"],
                 [self._as_gc_ptr(alloca), incoming],
             )
-            self._gc_unpin(incoming)
             # Root-store retained the replacement for the local slot and
             # released its previous owner.  Consume the owned temporary
             # supplied by the unpack expression (or the retain above).
@@ -582,7 +592,7 @@ class AssignmentStoreLoweringMixin:
         if (
             is_preplanned_owned_local(self, target.ident, alloca)
             and isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
             and not isinstance(value_ty, RawPointerType)
             and not getattr(self, "_suppress_implicit_gc_roots", False)
         ):
@@ -640,15 +650,16 @@ class AssignmentStoreLoweringMixin:
             value_ty,
         )
         self.builder.call(
-            self.runtime["py_obj_setitem"],
+            self.runtime["py_obj_assign_subscript"],
             [obj, k_obj, v_obj],
         )
-        # py_obj_setitem raises for user-visible failures (out-of-range list
-        # store -> IndexError); without this check the pending exception
-        # skips the enclosing try/except and corrupts later dispatch.
+        # py_obj_assign_subscript raises for user-visible failures
+        # (out-of-range list store -> IndexError, an immutable container);
+        # without this check the pending exception skips the enclosing
+        # try/except and corrupts later dispatch.
         self._emit_post_call_err_check(target.span)
         if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in getattr(self, "_cpy_values", ()):
+            if v_obj not in self._cpy_values:
                 self._gc_release(v_obj)
 
     def _store_value_at_attr(
@@ -680,5 +691,5 @@ class AssignmentStoreLoweringMixin:
             target.span,
         )
         if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in getattr(self, "_cpy_values", ()):
+            if v_obj not in self._cpy_values:
                 self._gc_release(v_obj)

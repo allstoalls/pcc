@@ -184,7 +184,7 @@ class DefinitionAbort(Retirement):
         self.env['py_class_abort_definition_slots'](self.class_slot)
 
 
-@pytest.mark.parametrize('backend', range(5))
+@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('references', [0, 1, 2], ids=['empty', 'terminal', 'shared'])
 @pytest.mark.parametrize('relocate', [False, True], ids=['stationary', 'move-after-unlock'])
 def test_abort_actual_plans_preserve_error_structure_and_shared_namespace(backend, references, relocate):
@@ -259,7 +259,7 @@ def construct():
     assert '@py_class_abort_definition_slots(' not in body
 
 
-@pytest.mark.parametrize('backend', range(5))
+@pytest.mark.parametrize('backend', (0,))
 def test_abort_reloads_class_root_after_entry_safepoint(backend):
     model = DefinitionAbort(backend, 1, relocate_before=True)
     model.abort()
@@ -320,7 +320,7 @@ def test_abort_freestanding_source_emits_unboxed_transaction(tmp_path, monkeypat
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     monkeypatch.setenv('PCC_WITH_THREADS', '1')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend='self', libpython_mode='off', ir_scaffold_mode='on',
+                   backend='self', ir_scaffold_mode='on',
                    python_library=True)
     text = output.read_text()
     matches = re.findall(r'^define [^\n]*@pcc_class_abort_definition_slots\([^\n]*\).*?^}', text, re.M | re.S)
@@ -347,6 +347,10 @@ def test_original_failure_program_preserves_reference_and_ir_root_contract():
     body = re.search(r'^define [^\n]*@user_class_namespace_construct\([^\n]*\).*?^}', text, re.M | re.S).group(0)
     blocks = dict(re.findall(r'^([\w.$]+):\n(.*?)(?=^[\w.$]+:|^})', body, re.M | re.S))
     aliases = pointer_bitcast_aliases(body)
+    # A function-scope root is element k of a pooled `alloca [n x ptr]`; its
+    # frame entry registers the whole array.
+    pooled = dict(re.findall(
+        r'^\s*(%[\w.$]+) = getelementptr \[\d+ x ptr\], ptr (%[\w.$]+), i32 0, i32 \d+', body, re.M))
     pending, visited, returns, aborts = [('entry', (), frozenset())], set(), 0, 0
     while pending:
         state = pending.pop()
@@ -358,11 +362,12 @@ def test_original_failure_program_preserves_reference_and_ir_root_contract():
         for line in blocks[name].splitlines():
             # LIFO frames enter and leave through the plain or the mapped entry
             # and nest; function-scoped frames (pcc_gc_frame_enter_mapped) are
-            # a set, entered at function entry and left at its exits.
-            entered = re.search(r'@pcc_gc_frame_enter_lifo(?:_mapped)?\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
-            left = re.search(r'@pcc_gc_frame_leave_lifo(?:_mapped)?\(ptr (%[\w.$]+)\)', line)
-            opened = re.search(r'@pcc_gc_frame_enter_mapped\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
-            closed = re.search(r'@pcc_gc_frame_leave_mapped\(ptr (%[\w.$]+)\)', line)
+            # a set, entered at function entry and left at its exits. Either
+            # form may be the thread-local (_local) entry.
+            entered = re.search(r'@pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
+            left = re.search(r'@pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?\(ptr (%[\w.$]+)\)', line)
+            opened = re.search(r'@pcc_gc_frame_enter(?:_local)?_mapped\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
+            closed = re.search(r'@pcc_gc_frame_leave(?:_local)?_mapped\(ptr (%[\w.$]+)\)', line)
             if entered:
                 root = canonical_pointer(entered[1], aliases)
                 assert root not in stack
@@ -378,7 +383,8 @@ def test_original_failure_program_preserves_reference_and_ir_root_contract():
             if abort:
                 # The class remains rooted while namespace finalizers run.
                 root = canonical_pointer(abort[1], aliases)
-                assert 'class.body' in root and (root in stack or root in live)
+                frame = canonical_pointer(pooled.get(root, root), aliases)
+                assert 'class.body' in root and (frame in stack or frame in live)
                 aborts += 1
             if line.strip().startswith('br '):
                 pending.extend((target, tuple(stack), frozenset(live))
@@ -394,8 +400,8 @@ def test_native_original_failure_program(tmp_path, pcc_runtime_archive, python_p
     assert hashlib.sha256(ORIGINAL.read_bytes()).hexdigest() == ORIGINAL_SHA256
     binary = tmp_path / 'ordinary_failure'
     python_program_compiler(str(ORIGINAL), str(binary), backend='self',
-                            libpython_mode='off', runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+                            runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop('LC_ALL', None)
         result = subprocess.run([str(binary)], capture_output=True, text=True,

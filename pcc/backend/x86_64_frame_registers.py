@@ -24,10 +24,20 @@ becomes a register move.  ``mov`` leaves the flags alone in either form.
 The prologue saves and every epilogue restores the r12-r15 a function uses in
 ``CALLEE_SAVED_AREA_SIZE`` bytes at the top of the platform frame area, which
 both x86-64 targets reserve in every frame.
+
+Eligible pointer cells also have a machine-lifetime side effect: after a
+proven last read, retire the original register/spill without touching its
+scratch or argument copy. This prevents that storage from becoming a stale
+conservative root. Nominal eight-byte scalar homes wholly promoted out of
+memory are initialized once, without retiring integer register values.
+Addressable allocas, mapped roots and returned helper frames are outside
+this narrow contract.
 """
 
 CALLEE_SAVED_AREA_SIZE = 32
 SAVED_AREA_REGISTERS = ("r12", "r13", "r14", "r15")
+_RETIRE_REGISTER = "  pcc_retire_pointer_register "
+_RETIRE_SLOT = "  pcc_retire_pointer_slot "
 _SYSV_POOL = ("rbx", "r12", "r13", "r14", "r15")
 _WIN64_POOL = ("rbx", "rsi", "rdi", "r12", "r13", "r14", "r15")
 # Bounds the interference bitsets of very large functions; the heaviest
@@ -78,6 +88,27 @@ def saved_area_offset(platform_frame_extra: int) -> int:
     return platform_frame_extra - CALLEE_SAVED_AREA_SIZE
 
 
+def expand_pointer_retirements(lines: list[str]) -> list[str]:
+    """Lower lifetime side effects after all register-copy peepholes.
+
+    These markers are deliberately unknown instructions to the preceding
+    peepholes: a zero in a machine-dead register is observable to conservative
+    GC even though ordinary program liveness would let a dead-move pass drop
+    it. MOV preserves flags, and a 32-bit destination clears the full register.
+    """
+    result: list[str] = []
+    for line in lines:
+        if line.startswith(_RETIRE_REGISTER):
+            register = line[len(_RETIRE_REGISTER):]
+            result.append("  mov " + _POOL_ALIASES[register][4] + ", 0")
+        elif line.startswith(_RETIRE_SLOT):
+            offset = int(line[len(_RETIRE_SLOT):])
+            result.append(f"  mov QWORD PTR [rbp - {offset}], 0")
+        else:
+            result.append(line)
+    return result
+
+
 def _scalar_value_slot_widths(func) -> dict[int, int]:
     widths: dict[int, int] = {}
     for slot in func.value_slots.values():
@@ -91,6 +122,76 @@ def _scalar_value_slot_widths(func) -> dict[int, int]:
         if width in (1, 2, 4, 8):
             widths[slot.offset] = width
     return widths
+
+
+def _unaddressed_qword_slots(func, plan, roots) -> dict[int, bool]:
+    """Ordinary pointer/i64 cells, excluding addressable/mapped spans.
+
+    Check metadata too: absence of a textual LEA is not a promise that an
+    alloca, hidden result or reload cell has ceased to own those bytes.
+    Sorting intervals avoids work proportional to a large alloca's size.
+    """
+    spans = [(offset - 8, offset) for offset in roots]
+    for allocation in func.alloca_slots.values():
+        spans.append((allocation.offset - allocation.allocated_type.slot_size,
+                      allocation.offset))
+    if func.hidden_sret_slot is not None:
+        offset = func.hidden_sret_slot.offset
+        spans.append((offset - 8, offset))
+    if plan is not None:
+        packed = plan.packed_records
+        if packed is not None:
+            for index in range(0, len(packed.reload_scalars), 3):
+                offset = -packed.reload_scalars.get_unchecked(index + 1)
+                spans.append((offset - 8, offset))
+        else:
+            for record in plan.records:
+                for reload in record.reloads:
+                    offset = -reload.destination_offset
+                    spans.append((offset - 8, offset))
+    merged: list[tuple[int, int]] = []
+    for low, high in sorted(spans):
+        if merged and low <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+        else:
+            merged.append((low, high))
+    candidates = {slot.offset: True for slot in func.value_slots.values()
+                  if slot.type.is_ptr or (slot.type.is_int and slot.type.width == 64)}
+    result: dict[int, bool] = {}
+    span = 0
+    for offset in sorted(candidates):
+        while span < len(merged) and merged[span][1] <= offset - 8:
+            span += 1
+        if span == len(merged) or merged[span][0] >= offset:
+            result[offset] = True
+    return result
+
+
+def _promoted_qword_homes(func, assigned, unaddressed, seen_widths) -> list[int]:
+    """Complete local homes only, never a narrow cell or another slot's bytes.
+
+    Same-span pointer/i64 SSA aliases can reuse a home: coloring removes all
+    its accesses together. Any differently sized or non-scalar nominal owner
+    prevents initialization, even when that owner has no emitted access.
+    """
+    spans: set[tuple[int, int]] = set()
+    other_owners: dict[int, bool] = {}
+    for slot in func.value_slots.values():
+        spans.add((slot.offset - slot.type.value_slot_size, slot.offset))
+        if not (slot.type.is_ptr or (slot.type.is_int and slot.type.width == 64)):
+            other_owners[slot.offset] = True
+    ordered = sorted(spans)
+    complete: dict[int, bool] = {}
+    occupied_until = 0
+    for index, (low, high) in enumerate(ordered):
+        if (high in assigned and high in unaddressed
+                and high not in other_owners and seen_widths[high] == 8
+                and high - low == 8 and 0 <= low and high <= func.frame_size
+                and occupied_until <= low
+                and (index + 1 == len(ordered) or ordered[index + 1][0] >= high)):
+            complete[high] = True
+        occupied_until = max(occupied_until, high)
+    return [offset for offset in assigned if offset in complete]
 
 
 def _stack_map_slot_offsets(plan) -> dict[int, bool]:
@@ -232,26 +333,112 @@ def _rewrite_slot_move(text: str, register: str) -> str:
     return "  mov " + first + ", " + register
 
 
-def _block_of(block_first: list[int], line_index: int) -> int:
-    low = 0
-    high = len(block_first) - 1
-    while low < high:
-        middle = (low + high + 1) // 2
-        if block_first[middle] <= line_index:
-            low = middle
-        else:
-            high = middle - 1
-    return low
+def _solve_frame_liveness(
+    successors: list[list[int]], uses: list[int], kills: list[int],
+    live_in: list[int], live_out: list[int],
+    _observed: list[int] | None = None,
+) -> None:
+    """Least fixed point of the frame use/kill equations, starting at zero.
+
+    Visit successors before predecessors using iterative CFG postorder.
+    Text order need not resemble graph order: immediately revisiting a
+    predecessor can propagate the same facts down a long chain many times.
+    A bounded FIFO combines pending contributions, and only a change to
+    live_in can enqueue predecessors. Always update live_out, even where
+    kills hide the change from live_in.
+    """
+    block_count = len(successors)
+    if _observed is not None:
+        _observed[4] += 1
+        _observed[5] += block_count
+    if block_count == 0:
+        return
+    predecessors: list[list[int]] = []
+    block_id = 0
+    while block_id < block_count:
+        predecessors.append([])
+        block_id += 1
+    block_id = 0
+    while block_id < block_count:
+        for successor in successors[block_id]:
+            predecessors[successor].append(block_id)
+        block_id += 1
+
+    # Iterative DFS also visits disconnected blocks, including unreachable
+    # cyclic components. Each edge is examined once without recursion.
+    seen = [False] * block_count
+    pending: list[int] = []
+    stack: list[int] = []
+    edge_index: list[int] = []
+    start = 0
+    while start < block_count:
+        if not seen[start]:
+            seen[start] = True
+            stack.append(start)
+            edge_index.append(0)
+            while stack:
+                block_id = stack[len(stack) - 1]
+                index = edge_index[len(edge_index) - 1]
+                edges = successors[block_id]
+                if index == len(edges):
+                    pending.append(block_id)
+                    stack.pop()
+                    edge_index.pop()
+                else:
+                    edge_index[len(edge_index) - 1] = index + 1
+                    successor = edges[index]
+                    if not seen[successor]:
+                        seen[successor] = True
+                        stack.append(successor)
+                        edge_index.append(0)
+        start += 1
+    seen.clear()
+
+    # Reuse the initial postorder list as a fixed-size ring. queued makes
+    # the number of pending entries at most block_count even with duplicates,
+    # self edges or a graph whose fixed point takes many iterations.
+    queued = [True] * block_count
+    head = 0
+    tail = 0
+    size = block_count
+    while size:
+        block_id = pending[head]
+        head += 1
+        if head == block_count:
+            head = 0
+        size -= 1
+        queued[block_id] = False
+        out = 0
+        for successor in successors[block_id]:
+            out |= live_in[successor]
+        entering = uses[block_id] | (out & ~kills[block_id])
+        live_out[block_id] = out
+        if entering != live_in[block_id]:
+            live_in[block_id] = entering
+            for predecessor in predecessors[block_id]:
+                if not queued[predecessor]:
+                    pending[tail] = predecessor
+                    tail += 1
+                    if tail == block_count:
+                        tail = 0
+                    size += 1
+                    queued[predecessor] = True
+                    if _observed is not None:
+                        _observed[6] += 1
 
 
 def keep_frame_slots_in_registers(
     lines: list[str], func, plan, *, windows: bool,
+    _observed: list[int] | None = None,
 ) -> list[str]:
     """Rewrite one emitted function so candidate slots live in registers."""
     slot_widths = _scalar_value_slot_widths(func)
     if not slot_widths:
         return lines
     roots = _stack_map_slot_offsets(plan)
+    unaddressed_slots = _unaddressed_qword_slots(func, plan, roots)
+    pointer_slots = {slot.offset: True for slot in func.value_slots.values()
+                     if slot.type.is_ptr and slot.offset in unaddressed_slots}
     frame_lines: dict[str, bool] = {}
     if windows:
         from .self_backend_win64_abi import outgoing_size
@@ -269,7 +456,6 @@ def keep_frame_slots_in_registers(
         frame_lines[restore_anchor] = True
     count = len(lines)
     labels: dict[str, int] = {}
-    block_starts: list[int] = []
     # Per instruction that ends a block: its line and jump target ("" for
     # ret/ud2, which have no successor).
     ends: list[int] = []
@@ -284,6 +470,8 @@ def keep_frame_slots_in_registers(
     returns = 0
     first_instruction = -1
     index = 0
+    if _observed is not None:
+        _observed[0] += 1
     while index < count:
         line = lines[index]
         if not line:
@@ -292,7 +480,6 @@ def keep_frame_slots_in_registers(
         if line[0] != " ":
             if line[len(line) - 1] == ":":
                 labels[line[:len(line) - 1]] = index
-                block_starts.append(index)
             index += 1
             continue
         text = line.strip()
@@ -308,6 +495,8 @@ def keep_frame_slots_in_registers(
                 access = 0
                 while access < len(accesses):
                     if accesses[access] < 0:
+                        if _observed is not None:
+                            _observed[1] += index + 1
                         return lines
                     if accesses[access + 1] > rejected.get(accesses[access], 0):
                         rejected[accesses[access]] = accesses[access + 1]
@@ -327,6 +516,8 @@ def keep_frame_slots_in_registers(
             target = text[space + 1:] if space >= 0 else ""
             if not target.startswith(".L"):
                 # Indirect or out-of-function jumps leave the text's flow.
+                if _observed is not None:
+                    _observed[1] += index + 1
                 return lines
             ends.append(index)
             end_targets.append(target)
@@ -338,6 +529,8 @@ def keep_frame_slots_in_registers(
             end_targets.append("")
             end_falls.append(False)
         index += 1
+    if _observed is not None:
+        _observed[1] += count
     if first_instruction < 0 or not access_lines:
         return lines
 
@@ -361,20 +554,28 @@ def keep_frame_slots_in_registers(
     for offset in overlapped:
         rejected[offset] = max(rejected.get(offset, 0), 1)
 
-    # Blocks: a label starts one, and a jump, ret or ud2 ends one.
-    starts: list[int] = [first_instruction]
-    for label_line in block_starts:
-        if label_line > first_instruction:
-            starts.append(label_line)
-    for end in ends:
+    # Only branch targets can introduce a new predecessor. A return-PC
+    # label in straight-line code stays in the assembly and shares the
+    # surrounding block's use/kill and interference walk.
+    starts = {first_instruction}
+    for end_index in range(len(ends)):
+        end = ends[end_index]
         if end + 1 < count:
-            starts.append(end + 1)
-    starts.sort()
-    block_first: list[int] = []
-    for start in starts:
-        if not block_first or block_first[len(block_first) - 1] != start:
-            block_first.append(start)
+            starts.add(end + 1)
+        target = end_targets[end_index]
+        if target:
+            target_line = labels.get(target, -1)
+            if target_line < 0:
+                return lines
+            if target_line > first_instruction:
+                starts.add(target_line)
+    block_first = sorted(starts)
     block_count = len(block_first)
+    if _observed is not None:
+        _observed[2] += 1
+        _observed[3] += block_count
+    # Prefix targets belong to the first block.
+    block_by_start = {start: block for block, start in enumerate(block_first)}
 
     successors: list[list[int]] = []
     falls: list[bool] = []
@@ -385,13 +586,11 @@ def keep_frame_slots_in_registers(
         block_id += 1
     end_index = 0
     while end_index < len(ends):
-        owner = _block_of(block_first, ends[end_index])
+        owner = block_by_start.get(ends[end_index] + 1, block_count) - 1
         target = end_targets[end_index]
         if target:
-            target_line = labels.get(target, -1)
-            if target_line < 0:
-                return lines
-            successors[owner].append(_block_of(block_first, target_line))
+            target_line = labels[target]
+            successors[owner].append(block_by_start.get(target_line, 0))
         falls[owner] = end_falls[end_index]
         end_index += 1
     block_id = 0
@@ -400,26 +599,30 @@ def keep_frame_slots_in_registers(
             successors[block_id].append(block_id + 1)
         block_id += 1
 
-    # Loop depth from backward jumps weights each access.
-    depth_delta = [0] * (count + 1)
+    # Loop depth from backward jumps weights each access. Only endpoints
+    # can change depth; merge their ordered coordinates with access events
+    # rather than visiting every intervening (often unrelated) text line.
+    depth_delta: dict[int, int] = {}
     end_index = 0
     while end_index < len(ends):
         target = end_targets[end_index]
         if target:
             target_line = labels[target]
             if target_line <= ends[end_index]:
-                depth_delta[target_line] += 1
-                depth_delta[ends[end_index] + 1] -= 1
+                depth_delta[target_line] = depth_delta.get(target_line, 0) + 1
+                after = ends[end_index] + 1
+                depth_delta[after] = depth_delta.get(after, 0) - 1
         end_index += 1
     weights: dict[int, int] = {}
     depth = 0
+    depth_points = sorted(depth_delta)
     position = 0
     access_index = 0
     access_total = len(access_lines)
     while access_index < access_total:
         line_index = access_lines[access_index]
-        while position <= line_index:
-            depth += depth_delta[position]
+        while position < len(depth_points) and depth_points[position] <= line_index:
+            depth += depth_delta[depth_points[position]]
             position += 1
         offset = access_offsets[access_index]
         if offset in slot_widths and offset not in rejected and offset not in roots:
@@ -436,6 +639,23 @@ def keep_frame_slots_in_registers(
         bit_of[ranked[candidate]] = candidate
         candidate += 1
 
+    # These private scan/CFG temporaries are dead before the per-block
+    # bitsets grow. Do not retain both representations for large functions.
+    overlapped.clear()
+    starts.clear()
+    block_by_start.clear()
+    end_falls.clear()
+    falls.clear()
+    labels.clear()
+    ends.clear()
+    end_targets.clear()
+    depth_delta.clear()
+    depth_points.clear()
+    slot_widths.clear()
+    rejected.clear()
+    roots.clear()
+    weights.clear()
+
     # Per-block upward-exposed uses and stores; events are access indices.
     block_events: list[list[int]] = []
     block_id = 0
@@ -445,10 +665,15 @@ def keep_frame_slots_in_registers(
     uses = [0] * block_count
     kills = [0] * block_count
     access_index = 0
+    owner = 0
     while access_index < access_total:
         bit = bit_of.get(access_offsets[access_index], -1)
         if bit >= 0:
-            owner = _block_of(block_first, access_lines[access_index])
+            line_index = access_lines[access_index]
+            # Accesses arrive in increasing text order, so the owner
+            # cursor visits each intervening block start only once.
+            while owner + 1 < block_count and block_first[owner + 1] <= line_index:
+                owner += 1
             block_events[owner].append(access_index)
             mask = 1 << bit
             if access_stores[access_index]:
@@ -456,27 +681,25 @@ def keep_frame_slots_in_registers(
             elif not kills[owner] & mask:
                 uses[owner] |= mask
         access_index += 1
+    block_first.clear()
     live_in = [0] * block_count
     live_out = [0] * block_count
-    changed = True
-    while changed:
-        changed = False
-        block_id = block_count - 1
-        while block_id >= 0:
-            out = 0
-            for successor in successors[block_id]:
-                out |= live_in[successor]
-            entering = uses[block_id] | (out & ~kills[block_id])
-            live_out[block_id] = out
-            if entering != live_in[block_id]:
-                live_in[block_id] = entering
-                changed = True
-            block_id -= 1
+    if _observed is None:
+        _solve_frame_liveness(successors, uses, kills, live_in, live_out)
+    else:
+        _solve_frame_liveness(successors, uses, kills, live_in, live_out, _observed)
+
+    entry_live = live_in[0]
+    live_in.clear()
+    successors.clear()
+    uses.clear()
+    kills.clear()
 
     # A candidate interferes with every candidate live after its stores; a
     # store nothing reads before the next store is dead.
     interference = [0] * len(ranked)
     dead_stores: dict[int, bool] = {}
+    final_pointer_reads: dict[int, int] = {}
     block_id = 0
     while block_id < block_count:
         live = live_out[block_id]
@@ -493,11 +716,24 @@ def keep_frame_slots_in_registers(
                     dead_stores[event] = True
                 interference[bit] |= live
             else:
+                if (not live & mask and access_offsets[event] in pointer_slots
+                        and seen_widths[access_offsets[event]] == 8):
+                    final_pointer_reads[event] = live
                 live |= mask
             event_index -= 1
         block_id += 1
 
+    # Interference owns the remaining liveness facts. Drop its input arrays
+    # before register discovery joins the entire assembly into one string.
+    live_out.clear()
+    events.clear()
+    block_events.clear()
+    access_stores.clear()
+
     referenced = _referenced_pool_registers(lines, frame_lines, windows)
+    if _observed is not None:
+        _observed[7] += 1
+        _observed[8] += len(lines)
     pool: list[str] = []
     for register in (_WIN64_POOL if windows else _SYSV_POOL):
         if register not in referenced:
@@ -505,7 +741,6 @@ def keep_frame_slots_in_registers(
     members = [0] * len(pool)
     forbidden = [0] * len(pool)
     assigned: dict[int, str] = {}
-    entry_live = live_in[0]
     candidate = 0
     while candidate < len(ranked):
         mask = 1 << candidate
@@ -523,7 +758,19 @@ def keep_frame_slots_in_registers(
                 register_index += 1
         candidate += 1
     if not assigned and not dead_stores:
-        return lines
+        if not final_pointer_reads:
+            return lines
+
+    # A colored slot has no remaining machine access. Its old memory is
+    # nevertheless inside the conservative snapshot of this activation.
+    # Initialize only complete unaddressed eight-byte scalar homes, not an
+    # alloca, mapped root, incoming value, caller save or the whole frame.
+    # Integer values can carry raw addresses: do NOT retire their registers.
+    cleared_slots = _promoted_qword_homes(func, assigned, unaddressed_slots, seen_widths)
+    register_members: dict[str, int] = {}
+    for offset in assigned:
+        register = assigned[offset]
+        register_members[register] = register_members.get(register, 0) | (1 << bit_of[offset])
 
     used_saved: list[str] = []
     for register in SAVED_AREA_REGISTERS:
@@ -546,6 +793,7 @@ def keep_frame_slots_in_registers(
     rewritten: list[str] = []
     saved = False
     restored = 0
+    initialized = False
     access_index = 0
     index = 0
     while index < count:
@@ -561,16 +809,39 @@ def keep_frame_slots_in_registers(
                 rewritten.append(
                     _rewrite_slot_move(line.strip(), _POOL_ALIASES[register][width])
                 )
+                event = access_index - 1
+                if event in final_pointer_reads:
+                    if not final_pointer_reads[event] & register_members[register]:
+                        rewritten.append(_RETIRE_REGISTER + register)
                 index += 1
                 continue
-        if saves and line == save_anchor and not saved:
-            if windows:
-                rewritten.extend(saves)
+            event = access_index - 1
+            if event in final_pointer_reads:
                 rewritten.append(line)
+                rewritten.append(_RETIRE_SLOT + str(access_offsets[event]))
+                index += 1
+                continue
+        if line == save_anchor and not initialized:
+            # Win64 unwind byte offsets fit only in one byte. Keep its ABI
+            # saves in the prologue, but initialize locals AFTER its end;
+            # parameter materialization still follows this anchor.
+            if not windows:
+                for offset in cleared_slots:
+                    rewritten.append(f"  mov QWORD PTR [rbp - {offset}], 0")
+            if saves and not saved:
+                if windows:
+                    rewritten.extend(saves)
+                    rewritten.append(line)
+                else:
+                    rewritten.append(line)
+                    rewritten.extend(saves)
+                saved = True
             else:
                 rewritten.append(line)
-                rewritten.extend(saves)
-            saved = True
+            if windows:
+                for offset in cleared_slots:
+                    rewritten.append(f"  mov QWORD PTR [rbp - {offset}], 0")
+            initialized = True
             index += 1
             continue
         rewritten.append(line)
@@ -579,5 +850,7 @@ def keep_frame_slots_in_registers(
             restored += 1
         index += 1
     if saves and (not saved or restored != returns):
+        return lines
+    if cleared_slots and not initialized:
         return lines
     return rewritten

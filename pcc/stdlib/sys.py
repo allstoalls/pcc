@@ -18,6 +18,7 @@ _recursion_limit_c: "extern" = extern("py_sys_getrecursionlimit", (), c_int64)
 _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_int64)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _error_pending = extern("py_err_occurred", (), c_int64)
+_handled_current = extern("py_exc_handled_current", (), c_obj)
 
 # Use the compiler's kernel-backed argv projection to construct real pcc
 # strings. Publishing this module must not expose raw extern ``char *`` values
@@ -78,6 +79,17 @@ stderr: _Stream = _Stream("stderr")
 platform: str = "darwin"
 byteorder: str = "little"
 
+# CPython keeps hexversion in step with version_info (a final release).  C
+# extensions read both through PyImport_ImportModule("sys"), which returns
+# this module once a program compiles it in; protobuf's upb reads hexversion.
+hexversion: int = (
+    (PYTHON_TARGET_MAJOR << 24)
+    | (PYTHON_TARGET_MINOR << 16)
+    | (PYTHON_TARGET_MICRO << 8)
+    | 0xF0
+)
+maxsize: int = 9223372036854775807
+
 
 def getdefaultencoding() -> str:
     return "utf-8"
@@ -85,6 +97,24 @@ def getdefaultencoding() -> str:
 
 def intern(value: str) -> str:
     return value
+
+
+def exception():
+    """The exception being handled, or None."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_sys.exception()
+    return _handled_current()
+
+
+def exc_info():
+    """(type, value, traceback) of the exception being handled, or
+    (None, None, None)."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_sys.exc_info()
+    value = _handled_current()
+    if value is None:
+        return (None, None, None)
+    return (type(value), value, value.__traceback__)
 
 
 def getrecursionlimit() -> int:

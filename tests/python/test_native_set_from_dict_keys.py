@@ -75,7 +75,6 @@ def _compile_to_ll(source: str, name: str) -> str:
         str(out),
         emit_llvm_only=True,
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     return out.read_text(encoding="utf-8")
 
@@ -91,19 +90,23 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
     return match.group(1) if match else None
 
 
-def test_set_from_dict_lowers_through_dict_keys():
+@pytest.mark.parametrize("call", ["set", "frozenset"])
+def test_set_from_dict_lowers_through_dict_keys(call):
+    # The set is built by iterating the mapping: the run-time iteration
+    # protocol (py_set_from_iterable, or py_frozenset_from_iterable, which
+    # freezes its result) or an explicit keys list. Positional indexing is
+    # what produced the empty set; a mapping must never reach it.
     ir_text = _compile_to_ll(
-        """
+        f"""
         def f(d: dict) -> object:
-            return frozenset(d)
+            return {call}(d)
         """,
-        "set_from_dict_keys",
+        "set_from_dict_keys_" + call,
     )
-    body = _function_body(ir_text, "f")
+    body = _function_body(ir_text, "_f")
     assert body is not None
-    assert "@py_dict_keys" in body, body
-    # Positional indexing is what produced the empty set; a mapping must
-    # never reach it.
+    assert ("@py_set_from_iterable" in body or "@py_frozenset_from_iterable" in body
+            or "@py_dict_keys" in body), body
     assert "@py_obj_getitem" not in body, body
 
 
@@ -117,7 +120,6 @@ def test_set_and_frozenset_of_dict_have_dict_length(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     native = subprocess.run(
@@ -158,7 +160,6 @@ def test_dict_keys_survive_a_non_string_key(tmp_path, call):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     native = subprocess.run(
@@ -205,7 +206,6 @@ def test_mapping_builtin_family_matches_cpython(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     native = subprocess.run(
@@ -220,109 +220,102 @@ def test_mapping_builtin_family_matches_cpython(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Ownership.  py_dict_keys / py_list_get / py_dict_get all return NEW refs
-# (pcc/runtime/include/py_runtime.h), and py_dict_set / py_set_add retain
-# what they store rather than stealing it.  The mapping normalisation added
-# for set/dict/any/zip therefore creates owned temporaries, and the first cut
-# of that sweep leaked every one of them.  Output-only tests cannot see a
-# leak, so assert the release is emitted.
+# Ownership. Whatever a mapping builtin materialises (a keys list, per-entry
+# key and value references, zip tuples) must be released. Lowering moved from
+# compile-time keys lists released with pcc_gc_release to the run-time
+# iteration protocol and slot-owned roots, so count finalizers instead of IR
+# calls: every key and value dies exactly once when the mapping does. A
+# leaked reference keeps its object alive and its finalizer never runs.
 # ---------------------------------------------------------------------------
 
 
-def _release_balance(ir_text: str, body: str) -> tuple[int, int]:
-    return body.count("@py_dict_keys"), body.count("@pcc_gc_release")
+_RELEASE = """
+    import gc
+
+    deleted = []
 
 
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "frozenset(d)",
-        "set(d)",
-        "dict(d)",
-        "any(d)",
-        "all(d)",
-        "list(zip(d, d))",
-    ],
-)
-def test_mapping_normalisation_releases_its_keys_list(expression):
-    """Every materialised keys list must be released, not leaked."""
-    ir_text = _compile_to_ll(
-        f"""
-        def f(d: dict) -> object:
-            return {expression}
-        """,
-        "mapping_release_" + re.sub(r"\W+", "_", expression),
-    )
-    body = _function_body(ir_text, "f")
-    assert body is not None
-    keys_calls, releases = _release_balance(ir_text, body)
-    assert keys_calls >= 1, f"{expression} did not normalise through py_dict_keys:\n{body}"
-    assert releases >= keys_calls, (
-        f"{expression}: {keys_calls} py_dict_keys call(s) but only {releases} "
-        f"pcc_gc_release call(s) — an owned keys list is leaking:\n{body}"
-    )
+    class Key:
+        def __init__(self, n):
+            self.n = n
+
+        def __hash__(self):
+            return self.n
+
+        def __eq__(self, other):
+            return isinstance(other, Key) and other.n == self.n
+
+        def __del__(self):
+            deleted.append(self.n)
 
 
-_OWNED_PRODUCERS = (
-    "@py_dict_keys",
-    "@py_list_get",
-    "@py_dict_get",
-    "@py_obj_getitem",
-    "@py_int_from_i64",
-    "@py_tuple_new",
-)
+    class Value:
+        def __init__(self, n):
+            self.n = n
+
+        def __del__(self):
+            deleted.append(-self.n)
 
 
-@pytest.mark.parametrize(
-    "expression",
-    ["any(d)", "all(d)", "dict(d)", "list(zip(d, d))"],
-)
-def test_every_owned_producer_in_the_loop_has_a_release(expression):
-    """Count releases against owned-ref producers, not just the keys list.
-
-    ``py_dict_keys``/``py_list_get``/``py_dict_get``/``py_obj_getitem``/
-    ``py_int_from_i64``/``py_tuple_new`` all hand back a NEW reference, and
-    the containers they feed (``py_dict_set``, ``py_tuple_set_item``,
-    ``py_list_append``, ``py_set_add``) RETAIN rather than steal — verified in
-    the runtime: ``py_tuple_set_item`` increfs on the GC0 path and uses the
-    balanced ``pcc_gc_store_ptr`` otherwise.  So each of these needs a
-    matching release, and the first cut of the mapping sweep released only
-    the keys list.
-    """
-    ir_text = _compile_to_ll(
-        f"""
-        def f(d: dict) -> object:
-            return {expression}
-        """,
-        "owned_release_" + re.sub(r"\W+", "_", expression),
-    )
-    body = _function_body(ir_text, "f")
-    assert body is not None
-    produced = sum(body.count(name) for name in _OWNED_PRODUCERS)
-    released = body.count("@pcc_gc_release")
-    assert produced >= 1, f"{expression} produced no owned refs:\n{body}"
-    assert released >= produced, (
-        f"{expression}: {produced} owned-ref producer call(s) but only "
-        f"{released} pcc_gc_release call(s) — at least one reference is "
-        f"leaked every iteration:\n{body}"
-    )
+    def build():
+        d = {}
+        d[Key(1)] = Value(1)
+        d[Key(2)] = Value(2)
+        d[Key(3)] = Value(3)
+        return d
 
 
-def test_dict_copy_releases_each_entry_key_and_value():
-    """dict(mapping) must not leak one key + one value per entry."""
-    ir_text = _compile_to_ll(
-        """
-        def f(d: dict) -> object:
-            return dict(d)
-        """,
-        "mapping_release_dict_entries",
-    )
-    body = _function_body(ir_text, "f")
-    assert body is not None
-    assert "@py_list_get" in body, body
-    assert "@py_dict_get" in body, body
-    # keys list + per-entry key + per-entry value.
-    assert body.count("@pcc_gc_release") >= 3, body
+    # The pins this replaces covered a dict-typed source; zip() over a dyn
+    # mapping is a separate, fail-closed gap (zip lowers by position).
+    def use(kind: int, d: dict) -> int:
+        if kind == 0:
+            return len(frozenset(d))
+        if kind == 1:
+            return len(set(d))
+        if kind == 2:
+            return len(dict(d))
+        if kind == 3:
+            return 1 if any(d) else 0
+        if kind == 4:
+            return 1 if all(d) else 0
+        return len(list(zip(d, d)))
+
+
+    def main():
+        kind = 0
+        while kind < 6:
+            while deleted:
+                deleted.pop()
+            d = build()
+            total = 0
+            index = 0
+            while index < 4:
+                total = total + use(kind, d)
+                index = index + 1
+            d = None
+            gc.collect()
+            print(kind, total, sorted(deleted))
+            kind = kind + 1
+
+
+    main()
+"""
+
+
+def test_mapping_builtins_release_every_key_and_value(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    src = tmp_path / "prog.py"
+    exe = tmp_path / "prog.out"
+    src.write_text(textwrap.dedent(_RELEASE).lstrip(), encoding="utf-8")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on", backend="self")
+    native = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    assert native.returncode == 0, native.stderr
+    every = "[-3, -2, -1, 1, 2, 3]"
+    assert native.stdout.splitlines() == [
+        "0 12 " + every, "1 12 " + every, "2 12 " + every,
+        "3 4 " + every, "4 4 " + every, "5 12 " + every,
+    ], native.stdout
 
 
 _STRICT_ZIP = """
@@ -363,7 +356,6 @@ def test_strict_zip_over_a_mapping_still_lowers(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     native = subprocess.run(

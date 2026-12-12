@@ -48,9 +48,9 @@ main()
         [str(Path(macho_codesign.__file__)), str(source)], str(output),
         module_names=["pcc.backend.macho_codesign", "validate_signature"],
         entry_module="validate_signature", recursive_stdlib=True,
-        backend="self", libpython_mode="off", runtime_archive=str(pcc_runtime_archive),
+        backend="self", runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output), str(target)], capture_output=True, text=True,
                                 timeout=20, env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f"GC{gc}: {result.stderr}"

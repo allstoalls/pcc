@@ -10,7 +10,10 @@ RUNTIME = Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_obj_stubs.py'
 class BufferModel:
     def __init__(self, kind='bytes', *, relocate=True, failure=None, pending=None, initial_refs=1):
         self.relocate, self.failure = relocate, failure
-        self.memory, self.frames, self.leases, self.raw = {}, {}, {}, {}
+        self.memory, self.frames, self.raw = {}, {}, {}
+        # No runtime path takes a lease (item 2 (d)): no lease ABI is bound,
+        # so a call fails, and this stays empty for the dependents' checks.
+        self.leases = {}
         self.objects, self.pins, self.events = [], set(), []
         self.fresh, self.pending = None, None
         self.next_address, self.allocations, self.raises = 10000, 0, 0
@@ -40,12 +43,14 @@ class BufferModel:
             global_addr=lambda name: -1 if 'borrowed' in name else 6,
             global_load_ptr=lambda name: None,
             pcc_gc_frame_enter=self.enter, pcc_gc_frame_leave=self.leave,
-            pcc_gc_root_copy_lease=self.copy, pcc_gc_root_copy_borrowed_lease=self.copy,
-            pcc_gc_foreign_lease_acquire=self.acquire, pcc_gc_foreign_lease_release=self.release,
+            pcc_gc_frame_enter_local=self.enter, pcc_gc_frame_leave_local=self.leave,
+            pcc_gc_resolve_borrowed_root_slot_unlocked=self.load,
+            pcc_gc_root_copy=self.root_copy, pcc_gc_root_copy_borrowed=self.root_copy,
             pcc_gc_root_move=self.move, pcc_gc_store_root=self.clear_root,
             pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_py_gc_minor_graph_lock=self.boundary, pcc_py_gc_minor_graph_unlock=self.boundary,
             pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take,
+            pcc_gc_take_slot=self.take_slot,
             pcc_gc_alloc=self.allocate, pcc_gc_load_ptr=self.gc_load,
             pcc_gc_store_ptr=self.store_member, pcc_gc_publish_initialized=self.publish,
             pcc_platform_abort=lambda: pytest.fail('invariant abort'),
@@ -53,6 +58,8 @@ class BufferModel:
             py_list_get=self.get, py_tuple_get=self.get,
             py_obj_index_slots=self.index, py_int_to_i64=self.integer,
             py_int_value_i64=lambda value: self.check(value)[0].value,
+            # Keys in this model are boxed ints: the sequence index is the value.
+            py_sequence_index_i64=lambda value, prefix, suffix: self.check(value)[0].value,
             py_mem_alloc=self.raw_alloc, py_mem_free=self.raw_free,
             py_err_occurred=lambda: self.pending is not None,
             py_exc_new=self.error, py_raise_owned=self.raise_owned,
@@ -124,20 +131,8 @@ class BufferModel:
         for obj in self.objects:
             if obj.refs and obj.tag == 11:
                 assert {'base', 'buffer'} <= obj.initialized_fields, 'uninitialized traceable memoryview shape'
-        protected = self.pins | {self.load(slot, 0)[0] for slot in self.leases if self.load(slot, 0) is not None}
-        moved = {obj for obj in self.objects if obj.refs and obj not in protected and not obj.immortal}
-        for obj in moved:
-            obj.generation += 1
-        def current(value):
-            return (value[0], value[0].generation, *value[2:]) if isinstance(value, tuple) and value[0] in moved else value
-        for base, count in self.frames.items():
-            for i in range(abs(count)):
-                address = base + i * 8
-                self.memory[address] = current(self.memory.get(address))
-        for obj in self.objects:
-            obj.base = current(obj.base)
-            obj.payload = [current(value) for value in obj.payload]
-        self.pending = current(self.pending)
+        # One collector: a parking point moves no object, so ``relocate``
+        # only adds the shape check above (item 2 (d)).
 
     def stack(self, size):
         self.next_address += 1000
@@ -227,24 +222,8 @@ class BufferModel:
         self.boundary()
         self.frames.pop(base)
 
-    def acquire(self, slot):
-        self.boundary()
-        value = self.load(slot, 0)
-        if value is None:
-            return 0
-        self.check(value)
-        if self.failure == 'lease-result' and value[0].name == 'result':
-            return -1
-        self.leases[slot] = 1
-        return 1
-
-    def release(self, slot, token):
-        self.boundary()
-        if token:
-            assert self.leases.pop(slot) == token
-        return 0
-
-    def copy(self, destination, source):
+    def root_copy(self, destination, source):
+        # The one collector's status-only copy: no lease (item 2 (d) 4c).
         self.boundary()
         if self.failure == 'copy':
             return -1
@@ -253,15 +232,13 @@ class BufferModel:
             self.check(value)
             value[0].refs += 1
         self.store(destination, 0, value)
-        return self.acquire(destination)
+        return 0
 
     def move(self, destination, source):
         self.boundary()
         assert self.load(destination, 0) is None
         self.store(destination, 0, self.load(source, 0))
         self.store(source, 0, None)
-        if source in self.leases:
-            self.leases[destination] = self.leases.pop(source)
         return 0
 
     def clear_root(self, slot, value):
@@ -369,6 +346,15 @@ class BufferModel:
         self.check(obj)
         self.pins.add(obj[0])
 
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        value = self.load(slot, 0)
+        self.store(slot, 0, None)
+        if value is not None:
+            self.check(value)
+            self.fresh = value
+        return value
+
     def take(self, slot, prior):
         value = self.load(slot, 0)
         self.store(slot, 0, None)
@@ -435,7 +421,7 @@ def test_buffer_copy_holds_actual_payload_owner_through_allocation(kind, expecte
     model = BufferModel(kind, relocate=relocate)
     result = model.run(mode)
     assert model.content(result) == expected
-    assert model.pending is None and not model.leases and not model.pins and not model.raw
+    assert model.pending is None and not model.pins and not model.raw
     assert model.frames == {model.external: 2}
     if kind == 'bytes' and mode == 0:
         assert result[0] is model.source[0] and result[0].refs == 2
@@ -445,6 +431,34 @@ def test_buffer_copy_holds_actual_payload_owner_through_allocation(kind, expecte
     model.boundary()
     result = model.load(model.external, 8)
     assert model.content(result) == expected and result[0].refs == 1
+    model.clear_root(model.external + 8, None)
+    assert all(obj.refs == 0 for obj in model.objects)
+
+
+@pytest.mark.parametrize('relocate', (False, True))
+@pytest.mark.parametrize('mode', (0, 1))
+def test_buffer_copy_cannot_mix_payloads_across_allocating_clear(mode, relocate):
+    model = BufferModel('bytearray', relocate=relocate)
+    _functions(RUNTIME, {'py_bytearray_clear'}, model.ns)
+    allocated = model.ns['pcc_gc_alloc']
+    clears = []
+
+    def clear_during_first_allocation(size, tag, flags):
+        if not clears:
+            current = model.load(model.external, 0)
+            model.ns['py_bytearray_clear'](current)
+            clears.append(model.content(current))
+        return allocated(size, tag, flags)
+
+    model.ns['pcc_gc_alloc'] = clear_during_first_allocation
+    before = model.content(model.load(model.external, 0))
+    result = model.run(mode)
+    assert before == b'ABC' and clears == [b'']
+    # Either complete snapshot is valid; the terminator written by clear()
+    # must never be combined with a length read before the allocation.
+    assert model.content(result) in (before, clears[0])
+    assert model.pending is None and not model.pins and not model.raw
+    model.clear_root(model.external, None)
     model.clear_root(model.external + 8, None)
     assert all(obj.refs == 0 for obj in model.objects)
 
@@ -468,7 +482,6 @@ def test_memoryview_factory_retains_base_before_source_disposal(kind, relocate):
     ('list', 'raw-allocation', 'byte sequence: out of memory'),
     ('list', 'allocation', 'bytes: out of memory'),
     ('list', 'index', 'index-callback-error'),
-    ('list', 'lease-result', 'buffer conversion: cannot lease owner'),
     ('memoryview', 'copy', 'buffer conversion: cannot retain owner'),
     ('bad-sequence', None, 'bytes must be in range(0, 256)'),
     ('overflow-sequence', None, 'bytes must be in range(0, 256)'),
@@ -478,14 +491,14 @@ def test_buffer_failure_keeps_primary_error_through_free_and_owner_cleanup(kind,
     model = BufferModel(kind, failure=failure, relocate=relocate)
     assert model.run() is None
     assert model.pending[0].message == message
-    assert not model.raw and not model.leases and not model.pins
+    assert not model.raw and not model.pins
     assert model.frames == {model.external: 2}
     model.clear_root(model.external, None)
     model.clear_error()
     assert all(obj.refs == 0 for obj in model.objects)
 
 
-@pytest.mark.parametrize('function', ('py_bytearray_extend', 'py_bytearray_set_slice'))
+@pytest.mark.parametrize('function', ('py_bytearray_extend',))
 @pytest.mark.parametrize('failure', ('index-error', 'allocation-error', 'range-error'))
 def test_sequence_conversion_consumers_preserve_the_original_error(function, failure):
     primary = {
@@ -514,11 +527,41 @@ def test_sequence_conversion_consumers_preserve_the_original_error(function, fai
         'cstr': lambda value: value,
     }
     _functions(RUNTIME, {function}, namespace)
-    if function == 'py_bytearray_extend':
-        assert namespace[function]('receiver', 'replacement') is None
-    else:
-        assert namespace[function]('receiver', None, None, None, 'replacement') == -1
+    assert namespace[function]('receiver', 'replacement') is None
     assert state['pending'] is primary and state['raised'] == 0
+
+
+@pytest.mark.parametrize('step', (None, -1))
+@pytest.mark.parametrize('failure,expected', (
+    ('index-error', (2, 'index-callback-error')),
+    ('allocation-error', (19, 'byte sequence: out of memory')),
+    ('range-error', (2, 'bytes must be in range(0, 256)')),
+))
+def test_slice_assignment_keeps_the_sequence_conversion_error(failure, expected, step):
+    # py_bytearray_set_slice converts a list RHS in owning slots
+    # (_buffer_sequence_fill, 637d1b104). The conversion's error stays
+    # pending: no TypeError on top, not the free callback's error, and
+    # the receiver is not written, for contiguous and extended slices.
+    model = BufferModel('bytearray', relocate=False, failure={
+        'index-error': 'index', 'allocation-error': 'raw-allocation'}.get(failure))
+    addr = model.ns['global_addr']
+    model.ns['global_addr'] = lambda name: (
+        -2 if name == 'pcc_bytearray_slice_borrowed_map' else addr(name))
+    _functions(RUNTIME, {'py_bytearray_set_slice'}, model.ns)
+    receiver, sequence = model.source, model.new('sequence', 6)
+    for i, value in enumerate((88, 256 if failure == 'range-error' else 89, 90)):
+        item = model.new('element-' + str(i), 30)
+        item[0].value = value
+        sequence[0].payload.append(item)
+    step_value = None
+    if step is not None:
+        step_value = model.new('step', 1)
+        step_value[0].value = step
+    status = model.ns['py_bytearray_set_slice'](receiver, None, None, step_value, sequence)
+    assert status == -1
+    assert (model.pending[0].kind, model.pending[0].message) == expected
+    assert model.content(receiver) == b'ABC'
+    assert not model.raw and not model.leases and model.frames == {model.external: 2}
 
 
 @pytest.mark.parametrize('function,kind,expected', (
@@ -534,4 +577,4 @@ def test_private_buffer_factories_keep_boolean_mutability_contract(function, kin
     result = model.load(model.external, 8)
     assert result[0].tag == (10 if mutable else 9)
     assert model.content(result) == expected
-    assert not model.leases and not model.pins and not model.raw
+    assert not model.pins and not model.raw

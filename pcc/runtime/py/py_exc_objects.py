@@ -1,4 +1,4 @@
-"""Phase 4c.5: pcc-Python port of py_exc_objects.c.
+"""pcc-Python runtime ported from the removed C file py_exc_objects.c.
 
 Exception-object construction, accessor, and deallocation. Handles:
     py_exc_alloc, py_exc_new, py_exc_new_with_class,
@@ -14,7 +14,17 @@ PyExceptionObject layout (from py_internal.h):
     offset 48   traceback         (ptr)
     offset 56   n_frames          (i32)
     offset 60   cap_frames        (i32)
-    total size: 64 bytes
+    offset 64   dict              (ptr, NULL until first used)
+    offset 72   members           (ptr, NULL until a keyword member is set)
+    offset 80   tb_head           (ptr, the traceback chain built from the
+                                   materialized records, NULL until read)
+    total size: 88 bytes
+
+Each 40-byte frame record is {func, file, source, line i32, flags i32,
+carets i64}.
+Flag bit 0: the three strings are the record's own malloc'd copies (a
+record rebuilt from an assigned traceback); bit 1: tb_head's chain holds
+an entry for the record.
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 The private exception-table code used here is ``PY_EXC_EXCEPTION``.
@@ -23,10 +33,20 @@ The private exception-table code used here is ``PY_EXC_EXCEPTION``.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
+    PYCLASSOBJECT_INSTANCE_SIZE_OFFSET,
+    PYCLASSOBJECT_MRO_OFFSET,
+    PYCLASSOBJECT_N_FIELDS_OFFSET,
+    PYCLASSOBJECT_N_MRO_OFFSET,
+    PYINSTANCEOBJECT_CLS_OFFSET,
+    PYINSTANCEOBJECT_FIELDS_OFFSET,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_USER_CLASS_START,
     PY_TYPE_NONE,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
+    PY_FLAG_EXC_ARGS_TUPLE,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -70,9 +90,10 @@ py_incref            = extern("py_incref",            (c_ptr,),                 
 py_decref            = extern("py_decref",            (c_ptr,),                    c_void)
 py_str_new           = extern("py_str_new",           (c_ptr, c_int64),            c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,),                  c_ptr)
+py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
-pcc_gc_note_relocation_read = extern("pcc_gc_note_relocation_read", (c_ptr,), c_ptr)
 pcc_gc_publish_initialized = extern(
     "pcc_gc_publish_initialized", (c_ptr,), c_void
 )
@@ -81,12 +102,12 @@ pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 define_global_i32("pcc_exc_construct_borrowed_frame_map", -2)
 define_global_i32("pcc_exc_construct_owned_frame_map", 2)
+define_global_i32("pcc_exc_state_owned_frame_map", 1)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_store_ptr_plan_init = extern("pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void)
 pcc_gc_store_ptr_plan_commit_locked = extern("pcc_gc_store_ptr_plan_commit_locked", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -106,11 +127,18 @@ def _exc_store_constructed_slot(owned, values, value_offset: int, field_offset: 
     # Fresh construction slots contain NULL/None, so this store has no user
     # destructor tail. Reload both operands under the normal graph lease;
     # a callee's implicit poll cannot invalidate the raw field address.
-    pcc_py_gc_minor_graph_lock()
+    # In container mode the exception is still this thread's alone and an
+    # object a running thread names never moves, so the store needs no
+    # graph lock (every raise of every thread queued on it).
+    graph_locked: int = 0
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
+        graph_locked = 1
+        pcc_py_gc_minor_graph_lock()
     e = pcc_gc_load_ptr(null(), owned)
     value = pcc_gc_load_ptr(null(), ptr_add(values, value_offset))
     pcc_gc_store_ptr(e, ptr_add(e, field_offset), value)
-    pcc_py_gc_minor_graph_unlock()
+    if graph_locked != 0:
+        pcc_py_gc_minor_graph_unlock()
 
 
 def _exc_construct_body(borrowed, owned, msg) -> int:
@@ -119,12 +147,12 @@ def _exc_construct_body(borrowed, owned, msg) -> int:
         store_ptr(borrowed, 0, cls)
         if ptr_is_null(cls):
             return 0
-    e = pcc_gc_alloc(64, PY_TYPE_EXC, 0)   # sizeof(PyExceptionObject)
+    e = pcc_gc_alloc(88, PY_TYPE_EXC, 0)   # sizeof(PyExceptionObject)
     store_ptr(owned, 0, e)
     if ptr_is_null(e):
         return 0
     # Header is initialized by pcc_gc_alloc; clear the payload tail.
-    memset(ptr_add(e, 16), 0, 48)
+    memset(ptr_add(e, 16), 0, 72)
     store_i64(e, 0, 1)
     store_i32(e, 8, PY_TYPE_EXC)
     _exc_store_constructed_slot(owned, borrowed, 0, 16)
@@ -143,7 +171,6 @@ def _exc_construct_body(borrowed, owned, msg) -> int:
 
 
 def _exc_construct_finish(borrowed, owned, complete: int, log_code: int, log_tag: int):
-    prior_pin: int = 0
     if complete != 0:
         pcc_diagnostics_runtime_log_event_code(6, 1, 12, 0, pcc_gc_load_ptr(null(), owned))
     if log_code == 2:
@@ -154,11 +181,6 @@ def _exc_construct_finish(borrowed, owned, complete: int, log_code: int, log_tag
         pcc_diagnostics_runtime_log_event_code(6, 9, log_tag, 0, pcc_gc_load_ptr(null(), owned))
     if complete != 0:
         pcc_gc_publish_initialized(pcc_gc_load_ptr(null(), owned))
-        # Construction remained movable. Only the final raw NEW handoff
-        # spans root unregistration, whose graph unlock can itself park.
-        result = pcc_gc_load_ptr(null(), owned)
-        prior_pin = load_i32(result, 12) & 64
-        pcc_gc_pin(result)
     pcc_gc_store_root(ptr_add(owned, 8), null())
     if complete == 0:
         pcc_gc_store_root(owned, null())
@@ -166,7 +188,7 @@ def _exc_construct_finish(borrowed, owned, complete: int, log_code: int, log_tag
     pcc_gc_frame_leave(borrowed)
     if complete == 0:
         return null()
-    return pcc_gc_take_pinned_slot(owned, prior_pin)
+    return pcc_gc_take_slot(owned)
 
 
 @c_abi_export("py_exc_alloc")
@@ -245,17 +267,191 @@ def py_exc_new_with_class(cls, msg):
     return _exc_construct_finish(borrowed, owned, complete, log_code, tag)
 
 
+# ---- BaseException state of user exception instances ---------------------
+#
+# An instance of a class deriving from a builtin exception keeps the
+# BaseException state CPython keeps in PyBaseExceptionObject (cause,
+# context, the suppress flag, the traceback records) in a native exception
+# object of its own, held in the instance's appended payload owner (py_class
+# gives such classes that slot). Every reader and writer of that state goes
+# through py_exc_state, which answers a builtin exception object with itself.
+
+
+def _exc_state_owner(obj):
+    """The payload owner slot of instance ``obj``, or NULL."""
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return null()
+    tag: int = load_i32(obj, 8)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return null()
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
+    if n_fields < 0:
+        n_fields = 0
+    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + (n_fields + 1) * C_POINTER_SIZE
+    if load_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET) < offset + C_POINTER_SIZE:
+        return null()
+    return ptr_add(obj, offset)
+
+
+def _exc_class_derives(cls) -> int:
+    # 1 if BaseException is in ``cls``'s MRO (a str or int payload owner
+    # never holds exception state).
+    base = py_exc_builtin_class(0)  # PY_EXC_BASE
+    if ptr_is_null(base) != 0 or ptr_is_null(cls) != 0:
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)), base) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+@c_abi_export("py_exc_state")
+def py_exc_state(exc):
+    """The native exception object holding ``exc``'s BaseException state,
+    borrowed: ``exc`` itself for a builtin exception object, the state
+    object of an instance of a BaseException subclass, else NULL. It never
+    allocates, so a caller may use it under the graph lock."""
+    if ptr_is_null(exc) != 0 or is_tagged_int(exc) != 0:
+        return null()
+    if load_i32(exc, 8) == PY_TYPE_EXC:
+        return exc
+    owner = _exc_state_owner(exc)
+    if ptr_is_null(owner) != 0:
+        return null()
+    state = pcc_gc_load_ptr(exc, owner)
+    if ptr_is_null(state) != 0 or is_tagged_int(state) != 0:
+        return null()
+    if load_i32(state, 8) != PY_TYPE_EXC:
+        return null()
+    return state
+
+
+@c_abi_export("py_exc_state_ensure_slot")
+def py_exc_state_ensure_slot(slot) -> int:
+    """Give the BaseException-derived instance in the registered root
+    ``slot`` its state object when it has none. 0 when ``slot`` holds an
+    exception with state, 1 for any other object, -1 with an exception set
+    when the allocation failed."""
+    exc = pcc_gc_load_ptr(null(), slot)
+    if ptr_is_null(exc) != 0 or is_tagged_int(exc) != 0:
+        return 1
+    if ptr_is_null(py_exc_state(exc)) == 0:
+        return 0
+    owner = _exc_state_owner(exc)
+    if ptr_is_null(owner) != 0:
+        return 1
+    if ptr_is_null(pcc_gc_load_ptr(exc, owner)) == 0:
+        return 1
+    if _exc_class_derives(pcc_gc_load_ptr(exc, ptr_add(exc, PYINSTANCEOBJECT_CLS_OFFSET))) == 0:
+        return 1
+    owned = stack_alloc(C_POINTER_SIZE)
+    store_ptr(owned, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_exc_state_owned_frame_map"), owned)
+    store_ptr(owned, 0, py_exc_new_with_class(py_exc_builtin_class(0), null()))
+    rc: int = -1
+    if ptr_is_null(load_ptr(owned, 0)) == 0:
+        # The slot was empty, so the store releases nothing; another thread
+        # that gave the instance its state first keeps its own.
+        graph_locked: int = 0
+        if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
+            graph_locked = 1
+            pcc_py_gc_minor_graph_lock()
+        exc = pcc_gc_load_ptr(null(), slot)
+        owner = _exc_state_owner(exc)
+        if ptr_is_null(pcc_gc_load_ptr(exc, owner)) != 0:
+            pcc_gc_store_ptr(exc, owner, pcc_gc_load_ptr(null(), owned))
+        if graph_locked != 0:
+            pcc_py_gc_minor_graph_unlock()
+        rc = 0
+    pcc_gc_store_root(owned, null())
+    pcc_gc_frame_leave(owned)
+    return rc
+
+
+@c_abi_export("py_exc_dict")
+def py_exc_dict(exc, create: int):
+    """The instance dict of builtin exception object ``exc``, a NEW
+    reference. CPython's PyBaseExceptionObject has one: every attribute but
+    its members lives there, add_note's __notes__ included. With ``create``
+    it is made on first use; otherwise, and for any other object, NULL
+    without an exception when there is none."""
+    return _exc_dict_slot(exc, 64, create)
+
+
+@c_abi_export("py_exc_members")
+def py_exc_members(exc, create: int):
+    """The keyword members of builtin exception object ``exc`` that are set
+    (ImportError's name, path, name_from and msg, AttributeError's name and
+    obj, NameError's name), as a dict, a NEW reference. CPython keeps them
+    in member slots outside the instance dict; a member that is not set
+    reads as None. ``create`` as for py_exc_dict."""
+    return _exc_dict_slot(exc, 72, create)
+
+
+def _exc_dict_slot(exc, offset: int, create: int):
+    if ptr_is_null(exc) != 0 or is_tagged_int(exc) != 0 or _type_of(exc) != PY_TYPE_EXC:
+        return null()
+    current = pcc_gc_load_ptr(exc, ptr_add(exc, offset))
+    if ptr_is_null(current) == 0 or create == 0:
+        if ptr_is_null(current) == 0:
+            py_incref(current)
+        return current
+    borrowed = stack_alloc(16)
+    store_ptr(borrowed, 0, exc)
+    store_ptr(borrowed, 8, null())
+    pcc_gc_frame_enter(global_addr("pcc_unicode_borrowed_map"), borrowed)
+    owned = stack_alloc(C_POINTER_SIZE)
+    store_ptr(owned, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_exc_state_owned_frame_map"), owned)
+    store_ptr(owned, 0, py_dict_new())
+    result = null()
+    if ptr_is_null(load_ptr(owned, 0)) == 0:
+        # The slot was empty, so the store releases nothing; another thread
+        # that made the dict first keeps its own.
+        graph_locked: int = 0
+        if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
+            graph_locked = 1
+            pcc_py_gc_minor_graph_lock()
+        exc = pcc_gc_load_ptr(null(), borrowed)
+        if ptr_is_null(pcc_gc_load_ptr(exc, ptr_add(exc, offset))) != 0:
+            pcc_gc_store_ptr(exc, ptr_add(exc, offset), pcc_gc_load_ptr(null(), owned))
+        result = pcc_gc_load_ptr(exc, ptr_add(exc, offset))
+        py_incref(result)
+        if graph_locked != 0:
+            pcc_py_gc_minor_graph_unlock()
+    pcc_gc_store_root(owned, null())
+    pcc_gc_frame_leave(owned)
+    pcc_gc_frame_leave(borrowed)
+    return result
+
+
+@c_abi_export("py_exc_replace_dict")
+def py_exc_replace_dict(exc, attrs) -> None:
+    """Make the dict ``attrs`` builtin exception object ``exc``'s instance
+    dict (``e.__dict__ = d``); the old one is released. A retaining
+    store, as py_exc_set_cause's: releasing the old dict can run
+    finalizers, so no lock is held around it."""
+    pcc_gc_store_ptr(exc, ptr_add(exc, 64), attrs)
+
+
 @c_abi_export("py_exc_set_cause")
 def py_exc_set_cause(exc, cause) -> None:
     if ptr_is_null(exc):
         return
-    if _type_of(exc) != PY_TYPE_EXC:
+    state = py_exc_state(exc)
+    if ptr_is_null(state):
         return
-    exc = pcc_gc_note_relocation_read(exc)
     # Explicit cause assignment suppresses implicit context even for None.
     # Atomic bit operations leave concurrent collector flags unchanged.
-    atomic_rmw_i32("or", exc, 12, PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
-    pcc_gc_store_ptr(exc, ptr_add(exc, 32), cause)      # ->cause
+    atomic_rmw_i32("or", state, 12, PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
+    pcc_gc_store_ptr(state, ptr_add(state, 32), cause)      # ->cause
     pcc_diagnostics_runtime_log_event_code(6, 5, 0 if ptr_is_null(cause) else 1, 0, exc)
 
 
@@ -263,9 +459,10 @@ def py_exc_set_cause(exc, cause) -> None:
 def py_exc_set_context(exc, context) -> None:
     if ptr_is_null(exc):
         return
-    if _type_of(exc) != PY_TYPE_EXC:
+    state = py_exc_state(exc)
+    if ptr_is_null(state):
         return
-    pcc_gc_store_ptr(exc, ptr_add(exc, 40), context)      # ->context
+    pcc_gc_store_ptr(state, ptr_add(state, 40), context)      # ->context
     pcc_diagnostics_runtime_log_event_code(6, 6, 0 if ptr_is_null(context) else 1, 0, exc)
 
 
@@ -281,37 +478,47 @@ def py_exc_set_implicit_context_slots(exception_slot, context_slot) -> None:
     """
     if ptr_is_null(exception_slot) or ptr_is_null(context_slot):
         return
+    # No exception is being handled (a raise outside an except block): there
+    # is no context to set or cycle to break. The caller's slot is its own
+    # root, and NULL is NULL through any forwarding.
+    raw_context = load_ptr(context_slot, 0)
+    if ptr_is_null(raw_context) != 0:
+        return
+    backend: int = pcc_gc_backend()
     sever = stack_alloc(128)
     replace = stack_alloc(128)
-    backend: int = pcc_gc_backend()
     pcc_gc_store_ptr_plan_init(sever, null(), backend)
     pcc_gc_store_ptr_plan_init(replace, null(), backend)
     pcc_py_gc_minor_graph_lock()
     exc = pcc_gc_load_ptr(null(), exception_slot)
     context = pcc_gc_load_ptr(null(), context_slot)
     if ptr_is_null(exc) == 0 and ptr_is_null(context) == 0 and ptr_eq(exc, context) == 0:
-        if is_tagged_int(exc) == 0 and load_i32(exc, 8) == PY_TYPE_EXC:
+        exc_state = py_exc_state(exc)
+        if ptr_is_null(exc_state) == 0:
+            # The chain links exceptions, builtin objects and instances
+            # alike; each link lives in the state object of its holder.
             current = context
             slow = context
             advance_slow: int = 0
-            while ptr_is_null(current) == 0 and is_tagged_int(current) == 0:
-                if load_i32(current, 8) != PY_TYPE_EXC:
+            while ptr_is_null(current) == 0:
+                current_state = py_exc_state(current)
+                if ptr_is_null(current_state):
                     break
-                following = pcc_gc_load_ptr(current, ptr_add(current, 40))
+                following = pcc_gc_load_ptr(current_state, ptr_add(current_state, 40))
                 if ptr_is_null(following):
                     break
                 if ptr_eq(following, exc):
-                    pcc_gc_store_ptr_plan_commit_locked(sever, current, ptr_add(current, 40), null())
+                    pcc_gc_store_ptr_plan_commit_locked(sever, current_state, ptr_add(current_state, 40), null())
                     break
                 current = following
                 if ptr_eq(current, slow):
                     break
                 if advance_slow != 0:
-                    if ptr_is_null(slow) == 0 and is_tagged_int(slow) == 0:
-                        if load_i32(slow, 8) == PY_TYPE_EXC:
-                            slow = pcc_gc_load_ptr(slow, ptr_add(slow, 40))
+                    slow_state = py_exc_state(slow)
+                    if ptr_is_null(slow_state) == 0:
+                        slow = pcc_gc_load_ptr(slow_state, ptr_add(slow_state, 40))
                 advance_slow = 0 if advance_slow != 0 else 1
-            pcc_gc_store_ptr_plan_commit_locked(replace, exc, ptr_add(exc, 40), context)
+            pcc_gc_store_ptr_plan_commit_locked(replace, exc_state, ptr_add(exc_state, 40), context)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(sever)
     pcc_gc_store_ptr_plan_finish(replace)
@@ -333,7 +540,8 @@ def py_exc_get_message(exc):
 def py_exc_get_cause(exc):
     if ptr_is_null(exc):
         return null()
-    if _type_of(exc) != PY_TYPE_EXC:
+    exc = py_exc_state(exc)
+    if ptr_is_null(exc):
         return null()
     cause = pcc_gc_load_ptr(exc, ptr_add(exc, 32))
     if ptr_is_null(cause):
@@ -346,7 +554,8 @@ def py_exc_get_cause(exc):
 def py_exc_get_context(exc):
     if ptr_is_null(exc):
         return null()
-    if _type_of(exc) != PY_TYPE_EXC:
+    exc = py_exc_state(exc)
+    if ptr_is_null(exc):
         return null()
     context = pcc_gc_load_ptr(exc, ptr_add(exc, 40))
     if ptr_is_null(context):
@@ -359,7 +568,8 @@ def py_exc_get_context(exc):
 def py_exc_traceback_len(exc) -> int:
     if ptr_is_null(exc):
         return 0
-    if _type_of(exc) != PY_TYPE_EXC:
+    exc = py_exc_state(exc)
+    if ptr_is_null(exc):
         return 0
     return load_i32(exc, 56)
 
@@ -383,9 +593,31 @@ def py_dealloc_exc(o) -> None:
     ctx = pcc_gc_load_ptr(o, ptr_add(o, 40))
     if not ptr_is_null(ctx):
         py_decref(ctx)
-    # ->traceback (malloc'd array, free not decref)
+    # ->dict
+    attrs = pcc_gc_load_ptr(o, ptr_add(o, 64))
+    if not ptr_is_null(attrs):
+        py_decref(attrs)
+    # ->members
+    members = pcc_gc_load_ptr(o, ptr_add(o, 72))
+    if not ptr_is_null(members):
+        py_decref(members)
+    # ->tb_head
+    head = pcc_gc_load_ptr(o, ptr_add(o, 80))
+    if not ptr_is_null(head):
+        py_decref(head)
+    # ->traceback (malloc'd array, free not decref), with the strings of
+    # records rebuilt from an assigned traceback
     tb = load_ptr(o, 48)
     if not ptr_is_null(tb):
+        index: int = 0
+        while index < load_i32(o, 56):
+            record = ptr_add(tb, index * 40)
+            if (load_i32(record, 28) & 1) != 0:
+                free(load_ptr(record, 0))
+                free(load_ptr(record, 8))
+                if not ptr_is_null(load_ptr(record, 16)):
+                    free(load_ptr(record, 16))
+            index = index + 1
         free(tb)
     pcc_gc_free_object_memory(o)
 
@@ -395,6 +627,8 @@ def py_dealloc_exc(o) -> None:
 # mutable attributes; [6] is the immutable builtin tag. The explicit flag
 # distinguishes this record from a legacy message or user-supplied tuple.
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
@@ -415,33 +649,85 @@ define_global_i32("pcc_unicode_borrowed_map", -2)
 define_global_i32("pcc_unicode_owned_map", 8)
 
 
-def _unicode_pin_slot(slot) -> int:
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, 12) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior
+@c_abi_export("py_exc_member_family")
+def py_exc_member_family(exc) -> int:
+    """The builtin exception family with keyword members that ``exc`` (an
+    exception object, a user exception instance or an exception class)
+    belongs to: 20 for ImportError (ModuleNotFoundError included), 6 for
+    AttributeError, 10 for NameError (UnboundLocalError included); 0 for
+    any other. A class that was never made has no instances, so the probe
+    never builds one."""
+    family: int = 20  # PY_EXC_IMPORTERROR
+    while family != 0:
+        cls = py_exc_builtin_class_if_made(family)
+        if ptr_is_null(cls) == 0 and py_exc_matches(exc, cls) != 0:
+            return family
+        if family == 20:
+            family = 6  # PY_EXC_ATTRIBUTEERROR
+        elif family == 6:
+            family = 10  # PY_EXC_NAMEERROR
+        else:
+            family = 0
+    return 0
+
+
+@c_abi_export("py_exc_has_member")
+def py_exc_has_member(exc, name) -> int:
+    """1 when ``name`` (a C string) is a member of the builtin exception
+    family of ``exc`` (as py_exc_member_family takes it): ImportError's
+    name, path, name_from and msg, AttributeError's name and obj,
+    NameError's name. CPython keeps them outside the instance dict."""
+    first: int = load_i8(name, 0)
+    # n(ame, name_from), p(ath), o(bj), m(sg)
+    if first != 110 and first != 112 and first != 111 and first != 109:
+        return 0
+    family: int = py_exc_member_family(exc)
+    if family == 0:
+        return 0
+    if strcmp(name, cstr("name")) == 0:
+        return 1
+    if family == 20:
+        if strcmp(name, cstr("path")) == 0 or strcmp(name, cstr("name_from")) == 0:
+            return 1
+        return 1 if strcmp(name, cstr("msg")) == 0 else 0
+    if family == 6:
+        return 1 if strcmp(name, cstr("obj")) == 0 else 0
+    return 0
+
+
+@c_abi_export("py_exc_member_value")
+def py_exc_member_value(exc, name, family: int):
+    """Member ``name`` (a C string) of exception ``exc`` (a builtin exception
+    object, or a user exception instance, whose state object holds it) when
+    it is set and ``exc`` is of builtin exception family ``family``
+    (py_exc_member_family), a NEW reference; else NULL without an
+    exception."""
+    state = py_exc_state(exc)
+    if ptr_is_null(state) != 0:
+        return null()
+    members = pcc_gc_load_ptr(state, ptr_add(state, 72))
+    if ptr_is_null(members) != 0 or py_exc_member_family(exc) != family:
+        return null()
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return null()
+    members = py_exc_members(py_exc_state(exc), 0)
+    result = null()
+    if ptr_is_null(members) == 0:
+        result = py_dict_get(members, key)
+        py_decref(members)
+    py_decref(key)
+    return result
 
 
 def _unicode_tuple_put(slots, tuple_offset: int, index: int, value_offset: int) -> None:
-    # Setters may park. These are NEW tuple slots; the pin covers only their
-    # raw-argument ABI handoff and does not pin the completed exception graph.
+    # Setters may park. These are NEW tuple slots, rooted in ``slots``.
     target_slot = ptr_add(slots, tuple_offset)
     value_slot = ptr_add(slots, value_offset)
-    target_pin: int = _unicode_pin_slot(target_slot)
-    value_pin: int = _unicode_pin_slot(value_slot)
     py_tuple_set_item(load_ptr(target_slot, 0), index, load_ptr(value_slot, 0))
-    store_ptr(value_slot, 0, pcc_gc_take_pinned_slot(value_slot, value_pin))
-    store_ptr(target_slot, 0, pcc_gc_take_pinned_slot(target_slot, target_pin))
 
 
 def _unicode_finish(borrowed, owned, success: int):
-    pin: int = 0
-    if success != 0:
-        pin = _unicode_pin_slot(owned)
     i: int = 1
     while i < 8:
         pcc_gc_store_root(ptr_add(owned, i * 8), null())
@@ -452,7 +738,7 @@ def _unicode_finish(borrowed, owned, success: int):
     pcc_gc_frame_leave(borrowed)
     if success == 0:
         return null()
-    return pcc_gc_take_pinned_slot(owned, pin)
+    return pcc_gc_take_slot(owned)
 
 
 def _unicode_copy_cstr(out, offset: int, text) -> int:
@@ -487,13 +773,10 @@ def _unicode_arity_error(count: int) -> None:
 def _unicode_type_error(slots, offset: int, argument: int) -> None:
     slot = ptr_add(slots, offset)
     name_slot = ptr_add(slots, 16)
-    prior: int = _unicode_pin_slot(slot)
     # py_obj_type_name returns a NEW managed str, not a borrowed char pointer.
     store_ptr(name_slot, 0, py_obj_type_name(load_ptr(slot, 0)))
-    store_ptr(slot, 0, pcc_gc_take_pinned_slot(slot, prior))
     if ptr_is_null(load_ptr(name_slot, 0)):
         return
-    name_pin: int = _unicode_pin_slot(name_slot)
     name = py_str_utf8(load_ptr(name_slot, 0))
     message = malloc(py_str_byte_len(load_ptr(name_slot, 0)) + 48)
     if ptr_is_null(message) == 0:
@@ -509,7 +792,6 @@ def _unicode_type_error(slots, offset: int, argument: int) -> None:
             store_i8(message, end, 39)
             end = end + 1
         store_i8(message, end, 0)
-    store_ptr(name_slot, 0, pcc_gc_take_pinned_slot(name_slot, name_pin))
     pcc_gc_store_root(name_slot, null())
     if ptr_is_null(message) == 0:
         py_raise_owned(py_exc_new(3, message))
@@ -519,20 +801,16 @@ def _unicode_type_error(slots, offset: int, argument: int) -> None:
 def _unicode_constructor_index(owned, offset: int) -> int:
     source_slot = ptr_add(owned, offset)
     result_slot = ptr_add(owned, 16)
-    prior: int = _unicode_pin_slot(source_slot)
     # Invoke __index__ exactly once, retaining the full arbitrary-precision
     # result until the platform-sized conversion has been checked.
     store_ptr(result_slot, 0, py_obj_index(load_ptr(source_slot, 0)))
-    store_ptr(source_slot, 0, pcc_gc_take_pinned_slot(source_slot, prior))
     if ptr_is_null(load_ptr(result_slot, 0)):
         return 0
     overflow = stack_alloc(4)
     store_i32(overflow, 0, 0)
-    result_pin: int = _unicode_pin_slot(result_slot)
     number: int = py_int_to_i64(load_ptr(result_slot, 0), overflow)
     if load_i32(overflow, 0) == 0:
         pcc_gc_store_root(source_slot, load_ptr(result_slot, 0))
-    store_ptr(result_slot, 0, pcc_gc_take_pinned_slot(result_slot, result_pin))
     pcc_gc_store_root(result_slot, null())
     if load_i32(overflow, 0) != 0:
         py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
@@ -549,9 +827,7 @@ def _unicode_constructor_body(borrowed, owned, type_tag: int) -> int:
     # Snapshot constructor arguments before invoking any __index__ method.
     i: int = 0
     while i < 5:
-        source_pin: int = _unicode_pin_slot(borrowed)
         store_ptr(owned, 24 + i * 8, py_tuple_get(load_ptr(borrowed, 0), i))
-        store_ptr(borrowed, 0, pcc_gc_take_pinned_slot(borrowed, source_pin))
         i = i + 1
     if _type_of(pcc_gc_load_ptr(null(), ptr_add(owned, 24))) != PY_TYPE_STR:
         _unicode_type_error(owned, 24, 1)
@@ -565,9 +841,7 @@ def _unicode_constructor_body(borrowed, owned, type_tag: int) -> int:
             # Buffer conversion owns and leases the actual payload leaf, so
             # a memoryview's base may move independently of the outer view.
             source_slot = ptr_add(owned, 32)
-            source_pin: int = _unicode_pin_slot(source_slot)
             store_ptr(owned, 16, py_bytes_from_obj(load_ptr(source_slot, 0)))
-            store_ptr(source_slot, 0, pcc_gc_take_pinned_slot(source_slot, source_pin))
             if ptr_is_null(load_ptr(owned, 16)):
                 return 0
             pcc_gc_store_root(source_slot, load_ptr(owned, 16))
@@ -646,11 +920,7 @@ def _unicode_error_normalize(value, type_tag: int):
     if tag == PY_TYPE_EXC:
         class_slot = ptr_add(borrowed, 8)
         store_ptr(class_slot, 0, py_exc_builtin_class(type_tag))
-        class_pin: int = _unicode_pin_slot(class_slot)
-        prior: int = _unicode_pin_slot(borrowed)
         matched = py_exc_matches(load_ptr(borrowed, 0), load_ptr(class_slot, 0))
-        store_ptr(borrowed, 0, pcc_gc_take_pinned_slot(borrowed, prior))
-        store_ptr(class_slot, 0, pcc_gc_take_pinned_slot(class_slot, class_pin))
     if matched != 0:
         pcc_py_gc_minor_graph_lock()
         pcc_gc_store_root(owned, pcc_gc_load_ptr(null(), borrowed))
@@ -717,11 +987,9 @@ def py_unicode_decode_error_from_buffer(data, count: int, encoding, start: int, 
     # slot until py_raise_owned has installed the TLS reference, then release
     # the construction owner through the normal shared cleanup traversal.
     if ptr_is_null(load_ptr(owned, 0)) == 0:
-        result_pin: int = _unicode_pin_slot(owned)
         result = load_ptr(owned, 0)
         py_incref(result)
         py_raise_owned(result)
-        store_ptr(owned, 0, pcc_gc_take_pinned_slot(owned, result_pin))
     _unicode_finish(borrowed, owned, 0)
 
 
@@ -762,7 +1030,7 @@ def py_unicode_encode_error(obj, encoding, start: int, end: int, reason) -> None
 
 def _exc_primary_argument(error):
     # Keep the legacy BORROWED args[0] contract without leaking the private
-    # record, and protect its raw handoff across frame unregistration.
+    # record; the raw handoff goes through the frame's second slot.
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, error)
     store_ptr(borrowed, 8, null())
@@ -776,14 +1044,13 @@ def _exc_primary_argument(error):
         value = null()
         if py_tuple_len(args) > 0:
             value = pcc_gc_load_ptr(args, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+    elif (flags & PY_FLAG_EXC_ARGS_TUPLE) != 0:
+        # The slot owns args itself, which then has at least two items.
+        value = pcc_gc_load_ptr(value, ptr_add(value, PYTUPLEOBJECT_ITEMS_OFFSET))
     store_ptr(borrowed, 8, value)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, 12) & 64
-        pcc_gc_pin(value)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(ptr_add(borrowed, 8), prior)
+    return pcc_gc_take_slot(ptr_add(borrowed, 8))
 
 
 @c_abi_export("py_unicode_error_get_field")
@@ -801,13 +1068,9 @@ def py_unicode_error_get_field(error, index: int):
         value = global_load_ptr("py_None")
     py_incref(value)
     store_ptr(borrowed, 8, value)
-    prior: int = 0
-    if is_tagged_int(value) == 0:
-        prior = load_i32(value, 12) & 64
-        pcc_gc_pin(value)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(ptr_add(borrowed, 8), prior)
+    return pcc_gc_take_slot(ptr_add(borrowed, 8))
 
 
 @c_abi_export("py_unicode_error_set_field")
@@ -829,9 +1092,7 @@ def py_unicode_error_set_field(error, index: int, value) -> int:
             pcc_gc_store_root(ptr_add(owned, 8), pcc_gc_load_ptr(null(), source_slot))
             pcc_py_gc_minor_graph_unlock()
         else:
-            prior: int = _unicode_pin_slot(source_slot)
             store_ptr(owned, 8, py_tuple_from_splat(load_ptr(source_slot, 0)))
-            store_ptr(source_slot, 0, pcc_gc_take_pinned_slot(source_slot, prior))
             if ptr_is_null(load_ptr(owned, 8)):
                 ok = 0
     elif index == 3 or index == 4:
@@ -889,23 +1150,18 @@ _OS_NEW_TEMP = 56
 
 
 def _os_error_argument(borrowed, owned, index: int, destination: int) -> int:
-    prior: int = _unicode_pin_slot(borrowed)
     store_ptr(owned, destination, py_tuple_get(load_ptr(borrowed, 0), index))
-    store_ptr(borrowed, 0, pcc_gc_take_pinned_slot(borrowed, prior))
     return 0 if ptr_is_null(load_ptr(owned, destination)) else 1
 
 
 def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
     count: int = 0
-    prior: int = 0
     if ptr_is_null(pcc_gc_load_ptr(null(), borrowed)):
         store_ptr(owned, _OS_NEW_ARGS, py_tuple_new(0))
         if ptr_is_null(load_ptr(owned, _OS_NEW_ARGS)):
             return 0
     else:
-        prior = _unicode_pin_slot(borrowed)
         count = py_tuple_len(load_ptr(borrowed, 0))
-        store_ptr(borrowed, 0, pcc_gc_take_pinned_slot(borrowed, prior))
         pcc_py_gc_minor_graph_lock()
         args = pcc_gc_load_ptr(null(), borrowed)
         py_incref(args)
@@ -924,9 +1180,7 @@ def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
             # ints. Mapping must neither coerce user objects nor truncate ints.
             overflow = stack_alloc(4)
             store_i32(overflow, 0, 0)
-            prior = _unicode_pin_slot(number_slot)
             number: int = py_int_to_i64(load_ptr(number_slot, 0), overflow)
-            store_ptr(number_slot, 0, pcc_gc_take_pinned_slot(number_slot, prior))
             if py_err_occurred():
                 return 0
             if load_i32(overflow, 0) == 0 and number >= -2147483648 and number <= 2147483647:
@@ -1063,9 +1317,7 @@ def py_os_error_set_field(error, index: int, value) -> int:
             pcc_gc_store_root(ptr_add(owned, 8), pcc_gc_load_ptr(null(), source))
             pcc_py_gc_minor_graph_unlock()
         else:
-            prior: int = _unicode_pin_slot(source)
             store_ptr(owned, 8, py_tuple_from_splat(load_ptr(source, 0)))
-            store_ptr(source, 0, pcc_gc_take_pinned_slot(source, prior))
             if ptr_is_null(load_ptr(owned, 8)):
                 ok = 0
     if ok != 0:
@@ -1129,11 +1381,15 @@ def _exc_project_new(error, projection: int):
     flags: int = load_i32(error, 12)
     message = pcc_gc_load_ptr(error, ptr_add(error, 24))
     structured: int = flags & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD)
+    args_tuple: int = flags & PY_FLAG_EXC_ARGS_TUPLE
     if projection == _EXC_PROJECT_ARGS:
         if structured != 0:
             args = pcc_gc_load_ptr(message, ptr_add(message, PYTUPLEOBJECT_ITEMS_OFFSET))
             py_incref(args)
             store_ptr(owned, _EXC_PROJECT_RESULT, args)
+        elif args_tuple != 0:
+            py_incref(message)
+            store_ptr(owned, _EXC_PROJECT_RESULT, message)
         else:
             # Retain this exact logical argument before releasing the lease.
             # Reloading error.message after allocation could read a new record.
@@ -1141,6 +1397,8 @@ def _exc_project_new(error, projection: int):
             store_ptr(owned, _EXC_PROJECT_ARGUMENT, message)
             legacy_args = 1
     elif structured == 0:
+        if args_tuple != 0:
+            message = pcc_gc_load_ptr(message, ptr_add(message, PYTUPLEOBJECT_ITEMS_OFFSET))
         if ptr_is_null(message):
             message = global_load_ptr("py_None")
         py_incref(message)
@@ -1165,3 +1423,69 @@ def py_exc_get_legacy_value(error):
     # NULL denotes an attribute miss for structured payloads. An unstructured
     # no-argument error returns a NEW None, preserving the legacy value API.
     return _exc_project_new(error, _EXC_PROJECT_VALUE)
+
+
+# Offsets in the two-borrowed/eight-owned frames of the setter below.
+_SET_ARGS_TUPLE = 8
+_SET_ARGS_ITEM = 16
+
+
+@c_abi_export("py_exc_set_args")
+def py_exc_set_args(error, value) -> int:
+    """``error.args = value``: CPython keeps ``tuple(value)``.
+
+    A structured payload keeps args in its record. Otherwise the slot holds
+    NULL for no argument and the argument itself for one, as py_exc_new
+    leaves them, and the whole tuple for more, marked PY_FLAG_EXC_ARGS_TUPLE.
+    The slot and the bit change together under the graph lock, where every
+    reader takes them.
+    """
+    flags: int = load_i32(error, 12)
+    if (flags & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
+        return py_unicode_error_set_field(error, 0, value)
+    if (flags & PY_FLAG_EXC_OS_PAYLOAD) != 0:
+        return py_os_error_set_field(error, 0, value)
+    borrowed = stack_alloc(16)
+    store_ptr(borrowed, 0, error)
+    store_ptr(borrowed, 8, value)
+    pcc_gc_frame_enter(global_addr("pcc_unicode_borrowed_map"), borrowed)
+    owned = stack_alloc(64)
+    memset(owned, 0, 64)
+    pcc_gc_frame_enter(global_addr("pcc_unicode_owned_map"), owned)
+    ok: int = 1
+    source = ptr_add(borrowed, 8)
+    if _type_of(pcc_gc_load_ptr(null(), source)) == PY_TYPE_TUPLE:
+        pcc_py_gc_minor_graph_lock()
+        pcc_gc_store_root(ptr_add(owned, _SET_ARGS_TUPLE), pcc_gc_load_ptr(null(), source))
+        pcc_py_gc_minor_graph_unlock()
+    else:
+        store_ptr(owned, _SET_ARGS_TUPLE, py_tuple_from_splat(load_ptr(source, 0)))
+        if ptr_is_null(load_ptr(owned, _SET_ARGS_TUPLE)):
+            ok = 0
+    count: int = 0
+    if ok != 0:
+        count = py_tuple_len(load_ptr(owned, _SET_ARGS_TUPLE))
+        if count == 1:
+            store_ptr(owned, _SET_ARGS_ITEM, py_tuple_get(load_ptr(owned, _SET_ARGS_TUPLE), 0))
+            if ptr_is_null(load_ptr(owned, _SET_ARGS_ITEM)):
+                ok = 0
+    if ok != 0:
+        plan = stack_alloc(128)
+        pcc_gc_store_ptr_plan_init(plan, null(), pcc_gc_backend())
+        pcc_py_gc_minor_graph_lock()
+        error = pcc_gc_load_ptr(null(), borrowed)
+        replacement = null()
+        if count == 1:
+            replacement = pcc_gc_load_ptr(null(), ptr_add(owned, _SET_ARGS_ITEM))
+        elif count > 1:
+            replacement = pcc_gc_load_ptr(null(), ptr_add(owned, _SET_ARGS_TUPLE))
+        pcc_gc_store_ptr_plan_commit_locked(plan, error, ptr_add(error, 24), replacement)
+        if count > 1:
+            atomic_rmw_i32("or", error, 12, PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        else:
+            atomic_rmw_i32("and", error, 12, ~PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        pcc_py_gc_minor_graph_unlock()
+        # The displaced argument may run a finalizer: release it unlocked.
+        pcc_gc_store_ptr_plan_finish(plan)
+    _unicode_finish(borrowed, owned, 0)
+    return 0 if ok != 0 else -1

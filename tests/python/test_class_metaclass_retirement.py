@@ -20,7 +20,7 @@ def load_functions(path, names, environment):
     nodes = []
     for node in ast.parse(path.read_text()).body:
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.target.id in LAYOUT_CONSTANTS:
+            if node.target.id in LAYOUT_CONSTANTS or node.target.id.startswith('_STORE_PLAN_'):
                 nodes.append(node)
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id in LAYOUT_CONSTANTS):
@@ -47,13 +47,17 @@ class Retirement:
         self.events = []
         self.globals = {'pcc_gc_backend_selected': 8192,
                         'pcc_gc_config_initialized': 8200,
-                        'pcc_diagnostics_runtime_log_fast_state': 8208}
-        self.words.update({8192: backend, 8200: 1, 8208: 0})
+                        'pcc_diagnostics_runtime_log_fast_state': 8208,
+                        'pcc_gc_backend4_no_refcounts': 8216,
+                        # PCC_DEBUG_RUNTIME's cache reads off: prepares skip the debug refusal.
+                        'pcc_debug_runtime_enabled_cache': 8224}
+        self.words.update({8192: backend, 8200: 1, 8208: 0, 8216: 0, 8224: 0})
         env = {name: value for name, value in vars(abi).items() if name.isupper()}
         env.update(
             i64=int, c_ptr=int, null=lambda: 0, ptr_is_null=lambda p: int(p == 0),
             is_tagged_int=lambda p: 0, ptr_eq=lambda a,b: int(a == b),
             ptr_add=lambda p,n: p+n, global_addr=self.globals.__getitem__,
+            global_load_ptr=lambda name: 1 if name == 'py_weakref_head' else 0,
             load_ptr=self.load, load_i32=self.load, load_i64=self.load,
             store_ptr=self.store, store_i32=self.store, store_i64=self.store,
             stack_alloc=self.allocate,
@@ -64,6 +68,9 @@ class Retirement:
             _gc_forwarding_population=lambda: 0,
             _gc4_old_slot_is_releasable=lambda value: 1,
             pcc_gc_note_slot_write_barrier=self.barrier,
+            # This model observes retirement ordering, not barrier policy.
+            # Both barrier entries must execute while its graph lock is held.
+            pcc_gc_backend4_note_heap_store_locked=self.barrier,
             _refcount_provenance_probe_enabled=lambda: 0,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             pcc_gc_object_is_known=lambda value: 1,
@@ -76,8 +83,9 @@ class Retirement:
         )
         self.env = env
         load_functions(ROOT / 'pcc/runtime/py/py_obj.py', (
-            '_py_refcount_prepared_reset', '_py_incref_prepare', '_py_incref_finish',
-            '_py_decref_prepare', '_py_decref_finish',
+            '_py_refcount_prepared_reset', '_debug_refuses_unmanaged',
+            '_py_incref_prepare', '_py_incref_finish',
+            '_py_decref_prepare', '_py_decref_finish', '_py_decref_finish_values',
             'pcc_gc_store_root_plan_init', '_pcc_gc_store_plan_commit_locked',
             'pcc_gc_store_ptr_plan_commit_locked', '_pcc_gc_store_plan_finish',
             'pcc_gc_store_ptr_plan_finish',
@@ -158,7 +166,7 @@ class Retirement:
         self.events.append(('deallocate', value))
 
 
-@pytest.mark.parametrize('backend', range(5))
+@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('references', [0, 1, 2], ids=['empty', 'terminal', 'survives-and-moves'])
 def test_metaclass_retirement_uses_actual_transaction_and_deferred_finish(backend, references):
     model = Retirement(backend, references)

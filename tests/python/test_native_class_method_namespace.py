@@ -50,9 +50,9 @@ main()
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / 'method_namespace'
-    compile_python(str(source), str(binary), backend='self', libpython_mode='off',
+    compile_python(str(source), str(binary), backend='self',
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f'GC{gc}: {result.stderr}; {result.stdout}'
@@ -66,6 +66,19 @@ main()
 
 
 class DirMemory(Memory):
+    def runtime_global(self, name):
+        if name == "pcc_runtime_module_class_cache":
+            return self.module_class_root
+        # Every other runtime word reads 0 (configuration not initialized),
+        # so _special_adopt's GC0 gate keeps the lease and barrier protocol
+        # this model checks.
+        cells = self.__dict__.setdefault("runtime_global_cells", {})
+        if name not in cells:
+            cell = Block()
+            cell.fields[0] = 0
+            cells[name] = cell
+        return cells[name]
+
     def __init__(self, phase="none", failure=None):
         super().__init__(phase, fail_copy=1 if failure == "copy" else 0,
                          fail_register=1 if failure == "register" else 0)
@@ -82,7 +95,7 @@ class DirMemory(Memory):
             "py_runtime_error_if_unset": self.runtime_error,
             "_special_native_instance": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_INSTANCE,
             "global_load_ptr": lambda name: self.module_class if name == "pcc_runtime_module_class_cache" else self.none,
-            "global_addr": lambda name: self.module_class_root if name == "pcc_runtime_module_class_cache" else None,
+            "global_addr": self.runtime_global,
             "py_obj_special_call_slots": self.special_call,
             "py_obj_call_slots": self.ordinary_call,
             "py_obj_getattr": self.getattr,

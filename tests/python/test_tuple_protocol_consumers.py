@@ -28,6 +28,7 @@ class ConsumerModel:
         self.sequence = 0
         self.pending = None
         self.moves = []
+        self.parks = []
         self.disposed = []
         self.calls = []
         self.callback = None
@@ -92,26 +93,9 @@ class ConsumerModel:
     def park(self, reason):
         if not self.relocate:
             return
-        for old, obj in list(self.objects.items()):
-            if obj['refs'] <= 0 or obj['leases'] or obj['pin'] or obj['immortal']:
-                continue
-            slots = [slot for slot, value in self.memory.items()
-                     if value == old and self.registered(slot)]
-            heap_slots = [(owner, offset) for owner, record in self.objects.items()
-                          for offset, value in record['fields'].items() if value == old]
-            if not slots and not heap_slots and self.pending != old:
-                continue
-            new = old + '@'
-            self.objects[new] = self.objects.pop(old)
-            self.current[obj['name']] = new
-            for slot in slots:
-                self.memory[slot] = new
-            for owner, offset in heap_slots:
-                owner = new if owner == old else owner
-                self.objects[owner]['fields'][offset] = new
-            if self.pending == old:
-                self.pending = new
-            self.moves.append((reason, old, new))
+        # One collector (item 2 (d)): the collection point is reached and
+        # moves nothing.
+        self.parks.append(reason)
 
     def inc(self, value):
         if value is not None:
@@ -151,6 +135,14 @@ class ConsumerModel:
         return 0
 
     def copy(self, destination, source):
+        status = self.root_copy(destination, source)
+        if status < 0:
+            return status
+        return self.acquire(destination)
+
+    def root_copy(self, destination, source):
+        # pcc_gc_root_copy(_borrowed): a status only; the one collector takes
+        # no lease (item 2 (d)).
         assert self.registered(destination, owning=True)
         assert self.load(destination) is None
         self.park('copy')
@@ -160,7 +152,17 @@ class ConsumerModel:
         value = self.load(source)
         self.inc(value)
         self.store(destination, 0, value)
-        return self.acquire(destination)
+        return 0
+
+    def rooted(self, value):
+        # A lease protects the protocol paths not yet converted; the one
+        # collector's lease-free paths keep the value in a registered root.
+        obj = self.obj(value)
+        if obj['leases'] or obj['immortal']:
+            return True
+        return any(self.memory.get(base + index * 8) == value
+                   for base, count in self.frames.items() if count > 0
+                   for index in range(count))
 
     def drop(self, slot, value):
         assert value is None
@@ -171,9 +173,9 @@ class ConsumerModel:
         self.dec(old)
 
     def heap_store(self, owner, slot, value):
-        assert self.obj(owner)['leases']
+        assert self.rooted(owner)
         if value is not None:
-            assert self.obj(value)['leases'] or self.obj(value)['immortal']
+            assert self.rooted(value)
         self.park('heap-store')
         old = self.load(slot)
         self.inc(value)
@@ -212,7 +214,7 @@ class ConsumerModel:
         return self.special(left, name, None, None, output, handled)
 
     def tuple_next(self, wrapper, index):
-        assert self.obj(wrapper)['leases']
+        assert self.rooted(wrapper)
         if index >= len(self.obj(wrapper)['value']):
             self.pending = self.new('stop', 80, (8, ''))
             return None
@@ -243,6 +245,11 @@ class ConsumerModel:
             value = self.load(slot)
             if value is not None:
                 self.obj(value)['pin'] = prior
+            self.store(slot, 0, None)
+            return value
+        def take_slot(slot):
+            # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+            value = self.load(slot)
             self.store(slot, 0, None)
             return value
         def integer(value, overflow):
@@ -282,26 +289,39 @@ class ConsumerModel:
                    load_i64=lambda p,o: self.load(p,o) or 0,
                    load_i32=lambda p,o: self.load(p,o) or 0, store_i32=self.store,
                    memset=lambda p,v,n: [self.store(p,o,None) for o in range(0,n,8)],
+                   # Frame maps give their slot counts. The collector
+                   # configuration words read zero: not the GC0 fast
+                   # publication, so results take the general lease path.
                    global_addr=lambda x: {'pcc_named_protocol_borrowed_map':-3,
                         'pcc_named_protocol_owned_map':7, 'pcc_tuple_iter_borrowed_map':-1,
-                        'pcc_tuple_iter_owned_map':5}[x],
+                        'pcc_tuple_iter_owned_map':5,
+                        'pcc_gc_config_initialized':10**9,
+                        'pcc_gc_backend_selected':10**9+8,
+                        'pcc_gc_refcount_provenance_probe':10**9+16,
+                        'pcc_diagnostics_runtime_log_fast_state':10**9+24}[x],
                    global_load_ptr=lambda x: self.current[x],
                    pcc_gc_frame_enter=enter, pcc_gc_frame_leave=leave,
                    pcc_gc_foreign_lease_acquire=self.acquire,
                    pcc_gc_foreign_lease_release=self.release,
                    pcc_gc_root_copy_borrowed_lease=self.copy,
                    pcc_gc_root_copy_lease=self.copy,
+                   pcc_gc_root_copy_borrowed=self.root_copy,
+                   pcc_gc_root_copy=self.root_copy,
                    pcc_gc_store_root=self.drop, pcc_gc_store_ptr=self.heap_store,
                    pcc_gc_note_slot_write_barrier=lambda *args: None,
                    pcc_py_gc_minor_graph_lock=lambda: self.park('graph-lock'),
                    pcc_py_gc_minor_graph_unlock=lambda: None,
                    pcc_gc_load_ptr=lambda owner,slot: self.load(slot),
                    pcc_gc_pin=pin, pcc_gc_take_pinned_slot=take,
+                   pcc_gc_take_slot=take_slot,
                    pcc_platform_abort=lambda: pytest.fail('lease invariant abort'),
                    py_tls_exc_swap_slot=swap, py_clear_exception=clear,
                    py_runtime_error_if_unset=lambda helper,message: require(None,helper,message),
                    py_err_occurred=lambda: int(self.pending is not None),
                    py_exc_new=lambda code,message: self.new('exception',80,(code,message)),
+                   # CPython's '__float__ returned non-float' TypeError (code 3).
+                   py_raise_conversion_result_error=lambda receiver,text,result: setattr(
+                       self, 'pending', self.new('exception',80,(3,'conversion result'))),
                    py_raise_owned=raise_owned, py_tuple_new=self.tuple_new,
                    py_tuple_set_item=self.tuple_set,
                    py_obj_special_call_slots=self.special,
@@ -359,7 +379,7 @@ def test_named_result_keeps_owner_through_argument_cleanup(relocate, result_kind
     assert m.obj(m.current['argument'])['refs']==1+(result_kind in ('arg','args'))
     m.assert_clean()
     if relocate:
-        assert m.moves
+        assert m.parks and not m.moves
 
 
 @pytest.mark.parametrize('kind', ['absent','none','error','silent','input-copy','args','result-lease'])

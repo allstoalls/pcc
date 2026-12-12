@@ -33,9 +33,10 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_terminal_frame_clear
+from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
 
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_exc_tag_or_missing as _builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_exc_tag_or_missing as _builtin_exc_tag_or_missing, builtin_name_uses_module_lookup
 
 _I8 = ir.IntType(8)
 _I1 = ir.IntType(1)
@@ -45,6 +46,388 @@ _CSTR = _I8.as_pointer()
 _OPTIONAL_IMPORT_MISSING_NONE = "pcc.optional_import_missing.None"
 
 
+
+
+# Selection labels whose slot holds a value only from its creation to its
+# clear a few instructions later, with no statement in between: one slot per
+# function serves every site. A generator's handled-exception resume, except
+# class evaluation and its replacement exception made one hidden owned local
+# per site (210 in pcc_gateway.server._proxy_exchange_attempt), each
+# registered, released and left at every exit. "except.match" and the handler
+# bindings stay per site: a handler body can nest another try.
+_REUSABLE_SELECTION_LABELS = ("handled.resume.pending", "except.class", "except.class.replacement")
+
+
+# ---- traceback source display ------------------------------------------
+#
+# CPython 3.15's StackSummary.format_frame_summary prints, under each
+# frame's "File" line, the source lines of the instruction's range and,
+# where that range does not make up the whole statement, a caret line
+# marking it ("~" for the operands and "^" for the operator, brackets or
+# arguments). The functions below compute that text at compile time from
+# the site's span, with pcc's own parser in place of ``ast``, so the
+# runtime only prints it.
+
+def _tb_char_width(ch: str) -> int:
+    if ord(ch) < 128:
+        return 1
+    try:
+        import unicodedata
+
+        combining = getattr(unicodedata, "combining", None)
+        if combining is not None and combining(ch):
+            return 0
+        if unicodedata.category(ch) == "Cf" and ch != "­":
+            return 0
+        width = unicodedata.east_asian_width(ch)
+    except Exception:
+        return 1
+    if width == "N" or width == "Na" or width == "H" or width == "A":
+        return 1
+    return 2
+
+
+def _tb_display_width(text: str, offset: int) -> int:
+    part = text[:offset]
+    if part.isascii():
+        return len(part)
+    total = 0
+    for ch in part:
+        total += _tb_char_width(ch)
+    return total
+
+
+def _tb_byte_to_char(text: str, offset: int) -> int:
+    if text.isascii():
+        return min(offset, len(text))
+    data = text.encode("utf-8")
+    return len(data[:offset].decode("utf-8", errors="replace"))
+
+
+def _tb_dedent(text: str) -> str:
+    """textwrap.dedent, as of CPython 3.15."""
+    lines = text.split("\n")
+    l1 = ""
+    l2 = ""
+    have = False
+    for item in lines:
+        if item and not item.isspace():
+            if not have or item < l1:
+                l1 = item
+            if not have or item > l2:
+                l2 = item
+            have = True
+    margin = 0
+    index = 0
+    while index < len(l1):
+        margin = index
+        c = l1[index]
+        if c != l2[index] or (c != " " and c != "\t"):
+            break
+        index += 1
+    out = []
+    for item in lines:
+        if item.isspace():
+            out.append("")
+        else:
+            out.append(item[margin:])
+    return "\n".join(out)
+
+
+def _tb_parse_body(text: str):
+    """The statements pcc's parser reads from ``text``, or None when it
+    cannot parse it."""
+    from pcc.frontends.python import py_parse
+
+    try:
+        return py_parse.parse(text, filename="<traceback>").body
+    except Exception:
+        return None
+
+
+def _tb_valid_char(lines: list, lineno: int, col: int) -> tuple:
+    while lineno < len(lines) and col >= len(lines[lineno]):
+        col = 0
+        lineno += 1
+    if lineno >= len(lines) or col >= len(lines[lineno]):
+        raise IndexError("no valid character")
+    return (lineno, col)
+
+
+def _tb_until(lines: list, lineno: int, col: int, want: str) -> tuple:
+    """The next character from (lineno, col), skipping comments and line
+    continuations, that is ``want`` or, for ``want`` "op", neither space
+    nor ")"."""
+    while True:
+        ch = lines[lineno][col]
+        if ch == "\\" or ch == "#":
+            position = _tb_valid_char(lines, lineno + 1, 0)
+        elif want == "op":
+            if not ch.isspace() and ch != ")":
+                return (lineno, col)
+            position = _tb_valid_char(lines, lineno, col + 1)
+        elif ch == want:
+            return (lineno, col)
+        else:
+            position = _tb_valid_char(lines, lineno, col + 1)
+        lineno = position[0]
+        col = position[1]
+
+
+def _tb_node_end(lines: list, node, force_valid: bool) -> tuple:
+    if node.col < 0:
+        raise IndexError("no source range")
+    lineno = node.end_line - 2
+    col = _tb_byte_to_char(lines[lineno], node.end_col)
+    if force_valid:
+        return _tb_valid_char(lines, lineno, col)
+    return (lineno, col)
+
+
+def _tb_caret_anchors(segment: str):
+    """CPython's _extract_caret_anchors_from_line_segment: for a binary
+    operation the operator, for a subscript or call the brackets, as
+    (left_end_lineno, left_end_offset, right_start_lineno,
+    right_start_offset) within ``segment``; None otherwise."""
+    from pcc.frontends.python import py_parse
+
+    body = _tb_parse_body("(\n" + segment + "\n)")
+    if body is None or len(body) != 1 or not isinstance(body[0], py_parse._Expr):
+        return None
+    expr = body[0].expr
+    lines = segment.splitlines()
+    try:
+        if isinstance(expr, py_parse._BinOp):
+            position = _tb_node_end(lines, expr.lhs, True)
+            position = _tb_until(lines, position[0], position[1], "op")
+            lineno = position[0]
+            col = position[1]
+            right = expr.rhs
+            if right.col < 0:
+                return None
+            right_col = col + 1
+            if right_col < len(lines[lineno]):
+                ch = lines[lineno][right_col]
+                if (
+                    (right.start_line - 2 > lineno
+                     or right_col < _tb_byte_to_char(lines[right.start_line - 2], right.col))
+                    and not ch.isspace()
+                    and ch != "\\"
+                    and ch != "#"
+                ):
+                    right_col += 1
+            return (lineno, col, lineno, right_col)
+        if isinstance(expr, py_parse._Subscript) or isinstance(expr, py_parse._Call):
+            if isinstance(expr, py_parse._Subscript):
+                inner = expr.obj
+                bracket = "["
+            else:
+                inner = expr.func
+                bracket = "("
+            left = _tb_node_end(lines, inner, True)
+            left = _tb_until(lines, left[0], left[1], bracket)
+            right = _tb_node_end(lines, expr, False)
+            return (left[0], left[1], right[0], right[1])
+    except IndexError:
+        return None
+    return None
+
+
+def _tb_show_carets(start_offset: int, end_offset: int, all_lines: list, anchors) -> bool:
+    """CPython's StackSummary._should_show_carets."""
+    from pcc.frontends.python import py_parse
+
+    body = _tb_parse_body("\n".join(all_lines))
+    if body is not None:
+        if not body:
+            return False
+        statement = body[0]
+        value = None
+        if isinstance(statement, py_parse._Return):
+            if isinstance(statement.value, py_parse._Call) and isinstance(statement.value.func, py_parse._Name):
+                value = statement.value
+        elif (
+            isinstance(statement, py_parse._Assign)
+            and statement.annotation is None
+            and statement.has_value
+            and isinstance(statement.value, py_parse._Call)
+            and isinstance(statement.target, py_parse._Name)
+        ):
+            value = statement.value
+        if (
+            value is not None
+            and value.col >= 0
+            and value.start_line == 1
+            and value.end_line == len(all_lines)
+            and value.col == start_offset
+            and value.end_col == end_offset
+        ):
+            return False
+    if anchors is not None:
+        return True
+    if all_lines[0][:start_offset].lstrip() or all_lines[-1][end_offset:].rstrip():
+        return True
+    return False
+
+
+def _tb_pack_carets(carets: str) -> int:
+    """The runtime's packed form of a caret line (four 16-bit counts, low
+    to high, of spaces, "~", "^" and "~"), or 0 when it has another shape
+    or a run too long."""
+    runs = [0, 0, 0, 0]
+    wanted = (" ", "~", "^", "~")
+    run = 0
+    for ch in carets:
+        while run < 4 and ch != wanted[run]:
+            run += 1
+        if run >= 4:
+            return 0
+        runs[run] += 1
+        if runs[run] > 0xFFFF:
+            return 0
+    return runs[0] | (runs[1] << 16) | (runs[2] << 32) | (runs[3] << 48)
+
+
+def traceback_frame_display(source_lines: list, line: int, col: int, end_line: int, end_col: int) -> tuple:
+    """The text a traceback prints under a frame's "File" line for the
+    instruction at (line, col)-(end_line, end_col), as CPython 3.15 does:
+    ``(text, carets)``. ``text`` holds the source lines, dedented, without
+    the four-space indent; ``carets`` packs the caret line for one source
+    line (0 when there is none, or when ``text`` already holds the caret
+    lines). Columns are 0-based UTF-8 offsets, the end exclusive; a range
+    that is empty or out of the file gives the stripped first line."""
+    first = line - 1
+    if first < 0 or first >= len(source_lines):
+        return ("", 0)
+    stripped = source_lines[first].strip()
+    if col < 0 or end_line < line or (end_line == line and end_col <= col):
+        return (stripped, 0)
+    if end_line > len(source_lines):
+        return (stripped, 0)
+    original = []
+    index = first
+    while index < end_line:
+        original.append(source_lines[index].rstrip())
+        index += 1
+    dedented = _tb_dedent("\n".join(original) + "\n")
+    if not dedented.strip():
+        return ("", 0)
+    first_line = original[0]
+    last_line = original[len(original) - 1]
+    start_offset = _tb_byte_to_char(first_line, col)
+    end_offset = _tb_byte_to_char(last_line, end_col)
+    all_lines = dedented.splitlines()[: end_line - line + 1]
+    dedent_characters = len(first_line) - len(all_lines[0])
+    start_offset = max(0, start_offset - dedent_characters)
+    end_offset = max(0, end_offset - dedent_characters)
+    last = len(all_lines) - 1
+    dp_start_offset = _tb_display_width(all_lines[0], start_offset)
+    dp_end_offset = _tb_display_width(all_lines[last], end_offset)
+    segment = "\n".join(all_lines)
+    segment = segment[start_offset : len(segment) - (len(all_lines[last]) - end_offset)]
+    anchors = None
+    try:
+        anchors = _tb_caret_anchors(segment)
+    except Exception:
+        anchors = None
+    show_carets = _tb_show_carets(start_offset, end_offset, all_lines, anchors)
+    significant = {0, last}
+    left_end_lineno = 0
+    right_start_lineno = 0
+    left_end_offset = 0
+    right_start_offset = 0
+    primary = "^"
+    secondary = "^"
+    if anchors is not None:
+        left_end_lineno = anchors[0]
+        left_end_offset = anchors[1]
+        right_start_lineno = anchors[2]
+        right_start_offset = anchors[3]
+        if left_end_lineno == 0:
+            left_end_offset += start_offset
+        if right_start_lineno == 0:
+            right_start_offset += start_offset
+        left_end_offset = _tb_display_width(all_lines[left_end_lineno], left_end_offset)
+        right_start_offset = _tb_display_width(all_lines[right_start_lineno], right_start_offset)
+        primary = "~"
+        secondary = "^"
+        for item in (left_end_lineno - 1, left_end_lineno, left_end_lineno + 1,
+                     right_start_lineno - 1, right_start_lineno, right_start_lineno + 1):
+            significant.add(item)
+    significant.discard(-1)
+    significant.discard(len(all_lines))
+    result = []
+    caret_lines = []
+    ordered = sorted(significant)
+    position = 0
+    while position < len(ordered):
+        lineno = ordered[position]
+        if position:
+            linediff = lineno - ordered[position - 1]
+            if linediff == 2:
+                _tb_output_line(result, caret_lines, all_lines, lineno - 1, show_carets,
+                                anchors is not None, dp_start_offset, dp_end_offset,
+                                left_end_lineno, left_end_offset, right_start_lineno,
+                                right_start_offset, primary, secondary)
+            elif linediff > 2:
+                result.append("...<" + str(linediff - 1) + " lines>...\n")
+        _tb_output_line(result, caret_lines, all_lines, lineno, show_carets,
+                        anchors is not None, dp_start_offset, dp_end_offset,
+                        left_end_lineno, left_end_offset, right_start_lineno,
+                        right_start_offset, primary, secondary)
+        position += 1
+    text = _tb_dedent("".join(result))
+    if text.endswith("\n"):
+        text = text[:-1]
+    if len(all_lines) == 1:
+        if not caret_lines:
+            return (stripped, 0)
+        if text == stripped + "\n" + caret_lines[0]:
+            packed = _tb_pack_carets(caret_lines[0])
+            if packed != 0:
+                return (stripped, packed)
+    return (text, 0)
+
+
+def _tb_output_line(result: list, caret_lines: list, all_lines: list, lineno: int,
+                    show_carets: bool, has_anchors: bool, dp_start_offset: int,
+                    dp_end_offset: int, left_end_lineno: int, left_end_offset: int,
+                    right_start_lineno: int, right_start_offset: int,
+                    primary: str, secondary: str) -> None:
+    text = all_lines[lineno]
+    result.append(text + "\n")
+    if not show_carets:
+        return
+    num_spaces = len(text) - len(text.lstrip())
+    if lineno == len(all_lines) - 1:
+        num_carets = dp_end_offset
+    else:
+        num_carets = _tb_display_width(text, len(text))
+    carets = []
+    column = 0
+    while column < num_carets:
+        if column < num_spaces or (lineno == 0 and column < dp_start_offset):
+            carets.append(" ")
+        elif has_anchors and (
+            lineno > left_end_lineno
+            or (lineno == left_end_lineno and column >= left_end_offset)
+        ) and (
+            lineno < right_start_lineno
+            or (lineno == right_start_lineno and column < right_start_offset)
+        ):
+            carets.append(secondary)
+        else:
+            carets.append(primary)
+        column += 1
+    caret_text = "".join(carets)
+    caret_lines.append(caret_text)
+    result.append(caret_text + "\n")
+
+
+def _span_has_columns(span) -> bool:
+    """Whether ``span`` is a source range (an expression's), not a bare
+    line (a statement's span, or a node the parser gave no range)."""
+    return not (int(span.line) == int(span.end_line) and int(span.col) == int(span.end_col))
 
 
 class ExceptionLoweringMixin:
@@ -321,7 +704,6 @@ class ExceptionLoweringMixin:
                     return False
                 assigned_none[target.ident] = True
 
-        native_table = self._native_module_exports
         missing_locals = []
         for mod_name, as_name in stmt.body[0].names:
             if self._is_test_facade_import_module(mod_name):
@@ -358,9 +740,12 @@ class ExceptionLoweringMixin:
                 "warnings",
             ):
                 return False
-            if native_table is not None and mod_name in native_table:
+            if self._native_export_module_in_program(mod_name):
                 return False
             if self._resolve_pcc_native_extension_path(mod_name) is not None:
+                return False
+            if self._library_import_links_at_run_time(mod_name):
+                # The image that links a library may hold the module.
                 return False
             local_name = as_name or mod_name.split(".")[0]
             if local_name not in assigned_none:
@@ -429,12 +814,16 @@ class ExceptionLoweringMixin:
             if self._raise_value_expr_returns_owned_object(stmt.exc):
                 self._gc_release(exc_val, self._release_expr_label("owned", stmt.exc))
 
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("raise.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, stmt.span)
+        if stmt.exc is not None:
+            # A bare ``raise`` re-raises with the traceback the exception
+            # already has, which holds this frame's line where it was caught:
+            # CPython adds no entry for the re-raise itself.
+            frame_exc = self.builder.call(
+                self.runtime["py_current_exception"],
+                [],
+                name=self._fresh("raise.frame.exc"),
+            )
+            self._emit_exception_frame(frame_exc, stmt.span)
 
         err_target = self._current_try_err_block()
         if err_target is None:
@@ -497,7 +886,7 @@ class ExceptionLoweringMixin:
 
         try_log("finally stack begin")
         if stmt.finally_body:
-            finally_stack = list(getattr(self, "_finally_stack", ()))
+            finally_stack = list(self._finally_stack)
             # Return/break/continue execute this suite outside the owning
             # try's error handler; failures must not enter it a second time.
             finally_stack.append(("pcc.finally.body", stmt.finally_body, prev_err_block, len(self._return_cleanup_roots)))
@@ -509,7 +898,7 @@ class ExceptionLoweringMixin:
             try_log("body end")
         finally:
             if stmt.finally_body:
-                finally_stack = list(getattr(self, "_finally_stack", ()))
+                finally_stack = list(self._finally_stack)
                 if finally_stack:
                     finally_stack.pop()
                 self._finally_stack = finally_stack
@@ -597,11 +986,9 @@ class ExceptionLoweringMixin:
 
         for i, h in enumerate(stmt.handlers):
             try_log("handler begin")
-            test_bb = fn.append_basic_block(name=self._fresh(f"except.test.{i}"))
+            # The first test starts in the open error dispatcher; the rest
+            # start on the previous test's false edge. Emit the test there.
             body_bb = fn.append_basic_block(name=self._fresh(f"except.body.{i}"))
-            if not self._builder_block_is_terminated():
-                self.builder.branch(test_bb)
-            self.builder.position_at_end(test_bb)
 
             if h.exc_type is None:
                 cond = ir.Constant(_I1, 1)
@@ -699,9 +1086,7 @@ class ExceptionLoweringMixin:
                     )
                 self.env[h.name] = (binding_slot, _CSTR, DynType(name="dyn"))
                 mark_local_bound(self, h.name)
-                binding_names = getattr(self, "_except_binding_names", None)
-                if binding_names is not None:
-                    binding_names.add(h.name)
+                self._except_binding_names.add(h.name)
             saved_active = self._active_handler_excs
             self._active_handler_excs = list(saved_active) + [
                 (self.current_function, handler_exc, handler_slot)
@@ -736,6 +1121,20 @@ class ExceptionLoweringMixin:
         self.builder.position_at_end(done_bb)
         try_log("end")
 
+    def _error_site_span(self, span):
+        """Where an error raised here is located: ``span`` when it has a
+        column range, otherwise the innermost expression, assignment target
+        or statement being lowered (a caller that knows only its statement
+        passes that statement's line, which has no columns)."""
+        fallback = self._error_expr_span
+        if span is None:
+            return fallback
+        if fallback is None:
+            return span
+        if _span_has_columns(span) or not _span_has_columns(fallback):
+            return span
+        return fallback
+
     def _emit_builtin_exception_and_branch(
         self,
         exc_name: str,
@@ -745,6 +1144,7 @@ class ExceptionLoweringMixin:
         open_dead_continuation: bool = False,
     ) -> None:
         tag = _BUILTIN_EXC_TAG[exc_name]
+        span = self._error_site_span(span)
         msg_ptr = self._pooled_cstr_ptr(message, ".exc.msg")
         exc = self.builder.call(
             self.runtime["py_exc_new"],
@@ -896,18 +1296,10 @@ class ExceptionLoweringMixin:
         already-bound exception.
         """
 
-        def _message_cstr(
-            args: tuple[Expr, ...],
-            kwargs: tuple[tuple[str, Expr], ...] = (),
-        ) -> ir.Value:
+        def _message_cstr(args: tuple[Expr, ...]) -> ir.Value:
             msg_expr: Optional[Expr] = None
             if args:
                 msg_expr = args[0]
-            else:
-                for key, value in kwargs:
-                    if key == "message" or key == "msg":
-                        msg_expr = value
-                        break
             if msg_expr is None:
                 return ir.Constant(_CSTR, None)
             first = msg_expr
@@ -929,6 +1321,11 @@ class ExceptionLoweringMixin:
                 name=self._fresh("exc.msg.cstr"),
             )
 
+        callee = exc_expr.func if isinstance(exc_expr, Call) else exc_expr
+        if isinstance(callee, Name) and builtin_name_uses_module_lookup(self, callee.ident):
+            # ``ValueError = KeyError`` then ``raise ValueError("k")`` raises
+            # a KeyError: the module binding comes before the builtin.
+            return self._emit_as_object(exc_expr)
         if isinstance(exc_expr, Call) and isinstance(exc_expr.func, Name):
             cls_name = exc_expr.func.ident
             tag = _builtin_exc_tag_or_missing(cls_name)
@@ -986,73 +1383,61 @@ class ExceptionLoweringMixin:
                 result = self._extern_take_root(result_root)
                 self._note_owned_dynamic_call_value(result)
                 return result
+            if (tag >= 0
+                    and (exc_expr.kwargs or len(exc_expr.args) > 1
+                         or self._has_starred_unpack(exc_expr.args)
+                         or self._split_starstar_kwargs_unpack(exc_expr.args) is not None)):
+                # BaseException keeps every positional argument in args, and
+                # only ImportError, AttributeError and NameError take keywords
+                # (their members); any other keyword is a TypeError. The class
+                # call builds and checks it, as for aliases and first-class
+                # classes.
+                return self._emit_slot_call_object(exc_expr, "exc.args")
             if tag >= 0:
+                # At most one plain positional argument here.
                 sink = self._slot_call_result_sink(exc_expr)
-                if (sink is not None and not exc_expr.kwargs
-                        and len(exc_expr.args) <= 1
-                        and not self._has_starred_unpack(exc_expr.args)
-                        and self._split_starstar_kwargs_unpack(exc_expr.args) is None):
-                    # Publish this known NEW producer into its caller's root.
-                    # Keep dispatch in the exception builder: routing through
-                    # class-call construction has a different argument ABI.
-                    previous = self._current_try_err_block()
-                    target = previous if previous is not None else self._ensure_fn_err_exit()
-                    saved_cpy = self._cpy_operand_cleanup_block
-                    roots = []
-                    try:
-                        if exc_expr.args and not isinstance(exc_expr.args[0], StrLit):
-                            argument = self._emit_slot_call_operand(
-                                exc_expr.args[0], "exception.value.argument",
-                            )
-                            roots.append(argument)
-                            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                            self._cpy_operand_cleanup_block = self._try_err_block
-                            self._slot_call_runtime_call(
-                                "py_exc_new_with_value", (argument,), result_slot=sink,
-                                suffix_args=(ir.Constant(_I64, tag),), argument_order=(1, 0),
-                                span=exc_expr.span,
-                            )
-                        else:
-                            # Omitted and literal messages use static C strings,
-                            # so there is no managed input crossing this call.
-                            message = _message_cstr(exc_expr.args)
-                            self._slot_call_runtime_call(
-                                "py_exc_new", (), result_slot=sink,
-                                suffix_args=(ir.Constant(_I64, tag), message), span=exc_expr.span,
-                            )
-                        self._release_slot_call_roots(tuple(roots))
-                        return self.builder.load(sink, name=self._fresh("exception.value.current"))
-                    finally:
-                        self._try_err_block = previous
-                        self._cpy_operand_cleanup_block = saved_cpy
-                if (
-                    len(exc_expr.args) == 1
-                    and not exc_expr.kwargs
-                    and not isinstance(exc_expr.args[0], StrLit)
-                    and not self._is_starred_unpack_expr(exc_expr.args[0])
-                ):
-                    # The argument object itself is args[0]: ``SystemExit(3)``
-                    # exits with 3 and ``ValueError(3).args == (3,)``; it
-                    # used to be stringified into the message.
-                    arg_obj = self._emit_expr_as_pcc_object(exc_expr.args[0])
-                    result = self.builder.call(
-                        self.runtime["py_exc_new_with_value"],
-                        [ir.Constant(_I64, tag), arg_obj],
-                        name=self._fresh(f"exc.{cls_name}"),
-                    )
-                else:
-                    msg_ptr = _message_cstr(exc_expr.args, exc_expr.kwargs)
-                    result = self.builder.call(
-                        self.runtime["py_exc_new"],
-                        [ir.Constant(_I64, tag), msg_ptr],
-                        name=self._fresh(f"exc.{cls_name}"),
-                    )
-                if sink is not None:
-                    self._publish_slot_call_owned(sink, result, label="builtin exception")
-                    self._emit_post_call_err_check(exc_expr.span)
-                    return self.builder.load(sink, name=self._fresh("exception.value.current"))
-                self._note_owned_object_value(result)
-                return result
+                # Publish the NEW producer before any lease or cleanup.
+                # A direct-ABI caller has no output sink, but its nested
+                # argument still needs an owner and a matching release.
+                # Keep the existing constructor ABI and literal messages.
+                previous = self._current_try_err_block()
+                target = previous if previous is not None else self._ensure_fn_err_exit()
+                saved_cpy = self._cpy_operand_cleanup_block
+                output = sink
+                roots = []
+                if output is None:
+                    output = self._new_slot_call_root("exception.value.result")
+                    roots.append(output)
+                try:
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    if exc_expr.args and not isinstance(exc_expr.args[0], StrLit):
+                        argument = self._emit_slot_call_operand(
+                            exc_expr.args[0], "exception.value.argument",
+                        )
+                        roots.append(argument)
+                        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                        self._cpy_operand_cleanup_block = self._try_err_block
+                        self._slot_call_runtime_call(
+                            "py_exc_new_with_value", (argument,), result_slot=output,
+                            suffix_args=(ir.Constant(_I64, tag),), argument_order=(1, 0),
+                            span=exc_expr.span,
+                        )
+                    else:
+                        # Omitted and literal messages use static C strings,
+                        # so there is no managed input crossing this call.
+                        message = _message_cstr(exc_expr.args)
+                        self._slot_call_runtime_call(
+                            "py_exc_new", (), result_slot=output,
+                            suffix_args=(ir.Constant(_I64, tag), message), span=exc_expr.span,
+                        )
+                    self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
+                    if sink is None:
+                        return self._take_slot_call_root(output, source_expr=exc_expr)
+                    return self.builder.load(output, name=self._fresh("exception.value.current"))
+                finally:
+                    self._try_err_block = previous
+                    self._cpy_operand_cleanup_block = saved_cpy
             info = self.class_lowering.classes.get(cls_name)
             if info is not None and self.class_lowering._class_subclasses_exception(info):
                 # The runtime class call keeps the positional arguments as
@@ -1065,22 +1450,13 @@ class ExceptionLoweringMixin:
                 # message/args), then raise that instance. The old
                 # py_exc_new_with_class(cls, args[0]) captured only args[0] as a
                 # message and skipped __init__, losing attributes and
-                # mis-taking a non-message first arg as the message. kwargs are
-                # rare for exceptions and stay on the message-only path.
+                # mis-taking a non-message first arg as the message. Keywords
+                # bind to __init__ through the runtime class call.
                 if not exc_expr.kwargs:
                     return self.class_lowering.emit_instantiate(
                         cls_name, exc_expr.args, self
                     )
-                cls_val = self.builder.load(
-                    info.global_var,
-                    name=self._fresh(f"exc.ucls.{cls_name}"),
-                )
-                msg_ptr = _message_cstr(exc_expr.args, exc_expr.kwargs)
-                return self.builder.call(
-                    self.runtime["py_exc_new_with_class"],
-                    [cls_val, msg_ptr],
-                    name=self._fresh(f"exc.{cls_name}"),
-                )
+                return self._emit_slot_call_object(exc_expr, "raise.construct")
         # ``raise NotImplementedError`` (bare builtin exception name, no
         # call). Instantiate the exception with an empty message.
         if isinstance(exc_expr, Name) and exc_expr.ident not in self.env:
@@ -1157,18 +1533,6 @@ class ExceptionLoweringMixin:
                     info.global_var,
                     name=self._fresh(f"exc.ucls.{expr.ident}"),
                 )
-            # CPython-imported class (``from foo import FooError``).
-            # The module env has the class as a ``py_cpy_import``-
-            # rooted value; passing it to ``py_exc_matches`` makes the
-            # runtime fall through to a type-identity compare. Works
-            # for the common "catch a specific user exception" case
-            # without requiring a pcc-side ClassInfo.
-            cpy_gv = getattr(self, "_cpy_module_env", {}).get(expr.ident)
-            if cpy_gv is not None:
-                return self.builder.load(
-                    cpy_gv,
-                    name=self._fresh(f"exc.cpy.{expr.ident}"),
-                )
             return self._emit_as_object(expr)
         # Closure conversion represents a captured name as a cell subscript.
         # Python also allows arbitrary expressions here, including calls and
@@ -1183,8 +1547,38 @@ class ExceptionLoweringMixin:
         exit. Clearing the slot is the final use of its object, so cleanup never
         consumes an SSA pointer after a root-unregister or unpin safepoint.
         """
+        reusable = (
+            owner_name is None
+            and self.current_func_def is not None
+            and label in _REUSABLE_SELECTION_LABELS
+        )
+        by_label = None
+        if reusable:
+            by_label = self._selection_slots_by_function.get(id(self.current_function))
+            if by_label is None:
+                by_label = {}
+                self._selection_slots_by_function[id(self.current_function)] = by_label
+            cached = by_label.get(label)
+            if cached is not None:
+                # The previous selection with this label cleared the slot
+                # before any statement could start another (see
+                # _REUSABLE_SELECTION_LABELS); on an exceptional path it may
+                # still own a value, which this root store releases.
+                hidden = cached[0]
+                slot = cached[1]
+                self._owned_local_names.add(hidden)
+                self._owned_local_has_value.add(hidden)
+                owned_flag = self._ensure_owned_local_flag(hidden, slot)
+                self.builder.store(ir.Constant(_I1, 1), owned_flag)
+                self.builder.call(
+                    self.runtime["pcc_gc_store_root"],
+                    [self._as_gc_ptr(slot), value],
+                )
+                return slot
         hidden = owner_name or self._fresh(label + ".owner")
         slot = self._alloca_in_entry(_CSTR, name=self._fresh(label + ".slot"))
+        if by_label is not None:
+            by_label[label] = (hidden, slot)
         self._store_entry_initializer(slot, ir.Constant(_CSTR, None))
         self.env[hidden] = (slot, _CSTR, DynType(name="dyn"))
         self._ensure_local_gc_frame_root(hidden, slot, _CSTR, self._gc_one_slot_frame_map())
@@ -1219,8 +1613,6 @@ class ExceptionLoweringMixin:
                     self.runtime["py_module_attr_del"],
                     [module_name, self._attr_name_ptr(name)],
                 )
-                value = self.builder.load(slot, name=self._fresh("except.global.current"))
-                self._gc_unpin(value)
                 self.builder.call(
                     self.runtime["pcc_gc_store_root"],
                     [self._as_gc_ptr(slot), ir.Constant(_CSTR, None)],
@@ -1359,8 +1751,37 @@ class ExceptionLoweringMixin:
 
     def _traceback_source_text(self, span: SourceSpan) -> str:
         """The stripped source line a traceback frame prints for ``span``."""
+        source_lines = self._traceback_source_lines(span)
+        source_index = int(span.line) - 1
+        if source_index >= 0 and source_index < len(source_lines):
+            return source_lines[source_index].strip()
+        return ""
+
+    def _traceback_display(self, span: SourceSpan) -> tuple:
+        """``(text, carets)`` a traceback frame prints for ``span``: see
+        traceback_frame_display."""
+        key = (
+            str(span.file) + ":" + str(span.line) + ":" + str(span.col)
+            + ":" + str(span.end_line) + ":" + str(span.end_col)
+        )
+        cached = self._tb_display_cache.get(key)
+        if cached is not None:
+            return cached
+        display = traceback_frame_display(
+            self._traceback_source_lines(span),
+            int(span.line),
+            int(span.col),
+            int(span.end_line),
+            int(span.end_col),
+        )
+        self._tb_display_cache[key] = display
+        return display
+
+    def _traceback_source_lines(self, span: SourceSpan) -> list:
+        """The lines of ``span``'s source file, read once per file; none
+        for a file that is unnamed or unreadable."""
         file_name = span.file or "<unknown>"
-        source_line = ""
+        source_lines: list = []
         if file_name and not file_name.startswith("<") and int(span.line) > 0:
             # Read and split each source file once.  Every traceback frame
             # needs one line of it, but re-reading and re-splitting the whole
@@ -1368,40 +1789,40 @@ class ExceptionLoweringMixin:
             # thousands of times per compile; `splitlines` alone was ~2% of a
             # self-hosted pcc1 run.  An unreadable file caches as empty, which
             # leaves `source_line` empty exactly as the OSError path did.
-            source_lines = self._source_file_lines_cache.get(file_name)
-            if source_lines is None:
+            cached_lines = self._source_file_lines_cache.get(file_name)
+            if cached_lines is None:
                 try:
                     with open(
                         file_name, "r", encoding="utf-8"
                     ) as source_stream:
-                        source_lines = source_stream.read().splitlines()
+                        cached_lines = source_stream.read().splitlines()
                 except OSError:
-                    source_lines = []
-                self._source_file_lines_cache[file_name] = source_lines
-            source_index = int(span.line) - 1
-            if source_index >= 0 and source_index < len(source_lines):
-                source_line = source_lines[source_index].strip()
-        return source_line
+                    cached_lines = []
+                self._source_file_lines_cache[file_name] = cached_lines
+            source_lines = cached_lines
+        return source_lines
 
     def _traceback_index_for(self, span: SourceSpan) -> int:
-        """Index of ``span``'s (line, source text) pair in the module tables."""
+        """Index of ``span``'s (line, source text, carets) entry in the
+        module tables."""
         file_name = span.file or "<unknown>"
         line = int(span.line)
-        by_line = self._tb_index_by_file.get(file_name)
-        if by_line is None:
-            by_line = {}
-            self._tb_index_by_file[file_name] = by_line
-        existing = by_line.get(line)
+        display = self._traceback_display(span)
+        by_site = self._tb_index_by_file.get(file_name)
+        if by_site is None:
+            by_site = {}
+            self._tb_index_by_file[file_name] = by_site
+        site_key = str(line) + ":" + str(display[1]) + ":" + display[0]
+        existing = by_site.get(site_key)
         if existing is not None:
             return existing
         index = len(self._tb_index_lines)
         self._tb_index_lines.append(line)
         self._tb_index_sources.append(
-            self._pooled_cstr_global(
-                self._traceback_source_text(span), ".tb.source"
-            )
+            self._pooled_cstr_global(display[0], ".tb.source")
         )
-        by_line[line] = index
+        self._tb_index_carets.append(display[1])
+        by_site[site_key] = index
         return index
 
     def _direct_frame_landing(
@@ -1440,6 +1861,12 @@ class ExceptionLoweringMixin:
             sources_global.linkage = "internal"
             sources_global.global_constant = True
             self._tb_sources_global = sources_global
+            carets_global = ir.GlobalVariable(
+                self.module, ir.ArrayType(_I64, 0), name=".pcc.tb.carets"
+            )
+            carets_global.linkage = "internal"
+            carets_global.global_constant = True
+            self._tb_carets_global = carets_global
         slot = self._alloca_in_entry(_I32, name=self._fresh("err.frame.index"))
         landing_bb = parent_fn.append_basic_block(
             name=self._fresh("err.frame.land")
@@ -1456,10 +1883,7 @@ class ExceptionLoweringMixin:
             [],
             name=self._fresh("err.frame.exc"),
         )
-        func_name = "<module>"
-        if self.current_func_def is not None:
-            func_name = self.current_func_def.name
-        func_ptr = self._pooled_cstr_ptr(func_name, ".tb.func")
+        func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
         file_ptr = self._pooled_cstr_ptr(span.file or "<unknown>", ".tb.file")
         self.builder.call(
             self.runtime["py_exc_append_frame_indexed"],
@@ -1476,6 +1900,11 @@ class ExceptionLoweringMixin:
                     self._tb_sources_global,
                     _CSTR,
                     name=self._fresh("err.frame.sources"),
+                ),
+                self.builder.bitcast(
+                    self._tb_carets_global,
+                    _CSTR,
+                    name=self._fresh("err.frame.carets"),
                 ),
                 index_value,
             ],
@@ -1510,6 +1939,31 @@ class ExceptionLoweringMixin:
                 for source_global in self._tb_index_sources
             ],
         )
+        carets_global = self._tb_carets_global
+        carets_type = ir.ArrayType(_I64, count)
+        carets_global.value_type = carets_type
+        carets_global.type = ir.PointerType(carets_type)
+        carets_global.initializer = ir.Constant(
+            carets_type,
+            [ir.Constant(_I64, value) for value in self._tb_index_carets],
+        )
+
+    def _traceback_func_name(self) -> str:
+        """The name the current frame's code object reports, as for the
+        frame descriptor: a hoisted nested def or lambda is emitted as
+        ``__nested_<name>`` but runs as ``inner`` or ``<lambda>``."""
+        fd = self.current_func_def
+        if fd is None:
+            # A native lambda's body is lowered with no FuncDef, inside the
+            # adapter its root scope names.
+            scope = getattr(self, "_lambda_adapter_root_scope", None)
+            if scope is not None and scope[0] is self.current_function:
+                return "<lambda>"
+            return "<module>"
+        qualname = self._hoisted_qualnames.get(fd.name)
+        if qualname:
+            return qualname.rsplit(".", 1)[-1]
+        return _source_name(fd)
 
     def _emit_exception_frame(
         self,
@@ -1518,23 +1972,21 @@ class ExceptionLoweringMixin:
     ) -> None:
         if span is None:
             return
-        func_name = "<module>"
-        if self.current_func_def is not None:
-            func_name = self.current_func_def.name
-        func_ptr = self._pooled_cstr_ptr(func_name, ".tb.func")
+        span = self._error_site_span(span)
+        func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
         file_name = span.file or "<unknown>"
         file_ptr = self._pooled_cstr_ptr(file_name, ".tb.file")
-        source_ptr = self._pooled_cstr_ptr(
-            self._traceback_source_text(span), ".tb.source"
-        )
+        display = self._traceback_display(span)
+        source_ptr = self._pooled_cstr_ptr(display[0], ".tb.source")
         self.builder.call(
-            self.runtime["py_exc_append_frame_source"],
+            self.runtime["py_exc_append_frame_carets"],
             [
                 exc,
                 func_ptr,
                 file_ptr,
                 source_ptr,
                 ir.Constant(_I32, int(span.line)),
+                ir.Constant(_I64, display[1]),
             ],
         )
 
@@ -1567,6 +2019,9 @@ class ExceptionLoweringMixin:
         cur_fn = self.current_function
         if cur_fn is not None and cur_fn.name in self._c_abi_export_symbols:
             return
+        # The innermost expression (or statement) being lowered: the
+        # error still passes through this frame at that line.
+        span = self._error_site_span(span)
         err_target = self._current_try_err_block()
         function_exit_edge = err_target is None
         if function_exit_edge:
@@ -1727,7 +2182,6 @@ class ExceptionLoweringMixin:
             # the former; this drops the latter on the exceptional edge.
             self.builder.call(self.runtime["pcc_gc_release"], [current])
         for value, release_owned in pinned_release_on_error:
-            self._gc_unpin(value)
             if release_owned and not self._value_is_never_gc_object(value):
                 self.builder.call(self.runtime["pcc_gc_release"], [value])
         for value in release_on_error:
@@ -1747,7 +2201,10 @@ class ExceptionLoweringMixin:
         span: SourceSpan,
     ) -> ir.Block:
         parent_fn = self.current_function
-        line = int(span.line)
+        # The site's index in the module traceback tables: one per distinct
+        # (line, source text, caret line), so two sites on one line whose
+        # carets differ get their own frames.
+        site = self._traceback_index_for(span)
         # Nested cheap-key dicts, not one five-element tuple key.  This runs
         # after every call that may raise and dominated a self-hosted pcc1
         # compile (31% inclusive): the tuple key allocated a GC object per
@@ -1757,7 +2214,8 @@ class ExceptionLoweringMixin:
         # `parent_fn.name` because the mangled LLVM name is ~80 characters and
         # nothing caches a string's hash here, so keying on it re-hashes those
         # bytes on every call — measurably worse than the tuple it replaced.
-        # An address below 2**62 is a tagged int, so this allocates nothing.
+        # An address below 2**62 is a tagged int, so this allocates nothing,
+        # nor does the site index.
         # `func_name` and `file_name` drop out of the key: one LLVM function is
         # emitted from one Python def in one source file, so `parent_fn`
         # already determines both.
@@ -1765,18 +2223,18 @@ class ExceptionLoweringMixin:
         if by_target is None:
             by_target = {}
             self._post_call_frame_blocks[id(parent_fn)] = by_target
-        by_line = by_target.get(err_target.name)
-        if by_line is None:
-            by_line = {}
-            by_target[err_target.name] = by_line
-        existing = by_line.get(line)
+        by_site = by_target.get(err_target.name)
+        if by_site is None:
+            by_site = {}
+            by_target[err_target.name] = by_site
+        existing = by_site.get(site)
         if existing is not None:
             return existing
 
         frame_bb = parent_fn.append_basic_block(
             name=self._fresh("err.frame"),
         )
-        by_line[line] = frame_bb
+        by_site[site] = frame_bb
         save_block = self.builder._block
         self.builder.position_at_end(frame_bb)
         exc = self.builder.call(

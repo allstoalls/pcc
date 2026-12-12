@@ -1,0 +1,52 @@
+{
+  "schema": "pcc.numpy-source-frontier-inputs.v1",
+  "name": "numpy",
+  "version": "2.4.4",
+  "directory": "projects/numpy-2.4.4",
+  "git_tree": "7ecab3aabe64431c219f35f3d65fb2d75edbe286",
+  "source_scope": "Complete repository-vendored source tree; not an independently verified upstream archive",
+  "upstream_archive_sha256": null,
+  "license_expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+  "source_only_license_note": "Additional source-tool licenses apply, including Apache-2.0 for vendored Meson; retain all files in the pinned tree.",
+  "requirements": {
+    "c": "c11",
+    "cxx": "c++17",
+    "meson": ">=1.8.3",
+    "cython": ">=3.0.6",
+    "meson-python": ">=0.18.0"
+  },
+  "translation_units": {
+    "c": "numpy/_core/src/multiarray/alloc.c",
+    "cxx": "numpy/_core/src/npymath/halffloat.cpp"
+  },
+  "sha256": {
+    "PKG-INFO": "8f9e04338ffa930868a2d157ce44f6e4cb7ac524b968fb13d04187a6ac575282",
+    "LICENSE.txt": "1be1df33863f97a7bc1c4d67980bd6c69c9a6fef0a5ee76e6ad6cb91e56e8491",
+    "pyproject.toml": "8cc7e035ee4f512eb5833db405f16097d59bb01adc0c8c6fd239ce3baf05d655",
+    "meson.build": "fd3eb7272008ce2f55dc4cb61e627a4804f33d6ed4be744b25771a36d4093caa",
+    "numpy/_core/meson.build": "439a84eedc976de03dcaf5902d85bfa202a5f0238565ac44fc577435631a87bc",
+    "numpy/_core/src/multiarray/alloc.c": "9644d1e06904cea74dd388d4b60bb9187772aaf9b777e3e57eebb02c89f11823",
+    "numpy/_core/src/npymath/halffloat.cpp": "cef1d814273d196c52ed0f3ac840f2e172906beca56b6b9e3ecebdcf8658cd26",
+    "numpy/_core/include/numpy/numpyconfig.h": "163c41f9cc1c4bcc17da63186368044710e062fb1535a0e6ef582294c6cc6089",
+    "meson.options": "0d9c9027b3dfacea6b446b04cf99031165f0716a87d9bee249349ea83d7c5783",
+    "numpy/_core/include/numpy/_numpyconfig.h.in": "5aa64d49a942bfbc105cc43ba2ca7e7d2191a6cefe69abe0e7d27107137e31bf",
+    "vendored-meson/meson/mesonbuild/compilers/c_function_attributes.py": "f7470244f80ab6f2cdbf9ea8bd5d00934084aa0d2648ec19a76c6b5ba7155779",
+    "vendored-meson/meson/mesonbuild/compilers/mixins/clike.py": "98edd10882878b80fc1ee2430be5d7dcac014771de2cf86e1cdfcf2d87164748",
+    "vendored-meson/meson/mesonbuild/build.py": "ba35b5fc2736642d391014fbdd32a117564e449c3244f979d1559dfc73942460",
+    "vendored-meson/meson/mesonbuild/utils/universal.py": "4c0672a7c4ea270bd4393d1a361b526a730a2c0a65789c2fcac67430b23c267a",
+    "numpy/_core/code_generators/generate_umath.py": "f1770ba92f43fea045f8637c3c7d7000daf94f6e4d2deab5402859f2f20be3ef",
+    "numpy/_core/code_generators/generate_numpy_api.py": "037fc323f821bf02745dc89f772997767ee8854e41424219873e564e94b1ef73",
+    "numpy/_core/code_generators/genapi.py": "731e5abacb2755ddc9235c1353d22ad701628b6c8607c4a76fc9f149a43dd9c2",
+    "numpy/_core/code_generators/numpy_api.py": "a46c9ed5f9fa1b5f8f4b19c1eca90bdb24947cc6f93a0f31fd0a584f3de8b7a3",
+    "numpy/distutils/conv_template.py": "17ee2f9247c08c26fe7cdefd598ad75f704c1cca2240ef96daed3dab5d8e3ee2",
+    "vendored-meson/meson/COPYING": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "numpy/_core/config.h.in": "d94e33715823f7d3ab94f2c884b0358a6fe188ca4e2168f0f624e2049e69a983",
+    "numpy/meson.build": "9365ce53fa629ce9552d60f27e844ae8d586d00dcf16448f7287cc27aa4c4bce",
+    "numpy/_core/feature_detection_stdio.h": "70b19e346335f7dbd77939da90501f42e42ad7be109e9a2d07c8a550ebb21316",
+    "numpy/_core/feature_detection_misc.h": "4f521f59f9bb09d754e077970ffa9ed08695f84f49028273b0bf454795b8466b",
+    "meson_cpu/meson.build": "910959ed10e37c34ebcdaa9ba458cac4f3f588962d99e062a2e4150bb2d83174",
+    "meson_cpu/main_config.h.in": "9488074a59db580cc9ad965be4f6cdcd4e2368f6ce86f95eb22f5a3707f8d5ae",
+    "numpy/_core/src/common/templ_common.h.src": "eb8c8a49107384864ad08bc16cffc9b663d2881e5cf3e1a063364728eeb190be",
+    "numpy/_build_utils/process_src_template.py": "76ddfb2aa547f604cbe28aaaa101c74ea6a049a64996ed3f0c6c90f1645e8fd3"
+  }
+}

@@ -131,7 +131,9 @@ def test_unsafe_intrinsic_dispatch_and_helpers_stay_bounded() -> None:
     assert dispatcher.end_lineno is not None
     assert dispatcher.end_lineno - dispatcher.lineno + 1 <= 85
 
-    for helper_name in HELPERS:
+    # Family helpers delegate some intrinsics to sub-helpers; those carry the
+    # same bound.
+    for helper_name in HELPERS + ("_emit_unsafe_page_mapping",):
         helper = methods[helper_name]
         assert helper.end_lineno is not None
         assert helper.end_lineno - helper.lineno + 1 <= 430, helper_name

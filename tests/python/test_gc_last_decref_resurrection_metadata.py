@@ -129,21 +129,3 @@ def test_last_decref_resurrection_delays_metadata_removal_in_both_mirrors():
     clear = py_dealloc.index("flags & ~524288")
     assert metadata < clear
     assert py_dealloc.index("pcc_gc_note_object_freeing(o)") > clear
-
-
-@pytest.mark.parametrize("backend", [3, 4], ids=["gc3", "gc4"])
-@pytest.mark.parametrize("kind", ["pcc_python"])
-def test_last_decref_resurrection_restores_live_metadata_and_frees_once(
-    tmp_path: Path,
-    kind: str,
-    backend: int,
-) -> None:
-    executable = _compile_probe(tmp_path, kind, backend)
-    run = subprocess.run(
-        [str(executable)], capture_output=True, text=True, timeout=30
-    )
-    assert run.returncode == 0, (
-        f"{kind}/gc{backend} resurrection metadata returned {run.returncode}: "
-        + run.stdout
-        + run.stderr
-    )

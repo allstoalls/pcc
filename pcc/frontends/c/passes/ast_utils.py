@@ -339,7 +339,16 @@ class ASTTransformer:
     def visit(self, node):
         if node is None:
             return None
-        visitor = self._resolve_visitor(type(node))
+        # Bind each node class's visitor once per transformer: resolving and
+        # binding it for every node was a large share of pass time.
+        cls = type(node)
+        try:
+            visitors = self._bound_visitors
+        except AttributeError:
+            visitors = self._bound_visitors = {}
+        visitor = visitors.get(cls)
+        if visitor is None:
+            visitor = visitors[cls] = self._resolve_visitor(cls)
         return visitor(node)
 
     def _resolve_visitor(self, cls):
@@ -393,7 +402,7 @@ class ASTTransformer:
         """Visit and potentially replace all children of a node."""
         if node is None:
             return
-        handler = _get_children_handler(node)
+        handler = _CHILDREN_HANDLERS.get(type(node))
         if handler is not None:
             handler(self, node)
 
@@ -504,6 +513,73 @@ def collect_ids(node) -> set[str]:
     return names
 
 
+def normalize_type_name(type_name: str) -> str:
+    """Drop qualifiers and storage words so equal C types compare equal."""
+    tokens = [
+        token
+        for token in type_name.replace("\t", " ").split()
+        if token not in {"const", "volatile", "restrict", "__restrict", "register"}
+    ]
+    return " ".join(tokens)
+
+
+def is_scalar_type_name(type_name: str) -> bool:
+    """True for a named scalar type: not a pointer, array, function or aggregate."""
+    normalized = normalize_type_name(type_name)
+    if not normalized:
+        return False
+    if any(ch in normalized for ch in "*[]()"):
+        return False
+    if normalized.startswith(("struct ", "union ", "enum ")):
+        return False
+    return True
+
+
+def decl_type_name(node) -> str:
+    """Normalized identifier type of a declaration; "" for pointers, arrays and structs."""
+    if isinstance(node, c_ast.FuncDecl):
+        return decl_type_name(node.type)
+    if isinstance(node, c_ast.TypeDecl):
+        return decl_type_name(node.type)
+    if isinstance(node, c_ast.IdentifierType):
+        return normalize_type_name(" ".join(node.names))
+    return ""
+
+
+def _collect_declared_types(node, types: dict[str, str]) -> None:
+    if node is None:
+        return
+    if isinstance(node, c_ast.Decl) and node.name:
+        type_name = decl_type_name(node.type)
+        if type_name:
+            types.setdefault(node.name, type_name)
+    for _, child in node.children():
+        if isinstance(child, c_ast.Node):
+            _collect_declared_types(child, types)
+        elif isinstance(child, list):
+            for item in child:
+                if isinstance(item, c_ast.Node):
+                    _collect_declared_types(item, types)
+
+
+def collect_function_types(funcdef) -> dict[str, str]:
+    """Map each parameter and local of ``funcdef`` to its normalized type name.
+
+    Parameters win over a body declaration of the same name; the first body
+    declaration wins over later ones.
+    """
+    types: dict[str, str] = {}
+    func_type = getattr(getattr(funcdef, "decl", None), "type", None)
+    params = getattr(getattr(func_type, "args", None), "params", None) or ()
+    for param in params:
+        if isinstance(param, c_ast.Decl) and param.name:
+            type_name = decl_type_name(param.type)
+            if type_name:
+                types[param.name] = type_name
+    _collect_declared_types(getattr(funcdef, "body", None), types)
+    return types
+
+
 def contains_node_type(node, node_types) -> bool:
     """Return True if a subtree contains any node of the given type(s)."""
     if node is None:
@@ -555,3 +631,7 @@ def has_type_sensitive_introspection(funcdef) -> bool:
         return False
 
     return _walk(body)
+
+
+# Fill the child-handler table at import; _visit_children reads it directly.
+_get_children_handler(None)

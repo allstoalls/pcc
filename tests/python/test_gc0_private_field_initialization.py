@@ -9,16 +9,16 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from tests.owned_c_execution import compile_owned_c_with_runtime
 from tests.python.test_bulk_nonterminal_retirement import Model
+from tests.python.runtime_body_model import load_functions as _load_production_functions
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_body(filename, name, namespace):
-    path = ROOT / "pcc/runtime/py" / filename
-    node = next(n for n in ast.parse(path.read_text()).body
-                if isinstance(n, ast.FunctionDef) and n.name == name)
-    node.decorator_list = []
-    exec(compile(ast.Module([node], type_ignores=[]), str(path), "exec"), namespace)
+    # The production body with its same-module helpers (a list transaction
+    # asks _container_fast_admitted), constants and documented defaults; a
+    # double the model bound first still wins.
+    _load_production_functions(ROOT / "pcc/runtime/py" / filename, {name}, namespace)
 
 
 class InitModel(Model):
@@ -49,7 +49,7 @@ def test_private_field_retains_once_and_preserves_source(kind):
         assert m.memory[value] == (2 if kind == "immortal" else 3)
 
 
-@pytest.mark.parametrize("settings", ({"fast": 0}, {"log": 1}, {"backend": 4}, {"active": -1}))
+@pytest.mark.parametrize("settings", ({"fast": 0}, {"log": 1}, {"active": -1}))
 def test_private_field_rejects_diagnostics_and_stale_transition_admission(settings):
     m = InitModel(**settings)
     value = m.object(2000, 2)
@@ -97,9 +97,22 @@ class CapacityModel(InitModel):
                                "ptr_add": lambda p, n: p + n,
                                "pcc_py_gc_minor_graph_lock": self.lock,
                                "pcc_py_gc_minor_graph_unlock": self.unlock,
+                               # The list's transaction lock (container or graph lock).
+                               "_list_lock": lambda _list: self.lock(),
+                               "_list_unlock": lambda _list: self.unlock(),
                                "_list_is_sane": self.validate,
-                               "pcc_gc_try_init_ptr_locked": (lambda *args: 0) if miss else self.namespace["pcc_gc_try_init_ptr_locked"]})
+                               "pcc_gc_init_admitted_ptr_locked": (lambda *args: 0) if miss else self.namespace["pcc_gc_init_admitted_ptr_locked"],
+                               # A full list is handed to the doubling path
+                               # (test_list_append_growth_gc0's); declining
+                               # here keeps this transaction's own contract.
+                               "_append_grow_gc0": self.grow})
+        self.grown = []
         load_body("py_list.py", "_append_existing_capacity_gc0", self.namespace)
+
+    def grow(self, list_slot, item_slot, items, capacity):
+        assert self.depth == 0
+        self.grown.append((list_slot, item_slot, items, capacity))
+        return 0
 
     def lock(self):
         assert self.depth == 0
@@ -144,6 +157,7 @@ def test_capacity_miss_unlocks_without_publishing(settings):
     assert "publish-length" not in m.events
     if settings.get("switch"):
         assert m.events == []
+    assert m.grown == ([(100, 200, 2000, 4)] if settings.get("full") else [])
 
 
 C_PROBE = r'''
@@ -154,8 +168,7 @@ C_PROBE = r'''
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
 extern int32_t pcc_gc_refcount_atomic;
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1]))) return 1;
+int main(void) {
     PyObject *roots[2] = {NULL, NULL};
     int32_t map = 2;
     pcc_gc_frame_enter(&map, roots);
@@ -178,13 +191,12 @@ int main(int argc, char **argv) {
 '''
 
 
-def test_native_private_field_admission_and_retention_five_gc(tmp_path, pcc_runtime_archive):
+def test_native_private_field_admission_and_retention(tmp_path, pcc_runtime_archive):
     source = tmp_path / "field.c"
     source.write_text(C_PROBE)
     output = tmp_path / "field"
     compile_owned_c_with_runtime(source, output, runtime_archive=pcc_runtime_archive)
-    for gc in range(5):
-        for probe in ("0", "2"):
-            ran = subprocess.run([str(output), str(gc)], capture_output=True, text=True, timeout=20,
-                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
-            assert (ran.returncode, ran.stdout, ran.stderr) == (0, "PRIVATE_FIELD_OK\n", ""), (gc, probe)
+    for probe in ("0", "2"):
+        ran = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, "PRIVATE_FIELD_OK\n", ""), probe

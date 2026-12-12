@@ -240,9 +240,14 @@ def test_no_default_keyword_calls_keep_source_signature_binding(name):
     assert len(emit_owned_object(text, "arm64-apple-darwin")) > 0
 
 
-def _generate(source):
+def _generate(source, target=""):
     module = type_infer.infer_module(parse_and_lift(source, "<nested-default>", "nested_default"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
+    if target:
+        # Lower for the requested target: the object emitter refuses IR
+        # lowered for another target's layout.
+        codegen._target_triple = target
+        codegen.module.triple = target
     text = str(codegen.generate(module))
     return codegen, text
 
@@ -283,14 +288,14 @@ def test_definition_default_controls_follow_cpython(capsys, name):
 @pytest.mark.parametrize("name", PROGRAMS)
 @pytest.mark.parametrize("target", ("arm64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"))
 def test_default_capture_and_user_kwargs_shapes_reach_owned_objects(name, target):
-    _codegen, text = _generate(PROGRAMS[name][0])
+    _codegen, text = _generate(PROGRAMS[name][0], target)
     assert len(emit_owned_object(text, target)) > 0
 
 
 def test_literal_dict_duplicate_kwargs_reaches_owned_x86_object():
     # This literal form exposed a separate initializer-expression emitter
     # gap. Keep it explicit while runtime-built kwargs isolate closure binding.
-    _codegen, text = _generate(LITERAL_DUPLICATE_KW)
+    _codegen, text = _generate(LITERAL_DUPLICATE_KW, "x86_64-unknown-linux-gnu")
     assert len(emit_owned_object(text, "x86_64-unknown-linux-gnu")) > 0
 
 
@@ -302,8 +307,8 @@ def test_nested_default_capture_controls_execute_all_collectors(tmp_path, monkey
     path.write_text(source)
     binary = tmp_path / name
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    python_program_compiler(str(path), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(path), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
         assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)

@@ -18,17 +18,18 @@ from pcc.unsafe import (
 
 
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
-pcc_gc_note_relocation_read = extern(
-    "pcc_gc_note_relocation_read",
-    (c_ptr,),
-    c_ptr,
-)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -119,6 +120,50 @@ def _call_exit_method(method, manager, exc_type, exc, traceback):
     )
 
 
+def _context_method(manager, name, missed):
+    """NEW reference to ``manager``'s ``name`` method, or NULL with
+    CPython's TypeError ``'<type>' object does not support the context
+    manager protocol (missed <name> method)`` (``missed`` is that text from
+    `` object``); an error other than AttributeError from the lookup
+    propagates."""
+    method = py_obj_getattr_maybe(manager, name)
+    if not ptr_is_null(method):
+        return method
+    if py_err_occurred() != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+            return null()
+        py_clear_exception()
+    py_raise_type_named_error(cstr("'"), manager, missed)
+    return null()
+
+
+@c_abi_export("py_context_check")
+def py_context_check(manager) -> int:
+    """0 when ``manager`` has ``__exit__`` and ``__enter__``, else -1 with
+    CPython's TypeError for the first one missing (``__exit__`` is looked
+    up first). A with statement checks before entering, where CPython
+    locates that error: at the context expression."""
+    if ptr_is_null(manager):
+        return -1
+    exit_method = _context_method(
+        manager,
+        cstr("__exit__"),
+        cstr("' object does not support the context manager protocol (missed __exit__ method)"),
+    )
+    if ptr_is_null(exit_method):
+        return -1
+    py_decref(exit_method)
+    enter_method = _context_method(
+        manager,
+        cstr("__enter__"),
+        cstr("' object does not support the context manager protocol (missed __enter__ method)"),
+    )
+    if ptr_is_null(enter_method):
+        return -1
+    py_decref(enter_method)
+    return 0
+
+
 @c_abi_export("py_context_enter")
 def py_context_enter(manager):
     if ptr_is_null(manager):
@@ -127,13 +172,23 @@ def py_context_enter(manager):
             cstr("py_context_enter"),
             cstr("py_context_enter received NULL manager"),
         )
-    method = py_obj_getattr(manager, cstr("__enter__"))
+    # CPython looks __exit__ up before __enter__, and fails on the first
+    # one missing.
+    exit_method = _context_method(
+        manager,
+        cstr("__exit__"),
+        cstr("' object does not support the context manager protocol (missed __exit__ method)"),
+    )
+    if ptr_is_null(exit_method):
+        return null()
+    py_decref(exit_method)
+    method = _context_method(
+        manager,
+        cstr("__enter__"),
+        cstr("' object does not support the context manager protocol (missed __enter__ method)"),
+    )
     if ptr_is_null(method):
-        return _require_result(
-            null(),
-            cstr("py_obj_getattr"),
-            cstr("context manager has no usable __enter__ method"),
-        )
+        return null()
     result = _call_enter_method(method, manager)
     if ptr_is_null(result):
         _require_result(
@@ -161,7 +216,7 @@ def py_context_exit(manager, exc_type, exc, traceback) -> int:
     method = py_obj_getattr(manager, cstr("__exit__"))
     if ptr_is_null(method):
         if not ptr_is_null(stashed):
-            py_tls_exc_set(pcc_gc_note_relocation_read(stashed))
+            py_tls_exc_set(stashed)
         return 0
 
     result = _call_exit_method(method, manager, exc_type, exc, traceback)
@@ -173,12 +228,12 @@ def py_context_exit(manager, exc_type, exc, traceback) -> int:
         )
         py_decref(method)
         if not ptr_is_null(stashed):
-            py_decref(pcc_gc_note_relocation_read(stashed))
+            py_decref(stashed)
         return 0
 
     truth: int = py_obj_truthy(result)
     py_decref(result)
     py_decref(method)
     if not ptr_is_null(stashed):
-        py_tls_exc_set(pcc_gc_note_relocation_read(stashed))
+        py_tls_exc_set(stashed)
     return truth

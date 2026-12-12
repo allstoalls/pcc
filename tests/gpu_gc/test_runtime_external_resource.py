@@ -6,22 +6,16 @@ import sys
 import textwrap
 from pathlib import Path
 
-from tests.runtime_build_cache import cached_pcc_python_runtime
+from tests.owned_runtime_c_fixture import link_c_harness_bounded
 
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 
 
-def _build_runtime(tmp_path: Path) -> Path:
-    del tmp_path
-    return cached_pcc_python_runtime()
-
-
-def test_external_device_resources_use_one_runtime_registry_across_gc0_to_gc4(
-    tmp_path: Path,
+def test_external_device_resources_use_the_fused_runtime_registry(
+    tmp_path: Path, pcc_runtime_archive: Path,
 ):
-    work_runtime = _build_runtime(tmp_path)
     src = tmp_path / "external_resource_probe.c"
     exe = tmp_path / "external_resource_probe.out"
     driver_src = tmp_path / "fake_metal_driver.c"
@@ -79,8 +73,8 @@ def test_external_device_resources_use_one_runtime_registry_across_gc0_to_gc4(
                 return 0;
             }
 
-            static int check_backend(int64_t backend) {
-                if (pcc_gc_set_backend(backend) != 0) return 0;
+            static int check_registry(void) {
+                const int64_t backend = 0;
                 ReleaseStats stats = {0, 0};
                 int64_t released_before = pcc_gc_external_resource_release_count();
 
@@ -132,13 +126,8 @@ def test_external_device_resources_use_one_runtime_registry_across_gc0_to_gc4(
 
             int main(int argc, char **argv) {
                 if (argc != 2) return 2;
-                for (int64_t backend = 0; backend <= 4; backend++) {
-                    int ok = check_backend(backend);
-                    printf("%lld:%d\\n", (long long)backend, ok);
-                    if (!ok) return (int)(10 + backend);
-                }
-
-                if (pcc_gc_set_backend(0) != 0) return 30;
+                if (!check_registry()) return 10;
+                puts("0:1");
                 int64_t failures_before =
                     pcc_gc_external_resource_release_failure_count();
                 uint64_t metal_id = pcc_gc_external_metal_buffer_register(
@@ -164,24 +153,7 @@ def test_external_device_resources_use_one_runtime_registry_across_gc0_to_gc4(
         ).lstrip(),
         encoding="utf-8",
     )
-    link_args = ["-ldl"] if sys.platform.startswith("linux") else []
-    build = subprocess.run(
-        [
-            os.environ.get("CC", "cc"),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-lm",
-            *link_args,
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive)
     assert build.returncode == 0, build.stdout + build.stderr
     proc = subprocess.run(
         [str(exe), str(driver_lib)],
@@ -192,10 +164,6 @@ def test_external_device_resources_use_one_runtime_registry_across_gc0_to_gc4(
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert proc.stdout.splitlines() == [
         "0:1",
-        "1:1",
-        "2:1",
-        "3:1",
-        "4:1",
         "metal-adapter:1",
     ]
 

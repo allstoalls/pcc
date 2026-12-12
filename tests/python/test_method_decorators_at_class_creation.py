@@ -157,7 +157,8 @@ def test_general_decorators_become_a_class_body_assignment():
 @pytest.mark.parametrize("name,native", (
     ("staticmethod", True), ("classmethod", True), ("property", True),
     ("functools.cached_property", True), ("abc.abstractmethod", True),
-    ("functools.lru_cache", True), ("value.setter", True), ("np.errstate", True),
+    ("functools.lru_cache", False), ("functools.cache", False), ("lru_cache", False),
+    ("memory.cache", True), ("value.setter", True), ("np.errstate", True),
     ("unittest.skip", False), ("support.cpython_only", False), ("functools.wraps", False),
     ("register", False),
 ))
@@ -181,12 +182,89 @@ def test_decorated_methods_match_cpython_on_five_collectors(
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "method_decorators"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
         assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
         assert ran.stdout == expected.stdout, f"GC{backend}"
+
+
+OVERLOADS = r'''
+import typing
+from typing import overload as variant
+
+
+class Box:
+    def __init__(self, values):
+        self._values = list(values)
+
+    @variant
+    def __getitem__(self, key: int) -> int:
+        ...
+
+    @variant
+    def __getitem__(self, key: slice) -> list:
+        ...
+
+    def __getitem__(self, key):
+        return self._values[key]
+
+    @typing.overload
+    def pick(self, key: int) -> int:
+        ...
+
+    def pick(self, key):
+        return self._values[key] * 10
+
+
+@variant
+def twice(x: int) -> int:
+    ...
+
+
+def twice(x):
+    return x + x
+
+
+box = Box([1, 2, 3])
+print(box[1], box[0:2], box.pick(2), twice(4), twice("ab"))
+'''
+
+
+def test_overload_stubs_a_later_def_replaces_are_dropped():
+    # protobuf's containers.py overloads __getitem__; a dunder method keeps
+    # its decorators, so class_gen stopped at "does not handle decorator
+    # 'overload'".  Only the last def of a name is ever bound.
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    module = parse_and_lift(OVERLOADS, "overloads.py", "overloads")
+    box = next(stmt for stmt in module.body if isinstance(stmt, pa.ClassDef))
+    methods = [(stmt.name, len(stmt.decorators)) for stmt in box.body if isinstance(stmt, pa.FuncDef)]
+    assert methods == [("__init__", 0), ("__getitem__", 0), ("pick", 0)]
+    functions = [stmt.name for stmt in module.body if isinstance(stmt, pa.FuncDef)]
+    assert functions == ["twice"]
+    # A stub nothing replaces stays, decorator included.
+    alone = _class_body("from typing import overload\nclass C:\n    @overload\n    def __len__(self):\n        ...\n")
+    assert [(stmt.name, len(stmt.decorators)) for stmt in alone if isinstance(stmt, pa.FuncDef)] == [("__len__", 1)]
+
+
+@pytest.mark.integration
+def test_overloaded_methods_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "overloads.py"
+    source.write_text(OVERLOADS, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    binary = tmp_path / "overloads"
+    python_program_compiler(
+        str(source), str(binary), backend="self",
+        runtime_archive=str(pcc_runtime_archive),
+    )
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout == expected.stdout == "2 [1, 2] 30 8 abab\n"

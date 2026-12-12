@@ -112,7 +112,7 @@ def _compile(tmp_path, name, source, python_program_compiler, runtime_archive):
     src.write_text(source, encoding="utf-8")
     exe = tmp_path / name
     python_program_compiler(
-        str(src), str(exe), backend="self", libpython_mode="off",
+        str(src), str(exe), backend="self",
         runtime_archive=str(runtime_archive),
     )
     return src, exe
@@ -131,7 +131,7 @@ def test_literal_tuple_membership_matches_cpython(
     )
     assert reference.returncode == 0, reference.stderr
     assert "True 2\ncaught boom 1\n" in reference.stdout
-    for backend in range(5):
+    for backend in (0,):
         run = subprocess.run(
             [str(exe)], capture_output=True, text=True, timeout=60,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),

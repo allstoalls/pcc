@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
 import datetime as dt
 import errno
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,6 +38,10 @@ else:
         from . import run_pcc_compile_ab as compile_ab
     except ImportError:
         import run_pcc_compile_ab as compile_ab
+try:
+    from . import darwin_libproc
+except ImportError:
+    import darwin_libproc
 
 
 _INTERRUPT_REQUESTED = False
@@ -57,7 +61,6 @@ _MIN_PRESSURED_SWAP_FREE_BYTES = 4 * _GIB
 # this multiple of the required budget; the hard reclaimable floor below still
 # fails closed on a genuinely memory-starved host.
 _SWAP_PRESSURE_RECLAIMABLE_MARGIN = 2
-_DARWIN_PROC_PIDINFO = None
 _PROCESS_RSS_HISTORY_MAX_BYTES = 32 * 1024 * 1024
 _PROCESS_RSS_HISTORY_MAX_SAMPLES = 32768
 
@@ -186,47 +189,6 @@ class _ProcessIdentity(NamedTuple):
     start_time: tuple[int, int]
 
 
-class _DarwinBsdInfo(ctypes.Structure):
-    # Public Darwin proc_bsdinfo ABI, including both kernel start-time fields:
-    # https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h
-    _fields_ = [
-        (name, ctypes.c_uint32)
-        for name in (
-            "flags", "status", "xstatus", "pid", "ppid", "uid", "gid",
-            "ruid", "rgid", "svuid", "svgid", "reserved",
-        )
-    ] + [
-        ("comm", ctypes.c_char * 16),
-        ("name", ctypes.c_char * 32),
-        ("nfiles", ctypes.c_uint32),
-        ("pgid", ctypes.c_uint32),
-        ("jobc", ctypes.c_uint32),
-        ("ttydev", ctypes.c_uint32),
-        ("ttypgid", ctypes.c_uint32),
-        ("nice", ctypes.c_int32),
-        ("start_sec", ctypes.c_uint64),
-        ("start_usec", ctypes.c_uint64),
-    ]
-
-
-def _darwin_bsd_info(pid: int) -> _DarwinBsdInfo | None:
-    global _DARWIN_PROC_PIDINFO
-    if _DARWIN_PROC_PIDINFO is None:
-        function = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
-        function.argtypes = [
-            ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
-            ctypes.c_void_p, ctypes.c_int,
-        ]
-        function.restype = ctypes.c_int
-        _DARWIN_PROC_PIDINFO = function
-    info = _DarwinBsdInfo()
-    # PROC_PIDTBSDINFO = 3. A short result is not a usable process identity.
-    size = ctypes.sizeof(info)
-    if _DARWIN_PROC_PIDINFO(pid, 3, 0, ctypes.byref(info), size) != size:
-        return None
-    return info if info.pid == pid else None
-
-
 def _process_identity(pid: int) -> _ProcessIdentity | None:
     """Read a kernel start identity; ps's second-resolution lstart is unsafe."""
     try:
@@ -238,11 +200,11 @@ def _process_identity(pid: int) -> _ProcessIdentity | None:
                 int(fields[3]), int(fields[1]), (int(fields[19]), 0),
             )
         if sys.platform == "darwin":
-            before = _darwin_bsd_info(pid)
+            before = darwin_libproc.bsd_info(pid)
             if before is None:
                 return None
             session_id = os.getsid(pid)
-            after = _darwin_bsd_info(pid)
+            after = darwin_libproc.bsd_info(pid)
             if after is None or (before.start_sec, before.start_usec) != (
                 after.start_sec, after.start_usec,
             ):
@@ -693,6 +655,39 @@ def _darwin_resource_preflight(*, max_tree_rss_bytes: int, reserve_bytes: int) -
         max_tree_rss_bytes=max_tree_rss_bytes, reserve_bytes=reserve_bytes,
         **_darwin_resource_observation(),
     )
+
+
+def _linux_physical_resource_preflight(*, max_tree_rss_bytes: int, reserve_bytes: int) -> dict:
+    """Extra admission for an explicitly capped tree. Not an auto-cap or cgroup guarantee."""
+    if not sys.platform.startswith("linux") or min(max_tree_rss_bytes, reserve_bytes) <= 0:
+        raise ProcessTreeSampleError("Linux physical preflight requires a positive explicit RSS cap and reserve")
+    required = max_tree_rss_bytes + reserve_bytes
+    receipt = {"kind": "linux_host_memavailable", "max_tree_rss_bytes": max_tree_rss_bytes,
+               "reserve_bytes": reserve_bytes, "required_physical_bytes": required}
+    try:
+        lines = Path("/proc/meminfo").read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ProcessTreeSampleError("cannot read Linux physical memory: " + str(exc),
+                                     resource_preflight=receipt) from exc
+    values = {}
+    for line in lines:
+        key = re.match(r"\s*(MemTotal|MemAvailable)\b", line)
+        if not key:
+            continue
+        name = key.group(1)
+        match = re.fullmatch(name + r":[ \t]*([0-9]{1,17})[ \t]+kB[ \t]*", line)
+        if name in values or not match or int(match.group(1)) > ((1 << 64) - 1) // 1024:
+            raise ProcessTreeSampleError("invalid Linux " + name, resource_preflight=receipt)
+        values[name] = int(match.group(1)) * 1024
+    if ("MemAvailable" not in values or "MemTotal" not in values
+            or values["MemTotal"] <= 0 or values["MemAvailable"] > values["MemTotal"]):
+        raise ProcessTreeSampleError("incomplete or inconsistent Linux physical memory",
+                                     resource_preflight=receipt)
+    receipt.update(mem_available_bytes=values["MemAvailable"], mem_total_bytes=values["MemTotal"])
+    if values["MemAvailable"] < required:
+        raise ProcessTreeSampleError("insufficient Linux MemAvailable for RSS cap plus reserve",
+                                     resource_preflight=receipt)
+    return receipt
 
 
 def _linux_memory_observation(proc_root: Path = Path("/proc")) -> dict:
@@ -1221,6 +1216,54 @@ def _capture_worker_manifests(processes, observed_processes, *, verified_argv=No
     return dict(evidence, status="collected")
 
 
+def _inherited_observer_deadline(environment, cap, requested_deadline):
+    """Observe inside the original recovery deadline, without issuing a budget."""
+    try:
+        inherited_cap = int(environment["PCC_WORKER_TREE_BUDGET_BYTES"])
+        schema, retries, grace, deadline = environment["PCC_WORKER_TREE_RECOVERY"].split("\t")
+        retries = tuple(float(value) for value in retries.split(","))
+        grace, deadline = float(grace), float(deadline)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProcessTreeSampleError("invalid inherited observer recovery contract") from exc
+    if (schema != "pcc.worker-tree-recovery.v1"
+            or retries != _SAFETY_PROCESS_TABLE_TIMEOUTS_S or grace != sum(retries)
+            or not math.isfinite(requested_deadline)
+            or requested_deadline <= time.monotonic()
+            or not math.isfinite(deadline) or deadline <= time.monotonic()
+            or not 0 < inherited_cap <= cap
+            or environment["PCC_WORKER_TREE_BUDGET_BYTES"] != str(inherited_cap)
+            or not environment.get("PCC_WORKER_TREE_STATE_PATH")):
+        raise ProcessTreeSampleError("invalid or exhausted inherited observer budget")
+    return min(requested_deadline, deadline)
+
+
+def _stage2_checkpoint_lease(args, environment):
+    """Bind the actual inherited checkpoint lock, not an arbitrary FD."""
+    fd = getattr(args, "stage2_checkpoint_lock_fd", None)
+    marker = environment.get("PCC_STAGE2_CHECKPOINT_LEASE_FD")
+    if fd is None:
+        if marker is not None or environment.get("PCC_STAGE2_CHECKPOINT_DIR"):
+            raise ProcessTreeSampleError("Stage2 checkpoint requires inherited lease")
+        return ()
+    if (sys.platform != "linux" or fd < 3 or marker != str(fd)
+            or not environment.get("PCC_STAGE2_CHECKPOINT_DIR")):
+        raise ProcessTreeSampleError("invalid Stage2 checkpoint lease")
+    import fcntl
+    try:
+        path = Path(environment["PCC_STAGE2_CHECKPOINT_DIR"]) / ".lock"
+        observed = path.stat(follow_symlinks=False)
+        inherited = os.fstat(fd)
+        if (not stat.S_ISREG(observed.st_mode) or not stat.S_ISREG(inherited.st_mode)
+                or (observed.st_dev, observed.st_ino) != (inherited.st_dev, inherited.st_ino)):
+            raise ProcessTreeSampleError("Stage2 checkpoint lease identity differs")
+        # Same open file description retains the launcher lock. Refuse a
+        # different holder; if the original launcher died this lease remains.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        raise ProcessTreeSampleError("invalid inherited Stage2 checkpoint lease") from exc
+    return (fd,)
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     global _INTERRUPT_REQUESTED
     _INTERRUPT_REQUESTED = False
@@ -1231,6 +1274,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     if args.darwin_preflight_reserve_bytes < 0:
         raise ProcessTreeSampleError("preflight reserve must be zero or positive")
     auto_ceiling = args.auto_tree_rss_ceiling_bytes
+    preserve_worker_budget = getattr(args, "preserve_worker_budget", False)
+    linux_reserve = getattr(args, "linux_physical_preflight_reserve_bytes", None)
+    if linux_reserve is not None and (linux_reserve <= 0 or args.max_tree_rss_bytes <= 0
+                                      or auto_ceiling or args.darwin_preflight_reserve_bytes):
+        raise ProcessTreeSampleError("Linux physical preflight requires only a positive explicit RSS cap and reserve")
+    if preserve_worker_budget and (auto_ceiling or args.darwin_preflight_reserve_bytes or linux_reserve is not None):
+        raise ProcessTreeSampleError("inherited observation cannot re-admit memory")
     if auto_ceiling < 0 or args.min_tree_rss_bytes <= 0:
         raise ProcessTreeSampleError("automatic tree budget bounds must be positive")
     if auto_ceiling and args.max_tree_rss_bytes:
@@ -1253,6 +1303,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         path.parent.mkdir(parents=True, exist_ok=True)
     cwd = Path(args.cwd).expanduser().resolve()
     environment = os.environ.copy()
+    lease_fds = _stage2_checkpoint_lease(args, environment)
     # Read-only observation transport for the shared host/native worker policy.
     # The guard below remains the only enforcement owner. Its synchronized
     # rows include wrappers and descendants that self RSS cannot observe.
@@ -1275,8 +1326,10 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         "max_tree_rss_bytes": args.max_tree_rss_bytes,
         "darwin_preflight_reserve_bytes": args.darwin_preflight_reserve_bytes,
     }
+    if linux_reserve is not None:
+        payload["linux_physical_preflight_reserve_bytes"] = linux_reserve
     _persist(result_path, payload)
-    if auto_ceiling or args.darwin_preflight_reserve_bytes:
+    if auto_ceiling or args.darwin_preflight_reserve_bytes or linux_reserve is not None:
         try:
             if auto_ceiling:
                 selection = select_tree_memory_budget(
@@ -1292,6 +1345,10 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
                     payload["darwin_preflight_reserve_bytes"] = (
                         selection["configured_host_memory_reserve_bytes"]
                     )
+            elif linux_reserve is not None:
+                payload["resource_preflight"] = _linux_physical_resource_preflight(
+                    max_tree_rss_bytes=args.max_tree_rss_bytes, reserve_bytes=linux_reserve,
+                )
             else:
                 payload["resource_preflight"] = _darwin_resource_preflight(
                     max_tree_rss_bytes=args.max_tree_rss_bytes,
@@ -1325,7 +1382,20 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         if args.max_tree_rss_bytes > 0
         else _PROCESS_TABLE_TIMEOUTS_S
     )
-    if args.max_tree_rss_bytes > 0:
+    preserve_worker_budget = getattr(args, "preserve_worker_budget", False)
+    if preserve_worker_budget:
+        # Keep the ancestor's cap and complete-tree observations together.
+        # A tighter local cap needs multiple accounting scopes; reject that
+        # unsupported combination rather than discard ancestor/sibling RSS.
+        try:
+            deadline = _inherited_observer_deadline(environment, args.max_tree_rss_bytes, deadline)
+        except ProcessTreeSampleError as exc:
+            message = "nested measurement requires the matching outer worker budget; " + str(exc)
+            payload.update(status="SAMPLER_ERROR", returncode=None, sample_count=0,
+                           error=message)
+            _persist(result_path, payload)
+            raise ProcessTreeSampleError(message) from exc
+    if args.max_tree_rss_bytes > 0 and not preserve_worker_budget:
         environment["PCC_WORKER_TREE_STATE_PATH"] = worker_state_path
         environment["PCC_WORKER_TREE_BUDGET_BYTES"] = str(args.max_tree_rss_bytes)
         # Bind recovery to this guard's actual retry policy and ORIGINAL
@@ -1343,6 +1413,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         if args.performance_lock
         else contextlib.nullcontext()
     )
+    target_started = None
+    target_finished = None
+    root_identity = None
     samples: list[dict[str, object]] = []
     known_pids: set[int] = set()
     observed_processes: dict[int, _ProcessIdentity] = {}
@@ -1411,22 +1484,76 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise ProcessTreeSampleError(
                 "performance lock rejected before target launch: " + str(exc)
             ) from exc
-        with stdout_path.open("wb") as stdout_stream, stderr_path.open(
-            "wb"
-        ) as stderr_stream, samples_path.open("w", encoding="utf-8") as samples_stream:
-            samples_stream.write(
-                "elapsed_s\ttree_rss_bytes\tprocess_count\tlargest_pid\t"
-                "largest_rss_bytes\tlargest_command\n"
-            )
-            samples_stream.flush()
-            process = subprocess.Popen(
-                command,
-                cwd=cwd,
-                env=environment,
-                stdout=stdout_stream,
-                stderr=stderr_stream,
-                start_new_session=True,
-            )
+        with contextlib.ExitStack() as output_context:
+            opened_artifacts = {}
+            try:
+                stdout_stream = output_context.enter_context(stdout_path.open("wb"))
+                opened_artifacts["stdout"] = str(stdout_path)
+                stderr_stream = output_context.enter_context(stderr_path.open("wb"))
+                opened_artifacts["stderr"] = str(stderr_path)
+                samples_stream = output_context.enter_context(
+                    samples_path.open("w", encoding="utf-8")
+                )
+                opened_artifacts["samples"] = str(samples_path)
+                samples_stream.write(
+                    "elapsed_s\ttree_rss_bytes\tprocess_count\tlargest_pid\t"
+                    "largest_rss_bytes\tlargest_command\n"
+                )
+                samples_stream.flush()
+            except OSError as exc:
+                # This handler ends before Popen: stream-close errors after
+                # launch must never be classified as an unstarted target.
+                payload.update(
+                    {
+                        "status": "SAMPLER_ERROR",
+                        "completed_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                        "elapsed_s": time.monotonic() - started,
+                        "returncode": None,
+                        "sample_count": 0,
+                        "error": type(exc).__name__ + ": " + str(exc),
+                        "artifacts": opened_artifacts,
+                    }
+                )
+                message = "output preparation failed before target launch: " + str(exc)
+                try:
+                    _persist(result_path, payload)
+                except OSError as receipt_error:
+                    message += "; could not persist failure receipt: " + str(receipt_error)
+                raise ProcessTreeSampleError(message) from exc
+            try:
+                target_started = time.monotonic()
+                process = subprocess.Popen(
+                    command,
+                    cwd=cwd,
+                    env=environment,
+                    stdout=stdout_stream,
+                    stderr=stderr_stream,
+                    start_new_session=True,
+                    **({"pass_fds": lease_fds} if lease_fds else {}),
+                )
+            except OSError as exc:
+                # Popen did not return an owned child handle. Preserve the
+                # launch failure without inventing a target exit code or
+                # attempting cleanup through an unavailable process object.
+                payload.update(
+                    {
+                        "status": "SAMPLER_ERROR",
+                        "completed_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                        "elapsed_s": time.monotonic() - started,
+                        "returncode": None,
+                        "sample_count": 0,
+                        "error": type(exc).__name__ + ": " + str(exc),
+                        "artifacts": {
+                            "samples": str(samples_path),
+                            "stdout": str(stdout_path),
+                            "stderr": str(stderr_path),
+                        },
+                    }
+                )
+                _persist(result_path, payload)
+                raise ProcessTreeSampleError(
+                    "target launch failed: " + str(exc)
+                ) from exc
             next_progress = started
             try:
                 root_identity = _process_identity(process.pid)
@@ -1446,7 +1573,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
                     )
                     known_pids.update(tree)
                     tree_rss = sum(row[1] for row in tree.values())
-                    if args.max_tree_rss_bytes > 0:
+                    if args.max_tree_rss_bytes > 0 and not preserve_worker_budget:
                         state_tmp = worker_state_path + ".tmp"
                         with open(state_tmp, "w", encoding="utf-8") as state_stream:
                             state_stream.write(
@@ -1574,6 +1701,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
                             remaining = _owned_session_pids(
                                 process.pid, observed_processes, after_exit,
                             )
+                            target_finished = time.monotonic()
                             if remaining:
                                 known_pids.update(remaining)
                                 payload["post_exit_cleanup_pids"] = sorted(remaining)
@@ -1642,6 +1770,26 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             },
         }
     )
+    if preserve_worker_budget:
+        # Separate from legacy elapsed_s (which includes admission, lock and I/O).
+        # End is observed root exit plus the owned-descendant liveness check.
+        payload["target_window"] = {
+            "schema": "pcc.compile-process-window.v1",
+            "scope": "launch_to_observed_owned_tree_exit_including_compile_wrappers",
+            "start_monotonic_s": target_started,
+            "samples_elapsed_origin_monotonic_s": started,
+            "end_monotonic_s": target_finished,
+            "wall_s": None if target_started is None or target_finished is None else target_finished - target_started,
+            "root_pid": None if process is None else process.pid,
+            "root_start_identity": None if root_identity is None else list(root_identity.start_time),
+            "clean_exit": bool(target_finished is not None and not payload.get("post_exit_cleanup_pids")
+                               and not sampler_error and not timed_out and not interrupted and not memory_limited),
+            "worker_budget_scope": "inherited_outer_tree" if preserve_worker_budget else "target_tree",
+            "samples_sha256": hashlib.sha256(samples_path.read_bytes()).hexdigest(),
+            "sampler_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "lock_tool_sha256": hashlib.sha256(Path(compile_ab.exclusive_file_lock.__wrapped__.__code__.co_filename).read_bytes()).hexdigest(),
+            "support_tool_sha256": hashlib.sha256(Path(compile_ab.__file__).read_bytes()).hexdigest(),
+        }
     if sampler_error:
         payload["error"] = sampler_error
     if process_rss_history is not None:
@@ -1670,6 +1818,9 @@ def run(args: argparse.Namespace) -> dict[str, object]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage2-checkpoint-lock-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--preserve-worker-budget", action="store_true",
+                        help="retain outer worker observations/cap no greater than the local cap and original recovery deadline")
     parser.add_argument("--result", required=True)
     parser.add_argument("--samples", required=True)
     parser.add_argument("--stdout", required=True)
@@ -1697,7 +1848,12 @@ def _parser() -> argparse.ArgumentParser:
         "--min-tree-rss-bytes", type=int, default=1,
         help="reject automatic admission below this tree budget; never round up",
     )
-    parser.add_argument(
+    reserves = parser.add_mutually_exclusive_group()
+    reserves.add_argument(
+        "--linux-physical-preflight-reserve-bytes", type=int,
+        help="require positive host MemAvailable reserve beside an explicit process-tree RSS cap",
+    )
+    reserves.add_argument(
         "--darwin-preflight-reserve-bytes",
         type=int,
         default=0,

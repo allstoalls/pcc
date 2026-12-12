@@ -19,9 +19,8 @@ import sys
 import pytest
 
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin", reason="loads /usr/lib/libz.1.dylib"
-)
+# Loads /usr/lib/libz.1.dylib.
+pytestmark = pytest.mark.pcc_gate(platforms=("darwin",))
 
 
 RAW_PROGRAM = '''from pcc.extern import c_int64, c_obj, c_rawptr, extern
@@ -120,11 +119,11 @@ def _compile_and_run_all_collectors(tmp_path, name, program, compiler, archive):
     source.write_text(program, encoding="utf-8")
     binary = tmp_path / name
     compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(archive),
     )
     outputs = []
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=120,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),

@@ -501,7 +501,14 @@ def _assert_diagnostic_address_lane(body):
     boxed = tagged.group(1)
     assert re.fullmatch(r"call i64 \(ptr, ptr\) @py_int_to_i64_lane\(ptr "
                         + re.escape(boxed) + r", ptr %[\w.]+\)", definitions[slow])
+    # The root read: a pcc_gc_load_ptr call before the fused-protocol pass,
+    # a load of the slot through its NULL-word select after it.
     load = re.fullmatch(r"call ptr \(ptr, ptr\) @pcc_gc_load_ptr\(ptr null, ptr (%[\w.]+)\)", definitions[boxed])
+    if load is None:
+        through = re.fullmatch(r"load ptr, ptr (%[\w.]+\.pcc\.slot)", definitions[boxed])
+        assert through, definitions[boxed]
+        load = re.fullmatch(r"select i1 %[\w.]+, ptr @\.pcc\.gc\.null\.slot, ptr (%[\w.]+)",
+                            definitions[through.group(1)])
     assert load
     # The root slot is loaded directly, or through an identity pointer alias.
     root = load.group(1)
@@ -528,7 +535,7 @@ def _assert_diagnostic_address_lane(body):
 @pytest.mark.parametrize("target", [
     "x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu", "arm64-apple-darwin",
 ])
-def test_actual_dispatch_ir_uses_counted_string_leases_and_original_posix_call(tmp_path, monkeypatch, target):
+def test_actual_dispatch_ir_projects_strings_without_leases_and_original_posix_call(tmp_path, monkeypatch, target):
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
@@ -538,7 +545,7 @@ def test_actual_dispatch_ir_uses_counted_string_leases_and_original_posix_call(t
     source.write_text("import os\n" + ast.unparse(dispatch) + "\n")
     output = source.with_suffix(".ll")
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   libpython_mode="off", backend="self", target_triple=target)
+                   backend="self", target_triple=target)
     text = output.read_text()
     verify_ir_text(text)
     body = _body(text, "user_rss_dispatch__replace_worker_resource")
@@ -548,14 +555,15 @@ def test_actual_dispatch_ir_uses_counted_string_leases_and_original_posix_call(t
     foreign = body.index("@pcc_worker_resource_replace_detailed(")
     assert "alloca [24 x i8]" in body
     projection = body.index("@py_str_utf8(")
-    leases = list(re.finditer(
-        r"(%extern\.lease\.acquire[\w.]*) = call i64 \(ptr\) @pcc_gc_foreign_lease_acquire\(",
-        body[:foreign]))
-    assert len(leases) == 2 and max(match.start() for match in leases) < projection < foreign
+    # The one collector never moves an object, so the extern lowering takes
+    # no foreign-address lease around the two UTF-8 projections: no lease
+    # call, token, acquisition error or cleanup check is emitted (item 2 (d)).
+    assert "extern.lease" not in body
+    for symbol in ("pcc_gc_foreign_lease_acquire", "pcc_gc_borrowed_lease_acquire",
+                   "pcc_gc_foreign_lease_release", "pcc_gc_leases_inert"):
+        assert symbol not in body
+    assert projection < foreign
     assert body[:foreign].count("@py_str_utf8(") == 2
-    for lease in leases:
-        assert re.search(r"@pcc_gc_foreign_lease_release\([^\n]*i64 "
-                         + re.escape(lease.group(1)) + r"\)", body[foreign:])
     call = re.search(r"@pcc_worker_resource_replace_detailed\(ptr (%[\w.]+), ptr (%[\w.]+), i64 (%[\w.]+)\)", body)
     assert call
     traced_call, tagged_bits = _assert_diagnostic_address_lane(body)
@@ -569,7 +577,6 @@ def test_actual_dispatch_ir_uses_counted_string_leases_and_original_posix_call(t
             _assert_diagnostic_address_lane(malformed)
     for value in call.groups()[:2]:
         assert re.search(re.escape(value) + r" = call ptr \(ptr\) @py_str_utf8\(", body[:foreign])
-    assert "extern.lease.acquire.error" in body and "extern.lease.cleanup.error" in body
     assert "@py_obj_setattr" not in body
     assert "worker_resource_host_windows" not in text
 

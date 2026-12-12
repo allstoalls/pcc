@@ -1,6 +1,7 @@
 """Basic statement and expression control-flow lowering for L1CodeGen."""
 from __future__ import annotations
 
+from dataclasses import replace as _replace
 import os
 
 from pcc.ir.compat import ir
@@ -16,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     Break,
     Compare,
     DynType,
+    For,
     If,
     IfExpr,
     IntLit,
@@ -26,19 +28,36 @@ from pcc.frontends.python.py_ast import (
     Try,
     TupleExpr,
     While,
+    With,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.types import type_eq
+from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
 from pcc.frontends.python.codegen.generator_lowering import (
     begin_generator_statement_spills,
     finish_generator_statement_spills,
     plan_generator_expression_spills,
     unbind_generator_statement_spills,
 )
+from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
 
 
 _CSTR = ir.IntType(8).as_pointer()
+_I1 = ir.IntType(1)
 _TARGET_SYS_VERSION_INFO = PYTHON_TARGET_VERSION_INFO
+
+
+def _emit_scalar_valueclass_conditional_branch(host, branch, target_ty):
+    # A constructor of a different class must not be built directly into the
+    # target layout. Preserve the original expression/coercion route whenever
+    # semantic payload identity is unknown or different, including foreign and
+    # raw values. Nested conditionals choose their own branch protocol.
+    if (isinstance(branch, IfExpr)
+            or not host._is_valueclass_payload_type(branch.ty)
+            or not type_eq(branch.ty, target_ty)):
+        return host._emit_expr(branch)
+    return host._emit_valueclass_payload_expr(branch, target_ty)
 
 
 def _jumping_conditions_enabled() -> bool:
@@ -47,6 +66,62 @@ def _jumping_conditions_enabled() -> bool:
     restores the ``cond.end`` phi lowering."""
     value = str(os.environ.get("PCC_JUMPING_CONDITIONS", "") or "").strip().lower()
     return value not in ("0", "false", "no", "off")
+
+
+def _tag_loop_breaks(stmts, set_broke_true):
+    """Put ``set_broke_true`` before each ``break`` that leaves this loop.
+
+    ``stmts`` is the body of a ``while``/``for`` that has an ``else`` clause;
+    the clause is lowered as a flag the body sets before it breaks. A
+    ``break`` belongs to the nearest enclosing loop, so the walk enters
+    ``if``, ``try`` and ``with`` bodies and the ``else`` clause of a nested
+    loop, which runs outside that loop. It does not enter a nested loop's
+    body: a ``break`` there leaves the nested loop only.
+    """
+    out = []
+    for s in stmts:
+        if isinstance(s, Break):
+            out.append(set_broke_true)
+            out.append(s)
+            continue
+        if isinstance(s, If):
+            out.append(
+                _replace(
+                    s,
+                    body=_tag_loop_breaks(s.body, set_broke_true),
+                    else_body=_tag_loop_breaks(s.else_body, set_broke_true),
+                )
+            )
+            continue
+        if isinstance(s, Try):
+            # An explicit loop, not a generator expression: the self-hosted
+            # compiler mis-hoisted ``for h in ...`` here and left ``h`` unbound.
+            new_handlers_list = []
+            for h in s.handlers:
+                new_handlers_list.append(
+                    _replace(h, body=_tag_loop_breaks(h.body, set_broke_true))
+                )
+            new_handlers = tuple(new_handlers_list)
+            out.append(
+                _replace(
+                    s,
+                    body=_tag_loop_breaks(s.body, set_broke_true),
+                    else_body=_tag_loop_breaks(s.else_body, set_broke_true),
+                    finally_body=_tag_loop_breaks(s.finally_body, set_broke_true),
+                    handlers=new_handlers,
+                )
+            )
+            continue
+        if isinstance(s, With):
+            out.append(_replace(s, body=_tag_loop_breaks(s.body, set_broke_true)))
+            continue
+        if (isinstance(s, While) or isinstance(s, For)) and s.else_body:
+            out.append(
+                _replace(s, else_body=_tag_loop_breaks(s.else_body, set_broke_true))
+            )
+            continue
+        out.append(s)
+    return tuple(out)
 
 
 class ControlFlowLoweringMixin:
@@ -146,18 +221,38 @@ class ControlFlowLoweringMixin:
         # frame roots and releases them before either branch runs.
         spill = plan_generator_expression_spills(self, cond_expr)
         if spill is not None:
-            spills = begin_generator_statement_spills(self, spill[0])
+            spills = begin_generator_statement_spills(self, spill[0], spill[1])
             try:
                 result = self._emit_condition_value(spill[1])
                 finish_generator_statement_spills(self, spills)
             finally:
                 unbind_generator_statement_spills(self, spills)
             return result
+        if (
+            isinstance(cond_expr, Compare)
+            and isinstance(cond_expr.ty, DynType)
+            and cond_expr.op in ("==", "!=", "<", "<=", ">", ">=")
+        ):
+            # A comparison's value may be any object, but a test needs only
+            # its truth, which the predicate lowering takes directly.
+            return self._emit_compare(cond_expr)
         payload = self._maybe_emit_valueclass_constructor_payload(cond_expr.ty, cond_expr)
         if payload is not None:
             return self._truthy(payload, cond_expr.ty)
+        rooted = self._frame_root_slot_for_operand(cond_expr)
+        if rooted is not None:
+            # The runtime reads the object from this frame's own root and
+            # protects it only on the path that can run user code.
+            check_local_bound(self, cond_expr)
+            truth = self.builder.call(
+                self.runtime["py_obj_truthy_rooted"],
+                [self._as_gc_ptr(rooted, name=self._fresh(cond_expr.ident + ".truth.slot"))],
+                name=self._fresh("cond.rooted.truth"),
+            )
+            self._emit_post_call_err_check(None)
+            return self.builder.trunc(truth, _I1, name=self._fresh("cond.rooted.i1"))
         value = self._emit_expr(cond_expr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             if not self._cpy_value_is_owned(value):
                 self.builder.call(self.runtime["py_cpy_incref"], [value])
                 self._mark_owned_cpy_value(value)
@@ -174,7 +269,6 @@ class ControlFlowLoweringMixin:
             return self._truthy(value, cond_expr.ty)
         if not provenance[3]:
             value = self._gc_retain(value, name=self._fresh("cond.retain"))
-        self._gc_pin(value)
         old_pcc = self._current_try_err_block()
         target = old_pcc if old_pcc is not None else self._ensure_fn_err_exit()
         self._try_err_block = self._make_cpy_operand_cleanup_block(
@@ -184,9 +278,47 @@ class ControlFlowLoweringMixin:
             result = self._truthy(value, cond_expr.ty)
         finally:
             self._try_err_block = old_pcc
-        self._gc_unpin(value)
         self._gc_release(value)
         return result
+
+    def _frame_root_slot_for_operand(self, expr):
+        """The current activation's own root slot holding ``expr``'s object.
+
+        Only a local Name of this function qualifies: a registered frame root
+        that no global, class namespace, import binding or CPython value
+        shares. The caller must check boundness and preserve expression
+        evaluation order before borrowing it. A consumer that retains the
+        address across a callback must also exclude resumable-frame slots.
+        Every other operand keeps the general path.
+        """
+        if not isinstance(expr, Name):
+            return None
+        if expr.ident not in getattr(self, "_gc_rooted_local_names", set()):
+            return None
+        context = getattr(self, "_class_namespace_context", None)
+        if context is not None and context[0] is self.current_function:
+            return None
+        if live_import_name_slot(self, expr.ident) is not None:
+            return None
+        if self._cpy_env_flags.get(expr.ident, False):
+            return None
+        entry = self.env.get(expr.ident)
+        if entry is None:
+            return None
+        slot, ir_ty, declared_ty = entry
+        if not isinstance(ir_ty, ir.PointerType) or not self._ir_type_matches(ir_ty, _CSTR):
+            return None
+        if isinstance(declared_ty, RawPointerType):
+            return None
+        module_binding = self._module_globals.get(expr.ident)
+        if module_binding is not None and module_binding[0] is slot:
+            return None
+        registry = getattr(self, "_fn_gc_root_slot_registry", {}).get(
+            self.current_function.name, ()
+        )
+        if not any(item[1] is slot for item in registry):
+            return None
+        return slot
 
     def _emit_condition_exits(
         self,
@@ -348,6 +480,10 @@ class ControlFlowLoweringMixin:
         """Lower ``then_e if cond else else_e`` into a diamond CFG plus phi."""
         if self._valueclass_payload_pointer_field_paths(expr.ty):
             return self._emit_valueclass_payload_expr(expr, expr.ty)
+        # Scalar-only payloads still need an authoritative source when a
+        # branch returns a boxed object. Select that owner before evaluation,
+        # while keeping constructors and native aggregate results inline.
+        scalar_payload_join = self._is_valueclass_payload_type(expr.ty)
         static_cond = self._static_bool_condition(expr.cond)
         raw_manual_join = (
             (getattr(self, "_runtime_port_module", False) or getattr(self, "_freestanding_module", False))
@@ -361,12 +497,16 @@ class ControlFlowLoweringMixin:
         )
         if static_cond is not None:
             selected = expr.then_e if static_cond else expr.else_e
-            selected_val = self._emit_expr(selected)
+            selected_val = (
+                _emit_scalar_valueclass_conditional_branch(self, selected, expr.ty)
+                if scalar_payload_join
+                else self._emit_expr(selected)
+            )
             if raw_manual_join and isinstance(selected_val.type, ir.PointerType):
                 coerced = selected_val
             else:
                 coerced = selected_val if raw_freestanding_join and isinstance(selected_val.type, ir.IntType) else self._coerce(selected_val, selected.ty, expr.ty, selected)
-            if selected_val in getattr(self, "_cpy_values", ()):
+            if selected_val in self._cpy_values:
                 if self._cpy_value_is_owned(selected_val):
                     return self._mark_owned_cpy_value(coerced)
                 return self._mark_cpy_value(coerced)
@@ -397,14 +537,22 @@ class ControlFlowLoweringMixin:
         self.builder.cbranch(cond_b, then_bb, else_bb)
 
         self.builder.position_at_end(then_bb)
-        then_val = self._emit_expr(expr.then_e)
+        then_val = (
+            _emit_scalar_valueclass_conditional_branch(self, expr.then_e, result_ty)
+            if scalar_payload_join
+            else self._emit_expr(expr.then_e)
+        )
         if not ((raw_freestanding_join and isinstance(then_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(then_val.type, ir.PointerType))):
             then_val = self._coerce(then_val, expr.then_e.ty, result_ty, expr.then_e)
         then_exit = self.builder._block
 
         self.builder.position_at_end(else_bb)
-        else_val = self._emit_expr(expr.else_e)
+        else_val = (
+            _emit_scalar_valueclass_conditional_branch(self, expr.else_e, result_ty)
+            if scalar_payload_join
+            else self._emit_expr(expr.else_e)
+        )
         if not ((raw_freestanding_join and isinstance(else_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(else_val.type, ir.PointerType))):
             else_val = self._coerce(else_val, expr.else_e.ty, result_ty, expr.else_e)
@@ -427,8 +575,8 @@ class ControlFlowLoweringMixin:
                     else_val = self.builder.sext(else_val, phi_ty, name=self._fresh("ternary.raw.sext"))
         cpy_result = False
         if isinstance(phi_ty, ir.PointerType):
-            then_is_cpy = then_val in getattr(self, "_cpy_values", ())
-            else_is_cpy = else_val in getattr(self, "_cpy_values", ())
+            then_is_cpy = then_val in self._cpy_values
+            else_is_cpy = else_val in self._cpy_values
             if then_is_cpy or else_is_cpy:
                 cpy_result = True
                 self.builder.position_at_end(then_exit)
@@ -551,7 +699,7 @@ class ControlFlowLoweringMixin:
         then_val = self._emit_expr_as_pcc_object(expr.then_e)
         if (
             isinstance(expr.then_e, Name)
-            and getattr(self, "_exact_int_env_flags", {}).get(
+            and self._exact_int_env_flags.get(
                 expr.then_e.ident,
                 False,
             )
@@ -566,7 +714,7 @@ class ControlFlowLoweringMixin:
         else_val = self._emit_expr_as_pcc_object(expr.else_e)
         if (
             isinstance(expr.else_e, Name)
-            and getattr(self, "_exact_int_env_flags", {}).get(
+            and self._exact_int_env_flags.get(
                 expr.else_e.ident,
                 False,
             )
@@ -590,8 +738,6 @@ class ControlFlowLoweringMixin:
 
     def _emit_while(self, stmt: While) -> None:
         if stmt.else_body:
-            from dataclasses import replace as _replace
-
             broke_name = self._fresh("whileelse_broke")
             span = stmt.span
             broke_lit_false = BoolLit(
@@ -616,42 +762,6 @@ class ControlFlowLoweringMixin:
                 annotation=BoolType(name="bool"),
             )
 
-            def tag_breaks(stmts):
-                out = []
-                for s in stmts:
-                    if isinstance(s, Break):
-                        out.append(set_broke_true)
-                        out.append(s)
-                        continue
-                    if isinstance(s, If):
-                        out.append(
-                            _replace(
-                                s,
-                                body=tag_breaks(s.body),
-                                else_body=tag_breaks(s.else_body),
-                            )
-                        )
-                        continue
-                    if isinstance(s, Try):
-                        new_handlers_list = []
-                        for h in s.handlers:
-                            new_handlers_list.append(
-                                _replace(h, body=tag_breaks(h.body))
-                            )
-                        new_handlers = tuple(new_handlers_list)
-                        out.append(
-                            _replace(
-                                s,
-                                body=tag_breaks(s.body),
-                                else_body=tag_breaks(s.else_body),
-                                finally_body=tag_breaks(s.finally_body),
-                                handlers=new_handlers,
-                            )
-                        )
-                        continue
-                    out.append(s)
-                return tuple(out)
-
             ir_ty = self._map_type(BoolType(name="bool"))
             alloca = self._alloca_in_entry(
                 ir_ty,
@@ -662,7 +772,7 @@ class ControlFlowLoweringMixin:
 
             new_stmt = _replace(
                 stmt,
-                body=tag_breaks(stmt.body),
+                body=_tag_loop_breaks(stmt.body, set_broke_true),
                 else_body=(),
             )
             self._emit_while(new_stmt)

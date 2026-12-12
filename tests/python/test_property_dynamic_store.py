@@ -108,9 +108,9 @@ def test_dynamic_property_store_and_delete_match_cpython(tmp_path, mode):
     assert expected.returncode == 0, expected.stderr
     compile_python(
         str(src), str(exe),
-        libpython_mode="off", ir_scaffold_mode=mode, backend="self",
+        ir_scaffold_mode=mode, backend="self",
     )
-    for backend in ("0", "1", "2", "3", "4"):
+    for backend in ("0",):
         run = subprocess.run(
             [str(exe)], capture_output=True, text=True, timeout=60,
             env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
@@ -150,7 +150,7 @@ SOURCE = r'''
     }
 
     int main(void) {
-        if (pcc_gc_set_backend(STORE_BACKEND) != 0) return 1;
+
         const char *fields[1] = {"plain"};
         PyClassObject *cls = py_class_new("Obj", NULL, 0, fields, 1);
         if (cls == NULL) return 2;
@@ -187,7 +187,7 @@ def test_runtime_property_store_and_delete_in_both_runtimes(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ) -> None:
-    for backend in range(5):
+    for backend in (0,):
         backend_source = SOURCE.replace("STORE_BACKEND", str(backend))
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),

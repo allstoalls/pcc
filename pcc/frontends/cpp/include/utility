@@ -1,0 +1,15 @@
+// Bounded C++17 [utility.swap] implementation. The admitted mutable
+// builtin scalar reference instantiations have identical move/copy value
+// semantics. Class moves, array overloads and noexcept/type-trait queries
+// require their separate frontend capabilities.
+#ifndef _PCC_CXX_UTILITY
+#define _PCC_CXX_UTILITY
+namespace std {
+template<class T>
+void swap(T& left, T& right) {
+    T temporary = left;
+    left = right;
+    right = temporary;
+}
+}
+#endif

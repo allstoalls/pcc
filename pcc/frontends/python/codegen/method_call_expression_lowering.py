@@ -21,12 +21,14 @@ from pcc.frontends.python.py_ast import (
     DictType,
     DynType,
     Expr,
+    FloatLit,
     FloatType,
     IntLit,
     IntType,
     ListType,
     MemoryViewType,
     Name,
+    NoneLit,
     NoneType,
     SetType,
     StrLit,
@@ -39,7 +41,12 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_STR
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.set_lowering import SET_ALGEBRA_METHOD_NAMES
+from pcc.frontends.python.codegen.text_method_contract import (
+    text_method_operands_proven,
+)
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -47,6 +54,8 @@ _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 _PYOBJ = ir.IntType(8).as_pointer()
 _PY_EXC_RUNTIMEERROR = 7
+# Builtin bases whose __new__ the run-time super() allocator lookup reaches.
+_RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float"))
 _DYN_LIST_METHOD_NATIVE = frozenset(
     {
         "append",
@@ -325,7 +334,7 @@ class MethodCallExpressionLoweringMixin:
         span,
         call_expr: Optional[Call] = None,
     ) -> ir.Value:
-        if call_expr is not None and self._slot_call_result_sink(call_expr) is not None:
+        if call_expr is not None:
             # Preserve the original Call identity through lookup and invocation.
             # The shared object-call ABI roots the callable before its arguments
             # and publishes the NEW result before retiring any of those owners.
@@ -347,7 +356,7 @@ class MethodCallExpressionLoweringMixin:
         """
         return bool(
             isinstance(obj_val.type, ir.PointerType)
-            and obj_val not in getattr(self, "_cpy_values", ())
+            and obj_val not in self._cpy_values
             and (
                 self._value_is_owned_object(obj_val)
                 or self._pcc_pointer_source_is_owned(obj_expr)
@@ -491,10 +500,24 @@ class MethodCallExpressionLoweringMixin:
     def _emit_slot_method_call(self, expr, label):
         """``obj.name(args)`` whose result an expression consumes as an object.
 
-        Positional calls load the method without binding it; keywords and
-        unpacked operands bind through the generic object call."""
-        if expr.kwargs or self._has_unpacked_operands(expr.args, expr.kwargs):
+        Positional calls load the method without binding it. Explicit keyword
+        calls use the rooted target too. Complex operands keep a checked
+        lookup-time captures snapshot or materialize the original bound
+        object. Unpacking remains on the general call path."""
+        if self._has_unpacked_operands(expr.args, expr.kwargs):
             return self._emit_slot_call_object(expr, label)
+        if expr.kwargs:
+            operands = expr.args + tuple(value for _, value in expr.kwargs)
+            eligible = (not self._expr_looks_cpython(expr.func.obj)
+                        and not self._expr_returns_unsafe_raw_pointer(expr.func.obj)
+                        and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands))
+            if eligible and getattr(self, "_generator_ctx_stack", ()):
+                from pcc.frontends.python.codegen.generator_lowering import (
+                    _spill_function, generator_expr_suspends,
+                )
+                context = _spill_function(self)
+                eligible = context is not None and not generator_expr_suspends(self, expr, context[0], context[1])
+            return self._emit_slot_call_object(expr, label, loaded_positional_method=eligible)
         return self._emit_slot_loaded_method_call(expr, label)
 
     def _emit_slot_loaded_method_call(self, expr, label):
@@ -511,10 +534,14 @@ class MethodCallExpressionLoweringMixin:
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
-        output = self._slot_call_result_sink(expr)
+        sink = self._slot_call_result_sink(expr)
+        output = sink
         roots = []
+        if output is None:
+            output = self._new_slot_call_root(label + ".result")
+            roots.append(output)
         try:
-            self._try_err_block = self._slot_call_cleanup_block((), target)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             receiver = self._emit_slot_call_operand(attr.obj, label + ".receiver")
             roots.append(receiver)
@@ -530,7 +557,11 @@ class MethodCallExpressionLoweringMixin:
             self._slot_call_runtime_call(
                 "py_obj_load_method", (receiver,), result_slot=method,
                 suffix_args=(self._attr_name_ptr(attr.name), loaded_self),
-                span=expr.span,
+                span=attr.span,
+            )
+            self._emit_attribute_error_if_null(
+                self.builder.load(method, name=self._fresh(label + ".checked.method")),
+                attr.name, attr.span,
             )
             has_self = self.builder.zext(
                 self.builder.icmp_unsigned(
@@ -542,18 +573,58 @@ class MethodCallExpressionLoweringMixin:
                 _I64,
                 name=self._fresh(label + ".self.flag"),
             )
-            args = self._emit_slot_call_args_tuple(expr.args, label + ".args")
-            roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_obj_call_loaded_method", (method, receiver, args),
-                result_slot=output, suffix_args=(has_self,), span=expr.span,
-            )
-            self._release_slot_call_roots(tuple(roots))
+            borrowed_sources = None
+            if self._vector_borrowed_roots_enabled and 1 <= len(expr.args) <= 8:
+                from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources
+                borrowed_sources = frame_operand_sources(self, expr.args)
+                if borrowed_sources is not None and any(
+                    source[0] is output or source[0] is receiver or source[0] is method
+                    for source in borrowed_sources
+                ):
+                    borrowed_sources = None
+            if borrowed_sources is None:
+                borrowed_sources = self._mixed_vector_operand_sources(
+                    expr.args, roots, target, label, (output, receiver, method),
+                )
+            if borrowed_sources is not None:
+                sources = self._alloca_in_entry(
+                    ir.ArrayType(_CSTR, len(borrowed_sources)), name=self._fresh(label + ".borrowed.sources"),
+                )
+                for index, source in enumerate(borrowed_sources):
+                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+                    self.builder.store(self._as_gc_ptr(source[0]), address)
+                receiver_source = self.builder.select(
+                    self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
+                    self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
+                )
+                status = self.builder.call(
+                    self.runtime["py_obj_call_vector_borrowed_roots"],
+                    [self._as_gc_ptr(method), receiver_source, self._as_gc_ptr(sources),
+                     ir.Constant(_I64, len(borrowed_sources)), self._as_gc_ptr(output), ir.Constant(_I64, 1)],
+                    name=self._fresh(label + ".invoke.borrowed.roots"),
+                )
+                self._slot_call_note_published(output)
+                self._slot_call_check_status(status, "borrowed method call", expr.span)
+                self._emit_post_call_err_check(expr.span)
+            elif self._can_vector_loaded_owned_sources(expr.args, receiver):
+                self._emit_vector_loaded_owned_sources(
+                    expr.args, roots, target, label, method, receiver, has_self, output, expr.span,
+                )
+            else:
+                args = self._emit_slot_call_args_tuple(expr.args, label + ".args")
+                roots.append(args)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._slot_call_runtime_call(
+                    "py_obj_call_loaded_method", (method, receiver, args),
+                    result_slot=output, suffix_args=(has_self,), span=expr.span,
+                )
+            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+        if sink is None:
+            return self._take_slot_call_root(output)
         return self.builder.load(output, name=self._fresh(label + ".output"))
 
     def _resumable_may_park_method(self, owner, method_name: str) -> bool:
@@ -566,6 +637,260 @@ class MethodCallExpressionLoweringMixin:
             return True
         return method_name in getattr(owner, "may_park_methods", set())
 
+    def _external_class_annotation_receiver(self, receiver: Expr) -> bool:
+        # An ordinary cross-module formal annotation supplies a class schema,
+        # not a proof about the live receiver. A dynamic actual argument can
+        # be an unrelated implementation (or None). Do not turn its method
+        # lookup into an unguarded call of the annotated class's body.
+        if not isinstance(receiver, Name):
+            return False
+        ty = receiver.ty
+        if (not isinstance(ty, ClassType) or not ty.module
+                or ty.module == self.ast_module.name or ty.valueclass):
+            return False
+        fd = self.current_func_def
+        if fd is None:
+            return False
+        for formal in fd.args:
+            if formal.name != receiver.ident:
+                continue
+            annotation = formal.annotation
+            return (
+                isinstance(annotation, ClassType)
+                and annotation.module == ty.module
+                and annotation.name == ty.name
+                and not annotation.valueclass
+            )
+        return False
+
+    def _external_void_receiver(self, receiver: Expr) -> bool:
+        # A local alias of an external annotated formal is no more an exact
+        # runtime proof than the formal itself. Concrete constructor call
+        # expressions and lexical self retain their independent lowering.
+        if not isinstance(receiver, Name) or receiver.ident == "self":
+            return False
+        ty = receiver.ty
+        return (isinstance(ty, ClassType) and bool(ty.module)
+                and ty.module != self.ast_module.name and not ty.valueclass)
+
+    def _external_void_managed_source(self, info, fn, method_name):
+        """Accept only the actual provider's source-owned pointer ABI fact."""
+        owner = getattr(info, "owning_module", None)
+        class_name = getattr(info, "export_class_name", None)
+        if not owner or owner == self.ast_module.name or not class_name:
+            return None
+        table = self._native_module_exports
+        provider = table.get(owner) if isinstance(table, dict) else None
+        if not isinstance(provider, dict):
+            return None
+        exported_class = provider.get(class_name)
+        if (not isinstance(exported_class, dict) or exported_class.get("kind") != "class"
+                or exported_class.get("owning_module") != owner
+                or exported_class.get("class_name") != class_name):
+            return None
+        found = False
+        for row in exported_class.get("methods", ()):
+            if row.get("name") != method_name:
+                continue
+            if (row.get("void_managed_pointer_abi") is not True
+                    or row.get("kind") != "instance"
+                    or row.get("returns_none") is not True
+                    or row.get("manual_pointer_abi") is not False
+                    or row.get("is_async") is not False):
+                return None
+            if row.get("symbol") == fn.name:
+                found = True
+        return provider if found else None
+
+    def _maybe_emit_guarded_external_void_method(self, expr, info, fd, fn, kind, provider):
+        """Use a direct void ABI only for the method the live receiver loaded.
+
+        The ordinary method loader is authoritative, including descriptor
+        lookup, class/instance mutation, and lookup-before-arguments. Only a
+        bound receiver plus the exact capture-free native entry admits the
+        direct body; every other binding calls that same captured callable.
+        Neither branch evaluates a receiver or argument twice.
+        """
+        attr = expr.func
+        if (kind != "instance" or fd is None or fd.is_async
+                or fd.name != attr.name or expr.kwargs
+                or self._has_unpacked_operands(expr.args, expr.kwargs)
+                or len(expr.args) > 8 or len(fd.args) != len(expr.args) + 1
+                or getattr(self, "_generator_ctx_stack", ())
+                or self.class_lowering.method_name_is_closure(info, attr.name)):
+            return None
+        for formal in fd.args:
+            if not formal.name or formal.kind not in ("pos", "pos_only"):
+                return None
+        if len(fn.function_type.args) != len(fd.args):
+            return None
+        for param in fn.function_type.args:
+            if param != _CSTR:
+                return None
+        # The ordinary top-level instance-method publication emits the
+        # <class>_<method>_method_native_adapter. Do not guess this symbol
+        # for split/aliased/colliding names, synthetic mixin owners, private
+        # names, or any noncanonical method ABI.
+        owner = getattr(info, "owning_module", None)
+        class_name = getattr(info, "export_class_name", None)
+        if (not owner or owner == self.ast_module.name or not class_name
+                or not class_name.isascii() or not attr.name.isascii()
+                or attr.name.startswith("__")):
+            return None
+        canonical = "user_" + self._module_symbol_suffix(owner) + "_" + class_name + "_" + attr.name
+        if fn.name != canonical:
+            return None
+        exported_class = provider[class_name]
+        if class_name + "_" + attr.name + "_method" in provider:
+            return None
+        source_method = None
+        for row in exported_class.get("methods", ()):
+            if row.get("name") != attr.name:
+                continue
+            if source_method is not None:
+                return None
+            source_method = row
+        if (source_method is None or source_method.get("symbol") != canonical
+                or source_method.get("void_managed_pointer_abi") is not True
+                or source_method.get("has_return_annotation") is not True):
+            return None
+        # Reject another class export that could own the same physical body
+        # symbol (underscores or duplicate source declarations). Every
+        # admitted adapter must belong to exactly one actual source row.
+        symbol_owners = 0
+        for export in provider.values():
+            if (not isinstance(export, dict) or export.get("kind") != "class"
+                    or export.get("owning_module") != owner):
+                continue
+            for row in export.get("methods", ()):
+                if row.get("symbol") == canonical:
+                    symbol_owners += 1
+                    if symbol_owners > 1:
+                        return None
+        if symbol_owners != 1:
+            return None
+        adapter_name = canonical + "_method_native_adapter"
+        adapter = self.module.globals.get(adapter_name)
+        if adapter is None:
+            adapter = ir.Function(
+                self.module, ir.FunctionType(_CSTR, [_CSTR, _CSTR]), name=adapter_name,
+            )
+        elif (not isinstance(adapter, ir.Function)
+                or adapter.function_type.return_type != _CSTR
+                or tuple(adapter.function_type.args) != (_CSTR, _CSTR)):
+            return None
+
+        label = "method." + attr.name + ".live_void"
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root(label + ".result")
+            roots.append(output)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(attr.obj, label + ".receiver")
+            roots.append(receiver)
+            method = self._new_slot_call_root(label + ".method")
+            roots.append(method)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            loaded_self = self._alloca_in_entry(
+                _CSTR, self._fresh(label + ".self"), init_null=True,
+            )
+            self._slot_call_runtime_call(
+                "py_obj_load_method", (receiver,), result_slot=method,
+                suffix_args=(self._attr_name_ptr(attr.name), loaded_self),
+                span=attr.span,
+            )
+            self._emit_attribute_error_if_null(
+                self.builder.load(method, name=self._fresh(label + ".checked.method")),
+                attr.name, attr.span,
+            )
+            raw_self = self.builder.load(loaded_self, name=self._fresh(label + ".self.value"))
+            bound = self.builder.icmp_unsigned(
+                "!=", raw_self, ir.Constant(_CSTR, None), name=self._fresh(label + ".bound"),
+            )
+            same_self = self.builder.icmp_unsigned(
+                "==", raw_self, self.builder.load(receiver), name=self._fresh(label + ".same.self"),
+            )
+            exact_receiver = self.builder.and_(bound, same_self, name=self._fresh(label + ".exact.self"))
+            has_self = self.builder.zext(bound, _I64, name=self._fresh(label + ".self.flag"))
+
+            argument_roots = []
+            for argument in expr.args:
+                root = self._emit_slot_call_operand(argument, label + ".argument")
+                roots.append(root)
+                argument_roots.append(root)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+            match = self.builder.call(
+                self.runtime["py_func_slot_has_native_entry"],
+                [self._as_gc_ptr(method), self.builder.bitcast(adapter, _CSTR)],
+                name=self._fresh(label + ".entry.match"),
+            )
+            direct_test = self.builder.and_(
+                exact_receiver, self.builder.icmp_signed("!=", match, ir.Constant(_I64, 0)),
+                name=self._fresh(label + ".direct.test"),
+            )
+            function = self.current_function
+            direct = function.append_basic_block(self._fresh(label + ".direct"))
+            dynamic = function.append_basic_block(self._fresh(label + ".dynamic"))
+            done = function.append_basic_block(self._fresh(label + ".done"))
+            self.builder.cbranch(direct_test, direct, dynamic)
+
+            self.builder.position_at_end(direct)
+            current_args = [self.builder.load(receiver, name=self._fresh(label + ".current.receiver"))]
+            for root in argument_roots:
+                value = root if self._value_is_never_gc_object(root) else self.builder.load(
+                    root, name=self._fresh(label + ".current.argument"),
+                )
+                current_args.append(value)
+            # Every operand owner stays in its registered root through the
+            # direct body and its error check. The void result is Python None.
+            self._call_user(fn, current_args, "", span=expr.span)
+            self._publish_slot_call_owned(output, self._emit_none_literal(), label="direct void method")
+            self.builder.branch(done)
+
+            self.builder.position_at_end(dynamic)
+            args = self._new_slot_call_root(label + ".args")
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (args,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            value = self.builder.call(
+                self.runtime["py_tuple_new"], [ir.Constant(_I64, len(argument_roots))],
+                name=self._fresh(label + ".tuple"),
+            )
+            self._publish_slot_call_owned(args, value, label="live void arguments")
+            self._emit_post_call_err_check(expr.span)
+            for index, root in enumerate(argument_roots):
+                self._slot_call_runtime_call(
+                    "py_tuple_set_item", (args, root),
+                    suffix_args=(ir.Constant(_I64, index),), argument_order=(0, 2, 1),
+                    span=expr.args[index].span,
+                )
+            self._slot_call_runtime_call(
+                "py_obj_call_loaded_method", (method, receiver, args),
+                result_slot=output, suffix_args=(has_self,), span=expr.span,
+            )
+            self._release_slot_call_roots((args,))
+            self.builder.branch(done)
+
+            self.builder.position_at_end(done)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_note_published(output)
+            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh(label + ".output"))
+        return self._take_slot_call_root(output)
+
     def _emit_method_call(self, expr: Call) -> ir.Value:
         """Lower ``obj.method(args)`` using the class method registry.
 
@@ -577,45 +902,6 @@ class MethodCallExpressionLoweringMixin:
         """
         attr = expr.func
         assert isinstance(attr, Attr)
-
-        if (
-            attr.name == "__str__"
-            and _method_is_name(attr.obj)
-            and _method_ident(attr.obj) == "str"
-            and len(expr.args) == 1
-            and not expr.kwargs
-        ):
-            value = self._emit_as_object(expr.args[0])
-            tag = self.builder.call(
-                self.runtime["py_obj_type_tag"],
-                [value],
-                name=self._fresh("str.__str__.tag"),
-            )
-            is_str = self.builder.icmp_signed(
-                "==",
-                tag,
-                ir.Constant(_I64, PY_TYPE_STR),
-                name=self._fresh("str.__str__.is_str"),
-            )
-            ok_bb = self.current_function.append_basic_block(
-                name=self._fresh("str.__str__.ok")
-            )
-            err_bb = self.current_function.append_basic_block(
-                name=self._fresh("str.__str__.err")
-            )
-            self.builder.cbranch(is_str, ok_bb, err_bb)
-            self.builder.position_at_end(err_bb)
-            self._emit_builtin_exception_and_branch(
-                "TypeError",
-                "descriptor '__str__' requires a 'str' object",
-                self._expr_span_or_none(expr),
-            )
-            self.builder.position_at_end(ok_bb)
-            return self.builder.call(
-                self.runtime["py_obj_str"],
-                [value],
-                name=self._fresh("str.__str__"),
-            )
 
         if (
             attr.name == "__call__"
@@ -667,7 +953,9 @@ class MethodCallExpressionLoweringMixin:
             and _method_ident(attr.obj) == "type"
         ):
             if len(expr.args) >= 4:
-                return self._emit_owned_dynamic_type_constructor(expr, expr.args[1:4])
+                return self._emit_owned_dynamic_type_constructor(
+                    expr, expr.args[0:4], "py_type_new_from_objects",
+                )
             return self._emit_none_literal()
         if (
             attr.name == "__getattribute__"
@@ -681,11 +969,21 @@ class MethodCallExpressionLoweringMixin:
                 expr.args[1],
                 "object.getattribute.name",
             )
-            return self.builder.call(
+            result = self.builder.call(
                 self.runtime["py_obj_getattr_default"],
                 [obj_val, name_ptr],
                 name=self._fresh("object.getattribute"),
             )
+            # A NEW reference, or NULL with AttributeError set. An operand
+            # root waiting for it takes it before the error check can park.
+            sink = self._slot_call_result_sink(expr)
+            if sink is not None:
+                self._publish_slot_call_owned(sink, result, label="object.__getattribute__")
+            self._emit_post_call_err_check(self._expr_span_or_none(expr))
+            if sink is not None:
+                return self.builder.load(sink, name=self._fresh("object.getattribute.current"))
+            self._note_owned_dynamic_call_value(result)
+            return result
 
         # Path A scaffold dispatch (Issue 1). ON mode routes
         # ``self.builder.X(...)`` and similar IRBuilder method calls
@@ -746,13 +1044,75 @@ class MethodCallExpressionLoweringMixin:
                             binding_owner, attr.name, expr,
                         ) is not None):
                     sink_requires_object = False
-                if self._ordinary_call_needs_runtime_binding(
-                    expr, binding_fd, bound_receiver, sink_requires_object,
-                ):
-                    binding_fn = binding_owner.methods.get(attr.name)
-                    if binding_fn is not None:
+                # An external class annotation alone does not admit a direct
+                # boxed result body call. Keep the separate void/scalar and
+                # may-park continuation lowering unchanged in this unit.
+                # The ordinary-ABI classifier still excludes raw, valueclass,
+                # freestanding and explicit C ABI boundaries.
+                binding_fn = binding_owner.methods.get(attr.name)
+                live_annotation = (
+                    not sink_requires_object
+                    and class_object is None
+                    and binding_fn is not None
+                    and isinstance(binding_fn.function_type.return_type, ir.PointerType)
+                    and self._external_class_annotation_receiver(attr.obj)
+                    and not self._resumable_may_park_method(binding_owner, attr.name)
+                )
+                if (class_object is None and binding_fn is not None and kind == "instance"
+                        and isinstance(binding_fn.function_type.return_type, ir.VoidType)
+                        and self._external_void_receiver(attr.obj)
+                        and not attr.name.startswith("__")
+                        and not self._resumable_may_park_method(binding_owner, attr.name)
+                        and attr.name not in getattr(binding_owner, "may_park_methods", set())
+                        and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in expr.args)
+                        and self._ordinary_call_needs_runtime_binding(
+                            expr, binding_fd, bound_receiver, True,
+                        )):
+                    provider = self._external_void_managed_source(
+                        binding_owner, binding_fn, attr.name,
+                    )
+                    if provider is not None:
+                        guarded = self._maybe_emit_guarded_external_void_method(
+                            expr, binding_owner, binding_fd, binding_fn, kind, provider,
+                        )
+                        if guarded is not None:
+                            return guarded
                         return self._emit_runtime_bound_user_call(
                             expr, binding_owner.name + "." + attr.name, binding_fn,
+                        )
+                if self._ordinary_call_needs_runtime_binding(
+                    expr, binding_fd, bound_receiver,
+                    sink_requires_object or live_annotation,
+                ):
+                    if binding_fn is not None:
+                        # Keep runtime signature binding, but do not create an
+                        # escaping method object for an immediate positional
+                        # call whose operands stay in this invocation.
+                        loaded_positional = (
+                            class_object is None and kind == "instance"
+                            and binding_fd is not None and not binding_fd.is_async
+                            and not self._has_unpacked_operands(expr.args, expr.kwargs)
+                            and not self._resumable_may_park_method(binding_owner, attr.name)
+                            and attr.name not in getattr(binding_owner, "may_park_methods", set())
+                            and isinstance(attr.obj, (Name, Attr))
+                            and not self._expr_looks_cpython(attr.obj)
+                            and not self._expr_returns_unsafe_raw_pointer(attr.obj)
+                            # Complex operands use the checked owning capture
+                            # snapshot; unsupported signatures bind at lookup.
+                            and not any(self._expr_returns_unsafe_raw_pointer(arg)
+                                        for arg in expr.args + tuple(value for _, value in expr.kwargs))
+                        )
+                        if loaded_positional and getattr(self, "_generator_ctx_stack", ()):
+                            from pcc.frontends.python.codegen.generator_lowering import (
+                                _spill_function, generator_expr_suspends,
+                            )
+                            context = _spill_function(self)
+                            loaded_positional = context is not None and not generator_expr_suspends(
+                                self, expr, context[0], context[1],
+                            )
+                        return self._emit_runtime_bound_user_call(
+                            expr, binding_owner.name + "." + attr.name, binding_fn,
+                            loaded_positional_method=loaded_positional,
                         )
 
         if attr.name in ("format", "format_map"):
@@ -770,10 +1130,21 @@ class MethodCallExpressionLoweringMixin:
         if (self._has_unpacked_operands(expr.args, expr.kwargs)
                 and not self._expr_looks_cpython(attr.obj)
                 and (isinstance(obj_ty0, (ListType, TupleType, DictType, StrType, BytesType, ByteArrayType))
-                     or self._is_native_set_dyn(obj_ty0))):
+                     or (self._is_native_set_dyn(obj_ty0)
+                         and attr.name not in SET_ALGEBRA_METHOD_NAMES))):
             # The typed fast paths take fixed operands. The generic call binds
             # the unpacked arguments against the receiver's method object, as
-            # for a dynamic receiver, instead of a CPython method call.
+            # for a dynamic receiver, instead of a CPython method call. Set
+            # algebra binds * and ** operands itself (py_set_call_method_slots).
+            return self._emit_slot_call_object(expr, "method." + attr.name)
+        if (isinstance(obj_ty0, (StrType, BytesType, ByteArrayType))
+                and not self._expr_looks_cpython(attr.obj)
+                and not text_method_operands_proven(
+                    expr, "str" if isinstance(obj_ty0, StrType) else "bytes",
+                )):
+            # The per-name str/bytes helpers below trust their operands. A
+            # call whose operands are not proven binds the type's own member,
+            # which raises CPython's TypeError or ValueError.
             return self._emit_slot_call_object(expr, "method." + attr.name)
         if isinstance(obj_ty0, (BytesType, ByteArrayType)) and attr.name in ("strip", "lstrip", "rstrip"):
             native = self._emit_owned_strip_method(expr)
@@ -793,6 +1164,12 @@ class MethodCallExpressionLoweringMixin:
                 return native
         if self._is_native_set_dyn(obj_ty0):
             native = self._maybe_emit_set_method(expr)
+            if native is not None:
+                return native
+        elif isinstance(obj_ty0, SetType) and not self._expr_looks_cpython(attr.obj):
+            # frozenset: the dynamic set path, which keeps a frozenset's
+            # mutators off the native kernels.
+            native = self._maybe_emit_set_method_via_dyn(expr)
             if native is not None:
                 return native
         if isinstance(obj_ty0, StrType):
@@ -829,6 +1206,13 @@ class MethodCallExpressionLoweringMixin:
         native_inspect_call = self._maybe_emit_native_inspect_call(expr)
         if native_inspect_call is not None:
             return native_inspect_call
+        # A lexically proven virtual-thread builtin must lower to the native
+        # scheduler even when its public Python facade is a compiled sibling.
+        # That facade deliberately traps on host-only execution; generic
+        # module alias dispatch would otherwise call its stub.
+        native_virtual_thread_call = self._emit_native_virtual_thread_call(expr)
+        if native_virtual_thread_call is not None:
+            return native_virtual_thread_call
         native_module_alias_call = self._maybe_emit_native_module_alias_call(expr)
         if native_module_alias_call is not None:
             return native_module_alias_call
@@ -865,15 +1249,15 @@ class MethodCallExpressionLoweringMixin:
         native_threading_call = self._emit_native_threading_call(expr)
         if native_threading_call is not None:
             return native_threading_call
-        native_virtual_thread_call = self._emit_native_virtual_thread_call(expr)
-        if native_virtual_thread_call is not None:
-            return native_virtual_thread_call
         native_subprocess_call = self._emit_native_subprocess_call(expr)
         if native_subprocess_call is not None:
             return native_subprocess_call
         native_shutil_call = self._emit_native_shutil_call(expr)
         if native_shutil_call is not None:
             return native_shutil_call
+        native_tempfile_call = self._emit_native_tempfile_call(expr)
+        if native_tempfile_call is not None:
+            return native_tempfile_call
         native_shlex_call = self._emit_native_shlex_call(expr)
         if native_shlex_call is not None:
             return native_shlex_call
@@ -963,16 +1347,7 @@ class MethodCallExpressionLoweringMixin:
                     kwargs=expr.kwargs,
                     operand_order=expr.operand_order,
                 )
-            cpy_gv = getattr(self, "_cpy_module_env", {}).get(attr.obj.ident)
-            if cpy_gv is not None:
-                return self._emit_cpy_method_call_src(
-                    self.builder.load(cpy_gv, name=self._fresh("cpy.mod")),
-                    attr.name,
-                    expr.args,
-                    kwargs=expr.kwargs,
-                    operand_order=expr.operand_order,
-                )
-            if getattr(self, "_cpy_env_flags", {}).get(attr.obj.ident, False):
+            if self._cpy_env_flags.get(attr.obj.ident, False):
                 if attr.name in _STR_METHOD_NATIVE:
                     native = self._maybe_emit_str_method_via_dyn(expr)
                     if native is not None:
@@ -984,38 +1359,10 @@ class MethodCallExpressionLoweringMixin:
                     kwargs=expr.kwargs,
                     operand_order=expr.operand_order,
                 )
-        if isinstance(attr.obj, Attr):
-            # Evaluate the chain eagerly; if the result was tagged as a
-            # CPython value (e.g. ``os.path``), dispatch there.
-            chain_val = self._emit_expr(attr.obj)
-            if chain_val in getattr(self, "_cpy_values", ()):
-                return self._emit_cpy_method_call_src(
-                    chain_val,
-                    attr.name,
-                    expr.args,
-                    kwargs=expr.kwargs,
-                    operand_order=expr.operand_order,
-                )
         # ``super(...)`` is recognised below (Case 0) before anything reads
         # its value: a receiver-type guess keyed on the method name
         # (``super().count()`` as ``str.count``) would evaluate builtin super.
         super_receiver = self._is_method_super_call(attr.obj)
-        if (
-            attr.name == "strftime" and len(expr.args) == 1 and not expr.kwargs
-            and not super_receiver
-        ):
-            # Native datetime/time-like ``obj.strftime(fmt)`` for values whose
-            # concrete class is not visible at the call site (for example a
-            # py_stdlib cross-module classmethod result). Evaluate the receiver
-            # for side effects, then delegate formatting to the runtime clock.
-            self._emit_as_object(attr.obj)
-            result = self.builder.call(
-                self.runtime["py_time_strftime"],
-                [self._emit_as_object(expr.args[0])],
-                name=self._fresh("dyn.strftime"),
-            )
-            self._emit_post_call_err_check(expr.span)
-            return result
         if isinstance(attr.obj, Call) and not super_receiver:
             # A method call on a CPython-call RESULT (e.g.
             # ``numpy.arange(10).sum()``): the result is a real CPython object,
@@ -1026,16 +1373,12 @@ class MethodCallExpressionLoweringMixin:
             # the cpy call STRUCTURALLY (callable is a CPython-module attribute)
             # so a non-matching ``Call`` receiver is not pre-emitted (avoids
             # double-evaluating/calling it in the native path); the cpy path
-            # emits the receiver exactly once. Inert in no-libpython mode (no
-            # CPython modules => never matches => bootstrap unaffected).
+            # emits the receiver exactly once.
             cfunc = attr.obj.func
             if (
                 isinstance(cfunc, Attr)
                 and isinstance(cfunc.obj, Name)
-                and (
-                    cfunc.obj.ident in getattr(self, "_cpy_module_env", {})
-                    or getattr(self, "_cpy_env_flags", {}).get(cfunc.obj.ident, False)
-                )
+                and self._cpy_env_flags.get(cfunc.obj.ident, False)
             ):
                 return self._emit_cpy_method_call_src(
                     self._emit_expr(attr.obj),
@@ -1207,12 +1550,15 @@ class MethodCallExpressionLoweringMixin:
                 # metaclass subclass is ``type.__new__``.  Builtin ``type``
                 # has no ClassInfo entry, so the ordinary super lookup below
                 # cannot resolve it and historically returned NULL.  Route
-                # the foreign builtin base through the same native class
-                # constructor used for an explicit ``type.__new__`` call.
-                return self._emit_owned_dynamic_type_constructor(expr, expr.args[1:4])
+                # the builtin base through the same native class constructor
+                # used for an explicit ``type.__new__`` call, which records
+                # ``mcls`` as the new class's metaclass.
+                return self._emit_owned_dynamic_type_constructor(
+                    expr, expr.args[0:4], "py_type_new_from_objects",
+                )
             if (from_class is not None and attr.name == "__new__"
-                    and self._class_has_tuple_base(from_class)):
-                return self._emit_tuple_super_new_slots(expr, from_class, super_args)
+                    and self._class_has_runtime_new_base(from_class)):
+                return self._emit_runtime_super_new_slots(expr, from_class, super_args)
             if from_class is not None and attr.name == "__new__":
                 # Follow a single-inheritance chain until either a user class
                 # actually defines ``__new__`` or the chain reaches builtin
@@ -1429,6 +1775,14 @@ class MethodCallExpressionLoweringMixin:
                             expr, from_class, super_args, base,
                         )
                     if base == "object" and not super_args and not expr.args and not expr.kwargs:
+                        return self._emit_none_literal()
+                    if (base == "type" and len(expr.args) in (1, 3) and not expr.kwargs
+                            and not self._has_starred_unpack(expr.args)):
+                        # type.__init__(cls, name, bases, ns) only checks
+                        # its arity; the class is complete after __new__.
+                        for argument in expr.args:
+                            value = self._emit_as_object(argument)
+                            self._gc_release_if_owned(value, argument)
                         return self._emit_none_literal()
                     if base == "object" or self._super_mro_is_runtime_complete(from_class):
                         # Every base is in the run-time MRO, which ends at
@@ -1876,6 +2230,13 @@ class MethodCallExpressionLoweringMixin:
                             park_expr=expr,
                         )
 
+        # A name bound to a class object (``Alias = MyClass``, or a local
+        # ``cls = MyClass``) is not an instance, although inference gives it
+        # the class's type. Its attribute is the class's own, looked up when
+        # the call runs: ``Alias.method(obj)`` passes ``obj`` itself.
+        if isinstance(attr.obj, Name) and self._name_holds_class_object(attr.obj.ident):
+            return self._emit_method_call_fallback(expr, attr)
+
         # Case 3: ``other_obj.method(...)`` — first try the class hint
         # recorded at assignment time, walking up the MRO of that
         # class for the first definition of the method. Fall back to
@@ -1986,7 +2347,11 @@ class MethodCallExpressionLoweringMixin:
                     )
                 kind = info.method_kinds.get(attr.name, "instance")
                 if kind == "static":
-                    self._emit_expr(attr.obj)
+                    # Attribute evaluation still runs for a static method,
+                    # but the resulting instance is not a bound argument.
+                    receiver = self._emit_expr(attr.obj)
+                    if self._method_receiver_is_owned(attr.obj, receiver):
+                        self._gc_release(receiver)
                     method_fn = info.methods[attr.name]
                     return self._emit_static_method_call(
                         method_fn,
@@ -2092,6 +2457,20 @@ class MethodCallExpressionLoweringMixin:
                 obj_ty_for_guard = None
             elif isinstance(obj_ty_for_guard, DynType):
                 obj_ty_for_guard = None
+            elif receiver_hint is None and _class_type_like(obj_ty_for_guard) is not None:
+                # The receiver's static type names a class this module does
+                # not lower, such as an imported class in a one-module
+                # library compile. Another class declaring the same method
+                # name is not its class; the attribute is looked up on the
+                # receiver's run-time type.
+                return self._emit_callable_attribute_call(
+                    attr.obj,
+                    attr.name,
+                    expr.args,
+                    expr.kwargs,
+                    expr.span,
+                    call_expr=expr,
+                )
             else:
                 obj_ty_for_guard = "ok"
             if (
@@ -2155,24 +2534,15 @@ class MethodCallExpressionLoweringMixin:
                         receiver_expr=receiver_expr,
                     )
 
-        if (
-            attr.name in ("__init__", "__new__")
-            and isinstance(attr.obj, Name)
-            and attr.obj.ident in getattr(self, "_module_globals", {})
-            and self.env_class_hint.get(attr.obj.ident) is None
-            and attr.obj.ident not in self.class_lowering.classes
-        ):
-            return self._emit_none_literal()
-
         return self._emit_method_call_fallback(expr, attr)
 
     def _super_mro_is_runtime_complete(self, info):
         """Whether every base of ``info`` is an entry of its run-time MRO.
 
-        User classes, ``object``, ``str``, ``tuple`` and the builtin
-        exceptions are MRO entries; another builtin base (``list``, ``set``,
-        ...) is dropped from the native class, so a super() lookup would skip
-        its namespace.
+        User classes, ``object``, ``str``, ``tuple``, ``list``, ``set`` and
+        the builtin exceptions are MRO entries (list and set answer from their
+        native namespaces); another builtin base is not, so a super() lookup
+        would skip its namespace.
         """
         if info is None:
             return False
@@ -2191,7 +2561,8 @@ class MethodCallExpressionLoweringMixin:
                 parent = self.class_lowering.classes.get(name)
                 if parent is not None:
                     pending.append(parent)
-                elif name not in ("object", "str", "tuple") and builtin_exc_tag_or_missing(name) < 0:
+                elif (name not in ("object", "str", "tuple", "list", "set")
+                        and builtin_exc_tag_or_missing(name) < 0):
                     return False
         return True
 
@@ -2219,10 +2590,23 @@ class MethodCallExpressionLoweringMixin:
                 continue
             if name == "dict" or name == "object":
                 return name
+            if name == "type" and not self._iterator_builtin_is_shadowed(name):
+                return name
             if builtin_exc_tag_or_missing(name) >= 0:
                 return "BaseException"
             return None
         return None
+
+    def _name_holds_class_object(self, ident) -> bool:
+        """Whether ``ident`` names a class object other than a class
+        statement's own name, which ``ClassName.method(...)`` handles."""
+        if ident in self.class_lowering.classes:
+            return False
+        if getattr(self, "env_class_object_hint", {}).get(ident) is not None:
+            return True
+        if self.current_func_def is not None and ident in self.env:
+            return False
+        return self._resolve_class_alias(ident) in self.class_lowering.classes
 
     def _is_method_super_call(self, expr) -> bool:
         """Whether ``expr`` is ``super()`` or ``super(T, obj)`` in a method."""
@@ -2231,6 +2615,7 @@ class MethodCallExpressionLoweringMixin:
             and isinstance(expr, Call)
             and isinstance(expr.func, Name)
             and expr.func.ident == "super"
+            and not builtin_call_is_rebound(self, expr)
             and len(expr.args) in (0, 2)
             and not expr.kwargs
         )
@@ -2446,13 +2831,17 @@ class MethodCallExpressionLoweringMixin:
         return self._emit_none_literal()
 
 
-    def _class_has_tuple_base(self, info):
-        from pcc.frontends.python.pipeline_exports import annotation_module_bindings
+    def _class_has_runtime_new_base(self, info):
+        """Whether ``info`` derives from builtin tuple, int or float, whose
+        type objects carry a native ``__new__`` the run-time MRO finds."""
+        from pcc.frontends.python.pipeline_exports import _codegen_annotation_module_bindings
 
         # Method bodies can be emitted before runtime import statements have
         # populated value aliases. Reuse the existing source-verified import
         # binding analysis; unknown/rebound globals stay conservative.
-        bindings = annotation_module_bindings(self.ast_module)
+        bindings = _codegen_annotation_module_bindings(
+            self.ast_module, self._annotation_module_bindings_cache
+        )
         pending = [info]
         seen = set()
         while pending:
@@ -2465,12 +2854,12 @@ class MethodCallExpressionLoweringMixin:
                 parent = self.class_lowering.classes.get(name)
                 if parent is not None:
                     pending.append(parent)
-                elif (self._native_builtin_value_for_name(base) == "builtins.tuple"
-                        or bindings.get(base) == "builtins.tuple"):
+                elif (self._native_builtin_value_for_name(base) in _RUNTIME_NEW_BASES
+                        or bindings.get(base) in _RUNTIME_NEW_BASES):
                     return True
         return False
 
-    def _emit_tuple_super_new_slots(self, expr, from_class, super_args):
+    def _emit_runtime_super_new_slots(self, expr, from_class, super_args):
         fd = getattr(self, "current_func_def", None)
         if not super_args and (fd is None or not fd.args):
             raise L1CodegenError("super() allocator has no receiver parameter")

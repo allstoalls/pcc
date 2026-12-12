@@ -1,0 +1,684 @@
+# Owned C++ frontend
+
+The target is complete C++17 and its required standard-library/runtime surface,
+with NumPy 2.4.4 as the first real integration corpus. A parser is only the first
+step: semantic analysis, object lifetime, ABI lowering and execution must be
+implemented and independently tested. The target chain must not invoke an
+external C/C++ compiler, Clang/LLVM, host Python or libpython.
+
+## Entry points and current boundary
+
+The public driver selects the owned C++ frontend for `.cc`, `.cpp`, `.cxx`,
+`.c++` and `.C` translation-unit names. For example:
+
+```sh
+pcc example.cpp --emit-obj example.o --no-cache
+pcc example.cpp --emit-llvm example.ll --no-cache
+```
+
+C++ source uses the owned preprocessor with `__cplusplus=201703L`, without C
+extension cleanup or the fake C standard headers. Conditional preprocessing
+preserves C++ boolean/alternative tokens and 64-bit intmax/uintmax signedness,
+including ternary arm conversions and exact integer division. Unsupported or
+undefined live operations diagnose. The default C preprocessor behavior is
+unchanged. Explicit include paths and
+`--cpp-arg=-std=c++17` are supported; other dialects and missing library features
+fail explicitly. Unsupported C++ is never retried with the C parser.
+`pcc.frontends.cpp.CppParser().parse(source, filename)` remains available for
+frontend development. Existing C passes, code generation and owned emitters are
+reused. C++ source participates in compilation-cache content identity.
+
+Physical line endings follow N4659 [lex.phases]/1: LF, CRLF and lone CR each
+denote one newline. The C++ parser maps these to LF in its private lexer input,
+matching the owned preprocessor, without changing the original source or its
+receipt hash. Direct-parser line/column diagnostics count physical lines and
+characters within each line (or honor supplied `#line` markers); ordinary
+quoted literals cannot contain unescaped physical newlines. Unicode
+line/paragraph separators are not physical newline aliases.
+Macro expansion and phase-2 splicing (including continued line comments and
+split tokens) remain owned by `preprocess_cpp`; the direct parser development
+entrypoint is not a replacement for that preprocessing pipeline.
+
+The public CLI object-emission tests execute those exact objects using the owned
+ELF linker and an ABI startup observer, then compare with an explicit G++17
+reference. File dependencies use the same owned preprocessor and C++ semantic
+main discovery, without C's system-preprocessor/regex fallback. Mixed-language
+and directory dependencies of a C++ input are explicitly rejected until owned
+discovery is implemented. These are
+host-compiler tests, not native pcc1 or full-runtime final
+link/run qualification. Final linking still uses the existing runtime archive
+requirements. Directory collection, make-derived C++ projects, complete C++17
+and the complete NumPy build remain open; scalar entry routing does not establish
+those capabilities.
+
+Cross-target callers must give `CppParser(target_triple=...)` the same target as
+the C generator's pass context; do not infer the target's scalar model from the
+Python host.
+
+The first implementation is independent recursive descent with an operator
+precedence expression parser. It reuses PCC's native C lexer for the accepted
+token spellings, but does not use the C LALR parser. Identifiers are buffered
+without typedef classification; `Scope` resolves their type/value role when
+consumed. `T(a);` is recognized tentatively as a declaration only when lookup
+finds a type; speculation restores the token cursor and makes no declarations.
+A local value hides an outer type, including in function parameter scopes.
+
+Named declarators now share a recursive syntax component. The public frontend
+admits redundant grouping around scalar, function, parameter and typedef names,
+without changing lookup or overload identity. The richer syntax model retains
+pointer/reference/array/function chunks, per-level cv qualifiers, qualified-name
+segments and callback payloads. Those are syntax records, **not** permission to
+erase reference/array/lifetime semantics. The public semantic gate now admits
+single-level builtin object pointers and free-function chunks; the separate
+`parse_plain_name` reader remains scalar-name-only. Six grouped-name programs, including
+a two-translation-unit case, have host-owned emitted execution and separate
+G++17 byte-oracle tests; this is not a native C++ driver qualification.
+
+Currently accepted semantics are deliberately narrow: arithmetic/builtin-pointer free functions,
+arithmetic/void/pointer aliases, prototypes, single-object block declarations, nested lexical
+blocks, scalar arithmetic/comparison/logical operators, direct calls, returns,
+if/else and while with break/continue. Types keep canonical C++ identity
+and rank, even when `long` and `long long` have the same storage width. Target
+width/signedness and ordinary integer-literal candidates reuse the owned C ABI.
+By-value arithmetic overloads use per-argument standard-conversion ranks, not a
+sum of costs; unresolved or ambiguous calls fail before lowering. Selected calls,
+initializers, assignments, returns and arithmetic operands carry explicit C AST
+conversions. The builtin-pointer increment below adds its own conversion and
+qualification rules. Reference, user-defined and full template overload rules
+remain unimplemented, not silently approximated by the arithmetic/pointer slice.
+
+Single-level pointers to the implemented arithmetic types or cv void now retain
+structural pointee identity. `const` on the object and `const` on its pointee are
+separate: assignments cannot write through a const pointee or reseat a const
+pointer. Top-level parameter const is ignored for function identity but retained
+inside the function body. Address-of and indirection preserve lvalue type;
+pointer initialization, assignment, parameters and returns use checked C AST
+pointer types and explicit conversions. `nullptr` and zero-valued integer
+**literals** are null pointer constants; arbitrary zero-valued expressions and
+`false` are not. Contextual/direct-initialization of bool from nullptr remains
+distinct from disallowed implicit copy-initialization and argument conversion.
+Pointer equality, object-to-void conversions, const addition and pointer-to-bool
+are supported; const removal and implicit void-to-object conversions diagnose.
+Overload ordering retains qualification and pointer-to-bool tie-breaks, not just
+numeric conversion ranks. Null conversions to differently qualified pointer
+types remain indistinguishable. Repeated pointer parameter types use Itanium
+substitutions, checked independently against G++17's exported names.
+
+C++17 assignment sequences the RHS before the LHS. Computed lvalues lower to an
+owned statement-expression containing one converted RHS temporary and one LHS
+evaluation; C's existing assignment policy is unchanged. Assignment result
+values are supported, while uses requiring the result's C++ lvalue category,
+compound assignment, pointer arithmetic/order, multilevel/function/member
+pointers, volatile access, references, arrays, pointer type-pattern/deduction
+overload sets were outside that pointer increment. Bounded complete-object
+construction and normal-exit destruction are now described below; allocation
+and unmodeled lifetime paths still fail explicitly. These increment boundaries
+do not reduce the C++17 goal.
+
+The function-template increment admits deduced, by-value arithmetic type
+parameters. A template retains `TypeParameter` identities, a structured `Pattern`
+body, and definition-point name/candidate bindings; it is not source text to
+reparse or a C AST with `T` replaced by `int`. Only a selected, successfully
+substituted instance is checked through the same conversion/operator/call Sema
+and lowered into existing C nodes. Repeated calls reuse one instance. A selected
+body error is an error, not permission to fall back to a worse overload.
+Non-template functions win equal conversion sequences; more general template
+partial ordering and ADL-only dependent calls still fail explicitly.
+
+Scalar comparison/equality/logical results retain C++ `bool` identity rather
+than inheriting C's `int` result type. Lowering inserts explicit `_Bool` casts
+and reuses the C generator's short-circuit branch nodes, not an eager helper
+call. Shift operands undergo independent integral promotions. `if`/`else` and
+`while` conditions are contextually converted to bool, and unbraced substatements
+have their own lexical scopes. Templates retain these statements as patterns
+and re-check them after substitution. Condition declarations, init-statements,
+`if constexpr`, remaining loop forms and switch remain unsupported. This does
+not itself introduce object cleanup; the normal-exit lifetime owner described
+below now inserts supported complete-object cleanup at branches and returns.
+
+The void/return increment admits void free-function results, explicit discarded
+expressions and `return;` / `return void_expression;`. A sole unnamed `void`
+parameter (including an alias) denotes an empty signature; named or additional
+void parameters are errors, never removed to make a call fit. Void objects and
+value-consuming uses of void expressions are rejected before C lowering.
+Template return checks are repeated after substitution. A selected invalid body
+cannot fall back to a worse overload. Returned calls and explicit-discard child
+expressions remain in the C AST, so their effects are evaluated before return
+or statement completion; no lifetime semantics are erased by this scalar slice.
+
+The emitted fundamental template signatures use Itanium parameter identities
+and substitutions, including the dependent return type. Weak/COMDAT ODR
+publication is **not** implemented: two translation units instantiating the
+same function currently fail at the owned linker's duplicate strong symbol
+check. The corresponding G++17 reference succeeds; a reference-only pass is not
+owned multi-TU template support. No candidate is silently deleted and no
+specialization is silently made TU-local to conceal that missing ABI behavior.
+
+Extended `long double` value/call ABI lowering is still missing on targets whose
+format exceeds binary64. An executed x86-64 test retaining a `long double`
+overload failed in the owned backend (x86_fp80 storage exists, argument ABI does
+not). The frontend now diagnoses this at the source instead of deleting that
+candidate or treating it as `double`. A negative test is not long-double support.
+
+Fundamental free-function
+names use their Itanium encoding; this is not an implementation of all Itanium
+ABI rules or MSVC ABI. `main` has its C++ fallthrough-zero and no-use rules.
+
+Every accepted name is resolved before constructing existing `c_ast` nodes.
+The lowering test feeds those nodes to the actual `CCodeGenerator` and owned
+`pcc.ir.ir.Module`. This preserves the C frontend's ABI, arithmetic and backend
+implementation rather than introducing a second code generator. No source text
+is stripped or emitted as Python/C to simulate missing language semantics.
+
+## Remaining language and library requirements
+
+The experimental entry fails explicitly at unimplemented constructs. In
+particular, none of these are implemented merely by accepting their syntax:
+
+| Area | Required work before admission |
+| --- | --- |
+| Types and names | Remaining fundamental types/literals, extended long-double values/call ABI, volatile, multilevel pointers/references/arrays, remaining recursive declarators, namespaces, qualified/dependent lookup, using declarations, ADL and access checks |
+| Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
+| Functions | Remaining overload conversions and tie-breaks, defaults, operators, function/member pointers, linkage and complete target ABI |
+| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, parameter packs, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
+| Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
+| Exceptions | Throw/catch matching, unwind cleanup, rethrow and noexcept; never erase handlers or destructors |
+| Statements | Remaining control flow, lambdas, captures, structured bindings and statement attributes |
+| Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
+| Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
+
+Rich C++ nodes must retain semantic identity until these decisions are resolved.
+References, `this`, template instances, virtual dispatch and cleanup then lower
+to the existing C AST/IR/backend. They must not be implemented by deleting
+tokens or borrowing Python garbage collection semantics.
+
+## Evidence and reference discipline
+
+`test_cpp_pointers.py` checks pointer identity, diagnostics and C AST lowering;
+`test_cpp_pointer_execution.py` executes 25 pointer/const/sequencing programs
+and one separate-translation-unit program twice through the host-owned
+C++ frontend, C generator, self object emitter and ELF linker, comparing exact
+stdout bytes, status and stderr against an explicit G++17 oracle. Ordinary
+checks compare repeated IR/object/executable bytes and prevent unsupported
+semantics from reaching object emission. A separate ABI test compares owned
+object exports with G++17 assembly exports, and two public-driver cases execute
+the actual `--emit-obj` artifacts. This is not native pcc1, bootstrap fixed-point,
+standard-library or NumPy build qualification.
+
+One deliberately separate owned execution test covers `!nullptr`. N4659
+[`[expr.unary.op]/9`](https://timsong-cpp.github.io/cppwp/n4659/expr.unary.op),
+[`[conv]/4`](https://timsong-cpp.github.io/cppwp/n4659/conv) and
+[`[conv.bool]/1`](https://timsong-cpp.github.io/cppwp/n4659/conv.bool) require
+contextual bool conversion, tested as direct-initialization. G++14.2 with
+`-std=c++17 -pedantic-errors -O0` instead rejects unary `!nullptr` while accepting
+`if(nullptr)`, `bool(nullptr)` and `nullptr || false`; GCC's
+[PR c++/123087 fix](https://gcc.gnu.org/pipermail/gcc-patches/2026-March/711221.html)
+documents that discrepancy. This owned-only case is not counted as G++ agreement
+and the target semantics are not weakened to copy that diagnostic.
+
+`tests/cpp/test_cpp_frontend.py`, `test_cpp_overload.py` and
+`test_cpp_templates.py` are host-development parser/Sema/C-lowering tests.
+They exercise actual selected calls, instantiated bodies and conversion
+instructions in the existing C generator, not only declarations. Six template
+programs separately passed host-owned ELF execution (twice each) and an explicit
+G++17 byte/status/stderr oracle, including definition-point overload lookup and
+post-instantiation arithmetic promotion. These do not prove the public pcc1 C++
+driver or complete template semantics.
+
+`test_cpp_void.py` adds 20 host-development checks for void signatures,
+parameter-list normalization, return diagnostics, dependent instantiation and
+actual C IR containing the retained call followed by `ret void`. Eight new
+void programs also passed actual host-owned ELF execution and separate G++17
+byte/status/stderr comparison. A generic test-only ABI observer records call
+count and value, proving returned void calls execute exactly once and early
+`return;` does not execute subsequent calls. The helper implements only the
+external observation API, not C++ return semantics; the source body still goes
+through PCC's parser/Sema/C generator and owned object/link path.
+`native_void_probe.py` is a changed-shape native parser gate, but has not yet
+been run with pcc1. The earlier successful native probes do not qualify this
+newer closure.
+
+`test_cpp_control_flow.py` adds 19 host parser/Sema/C-IR checks for C++ bool
+overload selection, operator precedence, short-circuit C nodes, lexical scopes,
+loop exits and instantiated control flow. `native_control_probe.py` covers the
+changed parser/model shape, but has not yet been run with pcc1; host test results
+must not be relabeled as native parser or C++ execution qualification.
+
+The first parser at `287bc4a` was also compiled and executed with the restored
+Linux x86-64 Stage1 `pcc1` from `bf8c03e`. The bounded run used that compiler's
+real matching runtime archive/source provenance, an empty target `PATH`, no
+libpython, and owned object/link settings. Compilation took 208.9 seconds with
+925 MB peak tree RSS; the emitted static ELF printed exactly
+`cpp-scope-ok\n_Z3addii\n`. The essential commands, with `PCC1` and `OUT` pointing
+to that compiler and an isolated output directory, are:
+
+```sh
+"$PCC1" tests/cpp/native_parser_probe.py -o "$OUT/parser-probe" \
+  --backend self --python-libpython off
+"$OUT/parser-probe"
+```
+
+Set `PCC_RUNTIME_ARCHIVE`, `PCC_RUNTIME_DIR`, `PCC_SOURCE_ROOT` and `PCC_REPO_ROOT`
+to the matching **compiler** artifacts/source, not a fabricated runtime stamp or
+the changed program's source identity. Keep the original compile/run/tree-RSS
+bounds (300 seconds / 30 seconds / 4 GiB). This proves native execution of that
+new parser closure, not that the old compiler contains the new C++ frontend.
+
+`tests/cpp/native_overload_probe.py` is a separate changed-shape gate for the new
+overload selection, conversion ASTs and ambiguity diagnostic. This increment's
+probe also passed with that bf8 Stage1/compiler-runtime pair and the same owned
+settings/bounds: 259.9 seconds compilation, 929 MB peak tree RSS, then an executed
+ELF producing exactly `cpp-overload-ok\n_Z1fi\n_Z1fd\n_Z1fx\nambiguous-rejected\n`.
+It checks integral and floating promotions, distinct long-long identity,
+target-aware arithmetic types, and rejection of incomparable overloads. Use the
+same commands above with `native_overload_probe.py` for this changed-shape gate.
+
+Running either probe under CPython does not qualify a native path. Neither probe
+compiles the parsed C++ program, and neither is a pcc1→pcc2→pcc3 fixed point.
+Separately, five arithmetic-overload programs were compiled by the host frontend
+through the owned C generator/object emitter/ELF linker, executed twice each,
+and matched a separately invoked G++17 oracle in output bytes, status and stderr.
+That is host-compiler/owned-target execution, not a pcc1 C++ compilation claim.
+Complete C++17, the standard library and the owned NumPy build remain unqualified.
+
+The first combined `native_template_probe.py` attempt, with one frontend
+worker, reached its 300-second compile deadline before producing an ELF.
+That failed attempt remains distinct: no template native execution occurred in
+it, and generated object files do not change the result.
+
+A separately authorized **two-frontend-worker** configuration then compiled the
+reviewed template/declarator closure in 255.2 seconds with 1.60 GB peak tree RSS.
+Its static ELF ran in 0.204 seconds and produced the exact expected selected
+`tag(long)`, distinct `twice<int>`/`twice<double>`, selected-body-error and
+declarator-shape observations. The same bf8 Stage1 compiler/runtime, original
+300-second compile / 30-second run / 4-GiB bounds, no-cache settings and owned
+chain were retained; only `PCC_PY_FRONTEND_JOBS=2` was selected, while
+`PCC_SELF_BACKEND_JOBS=1` prevented nested parallelism. Source identities were
+stable during this run. The reviewed source differs from the failed attempt
+only in a parser docstring and import wrapping, so this is a scheduling
+configuration validation, not an algorithm improvement or strict same-source
+speed comparison. It qualifies native execution of this parser/model closure,
+not native compilation of the parsed C++ TU, the public CLI or a fixed point.
+
+Both attempts used the strengthened process-name watchdog from `c62f3f36`.
+Its sampling checks are an ownership guard, not an exhaustive audit of every
+possible exec event. No wall-clock/RSS bound was widened. Later void/control-flow
+increments require their own changed-shape native validation.
+
+External C++ compilers may be explicit, separate reference oracles. Acceptance
+compares outputs as bytes, exit status and diagnostics, then grows through real
+translation units. Successful parsing, emitted Python passing `compile()`, or
+declaring a template without executing overload/instantiation semantics does
+not establish C++17 conformance or NumPy support.
+
+For development-only corpus reconnaissance, the optional external LibClang
+inventory is separate from the owned chain:
+
+```sh
+uv run python scripts/cpp_feature_inventory.py --libclang /path/to/libclang.so \
+  --source /path/to/unit.cpp --output /tmp/features.json -- -x c++ -std=c++17
+```
+
+Pass the real include/generated-header options after `--`. The first NumPy 2.4.4
+source-level superset inventory yielded 25 partial units because generated
+headers were unavailable. A later explicitly external Linux development
+configuration generated the real headers and selected 131 objects for
+`_multiarray_umath` (110 C and 21 C++). Adding the production FFT/linalg inputs
+gave 23 C++ units; all 23 then parsed with LibClang19. This configuration-specific
+observation is not the entire NumPy build or evidence of PCC semantic support.
+AST feature counts remain observations, not instantiated-template counts or a
+complete requirement list. `parsed`, `partial` and `unavailable` stay distinct;
+the inventory/oracle dependencies do not enter the owned target chain.
+
+Reference designs consulted (no third-party source copied in this increment):
+
+- [Clang internals](https://clang.llvm.org/docs/InternalsManual.html),
+  [tentative parsing](https://github.com/llvm/llvm-project/blob/main/clang/lib/Parse/ParseTentative.cpp)
+  and [Sema lookup](https://github.com/llvm/llvm-project/blob/main/clang/lib/Sema/SemaLookup.cpp):
+  keep parsing/name lookup coordinated and semantic lowering separate. Any
+  later source port needs pinned provenance, notices and Apache-2.0 WITH
+  LLVM-exception license compliance, not a runtime dependency on Clang.
+- [Clang 20.1.3 overload comparison](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaOverload.cpp#L10532-L10578)
+  and [best viable function validation](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaOverload.cpp#L10898-L10947),
+  alongside its [overload-call regressions](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/test/SemaCXX/overload-call.cpp),
+  are references for candidate viability, per-argument ordering and ambiguity.
+  This implementation and its regressions are independently authored; it does
+  not port the remainder of Clang's conversion/template machinery by implication.
+- [Clang type-parameter deduction](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaTemplateDeduction.cpp#L1639-L1744)
+  and [function-body instantiation](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaTemplateInstantiateDecl.cpp#L5279-L5336)
+  distinguish consistent type substitution from body checking. The present
+  by-value scalar pattern/instance implementation is not a port of their full
+  dependent-language machinery. [Itanium template parameter mangling](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangle.template-param)
+  is a separate ABI requirement; scalar storage equality does not erase template
+  parameter identity in a specialization's name.
+- TagStack's TAG grammar is a syntax checklist; its expression traversal,
+  cleanup model and native differential-test structure are design references.
+  Its permissive legacy Python text transformations are not C++ semantics.
+  PCC already owns target-aware scalar layout/conversion rules; do not copy a
+  fixed LP64 type table over them.
+- [cxxheaderparser declarators](https://github.com/robotpy/cxxheaderparser/blob/f2759fb6bd8723d70f7fdd99c6d145350f302f45/cxxheaderparser/parser.py#L2763-L2909)
+  and bounded streams are useful references, but declaration extraction drops
+  function bodies and is not semantic analysis. Source licensing and test
+  provenance differ; regressions here are independently authored.
+
+The void return checks were independently implemented after consulting
+[Clang's `BuildReturnStmt`](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaStmt.cpp#L3995-L4075).
+That reference distinguishes dependent checks, void return expressions and
+missing values; no Clang source is copied or called by the owned frontend.
+
+The scalar control-flow slice was also checked against Clang's independently
+implemented [shift operand promotions](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaExpr.cpp#L11515-L11575)
+and [logical operand checks](https://github.com/llvm/llvm-project/blob/923a5c4f83d2b3675bb88e9fe441daeaa4d69488/clang/lib/Sema/SemaExpr.cpp#L13169-L13298).
+The C++ bool projection and lazy evaluation are implemented in PCC's existing
+C AST/IR path; no Clang runtime dependency or copied implementation is added.
+
+### Non-inline static member function boundary
+
+Static member declarations and out-of-class bodies use the same nominal class
+scope, access checks, explicit-parameter overload resolution and Itanium name
+encoding as ordinary members. They have no implicit object ABI parameter and
+cannot use `this` or unqualified non-static members without an object. Calls
+through a class-qualified name need no object; object-qualified calls preserve
+the base expression's effects before evaluating arguments without reading the
+class value. A dot base whose discarded evaluation has not been modeled remains
+an explicit capability error.
+
+The first static-function slice admits homogeneous static overload sets.
+Same-signature static/non-static declarations are invalid; distinct-signature
+mixed overload sets remain explicitly unsupported pending implicit-object
+ranking. In-class inline bodies, member templates, static data, function
+pointers and their ODR/lifetime requirements are not implied by this slice.
+The original TinyXML2 `XMLUtil` static declaration shapes are useful focused
+inputs, but their admission is not compilation of TinyXML2's original header,
+translation unit, inline definitions or project.
+
+The authored ordinary and execution/reference cases are in
+`test_cpp_static_members.py` and `test_cpp_static_member_execution.py`.
+They distinguish no-object ABI, class access/lookup, effects ordering and
+cross-translation-unit calls. The rules follow C++17 N4659
+[class.static](https://timsong-cpp.github.io/cppwp/n4659/class.static),
+[class.static.mfct](https://timsong-cpp.github.io/cppwp/n4659/class.static.mfct)
+and [over.load](https://timsong-cpp.github.io/cppwp/n4659/over.load).
+
+
+### Complete-object construction and normal-exit destruction
+
+Non-inline constructor declarations and out-of-class definitions now lower to
+complete-object C1 entry points using the existing class layout and explicit
+`this` ABI. Automatic direct/default construction initializes scalar/pointer
+fields in declaration order, irrespective of mem-initializer spelling order.
+Explicit empty member initializers value-initialize; omitted scalar members
+remain indeterminate, never receive invented zero stores. Const member
+initialization is distinct from a later assignment. Default member initializers,
+copy/list construction, arrays, bases, delegation and nontrivial subobjects are
+not included in this published boundary.
+
+Non-inline destructor declarations and out-of-class definitions lower to D1.
+Completed automatic objects are registered in lexical lifetime scopes, including
+implicit single-statement scopes. Fallthrough, return, break and continue clean
+up in reverse construction order; return-value conversion and capture happen
+before destructor effects. A for-init object survives continue and is destroyed
+once on loop exit. Switch entry cannot bypass initialization. This is normal
+structured exit only, not exception unwinding, noexcept support, delete/D0,
+base/D2, virtual dispatch, temporary materialization or inline/COMDAT ownership.
+Unsupported lifetime paths fail before emission rather than lose cleanup.
+
+`constructors.py`, `destructors.py` and `lifetimes.py` own these rules and reuse
+the C AST/control backend. Ordinary and same-original G++17 execution pairs live
+in `test_cpp_constructors.py`, `test_cpp_constructor_execution.py`,
+`test_cpp_destructors.py` and `test_cpp_destructor_execution.py`; two-TU tests
+exercise actual C1/D1 linkage. These host-pcc0 results do not qualify native
+pcc1, full bootstrap, the five collectors, NumPy or unmodified TinyXML2. Its
+in-class constructor/method bodies still require genuine inline/ODR support.
+Rules follow N4659 [class.base.init], [class.dtor], [stmt.jump] and [stmt.return].
+
+### Qualified namespace function declarations
+
+An already-declared non-template namespace function can be defined or
+redeclared through an explicit namespace qualifier, including namespace aliases
+and a unique inline-namespace owner. The return type is looked up before the
+qualified name in the lexical declaration context; parameters, defaults and the
+body use the function's namespace. Definitions preserve the existing canonical
+overload, C/C++ language linkage, default-argument union and mangled name.
+Using-directives may locate a namespace qualifier but do not authorize defining
+an imported function as a member of another namespace. A new overload cannot be
+introduced by a qualified definition.
+
+The CI obligations in `test_cpp_qualified_namespace_functions.py` include the
+unchanged former unsupported original, two translation units, independent
+argument-slot checks and same-original G++17 comparisons. Namespace-object
+definitions, grouped qualified declarators and overload sets spread across
+multiple inline namespace owners remain explicit boundaries. No local test
+execution or whole-project acceptance is claimed by these source additions.
+Rules: N4659 [namespace.memdef]/2, [namespace.qual]/7 and [basic.lookup.qual]/3.
+
+
+### Declaration-only constexpr templates in the owned <new>
+
+The C++17 [dcl.constexpr], [except.spec], [temp] and [new.syn] declaration
+subset preserves the canonical `constexpr` and nonthrowing function
+contract for a single-type-parameter, declaration-only `T*(T*)`. It
+does not emit or supply a `std::launder` body. Invocation, definitions
+and constant evaluation remain explicitly gated. A Linux pcc0 program
+including the unchanged header matches the separately compiled g++
+reference; this is not native pcc1 or TinyXML2 project acceptance.
+
+
+### Namespace-scope static functions
+
+N4659 [basic.link]/3-4 and [dcl.stc]: an ordinary namespace-scope static
+function has internal linkage. Its declaration and later definition share
+one canonical overload even if later declared without static or with
+extern; a static declaration cannot replace prior external linkage.
+Storage and inline specifiers are collected independently of their order.
+The Itanium local-source-name marker belongs to the function name inside
+a namespace as well as in the global namespace. The shared C projection
+emits TU-local symbols and does not introduce external or weak ODR
+linkage for internal inline functions. This supports forward prototypes,
+qualified definitions of a declared namespace function, independent
+overloads, and internal inline in an unnamed namespace. A referenced
+missing local definition cannot bind to another TU's same-name function.
+
+Eleven original programs match Linux g++ with exact execution streams.
+Cross-TU tests also inspect independent local ELF bindings. Unimplemented
+static function-template instantiation linkage, internal names with C
+function language linkage, inline objects, and unadmitted external-inline
+ODR shapes remain explicit boundaries. This is host pcc0 execution, not
+native pcc1 or full-project qualification.
+
+
+### Namespace static const arrays of trivial aggregates
+
+A fixed one-dimensional namespace `static const` array can now initialize
+complete, trivial aggregate records with explicit braces. N4659
+[basic.start.static], [dcl.array] and [dcl.init.aggr] govern storage, bound
+and element initializers. Existing scalar conversion and constant proofs
+cover integral/enum fields and static pointers; the C aggregate emitter
+zero-fills omitted records without runtime initialization or destruction.
+Nested arrays, nontrivial special members, dynamic initialization and
+brace elision retain their separate boundaries.
+
+
+### Local static const-char pointers
+
+A block-scope static const-char pointer can take an ordinary string
+literal via an equals expression or a single-element copy-list. N4659
+[stmt.dcl], [basic.start.static]
+and [conv.array] govern persistent storage and the address initializer.
+The existing scalar pointer constant owner and the C static-storage
+projection are used without a dynamic initialization guard. A reassigned
+pointer persists between calls without changing a separately declared
+pointer. Array, direct-list and nonliteral pointer cases remain separate.
+
+
+### Local static arrays of const-char pointers
+
+One-dimensional block-static const-char pointer arrays use the existing
+explicit-brace initializer and normal bound deduction. String addresses
+and null pointer constants are checked before emitting the static
+aggregate. The Linux pcc0 execution matches g++ across two calls after
+reassigning an element. General pointer expressions, multidimensional
+pointer arrays, dynamic initialization and external-inline sharing remain
+outside this slice.
+
+
+### Bound TU-local leaf calls in explicit destruction
+
+The effect proof for a nonvirtual or final virtual destructor can include
+an exact direct call to an already bound TU-local C++ leaf with no calls.
+It records the selected semantic identity, then still traverses arguments
+and the generated subobject cleanup in the complete body. No unknown,
+external, recursive or open-virtual call is covered. Linux pcc0 and g++
+agree on both native witnesses. This is not exception unwinding support
+or a qualification of TinyXML2's full virtual destruction graph.
+
+
+For explicit destruction only, a same-class direct nonvirtual member can
+have a pending effect obligation checked at the end of its translation
+unit. Every reachable canonical member must have a bound body and a complete
+set of exact recognized direct member calls. Revisited identities permit
+self and mutual recursion, not unbound bodies or unknown outgoing calls.
+This preserves automatic D1 cleanup. It is now needed only for the
+potentially-throwing destruction paths that need an effect proof.
+
+### Destructor exception specifications
+
+N4659 [except.spec]/1,2,5,8: a destructor without an explicit exception
+specifier takes the implicit exception specification of its potentially
+constructed member and direct base subobjects. This is decided at class
+completion, not the destructor's declaration position or its body.
+The existing integral constant-expression evaluator binds `noexcept(expr)`;
+`noexcept` and `throw()` are non-throwing. Out-of-class declarations must
+agree on their effective specification. Concrete class-template
+specializations bind the same rule. A virtual overrider cannot loosen
+a non-throwing base destructor's specification.
+
+Non-throwing explicit D1 calls need no bound-body effect proof. Unqualified
+virtual destruction still selects the actual D1 vtable slot. Access,
+deletion, template definition requests and normal member/base cleanup
+are unchanged. Direct potentially-throwing calls retain the closed-body
+proof gate; open potentially-throwing virtual calls fail explicitly.
+Normal automatic cleanup and non-polymorphic delete also reject an
+unproved potentially-throwing D1. Tests distinguish a genuine
+`noexcept(false)` contract from absence of body proof. General exception
+expression evaluation, constructor/deallocation exception specifications,
+implicit virtual D1 synthesis, throw/catch, unwinding and the runtime
+termination path are not qualified by this change.
+
+### User-provided constructor exception specifications
+
+The D1 and C1 declaration owners now share the special-member exception
+specifier grammar (N4659 [except.spec]/1–3). A user-provided C1 without a
+specifier is potentially throwing, regardless of its bound body's proof.
+The supported `noexcept`, integral constant-expression `noexcept(expr)`
+and `throw()` forms are retained on inline, out-of-class, and instantiated
+class-template constructors. The definition must match the declared effective
+specification; the selected overload carries its own contract.
+
+The existing construction-effect owner may accept an exact generated C1
+invocation from its non-throwing declaration (including a definition in a
+separate TU). It still examines receiver, argument and expanded-default
+expressions; unknown calls there are not protected by the C1 declaration.
+Ordinary bodies and concretely replayed template bodies share the same check.
+A new non-throwing C1 definition whose body can escape through an unowned
+call is explicitly unsupported until runtime termination and unwinding are
+implemented. This is not a new exception propagation ABI, nor a proof that
+an arbitrary potentially-throwing declaration is non-throwing.
+
+Explicitly defaulted C1 specifications, more general dependent specifications,
+ordinary noexcept function definitions and calls, throw/catch, partially
+constructed object cleanup on an exceptional edge and actual termination
+remain separate obligations. The unchanged TinyXML2 constructor still has
+an unknown, potentially allocating call after its two class-member C1s.
+
+### C++17 platform reference qualification
+
+Run [45643044565](https://github.com/ikshengmin/pcc/actions/runs/45643044565),
+source `5f101c6160d8301d9d3fd5f1e82e0686e38b7f23`, dedicated
+Linux job [139306814071](https://github.com/ikshengmin/pcc/actions/runs/45643044565/job/139306814071):
+artifact `15035827358` has 193 ordinary, 172 cross-object and all 86 owned
+native nodes passing; the G++ 13.3 reference is 85/86. The sole failed node is
+`test_cpp_platform_explicit_cpp17_reference[class-const-empty-default-construction-cwg2394]`.
+Its original `const Outer` contains a `const Empty` member; G++ rejects its
+default construction. [WG21 CWG2394](https://cplusplus.github.io/CWG/issues/2394.html)
+was accepted as a defect correction in February 2019. The
+[GCC DR table](https://gcc.gnu.org/projects/cxx-dr-status.html) does not
+identify an implementing GCC release for that correction; the
+[Clang DR table](https://clang.llvm.org/cxx_dr_status.html) records Clang 15.
+The same run's Darwin artifact `15037941529` has Apple Clang 17.0.0 executing
+all 86 original reference nodes successfully, including CWG2394.
+
+The dedicated normative C++17 platform gate now names its real comparator:
+Ubuntu 24.04 `clang++-18` and macOS `clang++`. The
+[hosted Ubuntu image inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)
+includes Clang 18.1.3, and the same run's Linux source reference artifact
+`15036234690` records the actual installed Clang 18.1.3 C driver. C++ invocation
+spelling remains distinct from its resolved executable path. Within the existing
+90 s / 1 GiB guarded reference phase, `scripts/ci_validation_cpp_reference.py`
+requires the exact bound compiler identity, Clang 15 or later, successful
+compilation and execution of a CWG2394 positive probe, and rejection of a
+non-const-default-constructible negative control. It then executes every
+original platform reference node using that same qualified compiler. No
+per-node fallback, tolerated reference error, changed source or relaxed pytest
+policy is introduced. Linux G++ runs the same capability probes as an
+independent diagnostic and retains its actual raw results and mismatch label;
+its rejection is not an acceptance result. The historical G++ job cannot
+qualify a fresh performance A/B baseline for this renamed mandatory gate.
+
+Local Linux validation on this change: 441 CI/AB contract tests, all 6060
+ordinary C++ tests and 49 subtests, and all 86 native owned ELF platform nodes
+passed under the existing gate limits. The unchanged 86-node external G++
+14.2 reference remains 85/86, with the same sole CWG2394 rejection. G++ 14.2
+also fails the new positive capability probe while rejecting the negative
+control as required; the strict qualifier records `CAPABILITY_MISMATCH`.
+This environment has no Linux Clang installation; the new Linux Clang
+capability and 86-node reference run remain hosted-CI obligations, not a
+local pass. The independent Linux Source / cpp / reference lane retains its
+G++ binding and all obligations: artifact `15036234690` records 9 failures
+among 1207 nodes, including CWG2394. No full-source reference or TinyXML2 pass
+follows from changing the dedicated platform comparator.
+
+
+The next hosted run [45663526933](https://github.com/ikshengmin/pcc/actions/runs/45663526933)
+(artifact `15046868002`) confirmed Ubuntu Clang 18.1.3's normative
+capability: the positive native probe returned 42 and the negative was rejected.
+G++ remained a separately labeled mismatch. The reference phase itself hit
+`MEMORY_LIMIT` at 1,281,925,120 bytes (8.35 s), not a language disagreement:
+the peak process sample contained six external Clang drivers, six cc1 children,
+and all six pytest workers. The platform case now acquires the existing portable
+file lock at the common local-xdist session root for identity hashing and
+external compilation only. Both native executions remain outside that lock.
+No workflow resource limit, worker count, case identity, source, compiler
+option or expectation changes. Each compile receipt records its admission
+interval; failures release the same lock and remain failures.
+
+Local Linux G++ 14.2 diagnostic, exact original 86 nodes with
+`pytest -n6 --dist loadgroup -x --maxfail=0 -m integration
+tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_explicit_cpp17_reference`
+under the 90 s / 1 GiB tree guard: completed in 6.64 s with 440,233,984 B peak.
+86 receipts came from all six workers, with one shared lock path and no
+overlapping compiler admission intervals; 170 reference executions agreed.
+The sole compile failure remains G++'s CWG2394 rejection (85 passed, 1 failed).
+Three admission regressions failed on the previous code and passed after this
+change. Whole ordinary C++ plus the CI validation and qualification contracts:
+6290 passed and 49 subtests passed, guard peak 183,455,744 B. These are local
+diagnostic and host-test observations, not a Linux Clang or macOS pass; the
+next hosted cycle must execute all 86 qualified reference nodes.
+
+
+### Ordinary class-head `final`
+
+For ordinary non-template class definitions, the contextual class-virt-specifier
+`final` is retained on the canonical class identity after the actual definition.
+A forward declaration or type alias does not create a second identity or erase
+that fact. Every already-admitted direct base-specifier resolves its nominal
+class first, then rejects derivation from a final class before layout or object
+emission ([class]/2, [class.derived]). `final` remains an ordinary identifier
+when used as the class name; a final derived class itself is legal. This change
+does not alter C projection, constructor, virtual-dispatch or ABI layout rules,
+and does not admit template class-head final or new base-specifier shapes.
+
+The bounded NumPy 2.4.4 test authenticates the original `half.hpp` and extracts
+its exact `class Half final {` head and private `uint16_t bits_;` member,
+then uses an explicitly authored ordinary class body with those tokens. This
+does not compile the full original Half class or any generated NumPy config.

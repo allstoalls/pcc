@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Attr, Call, ClassDef, ClassType, DynType, Expr, FuncDef, ImportFrom, ListExpr, Name, Return, StrLit, TupleExpr, TupleType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
+from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I8 = ir.IntType(8)
 _CSTR = _I8.as_pointer()
@@ -36,6 +37,30 @@ def _class_type_like(ty) -> Optional[ClassType]:
         properties=tuple(properties),
         valueclass=valueclass,
     )
+
+
+def _first_mro_class_export(native_table, cname):
+    for mod_name, mod_exports in native_table.items():
+        c_info = mod_exports.get(cname)
+        if not c_info and "." in cname:
+            # Find last "." manually — str.rfind has no
+            # native closed-world dispatch.
+            idx = -1
+            i = len(cname) - 1
+            while i >= 0:
+                if cname[i] == ".":
+                    idx = i
+                    break
+                i -= 1
+            if idx >= 0:
+                prefix = cname[:idx]
+                short = cname[idx + 1 :]
+                if prefix == mod_name:
+                    c_info = mod_exports.get(short)
+
+        if isinstance(c_info, dict) and c_info.get("kind") == "class":
+            return mod_name, c_info
+    return None
 
 
 class ClassModelLoweringMixin:
@@ -150,7 +175,7 @@ class ClassModelLoweringMixin:
                         ".class."
                         + self._module_symbol_suffix(mod_name)
                         + "."
-                        + expr.name
+                        + identifier_symbol(expr.name)
                     )
                     for registered in self.class_lowering.classes.values():
                         if registered.global_var.name == expected_global:
@@ -192,7 +217,7 @@ class ClassModelLoweringMixin:
                         ".class."
                         + self._module_symbol_suffix(mod_name)
                         + "."
-                        + expr.func.name
+                        + identifier_symbol(expr.func.name)
                     )
                     for registered in self.class_lowering.classes.values():
                         if registered.global_var.name == expected_global:
@@ -254,6 +279,15 @@ class ClassModelLoweringMixin:
             return None
         module_name, info = candidates[0]
         owning_module = info.get("owning_module", module_name)
+        from pcc.frontends.python.pipeline_import_policy import COMPILE_TIME_ONLY_IMPORT_MODULES
+        if (module_name in COMPILE_TIME_ONLY_IMPORT_MODULES
+                or owning_module in COMPILE_TIME_ONLY_IMPORT_MODULES):
+            # A compile-time-only module (typing, abc) is never initialized,
+            # so its classes have no class object: binding this type to the
+            # provider's class global read null. Its values (abc.ABC) lower
+            # through their own owners instead.
+            self._class_type_export_cache[cache_key] = None
+            return None
         for base_name in info.get("base_names", ()):
             for base_module, base_info in self._native_class_export_candidates(
                 native_table,
@@ -645,112 +679,99 @@ class ClassModelLoweringMixin:
         if cache is not None:
             if cache_key in cache:
                 return cache[cache_key]
-        visited: set[str] = set()
-        queue = [class_name]
+        # Most hook queries start at a known local leaf. Do not allocate a
+        # graph walk (or closure to publish a positive result) until an
+        # actual base edge is encountered. Misses remain uncached because
+        # declaration may add a class, method or field during lowering.
+        visited: Optional[set[str]] = None
+        queue: Optional[list[str]] = None
+        cname = class_name
         native_table = self._native_module_exports or {}
 
-        def remember(info):
-            cache = getattr(self, "_method_mro_cache", None)
-            if cache is None:
-                cache = {}
-                self._method_mro_cache = cache
-            cache[cache_key] = info
-            return info
+        while True:
+            if visited is None or cname not in visited:
+                if visited is not None:
+                    visited.add(cname)
 
-        def remember_missing():
-            # Do not cache misses: a method may be absent only because not all
-            # classes are registered yet (cross-module MRO), so a cached miss
-            # could become stale.  Only positive results are memoized.
-            return None
-
-        while queue:
-            cname = queue.pop(0)
-            if cname in visited:
-                continue
-            visited.add(cname)
-
-            # 1. Try local registry first.
-            info = self.class_lowering.classes.get(cname)
-            if info is not None:
-                if method_name in info.methods or method_name in info.field_names:
-                    return remember(info)
-                for base_expr in info.bases_ast:
-                    if isinstance(base_expr, Name) and base_expr.ident != "object":
-                        # A base written as a bare name refers to THIS module's
-                        # binding for it, so qualify it with the module it was
-                        # imported from.  Bare-name lookup scans the whole
-                        # export table and takes the first hit, and
-                        # ``pcc/frontends/c/ast/c_ast.py`` alone defines ``Enum``, ``If``,
-                        # ``For``, ``Union``, ``Struct``, ``Return``,
-                        # ``While``, ``ID``, ``Constant``, ``Cast``, ``Decl``,
-                        # ``Label``, ``Case``, ``Default``, ``Break``,
-                        # ``Continue``, ``Switch``, ``Typename`` and
-                        # ``Assignment``: once the C frontend joined the
-                        # self-host closure, ``class DiagnosticSeverity(str,
-                        # Enum)`` resolved its base to the C AST's ``Enum`` and
-                        # every ``DiagnosticSeverity(value)`` was checked
-                        # against ``__init__(self, name, values, coord=None)``.
-                        #
-                        # Only syntactic bases are qualified.  An inferred
-                        # class hint carries a bare name with no import to
-                        # attribute it to, so those keep the wide scan.
-                        bound = self._import_from_module_for_local_name(
-                            base_expr.ident
-                        )
-                        if bound is not None:
-                            queue.append(bound + "." + base_expr.ident)
-                        else:
-                            queue.append(base_expr.ident)
-                continue
-
-            # 2. Try cross-module lookup if local fails.
-            # Handle both short names and qualified names (mod.Class).
-            for mod_name, mod_exports in native_table.items():
-                # Check for direct match or mod.ClassName match.
-                c_info = mod_exports.get(cname)
-                if not c_info and "." in cname:
-                    # Find last "." manually — str.rfind has no native
-                    # closed-world dispatch; use a typed-int reverse scan.
-                    idx = -1
-                    i = len(cname) - 1
-                    while i >= 0:
-                        if cname[i] == ".":
-                            idx = i
-                            break
-                        i -= 1
-                    if idx >= 0:
-                        prefix = cname[:idx]
-                        short = cname[idx + 1 :]
-                        if prefix == mod_name:
-                            c_info = mod_exports.get(short)
-
-                if isinstance(c_info, dict) and c_info.get("kind") == "class":
-                    # We found the metadata. Does it define the method/field?
-                    m_names = [m["name"] for m in c_info.get("methods", ())]
-                    if method_name in m_names or method_name in c_info.get(
-                        "field_names", ()
-                    ):
-                        # Synthetic ClassInfo for the remote class.
-                        owning_module = c_info.get("owning_module", mod_name)
-                        return remember(
-                            self.class_lowering.declare_extern_class(
+                # 1. Try local registry first.
+                info = self.class_lowering.classes.get(cname)
+                if info is not None:
+                    if method_name in info.methods or method_name in info.field_names:
+                        cache = getattr(self, "_method_mro_cache", None)
+                        if cache is None:
+                            cache = {}
+                            self._method_mro_cache = cache
+                        cache[cache_key] = info
+                        return info
+                    if info.dynamic_layout:
+                        # Its MRO beyond itself is built from run-time base
+                        # values, which may define the name ahead of any
+                        # base known here.
+                        return None
+                    for base_expr in info.bases_ast:
+                        if isinstance(base_expr, Name) and base_expr.ident != "object":
+                            # A syntactic bare base refers to this module's
+                            # import binding. Qualify it so a same-named
+                            # export from another module cannot win the scan.
+                            # Inferred bare hints still keep the wide scan.
+                            bound = self._import_from_module_for_local_name(
+                                base_expr.ident
+                            )
+                            if queue is None:
+                                queue = []
+                                visited = {cname}
+                            if bound is not None:
+                                queue.append(bound + "." + base_expr.ident)
+                            else:
+                                queue.append(base_expr.ident)
+                else:
+                    # 2. Try cross-module lookup if local fails. Handle both
+                    # short names and qualified names (mod.Class).
+                    if (getattr(self, "_owned_frozen_scope_input", False)
+                            and "." not in cname):
+                        # The worker owns this export table for one generation.
+                        # The index preserves module order when a short name is
+                        # exported more than once. Local declarations stay live.
+                        candidates = self._native_class_export_candidates(native_table, cname, "")
+                        entry = candidates[0] if candidates else None
+                    else:
+                        entry = _first_mro_class_export(native_table, cname)
+                    if entry is not None:
+                        mod_name, c_info = entry
+                        m_names = [m["name"] for m in c_info.get("methods", ())]
+                        if method_name in m_names or method_name in c_info.get(
+                            "field_names", ()
+                        ):
+                            owning_module = c_info.get("owning_module", mod_name)
+                            info = self.class_lowering.declare_extern_class(
                                 owning_module=owning_module,
                                 class_name=c_info.get(
-                                    "class_name",
-                                    cname.split(".")[-1],
+                                    "class_name", cname.split(".")[-1],
                                 ),
                                 field_names=c_info.get("field_names", ()),
                                 methods=c_info.get("methods", ()),
                                 local_name=cname,
                                 field_types=c_info.get("field_types", ()),
                             )
-                        )
-                    # Not defined here, queue its bases for further MRO search.
-                    for base_name in c_info.get("base_names", ()):
-                        if base_name != "object":
-                            queue.append(base_name)
-                    break
-        return remember_missing()
+                            # Declaration can resolve another method and
+                            # publish the cache itself. Re-read after it.
+                            cache = getattr(self, "_method_mro_cache", None)
+                            if cache is None:
+                                cache = {}
+                                self._method_mro_cache = cache
+                            cache[cache_key] = info
+                            return info
+                        if c_info.get("runtime_layout", False):
+                            return None
+                        for base_name in c_info.get("base_names", ()):
+                            if base_name != "object":
+                                if queue is None:
+                                    queue = []
+                                    visited = {cname}
+                                queue.append(base_name)
+            if not queue:
+                return None
+            cname = queue.pop(0)
 
     _STR_METHOD_NATIVE = frozenset(
         {

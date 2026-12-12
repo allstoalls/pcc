@@ -6,6 +6,9 @@ import pytest
 from tests.python.test_shared_call_binding import _emit, _function
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from pcc.frontends.python.codegen.layer1 import L1CodeGen
+from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python.type_infer import infer_module
 
 
 @pytest.mark.parametrize('builtin', ('repr', 'ascii', 'bin', 'hex', 'oct'))
@@ -30,6 +33,26 @@ def test_text_conversion_publishes_before_cleanup(builtin, site):
     text = _emit(prefix + 'def probe(item):\n' + body)
     runtime = ('py_builtin_' if builtin in ('bin', 'hex', 'oct') else 'py_obj_') + builtin
     _assert_immediate_publication(text, runtime)
+
+
+@pytest.mark.parametrize('builtin', ('repr', 'ascii'))
+def test_conversion_of_an_unprovided_module_value_owns_its_result(builtin):
+    # The module imports pcc.unsafe, so it is on the raw-int scaffold, which
+    # takes no call's ownership from the AST. Its value comes from a module
+    # outside the compile. py_obj_repr and py_obj_ascii return NEW references,
+    # and the f-string's format operand must own that result. An import that
+    # no closure provides raises ModuleNotFoundError where it runs, so the
+    # function compiles natively rather than to its fail-closed stub.
+    source = ('from pcc.unsafe import null\nimport helper_mod\n'
+              'def probe(header):\n    value = helper_mod.parse(header)\n'
+              '    return f"{value!' + builtin[0] + '}"\n')
+    module = infer_module(parse_and_lift(source, 'binding.py', 'binding'))
+    codegen = L1CodeGen(module, ir_scaffold_mode='on')
+    codegen._prefer_native_callable_values = True
+    body = _function(str(codegen.generate(module)))
+    assert 'strict.nolib.stub' not in body
+    assert '@py_module_attr_get' in body
+    _assert_immediate_publication(body, 'py_obj_' + builtin)
 
 
 def test_dynamic_alloca_alignment_text_uses_owned_hex_producer():

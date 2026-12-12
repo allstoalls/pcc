@@ -10,6 +10,11 @@ import time
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
+from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
+from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
+from pcc.frontends.python.pipeline_frontend_workers import (
+    read_worker_error as _read_worker_error,
+)
 from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 
@@ -18,6 +23,43 @@ _MODULE_IR_ARTIFACT_SCHEMA = "pcc.python-module-ir-action.v1"
 _DEFERRED_CODEGEN_SCHEMA = "pcc.frontend-codegen-plan.v2"
 _DEFERRED_INDEXED_PROCESS_SPLIT = "pidx-pco-v1"
 _DEFERRED_CODEGEN_RESULT = "PCC_DEFERRED_FRONTEND_CODEGEN"
+
+
+# Export workers retain their ASTs until publishing all assigned modules.
+# A measured small-source batch amortizes native process startup without
+# retaining large module graphs together. Actual guarded admission still
+# uses each manifest's aggregate bytes and measured worker peak.
+_NATIVE_EXPORT_BATCH_BYTES = 64 * 1024
+
+
+def _bounded_native_export_chunks(src_paths):
+    from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_MODULES_PER_CHUNK
+
+    chunks = []
+    chunk = []
+    source_bytes = 0
+    for index in range(len(src_paths)):
+        try:
+            size = os.path.getsize(src_paths[index])
+        except OSError:
+            # Preserve the real worker's missing-source error and do not
+            # combine an input with an unknown memory cost.
+            size = _NATIVE_EXPORT_BATCH_BYTES + 1
+        if chunk and (
+            len(chunk) >= SOURCE_WORKER_MODULES_PER_CHUNK
+            or source_bytes + size > _NATIVE_EXPORT_BATCH_BYTES
+        ):
+            chunks.append(chunk)
+            chunk = []
+            source_bytes = 0
+        if size > _NATIVE_EXPORT_BATCH_BYTES:
+            chunks.append([index])
+        else:
+            chunk.append(index)
+            source_bytes += size
+    if chunk:
+        chunks.append(chunk)
+    return chunks
 
 
 def _copy_frontend_artifact_file(source: str, destination: str) -> None:
@@ -70,7 +112,10 @@ def _write_deferred_codegen_plan(
         stream.write(os.path.abspath(artifact_root) + "\n")
         stream.write(str(module_count) + "\n")
         stream.write(str(oversized_count) + "\n")
-        stream.write(str(safe_jobs) + "\n")
+        # The v2 wire field is the unbudgeted fallback, not the budgeted CPU
+        # ceiling. The fresh execution driver owns resource/width admission;
+        # keep its legacy fallback valid even if the tree budget is absent.
+        stream.write(str(min(safe_jobs, _SOURCE_WORKER_AUTO_SAFE_JOBS)) + "\n")
         stream.write(str(len(manifests)) + "\n")
         stream.write(_DEFERRED_INDEXED_PROCESS_SPLIT + "\n")
         for manifest_path in manifests:
@@ -236,7 +281,6 @@ def _build_vthread_effect_summaries(
     *,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     max_parallel: int,
@@ -289,7 +333,6 @@ def _build_vthread_effect_summaries(
             assigned,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             job_kind="summary",
@@ -419,7 +462,6 @@ def build_shared_exports(
     *,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     max_parallel: int,
@@ -451,11 +493,13 @@ def build_shared_exports(
     annotate_vthread_effects,
     annotate_vthread_effect_summaries=None,
     vthread_effect_export_surface=None,
+    write_effect_exports_wire=None,
     derived_class_map,
     write_native_exports_wire,
     profile_counter,
     pipeline_error,
 ) -> str:
+    manifest_started = _phase_begin(profile)
     export_dir = os.path.join(tmp, "exports")
     os.makedirs(export_dir, exist_ok=True)
     result_paths: list[str] = []
@@ -480,7 +524,6 @@ def build_shared_exports(
             chunk,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             job_kind="export",
@@ -494,6 +537,7 @@ def build_shared_exports(
             worker_env_prefix() + " " + join_strings(command_parts, " ")
         )
 
+    _phase_end(profile, "multi_frontend_export_manifests", manifest_started)
     if oversized_chunk_count:
         run_worker_commands(
             commands[:oversized_chunk_count],
@@ -522,6 +566,7 @@ def build_shared_exports(
         allocations_owned_by_current_process=False,
     )
 
+    results_started = _phase_begin(profile)
     native_exports = {}
     reexport_edges = []
     worker_module_dependencies = {}
@@ -579,6 +624,8 @@ def build_shared_exports(
                 if worker_ms > export_worker_max_ms:
                     export_worker_max_ms = worker_ms
 
+    _phase_end(profile, "multi_frontend_export_results_read", results_started)
+    merge_started = _phase_begin(profile)
     merge_reexport_edges(module_names, native_exports, reexport_edges)
     flatten_class_export_fields(native_exports)
     repair_default_global_owners(native_exports)
@@ -590,6 +637,7 @@ def build_shared_exports(
             visible_exports,
         )
     apply_function_object_uses(native_exports, function_object_uses)
+    _phase_end(profile, "multi_frontend_export_graph_merge", merge_started)
 
     # Export workers initially see only their own shard.  Recompute the
     # virtual-thread effect closure after the public re-export graph has
@@ -609,6 +657,7 @@ def build_shared_exports(
             parsed_modules.append(read_ast_wire(ast_path))
         annotate_vthread_effects(parsed_modules, module_names, native_exports)
     else:
+        summary_prepare_started = _phase_begin(profile)
         pre_effect_exports_path = os.path.join(
             tmp,
             "native_exports_pre_effect.json",
@@ -618,12 +667,13 @@ def build_shared_exports(
             if vthread_effect_export_surface is not None
             else native_exports
         )
-        write_native_exports_wire(
-            pre_effect_exports_path,
-            worker_exports,
-            {},
-        )
+        if write_effect_exports_wire is None:
+            write_native_exports_wire(pre_effect_exports_path, worker_exports, {})
+        else:
+            write_effect_exports_wire(pre_effect_exports_path, worker_exports)
         worker_exports = None
+        _phase_end(profile, "multi_frontend_summary_prepare", summary_prepare_started)
+        summary_workers_started = _phase_begin(profile)
         summary_paths, summary_parallel = _build_vthread_effect_summaries(
             tmp,
             src_paths,
@@ -631,7 +681,6 @@ def build_shared_exports(
             worker_prefix,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             max_parallel=max_parallel,
@@ -645,9 +694,12 @@ def build_shared_exports(
             run_worker_commands=run_worker_commands,
             pipeline_error=pipeline_error,
         )
+        _phase_end(profile, "multi_frontend_summary_workers", summary_workers_started)
+        summary_merge_started = _phase_begin(profile)
         summary_count, node_count, edge_count = (
             annotate_vthread_effect_summaries(summary_paths, native_exports)
         )
+        _phase_end(profile, "multi_frontend_summary_merge", summary_merge_started)
         profile_counter(
             profile,
             "multi_frontend_summary_worker_jobs",
@@ -682,7 +734,9 @@ def build_shared_exports(
         allocations_owned_by_current_process=True,
     )
 
+    class_map_started = _phase_begin(profile)
     class_map = derived_class_map(native_exports)
+    _phase_end(profile, "multi_frontend_derived_class_map", class_map_started)
     exports_path = os.path.join(tmp, "native_exports.json")
     unique_class_preload_index = None
     contextual_modules = []
@@ -704,6 +758,7 @@ def build_shared_exports(
             raise pipeline_error(
                 "indexed native exports require a class preload builder"
             )
+        preload_phase_started = _phase_begin(profile)
         preload_started = time.monotonic()
         unique_class_preload_index = build_unique_class_preload_index(
             native_exports, tmp
@@ -713,6 +768,8 @@ def build_shared_exports(
             "multi_frontend_unique_class_preload_ms",
             int((time.monotonic() - preload_started) * 1000),
         )
+        _phase_end(profile, "multi_frontend_unique_class_preload", preload_phase_started)
+        contextual_started = _phase_begin(profile)
         if (
             contextual_host_for_module is None
             or build_contextual_host_export_surface is None
@@ -729,6 +786,8 @@ def build_shared_exports(
             )
         else:
             contextual_host_exports = {}
+        _phase_end(profile, "multi_frontend_contextual_exports", contextual_started)
+    publication_started = _phase_begin(profile)
     write_native_exports_wire(
         exports_path,
         native_exports,
@@ -738,6 +797,7 @@ def build_shared_exports(
         contextual_modules=tuple(contextual_modules),
         contextual_host_exports=contextual_host_exports,
     )
+    _phase_end(profile, "multi_frontend_indexed_export_publish", publication_started)
     profile_counter(
         profile,
         "multi_frontend_export_worker_sum_ms",
@@ -765,9 +825,64 @@ def _codegen_safe_worker_jobs(jobs: int, native_owned_lanes: bool,
     return _compiled_native_auto_jobs(jobs)
 
 
+def _guarded_native_codegen(native_owned_lanes: bool) -> bool:
+    """The shared scheduler owns both admission and peak observations."""
+    return bool(
+        native_owned_lanes
+        and _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) > 0
+        and os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
+    )
+
+
+def _serial_codegen_prefix_count(oversized_count: int, native_owned_lanes: bool) -> int:
+    """Without observation transport retain the conservative serial lane."""
+    if _guarded_native_codegen(native_owned_lanes):
+        return 0
+    return oversized_count
+
+
+def _oversized_assembly_handoff_required(native_owned_lanes: bool,
+                                         oversized_count: int) -> bool:
+    """Keep the legacy text handoff only when no measured guard owns RSS.
+
+    A guarded singleton can publish the same packed object as Stage1. Its
+    actual command and artifact ownership select the scheduler's observation
+    class; the shared pool still enforces the unchanged tree reservation and
+    checks the worker's terminal peak report. Source size alone is not a
+    reason to serialize and parse a second representation.
+    """
+    return bool(
+        native_owned_lanes and oversized_count > 0
+        and not _guarded_native_codegen(native_owned_lanes)
+        and str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or "")
+        .strip().lower() in ("1", "true", "yes", "on")
+        and str(os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") or "1")
+        .strip().lower() not in ("0", "false", "no", "off")
+    )
+
+
+def _run_regular_codegen_worker_pools(
+    commands, oversized_count, serial_count, safe_jobs, run_worker_commands,
+    profile, profile_begin, profile_end,
+) -> None:
+    """Dispatch the exact manifest inventory, retaining the legacy fallback."""
+    if serial_count:
+        started = profile_begin(profile)
+        run_worker_commands(commands[:serial_count], max_parallel=1)
+        profile_end(profile, "multi_frontend_codegen_oversized_workers", started)
+    remaining = commands[serial_count:]
+    if remaining:
+        started = profile_begin(profile)
+        run_worker_commands(remaining, max_parallel=safe_jobs)
+        phase = ("multi_frontend_codegen_guarded_workers"
+                 if oversized_count and not serial_count
+                 else "multi_frontend_codegen_safe_workers")
+        profile_end(profile, phase, started)
+
+
 def _prepare_stage1_checkpoint_graph(
     root, build_digest, src_paths, module_names, chunks, exports_path,
-    ast_dir, entry_module, sibling_inits, libpython_mode, ir_scaffold_mode,
+    ast_dir, entry_module, sibling_inits, ir_scaffold_mode,
     worker_prefix, jobs,
 ):
     """Bind the newly generated full graph before admitting any old object."""
@@ -781,6 +896,7 @@ def _prepare_stage1_checkpoint_graph(
     for index, module_name in enumerate(module_names):
         source_path = os.path.abspath(src_paths[index])
         ast_path = os.path.join(ast_dir, "module_" + str(index) + ".json")
+        checkpoint.require_compact_ast_wire(ast_path)
         sources.append({
             "index": index,
             "module_name": module_name,
@@ -804,7 +920,6 @@ def _prepare_stage1_checkpoint_graph(
         "sources": sources,
         "entry_module": entry_module,
         "sibling_inits": list(sibling_inits),
-        "libpython_mode": libpython_mode,
         "ir_scaffold_mode": ir_scaffold_mode,
         "worker_prefix": list(worker_prefix),
         "jobs": jobs,
@@ -813,7 +928,7 @@ def _prepare_stage1_checkpoint_graph(
         "runtime_path": os.path.abspath(runtime_path),
         "runtime_sha256": checkpoint.file_sha256(runtime_path),
         "worker_schema": "pcc.frontends.python.codegen_worker.v5",
-        "ast_schema": "pcc.frontends.python.py_ast.v1",
+        "ast_schema": checkpoint.AST_SCHEMA,
         "export_reader_by_chunk": [
             "module_indexed" if len(chunk) == 1 else "full_graph"
             for chunk in chunks
@@ -829,12 +944,12 @@ def compile_parallel(
     jobs: int,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     profile: Optional[dict] = None,
     artifact_dir: str = "",
     coordinator_timing=None,
+    closed_young_proof=None,
     can_spawn_worker,
     worker_command_prefix,
     compile_uncached,
@@ -851,6 +966,18 @@ def compile_parallel(
     profile_counter,
 ):
     """Run parallel frontend codegen with a pre-pass content cache."""
+    if closed_young_proof is not None:
+        # A proof is not a cache hint. Until both batch and per-module action
+        # caches bind its full source/terminal-link identity, keep these arms
+        # entirely separate from proofless cached IR and checkpoint artifacts.
+        profile_counter(profile, "gc3_closed_young_cache_bypasses", 1)
+        return compile_uncached(
+            src_paths, module_names, jobs=jobs, entry_module=entry_module,
+            sibling_inits=sibling_inits, ir_scaffold_mode=ir_scaffold_mode,
+            verbose=verbose, profile=profile, action_cache_plan=None,
+            artifact_dir=artifact_dir, coordinator_timing=coordinator_timing,
+            closed_young_proof=closed_young_proof,
+        )
     direct_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
     ).strip().lower() in ("1", "true", "yes", "on")
@@ -862,7 +989,6 @@ def compile_parallel(
                 jobs=jobs,
                 entry_module=entry_module,
                 sibling_inits=sibling_inits,
-                libpython_mode=libpython_mode,
                 ir_scaffold_mode=ir_scaffold_mode,
                 verbose=verbose,
                 profile=profile,
@@ -876,7 +1002,6 @@ def compile_parallel(
                 jobs=jobs,
                 entry_module=entry_module,
                 sibling_inits=sibling_inits,
-                libpython_mode=libpython_mode,
                 ir_scaffold_mode=ir_scaffold_mode,
                 verbose=verbose,
                 profile=profile,
@@ -891,7 +1016,6 @@ def compile_parallel(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
@@ -905,7 +1029,6 @@ def compile_parallel(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
@@ -920,7 +1043,6 @@ def compile_parallel(
         host_python=host_python_command(),
         entry_module=entry_module,
         sibling_inits=sibling_inits,
-        libpython_mode=libpython_mode,
         ir_scaffold_mode=ir_scaffold_mode,
         source_root=source_root(),
     )
@@ -954,7 +1076,6 @@ def compile_parallel(
             jobs=jobs,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             profile=profile,
@@ -987,13 +1108,13 @@ def compile_parallel_uncached(
     jobs: int,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     profile: Optional[dict] = None,
     action_cache_plan=None,
     artifact_dir: str = "",
     coordinator_timing=None,
+    closed_young_proof=None,
     can_spawn_worker,
     worker_command_prefix,
     chunk_count_for_workers,
@@ -1017,6 +1138,16 @@ def compile_parallel_uncached(
     auto_source_lanes: bool = True,
     run_worker_manifest_in_process=None,
 ):
+    if closed_young_proof is not None:
+        if action_cache_plan is not None:
+            raise pipeline_error("closed young source proof cannot reuse action cache")
+        for override in (
+            "PCC_STAGE1_CHECKPOINT_DIR", "PCC_STAGE2_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
+            "PCC_DEFER_SELF_LINK_PLAN", "PCC_INDEXED_HANDOFF_REQUEST",
+            "PCC_HOST_INDEXED_PROCESS_SPLIT",
+        ):
+            if str(os.environ.get(override, "") or "").strip():
+                raise pipeline_error("closed young proof cannot cross " + override)
     checkpoint_root = str(
         os.environ.get("PCC_STAGE1_CHECKPOINT_DIR", "") or ""
     )
@@ -1024,17 +1155,58 @@ def compile_parallel_uncached(
         os.environ.get("PCC_STAGE1_CHECKPOINT_BUILD", "") or ""
     )
     checkpoint_graph_digest = ""
+    stage2_checkpoint_root = str(os.environ.get("PCC_STAGE2_CHECKPOINT_DIR", "") or "")
+    stage2_context = None
+    deferred_codegen_plan = str(
+        os.environ.get("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "") or ""
+    ).strip()
     if jobs < 1 or not can_spawn_worker():
+        if deferred_codegen_plan:
+            raise pipeline_error("deferred frontend codegen requires native worker")
         if checkpoint_root:
             raise pipeline_error("Stage1 checkpoint requires source workers")
+        if stage2_checkpoint_root:
+            raise pipeline_error("Stage2 checkpoint requires native workers")
         return None
     worker_prefix = worker_command_prefix()
     if not worker_prefix:
+        if deferred_codegen_plan:
+            raise pipeline_error("deferred frontend codegen requires native worker")
         if checkpoint_root:
             raise pipeline_error("Stage1 checkpoint requires a worker interpreter")
+        if stage2_checkpoint_root:
+            raise pipeline_error("Stage2 checkpoint requires native workers")
         return None
     if checkpoint_root and action_cache_plan is not None:
         raise pipeline_error("Stage1 checkpoint cannot share the frontend action cache")
+    compiled_native_worker = len(worker_prefix) == 1
+    worker_base = ""
+    if compiled_native_worker:
+        worker_base = os.path.basename(str(worker_prefix[0])).lower()
+        if worker_base.startswith("python") or worker_base.endswith(".py"):
+            compiled_native_worker = False
+    # A numeric worker count limits concurrency; it must not turn off the
+    # native export/codegen ownership and memory-safe deferred pipeline.
+    native_owned_lanes = compiled_native_worker
+    output_path = ""
+    runtime_archive = ""
+    if deferred_codegen_plan:
+        output_path = str(os.environ.get("PCC_DEFER_FRONTEND_OUTPUT", "") or "").strip()
+        runtime_archive = str(os.environ.get("PCC_RUNTIME_ARCHIVE", "") or "").strip()
+        missing = []
+        if not native_owned_lanes:
+            missing.append("native worker")
+        if not output_path:
+            missing.append("PCC_DEFER_FRONTEND_OUTPUT")
+        if not runtime_archive:
+            missing.append("PCC_RUNTIME_ARCHIVE")
+        if not artifact_dir:
+            missing.append("artifact root")
+        if missing:
+            raise pipeline_error("deferred frontend codegen missing: " + ", ".join(missing))
+        if not os.path.isfile(runtime_archive):
+            raise pipeline_error("deferred frontend codegen runtime archive does not exist")
+
     noop_result = _load_noop_action_result(
         action_cache_plan,
         src_paths,
@@ -1046,15 +1218,6 @@ def compile_parallel_uncached(
         profile_counter(profile, "multi_frontend_action_modules_compiled", 0)
         profile_counter(profile, "multi_frontend_action_plan_actions", 0)
         return noop_result
-    compiled_native_worker = len(worker_prefix) == 1
-    worker_base = ""
-    if compiled_native_worker:
-        worker_base = os.path.basename(str(worker_prefix[0])).lower()
-        if worker_base.startswith("python") or worker_base.endswith(".py"):
-            compiled_native_worker = False
-    # A numeric worker count limits concurrency; it must not turn off the
-    # native export/codegen ownership and memory-safe deferred pipeline.
-    native_owned_lanes = compiled_native_worker
     host_indexed_split = False
     if not native_owned_lanes and str(
         os.environ.get("PCC_HOST_INDEXED_PROCESS_SPLIT", "") or ""
@@ -1063,8 +1226,7 @@ def compile_parallel_uncached(
 
         require_host_indexed_split(
             os.environ, checkpoint_root=checkpoint_root,
-            action_cache_plan=action_cache_plan, libpython_mode=libpython_mode,
-            artifact_dir=artifact_dir,
+            action_cache_plan=action_cache_plan, artifact_dir=artifact_dir,
         )
         host_indexed_split = True
     from pcc.frontends.python.pipeline_frontend_host_batch import (
@@ -1075,7 +1237,7 @@ def compile_parallel_uncached(
     host_batch_limit = host_codegen_batch_limit(
         os.environ, native_worker=native_owned_lanes, indexed_split=host_indexed_split,
         checkpoint_root=checkpoint_root, action_cache_plan=action_cache_plan,
-        libpython_mode=libpython_mode, artifact_dir=artifact_dir,
+        artifact_dir=artifact_dir,
     )
     if checkpoint_root:
         if (
@@ -1083,7 +1245,6 @@ def compile_parallel_uncached(
             or os.environ.get("PCC_STAGE1_CHECKPOINT_STAGE") != "1"
             or not checkpoint_build_digest
             or not artifact_dir
-            or libpython_mode != "off"
             or action_cache_plan is not None
             or str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", ""))
             .strip().lower() not in ("1", "true", "yes", "on")
@@ -1099,6 +1260,32 @@ def compile_parallel_uncached(
         ):
             if str(os.environ.get(name, "")).strip().lower() in ("1", "true", "yes", "on"):
                 raise pipeline_error("unsupported Stage1 checkpoint route: " + name)
+    if stage2_checkpoint_root:
+        import sys as stage2_runtime
+        if (
+            stage2_runtime.implementation.name != "pcc"
+            or not native_owned_lanes or not _guarded_native_codegen(native_owned_lanes)
+            or checkpoint_root or deferred_codegen_plan or action_cache_plan is not None
+            or not artifact_dir or ir_scaffold_mode != "on"
+            or os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT") != "1"
+            or os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT") != "1"
+            or os.environ.get("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK") != "1"
+            or os.environ.get("PCC_DIRECT_INDEXED_SIDECAR") != "0"
+            or os.environ.get("PCC_HOST_PYTHON") != "/usr/bin/false"
+            or os.environ.get("PCC_HOST_PCC") != "/usr/bin/false"
+            or os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING") != "1"
+            or os.environ.get("PCC_PY_FRONTEND_IN_PROCESS_CODEGEN", "0") != "0"
+            or str(os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or "")
+            or not os.environ.get("PCC_STAGE2_CHECKPOINT_BUILD")
+            or not os.environ.get("PCC_STAGE2_CHECKPOINT_ATTEMPT")
+        ):
+            raise pipeline_error("unsupported Stage2 checkpoint worker route")
+        from pcc.frontends.python.pipeline_targets import host_target_triple
+        lease = str(os.environ.get("PCC_STAGE2_CHECKPOINT_LEASE_FD", "") or "")
+        if (host_target_triple() != "x86_64-unknown-linux-gnu"
+                or not lease.isdigit() or int(lease) < 3
+                or os.path.realpath("/proc/self/fd/" + lease) != os.path.join(stage2_checkpoint_root, ".lock")):
+            raise pipeline_error("Stage2 checkpoint requires inherited Linux x86-64 lease")
     native_auto_source_lanes = auto_source_lanes and compiled_native_worker
     chunk_count = chunk_count_for_workers(len(src_paths), jobs, worker_prefix)
     chunks = codegen_chunks(src_paths, chunk_count)
@@ -1116,7 +1303,15 @@ def compile_parallel_uncached(
     export_oversized_chunk_count = 0
     export_safe_jobs = jobs
     if native_owned_lanes:
-        export_chunks = [[index] for index in range(len(src_paths))]
+        # Only measured, budgeted native worker admission may use batches.
+        # The unbudgeted path retains its conservative singleton behavior.
+        export_budgeted = _worker_tree_budget_bytes(
+            os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
+        ) > 0
+        if export_budgeted:
+            export_chunks = _bounded_native_export_chunks(src_paths)
+        else:
+            export_chunks = [[index] for index in range(len(src_paths))]
         export_oversized, export_safe = (
             _split_codegen_chunks_by_source_size(src_paths, export_chunks)
         )
@@ -1164,11 +1359,20 @@ def compile_parallel_uncached(
         "multi_frontend_worker_concurrency",
         export_safe_jobs if native_owned_lanes else jobs,
     )
-    with tempfile.TemporaryDirectory(prefix="pcc_frontends_python_workers_") as tmp:
+    from pcc.frontends.python.worker_process_pool import ResourceObservationScope
+
+    with tempfile.TemporaryDirectory(prefix="pcc_frontends_python_workers_") as tmp, ResourceObservationScope(tmp):
         ir_dir = artifact_dir if artifact_dir else os.path.join(tmp, "ir")
         if host_indexed_split:
             ir_dir = os.path.abspath(ir_dir)
         os.makedirs(ir_dir, exist_ok=True)
+        input_receipt_invocation = None
+        if str(os.environ.get("PCC_DEBUG_SELF_IR_DUMP_DIR", "") or "").strip() and str(
+            os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
+        ).strip().lower() in ("1", "true", "yes", "on"):
+            from pcc.backend.indexed_input_receipts import begin_invocation
+
+            input_receipt_invocation = begin_invocation(src_paths, module_names)
         # The merged may_park fixed point is a semantic prerequisite for
         # parallel codegen, so every export worker must publish its lifted AST.
         # The same sidecars are then reused by codegen workers; no parent/host
@@ -1184,6 +1388,7 @@ def compile_parallel_uncached(
             "multi_frontend_ast_wire_requested",
             1 if ast_wire_requested else 0,
         )
+        coordinator_memory_phase("exports-before")
         started = profile_begin(profile)
         exports_path = build_shared_exports_callback(
             tmp,
@@ -1193,7 +1398,6 @@ def compile_parallel_uncached(
             worker_prefix,
             entry_module=entry_module,
             sibling_inits=sibling_inits,
-            libpython_mode=libpython_mode,
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             max_parallel=jobs,
@@ -1204,6 +1408,7 @@ def compile_parallel_uncached(
             module_dependency_map=module_dependency_map,
         )
         profile_end(profile, "multi_frontend_export_parallel", started)
+        coordinator_memory_phase("exports-returned")
 
         action_state = None
         action_root = ""
@@ -1316,6 +1521,7 @@ def compile_parallel_uncached(
             safe_chunks = bounded_host_codegen_batches(src_paths, ast_dir, safe_chunks)
         scheduled_chunks = oversized_chunks + safe_chunks
         checkpoint_skip_masks = []
+        checkpoint_restored_records = {}
         if checkpoint_root:
             from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
 
@@ -1326,25 +1532,19 @@ def compile_parallel_uncached(
             checkpoint_graph_digest = _prepare_stage1_checkpoint_graph(
                 checkpoint_root, checkpoint_build_digest, src_paths,
                 module_names, chunks, exports_path, ast_dir, entry_module,
-                sibling_inits, libpython_mode, ir_scaffold_mode,
+                sibling_inits, ir_scaffold_mode,
                 worker_prefix, jobs,
             )
-            for chunk in scheduled_chunks:
-                skip_mask = []
-                for index in chunk:
-                    record = checkpoint.load_module(
-                        checkpoint_root, checkpoint_build_digest,
-                        checkpoint_graph_digest, index, module_names[index],
-                        chunk, ir_dir,
-                    )
-                    if record is not None:
-                        skip_mask.append(index)
-                checkpoint_skip_masks.append(skip_mask)
+            checkpoint_skip_masks = checkpoint.load_module_masks(
+                checkpoint_root, checkpoint_build_digest,
+                checkpoint_graph_digest, module_names, scheduled_chunks, ir_dir,
+                checkpoint_restored_records,
+            )
         oversized_chunk_count = len(oversized_chunks)
+        serial_codegen_count = _serial_codegen_prefix_count(
+            oversized_chunk_count, native_owned_lanes,
+        )
         safe_jobs = jobs
-        deferred_codegen_plan = str(
-            os.environ.get("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "") or ""
-        ).strip()
         safe_jobs = _codegen_safe_worker_jobs(
             safe_jobs, native_owned_lanes, len(safe_chunks), deferred_codegen_plan,
         )
@@ -1361,7 +1561,7 @@ def compile_parallel_uncached(
         profile_counter(
             profile,
             "multi_frontend_codegen_oversized_jobs",
-            1 if oversized_chunks else 0,
+            (1 if serial_codegen_count else safe_jobs) if oversized_chunks else 0,
         )
         profile_counter(profile, "multi_frontend_codegen_safe_jobs", safe_jobs)
         profile_counter(profile, "multi_frontend_action_cache_hits", action_hits)
@@ -1380,20 +1580,14 @@ def compile_parallel_uncached(
             "multi_frontend_action_plan_actions",
             len(action_plan.actions) if action_plan is not None else len(src_paths) * 5,
         )
+        codegen_manifests_started = profile_begin(profile)
         result_paths: list[str] = []
         manifest_paths: list[str] = []
         commands: list[str] = []
-        oversized_assembly_handoff = (
-            native_owned_lanes
-            and oversized_chunk_count > 0
-            and str(
-                os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
-            ).strip().lower()
-            in ("1", "true", "yes", "on")
-            and str(
-                os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") or "1"
-            ).strip().lower()
-            not in ("0", "false", "no", "off")
+        command_result_paths: list[str] = []
+        fully_restored_chunks = 0
+        oversized_assembly_handoff = _oversized_assembly_handoff_required(
+            native_owned_lanes, oversized_chunk_count,
         )
         profile_counter(
             profile,
@@ -1420,7 +1614,6 @@ def compile_parallel_uncached(
                 chunk,
                 entry_module=entry_module,
                 sibling_inits=sibling_inits,
-                libpython_mode=libpython_mode,
                 ir_scaffold_mode=ir_scaffold_mode,
                 verbose=verbose,
                 checkpoint_root=checkpoint_root,
@@ -1430,9 +1623,31 @@ def compile_parallel_uncached(
                     checkpoint_skip_masks[worker_index]
                     if checkpoint_root else ()
                 ),
+                closed_young_proof=closed_young_proof,
             )
+            if input_receipt_invocation is not None:
+                from pcc.backend.indexed_input_receipts import attach_manifest
+
+                attach_manifest(manifest_path, input_receipt_invocation, chunk)
             result_paths.append(result_path)
             manifest_paths.append(manifest_path)
+            if checkpoint_root and len(checkpoint_skip_masks[worker_index]) == len(chunk):
+                # The freshly regenerated full graph and each independently
+                # materialized PCO have already passed coordinator validation.
+                # Preserve the original manifest and exact REUSED row ABI;
+                # an entirely restored chunk needs no worker or reservation.
+                from pcc.frontends.python.pipeline_frontend_worker_execution import _stage1_checkpoint_result_line
+                from pcc.frontends.python.pipeline_profile import _stream_timing_enabled
+                reused_lines = []
+                for index in chunk:
+                    reused_lines.append(_stage1_checkpoint_result_line(
+                        checkpoint_restored_records[index], index,
+                        module_names[index], ir_dir, _stream_timing_enabled(),
+                    ))
+                with open(result_path, "w", encoding="utf-8") as result_stream:
+                    result_stream.write("\n".join(reused_lines) + "\n")
+                fully_restored_chunks += 1
+                continue
             command_parts = [shell_quote_arg(part) for part in worker_prefix]
             command_parts.append(shell_quote_arg(worker_arg))
             command_parts.append(shell_quote_arg(manifest_path))
@@ -1448,24 +1663,24 @@ def compile_parallel_uncached(
             commands.append(
                 command_environment + " " + join_strings(command_parts, " ")
             )
+            command_result_paths.append(result_path)
 
+        if checkpoint_root:
+            profile_counter(profile, "multi_frontend_checkpoint_fully_restored_chunks",
+                            fully_restored_chunks)
+        profile_end(profile, "multi_frontend_codegen_manifests", codegen_manifests_started)
+        coordinator_memory_phase("manifests-ready")
+        if stage2_checkpoint_root:
+            from pcc.frontends.python import pipeline_stage2_checkpoint as stage2_checkpoint
+            if oversized_assembly_handoff or serial_codegen_count:
+                raise pipeline_error("Stage2 checkpoint requires guarded direct PCO for every worker")
+            stage2_context = stage2_checkpoint.prepare(
+                stage2_checkpoint_root, str(os.environ.get("PCC_STAGE2_CHECKPOINT_BUILD")),
+                str(os.environ.get("PCC_STAGE2_CHECKPOINT_ATTEMPT")), str(worker_prefix[0]),
+                str(os.environ.get("PCC_RUNTIME_ARCHIVE", "")), src_paths, module_names,
+                scheduled_chunks, manifest_paths, exports_path, ast_dir,
+            )
         if deferred_codegen_plan and native_owned_lanes:
-            output_path = str(
-                os.environ.get("PCC_DEFER_FRONTEND_OUTPUT", "") or ""
-            ).strip()
-            runtime_archive = str(
-                os.environ.get("PCC_RUNTIME_ARCHIVE", "") or ""
-            ).strip()
-            if (
-                len(worker_prefix) != 1
-                or not output_path
-                or not runtime_archive
-                or not artifact_dir
-            ):
-                raise pipeline_error(
-                    "deferred frontend codegen requires native worker, output, "
-                    "runtime and artifact roots"
-                )
             state_root = (
                 os.path.abspath(deferred_codegen_plan)
                 + ".state."
@@ -1504,10 +1719,13 @@ def compile_parallel_uncached(
                     chunk,
                     entry_module=entry_module,
                     sibling_inits=sibling_inits,
-                    libpython_mode=libpython_mode,
                     ir_scaffold_mode=ir_scaffold_mode,
                     verbose=verbose,
                 )
+                if input_receipt_invocation is not None:
+                    from pcc.backend.indexed_input_receipts import attach_manifest
+
+                    attach_manifest(persistent_manifest, input_receipt_invocation, chunk)
                 persistent_manifest_paths.append(persistent_manifest)
             _write_deferred_codegen_plan(
                 os.path.abspath(deferred_codegen_plan),
@@ -1523,6 +1741,10 @@ def compile_parallel_uncached(
             profile_counter(profile, "multi_frontend_codegen_deferred", 1)
             return (_DEFERRED_CODEGEN_RESULT,)
 
+        failure_result_bindings = []
+        if not host_indexed_split:
+            for worker_index, command in enumerate(commands):
+                failure_result_bindings.append((command, command_result_paths[worker_index]))
         try:
             started = profile_begin(profile)
             in_process_codegen = (
@@ -1548,6 +1770,7 @@ def compile_parallel_uncached(
                     commands, manifest_paths, result_paths, scheduled_chunks,
                     module_names, ir_dir, worker_prefix, safe_jobs,
                     worker_env_prefix(), shell_quote_arg,
+                    failure_result_bindings=failure_result_bindings,
                 )
             elif in_process_codegen:
                 old_native_object = os.environ.get(
@@ -1557,14 +1780,16 @@ def compile_parallel_uncached(
                 os.environ["PCC_DIRECT_INDEXED_NATIVE_OBJECT"] = "0"
                 os.environ["PCC_PY_FRONTEND_JOBS"] = "1"
                 try:
-                    for manifest_path in manifest_paths:
+                    for worker_index, manifest_path in enumerate(manifest_paths):
                         result_code = run_worker_manifest_in_process(
                             manifest_path
                         )
                         if int(result_code) != 0:
-                            raise pipeline_error(
-                                "in-process frontend codegen worker failed"
-                            )
+                            message = "in-process frontend codegen worker failed"
+                            detail = _read_worker_error(result_paths[worker_index])
+                            if detail:
+                                message += ": " + detail
+                            raise pipeline_error(message)
                 finally:
                     if old_native_object is None:
                         os.environ.pop("PCC_DIRECT_INDEXED_NATIVE_OBJECT", None)
@@ -1576,25 +1801,23 @@ def compile_parallel_uncached(
                         os.environ.pop("PCC_PY_FRONTEND_JOBS", None)
                     else:
                         os.environ["PCC_PY_FRONTEND_JOBS"] = old_frontend_jobs
-            elif oversized_chunk_count:
-                oversized_started = profile_begin(profile)
-                run_worker_commands(
-                    commands[:oversized_chunk_count],
-                    max_parallel=1,
-                )
-                profile_end(
-                    profile,
-                    "multi_frontend_codegen_oversized_workers",
-                    oversized_started,
-                )
-            safe_commands = commands[oversized_chunk_count:]
-            if safe_commands and not in_process_codegen and not host_indexed_split:
-                safe_started = profile_begin(profile)
-                run_worker_commands(safe_commands, max_parallel=safe_jobs)
-                profile_end(
-                    profile,
-                    "multi_frontend_codegen_safe_workers",
-                    safe_started,
+            elif stage2_context is not None:
+                pending_commands = []
+                for worker_index, chunk in enumerate(scheduled_chunks):
+                    if not stage2_checkpoint.restore(
+                        stage2_context, chunk[0], manifest_paths[worker_index],
+                    ):
+                        pending_commands.append(commands[worker_index])
+                if pending_commands:
+                    run_worker_commands(
+                        pending_commands, max_parallel=safe_jobs,
+                        stage2_checkpoint=stage2_context,
+                    )
+                stage2_checkpoint.verify_graph_inputs(stage2_context)
+            else:
+                _run_regular_codegen_worker_pools(
+                    commands, oversized_chunk_count, serial_codegen_count,
+                    safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
                 )
             profile_end(
                 profile,
@@ -1607,7 +1830,22 @@ def compile_parallel_uncached(
                 allocations_owned_by_current_process=False,
             )
         except subprocess.CalledProcessError as exc:
-            raise pipeline_error("parallel frontend codegen worker failed") from exc
+            message = "parallel frontend codegen worker failed"
+            # The pool reports the exact failed command. Bind its diagnostic
+            # to our result path, never to stderr or a successful peer's row.
+            try:
+                failed_command = exc.cmd
+            except Exception:
+                # Error transport is best effort; even an unreadable command
+                # field must leave the original process failure as the cause.
+                failed_command = None
+            for command, result_path in failure_result_bindings:
+                if failed_command == command:
+                    detail = _read_worker_error(result_path)
+                    if detail:
+                        message += ": " + detail
+                    break
+            raise pipeline_error(message) from exc
 
         result_started = 0
         if coordinator_timing is not None:
@@ -1646,7 +1884,7 @@ def compile_parallel_uncached(
                     checkpoint_hits += 1
                 index = int(parts[1])
                 module_name = parts[2]
-                if checkpoint_root and (
+                if (checkpoint_root or stage2_context is not None) and (
                     index < 0
                     or index >= len(module_names)
                     or module_name != module_names[index]
@@ -1654,17 +1892,17 @@ def compile_parallel_uncached(
                     or parts[3] not in ("0", "1")
                     or parts[4] not in ("0", "1")
                 ):
-                    raise pipeline_error("invalid Stage1 checkpoint worker result binding")
+                    raise pipeline_error("invalid Stage1 checkpoint worker result binding" if checkpoint_root else "invalid Stage2 checkpoint worker result binding")
                 needs_libpython = parts[3] == "1"
                 needs_native_exports = parts[4] == "1"
                 try:
                     ir_bytes_before_passes = int(parts[5])
                 except ValueError:
-                    if checkpoint_root:
-                        raise pipeline_error("invalid Stage1 checkpoint IR byte count")
+                    if checkpoint_root or stage2_context is not None:
+                        raise pipeline_error("invalid Stage1 checkpoint IR byte count" if checkpoint_root else "invalid Stage2 checkpoint IR byte count")
                     ir_bytes_before_passes = 0
-                if checkpoint_root and ir_bytes_before_passes < 0:
-                    raise pipeline_error("negative Stage1 checkpoint IR byte count")
+                if (checkpoint_root or stage2_context is not None) and ir_bytes_before_passes < 0:
+                    raise pipeline_error("negative Stage1 checkpoint IR byte count" if checkpoint_root else "negative Stage2 checkpoint IR byte count")
                 assembly_path = ""
                 native_object_path = ""
                 marker_index = 7
@@ -1855,7 +2093,7 @@ def compile_parallel_uncached(
         )
         for name, value in counters:
             profile_counter(profile, name, value)
-        if checkpoint_root:
+        if checkpoint_root or stage2_context is not None:
             profile_counter(profile, "multi_frontend_checkpoint_hits", checkpoint_hits)
             profile_counter(
                 profile, "multi_frontend_checkpoint_compiled",

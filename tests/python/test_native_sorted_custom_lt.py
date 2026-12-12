@@ -16,23 +16,20 @@ list.sort() uses (_emit_list_sort_with_dunder_lt), on a COPY of the list
 (sorted() is non-mutating). This sidesteps the runtime comparison primitive
 entirely. Non-class / int / str lists keep py_obj_sorted.
 
-Runs under ``--backend self --python-libpython=off`` in DEFAULT runtime mode.
+Runs under ``--backend self`` in DEFAULT runtime mode.
 """
 from __future__ import annotations
 import os, subprocess
 from pathlib import Path
 
 
-def _run(tmp_path, source, runtime_env=None):
+def _run(tmp_path, source):
     src = tmp_path / "p.py"; src.write_text(source, encoding="utf-8")
     exe = tmp_path / "p_bin"; env = os.environ.copy(); env.pop("LC_ALL", None)
-    b = subprocess.run(["uv","run","pcc","--backend","self","--python-libpython=off","--ir-scaffold=on",str(src),"-o",str(exe)], text=True, capture_output=True, timeout=420, env=env)
+    b = subprocess.run(["uv","run","pcc","--backend","self","--ir-scaffold=on",str(src),"-o",str(exe)], text=True, capture_output=True, timeout=420, env=env)
     assert b.returncode == 0, b.stderr
-    run_env = env.copy()
-    if runtime_env:
-        run_env.update(runtime_env)
     r = subprocess.run(
-        [str(exe)], text=True, capture_output=True, timeout=30, env=run_env
+        [str(exe)], text=True, capture_output=True, timeout=30, env=env
     )
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -51,7 +48,7 @@ def test_sorted_custom_lt(tmp_path):
         "    print([x.v for x in sorted(items)])\n"                      # [1, 2, 5, 8]
         "    print([x.v for x in items])\n"                              # [5, 2, 8, 1] (non-mutating)
         "    print([x.v for x in sorted([Ver(3), Ver(1), Ver(2)], reverse=True)])\n"  # [3, 2, 1]
-        "main()\n", runtime_env={"PCC_GC_BACKEND": "4"})
+        "main()\n")
     assert out.split("\n")[:4] == [
         "[1, 2, 3]", "[1, 2, 5, 8]", "[5, 2, 8, 1]", "[3, 2, 1]",
     ], out
@@ -88,7 +85,7 @@ def test_list_sort_custom_lt_detects_callback_mutation(tmp_path):
         "    except ValueError as exc:\n"
         "        print(type(exc).__name__ + ': ' + str(exc))\n"
         "    print([x.v for x in items])\n"
-        "main()\n", runtime_env={"PCC_GC_BACKEND": "4"})
+        "main()\n")
     assert out.split("\n")[:2] == [
         "ValueError: list modified during sort",
         "[1, 2, 3]",

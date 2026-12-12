@@ -444,7 +444,7 @@ def test_unicode_capi_sentinel_mapping_and_normalization():
 def test_unicode_capi_owned_ir(tmp_path):
     output = tmp_path / 'py_capi_exc_runtime.ll'
     compile_python(str(ROOT / 'pcc/runtime/py/py_capi_exc_runtime.py'), str(output),
-                   backend='self', libpython_mode='off', emit_llvm_only=True, python_library=True)
+                   backend='self', emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
     assert 'strict.nolib.stub' not in text
@@ -452,26 +452,19 @@ def test_unicode_capi_owned_ir(tmp_path):
 
 
 def test_unicode_libpython_callback_display_boundary_source():
-    # Static compatibility-boundary evidence only; this is not a libpython
-    # execution receipt and does not qualify concurrent callback lifetimes.
-    source = (ROOT / 'pcc/runtime/src/py_libpython.c').read_text()
-    begin = source.index('static CPyObject *py_cpy_gil_resume_after_callback(',
-                         source.index('static CPyObject *py_cpy_gil_resume_after_callback(') + 1)
-    body = source[begin:source.index('\n    return result;', begin)]
-    assert 'py_exc_get_message' not in body
-    assert 'error_roots[1] = py_obj_str(' in body
-    assert 'pcc_gc_foreign_lease_acquire(&error_roots[1])' in body
-    assert 'memcpy(pcc_message, py_str_utf8(text)' in body
-    assert 'pcc_gc_scheduler_root_register_handle(' in body
-    assert 'pcc_gc_frame_leave(error_roots)' in body
-    assert 'pcc_gc_scheduler_root_unregister_handle(context->pcc_exception_root)' in source
+    # The libpython route, with its C bridge (pcc/runtime/src/py_libpython.c)
+    # and the callback display boundary that pinned an error's text across a
+    # GIL resume, has been removed: no runtime source keeps that boundary.
+    assert not (ROOT / 'pcc/runtime/src/py_libpython.c').exists()
+    for path in (ROOT / 'pcc/runtime/py').glob('*.py'):
+        assert 'py_cpy_gil_resume_after_callback' not in path.read_text(), path.name
 
 
 @pytest.mark.parametrize('module', ['py_exc_objects', 'py_format_runtime'])
 def test_unicode_runtime_owned_ir(tmp_path, module):
     output = tmp_path / (module + '.ll')
     compile_python(str(ROOT / 'pcc/runtime/py' / (module + '.py')), str(output),
-                   backend='self', libpython_mode='off', emit_llvm_only=True, python_library=True)
+                   backend='self', emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
     assert not re.search(r'\bcall\b[^\n]*@py_cpy_', text)
@@ -484,7 +477,7 @@ def test_unicode_static_constructor_uses_full_runtime_call(tmp_path):
     source = tmp_path / 'unicode_constructor.py'
     source.write_text('def make():\n    return UnicodeEncodeError("ascii", "é", 0, 1, "reason")\n')
     output = tmp_path / 'unicode_constructor.ll'
-    compile_python(str(source), str(output), backend='self', libpython_mode='off',
+    compile_python(str(source), str(output), backend='self',
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -561,7 +554,7 @@ def test_unicode_constructor_failure_cleanup_ir(tmp_path):
     source = tmp_path / "unicode_constructor_control.py"
     source.write_text(CONSTRUCTOR_CONTROL_PROGRAM)
     output = tmp_path / "unicode_constructor_control.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -668,7 +661,7 @@ def test_unicode_payload_program_owned_ir(tmp_path):
     source = tmp_path / "unicode_payload.py"
     source.write_text(PROGRAM)
     output = tmp_path / "unicode_payload.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -709,9 +702,9 @@ def test_unicode_exception_control_native_all_collectors(tmp_path, pcc_diagnosti
     oracle = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=15)
     assert oracle.returncode == 0, oracle.stderr
     binary = tmp_path / 'unicode_control'
-    python_program_compiler(str(path), str(binary), backend='self', libpython_mode='off',
+    python_program_compiler(str(path), str(binary), backend='self',
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         actual = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                                 capture_output=True, text=True, timeout=30)
         assert actual.returncode == 0, (backend, actual.stdout, actual.stderr)
@@ -727,9 +720,9 @@ def test_unicode_payload_native_all_collectors(tmp_path, pcc_diagnostic_runtime_
     oracle = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=15)
     assert oracle.returncode == 0, oracle.stderr
     binary = tmp_path / 'unicode_payload'
-    python_program_compiler(str(path), str(binary), backend='self', libpython_mode='off',
+    python_program_compiler(str(path), str(binary), backend='self',
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         actual = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                                 capture_output=True, text=True, timeout=30)
         assert actual.returncode == 0, (backend, actual.stdout, actual.stderr)

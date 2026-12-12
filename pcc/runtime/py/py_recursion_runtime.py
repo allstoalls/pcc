@@ -4,20 +4,38 @@ The shared limit is enforced against thread-local active depth. Frontends must
 pair each successful enter with exactly one leave, including exceptional exits.
 Suspended generators do not consume active depth; resume activations do.
 Runtime substrate functions must not recursively enter this guard themselves.
+
+The same pair keeps the thread's chain of active Python frames, which
+``sys._getframe`` walks. A compiled activation passes a two-word record in
+its own native frame: word 0 links the previous top, word 1 is the static
+descriptor of the code (``PCC_FRAME_DESC_*`` below). Module bodies link a
+record with ``py_frame_push``/``py_frame_pop``, which never count toward the
+recursion limit. Activations are strictly nested on each thread: a parked
+virtual thread has already returned from every resume activation.
 """
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i32,
     atomic_store_i32,
     cstr,
     define_global_i32,
+    define_global_ptr_null,
     define_thread_local_i32,
+    define_thread_local_ptr_null,
     global_addr,
     load_i32,
+    load_i64,
+    load_ptr,
+    malloc,
+    null,
+    ptr_add,
+    ptr_eq,
+    ptr_is_null,
     store_i32,
+    store_ptr,
 )
 
 
@@ -26,6 +44,98 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 
 define_global_i32("pcc_py_recursion_limit", 1000)
 define_thread_local_i32("pcc_py_recursion_depth", 0)
+define_thread_local_ptr_null("pcc_py_frame_top")
+
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+
+# Frame record words and descriptor fields. The codegen emits descriptors as
+# constant {module, name, qualname, filename, firstlineno, flags} structs.
+PCC_FRAME_RECORD_BACK = 0
+PCC_FRAME_RECORD_DESC = 8
+PCC_FRAME_DESC_MODULE = 0
+PCC_FRAME_DESC_NAME = 8
+PCC_FRAME_DESC_QUALNAME = 16
+PCC_FRAME_DESC_FILENAME = 24
+PCC_FRAME_DESC_FIRSTLINENO = 32
+PCC_FRAME_DESC_FLAGS = 40
+# The record belongs to a module body: f_locals is the module namespace.
+PCC_FRAME_FLAG_MODULE = 1
+
+
+def _frame_link(record, descriptor) -> None:
+    top_address = global_addr("pcc_py_frame_top")
+    store_ptr(record, PCC_FRAME_RECORD_BACK, load_ptr(top_address, 0))
+    store_ptr(record, PCC_FRAME_RECORD_DESC, descriptor)
+    store_ptr(top_address, 0, record)
+
+
+def _frame_unlink(record) -> None:
+    store_ptr(global_addr("pcc_py_frame_top"), 0, load_ptr(record, PCC_FRAME_RECORD_BACK))
+
+
+# Registered per-module tables {module __name__, count, descriptors[count]},
+# linked through malloc'd {table, next} nodes. Module bodies register while
+# they initialize, which the compiled-module registry already serializes.
+define_global_ptr_null("pcc_py_frame_code_tables")
+PCC_FRAME_TABLE_MODULE = 0
+PCC_FRAME_TABLE_COUNT = 8
+PCC_FRAME_TABLE_DESCRIPTORS = 16
+
+
+@c_abi_export("py_frame_code_register")
+def py_frame_code_register(table) -> None:
+    """Make a module's function descriptors findable by py_frame_code_find.
+    Registering the same table again changes nothing."""
+    head_address = global_addr("pcc_py_frame_code_tables")
+    node = load_ptr(head_address, 0)
+    while not ptr_is_null(node):
+        if ptr_eq(load_ptr(node, 0), table):
+            return
+        node = load_ptr(node, 8)
+    node = malloc(16)
+    if ptr_is_null(node):
+        # Code objects then only lack file and line metadata.
+        return
+    store_ptr(node, 0, table)
+    store_ptr(node, 8, load_ptr(head_address, 0))
+    store_ptr(head_address, 0, node)
+
+
+@c_abi_export("py_frame_code_find")
+def py_frame_code_find(module_name, qualname):
+    """The descriptor of the function ``qualname`` defined in the module
+    whose ``__name__`` is ``module_name`` (C strings), or NULL."""
+    if ptr_is_null(module_name) or ptr_is_null(qualname):
+        return null()
+    node = load_ptr(global_addr("pcc_py_frame_code_tables"), 0)
+    while not ptr_is_null(node):
+        table = load_ptr(node, 0)
+        if strcmp(load_ptr(table, PCC_FRAME_TABLE_MODULE), module_name) == 0:
+            count: int = load_i64(table, PCC_FRAME_TABLE_COUNT)
+            index: int = 0
+            while index < count:
+                desc = load_ptr(ptr_add(table, PCC_FRAME_TABLE_DESCRIPTORS), index * 8)
+                if strcmp(load_ptr(desc, PCC_FRAME_DESC_QUALNAME), qualname) == 0:
+                    return desc
+                index = index + 1
+        node = load_ptr(node, 8)
+    return null()
+
+
+@c_abi_export("py_frame_top")
+def py_frame_top():
+    """The innermost active frame record of this thread, or NULL."""
+    return load_ptr(global_addr("pcc_py_frame_top"), 0)
+
+
+@c_abi_export("py_frame_push")
+def py_frame_push(record, descriptor) -> None:
+    _frame_link(record, descriptor)
+
+
+@c_abi_export("py_frame_pop")
+def py_frame_pop(record) -> None:
+    _frame_unlink(record)
 
 
 @c_abi_export("py_sys_getrecursionlimit")
@@ -39,7 +149,8 @@ def py_recursion_depth() -> int:
 
 
 @c_abi_export("py_recursion_enter")
-def py_recursion_enter() -> int:
+def py_recursion_enter(record, descriptor) -> int:
+    """Enter one Python activation; a NULL record only counts depth."""
     depth_address = global_addr("pcc_py_recursion_depth")
     depth: int = load_i32(depth_address, 0)
     limit: int = atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
@@ -48,13 +159,17 @@ def py_recursion_enter() -> int:
         py_raise_owned(py_exc_new(56, cstr("maximum recursion depth exceeded")))
         return 0
     store_i32(depth_address, 0, depth + 1)
+    if not ptr_is_null(record):
+        _frame_link(record, descriptor)
     return 1
 
 
 @c_abi_export("py_recursion_leave")
-def py_recursion_leave(entered: int) -> None:
+def py_recursion_leave(record, entered: int) -> None:
     if entered != 1:
         return
+    if not ptr_is_null(record):
+        _frame_unlink(record)
     depth_address = global_addr("pcc_py_recursion_depth")
     depth: int = load_i32(depth_address, 0)
     if depth <= 0:

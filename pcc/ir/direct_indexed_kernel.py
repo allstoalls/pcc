@@ -2136,12 +2136,15 @@ def build_direct_indexed_function(function: _ir.Function, *, type_context=None) 
             block_lines,
             type_context=type_context,
         )
+    from pcc.backend.definition_linkage import definition_linkage_from_ir
+    definition_linkage = definition_linkage_from_ir(str(function.linkage or ""))
     parsed = ParsedFunction(
         name=str(function.name),
         ret_type=parse_ir_type(str(function.ftype.return_type), type_context=type_context),
         type_context=type_context,
         args=args,
-        is_global=str(function.linkage or "") != "internal",
+        is_global=definition_linkage != "internal",
+        definition_linkage=definition_linkage,
         is_vararg=bool(function.ftype.var_arg),
         blocks=[],
         value_types={},
@@ -2164,6 +2167,7 @@ def build_direct_indexed_function(function: _ir.Function, *, type_context=None) 
         aarch64_callee_saved=[],
         aarch64_reload_slot_offsets=[],
         aarch64_fused_branch_values={},
+        aarch64_fused_select_values={},
         aarch64_frameless=False,
         aarch64_dynamic_stack=False,
     )
@@ -2180,6 +2184,18 @@ def build_direct_indexed_function(function: _ir.Function, *, type_context=None) 
         ) from exc
     if builder is not None:
         builder.release_construction_state()
+        if seed is builder.seed:
+            # The kernel copied these SSA construction columns into its
+            # final scalar tables. The frontend function keeps the builder
+            # until module release; do not retain a second copy meanwhile.
+            # A text fallback adopted a different seed and is left alone.
+            seed.definition_blocks.clear()
+            seed.definition_positions.clear()
+            seed.value_type_ids.clear()
+            seed.alloca_type_ids.clear()
+            seed.value_last_use_positions.clear()
+            seed.value_is_used_flags.clear()
+            seed.used_value_ids_in_order.clear()
     function._direct_indexed_function_cache = parsed
     return parsed
 

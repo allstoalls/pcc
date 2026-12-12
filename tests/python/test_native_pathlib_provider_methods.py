@@ -82,8 +82,7 @@ def test_pathlib_provider_methods_match_cpython(tmp_path):
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     built = subprocess.run(
-        ["uv", "run", "pcc", "--backend", "self", "--python-libpython=off",
-         "--ir-scaffold=on", str(source), "-o", str(exe)],
+        ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(source), "-o", str(exe)],
         text=True, capture_output=True, timeout=600, env=env,
     )
     assert built.returncode == 0, built.stderr
@@ -92,7 +91,7 @@ def test_pathlib_provider_methods_match_cpython(tmp_path):
     expected = subprocess.run([sys.executable, str(source), str(work)], text=True,
                               capture_output=True, timeout=60, env=env, cwd=tmp_path)
     assert expected.returncode == 0, expected.stderr
-    for backend in range(5):
+    for backend in (0,):
         work = tmp_path / ("gc" + str(backend))
         work.mkdir()
         native = subprocess.run([str(exe), str(work)], text=True, capture_output=True,

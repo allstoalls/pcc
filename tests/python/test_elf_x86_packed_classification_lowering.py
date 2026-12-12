@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import textwrap
 
+import pytest
+
 from pcc.backend import elf_x86_64 as elf
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline_context import build_closed_world_context
@@ -31,25 +33,34 @@ def _provider_source():
     assert len(selected) == len(constants)
     helper = next(node for node in nodes if isinstance(node, ast.FunctionDef)
                   and node.name == "_x86_packed_classification_rows")
+    # The staged-link proof may skip the classification generator entirely.
+    # Extract only the exact nonempty/fallback owner, which still performs the
+    # original pop/delete handoff and the actual conditional for expression.
     consumers = [
-        node for root in nodes for node in ast.walk(root)
+        (node, statement) for root in nodes for node in ast.walk(root)
         if isinstance(node, ast.If)
-        and any(isinstance(statement, ast.For)
-                and isinstance(statement.iter, ast.Call)
-                and isinstance(statement.iter.func, ast.Name)
-                and statement.iter.func.id == helper.name
-                for statement in node.body)
+        for statement in node.body
+        if isinstance(statement, ast.For)
+        and isinstance(statement.iter, ast.IfExp)
+        and isinstance(statement.iter.body, ast.Call)
+        and isinstance(statement.iter.body.func, ast.Name)
+        and statement.iter.body.func.id == helper.name
     ]
     assert len(consumers) == 1
-    branch = consumers[0]
-    assert len(branch.body) == 4
-    loop = branch.body[2]
-    assert isinstance(loop, ast.For)
+    branch, loop = consumers[0]
+    assert len(branch.body) == 3 and branch.body[1] is loop
+    proof = branch.body[0]
+    assert isinstance(proof, ast.If) and len(proof.orelse) == 2
     assert isinstance(loop.target, ast.Tuple) and len(loop.target.elts) == 3
+    assert isinstance(loop.iter.test, ast.Name) and loop.iter.test.id == "relocation_sources"
+    assert isinstance(loop.iter.orelse, ast.Tuple) and not loop.iter.orelse.elts
+    assert isinstance(proof.orelse[0], ast.Assign)
+    assert isinstance(proof.orelse[1], ast.Delete)
+    assert isinstance(branch.body[-1], ast.Delete)
     lines = source.splitlines(keepends=True)
-    consumer = textwrap.dedent("".join(
-        lines[branch.body[0].lineno - 1:branch.body[-1].end_lineno]
-    ))
+    consumer = "".join(textwrap.dedent("".join(
+        lines[node.lineno - 1:node.end_lineno]
+    )) for node in (*proof.orelse, loop, branch.body[-1]))
     prelude = "from __future__ import annotations\nimport struct\n"
     # Only this pre-existing lookup is a stand-in. The generator, its Struct
     # global, the pop/delete ownership transfer, and the for body are exact.
@@ -79,10 +90,17 @@ def _body(text, symbol):
     return match.group(0)
 
 
-def test_exact_packed_generator_and_consumer_lower_with_owned_struct(tmp_path, monkeypatch):
+@pytest.mark.parametrize("inline_frames", [True, False], ids=["default-inline", "legacy-frame"])
+def test_exact_packed_generator_and_consumer_lower_with_owned_struct(tmp_path, monkeypatch, inline_frames):
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
+    monkeypatch.delenv("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", raising=False)
+    if inline_frames:
+        # Exercise the production default, not a forced legacy constructor.
+        monkeypatch.delenv("PCC_INLINE_GENERATOR_FRAMES", raising=False)
+    else:
+        monkeypatch.setenv("PCC_INLINE_GENERATOR_FRAMES", "0")
     root = Path(elf.__file__).resolve().parents[2]
     provider_name = "pcc.backend.elf_x86_64"
     provider = tmp_path / "elf_packed_provider.py"
@@ -97,7 +115,6 @@ def test_exact_packed_generator_and_consumer_lower_with_owned_struct(tmp_path, m
         external = {name: value for name, value in exports.items() if name != module.name}
         typed = infer_module(module, external_exports=external, derived_class_map=derived)
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         codegen._sibling_module_inits = tuple(external)
@@ -112,7 +129,31 @@ def test_exact_packed_generator_and_consumer_lower_with_owned_struct(tmp_path, m
     helper = _body(defining, prefix + "_x86_packed_classification_rows")
     resume = _body(defining, prefix + "_x86_packed_classification_rows__gen_resume")
     consumer = _body(defining, prefix + "probe")
-    assert re.search(r"\bcall [^\n]*@py_gen_new\(", helper)
+    frame_factory = "py_gen_inline_frame_new" if inline_frames else "py_gen_frame_new"
+    generator_factory = "py_gen_from_inline_frame" if inline_frames else "py_gen_new"
+    other_frame_factory = "py_gen_frame_new" if inline_frames else "py_gen_inline_frame_new"
+    other_generator_factory = "py_gen_new" if inline_frames else "py_gen_from_inline_frame"
+    # Bind the selected factory to this helper's actual allocated frame and
+    # exact decoder resume function. Merely accepting either constructor name
+    # would miss an unused frame or a generator bound to another continuation.
+    value = r"(%[-a-zA-Z$._0-9]+)"
+    frames = re.findall(
+        value + r" = call ptr \(i64\) @" + frame_factory + r"\(i64 [1-9][0-9]*\)",
+        helper,
+    )
+    resumes = re.findall(
+        value + " = bitcast ptr @" + re.escape(prefix + "_x86_packed_classification_rows__gen_resume")
+        + " to ptr",
+        helper,
+    )
+    assert len(frames) == len(resumes) == 1
+    constructors = re.findall(
+        r"\bcall [^\n]*@" + generator_factory + r"\(ptr " + value + r", ptr " + value + r"\)",
+        helper,
+    )
+    assert constructors == [(resumes[0], frames[0])]
+    for forbidden in (other_frame_factory, other_generator_factory):
+        assert not re.search(r"\bcall [^\n]*@" + forbidden + r"\(", helper)
     assert re.search(r"\bcall [^\n]*@py_tuple_new\(", resume)
     assert re.search(r"\bcall [^\n]*@py_gen_set_state\(", resume)
     assert "@" + prefix + "_x86_packed_classification_rows(" in consumer

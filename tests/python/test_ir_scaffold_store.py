@@ -53,6 +53,15 @@ _USE_STORE_PROGRAM = textwrap.dedent(
     """
 )
 
+# OFF mode: the builder comes from the caller. A program outside the pcc tree
+# cannot import the compiler's pcc.ir.compat, which it does not contain.
+_USE_STORE_PARAMETER_PROGRAM = textwrap.dedent(
+    """
+    def use_store(builder, val, ptr) -> None:
+        builder.store(val, ptr)
+    """
+)
+
 
 # Modern LLVM emits opaque ``ptr`` rather than typed ``i8*``. Allow both.
 _PTR = r"(?:ptr|i8\s*\*)"
@@ -99,8 +108,16 @@ def test_off_mode_still_uses_py_cpy_for_store_callsite():
     emit zero ``py_cpy_*`` for this idiom. The durable invariants
     remain: the ON-mode-only scaffold extern stays out of OFF-mode
     IR (so the two modes don't accidentally share scaffold
-    references), and OFF mode is never *worse* than ON."""
-    ir_text = _compile_to_ll(_USE_STORE_PROGRAM, "store_off", mode="off")
+    references), and OFF mode is never *worse* than ON.
+
+    Without the scaffold, pcc.ir.compat is a compiler module the compiled
+    program does not contain, so its import is rejected at compile time;
+    the OFF program receives its builder from the caller instead."""
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    with pytest.raises(L1CodegenError, match="PCC-PY-IMPORT-COMPILER-MODULE"):
+        _compile_to_ll(_USE_STORE_PROGRAM, "store_off_import", mode="off")
+    ir_text = _compile_to_ll(_USE_STORE_PARAMETER_PROGRAM, "store_off", mode="off")
     assert "@user_pcc_ir_ir_IRBuilder_store" not in ir_text, (
         "OFF mode must NOT emit scaffold extern; got:\n" + ir_text
     )

@@ -316,7 +316,9 @@ def test_unaliased_dotted_native_import_keeps_top_level_package_binding():
         / "codegen"
         / "import_lowering.py"
     ).read_text(encoding="utf-8")
-    assert "if top_module in native_table:" in lowering_source
+    # 6e1b86034 moved the membership test behind the program-wide export
+    # predicate; the top-level package binding is unchanged.
+    assert "if self._native_export_module_in_program(top_module):" in lowering_source
     assert "alias_module = top_module" in lowering_source
 
 
@@ -391,7 +393,6 @@ except ModuleNotFoundError:
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",

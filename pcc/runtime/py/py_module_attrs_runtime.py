@@ -3,14 +3,16 @@
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, PY_TYPE_STR,
+    C_POINTER_SIZE, PY_TYPE_STR,
     PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
 )
 
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
+    atomic_rmw_i64,
+    atomic_store_i64,
     cstr,
     define_global_i32,
     define_global_i64,
@@ -63,24 +65,14 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_note_write_barrier = extern("pcc_gc_note_write_barrier", (c_ptr, c_ptr), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
@@ -89,16 +81,32 @@ pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 
 
 define_global_ptr_null("pcc_module_attrs_cache")
-# 512 (C string address, pinned str) pairs; see _cached_name_key.
-define_global_ptr_null("pcc_module_name_key_cache")
-# Threaded entries are immutable after publication, never evicted, and own
-# registered pinned keys. At most 512 names of at most 256 bytes are retained.
-# Collisions, changed C buffers and allocation failures use per-call keys.
+# The name-key cache holds one pinned str per distinct name of at most
+# _NAME_CACHE_MAX_LENGTH bytes, found by the name's bytes. It was indexed by
+# the C string's address in a fixed 4096-slot table; compiled images keep a
+# private copy of each name literal per function (one module name appeared
+# 274 times in native pcc1), so pcc1 offered tens of thousands of addresses,
+# the table filled, and most module global and attribute reads in a Stage2
+# codegen worker built, hashed and freed a str per name instead. Entries are
+# immutable after publication, never evicted, and own registered pinned
+# keys. The table doubles once half full; see _name_table_grow.
 define_global_i64("pcc_threaded_name_key_cache_bits", 0)
-_NAME_CACHE_CAPACITY = 512
-# Literal slot indices are initialized in the runtime image even for owned
-# C entrypoints, which do not execute this Python module's initializer.
-_NAME_CACHE_TEXT = 0
+# One thread at a time migrates the table to its successor.
+define_global_i64("pcc_name_key_table_growing", 0)
+# Literal constants and slot indices are initialized in the runtime image
+# even for owned C entrypoints, which do not execute this Python module's
+# initializer.
+_NAME_CACHE_MAX_LENGTH = 256
+_NAME_TABLE_INITIAL_CAPACITY = 1024
+# Table layout, in pointer-sized words: capacity (a power of two), published
+# entries, then the entry slots.
+_NAME_TABLE_CAPACITY = 0
+_NAME_TABLE_USED = 1
+_NAME_TABLE_SLOTS = 2
+# A slot a migration closed while empty; entries are aligned allocations.
+_NAME_SLOT_MOVED = 1
+# Entry layout, in pointer-sized words.
+_NAME_CACHE_HASH = 0
 _NAME_CACHE_KEY = 1
 _NAME_CACHE_HANDLE = 2
 # A module's namespace dictionary once found under this name (see _module_find).
@@ -122,68 +130,35 @@ _SM_COUNT = 6
 define_global_i32("pcc_sys_modules_frame_map", _SM_COUNT)
 
 
-@c_abi_export("py_sys_modules_owner_adopt")
-def _sys_modules_adopt(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    if not ptr_is_null(load_ptr(slot, 0)):
-        token: int = pcc_gc_foreign_lease_acquire(slot)
-        store_i64(tokens, index * C_POINTER_SIZE, token)
-        if token < 0 and not py_err_occurred():
-            py_raise_owned(py_exc_new(19, cstr("sys.modules owner lease failed")))
-
-
-def _sys_modules_key(slots, tokens, module_name) -> None:
+def _sys_modules_key(slots, module_name) -> None:
     store_ptr(slots, _SM_KEY * C_POINTER_SIZE, _module_name_key(module_name))
-    _sys_modules_adopt(slots, tokens, _SM_KEY)
     if ptr_is_null(load_ptr(slots, _SM_KEY * C_POINTER_SIZE)) and not py_err_occurred():
         py_raise_owned(py_exc_new(19, cstr("sys.modules key allocation failed")))
 
 
 @c_abi_export("py_sys_modules_owner_drop")
-def _sys_modules_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    token: int = load_i64(tokens, index * C_POINTER_SIZE)
-    if token >= 0 and pcc_gc_foreign_lease_release(slot, token) < 0:
-        pcc_platform_abort()
-        return
-    store_i64(tokens, index * C_POINTER_SIZE, -1)
-    pcc_gc_store_root(slot, null())
+def _sys_modules_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
 @c_abi_export("py_sys_modules_owner_finish")
-def _sys_modules_finish(slots, tokens):
+def _sys_modules_finish(slots):
     saved = ptr_add(slots, _SM_ERROR * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(saved, 0)):
         py_tls_exc_swap_slot(saved)
         store_ptr(slots, _SM_ERROR * C_POINTER_SIZE, load_ptr(saved, 0))
-        _sys_modules_adopt(slots, tokens, _SM_ERROR)
     if not ptr_is_null(load_ptr(saved, 0)):
-        _sys_modules_drop(slots, tokens, _SM_OUTPUT)
+        _sys_modules_drop(slots, _SM_OUTPUT)
     index: int = 0
     while index < _SM_COUNT:
         if index != _SM_ERROR and index != _SM_OUTPUT:
-            _sys_modules_drop(slots, tokens, index)
+            _sys_modules_drop(slots, index)
         index = index + 1
     py_clear_exception()
-    token: int = load_i64(tokens, _SM_ERROR * C_POINTER_SIZE)
-    if token >= 0 and pcc_gc_foreign_lease_release(saved, token) < 0:
-        pcc_platform_abort()
-        return null()
     py_tls_exc_swap_slot(saved)
     result = ptr_add(slots, _SM_OUTPUT * C_POINTER_SIZE)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if not ptr_is_null(value) and not is_tagged_int(value):
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    token = load_i64(tokens, _SM_OUTPUT * C_POINTER_SIZE)
-    if token >= 0 and pcc_gc_foreign_lease_release(result, token) < 0:
-        pcc_platform_abort()
-        return null()
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
 def _sys_modules_mutex():
@@ -225,34 +200,21 @@ def _sys_modules_cache_slot():
                 return null()
             global_store_ptr("pcc_sys_modules_root_handle", handle)
         global_store_ptr("pcc_sys_modules_cache", py_dict_new())
-        token: int = pcc_gc_foreign_lease_acquire(slot)
-        if token < 0:
-            pcc_gc_store_root(slot, null())
-            pcc_mutex_unlock(mutex)
-            py_raise_owned(py_exc_new(19, cstr("sys.modules dictionary allocation failed")))
-            return null()
         value = pcc_gc_load_ptr(null(), slot)
         if ptr_is_null(value):
-            pcc_gc_foreign_lease_release(slot, token)
             pcc_mutex_unlock(mutex)
             if not py_err_occurred():
                 py_raise_owned(py_exc_new(19, cstr("sys.modules dictionary allocation failed")))
-            return null()
-        pcc_gc_note_slot_write_barrier(null(), slot, value)
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
             return null()
     pcc_mutex_unlock(mutex)
     return slot
 
 
-def _sys_modules_acquire_cache(slots, tokens) -> bool:
+def _sys_modules_acquire_cache(slots) -> bool:
     source = _sys_modules_cache_slot()
     if ptr_is_null(source):
         return False
-    token: int = pcc_gc_root_copy_lease(ptr_add(slots, _SM_CACHE * C_POINTER_SIZE), source)
-    store_i64(tokens, _SM_CACHE * C_POINTER_SIZE, token)
-    if token < 0:
+    if pcc_gc_root_copy(ptr_add(slots, _SM_CACHE * C_POINTER_SIZE), source) < 0:
         if not py_err_occurred():
             py_raise_owned(py_exc_new(19, cstr("sys.modules cache copy failed")))
         return False
@@ -262,32 +224,25 @@ def _sys_modules_acquire_cache(slots, tokens) -> bool:
 @c_abi_export("py_sys_modules")
 def py_sys_modules():
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
     source = _sys_modules_cache_slot()
     if not ptr_is_null(source):
-        token: int = pcc_gc_root_copy_lease(ptr_add(slots, _SM_OUTPUT * C_POINTER_SIZE), source)
-        store_i64(tokens, _SM_OUTPUT * C_POINTER_SIZE, token)
-        if token < 0 and not py_err_occurred():
+        if pcc_gc_root_copy(ptr_add(slots, _SM_OUTPUT * C_POINTER_SIZE), source) < 0 and not py_err_occurred():
             py_raise_owned(py_exc_new(19, cstr("sys.modules cache copy failed")))
-    return _sys_modules_finish(slots, tokens)
+    return _sys_modules_finish(slots)
 
 
 @c_abi_export("py_sys_modules_find")
 def py_sys_modules_find(module_name):
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
-    if _sys_modules_acquire_cache(slots, tokens):
-        _sys_modules_key(slots, tokens, module_name)
+    if _sys_modules_acquire_cache(slots):
+        _sys_modules_key(slots, module_name)
         if not ptr_is_null(load_ptr(slots, _SM_KEY * C_POINTER_SIZE)):
             store_ptr(slots, _SM_OUTPUT * C_POINTER_SIZE, py_dict_get(load_ptr(slots, _SM_CACHE * C_POINTER_SIZE), load_ptr(slots, _SM_KEY * C_POINTER_SIZE)))
-            _sys_modules_adopt(slots, tokens, _SM_OUTPUT)
-    return _sys_modules_finish(slots, tokens)
+    return _sys_modules_finish(slots)
 
 
 @c_abi_export("py_sys_modules_import_cached")
@@ -319,21 +274,18 @@ def _sys_modules_none_error(module_name) -> None:
 
 @c_abi_export("py_sys_modules_publish")
 def py_sys_modules_publish(module_name, value) -> int:
-    # Import callers keep an independent counted lease until this input is copied.
+    # Import callers keep their own owner until this input is copied.
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
     py_incref(value)
     store_ptr(slots, _SM_VALUE * C_POINTER_SIZE, value)
-    _sys_modules_adopt(slots, tokens, _SM_VALUE)
-    if _sys_modules_acquire_cache(slots, tokens):
-        _sys_modules_key(slots, tokens, module_name)
+    if _sys_modules_acquire_cache(slots):
+        _sys_modules_key(slots, module_name)
         if not ptr_is_null(load_ptr(slots, _SM_KEY * C_POINTER_SIZE)):
             py_dict_set(load_ptr(slots, _SM_CACHE * C_POINTER_SIZE), load_ptr(slots, _SM_KEY * C_POINTER_SIZE),
                         load_ptr(slots, _SM_VALUE * C_POINTER_SIZE))
-    _sys_modules_finish(slots, tokens)
+    _sys_modules_finish(slots)
     if py_err_occurred():
         return -1
     return 0
@@ -345,46 +297,38 @@ def py_sys_modules_rollback(module_name) -> None:
     # cache value. Lookup/deletion errors and replacement finalizers must not
     # replace the initializer's original exception.
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
     saved = ptr_add(slots, _SM_ERROR * C_POINTER_SIZE)
     py_tls_exc_swap_slot(saved)
     store_ptr(slots, _SM_ERROR * C_POINTER_SIZE, load_ptr(saved, 0))
-    _sys_modules_adopt(slots, tokens, _SM_ERROR)
-    if _sys_modules_acquire_cache(slots, tokens):
-        _sys_modules_key(slots, tokens, module_name)
+    if _sys_modules_acquire_cache(slots):
+        _sys_modules_key(slots, module_name)
         if not ptr_is_null(load_ptr(slots, _SM_KEY * C_POINTER_SIZE)):
             py_dict_del(load_ptr(slots, _SM_CACHE * C_POINTER_SIZE), load_ptr(slots, _SM_KEY * C_POINTER_SIZE))
-    _sys_modules_finish(slots, tokens)
+    _sys_modules_finish(slots)
 
 
 @c_abi_export("py_sys_modules_finish_import")
 def py_sys_modules_finish_import(module_name, original):
-    """Consume one creator reference and return the live entry; caller retains a lease."""
+    """Consume one creator reference and return the live entry; the caller keeps its owner."""
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
     saved = ptr_add(slots, _SM_ERROR * C_POINTER_SIZE)
     py_tls_exc_swap_slot(saved)
     store_ptr(slots, _SM_ERROR * C_POINTER_SIZE, load_ptr(saved, 0))
-    _sys_modules_adopt(slots, tokens, _SM_ERROR)
     store_ptr(slots, _SM_VALUE * C_POINTER_SIZE, original)
-    _sys_modules_adopt(slots, tokens, _SM_VALUE)
     store_ptr(slots, _SM_OUTPUT * C_POINTER_SIZE, py_sys_modules_find(module_name))
-    _sys_modules_adopt(slots, tokens, _SM_OUTPUT)
     if ptr_is_null(load_ptr(slots, _SM_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
         py_raise_owned(py_exc_new(4, module_name))
     if (not py_err_occurred() and ptr_is_null(load_ptr(saved, 0))
             and not ptr_is_null(load_ptr(slots, _SM_OUTPUT * C_POINTER_SIZE))):
-        _sys_modules_publish_parent(slots, tokens, module_name)
-    return _sys_modules_finish(slots, tokens)
+        _sys_modules_publish_parent(slots, module_name)
+    return _sys_modules_finish(slots)
 
 
-def _sys_modules_publish_parent(slots, tokens, name) -> None:
+def _sys_modules_publish_parent(slots, name) -> None:
     split: int = -1
     index: int = 0
     while load_i8(name, index) != 0:
@@ -400,7 +344,6 @@ def _sys_modules_publish_parent(slots, tokens, name) -> None:
     memcpy(parent, name, split)
     store_i8(parent, split, 0)
     store_ptr(slots, _SM_CURRENT * C_POINTER_SIZE, py_sys_modules_find(parent))
-    _sys_modules_adopt(slots, tokens, _SM_CURRENT)
     if ptr_is_null(load_ptr(slots, _SM_CURRENT * C_POINTER_SIZE)):
         # The compiled graph can register a dotted provider without a parent
         # initializer (for example an elided compile-time package). A cache
@@ -422,18 +365,14 @@ def _sys_modules_publish_parent(slots, tokens, name) -> None:
 def py_sys_modules_abort_import(module_name, original) -> None:
     """Rollback the failed name and retire its creator with the error preserved."""
     slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    memset(tokens, 255, _SM_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
     saved = ptr_add(slots, _SM_ERROR * C_POINTER_SIZE)
     py_tls_exc_swap_slot(saved)
     store_ptr(slots, _SM_ERROR * C_POINTER_SIZE, load_ptr(saved, 0))
-    _sys_modules_adopt(slots, tokens, _SM_ERROR)
     store_ptr(slots, _SM_VALUE * C_POINTER_SIZE, original)
-    _sys_modules_adopt(slots, tokens, _SM_VALUE)
     py_sys_modules_rollback(module_name)
-    _sys_modules_finish(slots, tokens)
+    _sys_modules_finish(slots)
 
 
 def _module_name_key(module_name):
@@ -442,73 +381,119 @@ def _module_name_key(module_name):
     return py_str_new(module_name, strlen(module_name))
 
 
-def _str_matches_cstr(key, text) -> int:
-    """Whether str ``key`` holds exactly the bytes of the C string ``text``.
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+# freestanding_mem_str.pcc_name_bytes_hash: raw i64 word arithmetic.
+_name_bytes_hash = extern("pcc_name_bytes_hash", (c_ptr, c_int64), c_int64)
 
-    Stops at the C string's terminator, so it never reads past it.
+
+def _key_holds_bytes(key, text, length: int) -> int:
+    """Whether str ``key`` holds exactly the ``length`` bytes at ``text``.
+
+    The caller measured ``text`` with strlen. memcmp is the platform C
+    library's: a compiled byte loop made every module attribute read pay a
+    load, compare and branch per byte of each name.
     """
-    length: int = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(key, PYSTROBJECT_DATA_OFFSET)
-    index: int = 0
-    same: int = 1
-    while same != 0 and index < length:
-        byte: int = load_i8(text, index)
-        if byte == 0 or byte != load_i8(data, index):
-            same = 0
-        index = index + 1
-    if same != 0 and load_i8(text, length) != 0:
-        same = 0
-    return same
+    if load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET) != length:
+        return 0
+    if length == 0:
+        return 1
+    if _memcmp(text, ptr_add(key, PYSTROBJECT_DATA_OFFSET), length) != 0:
+        return 0
+    return 1
 
 
-def _threaded_name_key_match(entry, text):
-    # The C address is an opaque key; never dereference an earlier caller's
-    # buffer. Verify against the current bytes even when its address matches.
-    if ptr_is_null(entry) or not ptr_eq(load_ptr(entry, _NAME_CACHE_TEXT * C_POINTER_SIZE), text):
-        return null()
-    key = load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE)
-    if _str_matches_cstr(key, text) != 0:
-        return key
+def _name_entry_holds(entry, text, length: int, hash: int) -> int:
+    if load_i64(entry, _NAME_CACHE_HASH * C_POINTER_SIZE) != hash:
+        return 0
+    return _key_holds_bytes(load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE), text, length)
+
+
+def _name_table_find(table, text, length: int, hash: int):
+    """The entry of ``table`` holding these bytes, or NULL."""
+    mask: int = load_i64(table, _NAME_TABLE_CAPACITY * C_POINTER_SIZE) - 1
+    index: int = hash & mask
+    probe: int = 0
+    while probe <= mask:
+        current: int = atomic_load_i64(table, (_NAME_TABLE_SLOTS + index) * C_POINTER_SIZE, "acquire")
+        if current == 0 or current == _NAME_SLOT_MOVED:
+            # Insertion fills the first empty slot of a run: none follows.
+            # A closed slot sends the caller to publication, which waits for
+            # the successor table.
+            return null()
+        if _name_entry_holds(int_to_ptr(current), text, length, hash) != 0:
+            return int_to_ptr(current)
+        index = (index + 1) & mask
+        probe = probe + 1
     return null()
 
 
-def _threaded_name_entry(text):
-    """The published name-cache entry for this C string, or NULL."""
-    bits: int = atomic_load_i64(global_addr("pcc_threaded_name_key_cache_bits"), 0, "acquire")
-    if bits == 0:
+def _name_table_new(capacity: int):
+    table = malloc((_NAME_TABLE_SLOTS + capacity) * C_POINTER_SIZE)
+    if ptr_is_null(table):
         return null()
-    offset: int = ((ptr_to_int(text) >> 3) & (_NAME_CACHE_CAPACITY - 1)) * C_POINTER_SIZE
-    current: int = atomic_load_i64(int_to_ptr(bits), offset, "acquire")
-    if current == 0:
-        return null()
-    entry = int_to_ptr(current)
-    if ptr_is_null(_threaded_name_key_match(entry, text)):
-        return null()
-    return entry
+    memset(table, 0, (_NAME_TABLE_SLOTS + capacity) * C_POINTER_SIZE)
+    store_i64(table, _NAME_TABLE_CAPACITY * C_POINTER_SIZE, capacity)
+    return table
 
 
-def _threaded_cached_name_key(text):
+def _name_table_current():
+    """The published table, installing the first one when none is."""
     table_slot = global_addr("pcc_threaded_name_key_cache_bits")
     bits: int = atomic_load_i64(table_slot, 0, "acquire")
-    if bits == 0:
-        candidate = malloc(_NAME_CACHE_CAPACITY * C_POINTER_SIZE)
-        if ptr_is_null(candidate):
-            return null()
-        memset(candidate, 0, _NAME_CACHE_CAPACITY * C_POINTER_SIZE)
-        prior: int = atomic_cas_i64(table_slot, 0, 0, ptr_to_int(candidate), "acq_rel", "acquire")
-        if prior != 0:
-            free(candidate)
-            bits = prior
-        else:
-            bits = ptr_to_int(candidate)
-    table = int_to_ptr(bits)
-    offset: int = ((ptr_to_int(text) >> 3) & (_NAME_CACHE_CAPACITY - 1)) * C_POINTER_SIZE
-    current: int = atomic_load_i64(table, offset, "acquire")
-    if current != 0:
-        return _threaded_name_key_match(int_to_ptr(current), text)
-    length: int = strlen(text)
-    if length > 256:
+    if bits != 0:
+        return int_to_ptr(bits)
+    candidate = _name_table_new(_NAME_TABLE_INITIAL_CAPACITY)
+    if ptr_is_null(candidate):
         return null()
+    prior: int = atomic_cas_i64(table_slot, 0, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+    if prior != 0:
+        free(candidate)
+        return int_to_ptr(prior)
+    return candidate
+
+
+def _name_table_grow(table):
+    """Publish a successor of twice ``table``'s capacity holding its entries.
+
+    One thread migrates at a time; the others keep reading ``table``
+    meanwhile. The migration closes each empty slot it passes with
+    _NAME_SLOT_MOVED, so an insertion either lands before the migration
+    reaches its slot and is copied, or finds the slot closed and waits for
+    the successor (_name_table_successor). Each name therefore keeps one
+    entry and one key. A replaced table is never freed, since a reader may
+    still be probing it; the replaced tables of a run total less than the
+    live one.
+    """
+    claim = global_addr("pcc_name_key_table_growing")
+    if atomic_cas_i64(claim, 0, 0, 1, "acq_rel", "acquire") != 0:
+        return
+    table_slot = global_addr("pcc_threaded_name_key_cache_bits")
+    if atomic_load_i64(table_slot, 0, "acquire") == ptr_to_int(table):
+        capacity: int = load_i64(table, _NAME_TABLE_CAPACITY * C_POINTER_SIZE)
+        successor = _name_table_new(capacity * 2)
+        if not ptr_is_null(successor):
+            mask: int = capacity * 2 - 1
+            used: int = 0
+            index: int = 0
+            while index < capacity:
+                offset: int = (_NAME_TABLE_SLOTS + index) * C_POINTER_SIZE
+                current: int = atomic_load_i64(table, offset, "acquire")
+                if current == 0:
+                    # A successful close returns the empty value: nothing to copy.
+                    current = atomic_cas_i64(table, offset, 0, _NAME_SLOT_MOVED, "acq_rel", "acquire")
+                if current != 0:
+                    slot: int = load_i64(int_to_ptr(current), _NAME_CACHE_HASH * C_POINTER_SIZE) & mask
+                    while load_i64(successor, (_NAME_TABLE_SLOTS + slot) * C_POINTER_SIZE) != 0:
+                        slot = (slot + 1) & mask
+                    store_i64(successor, (_NAME_TABLE_SLOTS + slot) * C_POINTER_SIZE, current)
+                    used = used + 1
+                index = index + 1
+            store_i64(successor, _NAME_TABLE_USED * C_POINTER_SIZE, used)
+            atomic_store_i64(table_slot, 0, ptr_to_int(successor), "release")
+    atomic_store_i64(claim, 0, 0, "release")
+
+
+def _name_entry_new(text, length: int, hash: int):
     entry = malloc(_NAME_CACHE_ENTRY_SLOTS * C_POINTER_SIZE)
     if ptr_is_null(entry):
         return null()
@@ -519,73 +504,115 @@ def _threaded_cached_name_key(text):
         free(entry)
         return null()
     # Register the empty physical owner first. The NEW result reaches it
-    # before any later call; pin itself cannot park, and publication preserves
-    # the ordinary root barrier for all five collectors.
+    # before any later call.
     fresh = py_str_new(text, length)
     store_ptr(key_slot, 0, fresh)
     if ptr_is_null(fresh):
         pcc_gc_scheduler_root_unregister_handle(handle)
         free(entry)
         return null()
-    pcc_gc_pin(fresh)
-    pcc_gc_note_slot_write_barrier(null(), key_slot, fresh)
-    store_ptr(entry, _NAME_CACHE_TEXT * C_POINTER_SIZE, text)
+    store_i64(entry, _NAME_CACHE_HASH * C_POINTER_SIZE, hash)
     store_ptr(entry, _NAME_CACHE_HANDLE * C_POINTER_SIZE, handle)
-    prior = atomic_cas_i64(table, offset, 0, ptr_to_int(entry), "acq_rel", "acquire")
-    if prior == 0:
-        return fresh
-    # The winner is permanent; the loser retires only its private owner and
-    # handle. No published key can disappear while a caller borrows it.
-    pcc_gc_unpin(fresh)
-    pcc_gc_store_root(key_slot, null())
-    pcc_gc_scheduler_root_unregister_handle(handle)
+    return entry
+
+
+def _name_entry_retire(entry):
+    # An unpublished entry retires only its private owner and handle. No
+    # published key can disappear while a caller borrows it.
+    pcc_gc_store_root(ptr_add(entry, _NAME_CACHE_KEY * C_POINTER_SIZE), null())
+    pcc_gc_scheduler_root_unregister_handle(load_ptr(entry, _NAME_CACHE_HANDLE * C_POINTER_SIZE))
     free(entry)
-    return _threaded_name_key_match(int_to_ptr(prior), text)
+
+
+def _name_table_successor(table):
+    """The table that replaced ``table``, once its migration publishes it."""
+    table_slot = global_addr("pcc_threaded_name_key_cache_bits")
+    bits: int = atomic_load_i64(table_slot, 0, "acquire")
+    while bits == ptr_to_int(table):
+        bits = atomic_load_i64(table_slot, 0, "acquire")
+    return int_to_ptr(bits)
+
+
+def _name_entry_publish(entry, text, length: int, hash: int):
+    """``entry`` once published, the entry another thread published first
+    for the same bytes, or NULL when the current table has no free slot."""
+    table = _name_table_current()
+    while not ptr_is_null(table):
+        mask: int = load_i64(table, _NAME_TABLE_CAPACITY * C_POINTER_SIZE) - 1
+        index: int = hash & mask
+        probe: int = 0
+        closed: int = 0
+        while probe <= mask and closed == 0:
+            offset: int = (_NAME_TABLE_SLOTS + index) * C_POINTER_SIZE
+            current: int = atomic_load_i64(table, offset, "acquire")
+            if current == 0:
+                current = atomic_cas_i64(table, offset, 0, ptr_to_int(entry), "acq_rel", "acquire")
+                if current == 0:
+                    used: int = atomic_rmw_i64("add", table, _NAME_TABLE_USED * C_POINTER_SIZE, 1, "acq_rel") + 1
+                    if used * 2 > mask + 1:
+                        _name_table_grow(table)
+                    return entry
+            if current == _NAME_SLOT_MOVED:
+                closed = 1
+            elif _name_entry_holds(int_to_ptr(current), text, length, hash) != 0:
+                return int_to_ptr(current)
+            else:
+                index = (index + 1) & mask
+                probe = probe + 1
+        if closed == 0:
+            return null()
+        table = _name_table_successor(table)
+    return null()
+
+
+def _name_entry(text):
+    """The cache entry whose pinned key equals the C string ``text``, or NULL.
+
+    NULL means no entry is available: a name longer than
+    _NAME_CACHE_MAX_LENGTH bytes, an allocation failure, or a table that
+    filled while another thread migrated it. Callers then build a key per
+    call. Entries are found by the bytes, never by the address, so a reused
+    or rewritten buffer finds the entry of its current bytes.
+    """
+    length: int = strlen(text)
+    if length > _NAME_CACHE_MAX_LENGTH:
+        return null()
+    hash: int = _name_bytes_hash(text, length)
+    bits: int = atomic_load_i64(global_addr("pcc_threaded_name_key_cache_bits"), 0, "acquire")
+    if bits != 0:
+        found = _name_table_find(int_to_ptr(bits), text, length, hash)
+        if not ptr_is_null(found):
+            return found
+    entry = _name_entry_new(text, length, hash)
+    if ptr_is_null(entry):
+        return null()
+    published = _name_entry_publish(entry, text, length, hash)
+    if not ptr_eq(published, entry):
+        _name_entry_retire(entry)
+    return published
 
 
 def _cached_name_key(text):
     """A pinned str equal to the C string ``text``, owned by the cache.
 
-    Module and attribute names arrive as C strings, nearly always the same
-    pooled constants. Building a key per lookup allocated, hashed and
-    released one str per name, twice per module global read, which was most
-    of py_module_attr_get in a pcc1 codegen worker. An entry is reused only
-    when its address and its bytes both match, so a reused buffer address
-    cannot return another name. Threaded entries are never evicted; collisions
-    retain the per-call allocation path.
+    Module and attribute names arrive as C strings, nearly always pooled
+    constants. Building a key per lookup allocated, hashed and released one
+    str per name, twice per module global read, which was most of
+    py_module_attr_get in a pcc1 codegen worker.
     """
-    if pcc_threads_enabled() != 0:
-        return _threaded_cached_name_key(text)
-    table = global_load_ptr("pcc_module_name_key_cache")
-    if ptr_is_null(table):
-        table = malloc(8192)
-        if ptr_is_null(table):
-            return null()
-        memset(table, 0, 8192)
-        global_store_ptr("pcc_module_name_key_cache", table)
-    slot = ptr_add(table, ((ptr_to_int(text) >> 3) & 511) * 16)
-    key = load_ptr(slot, 8)
-    if not ptr_is_null(key) and ptr_eq(load_ptr(slot, 0), text):
-        if _str_matches_cstr(key, text) != 0:
-            return key
-    fresh = py_str_new(text, strlen(text))
-    if ptr_is_null(fresh):
+    entry = _name_entry(text)
+    if ptr_is_null(entry):
         return null()
-    pcc_gc_pin(fresh)
-    store_ptr(slot, 0, text)
-    store_ptr(slot, 8, fresh)
-    if not ptr_is_null(key):
-        pcc_gc_unpin(key)
-        py_decref(key)
-    return fresh
+    return load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE)
 
 
 @c_abi_export("pcc_cached_name_key")
 def pcc_cached_name_key(text):
     """A borrowed pinned str equal to C string ``text``, or NULL.
 
-    NULL means no cached key is available (collision, changed buffer, bounded
-    capacity or allocation failure); the caller builds its own key as before.
+    NULL means no cached key is available (a name longer than
+    _NAME_CACHE_MAX_LENGTH bytes, an allocation failure or a full table
+    during migration); the caller builds its own key as before.
     """
     if ptr_is_null(text):
         return null()
@@ -598,7 +625,6 @@ def _module_cache(create: int):
         cache = py_dict_new()
         if ptr_is_null(cache):
             return null()
-        pcc_gc_pin(cache)
         global_store_ptr("pcc_module_attrs_cache", cache)
     return cache
 
@@ -611,23 +637,16 @@ def _module_find(module_name):
         # A namespace is registered once, never replaced or removed, and
         # pinned: the name's cache entry publishes it, and later lookups skip
         # the locked dictionary lookup. Values are still read from it.
-        entry = null()
-        if pcc_threads_enabled() != 0:
-            entry = _threaded_name_entry(module_name)
-            if not ptr_is_null(entry):
-                known: int = atomic_load_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE, "acquire")
-                if known != 0:
-                    return int_to_ptr(known)
-        cached = _cached_name_key(module_name)
-        if not ptr_is_null(cached):
-            attrs = py_dict_get(cache, cached)
+        entry = _name_entry(module_name)
+        if not ptr_is_null(entry):
+            known: int = atomic_load_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE, "acquire")
+            if known != 0:
+                return int_to_ptr(known)
+            attrs = py_dict_get(cache, load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE))
             if not ptr_is_null(attrs):
                 py_decref(attrs)
-                if pcc_threads_enabled() != 0 and ptr_is_null(entry):
-                    entry = _threaded_name_entry(module_name)
-                if not ptr_is_null(entry):
-                    atomic_cas_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE,
-                                   0, ptr_to_int(attrs), "acq_rel", "acquire")
+                atomic_cas_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE,
+                               0, ptr_to_int(attrs), "acq_rel", "acquire")
             return attrs
     key = _module_name_key(module_name)
     if ptr_is_null(key):
@@ -655,7 +674,6 @@ def _module_ensure(module_name):
     if ptr_is_null(attrs):
         py_decref(key)
         return null()
-    pcc_gc_pin(attrs)
     py_dict_set(cache, key, attrs)
     py_decref(key)
     py_decref(attrs)
@@ -700,6 +718,43 @@ def py_module_attr_get(module_name, attr_name):
     value = py_dict_get(attrs, key)
     py_decref(key)
     return value
+
+
+# A read site's cell: the namespace dict, then the name's pinned key.
+_SITE_ATTRS = 0
+_SITE_KEY = 1
+
+
+@c_abi_export("py_module_attr_get_site")
+def py_module_attr_get_site(site, module_name, attr_name):
+    """py_module_attr_get, with the namespace and key resolved once per site.
+
+    ``site`` is a static two-word cell of the reading module, zero until the
+    first read that finds both. Each lookup by name hashes the C string's
+    bytes, probes the name table and compares the bytes, once for the module
+    and once for the attribute: 6.9% of a native pcc1 worker compiling
+    class_gen. Both results are fixed for the life of the program: a
+    namespace dict is registered once and never replaced or removed, and a
+    published name-cache key is never evicted. The value itself is still read
+    from the namespace on every call, so rebinding and deletion behave as in
+    CPython. A racing first read stores the same two words.
+    """
+    attrs_bits: int = atomic_load_i64(site, _SITE_ATTRS * C_POINTER_SIZE, "acquire")
+    if attrs_bits != 0:
+        return py_dict_get(int_to_ptr(attrs_bits), load_ptr(site, _SITE_KEY * C_POINTER_SIZE))
+    if ptr_is_null(attr_name):
+        return null()
+    attrs = _module_find(module_name)
+    if ptr_is_null(attrs):
+        return null()
+    cached = _cached_name_key(attr_name)
+    if ptr_is_null(cached):
+        # No pinned key (an overlong name, or allocation failure): look the
+        # name up per read, as py_module_attr_get does.
+        return py_module_attr_get(module_name, attr_name)
+    store_ptr(site, _SITE_KEY * C_POINTER_SIZE, cached)
+    atomic_store_i64(site, _SITE_ATTRS * C_POINTER_SIZE, ptr_to_int(attrs), "release")
+    return py_dict_get(attrs, cached)
 
 
 def _is_string(value) -> bool:

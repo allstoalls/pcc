@@ -9,7 +9,12 @@ from . import BackendUnavailable
 from .self_backend_aarch64_darwin_regs import align_pow2
 from .self_backend_aarch64_darwin_symbols import asm_symbol
 from .self_backend_ir import GlobalDef, TypeDesc, _align_to
-from .self_backend_literals import fp_bitcast_initializer_bits, wide_int_quad_lines
+from .macho_obj import is_user_data_section
+from .self_backend_literals import (
+    emit_byte_data,
+    fp_bitcast_initializer_bits,
+    wide_int_quad_lines,
+)
 from .self_backend_float_bits import bits_to_float64, float32_to_bits
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_parse import (
@@ -121,12 +126,34 @@ def _emit_global_ctors(global_, module_symbols):
     return lines
 
 
+def explicit_global_section(global_: GlobalDef) -> str | None:
+    """The `seg,sect` of a global's IR `section "..."` (GNU section), or None."""
+    sections = [attribute for attribute in global_.trailing_attributes if attribute.startswith("section")]
+    if not sections:
+        return None
+    match = re.fullmatch(r'section\s+"([^"]*)"', sections[-1])
+    if len(sections) > 1 or match is None:
+        raise BackendUnavailable("unsupported section attribute on " + global_.name + ": " + repr(sections))
+    parts = [part.strip() for part in match.group(1).split(",")]
+    if len(parts) != 2 or not is_user_data_section(parts[0], parts[1]):
+        raise BackendUnavailable(
+            "self-aarch64-darwin places a section attribute only in a plain __DATA,<name> section, got "
+            + repr(match.group(1)) + " on " + global_.name)
+    return parts[0] + "," + parts[1]
+
+
 def emit_globals(
     globals_: list[GlobalDef],
     module_symbols: PreparedModuleSymbols,
 ) -> list[str]:
     lines: list[str] = []
+    from .definition_linkage import checked_external_odr_data, has_weak_data_linkage
     for global_ in globals_:
+        if global_.tls_model and has_weak_data_linkage(global_.ir_prefix):
+            # Thread-local storage has its own owner below, which has no weak
+            # form on either AArch64 target: name TLS, not ODR data.
+            raise BackendUnavailable("self-aarch64 TLS does not support weak linkage: " + global_.name)
+        checked_external_odr_data(global_, module_symbols.target_triple)
         if not global_.initializer:
             if is_aarch64_linux_triple(module_symbols.target_triple):
                 symbol = asm_symbol(global_.name, module_symbols)
@@ -135,19 +162,32 @@ def emit_globals(
             # Darwin resolves the other module's TLV descriptor. The shared
             # module-symbol table already retains the declaration's TLS kind.
             continue
+        has_section = any(attribute.startswith("section") for attribute in global_.trailing_attributes)
         if global_.tls_model:
+            if has_section and is_aarch64_linux_triple(module_symbols.target_triple):
+                raise BackendUnavailable("self-aarch64 TLS does not support a section attribute: " + global_.name)
+            # Darwin's TLS owner rejects every attribute but align.
             lines.extend(_emit_thread_local_global(global_, module_symbols))
             continue
         if global_.name == _GLOBAL_CTORS_NAME or (global_.name == "llvm.global_dtors" and is_aarch64_linux_triple(module_symbols.target_triple)):
+            if has_section:
+                raise BackendUnavailable("self-aarch64 constructor tables take no section attribute")
             lines.extend(_emit_global_ctors(global_, module_symbols))
             continue
-        section = (
-            ".section __DATA,__const"
-            if global_.is_constant
-            else ".section __DATA,__data"
-        )
+        if has_section and is_aarch64_linux_triple(module_symbols.target_triple):
+            raise BackendUnavailable("self-aarch64-linux does not place a section attribute yet: " + global_.name)
+        explicit_section = explicit_global_section(global_)
+        if explicit_section is not None:
+            section = ".section " + explicit_section
+        else:
+            section = (
+                ".section __DATA,__const"
+                if global_.is_constant
+                else ".section __DATA,__data"
+            )
         lines.append(section)
-        lines.append(f".p2align {align_pow2(global_.type.align)}")
+        # An explicit IR `align N` (C _Alignas, GNU aligned) may exceed the type's.
+        lines.append(f".p2align {align_pow2(max(global_.alignment or 0, global_.type.align))}")
         if not global_.is_internal:
             lines.append(f".globl {asm_symbol(global_.name, module_symbols)}")
         lines.append(f"{asm_symbol(global_.name, module_symbols)}:")
@@ -198,16 +238,6 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
         lines.append(".globl " + symbol)
     lines.extend([symbol + ":", "  .quad __tlv_bootstrap", "  .quad 0",
                   "  .quad " + initial, ""])
-    return lines
-
-
-def emit_byte_data(data: bytes) -> list[str]:
-    if not data:
-        return []
-    lines: list[str] = []
-    for start in range(0, len(data), 16):
-        chunk = ", ".join(str(byte) for byte in data[start : start + 16])
-        lines.append(f"  .byte {chunk}")
     return lines
 
 
@@ -287,6 +317,8 @@ def emit_scalar_initializer(
             return [f"  .quad {_initializer_symbol(decode_global_name(init), module_symbols)}"]
         return [f"  .quad {int(init)}"]
     if ty.is_int:
+        if init.startswith("ptrtoint"):
+            return _ptrtoint_initializer(ty, init, global_name, module_symbols)
         if ty.width <= 8:
             return [f"  .byte {int(init)}"]
         if ty.width <= 16:
@@ -315,6 +347,29 @@ def emit_scalar_initializer(
         return [f"  .float {init}" if ty.width <= 32 else f"  .double {init}"]
     raise BackendUnavailable(
         f"self backend does not support scalar global initializer for {global_name!r}: {ty.describe()}"
+    )
+
+
+def _ptrtoint_initializer(
+    ty: TypeDesc,
+    init: str,
+    global_name: str,
+    module_symbols: PreparedModuleSymbols,
+) -> list[str]:
+    """An address in an integer field, ``ptrtoint (ptr @x to i64)``.
+
+    The C frontend writes it for a static union whose initialized member
+    is a pointer, because a union's IR type has an integer head.  Only a
+    field as wide as a pointer can hold the relocation.
+    """
+    decoded = decode_value_token(init, type_context=module_symbols.type_context)
+    if ty.width != 64 or not decoded.startswith("ptrtointconst:"):
+        raise BackendUnavailable(
+            "self backend does not support this ptrtoint global initializer "
+            f"for {global_name!r}: {init!r}"
+        )
+    return emit_scalar_initializer(
+        TypeDesc("ptr"), decoded.split(":", 1)[1], global_name, module_symbols
     )
 
 

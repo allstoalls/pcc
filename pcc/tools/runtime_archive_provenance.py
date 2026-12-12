@@ -18,12 +18,12 @@ import tempfile
 from typing import Iterable, Sequence
 
 if __package__:
-    from ..backend.ar import ArchiveFormatError, read_members
+    from ..backend.ar import ArchiveFormatError, read_member_digests, read_members
 else:
     # Direct file-spec consumers already running from an installed/source pcc
     # keep the same canonical reader. Isolated wheel hooks supply a private
     # package rooted at their own source artifact instead.
-    from pcc.backend.ar import ArchiveFormatError, read_members
+    from pcc.backend.ar import ArchiveFormatError, read_member_digests, read_members
 
 RECEIPT_SCHEMA = "pcc.runtime-object-provenance.v1"
 MANIFEST_SCHEMA = "pcc.runtime-archive-provenance.v2"
@@ -68,6 +68,7 @@ _RECEIPT_OPTIONAL_FIELDS = frozenset(
         # Owned non-Darwin builders bind semantic build options per member;
         # the wheel's manifest digest covers these automatically.
         "runtime_build_config",
+        "source_transform",
     }
 )
 _RECEIPT_FIELDS = _RECEIPT_REQUIRED_FIELDS | _RECEIPT_OPTIONAL_FIELDS
@@ -213,6 +214,54 @@ def capi_inventory_path_for_archive(archive_path: Path) -> Path:
     return Path(str(archive_path) + CAPI_INVENTORY_SUFFIX)
 
 
+# Runtime symbols an extension reaches without the Py prefix: Python.h
+# spells Py_None, Py_True, Py_False and Py_NotImplemented as these globals,
+# and its object-header, GC-visit, memoryview and unicode macros and
+# declarations call these functions. A link exports the C-API inventory to
+# the extensions it loads, so they belong in it.
+CAPI_HEADER_RUNTIME_SYMBOLS = frozenset({
+    "pcc_PyMemoryView_GET_BASE",
+    "pcc_PyMemoryView_GET_BUFFER",
+    "pcc_capi_refcnt",
+    "pcc_capi_set_refcnt",
+    "pcc_capi_set_size",
+    "pcc_capi_set_type",
+    "pcc_capi_size",
+    "pcc_capi_str_utf8_pinned",
+    "pcc_capi_type",
+    "pcc_capi_type_addr",
+    "pcc_capi_typecheck",
+    "pcc_capi_unicode_read",
+    "pcc_capi_visit_slot",
+    "py_False",
+    "py_None",
+    "py_NotImplemented",
+    "py_True",
+    "py_str_utf8",
+})
+
+
+def is_capi_export_symbol(symbol: str) -> bool:
+    """Whether a symbol the runtime defines belongs in its C-API inventory.
+
+    ``symbol`` is spelled as the object file has it, with Mach-O's leading
+    underscore where the target adds one.
+    """
+    bare = symbol[1:] if symbol.startswith("_") else symbol
+    return bare.startswith(("Py", "_Py")) or bare in CAPI_HEADER_RUNTIME_SYMBOLS
+
+
+def capi_inventory_from_nm(nm_output: str) -> list[str]:
+    """The canonical C-API inventory of an archive's ``nm -g`` listing."""
+    symbols = set()
+    for line in nm_output.splitlines():
+        parts = line.split()
+        if (len(parts) == 3 and len(parts[1]) == 1 and parts[1] != "U"
+                and parts[1].isupper() and is_capi_export_symbol(parts[2])):
+            symbols.add(parts[2])
+    return sorted(symbols)
+
+
 def _validate_capi_symbol(symbol: object) -> str:
     if not isinstance(symbol, str) or not symbol:
         raise ProvenanceError("C-API anchor inventory contains an empty symbol")
@@ -226,8 +275,7 @@ def _validate_capi_symbol(symbol: object) -> str:
         raise ProvenanceError(
             f"C-API anchor inventory contains an unsafe symbol: {symbol!r}"
         )
-    bare = symbol[1:] if symbol.startswith("_") else symbol
-    if not (bare.startswith("Py") or bare.startswith("_Py")):
+    if not is_capi_export_symbol(symbol):
         raise ProvenanceError(
             f"C-API anchor inventory contains a non-C-API symbol: {symbol!r}"
         )
@@ -282,6 +330,7 @@ def write_pcc_python_receipt(
     output_path: Path | None = None,
     member: str | None = None,
     runtime_build_config: dict | None = None,
+    source_transform: dict | None = None,
 ) -> dict[str, object]:
     """Write the receipt for one object emitted from a pcc-Python module."""
 
@@ -319,6 +368,10 @@ def write_pcc_python_receipt(
     if runtime_build_config is not None:
         _validate_runtime_build_config(runtime_build_config)
         receipt["runtime_build_config"] = dict(runtime_build_config)
+    if source_transform is not None:
+        # The source hash remains the authoritative checked-in input; this
+        # binds the deterministic debug-build variant actually compiled.
+        receipt["source_transform"] = dict(source_transform)
     _write_json_atomic(output_path or receipt_path_for_object(object_path), receipt)
     return receipt
 
@@ -493,21 +546,41 @@ def _archive_members(archive_path: Path, *, ar: str) -> list[str]:
     return list(_extract_archive_members(archive_path, ar=ar))
 
 
-def _extract_archive_members(archive_path: Path, *, ar: str) -> dict[str, bytes]:
-    # Keep the former tool-selection argument source-compatible while callers
-    # migrate. Archive verification always uses the owned parser in process.
-    del ar
+def _extract_archive_members(
+    archive_path: Path, *, ar: str, expected_archive_sha256: str | None = None,
+) -> dict[str, str]:
+    """Return the ordered names and measured digests, never all object bytes."""
+    del ar  # Retained for source compatibility; no external archiver.
     _require_regular_archive(archive_path)
-    try:
-        members = read_members(archive_path.read_bytes())
-    except ArchiveFormatError as exc:
-        raise ProvenanceError(str(exc)) from exc
-    extracted: dict[str, bytes] = {}
-    for member, payload in members:
+    archive_hash = None if expected_archive_sha256 is None else hashlib.sha256()
+    # Integrity of a pinned archive precedes framing/name errors, as when the
+    # entire archive was retained in memory. On invalid input consume the
+    # remaining bytes of this same open stream before choosing that error.
+    with open(str(archive_path), "rb") as stream:
+        try:
+            members = read_member_digests(stream, hashlib.sha256, archive_hash)
+        except ArchiveFormatError as exc:
+            if archive_hash is not None:
+                while True:
+                    block = stream.read(65536)
+                    if not block:
+                        break
+                    archive_hash.update(block)
+                if (not _is_sha256(expected_archive_sha256)
+                        or archive_hash.hexdigest() != expected_archive_sha256):
+                    raise ProvenanceError("runtime archive differs from its expected verified snapshot") from exc
+            raise ProvenanceError(str(exc)) from exc
+    if archive_hash is not None and (
+        not _is_sha256(expected_archive_sha256)
+        or archive_hash.hexdigest() != expected_archive_sha256
+    ):
+        raise ProvenanceError("runtime archive differs from its expected verified snapshot")
+    extracted: dict[str, str] = {}
+    for member, digest in members:
         _validate_archive_member_name(member)
         if member in extracted:
             raise ProvenanceError("runtime archive contains duplicate member names")
-        extracted[member] = payload
+        extracted[member] = digest
     return extracted
 
 
@@ -523,11 +596,21 @@ def _load_json_object(path: Path) -> dict[str, object]:
 
 def _validate_runtime_build_config(config: object) -> None:
     required = {"threads", "refcount"}
-    allowed = required | {"boolean_register_lowering"}
+    allowed = required | {"boolean_register_lowering", "gc_stress_every", "x86_typed_mir", "x86_typed_mir_compact"}
     if not isinstance(config, dict) or not required.issubset(config) or not set(config).issubset(allowed):
         raise ProvenanceError("invalid runtime build configuration fields")
     if "boolean_register_lowering" in config and config["boolean_register_lowering"] is not True:
         raise ProvenanceError("runtime boolean lowering override must be true")
+    if "x86_typed_mir" in config and config["x86_typed_mir"] is not True:
+        raise ProvenanceError("runtime x64 MIR override must be true")
+    if "x86_typed_mir_compact" in config and (
+        config["x86_typed_mir_compact"] is not True or config.get("x86_typed_mir") is not True
+    ):
+        raise ProvenanceError("runtime x64 MIR compact override requires MIR")
+    if "gc_stress_every" in config:
+        interval = config["gc_stress_every"]
+        if type(interval) is not int or interval < 1 or interval > 2147483647:
+            raise ProvenanceError("runtime GC pressure interval must be a positive bounded integer")
     if type(config["threads"]) is not bool:
         raise ProvenanceError("runtime build threads setting must be boolean")
     refcount = config["refcount"]
@@ -541,6 +624,18 @@ def _validate_member_record(
     *,
     member: str,
     member_bytes: bytes,
+    runtime_root: Path,
+) -> str:
+    return _validate_hashed_member_record(
+        record, member=member, object_sha256=_sha256_bytes(member_bytes), runtime_root=runtime_root,
+    )
+
+
+def _validate_hashed_member_record(
+    record: dict[str, object],
+    *,
+    member: str,
+    object_sha256: str,
     runtime_root: Path,
 ) -> str:
     if (
@@ -577,7 +672,7 @@ def _validate_member_record(
         or any(ord(character) < 32 for character in target_triple)
     ):
         raise ProvenanceError(f"{member}: target triple is missing")
-    if record.get("object_sha256") != _sha256_bytes(member_bytes):
+    if record.get("object_sha256") != object_sha256:
         raise ProvenanceError(f"{member}: archived object does not match its receipt")
     source = _source_from_logical_path(record.get("source"), runtime_root)
     if not os.path.isfile(str(source)):
@@ -586,6 +681,24 @@ def _validate_member_record(
         )
     if record.get("source_sha256") != _sha256_bytes(source.read_bytes()):
         raise ProvenanceError(f"{member}: source does not match its receipt")
+    config = record.get("runtime_build_config", {})
+    interval = config.get("gc_stress_every", 0)
+    transformation = record.get("source_transform")
+    if interval:
+        from pcc.frontends.python.runtime_gc_pressure import instrument_source, KIND
+        original = source.read_text(encoding="utf-8")
+        effective = instrument_source(original, source.stem, interval)
+        expected_transform = None
+        if effective != original:
+            expected_transform = {
+                "kind": KIND, "interval": interval,
+                "effective_source_sha256": _sha256_bytes(effective.encode("utf-8")),
+            }
+        if (transformation != expected_transform
+                or (expected_transform is None and "source_transform" in record)):
+            raise ProvenanceError(f"{member}: GC pressure source transformation differs")
+    elif "source_transform" in record:
+        raise ProvenanceError(f"{member}: unexpected runtime source transformation")
     for field in ("object_sha256", "ir_sha256", "source_sha256"):
         value = record.get(field)
         if not _is_sha256(value):
@@ -637,14 +750,14 @@ def assemble_runtime_archive_manifest(
     for object_path, member in zip(object_paths, expected, strict=True):
         object_path = Path(object_path)
         receipt = _load_json_object(receipt_path_for_object(object_path))
-        object_bytes = object_path.read_bytes()
-        if _sha256_bytes(object_bytes) != _sha256_bytes(extracted[member]):
+        object_sha256 = _sha256_bytes(object_path.read_bytes())
+        if object_sha256 != extracted[member]:
             raise ProvenanceError(f"{member}: archive member differs from build object")
         target_triples.add(
-            _validate_member_record(
+            _validate_hashed_member_record(
                 receipt,
                 member=member,
-                member_bytes=object_bytes,
+                object_sha256=object_sha256,
                 runtime_root=runtime_root,
             )
         )
@@ -679,6 +792,7 @@ def verify_runtime_archive_manifest(
     manifest_path: Path | None = None,
     capi_inventory_path: Path | None = None,
     ar: str = "ar",
+    expected_archive_sha256: str | None = None,
 ) -> dict[str, object]:
     """Verify a production archive against its adjacent provenance manifest."""
 
@@ -720,7 +834,12 @@ def verify_runtime_archive_manifest(
     typed_records: list[dict[str, object]] = list(records)
     if not typed_records:
         raise ProvenanceError("production runtime archive requires at least one member")
-    extracted = _extract_archive_members(archive_path, ar=ar)
+    if expected_archive_sha256 is None:
+        extracted = _extract_archive_members(archive_path, ar=ar)
+    else:
+        extracted = _extract_archive_members(
+            archive_path, ar=ar, expected_archive_sha256=expected_archive_sha256,
+        )
     members = list(extracted)
     expected = [str(record.get("member", "")) for record in typed_records]
     if members != expected:
@@ -730,10 +849,10 @@ def verify_runtime_archive_manifest(
     target_triples: set[str] = set()
     for record, member in zip(typed_records, members, strict=True):
         target_triples.add(
-            _validate_member_record(
+            _validate_hashed_member_record(
                 record,
                 member=member,
-                member_bytes=extracted[member],
+                object_sha256=extracted[member],
                 runtime_root=runtime_root,
             )
         )
@@ -798,6 +917,8 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument("--manifest")
     verify.add_argument("--capi-inventory")
     verify.add_argument("--ar", default="ar")
+    inventory = subparsers.add_parser("capi-inventory")
+    inventory.add_argument("nm_output")
     stamp = subparsers.add_parser("stamp-target")
     stamp.add_argument("--archive", required=True)
     stamp.add_argument("--host-target-triple")
@@ -814,6 +935,11 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 ar=args.ar,
             )
+        elif args.command == "capi-inventory":
+            for symbol in capi_inventory_from_nm(
+                Path(args.nm_output).read_text(encoding="utf-8", errors="replace")
+            ):
+                print(symbol)
         elif args.command == "verify":
             verify_runtime_archive_manifest(
                 Path(args.archive),

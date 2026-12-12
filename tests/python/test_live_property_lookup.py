@@ -164,7 +164,9 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     parent.class_lowering = lower
     parent.env_class_hint = {"record": "Child"}
     parent.current_class = child
-    parent.env = {"self": (object(),)}
+    # env entries are (slot, llvm type, declared type); a DynType self is a
+    # lambda capture with no proven layout, so the method receiver is typed.
+    parent.env = {"self": (object(), object(), object())}
     parent._self_receiver_class_name = lambda: "Child"
     parent._resolve_property_mro = MethodType(resolve, parent)
     parent._property_accessor_takes_protocol_args = MethodType(takes_protocol_args, parent)

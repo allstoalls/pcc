@@ -10,6 +10,7 @@ from pcc.driver.python_target import PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, P
 from pcc.frontends.python.py_ast import Attr, BoolLit, Call, DynType, Expr, IntType, Name, Raise, StrLit, StrType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.layer1_support import _native_stdlib_semantic_provider
+from pcc.frontends.python.codegen.errors import L1CodegenError
 
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
@@ -172,7 +173,6 @@ class NativeSystemLoweringMixin:
             [cls_obj],
             name=self._fresh("subprocess.CalledProcessError"),
         )
-        self._gc_pin(exc)
         self._emit_post_call_err_check(
             span, pinned_release_on_error=((exc, True),)
         )
@@ -189,7 +189,6 @@ class NativeSystemLoweringMixin:
             pinned_release_on_error=((exc, True),),
         )
         self._extern_release_roots(argument_roots)
-        self._gc_unpin(exc)
         self._try_err_block = previous_err
         return exc
 
@@ -254,7 +253,7 @@ class NativeSystemLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
         argv = self._emit_expr(expr.args[0])
-        if argv in getattr(self, "_cpy_values", ()):
+        if argv in self._cpy_values:
             return None
         argv_obj = marshal.marshal_to_object(
             self.builder,
@@ -343,7 +342,7 @@ class NativeSystemLoweringMixin:
         if not check_true:
             return False
         argv = self._emit_expr(expr.args[0])
-        if argv in getattr(self, "_cpy_values", ()):
+        if argv in self._cpy_values:
             return False
         argv_obj = marshal.marshal_to_object(
             self.builder,
@@ -464,24 +463,83 @@ class NativeSystemLoweringMixin:
             return result
         if attr.name != "which" or len(expr.args) != 1:
             return None
-        # which(cmd, mode=F_OK | X_OK, path=None): only ``path=`` is native.
+        # which(cmd, mode=F_OK | X_OK, path=None): only ``path=`` is native;
+        # a missing path is None, which searches $PATH.
         if any(key != "path" for key, _value in expr.kwargs):
             return None
-        name_obj = self._emit_as_object(expr.args[0])
-        if not expr.kwargs:
-            return self.builder.call(
-                self.runtime["py_shutil_which"],
-                [name_obj],
-                name=self._fresh("shutil.which"),
-            )
-        path_obj = self._emit_as_object(expr.kwargs[0][1])
-        result = self.builder.call(
-            self.runtime["py_shutil_which_path"],
-            [name_obj, path_obj],
-            name=self._fresh("shutil.which.path"),
+        return self._emit_native_bound_runtime_call(
+            expr, "py_shutil_which_path", ("cmd", "path"), "shutil.which",
         )
-        self._emit_post_call_err_check(getattr(expr, "span", None))
-        return result
+
+    def _emit_native_bound_runtime_call(self, expr: Call, runtime_name: str, params, label: str):
+        """Call ``runtime_name`` on ``expr``'s arguments bound to ``params``,
+        positional-or-keyword parameter names in order; one not passed is
+        None. The runtime borrows the operands, evaluated in source order, and
+        returns a NEW object. None leaves a splat, an unknown or repeated
+        name, or too many arguments to the generic call, which reports them."""
+        if self._has_unpacked_operands(expr.args, expr.kwargs) or len(expr.args) > len(params):
+            return None
+        names = list(params[:len(expr.args)])
+        for key, _value in expr.kwargs:
+            if key not in params or key in names:
+                return None
+            names.append(key)
+        values = list(expr.args) + [value for _key, value in expr.kwargs]
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root(label + ".result")
+            roots.append(output)
+        operands = {}
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            for name, argument in zip(names, values):
+                operand = self._emit_slot_call_operand(argument, label + ".argument")
+                operands[name] = operand
+                roots.append(operand)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+            arguments = []
+            for name in params:
+                # A parameter not passed is the immortal None, a never-GC
+                # operand rather than a root.
+                arguments.append(operands[name] if name in operands else self._emit_none_literal())
+            self._slot_call_runtime_call(
+                runtime_name, tuple(arguments),
+                result_slot=output, span=getattr(expr, "span", None),
+            )
+            self._release_slot_call_roots(tuple(operands[name] for name in names))
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh(label + ".current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_native_tempfile_call(self, expr: Call) -> Optional[ir.Value]:
+        """``tempfile.mkstemp(...)`` and ``tempfile.gettempdir()``; the other
+        tempfile values are native callables of their own."""
+        attr = expr.func
+        assert isinstance(attr, Attr)
+        if (
+            not isinstance(attr.obj, Name)
+            or self._native_builtin_module_for_name(attr.obj.ident) != "tempfile"
+            or attr.name not in ("mkstemp", "gettempdir")
+        ):
+            return None
+        for option in ("tempdir", "template", "_get_candidate_names"):
+            if self._native_module_attr_global_if_exists("tempfile", option) is not None:
+                raise L1CodegenError("native tempfile." + attr.name + " does not support tempfile." + option + " overrides")
+        if attr.name == "gettempdir":
+            return self._emit_native_bound_runtime_call(expr, "py_tempfile_gettempdir", (), "tempfile.gettempdir")
+        return self._emit_native_bound_runtime_call(
+            expr, "py_tempfile_mkstemp", ("suffix", "prefix", "dir", "text"), "tempfile.mkstemp",
+        )
 
     def _emit_native_shlex_call(self, expr: Call) -> Optional[ir.Value]:
         attr = expr.func
@@ -646,6 +704,79 @@ class NativeSystemLoweringMixin:
         write(self._emit_str_literal(end_str))
         return True
 
+    def _emit_native_sys_getframe_call(self, expr: Call) -> Optional[ir.Value]:
+        """``sys._getframe([depth])``: a NEW frame from the thread's active
+        frame records (py_sys_getframe). The depth converts like any index;
+        CPython's parameter is positional-only."""
+        if expr.kwargs or len(expr.args) > 1 or self._has_unpacked_operands(expr.args, expr.kwargs):
+            return None
+        span = getattr(expr, "span", None)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        outputs = ()
+        if output is None:
+            output = self._new_slot_call_root("sys.getframe.result")
+            outputs = (output,)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(outputs, target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            depth = ir.Constant(_I64, 0)
+            if expr.args:
+                root = self._emit_slot_call_operand(expr.args[0], "sys.getframe.depth")
+                self._try_err_block = self._slot_call_cleanup_block(outputs + (root,), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                depth = self.builder.call(
+                    self.runtime["py_index_i64_checked_slots"],
+                    [self._as_gc_ptr(root)], name=self._fresh("sys.getframe.index"),
+                )
+                self._emit_post_call_err_check(span)
+                self._release_slot_call_roots((root,))
+                self._try_err_block = self._slot_call_cleanup_block(outputs, target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                "py_sys_getframe", (), result_slot=output, suffix_args=(depth,), span=span,
+            )
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh("sys.getframe.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_native_sys_exception_call(self, expr: Call, kind: str) -> ir.Value:
+        """``sys.exception()`` / ``sys.exc_info()``: the exception being
+        handled, from the thread's dynamic handler chain (None, or a tuple
+        of three None, outside a handler). The NEW result is published into
+        the call's output slot; exc_info's tuple can fail to allocate."""
+        span = getattr(expr, "span", None)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        outputs = ()
+        if output is None:
+            output = self._new_slot_call_root(kind + ".result")
+            outputs = (output,)
+        runtime_name = "py_exc_handled_current"
+        if kind == "sys.exc_info":
+            runtime_name = "py_sys_exc_info"
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(outputs, target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                runtime_name, (), result_slot=output, span=span,
+            )
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh(kind + ".current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
     def _emit_native_sys_exit_call(self, expr: Call) -> Optional[ir.Value]:
         if expr.kwargs or len(expr.args) > 1:
             return None
@@ -660,6 +791,10 @@ class NativeSystemLoweringMixin:
                 and self._native_builtin_module_for_name(expr.func.obj.ident) == "sys"
             ):
                 kind = "sys.getrecursionlimit"
+        if kind == "sys._getframe":
+            return self._emit_native_sys_getframe_call(expr)
+        if kind in ("sys.exception", "sys.exc_info") and not expr.args and not expr.kwargs:
+            return self._emit_native_sys_exception_call(expr, kind)
         if kind == "sys.getrecursionlimit" and not expr.args:
             limit = self.builder.call(
                 self.runtime["py_sys_getrecursionlimit"], [],

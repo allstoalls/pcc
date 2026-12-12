@@ -1,0 +1,19 @@
+// Bounded C++17 <string> declaration surface (N4659 [string.syn]).
+// These are canonical templates and aliases, not a dummy string class:
+// storage, allocation, constructors, methods and exceptions require a
+// future basic_string owner. Incomplete instances fail closed.
+#ifndef _PCC_CXX_STRING
+#define _PCC_CXX_STRING
+namespace std {
+template<class CharT> struct char_traits;
+template<class T> class allocator;
+template<class CharT, class Traits = char_traits<CharT>,
+         class Allocator = allocator<CharT> > class basic_string;
+using string = basic_string<char>;
+using wstring = basic_string<wchar_t>;
+#if defined(__cpp_unicode_characters) && __cpp_unicode_characters >= 200704L
+using u16string = basic_string<char16_t>;
+using u32string = basic_string<char32_t>;
+#endif
+}
+#endif

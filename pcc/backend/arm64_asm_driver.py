@@ -35,6 +35,7 @@ from .macho_obj import (
     Section,
     TextSymbol,
     TEXT_SECTION_FLAGS,
+    is_user_data_section,
 )
 from .self_backend_value_arena import CompilerIntArena
 
@@ -154,6 +155,95 @@ def _split_data_items(rest: str) -> list[str]:
     return [item.strip() for item in rest.split(",") if item.strip()]
 
 
+def _anchor_weak_stackmap_functions(
+    sections: list[Section], occupied_names: set[str],
+) -> list[Section]:
+    """Keep stack-map ranges attached to physical bodies, not ODR winners.
+
+    Unlike unwind/DWARF pointers, the stack-map ABI requires a zero payload
+    field and a plain symbol relocation. A local, non-weak alias preserves
+    that ABI while keeping the record's final offsets with its own body.
+    Calls and ordinary function pointers must still bind the public symbol.
+    """
+    weak_names = {
+        symbol.name
+        for section in sections if section.is_code
+        for symbol in section.symbols
+        if symbol.external and symbol.weak_definition
+    }
+    if not weak_names:
+        return sections
+    occupied = set(occupied_names)
+    # Reserve both sides without changing undefined-symbol resolution. A
+    # missing SUBTRACTOR minuend must not become valid by acquiring an alias.
+    for section in sections:
+        for relocation in section.relocations:
+            if type(relocation.symbol) is str:
+                occupied.add(relocation.symbol)
+            if type(relocation.minuend) is str:
+                occupied.add(relocation.minuend)
+    anchors: dict[str, str] = {}
+    rewritten: dict[int, tuple[Relocation, ...]] = {}
+    for index, section in enumerate(sections):
+        if (section.segname, section.sectname) != ("__DATA", "__pcc_stackmaps"):
+            continue
+        relocations: list[Relocation] = []
+        changed = False
+        for relocation in section.relocations:
+            if (
+                type(relocation.offset) is not int
+                or type(relocation.type) is not int
+                or type(relocation.length) is not int
+                or type(relocation.addend) is not int
+                or type(relocation.pcrel) is not bool
+                or type(relocation.symbol) is not str
+                or relocation.symbol not in weak_names
+                or relocation.type != spec.ARM64_RELOC_UNSIGNED
+                or relocation.pcrel or relocation.length != 3
+                or relocation.section is not None
+                or relocation.minuend is not None or relocation.addend
+                or relocation.target_offset is not None
+                or section.data[relocation.offset:relocation.offset + 8] != b"\0" * 8
+            ):
+                relocations.append(relocation)
+                continue
+            anchor = anchors.get(relocation.symbol)
+            if anchor is None:
+                ordinal = len(anchors)
+                anchor = f"l_pcc_stackmap_body_{ordinal}"
+                while anchor in occupied:
+                    ordinal += 1
+                    anchor = f"l_pcc_stackmap_body_{ordinal}"
+                occupied.add(anchor)
+                anchors[relocation.symbol] = anchor
+            relocations.append(Relocation(
+                relocation.offset, anchor, spec.ARM64_RELOC_UNSIGNED,
+                pcrel=False, length=3,
+            ))
+            changed = True
+        if changed:
+            rewritten[index] = tuple(relocations)
+    if not anchors:
+        return sections
+    result: list[Section] = []
+    for index, section in enumerate(sections):
+        local_symbols = tuple(
+            TextSymbol(anchors[symbol.name], symbol.offset, external=False)
+            for symbol in section.symbols if symbol.name in anchors
+        )
+        if not local_symbols and index not in rewritten:
+            result.append(section)
+            continue
+        result.append(Section(
+            sectname=section.sectname, segname=section.segname,
+            data=section.data, align_log2=section.align_log2, flags=section.flags,
+            symbols=section.symbols + local_symbols,
+            relocations=rewritten.get(index, section.relocations),
+            zerofill_size=section.zerofill_size, data_in_code=section.data_in_code,
+        ))
+    return result
+
+
 class AArch64ModuleBuilder:
     """One directive/section owner shared by streaming emission and text APIs.
 
@@ -168,6 +258,7 @@ class AArch64ModuleBuilder:
         self.order: list[tuple[str, str]] = []
         self.globl: set[str] = set()
         self.private_extern: set[str] = set()
+        self.weak_definitions: set[str] = set()
         self.current: _SectionBuffer | None = None
         self.structured_symbol_names = structured_symbol_names
         self.text_layout_finalized: bool = False
@@ -180,6 +271,47 @@ class AArch64ModuleBuilder:
             if buf.text_builder is not None:
                 buf.text_builder.close()
         self.closed = True
+
+    def begin_text_section(self) -> None:
+        """Select the owned code section without a directive text adapter."""
+        if self.closed or self.text_layout_finalized:
+            raise EncodeError("module text section is closed or finalized")
+        key = ("__TEXT", "__text")
+        if key not in self.buffers:
+            flags = _SECTION_FLAGS[("__TEXT", "__text", "regular,pure_instructions")]
+            self.buffers[key] = _SectionBuffer("__TEXT", "__text", flags)
+            self.order.append(key)
+        self.current = self.buffers[key]
+        if self.current.text_builder is None:
+            self.current.text_builder = PackedAArch64TextBuilder(
+                structured_symbol_names=self.structured_symbol_names,
+            )
+
+    def append_text_alignment(self, exponent: int) -> None:
+        """Represent supported code alignment without parsing a directive."""
+        current = self.current
+        if self.closed or self.text_layout_finalized:
+            raise EncodeError("module text alignment is closed or finalized")
+        if current is None or not current.is_text or current.text_builder is None:
+            raise EncodeError("typed text alignment outside __TEXT,__text")
+        if exponent < 0 or exponent > 2:
+            raise EncodeError("typed text alignment exceeds the proven range")
+        if current.text_builder.active_data_start >= 0 or current.text_builder.pc % 4:
+            raise EncodeError("typed text alignment inside mixed instruction/data layout")
+        current.align_log2 = max(current.align_log2, exponent)
+
+    def append_symbol_visibility(self, name: str, kind: str) -> None:
+        if self.closed or self.text_layout_finalized:
+            raise EncodeError("module symbol visibility is closed or finalized")
+        validate_emitted_label_name(name)
+        if kind == "global":
+            self.globl.add(name)
+        elif kind == "private_extern":
+            self.private_extern.add(name)
+        elif kind == "weak_definition":
+            self.weak_definitions.add(name)
+        else:
+            raise EncodeError("typed symbol visibility is unsupported")
 
     def append_encoded(self, word: int, relocation_kind: int, symbol_id: int) -> None:
         if self.closed:
@@ -238,6 +370,7 @@ class AArch64ModuleBuilder:
             name, offset,
             external=(name in self.globl or name in self.private_extern),
             private_external=(name in self.private_extern),
+            weak_definition=(name in self.weak_definitions),
         ))
 
     def finalize_text_layout(self) -> None:
@@ -248,7 +381,7 @@ class AArch64ModuleBuilder:
             if buffer.text_error is not None:
                 raise buffer.text_error
             if buffer.text_builder is not None:
-                buffer.text_builder.finalize_layout()
+                buffer.text_builder.finalize_layout(weak_definitions=self.weak_definitions)
         self.text_layout_finalized = True
 
     def text_label_offsets(self) -> dict[str, int]:
@@ -290,6 +423,8 @@ class AArch64ModuleBuilder:
                 flags = _SECTION_FLAGS.get((seg, sect, attrs))
                 if seg == "__PCC" and not attrs and sect.startswith(("__init", "__fini")) and sect[6:].isdigit():
                     flags = DATA_SECTION_FLAGS
+                if flags is None and not attrs and is_user_data_section(seg, sect):
+                    flags = DATA_SECTION_FLAGS
                 if flags is None:
                     raise EncodeError(
                         f"section {seg},{sect} with attrs {attrs!r} not proven"
@@ -309,7 +444,9 @@ class AArch64ModuleBuilder:
             if self.current is None:
                 raise EncodeError(".p2align before any .section")
             n = _parse_int(line.split()[1])
-            if n is None or n < 0 or n > 4:
+            # Data may be over-aligned (C _Alignas, GNU aligned) up to a page;
+            # the linker aligns each section to its recorded alignment.
+            if n is None or n < 0 or n > (4 if self.current.is_text else 12):
                 raise EncodeError(f"bad .p2align {line!r}")
             self.current.align_log2 = max(self.current.align_log2, n)
             if self.current.is_text:
@@ -325,6 +462,13 @@ class AArch64ModuleBuilder:
 
         if line.startswith(".globl"):
             self.globl.add(line.split()[1].strip())
+            return
+
+        if directive_name == ".weak_definition":
+            fields = line.split()
+            if len(fields) != 2 or not fields[1]:
+                raise EncodeError("bad .weak_definition directive")
+            self.weak_definitions.add(fields[1])
             return
 
         if line.startswith(".private_extern"):
@@ -441,6 +585,17 @@ class AArch64ModuleBuilder:
             self.close()
 
     def _finish_sections(self, structured_sections) -> tuple[list[Section], list[str]]:
+        if not self.order and not structured_sections:
+            # as(1) always creates its default __TEXT,__text section and its
+            # local section-start symbol ltmp0, so an empty module (an empty C
+            # translation unit, or one whose body is preprocessed away) is
+            # still an object: one zero-size section with byte alignment and
+            # S_ATTR_PURE_INSTRUCTIONS only, as as(1) and Clang write it.
+            return [Section(
+                sectname="__text", segname="__TEXT", data=b"",
+                align_log2=0, flags=spec.S_ATTR_PURE_INSTRUCTIONS,
+                symbols=(TextSymbol("ltmp0", 0, external=False),),
+            )], []
         # as(1) orders sections by segment (__TEXT before __DATA) regardless of
         # where the .section directives appear; within a segment, first
         # appearance wins. Match it — section order decides vmaddr layout and
@@ -460,13 +615,14 @@ class AArch64ModuleBuilder:
                 if buf.text_error is not None:
                     raise buf.text_error
                 assert buf.text_builder is not None
-                assembled = buf.text_builder.finish()
+                assembled = buf.text_builder.finish(weak_definitions=self.weak_definitions)
                 symbols = tuple(
                     TextSymbol(
                         name,
                         off,
                         external=(name in self.globl or name in self.private_extern),
                         private_external=(name in self.private_extern),
+                        weak_definition=(name in self.weak_definitions),
                     )
                     for name, off in assembled.labels.items()
                     if not name.startswith("L")  # assembler-local, not symbols
@@ -493,6 +649,7 @@ class AArch64ModuleBuilder:
                             or symbol.name in self.private_extern
                         ),
                         private_external=(symbol.name in self.private_extern),
+                        weak_definition=(symbol.name in self.weak_definitions),
                     )
                     for symbol in buf.symbols
                 )
@@ -534,11 +691,17 @@ class AArch64ModuleBuilder:
         # peers in the same segment, while __DATA still precedes __LD.
         sections.sort(key=lambda section: seg_rank.get(section.segname, 2))
 
+        if not self.weak_definitions.issubset(defined_names):
+            raise EncodeError("weak definition must name a defined code symbol")
         missing_private = self.private_extern - defined_names
         if missing_private:
             raise EncodeError(
                 f"private-extern symbols were not defined: {sorted(missing_private)!r}"
             )
+
+        sections = _anchor_weak_stackmap_functions(
+            sections, defined_names | undefined | self.globl | self.private_extern,
+        )
 
         # as(1) represents compact-unwind and DWARF pointers to functions defined
         # by this object as section-target relocations, independent of the

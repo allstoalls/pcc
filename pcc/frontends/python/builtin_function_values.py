@@ -15,10 +15,12 @@ one object per name: ``len is len`` across every compiled module.
 from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
+from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.py_ast import (
-    Assign, Attr, BoolLit, Call, FuncDef, ImportFrom, ListExpr, Module, Name,
-    Subscript, TupleExpr,
+    Assign, Attr, AugAssign, BoolLit, Call, ClassDef, Delete, For, FuncDef,
+    Global, If, Import, ImportFrom, Lambda, ListExpr, Module, Name, Subscript,
+    Try, TupleExpr, While, With,
 )
 
 BUILTIN_VALUE_PREFIX = "__pcc_builtin_value_"
@@ -76,6 +78,15 @@ _HELPERS = {
         if position < count:
             raise TypeError("argument for " + name + "() given by name ('" + keyword + "') and position (" + str(position + 1) + ")")
     return values
+''',
+    # site puts its Quitter objects in builtins; pcc keeps them in the
+    # _sitebuiltins module, imported the first time a name is read.
+    "site": \
+'''def __pcc_builtin_site(name):
+    import _sitebuiltins
+    if name == "quit":
+        return _sitebuiltins.quit
+    return _sitebuiltins.exit
 ''',
     "min_max": \
 '''def __pcc_builtin_min_max(name, args, kwargs, want_max):
@@ -234,6 +245,23 @@ _SOURCES = {
 }
 
 
+# The builtins site adds: objects of _sitebuiltins, read through the
+# "site" helper.
+SITE_BUILTIN_NAMES = ("exit", "quit")
+
+# ``sys.exit`` as a value: a builtin function of module sys that parses
+# its arguments as CPython's sys_exit does.
+SYS_EXIT_VALUE = BUILTIN_VALUE_PREFIX + "sys_exit"
+_SYS_EXIT_SOURCE = (
+    "def " + SYS_EXIT_VALUE + "(*args, **kwargs):\n"
+    "    if kwargs:\n"
+    "        raise TypeError(\"sys.exit() takes no keyword arguments\")\n"
+    "    if len(args) > 1:\n"
+    "        raise TypeError(\"exit expected at most 1 argument, got \" + str(len(args)))\n"
+    "    raise SystemExit(*args)\n"
+)
+
+
 def builtin_function_value_names() -> frozenset:
     """Builtin functions that have a first-class value wrapper."""
     return frozenset(_SOURCES)
@@ -315,18 +343,24 @@ def _referenced_builtin_values(node, found: set) -> None:
     own callee, ``builtins.<name>`` attributes and ``from builtins import``;
     a call shape only the wrapper parses also needs the wrapper."""
     if isinstance(node, Name):
-        if node.ident in _SOURCES:
+        if node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES:
             found.add(node.ident)
         return
     if isinstance(node, Attr):
         obj = node.obj
         if isinstance(obj, Name) and obj.ident == "builtins" and node.name in _SOURCES:
             found.add(node.name)
+        if isinstance(obj, Name) and obj.ident == "sys" and node.name == "exit":
+            found.add(SYS_EXIT_VALUE)
     if isinstance(node, ImportFrom):
         if node.module == "builtins":
             for attr_name, _as_name in node.names:
                 if attr_name in _SOURCES:
                     found.add(attr_name)
+        if node.module == "sys":
+            for attr_name, _as_name in node.names:
+                if attr_name == "exit":
+                    found.add(SYS_EXIT_VALUE)
         return
     if isinstance(node, Assign):
         for target in node.targets:
@@ -345,10 +379,17 @@ def _referenced_builtin_values(node, found: set) -> None:
             for _keyword, value in node.kwargs:
                 _referenced_builtin_values(value, found)
             return
-        if not isinstance(node.func, Name):
-            _referenced_builtin_values(node.func, found)
-        elif builtin_call_needs_wrapper(node.func.ident, node):
-            found.add(node.func.ident)
+        func = node.func
+        if not isinstance(func, Name):
+            # ``sys.exit(code)`` has its own lowering: only a value needs
+            # the function.
+            if not (isinstance(func, Attr) and isinstance(func.obj, Name)
+                    and func.obj.ident == "sys" and func.name == "exit"):
+                _referenced_builtin_values(func, found)
+        elif builtin_call_needs_wrapper(func.ident, node):
+            found.add(func.ident)
+        elif func.ident in SITE_BUILTIN_NAMES:
+            found.add(func.ident)
         for argument in node.args:
             _referenced_builtin_values(argument, found)
         for _keyword, value in node.kwargs:
@@ -366,6 +407,141 @@ def _referenced_builtin_values(node, found: set) -> None:
         if field in ("span", "ty"):
             continue
         _referenced_builtin_values(_py_ast_field_value(node, field, None), found)
+
+
+def _target_names(target, names: set) -> None:
+    """Add the names an assignment or deletion target binds."""
+    if isinstance(target, Name):
+        names.add(target.ident)
+    elif isinstance(target, (TupleExpr, ListExpr)):
+        for item in target.elems:
+            _target_names(item, names)
+    elif (isinstance(target, Call) and isinstance(target.func, Name)
+            and target.func.ident in ("*", "__starred__", "_walrus", "__walrus__")):
+        for item in target.args:
+            _target_names(item, names)
+
+
+def _global_names(body, names: set) -> None:
+    """Add the names ``global`` statements in ``body`` declare, nested
+    blocks and functions included."""
+    for node in body:
+        if isinstance(node, Global):
+            for name in node.names:
+                names.add(name)
+        elif isinstance(node, (FuncDef, ClassDef)):
+            _global_names(node.body, names)
+        elif isinstance(node, (For, If, While)):
+            _global_names(node.body, names)
+            _global_names(node.else_body, names)
+        elif isinstance(node, Try):
+            _global_names(node.body, names)
+            for handler in node.handlers:
+                _global_names(handler.body, names)
+            _global_names(node.else_body, names)
+            _global_names(node.finally_body, names)
+        elif isinstance(node, With):
+            _global_names(node.body, names)
+
+
+def _module_bound_names(body, names: set) -> None:
+    """Add the names ``body`` binds in the module namespace.
+
+    While a module global is bound it hides the builtin of the same name,
+    and a read falls back to the builtin only while it is unbound (Language
+    Reference 4.2.2). Function bodies bind module names through ``global``.
+    """
+    for node in body:
+        if isinstance(node, (FuncDef, ClassDef)):
+            names.add(node.source_name or node.name)
+            _global_names(node.body, names)
+        elif isinstance(node, Assign):
+            for target in node.targets:
+                _target_names(target, names)
+        elif isinstance(node, AugAssign):
+            _target_names(node.target, names)
+        elif isinstance(node, Delete):
+            for target in node.targets:
+                _target_names(target, names)
+        elif isinstance(node, Import):
+            for module_name, alias in node.names:
+                names.add(alias or module_name.split(".")[0])
+        elif isinstance(node, ImportFrom):
+            for attr_name, alias in node.names:
+                if attr_name != "*":
+                    names.add(alias or attr_name)
+        elif isinstance(node, For):
+            _target_names(node.target, names)
+            _module_bound_names(node.body, names)
+            _module_bound_names(node.else_body, names)
+        elif isinstance(node, (If, While)):
+            _module_bound_names(node.body, names)
+            _module_bound_names(node.else_body, names)
+        elif isinstance(node, Try):
+            _module_bound_names(node.body, names)
+            for handler in node.handlers:
+                if handler.name:
+                    names.add(handler.name)
+                _module_bound_names(handler.body, names)
+            _module_bound_names(node.else_body, names)
+            _module_bound_names(node.finally_body, names)
+        elif isinstance(node, With):
+            for _context, target in node.items:
+                if target is not None:
+                    _target_names(target, names)
+            _module_bound_names(node.body, names)
+
+
+
+def _walrus_target_names(node, names: set) -> None:
+    """Add the names ``:=`` binds in the scope that runs ``node``.
+
+    The lift spells a chained assignment (``a = b = value``) the same way.
+    A function, class or lambda body runs in a scope of its own.
+    """
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _walrus_target_names(item, names)
+        return
+    # None must be skipped explicitly: its class name matches the
+    # ``NoneType`` type node's closed-world kind.
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return
+    if (
+        isinstance(node, Call)
+        and isinstance(node.func, Name)
+        and node.func.ident in ("_walrus", "__walrus__")
+        and len(node.args) == 2
+    ):
+        _target_names(node.args[0], names)
+    own_scope = isinstance(node, (FuncDef, ClassDef, Lambda))
+    for field in _py_ast_field_names(node):
+        if field in ("span", "ty") or (own_scope and field == "body"):
+            continue
+        _walrus_target_names(_py_ast_field_value(node, field, None), names)
+
+
+def walrus_target_names(node) -> set:
+    """The names the ``:=`` expressions of ``node`` bind in its scope.
+
+    A comprehension's ``:=`` binds in the scope that contains the
+    comprehension (PEP 572), so at module level it binds a module global.
+    """
+    names: set = set()
+    _walrus_target_names(node, names)
+    return names
+
+
+def module_bound_names(body) -> set:
+    """The names a module's statements ``body`` bind in its namespace.
+
+    While such a binding is unbound, a read of its name falls back to the
+    builtin of the same name (Language Reference 4.2.2).
+    """
+    names: set = set()
+    _module_bound_names(body, names)
+    _walrus_target_names(body, names)
+    return names
 
 
 _PARSED: dict = {}
@@ -403,14 +579,43 @@ def _declares_raw_module(module: Module) -> bool:
 
 def inject_builtin_function_values(module: Module) -> Module:
     """Add the wrapper (and helper) definitions ``module`` references."""
-    if _declares_raw_module(module):
+    timing = _stream_timing_enabled()
+    if timing:
+        started = profile_begin(None)
+    raw_module = _declares_raw_module(module)
+    if timing:
+        profile_end(None, "lift_builtin_raw_check", started, None)
+    if raw_module:
         return module
     found: set = set()
+    if timing:
+        started = profile_begin(None)
     _referenced_builtin_values(module.body, found)
+    # A builtin whose name the module binds is the fallback of every read
+    # of that name while the binding is unbound, its calls included.
+    for name in module_bound_names(module.body):
+        if name in _SOURCES or name in SITE_BUILTIN_NAMES:
+            found.add(name)
+    if module.name == "_sitebuiltins":
+        # It defines the objects the helper reads from it.
+        for name in SITE_BUILTIN_NAMES:
+            found.discard(name)
+    if timing:
+        profile_end(None, "lift_builtin_discovery", started, None)
     if not found:
         return module
+    if timing:
+        started = profile_begin(None)
     helpers: list = []
     wrappers: list = []
+    for name in SITE_BUILTIN_NAMES:
+        if name in found:
+            found.discard(name)
+            if "site" not in helpers:
+                helpers.append("site")
+    if SYS_EXIT_VALUE in found:
+        found.discard(SYS_EXIT_VALUE)
+        wrappers.append(_parse_function(SYS_EXIT_VALUE, _SYS_EXIT_SOURCE))
     for name in sorted(found):
         depends, source = _SOURCES[name]
         for helper in depends:
@@ -418,4 +623,7 @@ def inject_builtin_function_values(module: Module) -> Module:
                 helpers.append(helper)
         wrappers.append(_parse_function(BUILTIN_VALUE_PREFIX + name, source))
     definitions = [_parse_function(BUILTIN_HELPER_PREFIX + helper, _HELPERS[helper]) for helper in helpers]
-    return _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(module.body)})
+    result = _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(module.body)})
+    if timing:
+        profile_end(None, "lift_builtin_injection", started, None)
+    return result

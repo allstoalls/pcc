@@ -36,9 +36,12 @@ def capi_export_anchor_symbols(
     archive_requires_provenance,
     archive_bundle_valid,
     host_python_command,
+    require_verified_inventory: bool = False,
 ) -> list[str]:
     sidecar = runtime_archive + ".capi_syms"
-    requires_verified_inventory = archive_requires_provenance(runtime_archive)
+    requires_verified_inventory = (
+        require_verified_inventory or archive_requires_provenance(runtime_archive)
+    )
     if requires_verified_inventory and not archive_bundle_valid(runtime_archive):
         raise NativeLinkError(
             "pcc-Python runtime archive has an invalid C-API inventory bundle: "
@@ -80,6 +83,8 @@ def capi_export_anchor_symbols(
         raise NativeLinkError(
             "verified pcc-Python runtime C-API inventory is empty: " + sidecar
         )
+    from pcc.tools.runtime_archive_provenance import is_capi_export_symbol
+
     nm_code = (
         "import subprocess\n"
         "import sys\n"
@@ -103,8 +108,7 @@ def capi_export_anchor_symbols(
         if len(parts) != 3 or parts[1] == "U" or not parts[1].isupper():
             continue
         symbol = parts[2]
-        bare = symbol[1:] if symbol.startswith("_") else symbol
-        if not (bare.startswith("Py") or bare.startswith("_Py")):
+        if not is_capi_export_symbol(symbol):
             continue
         if symbol in seen:
             continue
@@ -113,28 +117,22 @@ def capi_export_anchor_symbols(
     return anchors
 
 
-def libpython_capi_isolation_link_flags(
-    runtime_archive: Optional[str],
-    needs_libpython: bool,
+def runtime_archive_link_args_for_owner(
+    runtime_archive: str,
+    needs_native_extension_exports: bool = False,
     *,
-    anchor_symbols,
-    platform: Optional[str] = None,
+    owned_link: bool,
+    reference_link_args,
 ) -> list[str]:
-    if not needs_libpython or runtime_archive is None:
-        return []
-    selected = sys.platform if platform is None else str(platform)
-    if selected == "darwin":
-        symbols = anchor_symbols(runtime_archive)
-        if not symbols:
-            raise NativeLinkError(
-                "libpython mode requires a non-empty runtime C-API symbol inventory"
-            )
-        return [f"-Wl,-unexported_symbol,{symbol}" for symbol in symbols]
-    if selected.startswith("linux"):
-        return ["-Wl,--exclude-libs," + os.path.basename(runtime_archive)]
-    raise NativeLinkError(
-        "libpython C-API symbol isolation is unsupported on " + selected
-    )
+    """Do not resolve reference-linker anchors for an unused owned command.
+
+    Preserve the existing callback path when no new export surface is needed.
+    The owned linker receives its verified inventory through a separate typed
+    argument, never through host linker flags or a symbol-list subprocess.
+    """
+    if owned_link and needs_native_extension_exports:
+        return [runtime_archive]
+    return reference_link_args(runtime_archive, needs_native_extension_exports)
 
 
 def runtime_archive_link_args_for_native_extensions(

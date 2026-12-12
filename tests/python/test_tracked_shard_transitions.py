@@ -26,7 +26,6 @@ import os
 import threading
 import weakref
 
-backend = int(os.environ["PCC_GC_BACKEND"])
 workers = int(os.environ["TRACKED_SHARD_WORKERS"])
 events = []
 saved = []
@@ -44,13 +43,9 @@ def contains_identity(values, target):
 def inspect(target, holder):
     objects = gc.get_objects()
     referrers = gc.get_referrers(target)
-    if backend == 4:
-        assert len(objects) == 0
-        assert len(referrers) == 0
-    else:
-        assert contains_identity(objects, target)
-        assert contains_identity(objects, holder)
-        assert contains_identity(referrers, holder)
+    assert contains_identity(objects, target)
+    assert contains_identity(objects, holder)
+    assert contains_identity(referrers, holder)
     assert not contains_identity(objects, objects)
 
 
@@ -64,12 +59,8 @@ class Survivor:
         # without losing the outer owner or prematurely resuming the world.
         objects = gc.get_objects()
         referrers = gc.get_referrers(self)
-        if backend == 4:
-            assert len(objects) == 0
-            assert len(referrers) == 0
-        else:
-            assert isinstance(objects, list)
-            assert isinstance(referrers, list)
+        assert isinstance(objects, list)
+        assert isinstance(referrers, list)
         saved.append(self)
         events.append(self.label)
 
@@ -110,7 +101,7 @@ def main():
     for reference in weak_refs:
         assert reference() is None
     gc.enable()
-    print("TRACKED_SHARDS_PY_OK", backend, workers)
+    print("TRACKED_SHARDS_PY_OK", workers)
 
 
 main()
@@ -122,31 +113,29 @@ def _execute_matrix(binary: Path, tmp_path: Path, prefix: str, expected):
                "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                "runs": []}
     result_path = tmp_path / (prefix + ".json")
-    for backend in range(5):
-        for workers in (1, 4):
-            environment = dict(os.environ, PCC_GC_BACKEND=str(backend),
-                               PCC_THREADS="1", PCC_REFCOUNT_KIND="atomic",
-                               TRACKED_SHARD_WORKERS=str(workers))
-            arguments = [str(binary), str(workers)] if prefix == "native" else [str(binary)]
-            result = run_process_group_timeout(arguments, env=environment, timeout=90)
-            label = f"{prefix}-gc{backend}-workers{workers}"
-            (tmp_path / (label + ".stdout")).write_text(result.stdout)
-            (tmp_path / (label + ".stderr")).write_text(result.stderr)
-            receipt["runs"].append({"backend": backend, "workers": workers,
-                                    "returncode": result.returncode,
-                                    "stdout": result.stdout, "stderr": result.stderr})
-            result_path.write_text(json.dumps(receipt, indent=2) + "\n")
-            assert result.returncode == 0, (label, result.stdout, result.stderr)
-            assert result.stderr == "", (label, result.stderr)
-            assert result.stdout == expected(backend, workers), (label, result.stdout)
+    for workers in (1, 4):
+        environment = dict(os.environ, PCC_THREADS="1", PCC_REFCOUNT_KIND="atomic",
+                           TRACKED_SHARD_WORKERS=str(workers))
+        arguments = [str(binary), str(workers)] if prefix == "native" else [str(binary)]
+        result = run_process_group_timeout(arguments, env=environment, timeout=90)
+        label = f"{prefix}-workers{workers}"
+        (tmp_path / (label + ".stdout")).write_text(result.stdout)
+        (tmp_path / (label + ".stderr")).write_text(result.stderr)
+        receipt["runs"].append({"workers": workers,
+                                "returncode": result.returncode,
+                                "stdout": result.stdout, "stderr": result.stderr})
+        result_path.write_text(json.dumps(receipt, indent=2) + "\n")
+        assert result.returncode == 0, (label, result.stdout, result.stderr)
+        assert result.stderr == "", (label, result.stderr)
+        assert result.stdout == expected(workers), (label, result.stdout)
 
 
 @pytest.mark.integration
 def test_native_tracking_shard_transitions(tmp_path, threaded_pcc_runtime_archive):
     binary = tmp_path / "tracked_shard_transitions"
     compile_owned_c_with_runtime(FIXTURE, binary, runtime_archive=threaded_pcc_runtime_archive)
-    _execute_matrix(binary, tmp_path, "native", lambda backend, workers:
-                    f"TRACKED_SHARDS_OK gc={backend} workers={workers} pool={0 if backend == 4 else 4096}\n")
+    _execute_matrix(binary, tmp_path, "native", lambda workers:
+                    f"TRACKED_SHARDS_OK workers={workers} pool=4096\n")
 
 
 @pytest.mark.integration
@@ -154,7 +143,7 @@ def test_python_snapshots_and_resurrection(tmp_path, threaded_pcc_runtime_archiv
     source = tmp_path / "tracked_snapshots.py"
     source.write_text(PROGRAM)
     binary = tmp_path / "tracked_snapshots"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    _execute_matrix(binary, tmp_path, "python", lambda backend, workers:
-                    f"TRACKED_SHARDS_PY_OK {backend} {workers}\n")
+    _execute_matrix(binary, tmp_path, "python", lambda workers:
+                    f"TRACKED_SHARDS_PY_OK {workers}\n")

@@ -1,0 +1,257 @@
+"""Class bases bound to names of compiler-owned modules.
+
+Imports from compiler-owned modules (threading, typing, enum, ...) bind names
+whose uses dedicated lowering implements; most have no native class. A class
+statement naming one as a base (Python Language Reference 8.8, class
+definitions) used to drop the base silently, so ``class Worker(Thread)``
+compiled into a plain class whose ``start`` did not exist, and
+``class Pair(NamedTuple)`` lost its fields. Lowering now rejects such a base
+with a stable diagnostic (specs/features/python.json,
+python.classes.owned-module-bases). The names class lowering itself owns stay
+accepted: Enum and IntEnum, typing's Generic and Protocol markers, and
+abc.ABC and abc.ABCMeta.
+"""
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from pcc.frontends.python import type_infer
+from pcc.frontends.python.codegen.class_gen import ClassLoweringError
+from pcc.frontends.python.codegen.layer1 import L1CodeGen
+from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.py_lift import parse_and_lift
+
+
+def _generate(source):
+    module = type_infer.infer_module(parse_and_lift(source, "owned_bases.py", "owned_bases"))
+    codegen = L1CodeGen(module, ir_scaffold_mode="on")
+    return str(codegen.generate(module))
+
+
+@pytest.mark.parametrize("header,base,qualified", [
+    ("from threading import Thread\n", "Thread", "threading.Thread"),
+    ("from threading import Lock as Base\n", "Base", "threading.Lock"),
+    ("import threading\n", "threading.Thread", "threading.Thread"),
+    ("import threading as th\n", "th.Thread", "threading.Thread"),
+    ("from typing import NamedTuple\n", "NamedTuple", "typing.NamedTuple"),
+    ("import typing\n", "typing.NamedTuple", "typing.NamedTuple"),
+    ("from typing import TypedDict\n", "TypedDict", "typing.TypedDict"),
+    ("from enum import Flag\n", "Flag", "enum.Flag"),
+    ("import enum\n", "enum.IntFlag", "enum.IntFlag"),
+    # typing's collections.abc aliases need the module's own import of
+    # collections.abc to reach the class.
+    ("from typing import Sequence\n", "Sequence", "typing.Sequence"),
+])
+def test_owned_module_name_without_a_native_class_is_rejected(header, base, qualified):
+    source = header + "\n\nclass Derived(" + base + "):\n    a: int = 1\n"
+    with pytest.raises(ClassLoweringError) as raised:
+        _generate(source)
+    message = str(raised.value)
+    assert message.startswith("PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: ")
+    assert "'Derived'" in message and qualified in message
+
+
+@pytest.mark.parametrize("source", [
+    "from enum import Enum, IntEnum\n\n\nclass C(Enum):\n    A = 1\n\n\nclass L(IntEnum):\n    A = 1\n",
+    "import enum\n\n\nclass C(str, enum.Enum):\n    A = 'a'\n",
+    "from typing import Generic, Protocol, TypeVar\n\nT = TypeVar('T')\n\n\nclass G(Generic[T]):\n    pass\n\n\n"
+    "class P(Protocol):\n    def f(self) -> int: ...\n",
+    "from abc import ABC\n\n\nclass A(ABC):\n    pass\n",
+    "import abc\n\n\nclass A(abc.ABC):\n    pass\n",
+    "import abc\n\n\nclass Meta(abc.ABCMeta):\n    pass\n",
+    "from abc import ABCMeta as Base\n\n\nclass Meta(Base):\n    pass\n",
+    "class Thread:\n    pass\n\n\nclass W(Thread):\n    pass\n",
+])
+def test_class_lowering_owned_names_and_user_classes_still_lower(source):
+    _generate(source)
+
+
+# The qualified forms of the owned markers in a closed-world build. typing and
+# abc are compile-time-only imports whose provider classes are never created
+# at run time; binding ``typing.Protocol`` to the provider class made the
+# class statement read a null base and crash.
+MARKER_PROGRAM = textwrap.dedent(
+    """
+    import abc
+    import typing
+
+
+    class Sized(typing.Protocol):
+        def size(self) -> int: ...
+
+
+    class Shape(abc.ABC):
+        def area(self) -> int:
+            return 2
+
+
+    class Box:
+        def size(self) -> int:
+            return 21
+
+
+    def double(s: Sized) -> int:
+        return s.size() * 2
+
+
+    print(double(Box()), Shape().area())
+    """
+).lstrip()
+MARKER_OUTPUT = "42 2\n"
+
+
+def test_marker_program_reference_output():
+    result = subprocess.run([sys.executable, "-c", MARKER_PROGRAM], capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout, result.stderr) == (0, MARKER_OUTPUT, "")
+
+
+@pytest.mark.integration
+def test_qualified_owned_markers_run_natively(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "markers.py"
+    source.write_text(MARKER_PROGRAM)
+    binary = tmp_path / "markers"
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(binary)], env=environment, capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, MARKER_OUTPUT, "")
+
+
+@pytest.mark.integration
+def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "meta.py"
+    source.write_text("import typing\n\n\nclass Meta(typing.NamedTuple):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.NamedTuple"):
+        compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
+                       runtime_archive=str(pcc_runtime_archive))
+
+
+@pytest.mark.integration
+def test_abcmeta_subclass_keeps_its_base_and_abstract_class_semantics(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "derived_meta.py"
+    source.write_text('''import abc
+
+class Meta(abc.ABCMeta):
+    pass
+
+class Abstract(metaclass=Meta):
+    @abc.abstractmethod
+    def method(self):
+        pass
+
+class Concrete(Abstract):
+    def method(self):
+        return 42
+
+print(Meta.__bases__ == (abc.ABCMeta,), issubclass(Meta, type))
+print(type(Abstract) is Meta, type(Concrete) is Meta, isinstance(Concrete, abc.ABCMeta))
+print(sorted(Abstract.__abstractmethods__), sorted(Concrete.__abstractmethods__))
+print(Concrete().method(), type(type("Child", (Abstract,), {})) is Meta)
+try:
+    Abstract()
+except TypeError as error:
+    print(error)
+''')
+    binary = tmp_path / "derived_meta"
+    expected = subprocess.run([sys.executable, str(source)], text=True, capture_output=True,
+                              timeout=20, check=True)
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], env=dict(os.environ, PATH=""), capture_output=True,
+                            text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, "")
+
+
+# protobuf's containers.py: typing aliases of collections.abc classes as
+# bases.  typing.Sequence[T].__mro_entries__ gives collections.abc.Sequence,
+# so the mixin methods (append, extend, index, update, get...) come from it.
+ABC_ALIAS_PROGRAM = textwrap.dedent(
+    """
+    import collections.abc
+    import typing
+    from typing import MutableMapping, MutableSequence, Sequence, TypeVar
+
+    _T = TypeVar("_T")
+    _K = TypeVar("_K")
+    _V = TypeVar("_V")
+
+
+    class Base(Sequence[_T]):
+        def __init__(self, items):
+            self._values = list(items)
+
+        def __getitem__(self, i):
+            return self._values[i]
+
+        def __len__(self):
+            return len(self._values)
+
+
+    collections.abc.MutableSequence.register(Base)
+
+
+    class Rep(Base[_T], MutableSequence[_T]):
+        def __setitem__(self, i, v):
+            self._values[i] = v
+
+        def __delitem__(self, i):
+            del self._values[i]
+
+        def insert(self, i, v):
+            self._values.insert(i, v)
+
+
+    class Table(typing.MutableMapping):
+        def __init__(self):
+            self._d = {}
+
+        def __getitem__(self, k):
+            return self._d[k]
+
+        def __setitem__(self, k, v):
+            self._d[k] = v
+
+        def __delitem__(self, k):
+            del self._d[k]
+
+        def __iter__(self):
+            return iter(self._d)
+
+        def __len__(self):
+            return len(self._d)
+
+
+    r = Rep([3, 1, 2])
+    r.append(5)
+    r.extend([7])
+    print(list(r), 2 in r, r.index(2), len(r), r.count(1))
+    print(isinstance(r, collections.abc.MutableSequence), isinstance(r, collections.abc.Sequence))
+    t = Table()
+    t["a"] = 1
+    t.update(b=2)
+    print(sorted(t.items()), t.get("z", 0), "a" in t, isinstance(t, collections.abc.Mapping))
+    """
+).lstrip()
+ABC_ALIAS_OUTPUT = "[3, 1, 2, 5, 7] True 2 5 1\nTrue True\n[('a', 1), ('b', 2)] 0 True True\n"
+
+
+def test_abc_alias_program_reference_output():
+    result = subprocess.run([sys.executable, "-c", ABC_ALIAS_PROGRAM], capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout, result.stderr) == (0, ABC_ALIAS_OUTPUT, "")
+
+
+@pytest.mark.integration
+def test_typing_collections_abc_alias_bases_run_natively(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "abc_alias.py"
+    source.write_text(ABC_ALIAS_PROGRAM)
+    binary = tmp_path / "abc_alias"
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(binary)], env=environment, capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, ABC_ALIAS_OUTPUT, "")

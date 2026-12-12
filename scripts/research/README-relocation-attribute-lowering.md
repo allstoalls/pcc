@@ -33,6 +33,14 @@ because a record is frozen or slotted. The runtime already has epoch-checked
 attribute resolution and no-`__getattribute__` caches; a getattr site does
 not imply a repeated full MRO scan.
 
+Correction (2026-12-07, at `7ceaddf9f`): the exact-type arm now reads
+`addend` and `type` by slot (two `py_instance_get_field` sites); only the
+fallback arm keeps one `py_obj_getattr` for each. The existing append helper
+has no `addend` or `type` getattr either (22 indexed sites). The baseline
+loop still has one getattr for each. The proposal still adds a
+`py_type_builtin` site, and whether the production change now pays off has
+not been measured.
+
 Evidence is host-local IR, not native timing, a complete export-graph proof,
 or five-GC qualification. Initial extraction without local exports produced
 strict stubs and was rejected, not counted as a speedup. Borrowing a stable

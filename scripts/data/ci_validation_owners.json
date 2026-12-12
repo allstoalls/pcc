@@ -1,0 +1,804 @@
+{
+  "schema": 1,
+  "default_platform": "linux-x86_64",
+  "overrides": [
+    {
+      "domain": "ci-contracts",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_pcc_compile_ab_tool.py::test_runner_writes_complete_manifest_for_four_matched_pairs",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "ci-contracts",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_pcc_compile_ab_tool.py::test_runner_writes_scanner_manifest_for_four_matched_pairs",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[adjusted-array-final-parameter]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[c-linkage-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[effectful-argument-cursor]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[effectful-copy-operands]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[floating-register-and-stack]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[generic-effectful-array-decay]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[integer-gp-overflow]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[parameter-copy-independent]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[pointer-and-unsigned]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[record-one-past-address]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[restart-after-end]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[scalar-promotions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[standard-namespace-list]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdarg_originals_execute_through_the_cli_on_apple_arm64[trivial-record-array]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_darwin_varargs.py::test_cstdio_printf_hello_world_executes_on_apple_arm64",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deferred_construction_proofs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[base-defined-after-derived]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deferred_construction_proofs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[object-constructed-before-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deferred_construction_proofs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[out-of-class-derived-before-base]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mixed_static_overloads.py::test_programs_run_natively_with_owned_compile_assemble_and_link[discarded-object-is-evaluated]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mixed_static_overloads.py::test_programs_run_natively_with_owned_compile_assemble_and_link[implicit-this-selects-both]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mixed_static_overloads.py::test_programs_run_natively_with_owned_compile_assemble_and_link[object-and-qualified-calls]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mixed_static_overloads.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-member-function-context]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[inline-mem-initializer]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[out-of-class-definitions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[polymorphic-protected-constructor-and-destructor]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[private-base]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[protected-through-two-levels]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[address-constant]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[basic-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-scope-initializer]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[declaration-without-odr-use]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[namespace-string-pointer]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[object-expression-is-evaluated]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[private-in-member-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[separate-units]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[string-literal-pointers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_data_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[zero-initialized-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[const-elements-direct-list-and-object-access]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[declaration-without-odr-use]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[error-name-table]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nested-arrays-of-addresses]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[omitted-bound-and-zero-fill]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[separate-units]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_member_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[zero-initialized-and-written]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "reference",
+      "nodeid": "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_darwin_error_numbers_equal_the_actual_sdk_header",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["clang"]}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_elided_composite_literals.py::test_fixture_runs_natively_with_owned_compile_assemble_and_link[Anonymous-270480]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_elided_composite_literals.py::test_fixture_runs_natively_with_owned_compile_assemble_and_link[Indexed-9478]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_elided_composite_literals.py::test_fixture_runs_natively_with_owned_compile_assemble_and_link[Nested-123546]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_elided_composite_literals.py::test_fixture_runs_natively_with_owned_compile_assemble_and_link[Rows-254]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_floating_types.py::test_program_runs_with_owned_compile_assemble_and_link",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "go",
+      "lane": "ordinary",
+      "nodeid": "tests/go/test_go_cli_program.py::test_dynamic_signed_shift_panic_stays_explicit_on_apple_arm64",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "java",
+      "lane": "integration",
+      "nodeid": "tests/java/test_source_floating_darwin_abi.py::test_real_clang_caller_observes_tenth_java_float_on_darwin_arm64",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["clang"]}
+    },
+    {
+      "domain": "java",
+      "lane": "integration",
+      "nodeid": "tests/java/test_source_floating_darwin_abi.py::test_owned_caller_passes_tenth_float_to_clang_on_darwin_arm64",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["clang"]}
+    },
+    {
+      "domain": "rust",
+      "lane": "ordinary",
+      "nodeid": "tests/rust/test_rust_data_outlives_bounds.py::test_checked_program_runs_with_owned_compile_assemble_and_link",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["rustc"]}
+    },
+    {
+      "domain": "rust",
+      "lane": "ordinary",
+      "nodeid": "tests/rust/test_rust_match_guards.py::test_checked_program_runs_with_owned_compile_assemble_and_link",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["rustc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "integration",
+      "nodeid": "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc0]",
+      "platforms": ["linux-x86_64", "macos-arm64"],
+      "tools": {"linux-x86_64": [], "macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "integration",
+      "nodeid": "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
+      "platforms": ["linux-x86_64", "macos-arm64"],
+      "tools": {"linux-x86_64": [], "macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_aarch64_aligned_fixed_block_simd_runtime",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_aarch64_float_cycle_after_ready_copies_keeps_direct_records",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_emits_aarch64_darwin_asm_for_const_return",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_emits_branch_phi_subset",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_emits_direct_call_subset",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_emits_i32_arg_arithmetic_and_call",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_float_nan_constant_keeps_nan_bits_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_materializes_large_local_stack_slots_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_phi_parallel_copy_swap_stages_through_temp",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_resolves_forward_referenced_named_types_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_narrow_negative_constant_zext_and_switch_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_ordered_fcmp_semantics_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_signed_narrow_division_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_signed_narrow_icmp_after_load_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_simple_varargs_stack_lowering_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_runs_unordered_fcmp_semantics_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_small_zero_memset_preserves_every_byte_and_guards[False]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_small_zero_memset_preserves_every_byte_and_guards[True]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_smin_against_zero_keeps_zero_register",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_aggregate_zeroinitializer_store_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_copysign_intrinsic_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_ctlz_cttz_intrinsics_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_ctpop_intrinsics_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_aggregate_return_to_external_call_chain",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_aggregate_then_pointer_call_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_global_data_symbol",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_heterogeneous_aggregate_call_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_mixed_aggregate_and_fp_call_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_mixed_aggregate_and_scalar_call_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_partial_tail_aggregate_return_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_two_aggregate_call_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_external_two_register_aggregate_return_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_gep_with_large_element_size_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_global_ptr_initializer_with_nonzero_gep_offset_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_inline_gep_call_arg_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_aggregate_phi_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_aggregate_return_and_by_value_arg_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_aggregate_zero_store_beyond_addr_imm_range_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_aggregate_zeroinitializer_return_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_by_value_aggregate_args_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_large_struct_field_gep_offset_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_aggregate_zeroinitializer_store_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_array_alloca_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_array_global_initializers_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_external_mixed_shape_aggregate_transition",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_external_partial_tail_return_to_external_call",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_external_partial_tail_return_to_fp_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_external_partial_tail_return_to_pointer_boundary",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_nested_literal_aggregate_phi_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_small_aggregate_fixed_stack_arg_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_small_aggregate_variadic_stack_arg_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend.py::test_self_backend_supports_struct_pointer_stride_gep_in_ir",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend_aarch64_callee_saved.py::test_callee_saved_allocation_executes_correctly[0]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/c/test_self_backend_aarch64_callee_saved.py::test_callee_saved_allocation_executes_correctly[1]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_indexed_handoff_closed_world.py::test_handoff_provider_closed_world_aarch64",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API sequence surface.
 
-Replaces the PySequence_* block of py_capi_shim.c.  All functions delegate to
+Replaces the PySequence_* block of the removed py_capi_shim.c.  All functions delegate to
 the existing pcc-Python object ABIs (py_obj_getitem/setitem/len/contains/add)
 or to pcc-Python-owned C-API siblings (PyList_New/Append, PyTuple_New,
 PyNumber_Index, PyErr_*).
@@ -46,7 +46,6 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -56,8 +55,14 @@ pcc_capi_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 PyList_New = extern("PyList_New", (c_int64,), c_ptr)
 PyList_Append = extern("PyList_Append", (c_ptr, c_ptr), c_int64)
-PyTuple_Check = extern("PyTuple_Check", (c_ptr,), c_int32)
-PyList_Check = extern("PyList_Check", (c_ptr,), c_int32)
+PyObject_GetIter = extern("PyObject_GetIter", (c_ptr,), c_ptr)
+PyIter_Next = extern("PyIter_Next", (c_ptr,), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+PyTuple_CheckExact = extern("PyTuple_CheckExact", (c_ptr,), c_int32)
+PyList_CheckExact = extern("PyList_CheckExact", (c_ptr,), c_int32)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_str_repeat = extern("py_str_repeat", (c_ptr, c_ptr), c_ptr)
@@ -221,30 +226,58 @@ def _repeat_sequence(seq, count_obj) -> c_ptr:
 
 @c_abi_typed_export("PySequence_Fast", "ptr", ("ptr", "ptr"))
 def PySequence_Fast(obj, message) -> c_ptr:
-    if PyTuple_Check(obj) != 0 or PyList_Check(obj) != 0:
+    # Exact tuples and lists only, as in CPython: PySequence_Fast_ITEMS
+    # reads the result's own item storage, which a subclass instance lacks.
+    if PyTuple_CheckExact(obj) != 0 or PyList_CheckExact(obj) != 0:
         py_incref(obj)
         return obj
+    if ptr_is_null(message):
+        message = cstr("expected sequence")
     if PySequence_Check(obj) == 0:
-        if ptr_is_null(message):
-            message = cstr("expected sequence")
-        _type_error(message)
-        return null()
+        # CPython takes any iterable here (a generator, a set) as a list.
+        iterator = PyObject_GetIter(obj)
+        if ptr_is_null(iterator):
+            if py_err_occurred() == 0 or py_exc_matches(
+                py_current_exception(), py_exc_builtin_class(3)
+            ) != 0:
+                py_clear_exception()
+                _type_error(message)
+            return null()
+        out = PyList_New(0)
+        if ptr_is_null(out):
+            py_decref(iterator)
+            return null()
+        item = PyIter_Next(iterator)
+        while not ptr_is_null(item):
+            appended: int = PyList_Append(out, item)
+            py_decref(item)
+            if appended != 0:
+                py_decref(iterator)
+                py_decref(out)
+                return null()
+            item = PyIter_Next(iterator)
+        py_decref(iterator)
+        if py_err_occurred() != 0:
+            py_decref(out)
+            return null()
+        return out
     return PySequence_Tuple(obj)
 
 
 @c_abi_typed_export("PySequence_Fast_GET_SIZE", "i64", ("ptr",))
 def PySequence_Fast_GET_SIZE(obj) -> int:
-    if PyTuple_Check(obj) != 0:
-        return py_tuple_len(obj)
-    return py_list_len(obj)
+    # CPython's macro order: a list, else the tuple PySequence_Fast made.
+    # PySequence_Fast returns exact lists and tuples only.
+    if PyList_CheckExact(obj) != 0:
+        return py_list_len(obj)
+    return py_tuple_len(obj)
 
 
 @c_abi_typed_export("PySequence_Fast_ITEMS", "ptr", ("ptr",))
 def PySequence_Fast_ITEMS(obj) -> c_ptr:
     # PyTupleObject stores its items inline at offset 24; PyListObject stores
     # a pointer at offset 32 (length@16, capacity@24, items-pointer@32).
-    pcc_gc_pin(obj)
-    if PyList_Check(obj) != 0:
+    if PyList_CheckExact(obj) != 0:
         return load_ptr(obj, 32)
     return ptr_add(obj, 24)
 

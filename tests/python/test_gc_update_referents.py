@@ -11,13 +11,14 @@ gate covers the representative container types end-to-end.
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
 import textwrap
 from pathlib import Path
 
-from tests.runtime_build_cache import cached_pcc_python_runtime
+from tests.owned_runtime_c_fixture import link_c_harness_bounded
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
@@ -46,25 +47,14 @@ STRICT_TRACING_SWEEP_COLLECTOR = (
 )
 
 
-def test_backend4_relocation_reuses_shared_slot_contract():
-    py_source = STRICT_RELOCATION_PAYLOAD.read_text(encoding="utf-8")
-
-    assert "pcc_gc_visit_object_slots(from_obj, _relocate_count_slot" in py_source
-    assert "pcc_gc_visit_object_slots(from_obj, _relocate_from_slot" in py_source
-    assert "pcc_gc_visit_object_slots(to_obj, _relocate_to_slot" in py_source
-    assert "pcc_gc_backend4_remap_heal_slot" in py_source
-    py_payload = py_source.split("def pcc_gc_relocate_copy_payload(", 1)[1]
-    assert "py_incref(" not in py_payload
-    assert "pcc_gc_backend4_remembered_set_retarget_slot(" not in py_payload
+def _body(path, name):
+    text = path.read_text()
+    node = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return ast.get_source_segment(text,node)
 
 
 def _cc() -> str:
     return os.environ.get("CC", "cc")
-
-
-def _build_runtime(tmp_path: Path) -> Path:
-    del tmp_path
-    return cached_pcc_python_runtime()
 
 
 def test_pyclass_layout_matches_pcc_python_mirror(tmp_path):
@@ -238,8 +228,8 @@ def test_del_method_is_update_only_in_both_runtime_sources():
     assert 'abi_constant("object.class.del_method_offset")' in py_gc_class
 
 
-def test_c_finalizer_ignores_stale_update_only_del_alias(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_c_finalizer_ignores_stale_update_only_del_alias(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "del_method_update_only_probe.c"
     exe = tmp_path / "del_method_update_only_probe.out"
     src.write_text(
@@ -292,21 +282,8 @@ def test_c_finalizer_ignores_stale_update_only_del_alias(tmp_path):
         ).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stdout + build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -405,7 +382,7 @@ int main(void) {
     PyObject *field_got = py_instance_get_field(inst, 0);
     printf("%d\\n", field_got == g_sentinel);
 
-    /* class: borrowed bases/mro + update-only method and __del__
+    /* class: borrowed bases + update-only MRO, method and __del__
      * metadata + owned attrs and metaclass (a retaining relation since
      * f3a043008, stored through its public setter) */
     PyClassObject *base_cls = py_class_new("Base", NULL, 0, NULL, 0);
@@ -432,33 +409,20 @@ int main(void) {
     klass->attrs = py_dict_new();
     py_class_set_metaclass(klass, meta_cls);
     g_rewrite_target = klass->attrs;
-    printf("%d\\n", visit_expect((PyObject *)klass, 2, 2, 2));
+    printf("%d\\n", visit_expect((PyObject *)klass, 2, 1, 3));
     printf("%d\\n", klass->attrs == g_sentinel);
     return 0;
 }
 """
 
 
-def test_object_slot_visitor_counts_roles_and_rewrites(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_object_slot_visitor_counts_roles_and_rewrites(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "object_slot_visitor_probe.c"
     exe = tmp_path / "object_slot_visitor_probe.out"
     src.write_text(textwrap.dedent(_PROBE).lstrip(), encoding="utf-8")
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -476,8 +440,8 @@ def test_object_slot_visitor_counts_roles_and_rewrites(tmp_path):
     ]
 
 
-def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "object_slot_visitor_cext_probe.c"
     exe = tmp_path / "object_slot_visitor_cext_probe.out"
     src.write_text(
@@ -548,30 +512,16 @@ def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path):
         """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{REPO_ROOT / 'utils' / 'fake_libc_include'}",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.splitlines() == ["1", "1", "1"]
 
 
-def test_capi_extension_dynamic_object_finalizer_and_dealloc_dispatch(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_capi_extension_dynamic_object_finalizer_and_dealloc_dispatch(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "cext_dynamic_dealloc_probe.c"
     exe = tmp_path / "cext_dynamic_dealloc_probe.out"
     src.write_text(
@@ -624,22 +574,8 @@ def test_capi_extension_dynamic_object_finalizer_and_dealloc_dispatch(tmp_path):
         """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{REPO_ROOT / 'utils' / 'fake_libc_include'}",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -701,15 +637,6 @@ def test_pcc_python_cext_object_slot_bridge_source():
         strict_dispatch.index(cext_call)
     )
 
-    assert "pcc_gc_visit_object_slots = extern(" in gc_backend_py
-    covered_body = gc_backend_py.split(
-        "def _py_obj_visit_covered_slots(",
-        1,
-    )[1].split("\ndef ", 1)[0]
-    assert "pcc_gc_visit_object_slots(" in covered_body
-    assert "_py_obj_visit_" in covered_body
-    assert "pcc_capi_visit_cext_object_slots_i64" not in gc_backend_py
-
     assert "pcc_gc_visit_object_slots = extern(" in obj_gc_py
     append_body = obj_gc_py.split(
         "def _append_referents_to(o, out) -> None:", 1
@@ -724,148 +651,16 @@ def test_pcc_python_cext_object_slot_bridge_source():
 
 
 def test_capi_extension_dynamic_tags_do_not_use_instance_layout_source():
-    gc_backend_py = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(
-        encoding="utf-8"
-    )
-    obj_gc_py = (RUNTIME_DIR / "py" / "py_obj_gc.py").read_text(encoding="utf-8")
-    collector_py = STRICT_BACKEND0_COLLECTOR.read_text(encoding="utf-8")
-    tracing_collector_py = STRICT_TRACING_SWEEP_COLLECTOR.read_text(
-        encoding="utf-8"
-    )
-    obj_dealloc_py = (RUNTIME_DIR / "py" / "py_obj_dealloc.py").read_text(
-        encoding="utf-8"
-    )
-    dunder_py = (RUNTIME_DIR / "py" / "py_dunder.py").read_text(encoding="utf-8")
-    strict_slots_py = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    relocation_payload = STRICT_RELOCATION_PAYLOAD.read_text(encoding="utf-8")
-
-    obj_maybe_guard = "pcc_capi_is_cext_type_tag((int64_t)tag) != 0"
-
-    obj_dealloc_cext = "pcc_capi_dealloc_cext_object(o, (int64_t)h->type_tag) != 0"
-
-    tracing_cext = "pcc_capi_dealloc_cext_object(o, (int64_t)h->type_tag) != 0"
-
-    sweep_guard = "pcc_capi_is_cext_type_tag((int64_t)py_header(o)->type_tag) == 0"
-
-    assert "pcc_capi_is_cext_type_tag = extern(" in gc_backend_py
-    assert "pcc_capi_dealloc_cext_object = extern(" in tracing_collector_py
-    py_instance_body = strict_slots_py.split(
-        "def _visit_instance_slots(o, visitor, context)", 1
-    )[1].split("\ndef ", 1)[0]
-    assert "pcc_capi_is_cext_type_tag(tag) != 0" in py_instance_body
-    assert py_instance_body.index("pcc_capi_is_cext_type_tag(tag) != 0") < (
-        py_instance_body.index('tag != abi_constant("object.type.instance")')
-    )
-    assert 'tag != abi_constant("object.type.valuebox")' in py_instance_body
-    assert 'tag < abi_constant("object.type.user_class_start")' in py_instance_body
-
-    relocation_remap = STRICT_RELOCATION_REMAP.read_text(encoding="utf-8")
-    py_colored_body = relocation_remap.split(
-        "def pcc_gc_backend4_relocate_copy_supported_tag", 1
-    )[1].split('@c_abi_export("pcc_gc_backend4_remap_heal_slot")', 1)[0]
-    py_cext_guard = "if pcc_capi_is_cext_type_tag(tag) != 0:"
-    assert py_cext_guard in py_colored_body
-    assert py_colored_body.index(py_cext_guard) < py_colored_body.index(
-        'tag == abi_constant("object.type.instance")'
-    )
-    assert 'tag >= abi_constant("object.type.user_class_start")' in py_colored_body
-
-    py_relocate_start = relocation_payload.index(
-        "def pcc_gc_relocate_copy_payload_prepared_locked("
-    )
-    py_relocate_body = relocation_payload[
-        py_relocate_start : relocation_payload.index(
-            '@c_abi_export("pcc_gc_relocate_copy_payload")', py_relocate_start
-        )
-    ]
-    assert py_cext_guard in py_relocate_body
-    assert py_relocate_body.index(py_cext_guard) < py_relocate_body.index(
-        'tag == abi_constant("object.type.instance")'
-    )
-    assert 'tag >= abi_constant("object.type.user_class_start")' in py_relocate_body
-    assert "cls = pcc_gc_load_ptr(" in py_relocate_body
-    assert "_relocate_copy_payload_finish(" in py_relocate_body
-    assert (
-        "child = pcc_gc_load_ptr_extern(from_obj, ptr_add(from_obj, offset))"
-        not in py_relocate_body
-    )
-    py_wrapper = relocation_payload.split(
-        "def pcc_gc_relocate_copy_payload(from_obj, to_obj, tag: i64, size: i64)",
-        1,
-    )[1]
-    assert "_relocate_slot_pairs_prepare(from_obj, to_obj, size)" in py_wrapper
-    assert "pcc_gc_relocate_copy_payload_prepared_locked(" in py_wrapper
-    assert "_relocate_slot_pairs_dispose(ctx)" in py_wrapper
-
-    py_finalize_body = tracing_collector_py[
-        tracing_collector_py.index(
-            "def pcc_gc_tracing_finalize_unreachable(obj) -> None:"
-        ) : tracing_collector_py.index(
-            '@c_abi_export("pcc_gc_tracing_recheck_reachability_after_finalizers")'
-        )
-    ]
-    assert "pcc_capi_dealloc_cext_object(obj, tag) == 0" in py_finalize_body
-    assert py_finalize_body.index(
-        "pcc_capi_dealloc_cext_object(obj, tag) == 0"
-    ) < py_finalize_body.index(
-        'if tag >= abi_constant("object.type.user_class_start"):'
-    )
-
-    py_sweep_body = tracing_collector_py[
-        tracing_collector_py.index(
-            "def pcc_gc_tracing_sweep_unreachable("
-        ) : tracing_collector_py.rindex(
-            "    pcc_gc_tracing_recheck_reachability_after_finalizers()"
-        )
-    ]
-    assert "pcc_capi_is_cext_type_tag(tag) == 0" in py_sweep_body
-    assert py_sweep_body.index("pcc_capi_is_cext_type_tag(tag) == 0") < (
-        py_sweep_body.index("py_user_del_dispatch(obj)")
-    )
-
-    assert "pcc_capi_is_cext_type_tag = extern(" in collector_py
-    assert "pcc_capi_dealloc_cext_object = extern(" in collector_py
-    assert "pcc_gc_visit_object_slots = extern(" in obj_gc_py
-    py_obj_maybe_body = collector_py[
-        collector_py.index("def _maybe_finalize_unreachable(") : collector_py.index(
-            "def _dealloc_unreachable(obj)"
-        )
-    ]
-    assert "pcc_capi_is_cext_type_tag(tag) == 0" in py_obj_maybe_body
-    py_obj_dealloc_body = collector_py[
-        collector_py.index("def _dealloc_unreachable(obj) -> None:") : collector_py.index(
-            '@c_abi_export("py_gc_collect")'
-        )
-    ]
-    assert "pcc_capi_dealloc_cext_object(obj, tag) != 0" in py_obj_dealloc_body
-    assert py_obj_dealloc_body.index(
-        "pcc_capi_dealloc_cext_object(obj, tag) != 0"
-    ) < py_obj_dealloc_body.index(
-        'elif tag >= abi_constant("object.type.user_class_start"):'
-    )
-
-    py_refcount_body = obj_dealloc_py[
-        obj_dealloc_py.index(
-            "def _dealloc_dispatch(o, tag: int) -> None:"
-        ) : obj_dealloc_py.index("def _trash_enqueue(")
-    ]
-    assert "pcc_capi_dealloc_cext_object(o, tag) != 0" in py_refcount_body
-    assert py_refcount_body.index(
-        "pcc_capi_dealloc_cext_object(o, tag) != 0"
-    ) < py_refcount_body.index("if tag >= PY_TYPE_USER_CLASS_START:")
-
-    # The header offset moved from a literal 12 to PYOBJECTHEADER_FLAGS_OFFSET;
-    # slice on the assignment target, which survives both spellings, and pin the
-    # constant's value separately so the offset itself is still checked.
-    from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET
-
-    assert PYOBJECTHEADER_FLAGS_OFFSET == 12
-    py_del_body = dunder_py[
-        dunder_py.index("def py_user_del_dispatch(o)") : dunder_py.index(
-            "    flags: int = load_i32(o, "
-        )
-    ]
-    assert "pcc_capi_is_cext_type_tag(tag) != 0" in py_del_body
+    instance = _body(STRICT_OBJECT_SLOTS, "_visit_instance_slots")
+    assert instance.index("pcc_capi_is_cext_type_tag(tag)") < instance.index('abi_constant("object.instance.cls_offset")')
+    sliced = _body(STRICT_OBJECT_SLOTS, "pcc_gc_visit_object_slots_slice")
+    assert sliced.index("pcc_capi_is_cext_type_tag(tag)") < sliced.index('abi_constant("object.instance.cls_offset")')
+    exact = _body(STRICT_BACKEND0_COLLECTOR, "_dealloc_unreachable")
+    assert exact.index("pcc_capi_dealloc_cext_object(obj, tag)") < exact.index("py_instance_dealloc(obj)",exact.index("pcc_capi_dealloc_cext_object(obj, tag)"))
+    assert "pcc_capi_is_cext_type_tag(tag) == 0" in _body(STRICT_BACKEND0_COLLECTOR,"_maybe_finalize_unreachable")
+    dispatch = _body(RUNTIME_DIR/"py/py_obj_dealloc.py","_dealloc_dispatch")
+    cext = dispatch.index("pcc_capi_dealloc_cext_object(o, tag)")
+    assert cext < dispatch.index("py_instance_dealloc(o)",cext)
 
 
 def test_weakref_target_is_update_only_slot_contract_source():
@@ -898,13 +693,6 @@ def test_weakref_target_is_update_only_slot_contract_source():
     )[1].split('@c_abi_export("pcc_gc_visit_object_slots")', 1)[0]
     assert 'tag == abi_constant("object.type.weakref")' in strict_slice
     assert "role = 3" in strict_slice
-    assert "pcc_gc_visit_object_slots = extern(" in py_source
-    covered_body = py_source.split(
-        "def _py_obj_visit_covered_slots(",
-        1,
-    )[1].split("\ndef ", 1)[0]
-    assert "pcc_gc_visit_object_slots(" in covered_body
-
     backend0_slots = STRICT_BACKEND0_SLOTS.read_text(encoding="utf-8")
     sweep_slots = STRICT_SWEEP_SLOTS.read_text(encoding="utf-8")
     assert "pcc_gc_visit_object_slots = extern(" in backend0_slots
@@ -920,57 +708,26 @@ def test_weakref_target_is_update_only_slot_contract_source():
     assert "pcc_gc_visit_object_slots(" in append_body
 
 
-def test_object_slot_contract_has_named_visit_and_update_entrypoints_source():
-    header = (RUNTIME_DIR / "src" / "py_internal.h").read_text(encoding="utf-8")
-
-    assert "typedef void (*PyObjSlotVisitor)(" in header
-    assert "PY_OBJ_SLOT_OWNED" in header
-    assert "PY_OBJ_SLOT_BORROWED_TRACED" in header
-    assert "PY_OBJ_SLOT_BORROWED_UPDATE_ONLY" in header
-    assert "int64_t pcc_gc_visit_object_slots_slice(" in header
-    # The named visit entrypoint hands out every slot with its role; the
-    # named update entrypoint is the remap visitor that heals one slot.
-    object_slots = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    assert '@c_abi_export("pcc_gc_visit_object_slots")' in object_slots
-    remap = STRICT_RELOCATION_REMAP.read_text(encoding="utf-8")
-    assert '@c_abi_export("pcc_gc_backend4_remap_slot")' in remap
-    update_body = remap.split(
-        "def pcc_gc_backend4_remap_referents(obj) -> None:", 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    assert "pcc_gc_visit_object_slots(obj, pcc_gc_backend4_remap_slot, null())" in (
-        update_body
-    )
+def test_object_slot_contract_exposes_precise_full_and_sliced_visitors():
+    source = STRICT_OBJECT_SLOTS.read_text()
+    for name in ("pcc_gc_visit_object_slots", "pcc_gc_visit_object_slots_slice"):
+        assert '@c_abi_export("' + name + '")' in source
+    body = _body(STRICT_OBJECT_SLOTS,"pcc_gc_visit_object_slots")
+    assert body.index("pcc_gc_visit_object_slots_slice(") < body.index("pcc_capi_visit_cext_object_slots_i64(")
 
 
-def test_trace_and_subtract_slot_visitors_read_through_load_barrier_source():
-    py_source = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    mark_source = STRICT_COMMON_MARK_CYCLE.read_text(encoding="utf-8")
-
-    trace_case = mark_source.split("def pcc_gc_trace_slot(", 1)[1].split(
-        "@c_abi_export", 1
-    )[0]
-    assert "child = pcc_gc_load_ptr(null(), slot)" in trace_case
-    assert "pcc_gc_trace_mark_gray_if_known(child)" in trace_case
-    assert "load_ptr(slot, 0)" not in trace_case
-
-    py_visit_body = py_source.split("def _py_obj_visit_slot(", 1)[1].split(
-        "def _py_obj_visit_update_slot(", 1
-    )[0]
-    subtract_case = py_visit_body.split("if mode == 4:", 1)[1].split(
-        "if mode == 6:",
-        1,
-    )[0]
-    assert "child = pcc_gc_load_ptr_extern(" in subtract_case
-    assert "null()," in subtract_case
-    assert "ptr_add(slot_base, slot_offset)" in subtract_case
-    assert "load_ptr(slot_base, slot_offset)" not in subtract_case
+def test_owned_edges_are_loaded_by_both_incremental_and_exact_mark_and_subtract():
+    incremental = RUNTIME_DIR / "py/freestanding_gc_backend0_incremental.py"
+    for path,names in [(STRICT_BACKEND0_SLOTS,("pcc_gc_backend0_subtract_slot","pcc_gc_backend0_mark_slot")),
+                       (incremental,("_subtract_slot","_mark_slot"))]:
+        for name in names:
+            body = _body(path,name)
+            assert body.index("if role == 3") < body.index("pcc_gc_load_ptr(null(), slot)")
 
 
 def test_no_pointer_slot_families_are_explicitly_classified_source():
     py_source = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
     strict_source = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
-    mark_source = STRICT_COMMON_MARK_CYCLE.read_text(encoding="utf-8")
-
     py_helper_start = strict_source.index("def _has_no_pointer_slots(o)")
     py_helper_end = strict_source.index(
         "def pcc_gc_visit_object_slots(", py_helper_start
@@ -995,44 +752,8 @@ def test_no_pointer_slot_families_are_explicitly_classified_source():
     ):
         assert token in py_helper_body
 
-    py_covered_body = strict_source.split(
-        # The port migrated its return annotations from `int` to explicit
-        # `i64`; split on the signature without the annotation so the marker
-        # survives the next such migration too.
-        "def pcc_gc_visit_object_slots(o, visitor, context)", 1
-    )[1]
-    assert "pcc_gc_visit_object_slots_slice(" in py_covered_body
-    strict_slice = strict_source.split(
-        'def pcc_gc_visit_object_slots_slice(', 1
-    )[1].split('@c_abi_export("pcc_gc_visit_object_slots")', 1)[0]
-    assert "if _has_no_pointer_slots(o) != 0:" in strict_slice
-
-    trace_body = mark_source.split("def pcc_gc_trace_referents(obj)", 1)[1].split(
-        "\n@c_abi_export", 1
-    )[0]
-    assert "pcc_gc_visit_object_slots(obj," in trace_body
-    assert "_has_no_pointer_slots(obj)" not in trace_body
-
-    subtract_body = py_source.split("def _subtract_referent_refs(o)", 1)[1].split(
-        "\n@c_abi_export", 1
-    )[0]
-    assert "_py_obj_visit_covered_slots(o," in subtract_body
-    assert "_has_no_pointer_slots(o)" not in subtract_body
-    remap_source = STRICT_RELOCATION_REMAP.read_text(encoding="utf-8")
-    remap_body = remap_source.split(
-        "def pcc_gc_backend4_remap_referents(obj)", 1
-    )[1]
-    assert "pcc_gc_visit_object_slots(" in remap_body
-    assert "_has_no_pointer_slots(obj)" not in remap_body
-
-    promotion_source = STRICT_GENERATIONAL_PROMOTION.read_text(encoding="utf-8")
-    promotion_body = promotion_source.split(
-        "def pcc_gc_trace_referents_for_promotion_mode", 1
-    )[1].split(
-        '@c_abi_export("pcc_gc_trace_referents_for_promotion")', 1
-    )[0]
-    assert "pcc_gc_visit_object_slots(" in promotion_body
-    assert "_has_no_pointer_slots(" not in promotion_body
+    assert "_has_no_pointer_slots(o)" in _body(STRICT_OBJECT_SLOTS, "pcc_gc_visit_object_slots_slice")
+    assert "pcc_gc_visit_object_slots_slice(" in _body(STRICT_OBJECT_SLOTS,"pcc_gc_visit_object_slots")
 
 
 def test_current_runtime_type_tags_have_a_finite_slot_classification_source():
@@ -1070,6 +791,8 @@ def test_current_runtime_type_tags_have_a_finite_slot_classification_source():
         "PY_TYPE_CPY_HANDLE",
     }
     slot_bearing = {
+        # Descriptors may have zero slots; the tag always uses precise geometry.
+        "PY_TYPE_DESCRIBED_LAYOUT",
         "PY_TYPE_LIST",
         "PY_TYPE_DICT",
         "PY_TYPE_TUPLE",
@@ -1120,94 +843,19 @@ def test_current_runtime_type_tags_have_a_finite_slot_classification_source():
     assert "PY_TYPE_USER_CLASS_START" in type_enum
 
 
-def test_unreachable_file_uses_file_deallocator_in_c_and_python_mirror():
-    py_source = STRICT_TRACING_SWEEP_COLLECTOR.read_text(encoding="utf-8")
-
-    py_start = py_source.index(
-        "def pcc_gc_tracing_finalize_unreachable(obj) -> None:"
-    )
-    py_end = py_source.index(
-        '@c_abi_export("pcc_gc_tracing_recheck_reachability_after_finalizers")',
-        py_start,
-    )
-    py_body = py_source[py_start:py_end]
-    # The dispatch moved from literal tags to abi_constant("object.type.*").
-    # Slice on the named form and pin the tag's numeric value separately, so a
-    # renamed-but-correct spelling passes while a wrong tag still fails.
-    from pcc.runtime.py.py_abi_constants import PY_TYPE_FILE
-
-    assert PY_TYPE_FILE == 13
-    file_case = py_body.split(
-        'elif tag == abi_constant("object.type.file"):', 1
-    )[1].split("elif tag ==", 1)[0]
-    assert "py_dealloc_file(obj)" in file_case
-    assert "if delay_zpage_freeing_note != 0:" in py_body
+def test_file_disposal_closes_before_storage_release():
+    owner = RUNTIME_DIR / "py/py_obj_dealloc.py"
+    assert "py_dealloc_file(o)" in _body(owner,"_dealloc_dispatch")
+    body = _body(owner,"py_dealloc_file")
+    assert body.index("py_file_close(o)") < body.index("pcc_gc_free_object_memory(o)")
 
 
-def test_pcc_python_gc_backend_consumers_share_slot_family_helper_source():
-    py_source = (RUNTIME_DIR / "py" / "py_gc_backend.py").read_text(encoding="utf-8")
-    mark_source = STRICT_COMMON_MARK_CYCLE.read_text(encoding="utf-8")
-    promotion_source = STRICT_GENERATIONAL_PROMOTION.read_text(encoding="utf-8")
-    sweep_source = STRICT_SWEEP_SLOTS.read_text(encoding="utf-8")
-    relocation_payload = STRICT_RELOCATION_PAYLOAD.read_text(encoding="utf-8")
-
-    def body_after(signature: str) -> str:
-        return py_source.split(signature, 1)[1].split("\ndef ", 1)[0]
-
-    helper_body = body_after(
-        "def _py_obj_visit_covered_slots("
-    )
-    assert "pcc_gc_visit_object_slots(" in helper_body
-    for callback in (
-        "_py_obj_visit_update_slot",
-        "_py_obj_visit_subtract_slot",
-    ):
-        assert callback in helper_body
-    assert "pcc_gc_visit_object_slots(from_obj, _relocate_count_slot" in (
-        relocation_payload
-    )
-    assert "pcc_gc_visit_object_slots(from_obj, _relocate_from_slot" in (
-        relocation_payload
-    )
-    assert "pcc_gc_visit_object_slots(to_obj, _relocate_to_slot" in (
-        relocation_payload
-    )
-
-    promotion_body = promotion_source.split(
-        "def pcc_gc_trace_referents_for_promotion_mode", 1
-    )[1].split(
-        '@c_abi_export("pcc_gc_trace_referents_for_promotion")', 1
-    )[0]
-    assert "pcc_gc_visit_object_slots(" in promotion_body
-    assert "_enqueue_promotion_owner(obj)" in promotion_body
-    assert "pcc_gc_generational_promote_shallow_slot" in promotion_body
-    promotion_drain = promotion_source.split(
-        "def pcc_gc_backend3_drain_promotion_worklist", 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    assert "pcc_gc_visit_object_slots_slice(" in promotion_drain
-    assert "pcc_gc_generational_promote_slot" in promotion_drain
-
-    trace_body = mark_source.split("def pcc_gc_trace_referents(obj)", 1)[1].split(
-        "\n@c_abi_export", 1
-    )[0]
-    assert "pcc_gc_visit_object_slots(obj, pcc_gc_trace_slot, null())" in trace_body
-    clear_body = sweep_source.split(
-        "def pcc_gc_tracing_clear_referents(obj)", 1
-    )[1].split("\n@c_abi_export", 1)[0]
-    assert (
-        "pcc_gc_visit_object_slots(\n        obj, pcc_gc_tracing_clear_slot, null()"
-        in clear_body
-    )
-
-    subtract_body = body_after("def _subtract_referent_refs(o)")
-    assert "_py_obj_visit_covered_slots(o, 4, 0)" in subtract_body
-    assert "pcc_gc_visit_object_slots(" not in subtract_body
-    remap_source = STRICT_RELOCATION_REMAP.read_text(encoding="utf-8")
-    remap_body = remap_source.split(
-        "def pcc_gc_backend4_remap_referents(obj)", 1
-    )[1]
-    assert "pcc_gc_visit_object_slots(" in remap_body
-    assert "pcc_gc_backend4_remap_slot" in remap_body
+def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
+    assert "pcc_gc_visit_object_slots(" in _body(RUNTIME_DIR/"py/py_obj_gc.py","_append_referents_to")
+    assert "pcc_gc_visit_object_slots(" in _body(STRICT_BACKEND0_SLOTS,"pcc_gc_backend0_visit_subtract")
+    assert "pcc_gc_visit_object_slots(" in _body(STRICT_SWEEP_SLOTS,"pcc_gc_backend0_clear_referents")
+    inc = _body(RUNTIME_DIR/"py/freestanding_gc_backend0_incremental.py","_scan")
+    assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_gc_visit_object_slots(" in inc
 
 
 def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():
@@ -1368,44 +1016,24 @@ def test_capi_py_visit_routes_native_module_state_slots_through_load_barrier_sou
     assert "call_i64_ptr3(" in module_state_source
 
 
-def test_builtin_exception_cache_uses_the_shared_runtime_root_slot_contract():
-    mapped_source = (
-        RUNTIME_DIR / "py" / "freestanding_gc_mapped_roots.py"
-    ).read_text(encoding="utf-8")
-
-    py_helper = mapped_source.split(
-        "def pcc_gc_visit_builtin_exception_cache_slots(", 1
-    )[1].split('@c_abi_export("pcc_gc_gray_mapped_roots")', 1)[0]
-    assert "py_subs_exc_cache_slot(0)" in py_helper
-    assert "pcc_gc_visit_mapped_root_slots(" in py_helper
-    object_root_seeding = (
-        RUNTIME_DIR / "py" / "freestanding_gc_object_root_seeding.py"
-    ).read_text(encoding="utf-8")
-    assert "pcc_gc_visit_registered_root_slots(1, 1)" in object_root_seeding
-    generational_scheduler = (
-        RUNTIME_DIR / "py" / "freestanding_gc_generational_scheduler.py"
-    ).read_text(encoding="utf-8")
-    forwarding_retirement = (
-        RUNTIME_DIR / "py" / "freestanding_gc_forwarding_retirement.py"
-    ).read_text(encoding="utf-8")
-    assert "py_subs_exc_cache_slot(slot_index)" in generational_scheduler
-    assert "pcc_gc_visit_registered_root_slots(3, 0)" in forwarding_retirement
+def test_builtin_exception_cache_accessors_agree_on_owning_table_and_bounds():
+    path = RUNTIME_DIR / "py/py_substrate.py"
+    for entry in ("py_subs_exc_cache_get","py_subs_exc_cache_set","py_subs_exc_cache_slot"):
+        body = _body(path,entry)
+        assert "tag < 0 or tag >= 65" in body
+        assert "global_addr(\"py_exc_classes\")" in body and "tag * 8" in body
 
 
-def test_builtin_exception_cache_is_visible_as_a_runtime_root(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_builtin_exception_cache_is_visible_as_a_runtime_root(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "builtin_exception_cache_root_probe.c"
     exe = tmp_path / "builtin_exception_cache_root_probe.out"
     src.write_text(
         textwrap.dedent(r"""
             #include "py_internal.h"
 
-            int64_t pcc_gc_visit_builtin_exception_cache_slots(
-                int64_t mode, int64_t resolve
-            );
 
             int main(void) {
-                pcc_gc_set_backend(PCC_GC_KIND_INCREMENTAL_TRICOLOR);
                 PyObject *expected = (PyObject *)py_exc_builtin_class(
                     PY_EXC_STOPITERATION
                 );
@@ -1417,64 +1045,42 @@ def test_builtin_exception_cache_is_visible_as_a_runtime_root(tmp_path):
                     PY_EXC_STOPITERATION
                 );
                 if (slot == NULL || *slot != expected) return 11;
-                if (
-                    pcc_gc_visit_builtin_exception_cache_slots(0, 0)
-                    < PY_EXC_N_BUILTIN
-                ) return 12;
                 (void)pcc_gc_collect(0);
                 PyObject *cached = (PyObject *)py_exc_builtin_class(
                     PY_EXC_STOPITERATION
                 );
                 if (cached != expected) return 13;
-                if (pcc_gc_object_is_known(cached) != 1) return 14;
+                if (!pcc_gc_pointer_is_managed(cached)) return 14;
                 if (py_header(cached)->type_tag != PY_TYPE_CLASS) return 15;
                 return 0;
             }
             """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_scheduler_root_walk_visits_every_registered_root(tmp_path):
-    work_runtime = _build_runtime(tmp_path)
+def test_scheduler_root_walk_visits_every_registered_root(tmp_path, pcc_runtime_archive):
+    work_runtime = RUNTIME_DIR
     src = tmp_path / "scheduler_root_walk_probe.c"
     exe = tmp_path / "scheduler_root_walk_probe.out"
     src.write_text(
         textwrap.dedent(r"""
             #include "py_internal.h"
 
-            int64_t pcc_gc_visit_scheduler_root_slots(
-                int64_t mode, int64_t resolve
-            );
+            int64_t pcc_gc_backend0_visit_scheduler_root_slots(void);
 
             /* More roots than any fixed-size snapshot a walker might use. */
             static PyObject *roots[80];
             static void *handles[80];
 
             int main(void) {
-                if (pcc_gc_set_backend(
-                        PCC_GC_KIND_INCREMENTAL_TRICOLOR
-                    ) != 0) return 2;
                 int64_t base = pcc_gc_scheduler_root_count();
-                if (pcc_gc_visit_scheduler_root_slots(0, 0) != base) return 3;
+                if (pcc_gc_backend0_visit_scheduler_root_slots() != base) return 3;
                 for (int i = 0; i < 80; i++) {
                     roots[i] = py_list_new(0);
                     if (roots[i] == 0) return 10;
@@ -1484,7 +1090,7 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path):
                     if (handles[i] == 0) return 11;
                 }
                 if (pcc_gc_scheduler_root_count() != base + 80) return 12;
-                if (pcc_gc_visit_scheduler_root_slots(0, 0) != base + 80) {
+                if (pcc_gc_backend0_visit_scheduler_root_slots() != base + 80) {
                     return 13;
                 }
                 /* Fixed exit codes: 200 + i would wrap to 0 at i == 56. */
@@ -1495,32 +1101,19 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path):
                 }
                 (void)pcc_gc_collect(0);
                 for (int i = 0; i < 80; i++) {
-                    if (pcc_gc_object_is_known(roots[i]) != 1) return 17;
+                    if (!pcc_gc_pointer_is_managed(roots[i])) return 17;
                     pcc_gc_scheduler_root_unregister_handle(handles[i]);
                     py_decref(roots[i]);
                 }
                 if (pcc_gc_scheduler_root_count() != base) return 14;
-                if (pcc_gc_visit_scheduler_root_slots(0, 0) != base) return 15;
+                if (pcc_gc_backend0_visit_scheduler_root_slots() != base) return 15;
                 return 0;
             }
             """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
-        [
-            _cc(),
-            "-std=c11",
-            f"-I{work_runtime / 'include'}",
-            f"-I{work_runtime / 'src'}",
-            str(src),
-            str(work_runtime / "libpy_runtime_pcc_py.a"),
-            "-o",
-            str(exe),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    build = link_c_harness_bounded(src, exe, runtime_archive=pcc_runtime_archive,
+                                   extra_include_dirs=(RUNTIME_DIR / "src",))
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

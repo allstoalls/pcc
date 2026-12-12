@@ -83,7 +83,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pcc.consumer",
             emit_llvm_only=True,
             ir_scaffold_mode="on",
-            libpython_mode="off",
             recursive_stdlib=False,
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
@@ -113,9 +112,10 @@ class MultiFileCompileTests(unittest.TestCase):
             binding_window,
             r"store i64 [^,]+, ptr @\.modvar\.pcc_consumer\.COMBINED",
         )
-        consumer_fini = ir_text.index(
-            "define void @_pcc_py_module_fini_pcc_consumer"
-        )
+        consumer_fini = re.search(
+            r"(?m)^define (?:external )?void @_pcc_py_module_fini_pcc_consumer\(",
+            ir_text,
+        ).start()
         consumer_fini_end = ir_text.index("\n}", consumer_fini)
         self.assertNotIn(
             "@.modvar.pcc_provider.FLAG",
@@ -195,19 +195,19 @@ class MultiFileCompileTests(unittest.TestCase):
             "pcc.frontends.python.pipeline._ensure_runtime",
             return_value="/tmp/fake_runtime.a",
         ):
-            with mock.patch("pcc.frontends.python.pipeline._link_with_clang") as clang_link:
-                with mock.patch(
-                    "pcc.frontends.python.pipeline._link_with_self_backend_ir_texts"
-                ) as self_link:
-                    compile_python_multi(
-                        [src],
-                        exe,
-                        entry_module="entry",
-                        backend="self",
-                    )
+            # The pipeline has no external clang link any more; the self
+            # backend's linker is the only route.
+            with mock.patch(
+                "pcc.frontends.python.pipeline._link_with_self_backend_ir_texts"
+            ) as self_link:
+                compile_python_multi(
+                    [src],
+                    exe,
+                    entry_module="entry",
+                    backend="self",
+                )
 
         self_link.assert_called_once()
-        clang_link.assert_not_called()
 
     def test_multi_compile_direct_indexed_assembly_runs(self):
         from pcc.frontends.python.pipeline import compile_python_multi
@@ -245,7 +245,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry", "pkg.lib"],
                 backend="self",
-                libpython_mode="off",
                 ir_scaffold_mode="on",
                 profile=profile,
             )
@@ -304,7 +303,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry", "pkg.lib"],
                 backend="self",
-                libpython_mode="off",
                 ir_scaffold_mode="on",
                 profile=profile,
             )
@@ -356,7 +354,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry", "pkg.lib"],
                 backend="self",
-                libpython_mode="off",
                 ir_scaffold_mode="on",
             )
 
@@ -408,7 +405,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 src,
                 exe,
                 backend="self",
-                libpython_mode="off",
                 ir_scaffold_mode="on",
             )
         result = subprocess.run(
@@ -504,7 +500,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry", "pkg.lib"],
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -545,7 +540,6 @@ class MultiFileCompileTests(unittest.TestCase):
             src,
             exe,
             backend="self",
-            libpython_mode="off",
             ir_scaffold_mode="on",
         )
         env = os.environ.copy()
@@ -588,7 +582,6 @@ class MultiFileCompileTests(unittest.TestCase):
             out_ll,
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
             ir_scaffold_mode="on",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
@@ -605,14 +598,16 @@ class MultiFileCompileTests(unittest.TestCase):
             pending_slots.append(re.escape(pending_root.group("slot")))
         self.assertRegex(
             ir_text,
-            r"call void \(ptr, ptr\) @pcc_gc_frame_enter"
+            r"call void \(ptr, ptr\) @pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?"
             r"\(ptr [%@][^,]+, ptr (?:" + "|".join(pending_slots) + r")\)",
         )
+        # The body ends where ``pending + 'x'`` starts: an inline
+        # %str.concat, or the rooted operands of the generic binary call.
         borrowed_rebind = re.search(
             r"%pending\.local\.copy\.retain[^\n]+ = call ptr \(ptr\) "
             r"@pcc_gc_retain\(ptr %stripped\.[^\n]+\)"
-            r"(?P<body>(?:(?!%str\.concat).)*?)"
-            r"%str\.concat",
+            r"(?P<body>(?:(?!%str\.concat|%binary\.object\.).)*?)"
+            r"(?:%str\.concat|%binary\.object\.)",
             ir_text,
             flags=re.S,
         )
@@ -727,7 +722,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="entry",
             module_names=module_names,
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -742,7 +736,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="entry",
             module_names=module_names,
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -801,7 +794,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="entry",
             module_names=module_names,
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -821,7 +813,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="entry",
             module_names=module_names,
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -878,7 +869,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="entry",
             module_names=module_names,
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -891,13 +881,12 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="entry",
             module_names=module_names,
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
         self.assertEqual(r.stdout, "42\n")
 
-    def test_native_module_constant_class_constructor_arg_uses_static_export(self):
+    def test_native_module_constant_class_constructor_arg_reads_the_module_attribute(self):
         """A native sibling constant passed to a sibling class constructor
         must not become getattr(module-name-string, constant-name).
         """
@@ -934,17 +923,20 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=module_names,
             emit_llvm_only=True,
-            libpython_mode="off",
             ir_scaffold_mode="on",
             backend="self",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
         self.assertNotIn("classgen.arg.KIND", ir_text)
+        # constants.KIND reads the attribute of the module object, which the
+        # module namespace holds; the receiver is never a string constant
+        # such as the module's name.
         self.assertNotRegex(
             ir_text,
-            r"py_obj_getattr\([^\n]*@\.pyattr\.KIND",
+            r"py_obj_getattr\(ptr @\.pystr[^\n]*@\.pyattr\.KIND",
         )
+        self.assertIn("@py_module_attr_get", ir_text)
 
         exe = os.path.join(td, "module_constant_ctor_arg.out")
         pipeline.compile_python_multi(
@@ -952,7 +944,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="pkg.entry",
             module_names=module_names,
-            libpython_mode="off",
             ir_scaffold_mode="on",
             backend="self",
         )
@@ -1000,7 +991,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="entry",
             module_names=module_names,
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1012,7 +1002,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="entry",
             module_names=module_names,
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1053,7 +1042,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry", "pkg.tables"],
             emit_llvm_only=True,
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1068,7 +1056,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="pkg.entry",
             module_names=["pkg.entry", "pkg.tables"],
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1104,7 +1091,6 @@ class MultiFileCompileTests(unittest.TestCase):
             exe,
             entry_module="pkg.entry",
             module_names=["pkg.entry", "pkg.values"],
-            libpython_mode="off",
             ir_scaffold_mode="on",
             backend="self",
         )
@@ -1180,39 +1166,6 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertNotIn("Python", r.stdout)
         self.assertNotIn("libpython", r.stdout)
 
-    def test_relative_import_fallback_uses_absolute_module_name(self):
-        """Relative ``from . import helper`` should resolve to the
-        package name before falling back to CPython import. Otherwise
-        codegen emits ``py_cpy_import('')`` and leaves a pending
-        ``ValueError`` behind at runtime."""
-        from pcc.frontends.python.pipeline import compile_python_multi
-
-        td = tempfile.mkdtemp(prefix="pcc_multi_ir_")
-        self.addCleanup(self._rmtree, td)
-        entry = os.path.join(td, "entry.py")
-        with open(entry, "w", encoding="utf-8") as fh:
-            fh.write("def run() -> None:\n" "    from . import helper\n\n" "run()\n")
-        out_ll = os.path.join(td, "entry.ll")
-        compile_python_multi(
-            [entry],
-            out_ll,
-            entry_module="pkg.entry",
-            module_names=["pkg.entry"],
-            emit_llvm_only=True,
-            libpython_mode="auto",
-        )
-        with open(out_ll, "r", encoding="utf-8") as fh:
-            ir_text = fh.read()
-        self.assertRegex(
-            ir_text,
-            r'@[\w.$]*\.cpy\.mod\.pkg = (?:internal )?constant \[4 x i8\] c"pkg\\00"',
-        )
-        self.assertIn("%cpy.fromimport.pkg", ir_text)
-        self.assertNotRegex(
-            ir_text,
-            r"@[\w.$]*\.cpy\.mod\. = (?:internal )?constant",
-        )
-
     def test_relative_package_attribute_pulls_init_into_native_closure(self):
         """``from . import Name`` may import an ``__init__.py`` attribute.
 
@@ -1244,7 +1197,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1280,7 +1232,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg", "pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0)
@@ -1294,7 +1245,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg", "pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1326,7 +1276,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0)
@@ -1340,7 +1289,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1371,7 +1319,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.sub",
             module_names=["pkg.sub"],
             backend="self",
-            libpython_mode="off",
         )
         result = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
@@ -1385,7 +1332,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.sub"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1418,7 +1364,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry", "pkg.helper"],
             backend="self",
-            libpython_mode="off",
         )
         result = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
@@ -1459,7 +1404,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         result = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
@@ -1473,7 +1417,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1508,7 +1451,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry"],
                 backend="self",
-                libpython_mode="off",
             )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1522,7 +1464,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1557,7 +1498,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry"],
                 backend="self",
-                libpython_mode="off",
             )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1571,7 +1511,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1616,7 +1555,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry"],
                 backend="self",
-                libpython_mode="off",
             )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1630,7 +1568,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1682,7 +1619,6 @@ class MultiFileCompileTests(unittest.TestCase):
                 entry_module="pkg.entry",
                 module_names=["pkg.entry"],
                 backend="self",
-                libpython_mode="off",
             )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
@@ -1699,7 +1635,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1742,7 +1677,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg", "pkg.types", "pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0)
@@ -1774,7 +1708,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0)
@@ -1788,7 +1721,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1822,7 +1754,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0)
@@ -1836,7 +1767,6 @@ class MultiFileCompileTests(unittest.TestCase):
             module_names=["pkg.entry"],
             emit_llvm_only=True,
             backend="self",
-            libpython_mode="off",
         )
         with open(out_ll, "r", encoding="utf-8") as fh:
             ir_text = fh.read()
@@ -1877,7 +1807,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.provider", "pkg.facade", "pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         run = subprocess.run(
             [exe],
@@ -1907,7 +1836,6 @@ class MultiFileCompileTests(unittest.TestCase):
             entry_module="pkg.entry",
             module_names=["pkg.provider", "pkg.entry"],
             backend="self",
-            libpython_mode="off",
         )
         run = subprocess.run(
             [exe],
@@ -2006,7 +1934,7 @@ class MultiFileCompileTests(unittest.TestCase):
                     return stored_gen
             """).lstrip())
         exe = os.path.join(td, "prog.ll")
-        compile_python(src, exe, libpython_mode="off", emit_llvm_only=True)
+        compile_python(src, exe, emit_llvm_only=True)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ entry:
 '''
     assembly = emit_aarch64_darwin_asm(source, optimize=False)
     body = assembly.split("_read_cell:", 1)[1].split(".section", 1)[0]
-    assert re.search(r"ldar x[0-9]+, \[x0\]", body), body
+    assert re.search(r"ldapr x[0-9]+, \[x0\]", body), body
     assert not re.search(r"\bmov x(?:9|11),", body), body
 
 
@@ -92,8 +92,8 @@ entry:
 '''
 
 
-@pytest.mark.skipif(sys.platform != "darwin" or platform.machine() != "arm64",
-                    reason="native Darwin arm64 execution")
+# native Darwin arm64 execution
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("width", (8, 16, 32, 64))
 @pytest.mark.parametrize("callee_saved", ("0", "1"))
 @pytest.mark.parametrize("thread_local", (False, True))

@@ -267,6 +267,7 @@ class StaticTestRunnerLoweringMixin:
                     BoolLit(span=span, ty=BoolType(name="bool"), value=False),
                 ),
                 kwargs=(),
+                builtin_callee=True,
             )
             stmts.append(
                 If(

@@ -4,11 +4,29 @@
 def coordinator_rss_bytes(sys, windows_rss) -> int:
     """Non-PCC conservative projection; never called by native pcc.
 
-    ru_maxrss is a high-water mark, so it can over-reserve but cannot understate
-    the host's resident high water. No subprocess or third-party sampler is used.
+    Use the resident high water of the current process image. On Linux,
+    getrusage(RUSAGE_SELF).ru_maxrss can retain the parent's pre-exec RSS
+    after fork/exec: an otherwise tiny worker then appears as large as its
+    compiler or pytest parent. VmHWM in /proc/self/status belongs to the
+    current image. The independent tree guard still accounts pre-exec RSS.
+    Other hosts and Linux without a readable procfs retain the conservative
+    existing projection. No subprocess or third-party sampler is used.
     """
     if sys.platform == "win32":
         return windows_rss(True)
+    if sys.platform == "linux":
+        try:
+            with open("/proc/self/status", "r", encoding="ascii") as stream:
+                for line in stream:
+                    if line.startswith("VmHWM:"):
+                        fields = line.split()
+                        if len(fields) == 3 and fields[2] == "kB":
+                            value = int(fields[1])
+                            if value > 0:
+                                return value * 1024
+                        break
+        except (OSError, ValueError):
+            pass
     try:
         import resource
         value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

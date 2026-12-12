@@ -1,4 +1,4 @@
-"""pcc-Python port of py_dunder.c."""
+"""pcc-Python runtime ported from the removed C file py_dunder.c."""
 
 __pcc_runtime_port__ = True
 
@@ -35,7 +35,6 @@ from pcc.unsafe import (
     load_ptr,
     malloc,
     null,
-    ptr_add,
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
@@ -56,6 +55,7 @@ py_user_special_dispatch = extern(
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
 )
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+py_instance_text_function = extern("py_instance_text_function", (c_ptr, c_int64, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -74,59 +74,43 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_gen_finalize = extern("py_gen_finalize", (c_ptr,), c_void)
+py_gen_finalize_pending = extern("py_gen_finalize_pending", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 strlen = extern("strlen", (c_ptr,), c_int64)
 pcc_diagnostics_runtime_log_event_code = extern("pcc_diagnostics_runtime_log_event_code", (c_int32, c_int32, c_int64, c_int64, c_ptr), c_void)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_object_id = extern("pcc_gc_object_id", (c_ptr,), c_int64)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
 pcc_refcount_decref = extern("pcc_refcount_decref", (c_ptr,), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 # One temporary owner keeps self alive if the finalizer drops every ordinary
-# reference. Counted address leases are also collector roots: the production
-# pcc_gc_gray_current_roots walk seeds pinned object-index entries. Keep this
-# lease across the whole callback and its cleanup, independently of legacy
-# pin-bit changes in nested calls. No frame retirement transfers this owner.
+# reference, across the whole callback and its cleanup. The one collector
+# needs no address lease beside it. No frame retirement transfers this owner.
 
 
-def _finalizer_owner_enter(slot: c_ptr) -> int:
+def _finalizer_owner_enter(slot: c_ptr) -> None:
     pcc_py_gc_minor_graph_lock()
     value = load_ptr(slot, 0)
     pcc_refcount_incref(value)
     flags: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
     # Match py_gen_finalize_from_dealloc: a real temporary owner revives the
-    # terminal object for its callback. Ordinary terminal leases still fail.
+    # terminal object for its callback.
     store_i32(value, PYOBJECTHEADER_FLAGS_OFFSET, flags & ~524288)
-    token: int = pcc_gc_foreign_lease_acquire(slot)
     pcc_py_gc_minor_graph_unlock()
-    if token < 0:
-        pcc_platform_abort()
-    return token
 
 
-def _finalizer_owner_leave(slot: c_ptr, token: int, was_deallocating: int) -> None:
+def _finalizer_owner_leave(slot: c_ptr, was_deallocating: int) -> None:
     pcc_py_gc_minor_graph_lock()
     value = load_ptr(slot, 0)
-    status: int = pcc_gc_foreign_lease_release(slot, token)
-    if status != 0:
-        pcc_py_gc_minor_graph_unlock()
-        pcc_platform_abort()
-        return
     # Avoid recursive deallocation. Zero resumes the enclosing deallocator;
     # a positive count belongs to a real resurrection owner.
     remaining: int = pcc_refcount_decref(value)
@@ -144,9 +128,6 @@ def _type_of(obj) -> int:
 
 
 def _load_instance_cls(o):
-    backend: int = pcc_gc_backend()
-    if backend == 3 or backend == 4:
-        return pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
     return load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)
 
 
@@ -342,7 +323,7 @@ def _raise_not_integer(o):
 
 
 def _int_based_repr(o, base: int, prefix_ch: int):
-    # bin()/hex()/oct() shared body, mirrors py_dunder.c::py_int_based_repr.
+    # bin()/hex()/oct() shared body.
     # Negatives use half = -(v+1) (always fits i64, even min_i64) then a +1
     # carry on the digit string, so min_i64 is handled without overflow.
     overflow = malloc(4)
@@ -359,8 +340,7 @@ def _int_based_repr(o, base: int, prefix_ch: int):
             # payload as bigint limbs.
             return _raise_not_integer(o)
         # Bignum exceeding i64: full base-N conversion (was: wrongly returned
-        # the DECIMAL value -> the C<->port drift; C raised). Mirrors
-        # py_dunder.c py_int_based_repr.
+        # the DECIMAL value; it must raise instead).
         cbuf = py_bigint_to_base_cstr(o, base, prefix_ch)
         if ptr_is_null(cbuf):
             return null()
@@ -481,14 +461,24 @@ def py_builtin_callable(o):
     return py_bool_from_bit(0)
 
 
+def _user_text_dispatch(o, which: int, name):
+    # A native instance whose class's method is a plain function is called
+    # through its vector entry; anything else takes the named protocol.
+    handled = stack_alloc(8)
+    direct = py_instance_text_function(o, which, handled)
+    if load_i64(handled, 0) != 0:
+        return direct
+    return py_user_special_dispatch(o, name, null(), null(), 0, 6, null(), null())
+
+
 @c_abi_export("py_user_str_dispatch")
 def py_user_str_dispatch(o):
-    return py_user_special_dispatch(o, cstr("__str__"), null(), null(), 0, 6, null(), null())
+    return _user_text_dispatch(o, 1, cstr("__str__"))
 
 
 @c_abi_export("py_user_repr_dispatch")
 def py_user_repr_dispatch(o):
-    return py_user_special_dispatch(o, cstr("__repr__"), null(), null(), 0, 6, null(), null())
+    return _user_text_dispatch(o, 2, cstr("__repr__"))
 
 
 @c_abi_export("py_obj_id")
@@ -502,21 +492,14 @@ def py_obj_id(o) -> int:
     """
     if ptr_is_null(o) or is_tagged_int(o):
         return ptr_to_int(o)
-    backend: int = pcc_gc_backend()
-    if backend == 3 or backend == 4:
-        return pcc_gc_object_id(o) * 16
     return ptr_to_int(o)
 
 
 def _identity_hash(o) -> int:
     # object.__hash__: identity.  The forwarding collectors move objects, so
     # they hash the stable object id instead of the address.
-    backend: int = pcc_gc_backend()
     h: int = 0
-    if backend == 3 or backend == 4:
-        h = pcc_gc_object_id(o)
-    else:
-        h = ptr_to_int(o) >> 4
+    h = ptr_to_int(o) >> 4
     if h == -1:
         return -2
     return h
@@ -528,8 +511,48 @@ def py_obj_identity_hash(o) -> int:
     return _identity_hash(o)
 
 
+def _raise_unhashable(o) -> None:
+    # CPython: "unhashable type: 'EqOnly'".
+    message = stack_alloc(160)
+    prefix = cstr("unhashable type: '")
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
+    name = py_obj_type_name(o)
+    if not ptr_is_null(name):
+        text = py_str_utf8(name)
+        count: int = py_str_byte_len(name)
+        if count > 100:
+            count = 100
+        index: int = 0
+        while index < count:
+            store_i8(message, length, load_i8(text, index))
+            length = length + 1
+            index = index + 1
+        py_decref(name)
+    store_i8(message, length, 39)
+    store_i8(message, length + 1, 0)
+    py_raise_owned(py_exc_new(3, message))
+
+
 @c_abi_export("py_user_hash_dispatch")
 def py_user_hash_dispatch(o, handled) -> int:
+    if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
+        hash_tag: int = load_i32(o, 8)
+        if ((hash_tag == PY_TYPE_INSTANCE or hash_tag >= PY_TYPE_USER_CLASS_START)
+                and pcc_capi_is_cext_type_tag(hash_tag) == 0):
+            hash_cls = _load_instance_cls(o)
+            # A class defining __eq__ without __hash__ stores __hash__ = None:
+            # unhashable, rather than a call of None. Identity only; the
+            # borrowed attribute is never dereferenced.
+            if ptr_is_null(hash_cls) == 0 and ptr_eq(
+                py_class_lookup(hash_cls, cstr("__hash__")), global_addr("py_none_storage")
+            ) != 0:
+                if ptr_is_null(handled) == 0:
+                    store_i64(handled, 0, 1)
+                _raise_unhashable(o)
+                return -1
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
     py_user_special_dispatch(o, cstr("__hash__"), null(), null(), 0, 4, scalar, selected)
@@ -553,6 +576,11 @@ def py_user_hash_dispatch(o, handled) -> int:
         return 0
     if ptr_is_null(handled) == 0:
         store_i64(handled, 0, 1)
+    # A str subclass inherits str.__hash__, which has no method entry: hash
+    # the payload py_obj_eq compares, or it misses equal str dict keys.
+    payload = py_str_payload(o)
+    if ptr_is_null(payload) == 0:
+        return py_obj_hash(payload)
     return _identity_hash(o)
 
 
@@ -566,6 +594,38 @@ def py_user_next_dispatch(o):
     return py_user_special_dispatch(o, cstr("__next__"), null(), null(), 0, 0, null(), null())
 
 
+@c_abi_export("py_user_del_pending")
+def py_user_del_pending(o) -> int:
+    """1 when py_user_del_dispatch(o) would run user code, else 0.
+
+    The same guards, without calling anything: a collector asks this in a
+    stopped world, and resumes the world only for objects whose finalizer
+    (``__del__`` or a suspended generator's close) can take a lock a parked
+    thread holds.
+    """
+    if ptr_is_null(o):
+        return 0
+    if is_tagged_int(o):
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_GEN:
+        return py_gen_finalize_pending(o)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    if load_i32(global_addr("pcc_class_del_defined_count"), 0) == 0:
+        return 0
+    if (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & 4) != 0:
+        return 0
+    cls = _load_instance_cls(o)
+    if ptr_is_null(cls):
+        return 0
+    if ptr_is_null(py_class_lookup(cls, cstr("__del__"))):
+        return 0
+    return 1
+
+
 @c_abi_export("py_user_del_dispatch")
 def py_user_del_dispatch(o) -> None:
     if ptr_is_null(o):
@@ -574,9 +634,7 @@ def py_user_del_dispatch(o) -> None:
         return
     tag: int = load_i32(o, 8)
     if tag == PY_TYPE_GEN:
-        # Closing a generator runs its finally blocks: user code a tracing
-        # sweep must recheck reachability after.
-        atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
+        # The generator finalizer counts only work that passes its guards.
         py_gen_finalize(o)
         return
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
@@ -601,16 +659,13 @@ def py_user_del_dispatch(o) -> None:
     store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, flags | 4)
     finalizer_owner = stack_alloc(C_POINTER_SIZE)
     store_ptr(finalizer_owner, 0, o)
-    finalizer_lease: int = _finalizer_owner_enter(finalizer_owner)
+    _finalizer_owner_enter(finalizer_owner)
     saved_exc = py_current_exception()
-    saved_exc_pin: int = 0
     if ptr_is_null(saved_exc) == 0:
+        # TLS stops owning this exception during the user finalizer; this
+        # reference keeps it alive until TLS owns it again. The one collector
+        # never moves it (item 2 (d)).
         py_incref(saved_exc)
-        # TLS stops owning this address during the user finalizer. Its raw
-        # local and the callback's enclosing deallocation frame cannot heal
-        # it, so keep this one exception stationary until TLS owns it again.
-        saved_exc_pin = load_i32(saved_exc, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(saved_exc)
         py_tls_exc_set(null())
     pcc_diagnostics_runtime_log_event_code(5, 2, tag, 0, o)
     atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
@@ -619,8 +674,5 @@ def py_user_del_dispatch(o) -> None:
     py_clear_exception()
     if ptr_is_null(saved_exc) == 0:
         py_tls_exc_set(saved_exc)
-        pcc_gc_unpin(saved_exc)
-        if saved_exc_pin != 0:
-            atomic_rmw_i32("or", saved_exc, PYOBJECTHEADER_FLAGS_OFFSET, 64, "relaxed")
         py_decref(saved_exc)
-    _finalizer_owner_leave(finalizer_owner, finalizer_lease, flags & 524288)
+    _finalizer_owner_leave(finalizer_owner, flags & 524288)

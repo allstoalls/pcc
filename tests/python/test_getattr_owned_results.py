@@ -38,17 +38,19 @@ def test_getattr_result_reaches_owned_context(site, name, defaulted):
     text = _emit('def take(*, value, later=None, **extras):\n    return value\n'
                  'def fail():\n    raise ValueError("later")\n'
                  'def probe(receiver, name, fallback):\n' + body)
-    _assert_immediate_publication(text, 'py_obj_getattr')
+    _assert_immediate_publication(text, 'py_obj_getattr_with_default' if defaulted else 'py_obj_getattr')
     assert 'strict.nolib.stub' not in text
     assert '@py_obj_getattr_maybe(' not in _function(text)
+    assert ('@py_obj_getattr_with_default(' in _function(text)) == defaulted
     assert '@py_tls_exc_swap_slot(' in _function(text)
     assert 'getattr.invalid_result' in _function(text)
     if defaulted:
         assert '@py_exc_matches(' in _function(text)
         assert 'getattr.propagate' in _function(text)
     if name == 'name':
-        assert 'getattr.name.lease' in _function(text)
-        assert 'getattr.name.release' in _function(text)
+        # One collector: no address lease is taken (item 2 (d)).
+        assert 'getattr.name.lease' not in _function(text)
+        assert 'getattr.name.release' not in _function(text)
 
 
 def test_getattr_dynamic_name_validation_follows_all_argument_evaluation():
@@ -77,7 +79,8 @@ def test_getattr_null_without_exception_has_a_separate_contract_error(defaulted)
     suffix = ', fallback)' if defaulted else ')'
     body = _function(_emit('def probe(receiver, fallback):\n'
                            + "    return getattr(receiver, 'value'" + suffix + '\n'))
-    assert '@py_obj_getattr(' in body
+    assert ('@py_obj_getattr_with_default(' in body) == defaulted
+    assert ('@py_obj_getattr(' in body) == (not defaulted)
     assert '@py_obj_getattr_maybe(' not in body
     present = re.search(r'^getattr\.present[^:]*:\n(.*?)(?=^[^ \n][^\n]*:|^})', body, re.M | re.S)
     invalid = re.search(r'^getattr\.invalid_result[^:]*:\n(.*?)(?=^[^ \n][^\n]*:|^})', body, re.M | re.S)
@@ -327,3 +330,138 @@ def test_getattr_owners_native_five_gc(
                          python_program_compiler, mode, explicit_owned_runtime,
                          capfd, provenance_probe='2')
     assert (tmp_path / 'compiler-wrapper.stderr').read_text() == ''
+
+
+OPTIONAL_MISS_PROGRAM = """import gc
+
+class Plain:
+    def __init__(self):
+        self.value = 7
+
+class Miss(AttributeError):
+    pass
+
+class Custom:
+    @property
+    def attr(self):
+        raise Miss("descriptor miss")
+
+    def __getattr__(self, name):
+        if name == "error":
+            raise ValueError("real error")
+        raise AttributeError(name)
+
+def probe(obj, name, fallback):
+    return getattr(obj, name, fallback)
+
+marker = object()
+for obj in (Plain(), Plain, [], {}, (), "x", 42, None, Custom()):
+    assert probe(obj, "never_defined_here", marker) is marker
+assert probe(Plain(), "value", marker) == 7
+assert probe(Custom(), "attr", marker) is marker
+assert probe(Custom(), "attr", None) is None
+assert callable(probe([], "append", marker))
+assert callable(probe(str, "strip", marker))
+assert probe(Plain, "__name__", marker) == "Plain"
+try:
+    probe(Custom(), "error", marker)
+except ValueError as exc:
+    assert str(exc) == "real error"
+else:
+    raise AssertionError("real user error lost")
+try:
+    getattr(Plain(), "never_defined_here")
+except AttributeError as exc:
+    assert "never_defined_here" in str(exc)
+else:
+    raise AssertionError("two-argument miss suppressed")
+gc.collect()
+print("GETATTR_OPTIONAL_OK")
+"""
+
+OPTIONAL_MISS_ALLOCS = """from pcc.extern import extern, c_int64
+allocation_count = extern("pcc_gc_metric_allocation_count", (), c_int64)
+
+class Plain:
+    pass
+
+def probe(obj, default):
+    return getattr(obj, "not_a_present_attribute", default)
+
+o = Plain()
+fallback = object()
+i = 0
+while i < 100:
+    assert probe(o, fallback) is fallback
+    i += 1
+before = allocation_count()
+i = 0
+while i < 20000:
+    assert probe(o, fallback) is fallback
+    i += 1
+after = allocation_count()
+print(i, after - before)
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("program,expected", ((OPTIONAL_MISS_PROGRAM, "GETATTR_OPTIONAL_OK\n"), (OPTIONAL_MISS_ALLOCS, None)))
+def test_default_getattr_plain_miss_native(tmp_path, pcc_runtime_archive, program, expected):
+    import os
+    import subprocess
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "optional.py"
+    source.write_text(program)
+    executable = tmp_path / "optional"
+    compile_python(str(source), str(executable), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(executable)], capture_output=True, text=True,
+                            timeout=120, env=dict(os.environ, PATH="/nonexistent"))
+    assert result.returncode == 0, result.stderr
+    if expected is not None:
+        assert result.stdout == expected
+    else:
+        iterations, allocations = map(int, result.stdout.split())
+        assert iterations == 20000
+        # Exact native baseline: 60,002 allocations for 20,000 misses;
+        # this lane removes 40,000 exception and message allocations,
+        # leaving the one residual allocation per loop iteration.
+        assert allocations <= 21000, result.stdout
+
+
+def test_default_getattr_does_not_prime_or_copy_exception_class_on_success():
+    body = _function(_emit("def probe(receiver, fallback):\n"
+                           "    return getattr(receiver, 'value', fallback)\n"))
+    lookup = body.index('@py_obj_getattr_with_default(')
+    cache = body.index('@py_subs_exc_cache_slot(')
+    assert lookup < cache
+    assert '@py_exc_builtin_class(' not in body[:cache]
+    assert 'getattr.attribute_error' not in body
+
+
+@pytest.mark.parametrize("fallback,pending,expected,events", (
+    (11, False, 11, [("retain", 11)]),
+    (11, True, None, []),
+    (None, False, None, [("raise", "receiver", "name")]),
+    (None, True, None, [("raise", "receiver", "name")]),
+))
+def test_known_miss_owns_only_the_actual_default(fallback, pending, expected, events):
+    """The runtime port's known-miss gate selects one owner or preserves error."""
+    import ast
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_obj_ops_dispatch.py"
+    function = next(n for n in ast.parse(path.read_text()).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "_getattr_missing")
+    actual_events = []
+    namespace = dict(
+        ptr_is_null=lambda value: value is None,
+        null=lambda: None,
+        py_err_occurred=lambda: pending,
+        py_incref=lambda value: actual_events.append(("retain", value)),
+        _raise_attribute_error=lambda o, name: actual_events.append(("raise", o, name)),
+    )
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), namespace)
+    assert namespace["_getattr_missing"]("receiver", "name", fallback) == expected
+    assert actual_events == events

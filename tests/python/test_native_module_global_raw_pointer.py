@@ -26,10 +26,11 @@ def _run_pcc_program(tmp_path: Path, source: str, backend: str | None) -> str:
     exe = tmp_path / ("prog_" + (backend or "default"))
     env = os.environ.copy()
     env.pop("LC_ALL", None)
+    # backend=None exercises the default selection, so it passes no --backend.
+    backend_args = [] if backend is None else ["--backend", backend]
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", backend, "--python-libpython=off",
-            "--ir-scaffold=on", str(src), "-o", str(exe),
+            "uv", "run", "pcc", *backend_args, "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=420, env=env,
     )

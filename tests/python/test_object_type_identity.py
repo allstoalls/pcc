@@ -14,6 +14,7 @@ from tests.python.owned_regression_support import (
     assert_owned_program,
     assert_reference_program,
     explicit_owned_runtime,
+    select_program_ir,
 )
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
@@ -68,6 +69,11 @@ class _PredicateModel:
             _ptr_is_class_of_validated_instance=lambda value: self.type_of(value) == abi.PY_TYPE_CLASS,
             pcc_capi_is_type_object_value=lambda value: int(isinstance(value, _Allocation) and value.capi_type),
             pcc_capi_type_object_issubclass=lambda derived, cls: int(derived is cls),
+            # The model's C type objects are extension types: none stands
+            # for a pcc class the way a builtin token or a class's type does.
+            pcc_capi_type_has_class=lambda value: 0,
+            # An exception is pending once a body raised one.
+            py_err_occurred=lambda: int(bool(self.errors)),
             pcc_diagnostics_runtime_log_event_code=lambda *args: None,
             py_tuple_len=lambda value: self.load(value, 16),
             py_tuple_get=self.tuple_get,
@@ -78,6 +84,9 @@ class _PredicateModel:
             _type_error=lambda message: self.errors.append((3, message)),
             py_exc_matches=lambda value, cls: 0,
             py_class_new=lambda name, *args: self.klass(name),
+            # Every model class's metaclass is type, so isinstance and
+            # issubclass ask no metaclass hook.
+            py_class_metaclass=lambda cls: None,
         )
         _functions(RUNTIME / "py_substrate.py", {"py_subs_object_root"}, self.ns)
         _functions(RUNTIME / "py_class.py", {"_object_root", "py_isinstance"}, self.ns)
@@ -96,9 +105,16 @@ class _PredicateModel:
         return result
 
     def load(self, value, offset):
+        if isinstance(value, str):
+            # A scalar global named by global_addr (for example the
+            # count-free flag a body consults): zero unless a case set it.
+            return self.globals.get((value, offset), 0)
         return value.fields.get(offset, 0)
 
     def store(self, value, offset, item):
+        if isinstance(value, str):
+            self.globals[(value, offset)] = item
+            return
         value.fields[offset] = item
 
     def gc_load(self, owner, slot):
@@ -164,7 +180,7 @@ def test_object_builtin_reuses_the_mro_root_and_owned_return(first_provider):
     assert model.load(root, abi.PYCLASSOBJECT_N_MRO_OFFSET) == 1
     assert model.load(model.load(root, abi.PYCLASSOBJECT_MRO_OFFSET), 0) is root
     assert model.load(root, abi.PYOBJECTHEADER_FLAGS_OFFSET) == (
-        abi.PY_FLAG_IMMORTAL | abi.PY_FLAG_GC_MALLOC_ALLOC | 2
+        abi.PY_FLAG_IMMORTAL | abi.PY_FLAG_GC_MALLOC_ALLOC | abi.PY_FLAG_CLASS_SLOTS_ONLY
     )
     assert model.root() is root
     assert model.retains == [root, root]
@@ -183,7 +199,7 @@ def test_mro_root_identity_works_before_the_builtin_alias_cache_is_created():
     child = model.klass()
     root = model.globals["py_object_root_cache"]
     assert "pcc_type_cls_object" not in model.globals
-    assert model.load(root, abi.PYOBJECTHEADER_FLAGS_OFFSET) & 2
+    assert model.load(root, abi.PYOBJECTHEADER_FLAGS_OFFSET) & abi.PY_FLAG_CLASS_SLOTS_ONLY
     assert model.ns["py_builtin_type_class_tag"](root) == -1
     for value in (7, model.heap(abi.PY_TYPE_STR), child, root):
         assert model.ns["py_obj_isinstance"](value, root) == 1
@@ -395,7 +411,7 @@ def test_issubclass_roots_both_operands_and_cleans_up_the_predicate_error_path()
     assert "@py_obj_getattr(" in body[:predicate]
     assert "@py_tuple_new(" in body[:predicate]
     assert "@py_err_occurred(" in body[predicate:]
-    assert "@pcc_gc_take_pinned_slot(" in body[predicate:]
+    assert "@pcc_gc_take_slot(" in body[predicate:]
     assert "extern.argument.cleanup" in body
 
 
@@ -523,6 +539,10 @@ def test_object_identity_program_lowers_without_cpython_calls():
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
 
 
+def _select_identity_program_ir(modules):
+    return select_program_ir(modules, "OBJECT_TYPE_IDENTITY_OK")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_object_identity_native_five_gc(python_program_compiler, request,
@@ -530,5 +550,6 @@ def test_object_identity_native_five_gc(python_program_compiler, request,
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(PROGRAM, "OBJECT_TYPE_IDENTITY_OK\n", tmp_path,
                          python_program_compiler, mode, explicit_owned_runtime,
-                         capfd, provenance_probe="2")
+                         capfd, provenance_probe="2",
+                         emitted_ir_check=_select_identity_program_ir, retain_dump_evidence=True)
     assert (tmp_path / "compiler-wrapper.stderr").read_text() == ""

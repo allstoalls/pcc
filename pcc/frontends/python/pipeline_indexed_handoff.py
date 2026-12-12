@@ -179,16 +179,18 @@ def _manifest(request):
              "manifest digest mismatch")
     try:
         lines = raw.decode("utf-8").splitlines()
-        _require(len(lines) >= 13
+        _require(len(lines) >= 14
                  and lines[0] == "pcc.frontends.python.codegen_worker.v4",
                  "expected singleton v4 manifest")
         result_path = _path(lines[1], "result path")
         ir_dir = _path(lines[2], "IR directory")
-        _require(lines[4] == "codegen" and lines[7] == "off",
-                 "expected codegen/off manifest")
-        siblings = int(lines[10])
+        # v4 writes entry, scaffold mode, verbosity, then siblings. The
+        # removed libpython selector is not a field in this manifest.
+        _require(lines[4] == "codegen" and lines[7] in ("on", "off")
+                 and lines[8] in ("0", "1"), "expected codegen manifest")
+        siblings = int(lines[9])
         _require(siblings >= 0, "negative sibling count")
-        position = 11 + siblings
+        position = 10 + siblings
         count = int(lines[position])
         position += 1
         _require(0 <= request["index"] < count and count <= len(lines),
@@ -255,10 +257,18 @@ def _header_size(path):
     with open(path, "rb") as stream:
         _require(stream.read(len(_MAGIC)) == _MAGIC, "PIDX magic mismatch")
         line = stream.readline(32)
-    _require(line.endswith(b"\n") and line[:-1].isdigit(), "PIDX header length invalid")
-    size = int(line[:-1])
-    _require(str(size).encode("ascii") + b"\n" == line
-             and 0 < size <= _MAX_HEADER_BYTES, "PIDX header length invalid")
+    # Parse the canonical ASCII length directly. The native bytes method
+    # owner does not implement isdigit; converting the whole line also
+    # admits spellings (whitespace, plus signs) outside the sealed wire.
+    digit_count = len(line) - 1
+    _require(digit_count > 0 and line[digit_count] == 10
+             and 49 <= line[0] <= 57, "PIDX header length invalid")
+    size = 0
+    for index in range(digit_count):
+        digit = line[index]
+        _require(48 <= digit <= 57, "PIDX header length invalid")
+        size = size * 10 + digit - 48
+        _require(size <= _MAX_HEADER_BYTES, "PIDX header length invalid")
     return size, len(_MAGIC) + len(line)
 
 
@@ -498,3 +508,6 @@ def retire_handoff_task(task, expected_backend_token):
     # input names are retired, and only after every check above has passed.
     os.unlink(request["sidecar_path"])
     os.unlink(request["seal_path"])
+    # The pool owns optional diagnostics after this sealed retirement succeeds.
+    # Return its validated input name; do not add compiler dependencies here.
+    return request["sidecar_path"]

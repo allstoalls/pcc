@@ -20,7 +20,8 @@ ASSEMBLY = "private assembly payload\n"
 PAYLOAD = b"mock object\x00\xff"
 
 
-# Frozen 0272b8f4fdcb999eb14ee63fb257b27dfcc0dd49 worker; parsed, never executed.
+# Frozen 0272b8f4fdcb999eb14ee63fb257b27dfcc0dd49 worker plus the Darwin
+# system-assembler branch relaxation from f48244e21. Parsed, never executed.
 _WORKER_PREIMAGE = r'''def run_emit_worker(
     ir_path: str,
     result_path: str,
@@ -76,10 +77,14 @@ _WORKER_PREIMAGE = r'''def run_emit_worker(
             result_payload = obj_path
         elif obj_path:
             asm_path = obj_path if not cc else result_path + ".s"
+            if cc and target_id == "self-aarch64-darwin-v0":
+                from pcc.backend.self_backend_aarch64_darwin import relax_far_branches_for_system_assembler
+                asm_text = relax_far_branches_for_system_assembler(asm_text)
             with open(asm_path, "w", encoding="utf-8") as stream:
                 stream.write(asm_text)
             if cc:
-                subprocess.run([cc, "-c", asm_path, "-o", obj_path], check=True)
+                if not write_aarch64_linux_reference_object(target_id, asm_text, obj_path):
+                    subprocess.run([cc, "-c", asm_path, "-o", obj_path], check=True)
             result_payload = obj_path
         with open(result_path, "w", encoding="utf-8") as stream:
             stream.write(target_id + "\n")
@@ -144,8 +149,11 @@ class _Harness:
         if route in ("assembly", "external"):
             self.obj = "/private/output.s"
         self.cc = "private-cc" if route in ("external", "native_cc") else ""
+        # AArch64 Linux encodes its own object (assemble_encode); the external
+        # assembler route remains for x86-64 Linux text.
         self.target = {
             "macho": "self-aarch64-darwin-v0", "coff": "self-x86_64-windows-v0",
+            "external": "self-x86_64-linux-v0",
         }.get(route, "self-aarch64-linux-v0")
         self.packed = None if route == "absent" else self._packed
         self.texts = {self.input: SOURCE}
@@ -451,6 +459,6 @@ def test_flag_off_operational_ast_matches_frozen_preimage():
 
     tree = ast.parse(inspect.getsource(emit.run_emit_worker))
     stripped = RemoveDiagnostics().visit(tree)
-    assert ast.dump(stripped, include_attributes=False) == ast.dump(
-        ast.parse(_WORKER_PREIMAGE), include_attributes=False,
+    assert ast.dump(stripped, include_attributes=False, indent=2) == ast.dump(
+        ast.parse(_WORKER_PREIMAGE), include_attributes=False, indent=2,
     )

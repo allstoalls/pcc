@@ -2,8 +2,11 @@
 
 Replaces the PccCapiModuleStateNode registry + PyModule_Create2/GetState +
 PyType_FromSpec/FromModuleAndSpec/GetModule/GetModuleByDef block of
-py_capi_shim.c.  The registry is a singly-linked list of 24-byte nodes
-(module@0, def@8, state@16, next@24) rooted at a global pointer.
+the removed py_capi_shim.c.  The registry is a singly-linked list of 40-byte nodes
+(module@0, def@8, state@16, next@24, attached@32) rooted at a global pointer.
+Every PyModule_Create2 module has a node, so its def is known (CPython's
+md_def); state is NULL when m_size <= 0.  attached marks the module the
+loader finished single-phase init for, which PyState_FindModule returns.
 
 PyModuleDef layout (pcc fake_libc Python.h shape, NOT CPython's):
 PyModuleDef_Base is 32 bytes {ob_base@0, m_init@8, m_index@16, m_copy@24},
@@ -22,7 +25,8 @@ Py_tp_* slot constants (fake-libc Python.h values):
 Owned surface (stable C ABI names):
 
   pcc_capi_register_module_state, pcc_capi_find_module_state,
-  PyModule_Create2, PyModule_GetState, PyType_FromSpec,
+  pcc_capi_state_attach_module,
+  PyModule_Create2, PyModule_GetState, PyModule_GetDef, PyState_FindModule,
   PyType_FromModuleAndSpec, PyType_GetModule, PyType_GetModuleByDef
 """
 
@@ -41,7 +45,6 @@ from pcc.unsafe import (
     function_addr,
     global_addr,
     global_load_ptr,
-    is_tagged_int,
     load_i32,
     load_i64,
     load_i8,
@@ -67,17 +70,16 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_object_is_known_no_lock = extern("pcc_gc_object_is_known_no_lock", (c_ptr,), c_int64)
 pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
 PyMem_Calloc = extern("PyMem_Calloc", (c_int64, c_int64), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
-PyType_FromSpec = extern("PyType_FromSpec", (c_ptr,), c_ptr)
+PyType_FromSpecWithBases = extern("PyType_FromSpecWithBases", (c_ptr, c_ptr), c_ptr)
 PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyType_GenericNew = extern("PyType_GenericNew", (c_ptr, c_ptr), c_ptr)
 PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
+pcc_capi_cext_type_module_slot = extern("pcc_capi_cext_type_module_slot", (c_int64,), c_ptr)
 pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
 
 define_global_ptr_null("pcc_capi_module_states")
@@ -112,7 +114,7 @@ def pcc_capi_find_module_state(module) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_register_module_state", "i32", ("ptr", "ptr", "ptr"))
 def pcc_capi_register_module_state(module, def_obj, state) -> int:
-    node = PyMem_Calloc(1, 24)
+    node = PyMem_Calloc(1, 40)  # module, def, state, next, attached: five 8-byte words
     if ptr_is_null(node):
         return -1
     store_ptr(node, 0, module)
@@ -121,9 +123,6 @@ def pcc_capi_register_module_state(module, def_obj, state) -> int:
     head = global_addr("pcc_capi_module_states")
     store_ptr(node, 24, load_ptr(head, 0))
     store_ptr(head, 0, node)
-    if not ptr_is_null(module) and not is_tagged_int(module):
-        if pcc_gc_object_is_known_no_lock(module) != 0:
-            pcc_gc_pin(module)
     return 0
 
 
@@ -133,6 +132,38 @@ def PyModule_GetState(module) -> c_ptr:
     if ptr_is_null(node):
         return null()
     return load_ptr(node, 16)
+
+
+@c_abi_typed_export("PyModule_GetDef", "ptr", ("ptr",))
+def PyModule_GetDef(module) -> c_ptr:
+    # NULL, without an exception, for a module no PyModuleDef created.
+    node = pcc_capi_find_module_state(module)
+    if ptr_is_null(node):
+        return null()
+    return load_ptr(node, 8)
+
+
+@c_abi_typed_export("pcc_capi_state_attach_module", "void", ("ptr",))
+def pcc_capi_state_attach_module(module) -> None:
+    # CPython's _PyState_AddModule after a single-phase PyInit returns.
+    node = pcc_capi_find_module_state(module)
+    if not ptr_is_null(node):
+        store_i64(node, 32, 1)  # attached
+
+
+@c_abi_typed_export("PyState_FindModule", "ptr", ("ptr",))
+def PyState_FindModule(def_obj) -> c_ptr:
+    # Borrowed; NULL without an exception until the loader attaches the
+    # module, and always for a multi-phase def (m_slots@64 set).
+    if ptr_is_null(def_obj) or not ptr_is_null(load_ptr(def_obj, 64)):
+        return null()
+    head = global_addr("pcc_capi_module_states")
+    node = load_ptr(head, 0)
+    while not ptr_is_null(node):
+        if ptr_eq(load_ptr(node, 8), def_obj) and load_i64(node, 32) != 0:
+            return load_ptr(node, 0)
+        node = load_ptr(node, 24)
+    return null()
 
 
 @c_abi_typed_export("PyModule_Create2", "ptr", ("ptr", "i32"))
@@ -153,17 +184,19 @@ def PyModule_Create2(def_obj, api_version: int) -> c_ptr:
     if ptr_is_null(module):
         return null()
     m_size: int = load_i64(def_obj, 48)
+    state = null()
     if m_size > 0:
         state = PyMem_Calloc(1, m_size)
         if ptr_is_null(state):
             py_decref(module)
             PyErr_NoMemory()
             return null()
-        if pcc_capi_register_module_state(module, def_obj, state) != 0:
+    if pcc_capi_register_module_state(module, def_obj, state) != 0:
+        if not ptr_is_null(state):
             PyMem_Free(state)
-            py_decref(module)
-            PyErr_NoMemory()
-            return null()
+        py_decref(module)
+        PyErr_NoMemory()
+        return null()
     m_name = load_ptr(def_obj, 32)
     name = py_str_new(m_name, strlen(m_name))
     if not ptr_is_null(name):
@@ -190,20 +223,18 @@ def PyType_FromModuleAndSpec(module, spec, bases) -> c_ptr:
     if ptr_is_null(module):
         _type_error(cstr("NULL module for heap type"))
         return null()
-    type_obj = PyType_FromSpec(spec)
+    type_obj = PyType_FromSpecWithBases(spec, bases)
     if ptr_is_null(type_obj):
         return null()
-    tag: int = load_i32(type_obj, 8)  # type_tag set by PyType_Ready via cext tag
-    offset = tag - (PY_TYPE_CEXT_TAG_BASE)
-    if offset < 0 or offset >= (1024):
+    # PyType_Ready keeps the cext tag in tp_version_tag, as PyType_GetModule
+    # reads it; offset 8 of a type object holds PY_TYPE_NONE.
+    tag: int = load_i32(type_obj, 392)
+    slot = pcc_capi_cext_type_module_slot(tag - (PY_TYPE_CEXT_TAG_BASE))
+    if ptr_is_null(slot):
         _runtime_error(cstr("heap type registry exhausted"))
         return null()
     py_incref(module)
-    if not is_tagged_int(module):
-        if pcc_gc_object_is_known_no_lock(module) != 0:
-            pcc_gc_pin(module)
-    table = global_addr("pcc_capi_cext_type_modules")
-    store_ptr(ptr_add(table, offset * 8), 0, module)
+    store_ptr(slot, 0, module)
     return type_obj
 
 
@@ -216,15 +247,12 @@ def PyType_GetModule(type_obj) -> c_ptr:
         _type_error(cstr("type has no associated module"))
         return null()
     offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
-    if offset < 0 or offset >= (1024):
-        _type_error(cstr("type has no associated module"))
-        return null()
     count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-    if offset >= count:
+    slot = pcc_capi_cext_type_module_slot(offset)
+    if offset >= count or ptr_is_null(slot):
         _type_error(cstr("type has no associated module"))
         return null()
-    table = global_addr("pcc_capi_cext_type_modules")
-    module = load_ptr(ptr_add(table, offset * 8), 0)
+    module = load_ptr(slot, 0)
     if ptr_is_null(module):
         _type_error(cstr("type has no associated module"))
         return null()
@@ -243,9 +271,9 @@ def PyType_GetModuleByDef(type_obj, def_obj) -> c_ptr:
         if version_tag >= (PY_TYPE_CEXT_TAG_BASE):
             offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
             count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-            if offset >= 0 and offset < count:
-                table = global_addr("pcc_capi_cext_type_modules")
-                module = load_ptr(ptr_add(table, offset * 8), 0)
+            slot = pcc_capi_cext_type_module_slot(offset)
+            if offset >= 0 and offset < count and not ptr_is_null(slot):
+                module = load_ptr(slot, 0)
         node = pcc_capi_find_module_state(module)
         if not ptr_is_null(node) and ptr_eq(load_ptr(node, 8), def_obj):
             return module

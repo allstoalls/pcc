@@ -1,8 +1,7 @@
 """pcc-Python owner for object, numeric, and percent formatting ABIs.
 
-The host-C oracle is ``src/py_format.c``.  This module deliberately builds
-text with pcc-owned buffers and the freestanding stdio numeric formatter; it
-does not replace the C helper with a call back into ``snprintf``.
+This module builds text with pcc-owned buffers and the freestanding stdio
+numeric formatter; it does not call back into ``snprintf``.
 """
 
 __pcc_runtime_port__ = True
@@ -11,6 +10,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
+    PY_FLAG_EXC_ARGS_TUPLE,
     PYCLASSOBJECT_NAME_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
@@ -77,6 +77,9 @@ py_runtime_error_if_unset = extern(
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
+py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
+py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -100,8 +103,8 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
@@ -114,7 +117,6 @@ py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_note_relocation_read = extern("pcc_gc_note_relocation_read", (c_ptr,), c_ptr)
 pcc_stdio_format_float_raw = extern(
     "pcc_stdio_format_float_raw",
     (c_ptr, c_double, c_int64, c_int64, c_int64, c_int64, c_int64),
@@ -128,6 +130,9 @@ pcc_stdio_float_exact_digits = extern(
 )
 pcc_stdio_float_round_digits = extern(
     "pcc_stdio_float_round_digits", (c_ptr, c_int64, c_ptr, c_int64), c_int64
+)
+pcc_numeric_shortest_f64 = extern(
+    "pcc_numeric_shortest_f64", (c_int64, c_ptr), c_int64
 )
 strtod_c = extern("strtod", (c_ptr, c_ptr), c_double)
 pow_c = extern("pow", (c_double, c_double), c_double)
@@ -391,7 +396,10 @@ def py_float_value_of(value) -> float:
                 return 0.0
             return parsed
     tag: int = _type_of(value)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT:
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        # float(10**400) raises OverflowError, as PyLong_AsDouble does.
+        return _int_to_double(value)
+    if tag == PY_TYPE_FLOAT:
         return py_float_to_f64(value)
     scalar = stack_alloc(8)
     handled = stack_alloc(8)
@@ -406,6 +414,42 @@ def py_float_value_of(value) -> float:
         py_raise_owned(py_exc_new(3, cstr("float() argument must be a string or a real number")))
         return 0.0
     return load_f64(scalar, 0)
+
+
+@c_abi_export("py_raise_value_error_float")
+def py_raise_value_error_float(prefix, value: float):
+    """Raise ValueError ``<prefix><repr(value)>`` and return NULL.
+
+    math.sqrt's domain error reads ``expected a nonnegative input, got -2.5``.
+    """
+    boxed = py_float_from_f64(value)
+    if ptr_is_null(boxed) != 0:
+        return null()
+    shown = py_float_repr_shortest(boxed)
+    py_decref(boxed)
+    if ptr_is_null(shown) != 0:
+        return null()
+    prefix_length: int = strlen(prefix)
+    length: int = py_str_byte_len(shown)
+    message = malloc(prefix_length + length + 1)
+    if ptr_is_null(message) != 0:
+        py_decref(shown)
+        py_raise_owned(py_exc_new(2, prefix))
+        return null()
+    index: int = 0
+    while index < prefix_length:
+        store_i8(message, index, load_i8(prefix, index))
+        index = index + 1
+    text = py_str_utf8(shown)
+    index = 0
+    while index < length:
+        store_i8(message, prefix_length + index, load_i8(text, index))
+        index = index + 1
+    store_i8(message, prefix_length + length, 0)
+    py_decref(shown)
+    py_raise_owned(py_exc_new(2, message))
+    free(message)
+    return null()
 
 
 @c_abi_export("pcc_float_round_fixed_f64")
@@ -520,7 +564,21 @@ def py_complex_conjugate(value):
 
 @c_abi_export("py_complex_abs")
 def py_complex_abs(value):
-    return py_float_from_f64(hypot_c(_complex_real(value), _complex_imag(value)))
+    """abs(z) as CPython's complex_abs: hypot of the parts, with C99's
+    infinity even beside a NaN, and OverflowError when finite parts give
+    an infinite magnitude (NEW, or NULL with the error set)."""
+    real: float = _complex_real(value)
+    imag: float = _complex_imag(value)
+    result: float = hypot_c(real, imag)
+    finite: int = 1
+    if real != real or imag != imag:
+        finite = 0
+    elif real - real != 0.0 or imag - imag != 0.0:
+        finite = 0
+    if finite != 0 and result - result != 0.0:
+        py_raise_owned(py_exc_new(15, cstr("absolute value too large")))
+        return null()
+    return py_float_from_f64(result)
 
 
 py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
@@ -1035,44 +1093,43 @@ def _float_shortest_digits(absolute: float, meta) -> int:
     """Shortest round-tripping digits of a finite, positive double.
 
     Returns them as an integer of ``meta[0]`` significant digits and stores
-    the decimal exponent of the first digit at ``meta[8]``.  Each candidate is
-    the exact expansion rounded half to even to one more digit; strtod is only
-    the acceptance oracle.  (This used to rebuild the value as a bignum
-    fraction whose denominator reached 1 << 1074.)
+    the decimal exponent of the first digit at ``meta[8]``.  The digits come
+    from unrounded scaling (``pcc_numeric_shortest_f64``): shortest, nearest
+    among equally short ones and even on a tie, as CPython's repr.  The old
+    search rounded the exact expansion to k = 1..17 digits and asked strtod
+    at each k; at a power of two the nearest k-digit decimal can miss while
+    its other k-digit neighbour reads back, so it printed 17 digits for 46
+    powers of two that CPython prints with 16.
     """
-    exact = stack_alloc(800)
-    work = stack_alloc(800)
-    point_box = stack_alloc(8)
-    total: int = pcc_stdio_float_exact_digits(f64_bits(absolute), exact, point_box)
-    point: int = load_i64(point_box, 0)
-    candidate = stack_alloc(96)
-    significant: int = 1
-    digits: int = 0
-    exponent: int = point - 1
-    found: int = 0
-    while significant <= 17 and found == 0:
-        index: int = 0
-        while index < total:
-            store_i8(work, index, load_i8(exact, index))
-            index = index + 1
-        store_i64(point_box, 0, point)
-        count: int = pcc_stdio_float_round_digits(work, total, point_box, significant)
+    exponent_box = stack_alloc(8)
+    digits: int = pcc_numeric_shortest_f64(f64_bits(absolute), exponent_box)
+    significant: int = 0
+    exponent: int = 0
+    if digits > 0:
+        rest: int = digits
+        while rest > 0:
+            rest = rest // 10
+            significant = significant + 1
+        exponent = load_i64(exponent_box, 0) + significant - 1
+    else:
+        # uscale declined, which Cox's proof rules out for these inputs:
+        # 17 correctly rounded digits always read back.
+        exact = stack_alloc(800)
+        point_box = stack_alloc(8)
+        total: int = pcc_stdio_float_exact_digits(
+            f64_bits(absolute), exact, point_box
+        )
+        count: int = pcc_stdio_float_round_digits(exact, total, point_box, 17)
+        significant = 17
         digits = 0
-        index = 0
-        while index < significant:
+        index: int = 0
+        while index < 17:
             digit: int = 0
             if index < count:
-                digit = load_i8(work, index)
+                digit = load_i8(exact, index)
             digits = digits * 10 + digit
             index = index + 1
         exponent = load_i64(point_box, 0) - 1
-        _write_exact_scientific(candidate, 0, digits, significant, exponent)
-        if strtod_c(candidate, null()) == absolute:
-            found = 1
-        else:
-            significant = significant + 1
-    if significant > 17:
-        significant = 17
     store_i64(meta, 0, significant)
     store_i64(meta, 8, exponent)
     return digits
@@ -1158,7 +1215,67 @@ def py_complex_repr(value):
 
 @c_abi_export("py_exc_repr")
 def py_exc_repr(value):
-    value = pcc_gc_note_relocation_read(value)
+    """repr() of builtin exception object ``value``: BaseException's, then
+    ImportError's name and path members when they are set."""
+    return py_exc_repr_members(value, _exc_base_repr(value))
+
+
+@c_abi_export("py_exc_repr_members")
+def py_exc_repr_members(value, base):
+    """ImportError.__repr__ from BaseException's repr ``base`` (consumed) of
+    exception ``value``, a builtin exception object or a user exception
+    instance: its name and path members inside the parentheses when they
+    are set; else ``base`` itself."""
+    if ptr_is_null(base) != 0:
+        return base
+    name = py_exc_member_value(value, cstr("name"), 20)  # ImportError
+    path = py_exc_member_value(value, cstr("path"), 20)
+    if ptr_is_null(name) != 0 and ptr_is_null(path) != 0:
+        return base
+    result = null()
+    state = _buffer_new(64)
+    if ptr_is_null(state) == 0:
+        # Drop the closing parenthesis; a comma only after an argument.
+        _buffer_append(state, py_str_utf8(base), py_str_byte_len(base) - 1)
+        args = py_exc_get_args(py_exc_state(value))
+        separate: int = 0
+        if ptr_is_null(args) == 0:
+            separate = 1 if py_tuple_len(args) != 0 else 0
+            py_decref(args)
+        failed: int = 0
+        if ptr_is_null(name) == 0:
+            failed = _append_member_repr(state, cstr("name="), name, separate)
+            separate = 1
+        if ptr_is_null(path) == 0 and failed == 0:
+            failed = _append_member_repr(state, cstr("path="), path, separate)
+        if failed == 0:
+            _buffer_char(state, 41)
+            result = _buffer_string(state)
+        _buffer_free(state)
+    py_decref(base)
+    if ptr_is_null(name) == 0:
+        py_decref(name)
+    if ptr_is_null(path) == 0:
+        py_decref(path)
+    return result
+
+
+def _append_member_repr(state, label, member, separate: int) -> int:
+    """Append ``, label repr(member)`` (no comma unless ``separate``); -1
+    when the repr fails."""
+    rendered = py_obj_repr(member)
+    if ptr_is_null(rendered) != 0:
+        return -1
+    if separate != 0:
+        _buffer_append(state, cstr(", "), 2)
+    _buffer_append(state, label, strlen(label))
+    _append_pystr(state, rendered)
+    py_decref(rendered)
+    return 0
+
+
+def _exc_base_repr(value):
+    value = value
     if ptr_is_null(value) != 0 or _type_of(value) != PY_TYPE_EXC:
         return null()
     if (load_i32(value, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
@@ -1175,10 +1292,26 @@ def py_exc_repr(value):
     if ptr_is_null(state) != 0:
         return null()
     _buffer_append(state, name, strlen(name))
+    if (load_i32(value, 12) & PY_FLAG_EXC_ARGS_TUPLE) != 0:
+        # Two or more arguments: the args tuple's repr is the parenthesized
+        # argument list, ValueError(1, 'a').
+        args = py_exc_get_args(value)
+        rendered = null()
+        if ptr_is_null(args) == 0:
+            rendered = py_obj_repr(args)
+            py_decref(args)
+        if ptr_is_null(rendered) != 0:
+            _buffer_free(state)
+            return null()
+        _append_pystr(state, rendered)
+        py_decref(rendered)
+        result = _buffer_string(state)
+        _buffer_free(state)
+        return result
     _buffer_char(state, 40)
     # Buffer helpers may park; get the borrowed argument only after them and
     # consume it once in py_obj_repr, without keeping it across conversion.
-    message = py_exc_get_message(pcc_gc_note_relocation_read(value))
+    message = py_exc_get_message(value)
     if ptr_is_null(message) == 0:
         rendered = py_obj_repr(message)
         if ptr_is_null(rendered) != 0:
@@ -2190,61 +2323,28 @@ _FORMAT_SLOT_COUNT = 6
 
 define_global_i32("pcc_format_callback_borrowed_map", -2)
 define_global_i32("pcc_format_callback_owned_map", _FORMAT_SLOT_COUNT)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 
-def _format_callback_adopt(slots: c_ptr, tokens: c_ptr, index: int) -> int:
-    # The caller stores NEW before this first potentially parking operation.
-    offset: int = index * C_POINTER_SIZE
-    slot = ptr_add(slots, offset)
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    if token < 0:
-        py_runtime_error_if_unset(cstr("format callback"), cstr("result owner lease failed"))
-        return -1
-    store_i64(tokens, offset, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
-    return 0
+def _format_callback_drop(slots: c_ptr, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
-def _format_callback_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
-    offset: int = index * C_POINTER_SIZE
-    slot = ptr_add(slots, offset)
-    if pcc_gc_foreign_lease_release(slot, load_i64(tokens, offset)) != 0:
-        pcc_platform_abort()
-        return
-    store_i64(tokens, offset, 0)
-    pcc_gc_store_root(slot, null())
-
-
-def _format_callback_body(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr) -> int:
+def _format_callback_body(slots: c_ptr, borrowed: c_ptr) -> int:
     # Inputs are borrowed; copy their actual registered slots before lookup.
     # The method does not exist until its empty owning frame is registered.
-    token: int = pcc_gc_root_copy_borrowed_lease(
-        ptr_add(slots, _FORMAT_VALUE * C_POINTER_SIZE), borrowed,
-    )
-    if token < 0:
+    if pcc_gc_root_copy_borrowed(ptr_add(slots, _FORMAT_VALUE * C_POINTER_SIZE), borrowed) < 0:
         py_runtime_error_if_unset(cstr("format callback"), cstr("format value owner copy failed"))
         return -1
-    store_i64(tokens, _FORMAT_VALUE * C_POINTER_SIZE, token)
     spec_slot = ptr_add(slots, _FORMAT_SPEC * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(borrowed, C_POINTER_SIZE)) == 0:
-        token = pcc_gc_root_copy_borrowed_lease(spec_slot, ptr_add(borrowed, C_POINTER_SIZE))
-        if token < 0:
+        if pcc_gc_root_copy_borrowed(spec_slot, ptr_add(borrowed, C_POINTER_SIZE)) < 0:
             py_runtime_error_if_unset(cstr("format callback"), cstr("format spec owner copy failed"))
             return -1
-        store_i64(tokens, _FORMAT_SPEC * C_POINTER_SIZE, token)
     store_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE, py_obj_getattr(
         load_ptr(slots, _FORMAT_VALUE * C_POINTER_SIZE), cstr("__format__"),
     ))
-    if _format_callback_adopt(slots, tokens, _FORMAT_METHOD) != 0:
-        return -1
     if ptr_is_null(load_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE)) != 0:
         # Preserve the existing missing-method fallback semantics.
         if py_err_occurred() != 0:
@@ -2252,17 +2352,13 @@ def _format_callback_body(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr) -> int:
         store_ptr(slots, _FORMAT_RESULT * C_POINTER_SIZE, _format_value(
             load_ptr(slots, _FORMAT_VALUE * C_POINTER_SIZE), load_ptr(spec_slot, 0),
         ))
-        return _format_callback_adopt(slots, tokens, _FORMAT_RESULT)
+        return 0
     if ptr_is_null(load_ptr(spec_slot, 0)) != 0:
         store_ptr(spec_slot, 0, py_str_new(cstr(""), 0))
-        if _format_callback_adopt(slots, tokens, _FORMAT_SPEC) != 0:
-            return -1
         if ptr_is_null(load_ptr(spec_slot, 0)) != 0:
             _format_require_result(null(), cstr("py_str_new"), cstr("format callback could not allocate an empty format spec"))
             return -1
     store_ptr(slots, _FORMAT_ARGS * C_POINTER_SIZE, py_tuple_new(1))
-    if _format_callback_adopt(slots, tokens, _FORMAT_ARGS) != 0:
-        return -1
     if ptr_is_null(load_ptr(slots, _FORMAT_ARGS * C_POINTER_SIZE)) != 0:
         _format_require_result(null(), cstr("py_tuple_new"), cstr("format callback argument tuple allocation failed"))
         return -1
@@ -2273,8 +2369,6 @@ def _format_callback_body(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr) -> int:
         load_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE),
         load_ptr(slots, _FORMAT_ARGS * C_POINTER_SIZE), global_load_ptr("py_None"),
     ))
-    if _format_callback_adopt(slots, tokens, _FORMAT_RESULT) != 0:
-        return -1
     if ptr_is_null(load_ptr(slots, _FORMAT_RESULT * C_POINTER_SIZE)) != 0:
         _format_require_result(null(), cstr("__format__"), cstr("format callback returned NULL without setting an exception"))
         return -1
@@ -2291,33 +2385,26 @@ def _call_object_format(value, spec):
     store_ptr(borrowed, C_POINTER_SIZE, spec)
     pcc_gc_frame_enter(global_addr("pcc_format_callback_borrowed_map"), borrowed)
     slots = stack_alloc(_FORMAT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FORMAT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _FORMAT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _FORMAT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_format_callback_owned_map"), slots)
-    status: int = _format_callback_body(slots, tokens, borrowed)
+    status: int = _format_callback_body(slots, borrowed)
     # Preserve the original exception while decrefs can invoke arbitrary code.
     py_tls_exc_swap_slot(ptr_add(slots, _FORMAT_ERROR * C_POINTER_SIZE))
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, C_POINTER_SIZE, null())
-    _format_callback_drop(slots, tokens, _FORMAT_ARGS)
-    _format_callback_drop(slots, tokens, _FORMAT_SPEC)
-    _format_callback_drop(slots, tokens, _FORMAT_METHOD)
-    _format_callback_drop(slots, tokens, _FORMAT_VALUE)
+    _format_callback_drop(slots, _FORMAT_ARGS)
+    _format_callback_drop(slots, _FORMAT_SPEC)
+    _format_callback_drop(slots, _FORMAT_METHOD)
+    _format_callback_drop(slots, _FORMAT_VALUE)
     if status != 0:
-        _format_callback_drop(slots, tokens, _FORMAT_RESULT)
+        _format_callback_drop(slots, _FORMAT_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(ptr_add(slots, _FORMAT_ERROR * C_POINTER_SIZE))
     result_slot = ptr_add(slots, _FORMAT_RESULT * C_POINTER_SIZE)
-    # Only the terminal raw ABI transfer uses the existing temporary pin.
-    # The counted result owner remains registered through all disposal above.
-    prior: int = _unicode_format_pin(result_slot)
-    if pcc_gc_foreign_lease_release(result_slot, load_i64(tokens, _FORMAT_RESULT * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return null()
+    # The result owner remains registered through all disposal above.
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
 
 
 @c_abi_export("py_builtin_format")
@@ -2374,12 +2461,8 @@ def _format_value(value, spec):
         exact = py_str_exact_copy(value)
         if ptr_is_null(exact) != 0:
             return null()
-        pcc_gc_pin(exact)
         result = _format_str_value(exact, text, length)
-        pcc_gc_pin(result)
-        pcc_gc_unpin(exact)
         py_decref(exact)
-        pcc_gc_unpin(result)
         return result
     # object.__format__ rejects any non-empty spec.
     state = _buffer_new(96)
@@ -2415,54 +2498,47 @@ _PERCENT_SLOT_COUNT = 8
 
 define_global_i32("pcc_percent_borrowed_map", -2)
 define_global_i32("pcc_percent_owned_map", _PERCENT_SLOT_COUNT)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 py_dict_get_default_slots = extern(
     "py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
 )
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 
 
-def _percent_frame_copy_inputs(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr) -> int:
+def _percent_frame_copy_inputs(slots: c_ptr, borrowed: c_ptr) -> int:
     index: int = 0
     while index < 2:
         offset: int = index * C_POINTER_SIZE
-        token: int = pcc_gc_root_copy_borrowed_lease(
-            ptr_add(slots, offset), ptr_add(borrowed, offset),
-        )
-        if token < 0:
+        if pcc_gc_root_copy_borrowed(ptr_add(slots, offset), ptr_add(borrowed, offset)) < 0:
             py_runtime_error_if_unset(cstr("percent format"), cstr("input owner copy failed"))
             return -1
-        store_i64(tokens, offset, token)
         index = index + 1
     return 0
 
 
-def _percent_copy(slots: c_ptr, tokens: c_ptr, index: int, source: c_ptr) -> int:
-    offset: int = index * C_POINTER_SIZE
-    token: int = pcc_gc_root_copy_lease(ptr_add(slots, offset), source)
-    if token < 0:
+def _percent_copy(slots: c_ptr, index: int, source: c_ptr) -> int:
+    if pcc_gc_root_copy(ptr_add(slots, index * C_POINTER_SIZE), source) < 0:
         py_runtime_error_if_unset(cstr("percent format"), cstr("argument owner copy failed"))
         return -1
-    store_i64(tokens, offset, token)
     return 0
 
 
-def _percent_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
+def _percent_drop(slots: c_ptr, index: int) -> None:
     # A conversion error survives finalizers from any temporary retirement.
     py_tls_exc_swap_slot(ptr_add(slots, _PERCENT_ERROR * C_POINTER_SIZE))
-    _format_callback_drop(slots, tokens, index)
+    _format_callback_drop(slots, index)
     py_clear_exception()
     py_tls_exc_swap_slot(ptr_add(slots, _PERCENT_ERROR * C_POINTER_SIZE))
 
 
-def _percent_frame_finish(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr, keep: int):
+def _percent_frame_finish(slots: c_ptr, borrowed: c_ptr, keep: int):
     py_tls_exc_swap_slot(ptr_add(slots, _PERCENT_ERROR * C_POINTER_SIZE))
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, C_POINTER_SIZE, null())
     index: int = _PERCENT_SLOT_COUNT - 1
     while index >= 0:
         if index != _PERCENT_ERROR and index != keep:
-            _format_callback_drop(slots, tokens, index)
+            _format_callback_drop(slots, index)
         index = index - 1
     py_clear_exception()
     py_tls_exc_swap_slot(ptr_add(slots, _PERCENT_ERROR * C_POINTER_SIZE))
@@ -2471,16 +2547,12 @@ def _percent_frame_finish(slots: c_ptr, tokens: c_ptr, borrowed: c_ptr, keep: in
         pcc_gc_frame_leave(borrowed)
         return null()
     result_slot = ptr_add(slots, keep * C_POINTER_SIZE)
-    prior: int = _unicode_format_pin(result_slot)
-    if pcc_gc_foreign_lease_release(result_slot, load_i64(tokens, keep * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
 
 
-def _percent_next_argument_slots(slots: c_ptr, tokens: c_ptr, cursor: c_ptr) -> int:
+def _percent_next_argument_slots(slots: c_ptr, cursor: c_ptr) -> int:
     arguments = load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE)
     if load_i64(cursor, _ARG_TUPLE) != 0:
         index: int = load_i64(cursor, _ARG_INDEX)
@@ -2488,9 +2560,9 @@ def _percent_next_argument_slots(slots: c_ptr, tokens: c_ptr, cursor: c_ptr) -> 
         if index >= count:
             _percent_not_enough(count)
             return -1
-        # The input tuple is leased and immutable. Its traced owning field is
+        # The input tuple is owned and immutable. Its traced owning field is
         # copied under the root-copy transaction before any conversion parks.
-        if _percent_copy(slots, tokens, _PERCENT_ARGUMENT,
+        if _percent_copy(slots, _PERCENT_ARGUMENT,
                 ptr_add(arguments, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)) != 0:
             return -1
         store_i64(cursor, _ARG_INDEX, index + 1)
@@ -2500,7 +2572,7 @@ def _percent_next_argument_slots(slots: c_ptr, tokens: c_ptr, cursor: c_ptr) -> 
         if load_i64(cursor, _ARG_SINGLE_USED) != 0:
             _percent_not_enough(1)
             return -1
-        if _percent_copy(slots, tokens, _PERCENT_ARGUMENT,
+        if _percent_copy(slots, _PERCENT_ARGUMENT,
                 ptr_add(slots, _PERCENT_INPUT * C_POINTER_SIZE)) != 0:
             return -1
         store_i64(cursor, _ARG_SINGLE_USED, 1)
@@ -2509,20 +2581,18 @@ def _percent_next_argument_slots(slots: c_ptr, tokens: c_ptr, cursor: c_ptr) -> 
     return 0
 
 
-def _percent_release_argument_slots(slots: c_ptr, tokens: c_ptr, cursor: c_ptr) -> None:
-    _percent_drop(slots, tokens, _PERCENT_ARGUMENT)
+def _percent_release_argument_slots(slots: c_ptr, cursor: c_ptr) -> None:
+    _percent_drop(slots, _PERCENT_ARGUMENT)
     store_i64(cursor, _ARG_OWNED, 0)
 
 
-def _percent_mapping_argument_slots(slots: c_ptr, tokens: c_ptr, data: c_ptr,
+def _percent_mapping_argument_slots(slots: c_ptr, data: c_ptr,
                                     key_start: int, key_length: int, bytes_key: int) -> int:
     key_slot = ptr_add(slots, _PERCENT_TEMP * C_POINTER_SIZE)
     if bytes_key != 0:
         store_ptr(key_slot, 0, py_bytes_new(ptr_add(data, key_start), key_length))
     else:
         store_ptr(key_slot, 0, py_str_new(ptr_add(data, key_start), key_length))
-    if _format_callback_adopt(slots, tokens, _PERCENT_TEMP) != 0:
-        return -1
     if ptr_is_null(load_ptr(key_slot, 0)) != 0:
         return -1
     # An empty registered owner supplies the old silent-NULL miss default.
@@ -2532,12 +2602,10 @@ def _percent_mapping_argument_slots(slots: c_ptr, tokens: c_ptr, data: c_ptr,
         ptr_add(slots, _PERCENT_METHOD * C_POINTER_SIZE),
         ptr_add(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE),
     )
-    if _format_callback_adopt(slots, tokens, _PERCENT_ARGUMENT) != 0:
-        status = -1
     if status == 0 and ptr_is_null(load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)) != 0:
         py_raise_owned(py_exc_new_with_value(4, load_ptr(key_slot, 0)))
         status = -1
-    _percent_drop(slots, tokens, _PERCENT_TEMP)
+    _percent_drop(slots, _PERCENT_TEMP)
     return status
 
 
@@ -2578,20 +2646,16 @@ def _append_type_name(state, value) -> None:
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        _append_type_name_body(state, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), slots, tokens)
-    _percent_frame_finish(slots, tokens, borrowed, -1)
+        _append_type_name_body(state, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), slots)
+    _percent_frame_finish(slots, borrowed, -1)
 
 
-def _append_type_name_body(state, value, slots: c_ptr, tokens: c_ptr) -> None:
+def _append_type_name_body(state, value, slots: c_ptr) -> None:
     store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_type_name(value))
-    if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-        return
     name = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(name) == 0:
         _append_pystr(state, name)
@@ -2662,20 +2726,18 @@ def _percent_star(arguments, cursor: c_ptr, data, spec, slot: int) -> int:
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _percent_star_body(load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), cursor, data, spec, slot, slots, tokens)
-    _percent_frame_finish(slots, tokens, borrowed, -1)
+        status = _percent_star_body(load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), cursor, data, spec, slot, slots)
+    _percent_frame_finish(slots, borrowed, -1)
     return status
 
 
-def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c_ptr, tokens: c_ptr) -> int:
+def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c_ptr) -> int:
     # A '*' width (slot 8) or precision (slot 16) from the next argument.
-    if _percent_next_argument_slots(slots, tokens, cursor) != 0:
+    if _percent_next_argument_slots(slots, cursor) != 0:
         return -1
     argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
     tag: int = _type_of(argument)
@@ -2683,7 +2745,7 @@ def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c
         message = _buffer_new(64)
         _buffer_cstr(message, cstr("* requires int, not "))
         _append_type_name(message, argument)
-        _percent_release_argument_slots(slots, tokens, cursor)
+        _percent_release_argument_slots(slots, cursor)
         return _percent_arg_error(3, data, cursor, message)
     value: int = 0
     too_big: int = 0
@@ -2698,7 +2760,7 @@ def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c
             too_big = 1
         elif slot == 16 and (value > 2147483647 or value < -2147483648):
             too_big = 1
-    _percent_release_argument_slots(slots, tokens, cursor)
+    _percent_release_argument_slots(slots, cursor)
     if too_big != 0:
         message = _buffer_new(32)
         if slot == 8:
@@ -2793,30 +2855,32 @@ def _percent_integer(output, argument, data, cursor, conversion: int, flags: int
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _percent_integer_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, conversion, flags, width, precision, slots, tokens)
-    _percent_frame_finish(slots, tokens, borrowed, -1)
+        status = _percent_integer_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, conversion, flags, width, precision, slots)
+    _percent_frame_finish(slots, borrowed, -1)
     return status
 
 
-def _percent_integer_body(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, slots: c_ptr, tokens: c_ptr) -> int:
+def _percent_integer_body(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, slots: c_ptr) -> int:
     # mainformatlong + _PyUnicode_FormatLong.
     hexish: int = 0
     if conversion == 120 or conversion == 88 or conversion == 111:
         hexish = 1
+    number = py_number_payload(argument)
+    if ptr_is_null(number) == 0 and (hexish == 0 or _type_of(number) != PY_TYPE_FLOAT):
+        # An int (or for %d a float) subclass instance formats as its
+        # value, which the leased argument keeps alive. %x of a float
+        # subclass keeps it for the TypeError naming its type.
+        argument = number
     tag: int = _type_of(argument)
     value = argument
     owned: int = 0
     if tag == PY_TYPE_FLOAT and hexish == 0:
         store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE,
                   py_int_from_f64_exact(py_float_to_f64(argument)))
-        if _format_callback_adopt(slots, tokens, _PERCENT_TEMP) != 0:
-            return -1
         value = load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)
         if ptr_is_null(value) != 0:
             return -1
@@ -2833,7 +2897,7 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
     meta = stack_alloc(24)
     digits_text = _int_digit_text(value, base, meta)
     if owned != 0:
-        _percent_drop(slots, tokens, _PERCENT_TEMP)
+        _percent_drop(slots, _PERCENT_TEMP)
     if ptr_is_null(digits_text) != 0:
         py_raise_owned(py_exc_new(19, cstr("out of memory")))
         return -1
@@ -2865,6 +2929,9 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
 
 def _percent_float(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int) -> int:
     # formatfloat: PyOS_double_to_string(x, conversion, precision, alt).
+    number = py_number_payload(argument)
+    if ptr_is_null(number) == 0:
+        argument = number
     tag: int = _type_of(argument)
     value: float = 0.0
     if tag == PY_TYPE_FLOAT:
@@ -2893,24 +2960,24 @@ def _percent_char(output, argument, data, cursor, flags: int, width: int, bytes_
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _percent_char_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, flags, width, bytes_mode, slots, tokens)
-    _percent_frame_finish(slots, tokens, borrowed, -1)
+        status = _percent_char_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, flags, width, bytes_mode, slots)
+    _percent_frame_finish(slots, borrowed, -1)
     return status
 
 
-def _percent_char_body(output, argument, data, cursor, flags: int, width: int, bytes_mode: int, slots: c_ptr, tokens: c_ptr) -> int:
+def _percent_char_body(output, argument, data, cursor, flags: int, width: int, bytes_mode: int, slots: c_ptr) -> int:
+    number = py_number_payload(argument)
+    if ptr_is_null(number) == 0 and _type_of(number) != PY_TYPE_FLOAT:
+        # An int subclass instance is the code point it holds.
+        argument = number
     tag: int = _type_of(argument)
     if bytes_mode != 0:
         if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
             store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, py_bytes_from_obj(argument))
-            if _format_callback_adopt(slots, tokens, _PERCENT_TEMP) != 0:
-                return -1
             copied = load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)
             if ptr_is_null(copied) != 0:
                 return -1
@@ -2962,15 +3029,13 @@ def _percent_char_body(output, argument, data, cursor, flags: int, width: int, b
         _buffer_cstr(message, cstr("%c argument not in range(0x110000)"))
         return _percent_arg_error(15, data, cursor, message)
     store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_chr_from_i64(point))
-    if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-        return -1
     character = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(character) != 0:
         return -1
     rc: int = _percent_output_text(
         output, py_str_utf8(character), py_str_byte_len(character), flags, width, -1, 1
     )
-    _percent_drop(slots, tokens, _PERCENT_RESULT)
+    _percent_drop(slots, _PERCENT_RESULT)
     return rc
 
 
@@ -2980,26 +3045,22 @@ def _percent_text(output, argument, data, cursor, conversion: int, flags: int, w
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _percent_text_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, conversion, flags, width, precision, bytes_mode, slots, tokens)
-    _percent_frame_finish(slots, tokens, borrowed, -1)
+        status = _percent_text_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, conversion, flags, width, precision, bytes_mode, slots)
+    _percent_frame_finish(slots, borrowed, -1)
     return status
 
 
-def _percent_text_body(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, bytes_mode: int, slots: c_ptr, tokens: c_ptr) -> int:
+def _percent_text_body(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, bytes_mode: int, slots: c_ptr) -> int:
     if bytes_mode != 0 and (conversion == 115 or conversion == 98):
         argument_tag: int = _type_of(argument)
         if argument_tag == PY_TYPE_BYTES or argument_tag == PY_TYPE_BYTEARRAY or argument_tag == PY_TYPE_MEMORYVIEW:
             # Materialize through the rooted buffer constructor. A view owner
             # alone cannot keep an interior base-object address from moving.
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_bytes_from_obj(argument))
-            if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-                return -1
             copied = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
             if ptr_is_null(copied) != 0:
                 return -1
@@ -3012,23 +3073,17 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
         if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
             store_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE,
                       py_obj_getattr(argument, cstr("__bytes__")))
-            if _format_callback_adopt(slots, tokens, _PERCENT_METHOD) != 0:
-                return -1
             method = load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE)
             if ptr_is_null(method) == 0:
                 store_ptr(slots, _PERCENT_CALL_ARGS * C_POINTER_SIZE, py_tuple_new(0))
-                if _format_callback_adopt(slots, tokens, _PERCENT_CALL_ARGS) != 0:
-                    return -1
                 if ptr_is_null(load_ptr(slots, _PERCENT_CALL_ARGS * C_POINTER_SIZE)) != 0:
                     return -1
                 store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_call(
                     load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE),
                     load_ptr(slots, _PERCENT_CALL_ARGS * C_POINTER_SIZE), global_load_ptr("py_None"),
                 ))
-                if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-                    return -1
-                _percent_drop(slots, tokens, _PERCENT_CALL_ARGS)
-                _percent_drop(slots, tokens, _PERCENT_METHOD)
+                _percent_drop(slots, _PERCENT_CALL_ARGS)
+                _percent_drop(slots, _PERCENT_METHOD)
                 converted = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
                 if ptr_is_null(converted) != 0:
                     return -1
@@ -3039,7 +3094,7 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
             converted_tag = _type_of(converted)
         if converted_tag != PY_TYPE_BYTES and converted_tag != PY_TYPE_BYTEARRAY and converted_tag != PY_TYPE_MEMORYVIEW:
             if ptr_is_null(converted) == 0:
-                _percent_drop(slots, tokens, _PERCENT_RESULT)
+                _percent_drop(slots, _PERCENT_RESULT)
             message = _buffer_new(96)
             _buffer_cstr(
                 message,
@@ -3050,8 +3105,6 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
         # Preserve the existing accepted bytes-like custom-result set, but
         # never traverse an unleased memoryview base before taking its copy.
         store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, py_bytes_from_obj(converted))
-        if _format_callback_adopt(slots, tokens, _PERCENT_TEMP) != 0:
-            return -1
         copied_result = load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)
         if ptr_is_null(copied_result) != 0:
             return -1
@@ -3064,10 +3117,10 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
             precision,
             0,
         )
-        _percent_drop(slots, tokens, _PERCENT_RESULT)
+        _percent_drop(slots, _PERCENT_RESULT)
         return rc
     if conversion == 115 and _type_of(argument) == PY_TYPE_STR:
-        if _percent_copy(slots, tokens, _PERCENT_RESULT,
+        if _percent_copy(slots, _PERCENT_RESULT,
                 ptr_add(slots, _PERCENT_INPUT * C_POINTER_SIZE)) != 0:
             return -1
     else:
@@ -3077,8 +3130,6 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_repr(argument))
         else:
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_ascii(argument))
-        if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-            return -1
     rendered = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(rendered) != 0 or _type_of(rendered) != PY_TYPE_STR:
         if py_err_occurred() == 0:
@@ -3093,7 +3144,7 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
         precision,
         1 - bytes_mode,
     )
-    _percent_drop(slots, tokens, _PERCENT_RESULT)
+    _percent_drop(slots, _PERCENT_RESULT)
     return rc2
 
 
@@ -3126,20 +3177,18 @@ def _format_percent(data: c_ptr, length: int, arguments, bytes_mode: int):
     store_ptr(borrowed, C_POINTER_SIZE, null())
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _format_percent_body(data, length, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), bytes_mode, slots, tokens)
+        status = _format_percent_body(data, length, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), bytes_mode, slots)
     keep: int = -1
     if status == 0:
         keep = _PERCENT_RESULT
-    return _percent_frame_finish(slots, tokens, borrowed, keep)
+    return _percent_frame_finish(slots, borrowed, keep)
 
 
-def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, slots: c_ptr, tokens: c_ptr):
+def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, slots: c_ptr):
     output = _buffer_new(length + 64)
     if ptr_is_null(output) != 0:
         py_raise_owned(py_exc_new(19, cstr("out of memory")))
@@ -3199,7 +3248,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                 failed = 1
                 break
             if _percent_mapping_argument_slots(
-                    slots, tokens, data, key_start, scan - 1 - key_start, bytes_mode) != 0:
+                    slots, data, key_start, scan - 1 - key_start, bytes_mode) != 0:
                 failed = 1
                 break
             argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
@@ -3232,7 +3281,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
         store_i64(spec, 16, -1)
         if position < length and load_i8(data, position) == 42:
             if keyed != 0:
-                _percent_release_argument_slots(slots, tokens, cursor)
+                _percent_release_argument_slots(slots, cursor)
                 _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), percent)
                 failed = 1
                 break
@@ -3250,7 +3299,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
             position = position + 1
             if position < length and load_i8(data, position) == 42:
                 if keyed != 0:
-                    _percent_release_argument_slots(slots, tokens, cursor)
+                    _percent_release_argument_slots(slots, cursor)
                     _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), percent)
                     failed = 1
                     break
@@ -3268,7 +3317,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
             if modifier == 104 or modifier == 108 or modifier == 76:
                 position = position + 1
         if position >= length:
-            _percent_release_argument_slots(slots, tokens, cursor)
+            _percent_release_argument_slots(slots, cursor)
             _percent_error_at(cstr("stray %"), percent)
             failed = 1
             break
@@ -3279,7 +3328,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                 _percent_error_at(cstr("format requires a parenthesised mapping key"), percent)
                 failed = 1
                 break
-            if _percent_next_argument_slots(slots, tokens, cursor) != 0:
+            if _percent_next_argument_slots(slots, cursor) != 0:
                 failed = 1
                 break
             argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
@@ -3321,7 +3370,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
             _buffer_decimal(message, percent)
             _raise_buffer_error(message, 2)
             rc = -1
-        _percent_release_argument_slots(slots, tokens, cursor)
+        _percent_release_argument_slots(slots, cursor)
         if rc != 0:
             failed = 1
     if failed == 0 and is_mapping == 0:
@@ -3350,8 +3399,6 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, _buffer_bytes(output))
         else:
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, _buffer_string(output))
-        if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-            failed = 1
     _buffer_free(output)
     return -1 if failed != 0 else 0
 
@@ -3362,19 +3409,17 @@ def _percent_format_entry(format_obj, arguments, bytes_mode: int):
     store_ptr(borrowed, C_POINTER_SIZE, arguments)
     pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
     slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
-    status: int = _percent_frame_copy_inputs(slots, tokens, borrowed)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
     keep: int = -1
     if status == 0:
-        keep = _percent_format_entry_body(load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), load_ptr(slots, _PERCENT_OTHER * C_POINTER_SIZE), bytes_mode, slots, tokens)
-    return _percent_frame_finish(slots, tokens, borrowed, keep)
+        keep = _percent_format_entry_body(load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), load_ptr(slots, _PERCENT_OTHER * C_POINTER_SIZE), bytes_mode, slots)
+    return _percent_frame_finish(slots, borrowed, keep)
 
 
 def _percent_format_entry_body(format_obj, arguments, bytes_mode: int,
-                               slots: c_ptr, tokens: c_ptr) -> int:
+                               slots: c_ptr) -> int:
     format_tag: int = _type_of(format_obj)
     if bytes_mode == 0:
         if ptr_is_null(format_obj) != 0 or format_tag != PY_TYPE_STR:
@@ -3389,22 +3434,16 @@ def _percent_format_entry_body(format_obj, arguments, bytes_mode: int,
             return -1
         if format_tag == PY_TYPE_BYTEARRAY:
             store_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE, py_bytes_from_obj(format_obj))
-            if _format_callback_adopt(slots, tokens, _PERCENT_ARGUMENT) != 0:
-                return -1
             format_obj = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
             if ptr_is_null(format_obj) != 0:
                 return -1
         store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, _format_percent(
             ptr_add(format_obj, 24), load_i64(format_obj, 16), arguments, 1,
         ))
-    if _format_callback_adopt(slots, tokens, _PERCENT_RESULT) != 0:
-        return -1
     if bytes_mode != 0 and format_tag == PY_TYPE_BYTEARRAY:
         if ptr_is_null(load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)) == 0:
             store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE,
                       py_bytearray_from_obj(load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)))
-            if _format_callback_adopt(slots, tokens, _PERCENT_TEMP) != 0:
-                return -1
             return _PERCENT_TEMP
     return _PERCENT_RESULT
 
@@ -3427,41 +3466,25 @@ py_str_ord_at_i64 = extern("py_str_ord_at_i64", (c_ptr, c_int64), c_int64)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 define_global_i32("pcc_unicode_format_borrowed_map", -1)
 define_global_i32("pcc_unicode_format_owned_map", 8)
 
 
-def _unicode_format_pin(slot) -> int:
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, 12) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior
-
-
 def _unicode_format_append(state, slots, index: int, repr_mode: int) -> int:
     source_slot = ptr_add(slots, index * 8)
-    source_pin: int = _unicode_format_pin(source_slot)
     value = load_ptr(source_slot, 0)
     if repr_mode != 0:
         rendered = py_obj_repr(value)
     else:
         rendered = py_obj_str(value)
     store_ptr(slots, 40, rendered)
-    store_ptr(source_slot, 0, pcc_gc_take_pinned_slot(source_slot, source_pin))
     if ptr_is_null(rendered):
         return -1
     slot = ptr_add(slots, 40)
-    prior: int = _unicode_format_pin(slot)
     rc: int = _append_pystr(state, load_ptr(slot, 0))
-    store_ptr(slot, 0, pcc_gc_take_pinned_slot(slot, prior))
     pcc_gc_store_root(slot, null())
     return rc
 
@@ -3482,9 +3505,7 @@ def _unicode_format_repr(state, slots, type_tag: int) -> int:
     while i < count:
         if i != 0:
             _buffer_cstr(state, cstr(", "))
-        prior: int = _unicode_format_pin(args_slot)
         store_ptr(slots, 0, py_tuple_get(load_ptr(args_slot, 0), i))
-        store_ptr(args_slot, 0, pcc_gc_take_pinned_slot(args_slot, prior))
         if ptr_is_null(load_ptr(slots, 0)) or _unicode_format_append(state, slots, 0, 1) != 0:
             return -1
         pcc_gc_store_root(slots, null())
@@ -3507,7 +3528,6 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
     start: int = py_int_value_i64(pcc_gc_load_ptr(null(), ptr_add(slots, 16)))
     end: int = py_int_value_i64(pcc_gc_load_ptr(null(), ptr_add(slots, 24)))
     source_slot = ptr_add(slots, 8)
-    source_pin: int = _unicode_format_pin(source_slot)
     length: int = 0
     if type_tag == 58:
         length = py_bytes_len(load_ptr(source_slot, 0))
@@ -3519,7 +3539,6 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
             code = load_i8(py_bytes_data_ptr(load_ptr(source_slot, 0)), start) & 255
         else:
             code = py_str_ord_at_i64(load_ptr(source_slot, 0), start)
-    store_ptr(source_slot, 0, pcc_gc_take_pinned_slot(source_slot, source_pin))
     _buffer_char(state, 39)
     if _unicode_format_append(state, slots, 0, 0) != 0:
         return -1
@@ -3586,7 +3605,6 @@ def py_unicode_error_format(value, repr_mode: int):
         if _unicode_format_body(state, slots, repr_mode, type_tag) == 0:
             store_ptr(slots, 48, _buffer_string(state))
         _buffer_free(state)
-    prior: int = _unicode_format_pin(ptr_add(slots, 48))
     i = 0
     while i < 8:
         if i != 6:
@@ -3594,7 +3612,7 @@ def py_unicode_error_format(value, repr_mode: int):
         i = i + 1
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 48), prior)
+    return pcc_gc_take_slot(ptr_add(slots, 48))
 
 
 py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
@@ -3612,9 +3630,7 @@ def _os_error_format_body(state, slots, repr_mode: int, present: int) -> int:
         while i < count:
             if i != 0:
                 _buffer_cstr(state, cstr(", "))
-            prior: int = _unicode_format_pin(args_slot)
             store_ptr(slots, 0, py_tuple_get(load_ptr(args_slot, 0), i))
-            store_ptr(args_slot, 0, pcc_gc_take_pinned_slot(args_slot, prior))
             if ptr_is_null(load_ptr(slots, 0)) or _unicode_format_append(state, slots, 0, 1) != 0:
                 return -1
             pcc_gc_store_root(slots, null())
@@ -3645,9 +3661,7 @@ def _os_error_format_body(state, slots, repr_mode: int, present: int) -> int:
         return 0
     if count > 1:
         return _unicode_format_append(state, slots, 7, 1)
-    prior = _unicode_format_pin(args_slot)
     store_ptr(slots, 32, py_tuple_get(load_ptr(args_slot, 0), 0))
-    store_ptr(args_slot, 0, pcc_gc_take_pinned_slot(args_slot, prior))
     return _unicode_format_append(state, slots, 4, 0)
 
 
@@ -3680,7 +3694,6 @@ def py_os_error_format(value, repr_mode: int):
         if _os_error_format_body(state, slots, repr_mode, present) == 0:
             store_ptr(slots, 48, _buffer_string(state))
         _buffer_free(state)
-    prior: int = _unicode_format_pin(ptr_add(slots, 48))
     i = 0
     while i < 8:
         if i != 6:
@@ -3688,4 +3701,376 @@ def py_os_error_format(value, repr_mode: int):
         i = i + 1
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 48), prior)
+    return pcc_gc_take_slot(ptr_add(slots, 48))
+
+
+# ---- str.format and str.format_map -----------------------------------------
+# CPython Objects/stringlib/unicode_format.h (build_string, MarkupIterator,
+# parse_field, field_name_split, FieldNameIterator, output_markup) over the
+# template's UTF-8 bytes. Every syntax character ({ } [ ] . ! :) is ASCII and
+# never a byte of a multi-byte character, so byte positions delimit the same
+# substrings as CPython's code point positions. Field names and keys are
+# looked up with getattr and subscription, so __missing__, __getitem__ and
+# __getattr__ answer as they do for CPython.
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+
+# The walk's scratch frame: borrowed references the caller keeps alive and
+# the auto-numbering state that nested format specs share (AutoNumber).
+_FIELDS_ARGS = 0
+_FIELDS_MAPPING = 8
+_FIELDS_NUMBERING = 16
+_FIELDS_NEXT = 24
+_FIELDS_BYTES = 32
+
+_NUMBERING_UNSET = 0
+_NUMBERING_AUTO = 1
+_NUMBERING_MANUAL = 2
+
+# build_string's recursion budget: a format spec may hold replacement fields
+# whose own specs may not.
+_FIELDS_DEPTH = 2
+
+
+def _fields_integer(data, start: int, end: int) -> int:
+    """get_integer: the value of the ASCII digits ``data[start:end]``; -1 if
+    the text is empty or not all digits, -2 with CPython's ValueError when
+    it exceeds Py_ssize_t."""
+    if start >= end:
+        return -1
+    value: int = 0
+    position: int = start
+    while position < end:
+        digit: int = (load_i8(data, position) & 255) - 48
+        if digit < 0 or digit > 9:
+            return -1
+        if value > (9223372036854775807 - digit) // 10:
+            _raise_format_error(cstr("Too many decimal digits in format string"))
+            return -2
+        value = value * 10 + digit
+        position = position + 1
+    return value
+
+
+def _fields_first(frame, data, start: int, split: int):
+    """The object the first part ``data[start:split]`` of a field name
+    names (field_name_split and get_field_object's first lookup), NEW."""
+    index: int = _fields_integer(data, start, split)
+    if index == -2:
+        return null()
+    empty: int = 1 if split == start else 0
+    if empty != 0 or index != -1:
+        numbering: int = load_i64(frame, _FIELDS_NUMBERING)
+        if numbering == _NUMBERING_UNSET:
+            numbering = _NUMBERING_AUTO if empty != 0 else _NUMBERING_MANUAL
+            store_i64(frame, _FIELDS_NUMBERING, numbering)
+        if numbering == _NUMBERING_MANUAL and empty != 0:
+            return _raise_format_error(
+                cstr("cannot switch from manual field specification to automatic field numbering"))
+        if numbering == _NUMBERING_AUTO and empty == 0:
+            return _raise_format_error(
+                cstr("cannot switch from automatic field numbering to manual field specification"))
+        if empty != 0:
+            index = load_i64(frame, _FIELDS_NEXT)
+            store_i64(frame, _FIELDS_NEXT, index + 1)
+    if index == -1:
+        key = py_str_new(ptr_add(data, start), split - start)
+        if ptr_is_null(key) != 0:
+            return null()
+        value = py_obj_subscript(load_ptr(frame, _FIELDS_MAPPING), key)
+        py_decref(key)
+        return value
+    args = load_ptr(frame, _FIELDS_ARGS)
+    if ptr_is_null(args) != 0:
+        # format_map has no positional arguments.
+        return _raise_format_error(cstr("Format string contains positional fields"))
+    if index >= py_tuple_len(args):
+        message = _buffer_new(96)
+        _buffer_cstr(message, cstr("Replacement index "))
+        _buffer_decimal(message, index)
+        _buffer_cstr(message, cstr(" out of range for positional args tuple"))
+        return _raise_buffer_error(message, 5)  # IndexError
+    return py_tuple_get(args, index)
+
+
+def _fields_object(frame, data, start: int, end: int):
+    """get_field_object: the object field name ``data[start:end]`` names, NEW."""
+    split: int = start
+    while split < end:
+        lead: int = load_i8(data, split) & 255
+        if lead == 91 or lead == 46:  # '[' '.'
+            break
+        split = split + 1
+    value = _fields_first(frame, data, start, split)
+    if ptr_is_null(value) != 0:
+        return null()
+    # FieldNameIterator: ".name" is an attribute, "[key]" an item whose key
+    # is an int when it is all digits and a str otherwise.
+    position: int = split
+    while position < end:
+        lead = load_i8(data, position) & 255
+        position = position + 1
+        name_start: int = position
+        name_end: int = position
+        item: int = -1
+        if lead == 46:
+            while position < end:
+                byte: int = load_i8(data, position) & 255
+                if byte == 46 or byte == 91:
+                    break
+                position = position + 1
+            name_end = position
+        elif lead == 91:
+            closed: int = 0
+            while position < end and closed == 0:
+                if (load_i8(data, position) & 255) == 93:
+                    closed = 1
+                position = position + 1
+            if closed == 0:
+                py_decref(value)
+                return _raise_format_error(cstr("Missing ']' in format string"))
+            name_end = position - 1
+            item = _fields_integer(data, name_start, name_end)
+            if item == -2:
+                py_decref(value)
+                return null()
+        else:
+            py_decref(value)
+            return _raise_format_error(cstr("Only '.' or '[' may follow ']' in format field specifier"))
+        if name_start == name_end:
+            py_decref(value)
+            return _raise_format_error(cstr("Empty attribute in format string"))
+        key = null()
+        if item >= 0:
+            key = py_int_from_i64(item)
+        else:
+            key = py_str_new(ptr_add(data, name_start), name_end - name_start)
+        if ptr_is_null(key) != 0:
+            py_decref(value)
+            return null()
+        following = null()
+        if lead == 46:
+            # py_obj_getattr takes a C string: the str's NUL-terminated UTF-8.
+            following = py_obj_getattr(value, py_str_utf8(key))
+        else:
+            following = py_obj_subscript(value, key)
+        py_decref(key)
+        py_decref(value)
+        if ptr_is_null(following) != 0:
+            return null()
+        value = following
+    return value
+
+
+def _fields_convert(value, conversion: int):
+    """do_conversion for ``!r``, ``!s`` and ``!a``; consumes ``value``, NEW."""
+    result = null()
+    if conversion == 114:
+        result = py_obj_repr(value)
+    elif conversion == 115:
+        result = py_obj_str(value)
+    elif conversion == 97:
+        result = py_obj_ascii(value)
+    else:
+        message = _buffer_new(64)
+        _buffer_cstr(message, cstr("Unknown conversion specifier "))
+        if conversion > 32 and conversion < 127:
+            _buffer_char(message, conversion)
+        else:
+            _buffer_cstr(message, cstr("\\x"))
+            digits = stack_alloc(8)
+            count: int = 0
+            rest: int = conversion
+            while count == 0 or rest != 0:
+                nibble: int = rest & 15
+                store_i8(digits, count, 48 + nibble if nibble < 10 else 87 + nibble)
+                rest = rest >> 4
+                count = count + 1
+            while count > 0:
+                count = count - 1
+                _buffer_char(message, load_i8(digits, count))
+        _raise_buffer_error(message, 2)
+    py_decref(value)
+    return result
+
+
+def _fields_markup(frame, data, position: int, end: int, depth: int, output) -> int:
+    """parse_field and output_markup for the replacement field that starts
+    after a '{' at ``position``: the position after its closing '}', or -1
+    with the exception set."""
+    name_start: int = position
+    byte: int = 0
+    stop: int = 0
+    while position < end and stop == 0:
+        byte = load_i8(data, position) & 255
+        position = position + 1
+        if byte == 123:
+            _raise_format_error(cstr("unexpected '{' in field name"))
+            return -1
+        if byte == 91:
+            while position < end and (load_i8(data, position) & 255) != 93:
+                position = position + 1
+        elif byte == 125 or byte == 58 or byte == 33:  # '}' ':' '!'
+            stop = 1
+    name_end: int = position - 1
+    conversion: int = 0
+    spec_start: int = position
+    spec_end: int = position
+    expand: int = 0
+    if byte == 33 or byte == 58:
+        spec_follows: int = 1
+        if byte == 33:
+            if position >= end:
+                _raise_format_error(cstr("end of string while looking for conversion specifier"))
+                return -1
+            width: int = _utf8_width(load_i8(data, position))
+            conversion = _utf8_decode(data, position, width)
+            position = position + width
+            if position < end:
+                byte = load_i8(data, position) & 255
+                position = position + 1
+                if byte == 125:
+                    spec_follows = 0
+                    spec_start = position
+                    spec_end = position
+                elif byte != 58:
+                    _raise_format_error(cstr("expected ':' after conversion specifier"))
+                    return -1
+        if spec_follows != 0:
+            spec_start = position
+            braces: int = 1
+            while position < end and braces != 0:
+                byte = load_i8(data, position) & 255
+                position = position + 1
+                if byte == 123:
+                    expand = 1
+                    braces = braces + 1
+                elif byte == 125:
+                    braces = braces - 1
+            if braces != 0:
+                _raise_format_error(cstr("unmatched '{' in format spec"))
+                return -1
+            spec_end = position - 1
+    elif byte != 125:
+        _raise_format_error(cstr("expected '}' before end of string"))
+        return -1
+    value = _fields_object(frame, data, name_start, name_end)
+    if ptr_is_null(value) != 0:
+        return -1
+    if conversion != 0:
+        value = _fields_convert(value, conversion)
+        if ptr_is_null(value) != 0:
+            return -1
+    spec = null()
+    if expand != 0:
+        spec = _fields_build(frame, data, spec_start, spec_end, depth - 1)
+    else:
+        spec = py_str_new(ptr_add(data, spec_start), spec_end - spec_start)
+    if ptr_is_null(spec) != 0:
+        py_decref(value)
+        return -1
+    text = py_obj_format(value, spec)
+    py_decref(spec)
+    py_decref(value)
+    if ptr_is_null(text) != 0:
+        return -1
+    status: int = -1
+    payload = py_str_payload(text)
+    if ptr_is_null(payload) == 0:
+        status = _buffer_append(output, py_str_utf8(payload), py_str_byte_len(payload))
+    py_decref(text)
+    if status != 0:
+        py_runtime_error_if_unset(cstr("str.format"), cstr("could not grow the result buffer"))
+        return -1
+    return position
+
+
+def _fields_render(frame, data, start: int, end: int, depth: int, output) -> int:
+    """MarkupIterator over ``data[start:end]``: literal text with doubled
+    braces undoubled, and each replacement field formatted into ``output``.
+    0, or -1 with the exception set."""
+    position: int = start
+    while position < end:
+        literal: int = position
+        byte: int = 0
+        markup: int = 0
+        while position < end and markup == 0:
+            byte = load_i8(data, position) & 255
+            position = position + 1
+            if byte == 123 or byte == 125:
+                markup = 1
+        length: int = position - literal
+        if markup != 0 and byte == 125:
+            if position >= end or (load_i8(data, position) & 255) != 125:
+                _raise_format_error(cstr("Single '}' encountered in format string"))
+                return -1
+        if markup != 0 and byte == 123 and position >= end:
+            _raise_format_error(cstr("Single '{' encountered in format string"))
+            return -1
+        if markup != 0:
+            if (load_i8(data, position) & 255) == byte:
+                # A doubled brace is literal text; the first is kept.
+                position = position + 1
+                markup = 0
+            else:
+                length = length - 1
+        if _buffer_append(output, ptr_add(data, literal), length) != 0:
+            py_runtime_error_if_unset(cstr("str.format"), cstr("could not grow the result buffer"))
+            return -1
+        if markup != 0:
+            position = _fields_markup(frame, data, position, end, depth, output)
+            if position < 0:
+                return -1
+    return 0
+
+
+def _fields_build(frame, data, start: int, end: int, depth: int):
+    """build_string: ``data[start:end]`` with its fields replaced, NEW str."""
+    if depth <= 0:
+        return _raise_format_error(cstr("Max string recursion exceeded"))
+    output = _buffer_new(end - start + 16)
+    if ptr_is_null(output) != 0:
+        py_runtime_error_if_unset(cstr("str.format"), cstr("could not allocate the result buffer"))
+        return null()
+    result = null()
+    if _fields_render(frame, data, start, end, depth, output) == 0:
+        result = _buffer_string(output)
+    _buffer_free(output)
+    return result
+
+
+def _fields_format(template, args, mapping):
+    frame = stack_alloc(_FIELDS_BYTES)
+    store_ptr(frame, _FIELDS_ARGS, args)
+    store_ptr(frame, _FIELDS_MAPPING, mapping)
+    store_i64(frame, _FIELDS_NUMBERING, _NUMBERING_UNSET)
+    store_i64(frame, _FIELDS_NEXT, 0)
+    return _fields_build(frame, py_str_utf8(template), 0, py_str_byte_len(template), _FIELDS_DEPTH)
+
+
+@c_abi_export("py_str_format_call")
+def py_str_format_call(template, args, kwargs):
+    """``template.format(*args, **kwargs)`` on exact str ``template``, NEW."""
+    return _fields_format(template, args, kwargs)
+
+
+@c_abi_export("py_str_format_map_call")
+def py_str_format_map_call(template, args, kwargs):
+    """``template.format_map(*args, **kwargs)``: exactly one positional
+    mapping and no keywords, as CPython's METH_O method checks, NEW."""
+    if py_dict_len(kwargs) != 0:
+        py_raise_owned(py_exc_new(3, cstr("str.format_map() takes no keyword arguments")))
+        return null()
+    count: int = py_tuple_len(args)
+    if count != 1:
+        message = _buffer_new(80)
+        _buffer_cstr(message, cstr("str.format_map() takes exactly one argument ("))
+        _buffer_decimal(message, count)
+        _buffer_cstr(message, cstr(" given)"))
+        return _raise_buffer_error(message, 3)
+    mapping = py_tuple_get(args, 0)
+    if ptr_is_null(mapping) != 0:
+        return null()
+    result = _fields_format(template, null(), mapping)
+    py_decref(mapping)
+    return result

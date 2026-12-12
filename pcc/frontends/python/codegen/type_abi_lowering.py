@@ -11,6 +11,47 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     RawPointerType,
     Arg,
+    Assign,
+    Attr,
+    AugAssign,
+    BinOp,
+    BoolExpr,
+    BoolLit,
+    Break,
+    BytesLit,
+    Call,
+    Compare,
+    ComplexLit,
+    Continue,
+    Delete,
+    DictExpr,
+    ExceptHandler,
+    Expr,
+    ExprStmt,
+    FloatLit,
+    For,
+    Global,
+    If,
+    IfExpr,
+    IntLit,
+    Lambda,
+    ListExpr,
+    Module,
+    Name,
+    NoneLit,
+    Nonlocal,
+    Pass,
+    Raise,
+    Return,
+    Slice,
+    Stmt,
+    StrLit,
+    Subscript,
+    Try,
+    TupleExpr,
+    UnaryOp,
+    While,
+    With,
     BoolType,
     ByteArrayType,
     BytesType,
@@ -631,10 +672,70 @@ class TypeAbiLoweringMixin:
                 return True
             # Function/class bodies own their statements separately. This
             # walk covers only this statement's evaluated operands/defaults.
-            for attr in ("value", "expr", "lhs", "rhs", "left", "right", "operand", "cond",
+            # The frozen source AST has fixed fields. Project their intersection
+            # with the old probe order, rather than asking the native runtime
+            # for every absent attribute on every node. Keep default lookup for
+            # malformed instances and the full probe order for subclasses or
+            # foreign objects. The payload check above remains dynamic.
+            kind = type(node)
+            if kind is Name or kind is NoneLit or kind is ComplexLit or kind is bytes:
+                continue
+            elif kind is Call:
+                attrs = ("func", "args", "kwargs")
+            elif kind is Attr:
+                attrs = ("obj",)
+            elif kind is Assign:
+                attrs = ("value", "targets")
+            elif (kind is IntLit or kind is FloatLit or kind is BoolLit
+                  or kind is StrLit or kind is BytesLit or kind is Return):
+                attrs = ("value",)
+            elif kind is ExprStmt:
+                attrs = ("expr",)
+            elif kind is BinOp or kind is Compare:
+                attrs = ("lhs", "rhs")
+            elif kind is Subscript:
+                attrs = ("obj", "idx")
+            elif kind is If or kind is While:
+                attrs = ("cond",)
+            elif kind is BoolExpr:
+                attrs = ("left", "right")
+            elif kind is UnaryOp:
+                attrs = ("operand",)
+            elif kind is TupleExpr or kind is ListExpr:
+                attrs = ("elems",)
+            elif kind is DictExpr:
+                attrs = ("pairs",)
+            elif kind is IfExpr:
+                attrs = ("cond", "then_e", "else_e")
+            elif kind is Slice:
+                attrs = ("lo", "hi", "step")
+            elif kind is For:
+                attrs = ("target", "iter")
+            elif kind is AugAssign:
+                attrs = ("value", "target")
+            elif kind is Raise:
+                attrs = ("exc", "cause")
+            elif kind is With:
+                attrs = ("items",)
+            elif kind is Delete:
+                attrs = ("targets",)
+            elif kind is Arg:
+                attrs = ("default",)
+            elif kind is FuncDef:
+                attrs = ("args", "decorators")
+            elif kind is ClassDef:
+                attrs = ("decorators",)
+            elif (kind is Lambda or kind is Try or kind is Import or kind is ImportFrom
+                  or kind is Pass or kind is Break or kind is Continue or kind is Global
+                  or kind is Nonlocal or kind is ExceptHandler or kind is Expr
+                  or kind is Stmt or kind is Module):
+                continue
+            else:
+                attrs = ("value", "expr", "lhs", "rhs", "left", "right", "operand", "cond",
                          "then_e", "else_e", "obj", "idx", "lo", "hi", "step", "func", "args",
                          "kwargs", "elems", "pairs", "targets", "target", "iter", "exc", "cause",
-                         "items", "default", "decorators"):
+                         "items", "default", "decorators")
+            for attr in attrs:
                 child = getattr(node, attr, None)
                 if child is not None:
                     pending.append(child)
@@ -657,26 +758,19 @@ class TypeAbiLoweringMixin:
         self._emit_owned_local_cleanup(skip_payload=output)
         roots = self._valueclass_payload_owned_roots(output)
         paths = self._valueclass_payload_pointer_field_paths(ty)
-        pins = []
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_lock"], [])
-        for index, root in enumerate(roots):
-            current = self.builder.call(self.runtime["pcc_gc_load_ptr"], [ir.Constant(_CSTR, None), self._as_gc_ptr(root)])
-            prior = self._extern_prior_pin(current)
-            self._gc_pin(current)
-            pins.append((root, prior, paths[index]))
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_unlock"], [])
         for root in reversed(roots):
             self._emit_gc_frame_leave_for_slot(root)
         self.builder.store(self.builder.load(output), handoff)
         first_handoff = None
-        # Reverse the pin nesting too: two leaves may alias the same object.
-        # Each take restores the pin state observed before its matching pin.
-        # No operation after the first take can park or invoke Python.
-        for root, prior, path in reversed(pins):
+        # Take the leaves in reverse order; two may alias the same object.
+        # No operation after the first take can park or invoke Python. The
+        # one collector moves and pins nothing, so no prior pin is read
+        # (item 2 (d)).
+        for root, path in reversed(list(zip(roots, paths))):
             _slot, flag, _lifo = self._slot_call_root_record(root)
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
-            current = self.builder.call(self.runtime["pcc_gc_take_pinned_slot"], [self._as_gc_ptr(root), prior],
+            current = self.builder.call(self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(root)],
                                         name=self._fresh("value.return.take"))
             if first_handoff is None:
                 first_handoff = self.builder._block._instrs[-1]
@@ -701,7 +795,24 @@ class TypeAbiLoweringMixin:
             actual = entry[1] if entry is not None else (None if global_entry is None else global_entry[0].value_type)
             if isinstance(actual, ir.LiteralStructType):
                 return self._emit_expr(expr)
+        if (isinstance(expr, Subscript) and not isinstance(expr.idx, Slice)
+                and isinstance(expr.obj.ty, ValueArrayType) and expr.obj.ty.elem == ty
+                and not self._valueclass_payload_pointer_field_paths(ty)):
+            # Indexing a value array projects the element payload; boxing it
+            # here only to unbox it again allocated a ValueBox per read.
+            return self._emit_value_array_subscript_load(expr)
         direct_call = isinstance(expr, Call) and not self._expr_looks_cpython(expr)
+        if direct_call and getattr(self, "_freestanding_module", False):
+            # A freestanding module holds no managed object: its valueclass
+            # call (an aggregate intrinsic such as load_i64x4, or a native
+            # function) yields the aggregate itself, with no owner to root.
+            value = self._emit_expr(expr)
+            if not isinstance(value.type, ir.LiteralStructType):
+                raise L1CodegenError("freestanding valueclass call requires an aggregate result")
+            record = self._valueclass_payload_source(value)
+            if record is None:
+                return value
+            return self._load_valueclass_payload(record[1], ty, record[2], record[4])
         source = self._new_slot_call_root("value.unbox.source") if direct_call else self._emit_slot_call_operand(expr, "value.unbox.source")
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -792,14 +903,16 @@ class TypeAbiLoweringMixin:
                     self._slot_call_check_status(status, "valueclass unbox field move")
                     self._slot_call_note_published(destination)
                 else:
-                    token = self.builder.call(self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(field)])
+                    # One collector: an address lease is token 0 and its release answers 0.
+                    token = ir.Constant(_I64, 0)
                     self._slot_call_check_status(token, "valueclass scalar projection lease")
                     self._try_err_block = self._slot_call_cleanup_block((), field_cleanup, ((field, token),))
                     self._cpy_operand_cleanup_block = self._try_err_block
                     scalar = marshal.marshal_from_object(self.builder, self.module, self.runtime,
                                                          self.builder.load(field), field_ty)
                     self._emit_post_call_err_check(None)
-                    released = self.builder.call(self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(field), token])
+                    # One collector: an address lease is token 0 and its release answers 0.
+                    released = ir.Constant(_I64, 0)
                     self._try_err_block = field_cleanup
                     self._cpy_operand_cleanup_block = field_cleanup
                     self._slot_call_check_status(released, "valueclass scalar projection release")
@@ -884,7 +997,31 @@ class TypeAbiLoweringMixin:
                 raise L1CodegenError("managed valueclass conversion requires its producer-owned payload slot")
             return value
         if source_root is None:
-            raise L1CodegenError("boxed valueclass projection requires an authoritative object root before evaluation")
+            # Preserve the fail-closed ownership boundary. Report only compiler
+            # context, never evaluate or format the unrooted object itself.
+            message = "boxed valueclass projection requires an authoritative object root before evaluation"
+            try:
+                function = getattr(self, "current_function", None)
+                block = getattr(getattr(self, "builder", None), "_block", None)
+                function_name = getattr(function, "name", None)
+                block_name = getattr(block, "name", None)
+                target_name = getattr(ty, "name", None)
+                if type(function_name) is not str:
+                    function_name = "<unknown>"
+                if type(block_name) is not str:
+                    block_name = "<unknown>"
+                if type(target_name) is not str:
+                    target_name = "<unknown>"
+                message += (
+                    "; function=" + repr(function_name[:160])
+                    + "; block=" + repr(block_name[:160])
+                    + "; target=" + repr(target_name[:160])
+                )
+            except Exception:
+                # Missing or malformed diagnostic context cannot replace the
+                # original ownership failure.
+                pass
+            raise L1CodegenError(message)
         return self._emit_valueclass_payload_from_root(source_root, ty)
 
     def _is_scalar(self, ty: Type) -> bool:

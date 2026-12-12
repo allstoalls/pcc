@@ -1,0 +1,169 @@
+"""Abstractly checked Rust generic functions, with shared instance scheduling.
+
+A body is checked once using declaration-bound type parameters and their finite
+standard marker obligations before
+any concrete body is materialized. Concrete substitution is not a substitute
+for that obligation. Explicit or argument-constrained type arguments feed the
+same scheduler; arbitrary trait bounds, lifetimes and
+foreign generic ABI remain gates.
+"""
+from copy import deepcopy
+from dataclasses import replace
+
+from pcc.support.instantiation import InstanceRegistry
+from .generics import PRIMITIVES, bounded_type, children, substitute
+from .moves import MoveChecker
+from .types import FixedArrayType, SharedReference, TupleType, TypeApplication, TypeParameter
+
+MAX_FUNCTION_INSTANCES = 128
+
+
+def type_code(ty):
+    """Private deterministic identity spelling, never a host object address."""
+    if isinstance(ty, FixedArrayType):
+        return ['array', ty.length, type_code(ty.element)]
+    if isinstance(ty, TupleType):
+        return ['tuple', [type_code(item) for item in ty.elements]]
+    if isinstance(ty, TypeApplication):
+        return ['data', ty.name, [type_code(item) for item in ty.arguments]]
+    if isinstance(ty, (TypeParameter, SharedReference)):
+        raise AssertionError('non-concrete value type reached function symbol encoding')
+    return ['name', ty]
+
+
+class GenericFunctions:
+    def __init__(self, checker):
+        self.checker = checker
+        self.parameters = {}
+        self.raw_bodies = {}
+        self.bound_calls = {}
+        self.instances = InstanceRegistry()
+
+    def prepare(self, function):
+        scope = {}
+        for index, parameter in enumerate(function.type_parameters):
+            if parameter.text in scope:
+                raise parameter.error('duplicate generic parameter')
+            if parameter.text in PRIMITIVES:
+                raise parameter.error('generic parameters shadowing primitive names are not implemented')
+            scope[parameter.text] = TypeParameter('function ' + function.declaration_name,
+                                                  index, parameter.text)
+        marker_bounds = self.checker.traits.prepare_function_bounds(function, scope)
+        self.checker.standard_markers.prepare(replace(function, parameter_bounds=marker_bounds,
+                                                      where_predicates=()), scope)
+        self.checker.methods.inherit_contract(function, scope)
+        self.bound_calls[function.declaration_name] = {}
+        self.parameters[function.declaration_name] = tuple(scope.values())
+        if function.type_parameters:
+            self.raw_bodies[function.declaration_name] = deepcopy(function.body)
+        if function.implementation is not None:
+            owner_scope = {p.text: scope[p.text] for p in function.implementation.type_parameters}
+            scope['Self'] = self.checker.generics.normalize_owner(function.implementation, function.token, owner_scope)
+            if function.implementation.trait is not None:
+                scope.update(self.checker.traits.associated.scope(function.implementation.trait, scope['Self']))
+        return scope
+
+    def scope(self, function, arguments=None):
+        parameters = self.parameters[function.declaration_name]
+        scope = {parameter.name: value for parameter, value in
+                 zip(parameters, parameters if arguments is None else arguments)}
+        if function.implementation is not None:
+            owner_scope = {p.text: scope[p.text] for p in function.implementation.type_parameters}
+            scope['Self'] = self.checker.generics.normalize_owner(function.implementation, function.token, owner_scope)
+            if function.implementation.trait is not None:
+                scope.update(self.checker.traits.associated.scope(function.implementation.trait, scope['Self']))
+        return scope
+
+    def select(self, function, arguments, token, *, normalized=False):
+        if function.bound_trait is not None and not self.checker.abstract_function:
+            raise token.error('abstract trait selection requires its concrete implementation before materialization')
+        if arguments is None:
+            if function.type_parameters:
+                raise token.error('generic function requires explicit type arguments; argument inference is not implemented')
+            return function
+        if not function.type_parameters:
+            raise token.error('type arguments supplied to a nongeneric function')
+        if len(arguments) != len(function.type_parameters):
+            raise token.error('generic function argument count mismatch')
+        # Explicit source paths need lexical resolution; inferred values and
+        # fixed impl arguments already carry their type identity. Resolving a
+        # nominal name twice could capture a shadowing method type parameter.
+        arguments = (tuple(arguments) if normalized else
+                     tuple(self.checker.generics.normalize(ty, token) for ty in arguments))
+        bounded_type(TupleType(arguments), token)
+        for argument in arguments:
+            pending = [argument]
+            while pending:
+                ty = pending.pop()
+                if isinstance(ty, SharedReference):
+                    raise token.error('generic function reference arguments require lifetime/escape analysis, which is not implemented')
+                pending.extend(children(ty))
+            self.checker.valid_type(argument, token, allow_reference=False, require_sized=False)
+        self.checker.standard_markers.check_call(self.parameters[function.declaration_name], arguments, token)
+        self.checker.traits.check_function_call(self.parameters[function.declaration_name], arguments, token)
+        bindings = dict(zip(self.parameters[function.declaration_name], arguments))
+        params = [(name, substitute(ty, bindings), mutable) for name, ty, mutable in function.params]
+        result = substitute(function.result, bindings)
+        if self.checker.abstract_function:
+            # Abstract calls check the substituted signature but do not enqueue
+            # code, even when their arguments happen to be fully concrete.
+            return replace(function, params=params, result=result, body=None,
+                           type_parameters=(), instance_arguments=arguments)
+        key = (id(function), arguments)
+        entry = self.instances.get(key)
+        if entry is not None:
+            return entry.value
+        if len(self.instances) >= MAX_FUNCTION_INSTANCES:
+            raise token.error('generic function instances exceed implementation limit (128)')
+        import json
+        encoded = json.dumps([function.declaration_name, [type_code(ty) for ty in arguments]],
+                             ensure_ascii=True, separators=(',', ':')).encode('ascii').hex()
+        instance = replace(function, params=params, result=result,
+                           body=deepcopy(self.raw_bodies[function.declaration_name]),
+                           type_parameters=(), instance_arguments=arguments,
+                           instance_name='__pcc_rust_instance_' + encoded)
+        self.checker.valid_type(result, token, allow_reference=False)
+        for name, ty, _ in params:
+            self.checker.valid_type(ty, name)
+        return self.instances.request(key, instance, token).value
+
+    def remember_bound_call(self, expression, function):
+        if function.bound_trait is None:
+            return
+        current = self.checker.current_function
+        if not self.checker.abstract_function or current is None or expression.source_call_id is None:
+            raise expression.token.error('abstract trait dispatch has no stable source-call identity')
+        trait, owner = function.bound_trait
+        selection = trait, owner, function.token.text
+        calls = self.bound_calls[current.declaration_name]
+        previous = calls.setdefault(expression.source_call_id, selection)
+        if previous != selection:
+            raise expression.token.error('inconsistent abstract trait selection at one source call')
+
+    def replay_bound_call(self, expression, token):
+        current = self.checker.current_function
+        if current is None or self.checker.abstract_function and current.default_source is None:
+            return None
+        # Inherited generic defaults were already checked in their declaring
+        # trait. Even their concrete-owner abstract replay must retain those
+        # selected trait calls, rather than capturing an inherent method.
+        selected = self.bound_calls.get(current.declaration_name, {}).get(expression.source_call_id)
+        if selected is None:
+            return None
+        trait, owner, method = selected
+        parameters = self.parameters[current.declaration_name]
+        bindings = dict(zip(parameters, current.instance_arguments or ()))
+        concrete = substitute(owner, bindings)
+        return self.checker.traits.qualified_canonical(concrete, trait, method, token)
+
+    def materialize(self):
+        def build(entry):
+            function = entry.value
+            self.checker.check_body(function, self.scope(function, function.instance_arguments))
+            from .reference_admission import contains_references
+            if not self.checker.externally_checked or not contains_references(function):
+                MoveChecker(self.checker).check_function(function)
+            return function
+        # A body can request itself or another specialization. The shared
+        # scheduler returns IN_PROGRESS placeholders, then completes FIFO work.
+        self.checker.functions.extend(self.instances.drain(build))

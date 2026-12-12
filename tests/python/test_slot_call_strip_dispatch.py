@@ -9,7 +9,7 @@ from tests.python.owned_regression_support import (
     assert_reference_program,
     explicit_owned_runtime,
 )
-from tests.python.test_shared_call_binding import _emit
+from tests.python.test_shared_call_binding import _emit, _function
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 
@@ -115,12 +115,28 @@ PROGRAM = textwrap.dedent(r'''
 
 @pytest.mark.parametrize('method', ('strip', 'lstrip', 'rstrip'))
 def test_strip_dynamic_routes_are_owned(method):
-    text = _emit('def probe(value, chars):\n    return value.' + method + '(chars)\n')
+    # A dynamic receiver tests its type tag. Each family's helper serves only
+    # chars its contract proves (None, or text of the receiver's own family:
+    # text_method_contract); any other receiver loads its method.
+    text = _emit('def probe(value):\n    return value.' + method + '()\n')
     for family in ('str', 'bytes'):
         _assert_immediate_publication(text, 'py_' + family + '_' + method)
-        _assert_immediate_publication(text, 'py_' + family + '_' + method + '_chars')
-    assert 'py_obj_type_tag' in text and 'py_obj_getattr' in text
-    assert 'py_obj_call_slots' in text
+    assert 'py_obj_type_tag' in text and 'py_obj_load_method' in text
+    _assert_immediate_publication(text, 'py_obj_call_loaded_method')
+    text = _emit('def probe(value, chars: str):\n    return value.' + method + '(chars)\n')
+    _assert_immediate_publication(text, 'py_str_' + method + '_chars')
+    text = _emit('def probe(value: bytes, chars: bytes):\n    return value.' + method + '(chars)\n')
+    _assert_immediate_publication(text, 'py_bytes_' + method + '_chars')
+
+
+@pytest.mark.parametrize('method', ('strip', 'lstrip', 'rstrip'))
+def test_strip_unproven_chars_binds_the_member(method):
+    # The _chars helpers read chars as text without checking it. Untyped chars
+    # binds the receiver's member, which raises CPython's TypeError for a
+    # value of the wrong family; its result is published at once.
+    body = _function(_emit('def probe(value, chars):\n    return value.' + method + '(chars)\n'))
+    assert '_' + method + '_chars(' not in body
+    _assert_immediate_publication(body, 'py_obj_call_loaded_method')
 
 
 def test_strip_program_reference(tmp_path):
@@ -142,4 +158,63 @@ def test_strip_program_native(python_program_compiler, request,
                               explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'STRIP_DISPATCH_OK\n', tmp_path,
+                         python_program_compiler, mode, explicit_owned_runtime, capfd)
+
+
+EXACT_STRIP_PROGRAM = textwrap.dedent(r'''
+    import gc
+
+    class Fancy(str):
+        pass
+
+    class Override(str):
+        def strip(self):
+            return "override"
+
+    def typed(value: str):
+        return value.strip()
+
+    def dynamic(value):
+        return value.strip()
+
+    def bound(value):
+        method = getattr(value, "strip")
+        return method()
+
+    def fresh():
+        return "".join(("ABC", "XYZ"))
+
+    def main():
+        plain = fresh()
+        for trim in (typed, dynamic, bound, str.strip):
+            assert trim(plain) is plain
+            assert trim(" ABCXYZ\t") == plain
+            assert trim(" \t ") == ""
+            assert trim("αβ") == "αβ"
+        fancy = Fancy(plain)
+        a = dynamic(fancy)
+        b = bound(fancy)
+        c = str.strip(fancy)
+        assert type(a) is str and type(b) is str and type(c) is str
+        assert a == b == c == plain
+        assert a is not b and b is not c and a is not c
+        assert dynamic(Override(plain)) == "override"
+        saved = typed(fresh())
+        gc.collect()
+        assert saved == plain
+        print("EXACT_STRIP_OK")
+    main()
+''')
+
+
+def test_exact_strip_reference(tmp_path):
+    assert_reference_program(EXACT_STRIP_PROGRAM, 'EXACT_STRIP_OK\n', tmp_path)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
+def test_exact_strip_native(python_program_compiler, request,
+                            explicit_owned_runtime, tmp_path, capfd):
+    mode = request.node.callspec.params['python_program_compiler']
+    assert_owned_program(EXACT_STRIP_PROGRAM, 'EXACT_STRIP_OK\n', tmp_path,
                          python_program_compiler, mode, explicit_owned_runtime, capfd)

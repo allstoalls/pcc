@@ -4,6 +4,7 @@ import os
 import subprocess
 import textwrap
 from pathlib import Path
+from tests.owned_c_execution import compile_owned_c_with_runtime
 
 from tests.runtime_build_cache import cached_pcc_python_runtime, cached_threaded_pcc_python_runtime
 
@@ -51,9 +52,7 @@ def _assert_suspended_heap_frame_local_survives_collect_across_backends(
                 return py_None;
             }
 
-            static int check_backend(int64_t backend) {
-                if (pcc_gc_set_backend(backend) != 0) return 0;
-                pcc_gc_telemetry_reset();
+            static int check_roots(void) {
 
                 PyObject *root = 0;
                 pcc_gc_scheduler_root_register(&root);
@@ -89,28 +88,16 @@ def _assert_suspended_heap_frame_local_survives_collect_across_backends(
             }
 
             int main(void) {
-                for (int64_t backend = 0; backend <= 4; backend++) {
-                    int ok = check_backend(backend);
-                    printf("%lld:%d\\n", (long long)backend, ok);
-                    if (!ok) return (int)(10 + backend);
-                }
+                int ok = check_roots();
+                printf("%lld:%d\\n", 0LL, ok);
+                if (!ok) return 10;
                 return 0;
             }
             """
         ).lstrip()
     , encoding="utf-8")
-    link = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive),
-    ]
-    link.extend(extra_link_args)
-    link.extend(["-o", str(exe)])
-    build = subprocess.run(link, capture_output=True, text=True, timeout=30)
-    assert build.returncode == 0, build.stderr
+    compile_owned_c_with_runtime(src, exe, runtime_archive=work_runtime / archive,
+                                 cpp_args=("-I", str(work_runtime / "src")))
 
     result = subprocess.run(
         [str(exe)],
@@ -121,10 +108,6 @@ def _assert_suspended_heap_frame_local_survives_collect_across_backends(
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == [
         "0:1",
-        "1:1",
-        "2:1",
-        "3:1",
-        "4:1",
     ]
 
 
@@ -152,9 +135,7 @@ def _assert_task_completion_releases_waiter_cycle_across_backends(
                 return live;
             }
 
-            static int check_backend(int64_t backend, int *before_live, int *after_dead) {
-                if (pcc_gc_set_backend(backend) != 0) return 0;
-                pcc_gc_telemetry_reset();
+            static int check_roots(int *before_live, int *after_dead) {
 
                 PyObject *root = 0;
                 PyObject *wr_root = 0;
@@ -172,7 +153,13 @@ def _assert_task_completion_releases_waiter_cycle_across_backends(
                 PyObject *waiter = py_list_new(0);
                 if (waiter == 0) return 0;
                 py_list_append(waiter, waiter);
-                PyObject *wr = py_weakref_new(waiter, 0);
+                /* A list takes no weak reference, as in CPython, so watch
+                 * a set that only the waiter cycle holds. */
+                PyObject *probe = py_set_new();
+                if (probe == 0) return 0;
+                py_list_append(waiter, probe);
+                PyObject *wr = py_weakref_new(probe, 0);
+                pcc_gc_release(probe);
                 if (wr == 0) return 0;
                 pcc_gc_store_root(&wr_root, wr);
                 pcc_gc_release(wr);
@@ -194,35 +181,23 @@ def _assert_task_completion_releases_waiter_cycle_across_backends(
             }
 
             int main(void) {
-                for (int64_t backend = 0; backend <= 4; backend++) {
-                    int before_live = 0;
-                    int after_dead = 0;
-                    int ok = check_backend(backend, &before_live, &after_dead);
-                    printf(
-                        "%lld:%d:%d\\n",
-                        (long long)backend,
-                        before_live,
-                        after_dead
-                    );
-                    if (!ok) return (int)(20 + backend);
-                }
+                int before_live = 0;
+                int after_dead = 0;
+                int ok = check_roots(&before_live, &after_dead);
+                printf(
+                    "%lld:%d:%d\\n",
+                    0LL,
+                    before_live,
+                    after_dead
+                );
+                if (!ok) return 20;
                 return 0;
             }
             """
         ).lstrip()
     , encoding="utf-8")
-    link = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive),
-    ]
-    link.extend(extra_link_args)
-    link.extend(["-o", str(exe)])
-    build = subprocess.run(link, capture_output=True, text=True, timeout=30)
-    assert build.returncode == 0, build.stderr
+    compile_owned_c_with_runtime(src, exe, runtime_archive=work_runtime / archive,
+                                 cpp_args=("-I", str(work_runtime / "src")))
 
     result = subprocess.run(
         [str(exe)],
@@ -233,10 +208,6 @@ def _assert_task_completion_releases_waiter_cycle_across_backends(
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == [
         "0:1:1",
-        "1:1:1",
-        "2:1:1",
-        "3:1:1",
-        "4:1:1",
     ]
 
 
@@ -345,9 +316,7 @@ def _assert_virtual_thread_scheduler_queues_keep_continuation_roots_across_backe
                 return ok;
             }
 
-            static int check_backend(int64_t backend) {
-                if (pcc_gc_set_backend(backend) != 0) return 0;
-                pcc_gc_telemetry_reset();
+            static int check_roots(void) {
                 if (!check_ready_queue()) return 0;
                 if (!check_timer_queue()) return 0;
                 if (!check_io_queue()) return 0;
@@ -357,28 +326,16 @@ def _assert_virtual_thread_scheduler_queues_keep_continuation_roots_across_backe
             }
 
             int main(void) {
-                for (int64_t backend = 0; backend <= 4; backend++) {
-                    int ok = check_backend(backend);
-                    printf("%lld:%d\\n", (long long)backend, ok);
-                    if (!ok) return (int)(30 + backend);
-                }
+                int ok = check_roots();
+                printf("%lld:%d\\n", 0LL, ok);
+                if (!ok) return 30;
                 return 0;
             }
             """
         ).lstrip()
     , encoding="utf-8")
-    link = [
-        _cc(),
-        "-std=c11",
-        f"-I{work_runtime / 'include'}",
-        f"-I{work_runtime / 'src'}",
-        str(src),
-        str(work_runtime / archive),
-    ]
-    link.extend(extra_link_args)
-    link.extend(["-o", str(exe)])
-    build = subprocess.run(link, capture_output=True, text=True, timeout=30)
-    assert build.returncode == 0, build.stderr
+    compile_owned_c_with_runtime(src, exe, runtime_archive=work_runtime / archive,
+                                 cpp_args=("-I", str(work_runtime / "src")))
 
     result = subprocess.run(
         [str(exe)],
@@ -389,10 +346,6 @@ def _assert_virtual_thread_scheduler_queues_keep_continuation_roots_across_backe
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == [
         "0:1",
-        "1:1",
-        "2:1",
-        "3:1",
-        "4:1",
     ]
 
 

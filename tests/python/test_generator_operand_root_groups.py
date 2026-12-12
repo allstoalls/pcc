@@ -28,7 +28,7 @@ VOID = ir.VoidType()
 
 class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
     """Production root emitters in an independent, bounded function shell."""
-    def __init__(self, function_name="resume", with_error=False):
+    def __init__(self, function_name="resume", with_error=False, deferred_restores=False):
         self.module = ir.Module(name="group_model")
         self.module.triple = "x86_64-unknown-linux-gnu"
         self.serial = 0
@@ -39,6 +39,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
         self.entry = self.current_function.append_basic_block("entry")
         self.dispatch = self.current_function.append_basic_block("dispatch")
         self.body = self.current_function.append_basic_block("body")
+        self.restore = self.current_function.append_basic_block("restore") if deferred_restores else self.dispatch
         self.builder = ir.IRBuilder(self.entry)
         self._current_entry_block = None
         self._entry_alloca_insert_before_function = None
@@ -47,7 +48,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
         self._entry_inline_edge_anchor_record = None
         self._freestanding_module = False
         # Production initializes this lazily-decided frame-entry mode the same way.
-        self._precise_stack_frames_mapped = None
+        self._precise_stack_frames_mapped = False
         self._current_global_names = set()
         self._current_param_names = set()
         self._exact_int_env_flags = {}
@@ -68,6 +69,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
         self._fn_err_exit_blocks = {}
         self._fn_err_exit_finish_blocks = {}
         self._return_handoff_sites = []
+        self._function_root_groups = {}
         self._slot_call_root_records = []
         self._slot_call_root_record_index = {}
         self._slot_call_result_sinks = []
@@ -77,15 +79,20 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
             ("pcc_gc_frame_enter_lifo", VOID, [PTR, PTR]),
             ("pcc_gc_frame_leave", VOID, [PTR]),
             ("pcc_gc_frame_leave_lifo", VOID, [PTR]),
+            ("pcc_gc_frame_enter_local", VOID, [PTR, PTR]),
+            ("pcc_gc_frame_enter_lifo_local", VOID, [PTR, PTR]),
+            ("pcc_gc_frame_leave_local", VOID, [PTR]),
+            ("pcc_gc_frame_leave_lifo_local", VOID, [PTR]),
             ("pcc_gc_store_root", VOID, [PTR, PTR]),
             ("py_gen_frame_get", PTR, [PTR, I64]),
             ("py_gen_frame_take", PTR, [PTR, I64]),
+            ("py_gen_frame_take_group", I64, [PTR, I64, I64, PTR]),
             ("py_gen_frame_set", VOID, [PTR, I64, PTR]),
         ):
             self.runtime[name] = ir.Function(self.module, ir.FunctionType(ret, args), name)
         frame_root = self._alloca_in_entry(PTR, name="frame.root", init_null=True)
         self.builder.store(self.current_function.args[0], frame_root)
-        self.builder.branch(self.dispatch)
+        self.builder.branch(self.restore)
         self.builder.position_at_end(self.dispatch)
         switch = self.builder.switch(ir.Constant(I64, 0), self.body)
         self.builder.position_at_end(self.body)
@@ -95,6 +102,9 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
             "dispatch_bb": self.dispatch, "switch": switch,
             "operand_root_groups": [], "operand_root_group_members": {},
         }
+        if deferred_restores:
+            self.context["operand_restore_bb"] = self.restore
+            self.context["operand_restores"] = []
         self._generator_ctx_stack = [self.context]
         self.releases = []
         if with_error:
@@ -112,9 +122,10 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
     def _emit_owned_valueclass_cleanup(self, skipped):
         assert skipped is None
 
-    def _emit_release_owned_local_if_flagged(self, name, slot):
+    def _emit_release_owned_slot_if_flagged(self, name, slot, flag):
+        # An exit's cleanup releases each owned local through its flag.
         self.releases.append((name, slot))
-        return super()._emit_release_owned_local_if_flagged(name, slot)
+        return super()._emit_release_owned_slot_if_flagged(name, slot, flag)
 
     def add_error_exit(self):
         # Count-only models may leave this disconnected. The reachable-CFG
@@ -172,9 +183,9 @@ def test_chunk_boundaries_keep_exact_members_and_fixed_empty_padding(count):
     # The map sees every padding cell. All 16 are explicitly NULL before
     # the registration; padding has no flag, heap-frame entry or release.
     assert len(re.findall(r"store ptr null, ptr %gen\.operand\.empty\.cell", entry)) == len(groups) * 16
-    assert call_count(entry, "pcc_gc_frame_enter") == len(groups)
+    assert call_count(entry, "pcc_gc_frame_enter_local") == len(groups)
     host.finish()
-    assert call_count(str(host.module), "pcc_gc_frame_leave") == len(groups)
+    assert call_count(str(host.module), "pcc_gc_frame_leave_local") == len(groups)
     assert [name for name, _ in host.releases] == sorted(host._owned_local_names)
     assert len(host.releases) == count
 
@@ -185,13 +196,13 @@ def test_late_registration_patches_early_exit_once_per_new_chunk(before, after):
     host.roots(before)
     host.finish()
     early = host._fn_gc_root_exit_sites["resume"][0]
-    early_leaves = call_count(body_text(early), "pcc_gc_frame_leave")
+    early_leaves = call_count(body_text(early), "pcc_gc_frame_leave_local")
     later = host.current_function.append_basic_block("later")
     host.builder.position_at_end(later)
     host.roots(after)
     expected = math.ceil((before + after) / 16)
     assert early_leaves == math.ceil(before / 16)
-    assert call_count(body_text(early), "pcc_gc_frame_leave") == expected
+    assert call_count(body_text(early), "pcc_gc_frame_leave_local") == expected
     host.finish()
     assert len(host._fn_gc_root_slot_registry["resume"]) == before + after
 
@@ -205,8 +216,8 @@ def test_error_path_keeps_every_owned_release_before_group_leaves(error_first):
     error = host._fn_err_exit_blocks["resume"]
     finish = host._fn_err_exit_finish_blocks["resume"]
     assert call_count(body_text(error), "pcc_gc_store_root") == 17
-    assert call_count(body_text(error), "pcc_gc_frame_leave") == 0
-    assert call_count(body_text(finish), "pcc_gc_frame_leave") == 2
+    assert call_count(body_text(error), "pcc_gc_frame_leave_local") == 0
+    assert call_count(body_text(finish), "pcc_gc_frame_leave_local") == 2
     entries = host._fn_err_exit_owned_slots["resume"]
     assert [entry[1] for entry in entries] == slots
     assert all(entry[3] for entry in entries)
@@ -214,7 +225,7 @@ def test_error_path_keeps_every_owned_release_before_group_leaves(error_first):
     for name, slot in host._fn_gc_root_slot_registry["resume"]:
         host._patch_fn_err_exit_gc_root_leave(name, slot)
     assert call_count(body_text(error), "pcc_gc_store_root") == 17
-    assert call_count(body_text(finish), "pcc_gc_frame_leave") == 2
+    assert call_count(body_text(finish), "pcc_gc_frame_leave_local") == 2
 
 
 def test_borrowed_special_and_lexical_roots_stay_outside_operand_groups():
@@ -229,8 +240,9 @@ def test_borrowed_special_and_lexical_roots_stay_outside_operand_groups():
     assert all(generator.generator_operand_root_group(host, slot) is None
                for slot in (lexical, borrowed, special))
     assert host._slot_call_root_record(lexical)[1:] == (None, True)
-    assert call_count(body_text(host.entry), "pcc_gc_frame_enter") == 3
-    assert call_count(body_text(host.body), "pcc_gc_frame_enter_lifo") == 1
+    assert call_count(body_text(host.entry), "pcc_gc_frame_enter") == 0
+    assert call_count(body_text(host.entry), "pcc_gc_frame_enter_local") == 3
+    assert call_count(body_text(host.body), "pcc_gc_frame_enter_lifo_local") == 1
     assert len(host.context["frame_slots"]) == 1
 
 
@@ -345,9 +357,9 @@ def _parsed_function(text, name):
     return module, blocks
 
 
-def _reachable_blocks(blocks):
+def _reachable_blocks(blocks, start=None):
     by_name = {block.name: block for block in blocks}
-    seen, pending = set(), [blocks[0].name]
+    seen, pending = set(), [start if start is not None else blocks[0].name]
     while pending:
         name = pending.pop()
         if name in seen:
@@ -410,10 +422,10 @@ def test_reachable_error_and_early_exit_keep_late_chunk_ownership(error_first, b
     addresses.assert_frame_exits(groups)
     expected = math.ceil((before + after) / 16)
     for block in (early_exit, host._fn_err_exit_finish_blocks["resume"], normal_exit):
-        assert call_count(body_text(block), "pcc_gc_frame_leave") == expected
+        assert call_count(body_text(block), "pcc_gc_frame_leave_local") == expected
     error = host._fn_err_exit_blocks["resume"]
     assert call_count(body_text(error), "pcc_gc_store_root") == before + after
-    assert call_count(body_text(error), "pcc_gc_frame_leave") == 0
+    assert call_count(body_text(error), "pcc_gc_frame_leave_local") == 0
     assert all(entry[3] for entry in host._fn_err_exit_owned_slots.get("resume", ()))
     _assert_precise_roots(text)
 
@@ -556,7 +568,15 @@ def test_source_generator_late_chunks_cover_repeated_early_exits(source_generato
     addresses.require_distinct(operands)
     returns = addresses.assert_frame_exits(groups)
     rooted_returns = {name for name, histories in returns.items() if any(histories)}
-    assert len(rooted_returns) >= 20, "exercise early exits lowered before later chunks"
+    # A generator's returns share one finish exit per resume function: each
+    # early return calls py_gen_finish and branches to that exit, which is
+    # filled after the body registered every group. Count the return sites
+    # whose path reaches a rooted return.
+    finishes = [block.name for block in blocks
+                if any(addresses.called(ins, "py_gen_finish") for ins in block.instructions)]
+    rooted_finishes = [name for name in finishes
+                       if _reachable_blocks(blocks, name) & rooted_returns]
+    assert len(rooted_finishes) >= 20, "exercise early exits lowered before later chunks"
     _assert_precise_roots(text)
 
 
@@ -664,7 +684,7 @@ def test_frame_exit_contract_rejects_leaks_outside_the_operand_group(owner):
     before = len(target.instructions)
     target.instructions = [ins for ins in target.instructions
                            if not (ins.kind == "call"
-                                   and ins.data[2] in ("pcc_gc_frame_leave", "pcc_gc_frame_leave_lifo")
+                                   and (RootSlotContract.called(ins, "pcc_gc_frame_leave") or RootSlotContract.called(ins, "pcc_gc_frame_leave_lifo"))
                                    and RootSlotContract.args(ins)[0] == owner)]
     assert len(target.instructions) == before - 1, "specific frame-leak mutation must apply"
     with pytest.raises(AssertionError, match="return reached with active root frames"):

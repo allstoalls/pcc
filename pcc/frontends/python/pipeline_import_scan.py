@@ -2,6 +2,43 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.private_names import mangle_private_name
+
+
+def _source_class_names(source: str) -> list[str]:
+    """The names the ``class`` statements of ``source`` define."""
+    names: list[str] = []
+    for raw_line in source.splitlines():
+        text = raw_line.lstrip()
+        if not text.startswith("class "):
+            continue
+        rest = text[len("class "):].lstrip()
+        end = 0
+        while end < len(rest) and (rest[end] == "_" or rest[end].isalnum()):
+            end += 1
+        if end > 0 and rest[:end] not in names:
+            names.append(rest[:end])
+    return names
+
+
+def _private_import_spellings(spec: str, class_names: list[str]) -> list[str]:
+    """The spellings an imported module ``spec`` has inside the classes of a
+    source.
+
+    In a class ``import __m`` imports ``_C__m`` (Language Reference 6.2.1,
+    private name mangling). A textual scan does not know which class encloses
+    a line, so it offers the spelling for every class; discovery keeps the
+    ones that resolve to a module.
+    """
+    bare = spec.lstrip(".")
+    dots = spec[: len(spec) - len(bare)]
+    out: list[str] = []
+    for class_name in class_names:
+        mangled = mangle_private_name(class_name, bare)
+        if mangled != bare and dots + mangled not in out:
+            out.append(dots + mangled)
+    return out
+
 def _source_module_scope_lines(
     source: str,
     *,
@@ -85,11 +122,81 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     return _iter_source_import_specs_with_scope_state(source, top_level_only=top_level_only)
 
 
+def _source_uses_builtin_generic_alias(source: str) -> bool:
+    """Whether ``source`` subscripts a builtin generic type (``tuple[...]``).
+
+    Native ``list[int]``, ``tuple[A | B, ...]`` and unions of types are
+    built by the owned ``types`` module, which the runtime imports on first
+    use (py_builtin_generic_alias); the module must be in the program.
+    """
+    for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type["):
+        start = source.find(name)
+        while start >= 0:
+            before = source[start - 1] if start > 0 else " "
+            if not (before.isalnum() or before == "_" or before == "."):
+                return True
+            start = source.find(name, start + 1)
+    return False
+
+
+def _source_uses_typing_runtime(source: str) -> bool:
+    """Whether ``source`` uses typing's run-time Generic, Protocol or TypeVar.
+
+    pcc resolves typing imports at compile time; the values of these names
+    (a TypeVar object, the Generic base of ``class Box(Generic[T])``) come
+    from the owned ``_typing`` module, which the runtime imports on first
+    use (py_typing_attr); the module must be in the program.
+    """
+    if "typing" not in source:
+        return False
+    for name in ("Generic", "Protocol", "TypeVar"):
+        start = source.find(name)
+        while start >= 0:
+            before = source[start - 1] if start > 0 else " "
+            end = start + len(name)
+            after = source[end] if end < len(source) else " "
+            if (not (before.isalnum() or before == "_")
+                    and not (after.isalnum() or after == "_")):
+                return True
+            start = source.find(name, start + 1)
+    return False
+
+
+def _source_uses_site_builtins(source: str) -> bool:
+    """Whether ``source`` names the builtin ``exit`` or ``quit``.
+
+    Their objects live in the owned ``_sitebuiltins`` module, which the
+    module's injected helper imports when the name is read; the module
+    must be in the program. ``sys.exit`` and other attributes do not
+    count.
+    """
+    for name in ("exit", "quit"):
+        start = source.find(name)
+        while start >= 0:
+            before = source[start - 1] if start > 0 else " "
+            end = start + len(name)
+            after = source[end] if end < len(source) else " "
+            if (not (before.isalnum() or before == "_" or before == ".")
+                    and not (after.isalnum() or after == "_")):
+                return True
+            start = source.find(name, start + 1)
+    return False
+
+
 def _iter_source_import_specs_with_scope_state(
     source: str, *, top_level_only: bool, scope_state=None,
 ) -> list[str]:
-    """Return module names from simple ``import mod[, other]`` lines."""
+    """Return module names from simple ``import mod[, other]`` lines,
+    ``types`` for a module that builds builtin generic aliases,
+    ``_typing`` for one that uses typing's run-time classes and
+    ``_sitebuiltins`` for one that names ``exit`` or ``quit``."""
     out: list[str] = []
+    if _source_uses_builtin_generic_alias(source):
+        out.append("types")
+    if _source_uses_typing_runtime(source):
+        out.append("_typing")
+    if _source_uses_site_builtins(source):
+        out.append("_sitebuiltins")
     lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:
@@ -108,6 +215,15 @@ def _iter_source_import_specs_with_scope_state(
                 item = item.split(" as ", 1)[0].strip()
             if item:
                 out.append(item)
+    class_names = None
+    for item in tuple(out):
+        if not item.startswith("__"):
+            continue
+        if class_names is None:
+            class_names = _source_class_names(source)
+        for spelling in _private_import_spellings(item, class_names):
+            if spelling not in out:
+                out.append(spelling)
     return out
 
 
@@ -116,7 +232,11 @@ def _literal_import_call_lines(source, markers, *, top_level_only):
     scope_lines = _source_module_scope_lines(_source_import_discovery_text(source))
     out = []
     continued_quote = ""
-    for raw_line, (_masked_line, at_module_scope) in zip(source.splitlines(), scope_lines):
+    # The native indexed zip lowering must see already-evaluated iterables:
+    # splitting the source inside its subscript would repeat the whole scan
+    # for every row. As in Python zip(), evaluate the input once.
+    raw_lines = source.splitlines()
+    for raw_line, (_masked_line, at_module_scope) in zip(raw_lines, scope_lines):
         remaining = raw_line
         calls = []
         if continued_quote:
@@ -147,6 +267,7 @@ def _literal_import_call_lines(source, markers, *, top_level_only):
                 continued_quote = delimiter
                 break
         out.append((raw_line, not top_level_only or at_module_scope, calls))
+    del raw_lines
     if "importlib." in source:
         # Reuse the production parser's replacement-field split. F-string
         # literal text is data; only its actual expressions execute calls.
@@ -340,6 +461,25 @@ def _iter_source_import_from_specs_with_scope_state(
 
     if pending_active:
         _append_source_import_from_spec(specs, pending)
+    class_names = None
+    for module_spec, imported_names in tuple(specs):
+        private = module_spec.lstrip(".").startswith("__")
+        for imported_name in imported_names:
+            if imported_name.startswith("__"):
+                private = True
+        if not private:
+            continue
+        if class_names is None:
+            class_names = _source_class_names(source)
+        # A class mangles the module and the imported names with one owner.
+        for class_name in class_names:
+            bare = module_spec.lstrip(".")
+            spelling = module_spec[: len(module_spec) - len(bare)] + mangle_private_name(class_name, bare)
+            names: list[str] = []
+            for imported_name in imported_names:
+                names.append(mangle_private_name(class_name, imported_name))
+            if spelling != module_spec or names != imported_names:
+                specs.append((spelling, names))
     return specs
 
 
@@ -353,6 +493,11 @@ def _without_attribute_error_handler_imports(source: str) -> str:
     the primary path really is unavailable it raises the normal strict import
     diagnostic instead of silently disappearing.
     """
+    if type(source) is str and "except AttributeError" not in source:
+        # Without the literal prefix no handler can match. Preserve the
+        # original split/join result (including line endings and one-line
+        # identity), but do not strip every line or build a second list.
+        return "".join(source.splitlines(keepends=True))
     out: list[str] = []
     handler_indent = -1
     for raw_line in source.splitlines(keepends=True):
@@ -447,6 +592,27 @@ _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
+_OWNED_DISCOVERY_TEXT_CACHE: dict = _DISCOVERY_TEXT_CACHE
+_OWNED_WITHOUT_TYPE_CHECKING_CACHE: dict = _WITHOUT_TYPE_CHECKING_CACHE
+_OWNED_WITHOUT_IMPLEMENTATION_CACHE: dict = _WITHOUT_IMPLEMENTATION_CACHE
+
+
+def release_owned_coordinator_lexical_caches() -> bool:
+    """Release pure discovery snapshots after the selfhost coordinator's last use.
+
+    The ordinary direct readers remain memoized and already tolerate cache
+    clears at their size bound. Never clear a caller-replaced cache object.
+    The coordinator calls this only after its complete closure/init ordering;
+    worker processes own independent lexical caches.
+    """
+    if (_DISCOVERY_TEXT_CACHE is not _OWNED_DISCOVERY_TEXT_CACHE
+            or _WITHOUT_TYPE_CHECKING_CACHE is not _OWNED_WITHOUT_TYPE_CHECKING_CACHE
+            or _WITHOUT_IMPLEMENTATION_CACHE is not _OWNED_WITHOUT_IMPLEMENTATION_CACHE):
+        return False
+    _DISCOVERY_TEXT_CACHE.clear()
+    _WITHOUT_TYPE_CHECKING_CACHE.clear()
+    _WITHOUT_IMPLEMENTATION_CACHE.clear()
+    return True
 
 
 def _false_implementation_guard(line, alias, implementation):
@@ -498,7 +664,10 @@ def _without_inactive_implementation_imports(source, *, implementation="pcc"):
     guard_has_pass = False
     bracket_depth = 0
     continued_statement = False
-    for raw_line, masked_line in zip(source.splitlines(keepends=True), masked_lines):
+    # Materialize the iterable once, before indexed zip normalization.
+    # Large source files must not allocate their full line list per row.
+    raw_lines = source.splitlines(keepends=True)
+    for raw_line, masked_line in zip(raw_lines, masked_lines):
         code = masked_line.strip()
         indent = len(raw_line) - len(raw_line.lstrip())
         if "\t" in raw_line[:indent]:
@@ -550,6 +719,7 @@ def _without_inactive_implementation_imports(source, *, implementation="pcc"):
                     alias = candidate
             import_indent = indent
         out.append(raw_line)
+    del raw_lines
     result = "".join(out)
     if len(_WITHOUT_IMPLEMENTATION_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _WITHOUT_IMPLEMENTATION_CACHE.clear()
@@ -665,6 +835,11 @@ def _without_type_checking_imports_uncached(source: str) -> str:
             else:
                 record_typing_imports(rest)
 
+    if type(source) is str and not typing_aliases and not flag_aliases:
+        # No guard can match. Keep the original split/join result, including
+        # line endings and single-line identity, without the second line list.
+        return "".join(source.splitlines(keepends=True))
+
     out: list[str] = []
     guard_indent = -1
     guard_has_pass = False
@@ -713,3 +888,41 @@ def _without_type_checking_imports_uncached(source: str) -> str:
 
         out.append(raw_line)
     return "".join(out)
+
+
+
+# The private closure composition may omit the marker-absent attribute
+# filter's value-identical split/join only when no replacement reader or cache
+# can observe the input object. The public filter itself retains its exact
+# identity and custom-string behavior.
+_OWNED_ATTRIBUTE_MASK_FILTER = _without_attribute_error_handler_imports
+_OWNED_RUNTIME_MASK_FILTER = _without_inactive_runtime_imports
+_OWNED_TYPE_MASK_FILTER = _without_type_checking_imports
+_OWNED_TYPE_MASK_UNCACHED = _without_type_checking_imports_uncached
+_OWNED_IMPLEMENTATION_MASK_FILTER = _without_inactive_implementation_imports
+_OWNED_IMPLEMENTATION_GUARD = _false_implementation_guard
+_OWNED_DISCOVERY_MASK_FILTER = _source_import_discovery_text
+_OWNED_DISCOVERY_MASK_LINE = _source_import_discovery_line
+_OWNED_DISCOVERY_DELIMITER = _source_after_unescaped_delimiter
+
+
+def _owned_attribute_mask_noop_available(source) -> bool:
+    if type(source) is not str or "except AttributeError" in source:
+        return False
+    try:
+        return (
+            _without_attribute_error_handler_imports is _OWNED_ATTRIBUTE_MASK_FILTER
+            and _without_inactive_runtime_imports is _OWNED_RUNTIME_MASK_FILTER
+            and _without_type_checking_imports is _OWNED_TYPE_MASK_FILTER
+            and _without_type_checking_imports_uncached is _OWNED_TYPE_MASK_UNCACHED
+            and _without_inactive_implementation_imports is _OWNED_IMPLEMENTATION_MASK_FILTER
+            and _false_implementation_guard is _OWNED_IMPLEMENTATION_GUARD
+            and _source_import_discovery_text is _OWNED_DISCOVERY_MASK_FILTER
+            and _source_import_discovery_line is _OWNED_DISCOVERY_MASK_LINE
+            and _source_after_unescaped_delimiter is _OWNED_DISCOVERY_DELIMITER
+            and _DISCOVERY_TEXT_CACHE is _OWNED_DISCOVERY_TEXT_CACHE
+            and _WITHOUT_TYPE_CHECKING_CACHE is _OWNED_WITHOUT_TYPE_CHECKING_CACHE
+            and _WITHOUT_IMPLEMENTATION_CACHE is _OWNED_WITHOUT_IMPLEMENTATION_CACHE
+        )
+    except NameError:
+        return False

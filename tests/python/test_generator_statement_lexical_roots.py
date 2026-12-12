@@ -118,7 +118,6 @@ main()
 def _emit(source, *, diagnostic=False):
     module = type_infer.infer_module(parse_and_lift(source, "statement_roots.py", "statement_roots"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     with pytest.MonkeyPatch.context() as context:
         if diagnostic:
@@ -185,9 +184,9 @@ def test_native_generator_statement_lifetimes_all_collectors(
     source.write_text(PROGRAM)
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)
     assert (expected.returncode, expected.stdout, expected.stderr) == (0, "STATEMENT_ROOTS_OK\n", "")
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
         assert (result.returncode, result.stdout, result.stderr) == (
@@ -201,9 +200,9 @@ def test_native_vthread_statement_lifetimes_all_collectors(
     source = tmp_path / "vthread_statement_roots.py"
     binary = tmp_path / "vthread_statement_roots"
     source.write_text(VTHREAD_PROGRAM)
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
         assert (result.returncode, result.stdout, result.stderr) == (

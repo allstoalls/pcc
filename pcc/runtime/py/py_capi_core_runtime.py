@@ -2,7 +2,12 @@
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_INT
+from pcc.runtime.py.py_abi_constants import (
+    PY_FLAG_IMMORTAL,
+    PY_TYPE_CPY_HANDLE,
+    PY_TYPE_INT,
+    PYOBJECTHEADER_FLAGS_OFFSET,
+)
 
 from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -10,6 +15,7 @@ from pcc.unsafe import (
     atomic_store_i64,
     define_global_ptr_null,
     frame_address,
+    global_addr,
     global_load_ptr,
     global_store_ptr,
     int_to_ptr,
@@ -18,6 +24,7 @@ from pcc.unsafe import (
     load_ptr,
     null,
     ptr_is_null,
+    ptr_eq,
     ptr_to_int,
 )
 
@@ -26,7 +33,6 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_refcount_forget = extern("pcc_refcount_forget", (c_ptr,), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
 pcc_thread_blocking_enter = extern(
     "pcc_thread_blocking_enter", (c_ptr,), c_int64
 )
@@ -56,10 +62,8 @@ def PyEval_GetBuiltins():
         builtins = py_dict_new()
         if ptr_is_null(builtins):
             return null()
-        # PyEval_GetBuiltins returns a borrowed process-lifetime mapping.
-        # Pin the cache so tracing/relocating collectors see the same lifetime
-        # contract as CPython's interpreter-owned builtins dictionary.
-        pcc_gc_pin(builtins)
+        # PyEval_GetBuiltins returns a borrowed process-lifetime mapping, as
+        # CPython's interpreter-owned builtins dictionary is.
         global_store_ptr("pcc_capi_builtins", builtins)
     return builtins
 
@@ -76,14 +80,31 @@ def Py_DECREF(obj) -> None:
 
 @c_abi_typed_export("pcc_capi_refcnt", "i64", ("ptr",))
 def pcc_capi_refcnt(obj) -> int:
-    if ptr_is_null(obj) or is_tagged_int(obj):
+    if ptr_is_null(obj):
         return 0
+    # A tagged int has no count, and an immortal object's count word does
+    # not move on INCREF (None and literals keep 1 there). Neither may read
+    # as uniquely owned, which lets C code mutate an object in place, so
+    # both report CPython's immortal count: _Py_IMMORTAL_INITIAL_REFCNT on
+    # 64-bit, 3 << 30. It is no layout value, so py_abi_constants, which is
+    # generated from the runtime headers, does not carry it.
+    if is_tagged_int(obj):
+        return 3221225472
+    if (load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 3221225472
     return atomic_load_i64(obj, 0, "acquire")
 
 
 @c_abi_typed_export("pcc_capi_set_refcnt", "void", ("ptr", "i64"))
 def pcc_capi_set_refcnt(obj, refcnt: int) -> None:
     if ptr_is_null(obj) or is_tagged_int(obj):
+        return
+    # The image-owned empty tuple is shared and immortal. Py_SET_REFCNT
+    # must not change its ownership or make the uniqueness query succeed.
+    if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
+        return
+    # CPython ignores Py_SET_REFCNT on any immortal object too.
+    if (load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
         return
     pcc_refcount_forget(obj)
     atomic_store_i64(obj, 0, refcnt, "release")

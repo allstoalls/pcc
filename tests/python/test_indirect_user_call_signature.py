@@ -102,7 +102,9 @@ def _capture_calls(
 
     def check_error(self, *args, **kwargs):
         if active and active[-1]["codegen"] is self:
-            active[-1]["events"].append(("error-check", None))
+            active[-1]["events"].append(
+                ("error-check", tuple(kwargs.get("pinned_release_on_error", ()))),
+            )
         return original_error_check(self, *args, **kwargs)
 
     monkeypatch.setattr(L1CodeGen, "_call_user", call_user)
@@ -186,18 +188,28 @@ def probe(consumer, value):
     )
     assert record["events"][0] == ("published", output)
     assert any(event == "error-check" for event, _ in record["events"][1:])
-    cleanups = [
-        block for block in record["caller"].blocks
-        if block.name.startswith("call.publication.arguments.cleanup")
-    ]
-    assert len(cleanups) == 1
-    cleanup = cleanups[0]
-    assert sum("@pcc_gc_unpin(" in item.text for item in cleanup._instrs) == len(pinned)
-    assert any(
-        "label %" + cleanup.name in item.text
-        for block in record["caller"].blocks if block is not cleanup
-        for item in block._instrs
-    )
+    # One collector: nothing is pinned. Publication is a store and cannot
+    # raise, so the call's error check is its only exceptional edge, and one
+    # reachable error cleanup releases each owned argument temporary.
+    blocks = record["caller"].blocks
+    assert not any(block.name.startswith("call.publication.arguments.cleanup")
+                   for block in blocks)
+    assert not any("@pcc_gc_unpin(" in item.text
+                   for block in blocks for item in block._instrs)
+    checks = [released for event, released in record["events"]
+              if event == "error-check" and released]
+    assert checks and checks[-1] == tuple(pinned)
+    call_block = record["call_block"]
+    terminator = call_block._instrs[-1].text
+    targets = re.findall(r'label %"?([-.\w]+)', terminator)
+    error_cleanups = [block for block in blocks
+                      if block.name in targets and block.name.startswith("call.err.cleanup")]
+    assert len(error_cleanups) == 1, terminator
+    error_cleanup = error_cleanups[0]
+    for value, owned in pinned:
+        release = "@pcc_gc_release(ptr " + str(value) + ")"
+        releases = sum(release in item.text for item in error_cleanup._instrs)
+        assert releases == (1 if owned else 0), (str(value), [item.text for item in error_cleanup._instrs])
 
 
 @pytest.mark.parametrize(

@@ -190,7 +190,6 @@ class ModuleLifecycleLoweringMixin:
                 gv,
                 name=self._fresh("mod.fini.value"),
             )
-            self._gc_unpin(value)
             self.builder.call(
                 self.runtime["pcc_gc_store_root"],
                 [
@@ -199,13 +198,12 @@ class ModuleLifecycleLoweringMixin:
                 ],
             )
         for gv in reversed(
-            list(getattr(self, "_native_module_attr_globals", {}).values())
+            list(self._native_module_attr_globals.values())
         ):
             value = self.builder.load(
                 gv,
                 name=self._fresh("mod.attr.fini.value"),
             )
-            self._gc_unpin(value)
             self.builder.call(
                 self.runtime["pcc_gc_store_root"],
                 [
@@ -307,6 +305,8 @@ class ModuleLifecycleLoweringMixin:
         if not self._builder_block_is_terminated():
             self._emit_owned_local_cleanup()
             self.builder.ret_void()
+        # The module body is the ``<module>`` frame sys._getframe reaches.
+        self._instrument_python_activation(fn, module_frame=True)
 
         setattr(self, "builder", saved_builder)
         setattr(self, "current_function", saved_fn)
@@ -562,6 +562,10 @@ class ModuleLifecycleLoweringMixin:
                 self._emit_module_teardown_call(sibling_mod)
             self._emit_owned_local_cleanup()
             self.builder.ret(exit_code)
+        # The entry module's body is the bottom ``<module>`` frame. Its push
+        # is no GC frame enter, so mapped frames still enter after the
+        # stack-map table publication above.
+        self._instrument_python_activation(fn, module_frame=True)
 
         setattr(self, "builder", saved_builder)
         setattr(self, "current_function", saved_fn)

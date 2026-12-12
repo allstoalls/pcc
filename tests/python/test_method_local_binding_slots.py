@@ -59,8 +59,8 @@ def test_initialized_local_keeps_one_slot_across_unpack_edges(case, statements, 
     assert re.search(r"@pcc_gc_root_move\(ptr " + slot + r", ptr ", body)
     assert any(copy.source == slots[0] for copy in
                root_copy_calls(body, local=True, borrowed=False))
-    assert re.search(r"@pcc_gc_frame_enter(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.1, ptr " + slot + r"\)", body)
-    assert not re.search(r"@pcc_gc_frame_enter(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.borrowed\.1, ptr " + slot + r"\)", body)
+    assert re.search(r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.1, ptr " + slot + r"\)", body)
+    assert not re.search(r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.borrowed\.1, ptr " + slot + r"\)", body)
 
 
 def test_method_preparation_keeps_augmented_assignment_on_the_initial_slot():
@@ -115,8 +115,8 @@ def test_borrowed_initial_value_becomes_an_owner_before_conditional_unpack(initi
     assert body.index(retained[-1] + " =") < first_move
     assert re.search(r"store i1 1, ptr %value\.owned[\w.]*", body[:first_move])
     assert re.search(r"@pcc_gc_store_root\(ptr " + slot + r", ptr null\)", body)
-    assert re.search(r"@pcc_gc_frame_enter(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.1, ptr " + slot + r"\)", body)
-    assert not re.search(r"@pcc_gc_frame_enter(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.borrowed\.1, ptr " + slot + r"\)", body)
+    assert re.search(r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.1, ptr " + slot + r"\)", body)
+    assert not re.search(r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.borrowed\.1, ptr " + slot + r"\)", body)
 
 
 class PrecomputedStoreProbe(SlotProbeCodegen):
@@ -140,7 +140,6 @@ def test_precomputed_borrowed_store_retains_before_replacing_planned_owner():
 """
     module = type_infer.infer_module(parse_and_lift(source, "slot_operand.py", "slot_operand"))
     codegen = PrecomputedStoreProbe(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     body = re.search(r"^define[^\n]*@user_slot_operand_Holder_probe\([^\n]*\{\n(.*?)^\}",
                      text, re.M | re.S)[1]

@@ -38,7 +38,10 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
     return m.group(1) if m else None
 
 
-def test_value_position_zip_uses_native_list_of_tuples():
+def test_value_position_zip_calls_the_native_zip_class():
+    # zip is pcc's own lazy class: a value-position call makes a zip object
+    # through py_obj_call, never through libpython, and no eager list of
+    # tuples is built at the call site.
     program = textwrap.dedent(
         """
         def f():
@@ -48,8 +51,9 @@ def test_value_position_zip_uses_native_list_of_tuples():
     ir = _compile_to_ll(program, "native_builtin_zip_ir", mode="on")
     body = _function_body(ir, "f")
     assert body is not None
-    assert "@py_tuple_new" in body, body
-    assert "@py_obj_getitem" in body, body
+    assert "@py_iter_adapter_type(i64 2)" in body, body
+    assert "@py_obj_call(" in body, body
+    assert "@py_zip_star(" not in body, body
     assert "cpy.builtin.zip" not in body, body
     assert "cpy.call2.zip" not in body, body
 

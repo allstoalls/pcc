@@ -1,7 +1,7 @@
 """pcc-Python owners for the no-libpython sequence-iterator surface.
 
 Replaces the pcc_capi_seqiter type + PySeqIter_New / pcc_capi_is_seqiter /
-pcc_capi_seqiter_next block of py_capi_shim.c.  The iterator object is a
+pcc_capi_seqiter_next block of the removed py_capi_shim.c.  The iterator object is a
 40-byte heap struct (header 16 + ob_type 8 + seq@24 + index@32) whose type
 is built here.
 
@@ -116,8 +116,11 @@ def pcc_capi_seqiter_next(obj) -> c_ptr:
     index: int = load_i64(obj, 32)
     item = PySequence_GetItem(seq, index)
     if ptr_is_null(item):
-        if py_err_occurred() != 0:
-            py_clear_exception()
+        # CPython's iter_iternext: IndexError or StopIteration ends the
+        # iteration; any other error from the item lookup propagates.
+        if (PyErr_ExceptionMatches(global_load_ptr("PyExc_IndexError")) != 0
+                or PyErr_ExceptionMatches(global_load_ptr("PyExc_StopIteration")) != 0):
+            PyErr_Clear()
         return null()
     store_i64(obj, 32, index + 1)
     return item

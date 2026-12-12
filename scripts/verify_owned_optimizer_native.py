@@ -49,7 +49,7 @@ MODULES = (
 EXPECTED_OUTPUT = (
     'mem2reg', 'sroa', 'instsimplify', 'simplifycfg', 'fold-two-entry-phi',
     'instcombine', 'dce', 'inline-default-and-defined',
-    'literal-defaults-and-bool-keywords', 'scalar-helpers-and-strict-bool',
+    'literal-defaults-and-bool-keywords', 'scalar-helpers-and-unconditional-strict',
     'native-keyword-arity-errors', 'live-rebinding-and-one-replacement-call',
     'owned-optimizer-native-ok',
 )
@@ -126,7 +126,7 @@ def _compile(output, archive):
             lifted, external_exports=external, derived_class_map=derived,
             contextual_host_params=context._contextual_host_params_for_module(lifted, module)))
         cg = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-        cg._strict_no_libpython = cg._prefer_native_callable_values = True
+        cg._prefer_native_callable_values = True
         cg._module_source_path, cg._target_triple, cg.module.triple = str(path), TARGET, TARGET
         cg._skip_program_main, cg._sibling_module_inits = module != ENTRY, siblings
         table = context._copy_native_module_exports(cg._native_module_exports) if context._module_uses_default_native_exports(module) else {}
@@ -136,7 +136,7 @@ def _compile(output, archive):
         cg._native_function_object_exports = context._closed_world_function_object_exports(exports, module)
         cg._native_boxed_int_functions = context._closed_world_boxed_int_functions(exports, module)
         text = str(cg.generate(typed))
-        assert pipeline._apply_python_ir_pass_pipeline(text, module_name=module, default_raw='off', strict_no_libpython=True) == text
+        assert pipeline._apply_python_ir_pass_pipeline(text, module_name=module, default_raw='off') == text
         ir_path = output / (module.replace('.', '_') + '.ll')
         ir_path.write_text(text)
         inventory = MutableModule.parse(text)

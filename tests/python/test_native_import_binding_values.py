@@ -133,16 +133,66 @@ def test_escaping_closures_see_import_bindings_on_every_gc(
     assert expected.stdout == "('module', 4)\n10 12 21\n9 6\n9\n(18, -9)\n"
     output = tmp_path / "import_bindings"
     python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
+        str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(output)], capture_output=True, text=True, timeout=20,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
         )
         assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
         assert ran.stdout == expected.stdout, f"GC{backend}"
+
+
+@pytest.mark.integration
+def test_function_local_module_values_survive_rebinding_and_collection(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    # Python reference: import binds the local name when the statement
+    # executes. A later import retrieves the same module from sys.modules.
+    (tmp_path / "helper.py").write_text(HELPER, encoding="utf-8")
+    source = tmp_path / "local_modules.py"
+    source.write_text('''import gc
+import sys
+
+
+def resolve(flag):
+    if flag:
+        import helper as mod
+    else:
+        import math as mod
+    return mod
+
+
+def make():
+    import math as local
+    before = local
+    read = lambda: local
+    import helper as local
+    return before, read
+
+
+def main():
+    first = resolve(True)
+    second = resolve(False)
+    before, read = make()
+    gc.collect()
+    print(first is sys.modules["helper"], second is sys.modules["math"])
+    print(before is second, read() is first, first.__name__, second.__name__)
+    print(read().double(5), before.sqrt(9.0))
+
+
+main()
+''', encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], text=True, capture_output=True,
+                               timeout=30, check=True)
+    binary = tmp_path / "local_modules"
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30,
+                            env=dict(os.environ, PATH=""))
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, "")
 
 
 _SPAN = SourceSpan(file="t.py", line=7, col=4, end_line=7, end_col=20)

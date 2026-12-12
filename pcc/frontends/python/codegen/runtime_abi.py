@@ -45,8 +45,9 @@ _PYOBJ = _PTR
 # Table of (return_type, [param_types], var_arg). The names and
 # signatures mirror py_runtime.h line-for-line. Whenever adding a new
 # runtime function, add the C prototype there first, then mirror here.
-# Keep every ABI signature literal at most 50 entries; move overflow to the
-# next chunk without changing aggregate entry order or duplicate semantics.
+# Group related signatures for readability. Preserve aggregate entry order
+# and duplicate semantics when moving declarations between helpers. The
+# compiler is tested with large ABI-shaped dictionary literals directly.
 def _runtime_signatures_part_0():
     return {
     # ---- GC interface ----------------------------------------------
@@ -77,12 +78,8 @@ def _runtime_signatures_part_0():
     "pcc_gc_unregister_continuation_root_node": (_VOID, [_PTR], False),
     "pcc_gc_unregister_continuation_root": (_VOID, [_PTR], False),
     "pcc_gc_trace_continuation_roots": (_I64, [], False),
-    "pcc_gc_rewrite_continuation_roots": (_I64, [], False),
-    "pcc_gc_scheduler_queue_new": (_PTR, [], False),
-    "pcc_gc_scheduler_queue_free": (_VOID, [_PTR], False),
     "pcc_gc_scheduler_queue_push": (_I64, [_PTR, _PYOBJ], False),
     "pcc_gc_scheduler_queue_pop_into": (_I64, [_PTR, _PTR], False),
-    "pcc_gc_scheduler_queue_len": (_I64, [_PTR], False),
     "pcc_gc_frame_enter": (_VOID, [_PTR, _PTR], False),
     "pcc_gc_frame_leave": (_VOID, [_PTR], False),
     "pcc_gc_frame_enter_lifo": (_VOID, [_PTR, _PTR], False),
@@ -107,17 +104,22 @@ def _runtime_signatures_part_0():
 
 def _runtime_signatures_part_1():
     return {
+    # A shared return slot: a root, uncounted on GC0 (return_lowering).
+    "pcc_gc_store_return_root": (_VOID, [_PTR, _PYOBJ], False),
     "pcc_gc_store_root_known": (_VOID, [_PTR, _PYOBJ], False),
     "pcc_gc_store_root_take_known": (_VOID, [_PTR, _PYOBJ], False),
     "pcc_gc_root_move": (_I64, [_PTR, _PTR], False),
     "pcc_gc_root_copy_borrowed_lease": (_I64, [_PTR, _PTR], False),
     "pcc_gc_root_copy_local": (_I64, [_PTR, _PTR, _I64], False),
+    # The one collector's root copies: a status, no lease token.
+    "pcc_gc_root_copy": (_I64, [_PTR, _PTR], False),
+    "pcc_gc_root_copy_borrowed": (_I64, [_PTR, _PTR], False),
+    "pcc_gc_root_copy_prepare_locked": (_I64, [_PTR, _PTR, _I64, _PTR], False),
     "pcc_gc_root_copy_lease_prepare_locked": (_I64, [_PTR, _PTR, _I64, _PTR], False),
     "pcc_gc_root_copy_lease_finish": (_VOID, [_PTR], False),
     "pcc_gc_object_is_address_pinned": (_I64, [_PYOBJ], False),
-    "pcc_gc_take_pinned_slot": (_PYOBJ, [_PTR, _I64], False),
+    "pcc_gc_take_slot": (_PYOBJ, [_PTR], False),
     "pcc_gc_immortalize": (_VOID, [_PYOBJ], False),
-    "pcc_gc_object_id": (_I64, [_PYOBJ], False),
     "py_obj_id": (_I64, [_PYOBJ], False),
     "py_sys_stream_object": (_PYOBJ, [_I64], False),
     "py_print_to_file": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -125,34 +127,13 @@ def _runtime_signatures_part_1():
     "py_call_merge_kwargs_for_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_call_require_star_iterable": (_I64, [_PYOBJ], False),
     "py_exc_handle_uncaught": (_I64, [_PYOBJ], False),
-    "pcc_gc_reset_relocation_set": (_VOID, [], False),
+    "py_obj_truthy_rooted": (_I64, [_PTR], False),
+    "py_bytes_split_full": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _I64], False),
     }
 
 
 def _runtime_signatures_part_2():
     return {
-    "pcc_gc_select_relocation_set": (_I64, [_I64], False),
-    "pcc_gc_backend4_evacuation_drain": (_I64, [_I64], False),
-    "pcc_gc_backend4_evacuation_page_drain": (_I64, [_I64], False),
-    "pcc_gc_backend4_reseed_plan_probe_config": (
-        _VOID,
-        [_I64, _I64],
-        False,
-    ),
-    "pcc_gc_backend4_reseed_plan_probe_state": (_I64, [], False),
-    "pcc_gc_backend3_remembered_scan_probe_config": (
-        _VOID,
-        [_I64],
-        False,
-    ),
-    "pcc_gc_backend4_remap_and_retire_unlocked": (_VOID, [_PTR], False),
-    "pcc_gc_backend4_remap_and_retire_stopped_world": (_I64, [], False),
-    "pcc_gc_backend4_finish_retained_page_releases": (_VOID, [_PTR], False),
-    "pcc_gc_backend4_finish_remap_retirement": (_VOID, [_PTR], False),
-    "pcc_gc_relocation_set_contains": (_I64, [_PYOBJ], False),
-    "pcc_gc_relocation_set_size": (_I64, [], False),
-    "pcc_gc_install_forwarding": (_I64, [_PYOBJ, _PYOBJ], False),
-    "pcc_gc_relocate_copy": (_PYOBJ, [_PYOBJ, _I64], False),
     "pcc_gc_backend": (_I64, [], False),
     "pcc_py_gc_minor_graph_lock": (_VOID, [], False),
     "pcc_py_gc_minor_graph_unlock": (_VOID, [], False),
@@ -163,38 +144,25 @@ def _runtime_signatures_part_2():
     "py_super_new_lookup_slots": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_eq": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_eq_value": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_obj_compare_builtin_rooted": (_I64, [_PTR, _PTR, _I64], False),
+    "py_obj_contains_builtin_rooted": (_I64, [_PTR, _PTR], False),
     "py_obj_lt": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_le": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_gt": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_ge": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_obj_richcompare": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
     # int <op> float by exact value: -1 / 0 / 1, or 2 when the float is NaN.
     "py_int_f64_cmp": (_I64, [_PYOBJ, _DOUBLE], False),
     "py_obj_hash": (_I64, [_PYOBJ], False),
     "py_instance_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
-    "pcc_gc_set_backend": (_I64, [_I64], False),
-    "pcc_gc_backend_name": (_CSTR, [_I64], False),
     "pcc_gc_telemetry": (_I64, [_I64], False),
-    "pcc_gc_telemetry_reset": (_VOID, [], False),
-    "pcc_gc_step": (_I64, [_I64], False),
-    "pcc_gc_backend4_verify_no_old_addresses": (_I64, [], False),
-    "pcc_gc_backend4_fragmentation_score": (_I64, [], False),
-    "pcc_gc_backend4_forwarding_entries": (_I64, [], False),
-    "pcc_gc_backend4_stable_id_entries": (_I64, [], False),
-    "pcc_gc_backend4_generation_barrier_score": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_entries": (_I64, [], False),
-    "pcc_gc_backend4_generation_promotion_score": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_candidate_score": (_I64, [], False),
-    "pcc_gc_backend4_evacuated_bytes": (_I64, [], False),
-    "pcc_gc_backend4_page_policy_score": (_I64, [], False),
-    "pcc_gc_backend4_large_object_defer_score": (_I64, [], False),
-    "pcc_gc_backend4_large_object_deferred_bytes": (_I64, [], False),
-    "pcc_gc_backend4_small_page_candidate_score": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_candidate_score": (_I64, [], False),
     }
 
 
 def _runtime_signatures_part_3():
     return {
+    # Additional managed signatures.
+    "pcc_py_gc_minor_graph_lock_for": (_VOID, [_I64], False),
     "py_obj_ternary_pow": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_builtin_round": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_builtin_round1": (_PYOBJ, [_PYOBJ], False),
@@ -204,74 +172,16 @@ def _runtime_signatures_part_3():
     "py_builtin_ord_at": (_I64, [_PYOBJ, _I64], False),
     "py_builtin_len": (_I64, [_PYOBJ], False),
     "py_builtin_function_publish": (_PYOBJ, [_PYOBJ, _CSTR], False),
+    "py_builtin_function_publish_in": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR, _CSTR], False),
     "py_builtin_any_all": (_I64, [_PYOBJ, _I64], False),
     "py_obj_raise_not_iterable": (_VOID, [_PYOBJ], False),
     "py_builtin_format": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_builtin_hasattr": (_I64, [_PYOBJ, _PYOBJ], False),
-    "pcc_gc_backend4_evacuation_candidate_bytes": (_I64, [], False),
-    "pcc_gc_backend4_small_page_candidate_bytes": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_candidate_bytes": (_I64, [], False),
     }
 
 
 def _runtime_signatures_part_4():
     return {
-    "pcc_gc_backend4_evacuation_candidate_zpage_bytes": (_I64, [], False),
-    "pcc_gc_backend4_small_page_candidate_zpage_bytes": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_candidate_zpage_bytes": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_page_candidate_score": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_page_candidate_bytes": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_page_dirty_cards": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_drain_batches": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_drained_entries": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_duplicate_skips": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_high_water": (_I64, [], False),
-    "pcc_gc_backend4_page_pressure_score": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_owner_fanout_high_water": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_owner_count_high_water": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_incomplete_drains": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_incomplete_batches": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_batch_capacity": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_max_batch_size": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_full_batches": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_medium_capacity": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_medium_pending": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_medium_flushes": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_medium_flushed_entries": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_medium_full_flushes": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_cross_thread_medium_flushes": (_I64, [], False),
-    "pcc_gc_backend4_store_buffer_cross_thread_medium_flushed_entries": (
-        _I64,
-        [],
-        False,
-    ),
-    "pcc_gc_backend4_remembered_set_entries": (_I64, [], False),
-    "pcc_gc_backend4_remembered_set_duplicate_skips": (_I64, [], False),
-    "pcc_gc_backend4_remembered_set_high_water": (_I64, [], False),
-    "pcc_gc_backend4_remembered_page_entries": (_I64, [], False),
-    "pcc_gc_backend4_remembered_page_slot_entries": (_I64, [], False),
-    "pcc_gc_backend4_remembered_page_high_water": (_I64, [], False),
-    "pcc_gc_backend4_remembered_page_contains_slot": (_I64, [_PTR], False),
-    "pcc_gc_backend4_remembered_page_clear_slot": (_I64, [_PTR], False),
-    "pcc_gc_backend4_zpage_contains_remembered_card": (_I64, [_PTR, _PTR], False),
-    "pcc_gc_backend4_zpage_clear_remembered_card": (_I64, [_PTR, _PTR], False),
-    "pcc_gc_backend4_zpage_count": (_I64, [], False),
-    "pcc_gc_backend4_zpage_capacity_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_fragmentation_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_large_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_used_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_allocated_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_reclaimable_gap_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_span_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_owner_offset_bytes": (_I64, [_PYOBJ], False),
-    "pcc_gc_backend4_zpage_owner_size_bytes": (_I64, [_PYOBJ], False),
-    "pcc_gc_backend4_zpage_owner_span_card": (_I64, [_PYOBJ], False),
-    "pcc_gc_backend4_zpage_owner_slot_span_card": (_I64, [_PYOBJ, _PTR], False),
-    "pcc_gc_backend4_zpage_register_owner_payload_span": (
-        _I64,
-        [_PYOBJ, _PTR, _I64],
-        False,
-    ),
     "pcc_gc_backend4_zpage_unregister_owner_payload_span": (
         _I64,
         [_PYOBJ, _PTR],
@@ -287,39 +197,6 @@ def _runtime_signatures_part_4():
 
 def _runtime_signatures_part_5():
     return {
-    "pcc_gc_backend4_zpage_fragmentation_per_mille": (_I64, [], False),
-    "pcc_gc_backend4_zpage_policy_score": (_I64, [], False),
-    "pcc_gc_backend4_zpage_remembered_slots": (_I64, [], False),
-    "pcc_gc_backend4_zpage_remembered_cards": (_I64, [], False),
-    "pcc_gc_backend4_zpage_remembered_card_ratio_per_mille": (_I64, [], False),
-    "pcc_gc_backend4_zpage_dirty_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_fragmented_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_young_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_old_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_free_pages": (_I64, [], False),
-    "pcc_gc_backend4_zpage_free_capacity_bytes": (_I64, [], False),
-    "pcc_gc_backend4_zpage_free_span_bytes": (_I64, [], False),
-    "pcc_gc_backend4_evacuation_efficiency_per_mille": (_I64, [], False),
-    "pcc_gc_backend4_fragmentation_backlog_bytes": (_I64, [], False),
-    "pcc_gc_backend4_fragmentation_policy_score": (_I64, [], False),
-    "pcc_gc_backend4_small_page_limit_bytes": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_limit_bytes": (_I64, [], False),
-    "pcc_gc_backend4_large_defer_limit_bytes": (_I64, [], False),
-    "pcc_gc_backend4_large_object_reconsiderations": (_I64, [], False),
-    "pcc_gc_backend4_young_object_count": (_I64, [], False),
-    "pcc_gc_backend4_old_object_count": (_I64, [], False),
-    "pcc_gc_backend4_young_bytes": (_I64, [], False),
-    "pcc_gc_backend4_old_bytes": (_I64, [], False),
-    "pcc_gc_backend4_small_page_object_count": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_object_count": (_I64, [], False),
-    "pcc_gc_backend4_large_page_object_count": (_I64, [], False),
-    "pcc_gc_backend4_small_page_live_bytes": (_I64, [], False),
-    "pcc_gc_backend4_medium_page_live_bytes": (_I64, [], False),
-    "pcc_gc_backend4_large_page_live_bytes": (_I64, [], False),
-    "pcc_gc_backend2_production_score": (_I64, [], False),
-    "pcc_gc_backend2_worker_buffer_score": (_I64, [], False),
-    "pcc_gc_backend3_minor_productivity_score": (_I64, [], False),
-    "pcc_gc_backend3_remembered_update_score": (_I64, [], False),
     "pcc_gc_scheduler_root_count": (_I64, [], False),
     "pcc_gc_frame_root_slot_count": (_I64, [], False),
     "pcc_gc_continuation_root_slot_count": (_I64, [], False),
@@ -379,6 +256,7 @@ def _runtime_signatures_part_6():
     "py_threading_condition_wait_vthread_timeout": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_threading_condition_wait_resume": (_I64, [_PYOBJ], False),
     "py_threading_condition_wait_cancel": (_I64, [_PYOBJ], False),
+    "py_threading_acquire_wait_cancel": (_I64, [_PYOBJ], False),
     "py_threading_condition_notify": (_I64, [_PYOBJ], False),
     "py_threading_condition_notify_all": (_I64, [_PYOBJ], False),
     "py_threading_semaphore_new": (_PYOBJ, [_I64], False),
@@ -394,17 +272,20 @@ def _runtime_signatures_part_6():
     # ---- refcount --------------------------------------------------
     "py_incref": (_VOID, [_PYOBJ], False),
     "py_decref": (_VOID, [_PYOBJ], False),
-    "pcc_py_type_of": (_I64, [_PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_7():
     return {
+    "pcc_py_type_of": (_I64, [_PYOBJ], False),
     "pcc_thread_safepoint_gate": (_VOID, [], False),
     "pcc_gc_frame_enter_mapped": (_VOID, [_PTR, _PTR], False),
     "pcc_gc_frame_leave_mapped": (_VOID, [_PTR], False),
     "pcc_gc_frame_enter_lifo_mapped": (_VOID, [_PTR, _PTR], False),
     "pcc_gc_frame_leave_lifo_mapped": (_VOID, [_PTR], False),
+    # A container literal's own fresh container, rooted while it is filled.
+    "pcc_gc_temp_root_enter_fresh": (_VOID, [_PTR, _PYOBJ], False),
+    "pcc_gc_temp_root_leave_fresh": (_VOID, [_PTR], False),
     # ---- Bool ------------------------------------------------------
     "py_bool_from_bit": (_PYOBJ, [_I32], False),
     # ---- Int (tagged + bignum) ------------------------------------
@@ -459,18 +340,21 @@ def _runtime_signatures_part_8():
     "py_float_to_i64_checked": (_I64, [_DOUBLE], False),
     "py_time_sleep": (_PYOBJ, [_PYOBJ], False),
     "py_float_to_f64": (_DOUBLE, [_PYOBJ], False),
+    "py_float_to_f64_checked": (_DOUBLE, [_PYOBJ], False),
     "py_float_value_of": (_DOUBLE, [_PYOBJ], False),
     "py_float_is_integer": (_I64, [_PYOBJ], False),
     # float.fromhex(str) -> float; may raise ValueError / OverflowError.
     "py_float_fromhex": (_PYOBJ, [_PYOBJ], False),
     "py_float_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_float_round_ndigits": (_PYOBJ, [_DOUBLE, _I64], False),
-    "py_float_format_fixed": (_PYOBJ, [_PYOBJ, _I64], False),
     }
 
 
 def _runtime_signatures_part_9():
     return {
+    "py_float_format_fixed": (_PYOBJ, [_PYOBJ, _I64], False),
+    # math.sqrt's ValueError "<prefix><repr(value)>"; returns NULL.
+    "py_raise_value_error_float": (_PYOBJ, [_CSTR, _DOUBLE], False),
     # ---- threading arguments (CPython conversion in the runtime) ----
     "py_threading_lock_acquire_args": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_threading_rlock_acquire_vthread": (_I64, [_PYOBJ], False),
@@ -613,23 +497,19 @@ def _runtime_signatures_part_12():
     "py_str_contains_codepoint": (_I64, [_PYOBJ, _I64], False),
     "py_str_eq": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_str_contains": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_str_find": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_str_rfind": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_str_find_range": (_I64, [_PYOBJ, _PYOBJ, _I64, _I64], False),
-    "py_str_rfind_range": (_I64, [_PYOBJ, _PYOBJ, _I64, _I64], False),
     }
 
 
 def _runtime_signatures_part_13():
     return {
+    "py_str_contains_item": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_str_find": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_str_rfind": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_str_find_range": (_I64, [_PYOBJ, _PYOBJ, _I64, _I64], False),
+    "py_str_rfind_range": (_I64, [_PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_str_upper": (_PYOBJ, [_PYOBJ], False),
     "py_str_lower": (_PYOBJ, [_PYOBJ], False),
     "py_str_capitalize": (_PYOBJ, [_PYOBJ], False),
-    }
-
-
-def _runtime_signatures_part_14():
-    return {
     "py_str_swapcase": (_PYOBJ, [_PYOBJ], False),
     "py_str_title": (_PYOBJ, [_PYOBJ], False),
     "py_str_casefold": (_PYOBJ, [_PYOBJ], False),
@@ -640,6 +520,13 @@ def _runtime_signatures_part_14():
     "py_str_rpartition": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_translate": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_maketrans": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    }
+
+
+def _runtime_signatures_part_14():
+    return {
+    "py_str_maketrans1": (_PYOBJ, [_PYOBJ], False),
+    "py_str_maketrans3": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_str_removeprefix": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_removesuffix": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_rjust": (_PYOBJ, [_PYOBJ, _I64, _PYOBJ], False),
@@ -758,6 +645,7 @@ def _runtime_signatures_part_16():
     "py_dict_clear": (_VOID, [_PYOBJ], False),
     "py_dict_len": (_I64, [_PYOBJ], False),
     "py_dict_entries_used": (_I64, [_PYOBJ], False),
+    "py_dict_watch_check": (_I64, [_PYOBJ, _I64], False),
     "py_dict_entry_key_at": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_dict_entry_value_at": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_dict_keys": (_PYOBJ, [_PYOBJ], False),
@@ -781,9 +669,17 @@ def _runtime_signatures_part_16():
     "py_classmethod_new": (_PYOBJ, [_PYOBJ], False),
     "py_staticmethod_new": (_PYOBJ, [_PYOBJ], False),
     "py_slice_new": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_slice_type": (_PYOBJ, [], False),
+    "py_iter_adapter_type": (_PYOBJ, [_I64], False),
+    "py_range_bound_i64": (_I64, [_PYOBJ], False),
+    "py_range_check_step": (_I64, [_I64], False),
     # ---- Set -------------------------------------------------------
     "py_set_new": (_PYOBJ, [], False),
     "py_set_from_iterable": (_PYOBJ, [_PYOBJ], False),
+    "py_set_is_frozen": (_I64, [_PYOBJ], False),
+    "py_frozenset_new": (_PYOBJ, [], False),
+    "py_frozenset_from_iterable": (_PYOBJ, [_PYOBJ], False),
+    "py_set_union": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_set_add": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_call_method_slots": (_I64, [_PTR, _I64, _PTR, _PTR, _PTR], False),
@@ -795,6 +691,7 @@ def _runtime_signatures_part_16():
     "py_set_symmetric_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_issubset": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_issuperset": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_set_isdisjoint": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_pop": (_PYOBJ, [_PYOBJ], False),
     "py_set_clear": (_VOID, [_PYOBJ], False),
     "py_set_contains": (_I64, [_PYOBJ, _PYOBJ], False),
@@ -804,14 +701,22 @@ def _runtime_signatures_part_16():
     "py_obj_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_default_sync": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_obj_call_sync": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_17():
     return {
+    "py_obj_call_sync": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    # for k, v in x.items(): the dict whose entries the loop walks, or NULL.
+    "py_dict_items_loop_source": (_PYOBJ, [_PYOBJ], False),
+    # iter(x) for ``a, b = x``: a non-iterable type raises CPython's
+    # "cannot unpack non-iterable int object".
+    "py_obj_unpack_iter": (_PYOBJ, [_PYOBJ], False),
+    # a, *b, c = x: [leading..., list of the middle, trailing...] (UNPACK_EX).
+    "py_obj_unpack_ex": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
     "py_obj_call_context_is_deferred": (_I64, [], False),
     "py_obj_call_deferred": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_obj_call_method_deferred": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_forward": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_func_call_bound_forward": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_obj_call_method1": (_PYOBJ, [_PYOBJ, _CSTR, _PYOBJ], False),
@@ -856,7 +761,10 @@ def _runtime_signatures_part_18():
     "py_weak_key_dict_set": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_weak_key_dict_len": (_I64, [_PYOBJ], False),
     "py_obj_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
+    "py_obj_getattr_with_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
     "py_obj_load_method": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR], False),
+    "py_obj_load_method_snapshot": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR, _CSTR], False),
+    "py_obj_call_method_snapshot": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_method": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_loaded_method": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _I64], False),
     "py_obj_call_method_kwargs": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -882,16 +790,17 @@ def _runtime_signatures_part_18():
     "py_obj_del_slice": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_setitem": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_setitem_i64": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
-    "py_obj_delitem": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_obj_assign_subscript": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_obj_delete_subscript": (_I64, [_PYOBJ, _PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_19():
     return {
+    "py_obj_delitem": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_obj_assign_subscript": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_len": (_I64, [_PYOBJ], False),
     "py_obj_contains": (_I64, [_PYOBJ, _PYOBJ], False),
+    # ``literal in parameter``: the container's borrowed slot, a permanent needle.
+    "py_obj_contains_borrowed": (_I64, [_PTR, _PYOBJ], False),
     "py_obj_sorted": (_PYOBJ, [_PYOBJ], False),
     "py_obj_sorted_slots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR], False),
     "py_obj_sorted_reverse_slots": (_I64, [_PTR, _PTR, _PTR, _PTR, _PTR], False),
@@ -907,9 +816,15 @@ def _runtime_signatures_part_20():
     "py_obj_index_slots": (_I64, [_PTR, _PTR], False),
     "py_obj_index_i64_slots": (_I64, [_PTR], False),
     "py_index_i64_checked_slots": (_I64, [_PTR], False),
-    "py_recursion_enter": (_I64, [], False),
-    "py_recursion_leave": (_VOID, [_I64], False),
+    "py_recursion_enter": (_I64, [_PTR, _PTR], False),
+    "py_recursion_leave": (_VOID, [_PTR, _I64], False),
+    "py_frame_push": (_VOID, [_PTR, _PTR], False),
+    "py_frame_pop": (_VOID, [_PTR], False),
+    "py_frame_code_register": (_VOID, [_PTR], False),
+    "py_sys_getframe": (_PYOBJ, [_I64], False),
     "py_sys_getrecursionlimit": (_I64, [], False),
+    "py_exc_handled_current": (_PYOBJ, [], False),
+    "py_sys_exc_info": (_PYOBJ, [], False),
     "py_recursion_depth": (_I64, [], False),
     "py_sys_setrecursionlimit": (_I64, [_I64], False),
     "py_index_i64_checked": (_I64, [_PYOBJ], False),
@@ -920,6 +835,8 @@ def _runtime_signatures_part_20():
     "py_obj_issubclass": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_is_slice": (_I64, [_PYOBJ], False),
     "py_obj_iter": (_PYOBJ, [_PYOBJ], False),
+    "py_obj_private_for_begin": (_PYOBJ, [_PYOBJ, _PTR], False),
+    "py_obj_private_for_next": (_PYOBJ, [_PTR, _PTR], False),
     "py_obj_next": (_PYOBJ, [_PYOBJ], False),
     "py_obj_iter_next": (_PYOBJ, [_PYOBJ], False),
     "py_iter_callable_new": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
@@ -941,13 +858,20 @@ def _runtime_signatures_part_20():
     "py_sys_modules": (_PYOBJ, [], False),
     "py_module_attr_set": (_I64, [_CSTR, _CSTR, _PYOBJ], False),
     "py_module_attr_get": (_PYOBJ, [_CSTR, _CSTR], False),
+    "py_module_attr_get_site": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),
     "py_module_import_star": (_I64, [_CSTR, _PYOBJ], False),
     "py_compiled_module_register_init": (_I64, [_CSTR, _PTR], False),
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
+    "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
     "py_module_attr_del": (_I64, [_CSTR, _CSTR], False),
     "py_module_attr_len": (_I64, [_CSTR], False),
+    }
+
+
+def _runtime_signatures_part_21():
+    return {
     "py_native_extension_import": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_native_extension_import_by_name": (_PYOBJ, [_CSTR], False),
     # ---- Native function objects -----------------------------------
@@ -959,11 +883,7 @@ def _runtime_signatures_part_20():
     "py_func_new_static_def": (
         _I64, [_PTR, _CSTR, _CSTR, _CSTR, _CSTR, _PYOBJ, _I64, _PTR, _PTR], False,
     ),
-    }
-
-
-def _runtime_signatures_part_21():
-    return {
+    "py_func_set_vector_entry": (_VOID, [_PYOBJ, _PTR], False),
     "py_builtin_function_value": (_PYOBJ, [_PTR, _CSTR], False),
     "py_builtin_abs_entry": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_new_bound": (_PYOBJ, [_PTR, _PYOBJ, _CSTR, _PYOBJ], False),
@@ -975,6 +895,7 @@ def _runtime_signatures_part_21():
     # ---- Native generator objects ----------------------------------
     "py_gen_frame_new": (_PYOBJ, [_I64], False),
     "py_gen_inline_frame_new": (_PYOBJ, [_I64], False),
+    "py_gen_inline_frame_new_sized": (_PYOBJ, [_I64, _I64], False),
     "py_gen_from_inline_frame": (_PYOBJ, [_PTR, _PYOBJ], False),
     "py_gen_frame_len": (_I64, [_PYOBJ], False),
     }
@@ -990,6 +911,7 @@ def _runtime_signatures_part_22():
     "py_gen_take_completed": (_PYOBJ, [_PYOBJ], False),
     "py_gen_run_may_park_sync": (_PYOBJ, [_PYOBJ], False),
     "py_gen_set_may_park": (_VOID, [_PYOBJ], False),
+    "py_gen_set_qualname": (_VOID, [_PYOBJ, _PTR], False),
     "py_gen_is_may_park": (_I64, [_PYOBJ], False),
     "py_gen_is_continuation": (_I64, [_PYOBJ], False),
     "py_gen_next": (_PYOBJ, [_PYOBJ], False),
@@ -1039,12 +961,16 @@ def _runtime_signatures_part_22():
 def _runtime_signatures_part_23():
     return {
     "py_gen_frame_take": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_gen_frame_move": (_VOID, [_PYOBJ, _I64, _PYOBJ, _I64], False),
+    "py_gen_frame_take_group": (_I64, [_PYOBJ, _I64, _I64, _PYOBJ], False),
+    "py_gen_frame_clear_group": (_I64, [_PYOBJ, _I64, _I64], False),
     # py_gen_next whose driver consumes the return: (generator, i64 *returned).
     "py_gen_next_direct": (_PYOBJ, [_PYOBJ, _PTR], False),
     "py_virtual_thread_resume_generator": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_virtual_thread_new": (_PYOBJ, [_PYOBJ], False),
     "py_virtual_thread_start": (_I64, [_PYOBJ], False),
     "py_virtual_thread_park": (_I64, [_PYOBJ], False),
+    "py_virtual_thread_wait_on_fd": (_I64, [_PYOBJ, _I64, _I64, _I64], False),
     }
 
 
@@ -1167,6 +1093,7 @@ def _runtime_signatures_part_25():
     "py_task_get_coro": (_PYOBJ, [_PYOBJ], False),
     "py_task_get_result": (_PYOBJ, [_PYOBJ], False),
     "py_task_get_waiter": (_PYOBJ, [_PYOBJ], False),
+    "py_context_check": (_I64, [_PYOBJ], False),
     "py_context_enter": (_PYOBJ, [_PYOBJ], False),
     "py_context_exit": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_format": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
@@ -1229,6 +1156,12 @@ def _runtime_signatures_part_27():
     "py_shutil_rmtree": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_tempdir_type": (_PYOBJ, [], False),
     "py_tempfile_mkdtemp_function": (_PYOBJ, [], False),
+    # tempfile.mkstemp(suffix, prefix, dir, text) and gettempdir(): NEW
+    # results; mkstemp borrows its arguments.
+    "py_tempfile_mkstemp": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_tempfile_gettempdir": (_PYOBJ, [], False),
+    # re.error (re.PatternError): NEW reference to the one class.
+    "py_re_error_type": (_PYOBJ, [], False),
     "py_file_fdopen_function": (_PYOBJ, [], False),
     "py_file_fdopen_options": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_file_close_checked": (_VOID, [_PYOBJ], False),
@@ -1248,14 +1181,14 @@ def _runtime_signatures_part_27():
     "py_re_fullmatch_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
     "py_re_search": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_re_search_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_findall_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_finditer_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_compile_method": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
     }
 
 
 def _runtime_signatures_part_28():
     return {
+    "py_re_findall_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
+    "py_re_finditer_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
+    "py_re_compile_method": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
     "py_re_compile_obj": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_re_engine_sub": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_re_engine_split": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64, _I64], False),
@@ -1339,7 +1272,7 @@ def _runtime_signatures_part_29():
 
 def _runtime_signatures_part_30():
     return {
-    # Adjacent OS chunk is full; keep every signature literal bounded.
+    # Additional OS signatures.
     "py_os_path_lexists": (_I32, [_PYOBJ], False),
     "py_current_exception": (_PYOBJ, [], False),
     "py_clear_exception": (_VOID, [], False),
@@ -1380,7 +1313,12 @@ def _runtime_signatures_part_31():
     ),
     "py_exc_append_frame_indexed": (
         _VOID,
-        [_PYOBJ, _CSTR, _CSTR, _CSTR, _CSTR, _I32],
+        [_PYOBJ, _CSTR, _CSTR, _CSTR, _CSTR, _CSTR, _I32],
+        False,
+    ),
+    "py_exc_append_frame_carets": (
+        _VOID,
+        [_PYOBJ, _CSTR, _CSTR, _CSTR, _I32, _I64],
         False,
     ),
     "py_runtime_error_if_unset": (_PYOBJ, [_CSTR, _CSTR], False),
@@ -1405,6 +1343,8 @@ def _runtime_signatures_part_31():
     "py_class_new": (_PYOBJ, [_CSTR, _PTR, _I32, _PTR, _I32], False),
     "py_class_abort_definition_slots": (_VOID, [_PTR], False),
     "py_class_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_type_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_class_metaclass_init": (_I64, [_PYOBJ], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_exception_subclass": (_VOID, [_PYOBJ], False),
@@ -1427,6 +1367,7 @@ def _runtime_signatures_part_31():
     "py_exception_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_set_slots": (_I64, [_PTR, _PTR, _PTR], False),
     "py_dict_update_slots": (_I64, [_PTR, _PTR], False),
+    "py_dict_merge_mapping_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_setdefault_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_get_default_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_class_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
@@ -1437,6 +1378,9 @@ def _runtime_signatures_part_31():
 
 def _runtime_signatures_part_32():
     return {
+    "py_obj_call_value_roots": (_I64, [_PTR, _PTR, _I64, _PTR], False),
+    "py_obj_call_loaded_method_owned_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR], False),
+    "py_obj_call_vector_borrowed_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR, _I64], False),
     "py_class_new_builtin": (_PYOBJ, [_CSTR, _PTR, _I32, _PTR, _I32], False),
     "py_class_delattr": (_I64, [_PYOBJ, _CSTR], False),
     "py_valuebox_new": (_PYOBJ, [_PYOBJ], False),
@@ -1554,16 +1498,45 @@ def _runtime_signatures_part_34():
     # py_class_new_runtime_layout(name, bases, n_bases): a class whose
     # bases are run-time values takes its instance layout from them.
     "py_class_new_runtime_layout": (_PYOBJ, [_CSTR, _PTR, _I32], False),
+    # py_class_finish_native_bases(cls) -> NEW owner of the class the
+    # statement binds: cls, or the C heap type made when a base is a C
+    # extension type.
+    "py_class_finish_native_bases": (_PYOBJ, [_PYOBJ], False),
+    # py_class_new_runtime_slots_layout(name, bases, n_bases, slot_names,
+    # n_slots, keep_dict): the same for a class declaring ``__slots__``.
+    "py_class_new_runtime_slots_layout": (
+        _PYOBJ, [_CSTR, _PTR, _I32, _PTR, _I32, _I32], False,
+    ),
     # py_super_getattr(start_cls, from_cls, receiver, name) -> NEW bound
     # attribute of ``super(from_cls, receiver)`` (descriptor protocol).
     "py_super_getattr": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _CSTR], False),
     # py_obj_pow(a, b) -> NEW: ``a ** b`` by actual operand types.
     "py_obj_pow": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    # Canonical immortal classes for both abc import spellings.
+    "py_abc_class": (_PYOBJ, [], False),
+    "py_abc_metaclass": (_PYOBJ, [], False),
+    "py_abc_module": (_PYOBJ, [], False),
+    # py_class_init_abc(cls, names, n_names, metaclass_is_abcmeta): marks
+    # the class body's abstract methods (``names`` is a C-string array) and
+    # computes ``__abstractmethods__`` for an ABCMeta-managed class; -1 on
+    # error.
+    "py_class_init_abc": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    # py_class_init_subclass(cls): calls the parent's __init_subclass__ on a
+    # class just created; -1 with its exception.
+    "py_class_init_subclass": (_I64, [_PYOBJ], False),
+    # py_typing_attr(name) -> NEW: typing's run-time ``name`` (Generic,
+    # Protocol, TypeVar) from the owned _typing module; NULL with the
+    # import's exception when the program lacks it.
+    "py_typing_attr": (_PYOBJ, [_CSTR], False),
+    # py_typing_base(name) -> BORROWED typing.Generic or typing.Protocol for
+    # a class statement's base array; the _typing module keeps it.
+    "py_typing_base": (_PYOBJ, [_CSTR], False),
     }
 
 
 def _runtime_signatures_part_35():
     return {
+    "py_obj_delete_subscript": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_cleanup_two_roots_preserving_exception": (_VOID, [_PTR, _PTR], False),
     "py_int_to_bytes": (_PYOBJ, [_PYOBJ, _I64, _PYOBJ], False),
     "py_int_to_bytes_args": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -1587,10 +1560,24 @@ def _runtime_signatures_part_35():
     "pcc_gc_metric_shard": (_I64, [], False),
     "pcc_gc_metric_pin_balance": (_I64, [], False),
     "pcc_gc_metric_allocation_count": (_I64, [], False),
-    "pcc_gc_metric_shard_reset": (_VOID, [_I64], False),
+    "pcc_gc_metric_store_count": (_I64, [], False),
     }
 
 
+
+
+def _runtime_signatures_part_36():
+    return {
+    'pcc_gc_frame_enter_local': (_VOID, [_PTR, _PTR], False),
+    'pcc_gc_frame_leave_local': (_VOID, [_PTR], False),
+    'pcc_gc_frame_enter_local_mapped': (_VOID, [_PTR, _PTR], False),
+    'pcc_gc_frame_leave_local_mapped': (_VOID, [_PTR], False),
+    'pcc_gc_frame_enter_lifo_local': (_VOID, [_PTR, _PTR], False),
+    'pcc_gc_frame_leave_lifo_local': (_VOID, [_PTR], False),
+    'pcc_gc_frame_enter_lifo_local_mapped': (_VOID, [_PTR, _PTR], False),
+    'pcc_gc_frame_leave_lifo_local_mapped': (_VOID, [_PTR], False),
+    'py_class_mark_builtin_container_subclass': (_VOID, [_PYOBJ], False),
+    }
 
 
 RUNTIME_SIGNATURES: dict[str, tuple[ir.Type, list[ir.Type], bool]] = (
@@ -1632,6 +1619,7 @@ RUNTIME_SIGNATURES.update(_runtime_signatures_part_33())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_34())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_35())
 
+RUNTIME_SIGNATURES.update(_runtime_signatures_part_36())
 _PURE_RUNTIME_ATTRS = frozenset({"readnone", "willreturn", "nounwind"})
 _READONLY_RUNTIME_ATTRS = frozenset({"readonly", "willreturn", "nounwind"})
 RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
@@ -1656,7 +1644,6 @@ RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
     # gc_backend_current() as a statement for exactly that effect, and a
     # readonly declaration let DCE delete it (frame roots then went
     # unregistered under GC1-4 when frame entry was the first GC call).
-    "pcc_gc_backend_name": _READONLY_RUNTIME_ATTRS,
     "pcc_threads_enabled": _READONLY_RUNTIME_ATTRS,
     "pcc_refcount_strategy": _READONLY_RUNTIME_ATTRS,
 }
@@ -1675,8 +1662,10 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
     "py_func_code_class_cache": _PYOBJ,
     "pcc_builtin_function_cache": _PYOBJ,
     "pcc_thread_stop_requested": _I32,
+    "pcc_gc_gray_worklist_flush_requested": _I32,
     "pcc_object_type_epoch": _I64,
     "pcc_gc_backend4_auto_step_pending": _I32,
+    "pcc_gc_list_container_mode": _I32,
 }
 
 # Raw five-GC storage is consumed only through pcc.unsafe.  Keep its
@@ -1685,88 +1674,74 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
 # extra live LLVM type objects while importing this module.
 FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
     {
-        'pcc_gc_backend4_remembered_page_incomplete',
+        "pcc_gc_deferred_free_active",
+        "pcc_gc_pressure_active",
         'pcc_builtin_function_cache_registered',
         'pcc_gc_backend0_frame_roots_enabled',
-        'pcc_gc_backend3_frame_root_scan_phase',
+        'pcc_gc_frame_registry_inactive',
         'pcc_gc_backend3_oldify_suspended',
-        'pcc_gc_backend3_remembered_overflow',
-        'pcc_gc_backend3_scheduler_root_scan_phase',
-        'pcc_gc_backend4_evacuated_bytes_count',
-        'pcc_gc_backend4_evacuation_candidate_bytes_count',
-        'pcc_gc_backend4_evacuation_candidate_zpage_bytes_count',
-        'pcc_gc_backend4_evacuation_candidates',
-        'pcc_gc_backend4_evacuation_incomplete_batches_count',
-        'pcc_gc_backend4_genzgc_store_barriers',
-        'pcc_gc_backend4_large_object_deferred_bytes_count',
-        'pcc_gc_backend4_large_object_defers',
-        'pcc_gc_backend4_large_object_reconsiderations_count',
-        'pcc_gc_backend4_medium_page_candidate_bytes_count',
-        'pcc_gc_backend4_medium_page_candidate_zpage_bytes_count',
-        'pcc_gc_backend4_medium_page_candidates',
-        'pcc_gc_backend4_remap_active',
-        'pcc_gc_backend4_selector_page_allow_large',
-        'pcc_gc_backend4_selector_page_seed_pending',
-        'pcc_gc_backend4_selector_scan_allow_large',
-        'pcc_gc_backend4_selector_scan_require_unselected',
-        'pcc_gc_backend4_selector_scan_restart',
-        'pcc_gc_backend4_remembered_set_duplicate_skips_count',
-        'pcc_gc_backend4_remembered_page_entries_count',
-        'pcc_gc_backend4_remembered_page_high_water_count',
-        'pcc_gc_backend4_remembered_page_slot_entries_count',
-        'pcc_gc_backend4_remembered_set_entries_count',
-        'pcc_gc_backend4_remembered_set_high_water_count',
-        'pcc_gc_backend4_small_page_candidate_bytes_count',
-        'pcc_gc_backend4_small_page_candidate_zpage_bytes_count',
-        'pcc_gc_backend4_small_page_candidates',
-        'pcc_gc_backend4_store_buffer_cross_thread_medium_flushed_entries_count',
-        'pcc_gc_backend4_store_buffer_cross_thread_medium_flushes_count',
-        'pcc_gc_backend4_store_buffer_drain_batches_count',
-        'pcc_gc_backend4_store_buffer_drained_entries_count',
-        'pcc_gc_backend4_store_buffer_duplicate_skips_count',
-        'pcc_gc_backend4_store_buffer_entries_count',
-        'pcc_gc_backend4_store_buffer_full_batches_count',
-        'pcc_gc_backend4_store_buffer_high_water_count',
-        'pcc_gc_backend4_store_buffer_incomplete_drains_count',
-        'pcc_gc_backend4_store_buffer_max_batch_size_count',
-        'pcc_gc_backend4_store_buffer_medium_count',
-        'pcc_gc_backend4_store_buffer_medium_flushed_entries_count',
-        'pcc_gc_backend4_store_buffer_medium_flushes_count',
-        'pcc_gc_backend4_store_buffer_medium_full_flushes_count',
-        'pcc_gc_backend4_store_buffer_owner_count_high_water_count',
-        'pcc_gc_backend4_store_buffer_owner_fanout_high_water_count',
-        'pcc_gc_backend4_young_promotions',
-        'pcc_gc_backend4_zpage_node_free_count',
+        'pcc_gc_backend4_remap_owed',
         'pcc_gc_backend_selected',
         # PCC_GC_REFCOUNT_PROVENANCE_PROBE mode and its first-miss report flag
         # (py_runtime.h:117).  Written by pcc_gc_config_ensure and the
         # refcount-prepare mirrors, read by pcc_gc_telemetry.
         'pcc_allocator_double_free_reported',
+        'pcc_allocator_double_free_audit',
         'pcc_gc_refcount_provenance_probe',
         'pcc_gc_refcount_provenance_probe_reported',
         # py_incref/py_decref's in-place update gate (backend 0, no probe,
         # single-threaded kernel), written with the backend and the probe.
         'pcc_gc_refcount_fast',
         'pcc_gc_refcount_atomic',
+        # GC0's no-op pin gate, written with pcc_gc_refcount_atomic.
+        'pcc_gc_pins_inert',
+        # A thread's unpublished tracked-count changes.
+        'pcc_tls_tracked_delta',
+        # Slot calls' inline no-op lease gate (collectors 0-3, no probe).
+        'pcc_gc_leases_inert',
+        'pcc_gc_backend4_no_refcounts',
         'pcc_gc_cms_mutator_assists',
         'pcc_gc_cms_queue_pushes',
         'pcc_gc_cms_wb_flushes',
         'pcc_gc_cms_worker_drains',
-        'pcc_gc_cms_worker_started',
         'pcc_gc_cms_worker_starts',
-        'pcc_gc_cms_worker_stop_requested',
         'pcc_gc_cms_worker_stops',
         'pcc_gc_cms_worker_traces',
-        'pcc_gc_cms_sweep_pending',
         'pcc_gc_config_initialized',
+        'pcc_gc_backend_frozen',
+        'pcc_gc_list_container_mode',
+        'pcc_gc_free_watch_used',
+        'pcc_gc_nonmoving_count_free',
+        'pcc_gc_tracking_flag_mode',
+        'pcc_gc_tracking_young_bit',
+        'pcc_gc_tracking_young_view',
+        'pcc_gc_backend0_young_collections',
+        'pcc_gc_young_log_chunk_count',
+        'pcc_gc_young_log_lost',
+        'pcc_tls_young_log_chunk',
+        'pcc_gc_full_phase',
+        'pcc_gc_full_view_active',
+        'pcc_gc_full_marking',
+        'pcc_gc_full_slice_pending',
+        'pcc_gc_full_concurrent',
+        'pcc_gc_full_worker',
+        'pcc_gc_full_worker_atexit',
+        'pcc_gc_full_worker_lifecycle',
+        'pcc_gc_full_worker_shutdown',
+        'pcc_gc_full_finished',
+        'pcc_gc_full_handover_active',
+        'pcc_gc_tracking_materialized',
         'pcc_gc_cycle_requested',
         'pcc_gc_explicit_collect_active',
         'pcc_gc_forwarding_population',
         'pcc_gc_gray_count',
-        'pcc_gc_in_auto_step',
+        'pcc_gc_gray_worklist_flush_requested',
+        'pcc_gc_gray_worklist_fallback_required',
+        'pcc_gc_alloc_stage_enabled',
+        'pcc_gc_alloc_stage_draining',
         'pcc_gc_backend4_auto_step_pending',
-        'pcc_gc_last_alloc_bytes',
         'pcc_gc_mark_active',
+        'pcc_gc_callback_candidate_pin_dirty',
         'pcc_gc_metric_load',
         'pcc_gc_metric_pause_hist0',
         'pcc_gc_metric_pause_hist1',
@@ -1782,7 +1757,6 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_minor_bytes',
         'pcc_gc_minor_collections',
         'pcc_gc_minor_heap_size',
-        'pcc_gc_next_object_id',
         'pcc_gc_object_node_free_count',
         'pcc_gc_pause',
         'pcc_gc_read_barrier_enabled',
@@ -1791,8 +1765,8 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_relocation_pin_rejects',
         'pcc_gc_root_count',
         'pcc_gc_stackmap_roots_setting',
+        'pcc_gc_stackmap_walk_state',
         'pcc_gc_stepmul',
-        'pcc_gc_trace_extension_roots_pending',
         'pcc_gc_tracked_node_pool_count',
         'py_class_attr_cache_epoch',
         'py_gc_callbacks_firing',
@@ -1809,6 +1783,35 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
 
 FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
     {
+        "pcc_gc_full_slice_us",
+        "pcc_gc_full_cycles",
+        "pcc_gc_full_slices",
+        "pcc_gc_full_candidates_found",
+        "pcc_gc_full_work_done",
+        "pcc_gc_tracked_after_full",
+        "pcc_gc_young_log_chunks",
+        "pcc_gc_full_work_due",
+        "pcc_gc_full_worker_batches",
+        "pcc_gc_full_release_head",
+        "pcc_gc_deferred_free_attempts",
+        "pcc_gc_deferred_free_enqueued",
+        "pcc_gc_deferred_free_drained",
+        "pcc_gc_deferred_free_cap_fallbacks",
+        "pcc_gc_deferred_free_peak_bytes",
+        "pcc_gc_deferred_free_active_drainers",
+        "pcc_gc_deferred_free_handed_off",
+        "pcc_gc_deferred_free_worker_drained",
+        "pcc_gc_deferred_free_local_drained",
+        "pcc_gc_deferred_free_worker_thread",
+        "pcc_gc_deferred_free_worker_count",
+        "pcc_gc_deferred_free_worker_bytes",
+        "pcc_gc_object_index_generation",
+        "pcc_gc_pressure_publications",
+        "pcc_gc_pressure_requests",
+        "pcc_gc_pressure_serviced",
+        "pcc_gc_pressure_completed",
+        "pcc_gc_pressure_deferred",
+        "pcc_gc_pressure_incomplete",
         'pcc_object_type_epoch',
         'pcc_gc_tracked_after_collect',
         'pcc_gc_backend0_subset_count',
@@ -1817,142 +1820,145 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_metric_max_pause_us',
         'pcc_gc_metric_pause_count',
         'pcc_gc_metric_pause_sum_us',
+        'pcc_gc_metric_collection_stw_count',
+        'pcc_gc_metric_collection_stw_sum_us',
+        'pcc_gc_metric_collection_stw_max_us',
+        'pcc_gc_metric_collection_stw_hist0',
+        'pcc_gc_metric_collection_stw_hist1',
+        'pcc_gc_metric_collection_stw_hist2',
+        'pcc_gc_metric_collection_stw_hist3',
+        'pcc_gc_metric_sweep_candidate_calls',
+        'pcc_gc_metric_sweep_candidate_nodes',
+        'pcc_gc_metric_sweep_candidate_work',
+        'pcc_gc_metric_sweep_candidate_sum_us',
+        'pcc_gc_metric_sweep_pass0_calls',
+        'pcc_gc_metric_sweep_pass0_nodes',
+        'pcc_gc_metric_sweep_pass0_work',
+        'pcc_gc_metric_sweep_pass0_sum_us',
+        'pcc_gc_metric_sweep_pass1_calls',
+        'pcc_gc_metric_sweep_pass1_nodes',
+        'pcc_gc_metric_sweep_pass1_work',
+        'pcc_gc_metric_sweep_pass1_sum_us',
+        'pcc_gc_metric_sweep_pass2_calls',
+        'pcc_gc_metric_sweep_pass2_nodes',
+        'pcc_gc_metric_sweep_pass2_work',
+        'pcc_gc_metric_sweep_pass2_sum_us',
+        'pcc_gc_metric_sweep_recheck_calls',
+        'pcc_gc_metric_sweep_recheck_nodes',
+        'pcc_gc_metric_sweep_recheck_work',
+        'pcc_gc_metric_sweep_recheck_sum_us',
+        'pcc_gc_metric_graph_wait_other_count',
+        'pcc_gc_metric_graph_wait_other_sum_us',
+        'pcc_gc_metric_graph_wait_other_max_us',
+        'pcc_gc_metric_graph_wait_barrier_count',
+        'pcc_gc_metric_graph_wait_barrier_sum_us',
+        'pcc_gc_metric_graph_wait_barrier_max_us',
+        'pcc_gc_metric_graph_wait_allocation_count',
+        'pcc_gc_metric_graph_wait_allocation_sum_us',
+        'pcc_gc_metric_graph_wait_allocation_max_us',
+        'pcc_gc_metric_graph_wait_store_count',
+        'pcc_gc_metric_graph_wait_store_sum_us',
+        'pcc_gc_metric_graph_wait_store_max_us',
         'pcc_builtin_function_cache_mutex_bits',
         'pcc_gc_debt_bytes',
         'pcc_gc_live_bytes',
-        'pcc_gc_tracing_marked_bytes',
         'pcc_gc_debt_threshold_override',
-        'pcc_gc_backend3_remembered_owner_allocation_limit',
         'pcc_gc_backend3_frame_root_scan_slot',
-        'pcc_gc_backend3_promotion_revision',
-        'pcc_gc_backend3_promotion_probe_pause',
-        'pcc_gc_backend3_promotion_probe_state_value',
-        'pcc_gc_backend3_remembered_scan_revision',
         'pcc_gc_backend3_scheduler_root_scan_slot',
-        'pcc_gc_backend4_deferred_recycle_pages',
-        'pcc_gc_backend4_candidate_fresh_skips_g',
-        'pcc_gc_backend4_relocation_add_refusals_g',
-        'pcc_gc_backend4_remap_epoch',
         # PCC_GC_COUNTER_UNMANAGED_REFCOUNT_OPS (py_runtime.h:116).  Written
         # by both refcount-prepare mirrors, read by pcc_gc_telemetry.
         'pcc_allocator_double_frees',
         'pcc_gc_unmanaged_refcount_ops',
-        'pcc_gc_backend4_relocation_reset_owner',
-        'pcc_gc_backend4_reseed_plan_probe_allocation_limit',
-        'pcc_gc_backend4_reseed_plan_probe_pause',
-        'pcc_gc_backend4_reseed_plan_probe_state_value',
-        'pcc_gc_backend4_reseed_page_count_owner',
-        'pcc_gc_backend4_reseed_commit_owner',
-        'pcc_gc_backend4_reseed_page_revision',
-        'pcc_gc_backend4_evacuation_find_memo_revision',
-        'pcc_gc_backend4_reseed_relocation_revision',
-        'pcc_gc_backend4_selector_page_owner',
-        'pcc_gc_backend4_selector_scan_best_score',
-        'pcc_gc_backend4_selector_scan_owner',
         'pcc_gc_table_lock_owner_token',
         'pcc_gc_table_lock_depth',
-        'pcc_gc_tracing_cycle_epoch',
-        'pcc_gc_trace_extension_roots_backend',
-        'pcc_gc_trace_extension_roots_epoch',
-        'pcc_gc_trace_cext_pending_backend',
-        'pcc_gc_trace_cext_pending_epoch',
-        'pcc_gc_tracing_finish_claim_backend',
-        'pcc_gc_tracing_finish_claim_epoch',
-        'pcc_gc_tracing_finish_commits',
-        'pcc_gc_tracing_no_candidate_commit',
-        'pcc_gc_backend4_remembered_page_index_cap',
-        'pcc_gc_backend4_remembered_page_index_count',
-        'pcc_gc_backend4_remembered_page_index_used',
-        'pcc_gc_tracing_finish_stop_epoch',
         'pcc_gc_user_finalizer_runs',
         'pcc_gc_object_list_revision',
+        'pcc_gc_page_mark_epoch_word',
         'pcc_gc_root_registry_revision',
         'pcc_gc_stack_diff_capacity',
         'pcc_gc_stack_diff_count',
         'pcc_gc_stackmap_index_count',
-        'pcc_gc_stackmap_location_base',
         'pcc_gc_foreign_lease_active',
         'pcc_gc_static_literal_low',
         'pcc_gc_static_literal_high',
+        'pcc_gc_gray_worklist_allocation_failures',
+        'pcc_gc_alloc_stage_published',
+        'pcc_gc_alloc_stage_full_drains',
     }
 )
 
 FREESTANDING_GC_PTR_GLOBALS: frozenset[str] = frozenset(
     {
+        "pcc_gc_full_state",
+        "pcc_gc_full_worker_handle",
+        "pcc_gc_young_handover_blocks",
+        "pcc_gc_deferred_free_worker_head",
+        "pcc_gc_deferred_free_head",
+        "pcc_gc_deferred_free_tail",
+        "pcc_gc_deferred_free_pending_count",
+        "pcc_gc_deferred_free_pending_bytes",
+        "pcc_gc_deferred_free_local_attempts",
+        "pcc_gc_deferred_free_local_fallbacks",
         'pcc_builtin_function_cache',
-        'pcc_gc_backend3_remembered_owner_head',
         'pcc_gc_backend3_continuation_root_scan_cursor',
         'pcc_gc_backend3_frame_root_scan_cursor',
         'pcc_gc_backend3_promotion_head',
         'pcc_gc_backend3_promotion_tail',
-        'pcc_gc_backend3_remembered_scan_cursor',
         'pcc_gc_backend3_scheduler_root_scan_cursor',
         'pcc_gc_backend3_young_head',
-        'pcc_gc_backend4_active_medium_old_page',
-        'pcc_gc_backend4_active_medium_young_page',
-        'pcc_gc_backend4_active_small_old_page',
-        'pcc_gc_backend4_active_small_young_page',
-        'pcc_gc_backend4_evacuation_page_head',
-        'pcc_gc_backend4_evacuation_find_memo_page',
-        'pcc_gc_backend4_evacuation_find_memo_node',
-        'pcc_gc_backend4_free_page_head',
-        'pcc_gc_backend4_page_head',
-        'pcc_gc_backend4_remap_pending_obj',
-        'pcc_gc_backend4_parked_head',
         'pcc_gc_backend4_reset_object_cursor',
-        'pcc_gc_backend4_reseed_page_count_cursor',
-        'pcc_gc_backend4_reseed_relocation_cursor',
-        'pcc_gc_backend4_remembered_page_head',
-        'pcc_gc_backend4_remembered_page_index_slots',
-        'pcc_gc_backend4_remembered_slots_head',
-        'pcc_gc_backend4_selector_page',
-        'pcc_gc_backend4_selector_page_cursor',
-        'pcc_gc_backend4_selector_page_seed',
-        'pcc_gc_backend4_selector_scan_best',
-        'pcc_gc_backend4_selector_scan_cursor',
-        'pcc_gc_backend4_selector_scan_page',
-        'pcc_gc_backend4_retained_page_head',
-        'pcc_gc_backend4_store_buffer_head',
-        'pcc_gc_backend4_store_buffer_medium_head',
-        'pcc_gc_backend4_zpage_head',
-        'pcc_gc_backend4_zpage_node_free_head',
-        'pcc_gc_backend4_zpage_payload_span_head',
         'pcc_gc_continuation_root_head',
-        'pcc_gc_cms_worker_handle',
         'pcc_gc_deferred_node_free_head',
-        'pcc_gc_forwarding_head',
         'pcc_gc_frame_head',
         'pcc_gc_identity_head',
         'pcc_gc_last_alloc',
-        'pcc_gc_minor_blocks',
-        'pcc_gc_minor_current',
         'pcc_gc_object_head',
         'pcc_gc_object_node_free_head',
         'pcc_gc_tracked_node_pool',
-        'pcc_gc_pending_minor_block',
         'pcc_gc_precise_stackmap_table',
-        'pcc_gc_relocate_slot_pairs_ctx',
-        'pcc_gc_relocation_set_head',
         'pcc_gc_root_slots',
         'pcc_gc_scheduler_root_head',
         'pcc_gc_stack_diff_values',
-        'pcc_gc_stackmap_index',
         'pcc_gc_trace_cursor',
-        'pcc_gc_trace_cext_pending_obj',
+        'pcc_gc_gray_published_batches',
+        'pcc_gc_gray_pending_batches',
+        'pcc_gc_alloc_stage_rings',
         'py_gc_callbacks',
         'py_gc_head',
         'pcc_gc_backend0_subset_pairs',
         'py_set_dummy',
         'py_weakref_head',
+        'py_weakref_late_head',
     }
 )
 
 FREESTANDING_GC_THREAD_LOCAL_GLOBALS: frozenset[str] = frozenset(
     {
+        "pcc_process_main_anchor",
+        "pcc_tls_young_log_unbuffered",
+        "pcc_gc_deferred_free_active",
+        "pcc_gc_deferred_free_head",
+        "pcc_gc_deferred_free_tail",
+        "pcc_gc_deferred_free_pending_count",
+        "pcc_gc_deferred_free_pending_bytes",
+        "pcc_gc_deferred_free_local_attempts",
+        "pcc_gc_deferred_free_local_fallbacks",
+        "pcc_gc_pressure_owner",
+        "pcc_gc_pressure_image_depth",
         "pcc_gc_cms_worker_current",
         'pcc_gc_frame_node_pool_counts',
         'pcc_gc_frame_node_pool_heads',
         'pcc_gc_frame_node_pool_total',
+        'pcc_gc_gray_local_batch',
+        'pcc_gc_alloc_stage_local_ring',
+        'pcc_gc_tls_alloc_debt',
+        'pcc_gc_tls_live_bytes_delta',
+        'pcc_gc_tls_alloc_pushes',
+        'pcc_gc_scheduler_root_tls_cache',
+        'pcc_gc_scheduler_root_tls_cache_count',
+        'pcc_gc_continuation_root_tls_cache',
+        'pcc_gc_continuation_root_tls_cache_count',
+        'pcc_gc_backend0_young_request',
     }
 )
 
@@ -1994,85 +2000,6 @@ def is_freestanding_gc_runtime_global(symbol: str) -> bool:
 # runtime-control boundaries such as ``pcc_gc_backend``.
 FREESTANDING_GC_READONLY_RUNTIME_IMPORTS = frozenset(
     {
-        "pcc_gc_backend4_evacuated_bytes",
-        "pcc_gc_backend4_evacuation_candidate_bytes",
-        "pcc_gc_backend4_evacuation_candidate_score",
-        "pcc_gc_backend4_evacuation_candidate_zpage_bytes",
-        "pcc_gc_backend4_evacuation_efficiency_per_mille",
-        "pcc_gc_backend4_evacuation_incomplete_batches",
-        "pcc_gc_backend4_evacuation_page_candidate_score",
-        "pcc_gc_backend4_forwarding_entries",
-        "pcc_gc_backend4_fragmentation_backlog_bytes",
-        "pcc_gc_backend4_fragmentation_policy_score",
-        "pcc_gc_backend4_fragmentation_score",
-        "pcc_gc_backend4_generation_barrier_score",
-        "pcc_gc_backend4_generation_promotion_score",
-        "pcc_gc_backend4_large_defer_limit_bytes",
-        "pcc_gc_backend4_large_object_defer_score",
-        "pcc_gc_backend4_large_object_deferred_bytes",
-        "pcc_gc_backend4_large_object_reconsiderations",
-        "pcc_gc_backend4_large_page_live_bytes",
-        "pcc_gc_backend4_large_page_object_count",
-        "pcc_gc_backend4_medium_page_candidate_bytes",
-        "pcc_gc_backend4_medium_page_candidate_score",
-        "pcc_gc_backend4_medium_page_candidate_zpage_bytes",
-        "pcc_gc_backend4_medium_page_limit_bytes",
-        "pcc_gc_backend4_medium_page_live_bytes",
-        "pcc_gc_backend4_medium_page_object_count",
-        "pcc_gc_backend4_old_bytes",
-        "pcc_gc_backend4_old_object_count",
-        "pcc_gc_backend4_page_policy_score",
-        "pcc_gc_backend4_page_pressure_score",
-        "pcc_gc_backend4_remembered_page_entries",
-        "pcc_gc_backend4_remembered_page_high_water",
-        "pcc_gc_backend4_remembered_page_slot_entries",
-        "pcc_gc_backend4_remembered_set_duplicate_skips",
-        "pcc_gc_backend4_remembered_set_entries",
-        "pcc_gc_backend4_remembered_set_high_water",
-        "pcc_gc_backend4_small_page_candidate_bytes",
-        "pcc_gc_backend4_small_page_candidate_score",
-        "pcc_gc_backend4_small_page_candidate_zpage_bytes",
-        "pcc_gc_backend4_small_page_limit_bytes",
-        "pcc_gc_backend4_small_page_live_bytes",
-        "pcc_gc_backend4_small_page_object_count",
-        "pcc_gc_backend4_stable_id_entries",
-        "pcc_gc_backend4_store_buffer_batch_capacity",
-        "pcc_gc_backend4_store_buffer_cross_thread_medium_flushed_entries",
-        "pcc_gc_backend4_store_buffer_cross_thread_medium_flushes",
-        "pcc_gc_backend4_store_buffer_drain_batches",
-        "pcc_gc_backend4_store_buffer_drained_entries",
-        "pcc_gc_backend4_store_buffer_duplicate_skips",
-        "pcc_gc_backend4_store_buffer_entries",
-        "pcc_gc_backend4_store_buffer_full_batches",
-        "pcc_gc_backend4_store_buffer_high_water",
-        "pcc_gc_backend4_store_buffer_incomplete_drains",
-        "pcc_gc_backend4_store_buffer_max_batch_size",
-        "pcc_gc_backend4_store_buffer_medium_capacity",
-        "pcc_gc_backend4_store_buffer_medium_flushed_entries",
-        "pcc_gc_backend4_store_buffer_medium_flushes",
-        "pcc_gc_backend4_store_buffer_medium_full_flushes",
-        "pcc_gc_backend4_store_buffer_medium_pending",
-        "pcc_gc_backend4_store_buffer_owner_count_high_water",
-        "pcc_gc_backend4_store_buffer_owner_fanout_high_water",
-        "pcc_gc_backend4_young_bytes",
-        "pcc_gc_backend4_young_object_count",
-        "pcc_gc_backend4_zpage_capacity_bytes",
-        "pcc_gc_backend4_zpage_count",
-        "pcc_gc_backend4_zpage_dirty_pages",
-        "pcc_gc_backend4_zpage_fragmentation_bytes",
-        "pcc_gc_backend4_zpage_fragmentation_per_mille",
-        "pcc_gc_backend4_zpage_fragmented_pages",
-        "pcc_gc_backend4_zpage_free_capacity_bytes",
-        "pcc_gc_backend4_zpage_free_pages",
-        "pcc_gc_backend4_zpage_large_pages",
-        "pcc_gc_backend4_zpage_old_pages",
-        "pcc_gc_backend4_zpage_policy_score",
-        "pcc_gc_backend4_zpage_remembered_card_ratio_per_mille",
-        "pcc_gc_backend4_zpage_remembered_cards",
-        "pcc_gc_backend4_zpage_remembered_slots",
-        "pcc_gc_backend4_zpage_used_bytes",
-        "pcc_gc_backend4_zpage_young_pages",
-        "pcc_gc_relocation_set_size",
     }
 )
 
@@ -2108,6 +2035,7 @@ def _cross_object_signatures_part_0():
     "pcc_thread_owns_stopped_world": ((), "c_int64"),
     "pcc_thread_registration_waiter_count": ((), "c_int64"),
     "pcc_thread_unregister_current": ((), "c_void"),
+    "atexit": (("c_ptr",), "c_int32"),
     "pcc_thread_start": (("c_ptr", "c_ptr", "c_ptr"), "c_int64"),
     "pcc_thread_join": (("c_ptr", "c_ptr"), "c_int64"),
     "pcc_platform_sleep_ns": (("c_int64",), "c_int64"),
@@ -2162,13 +2090,11 @@ def _cross_object_signatures_part_0():
     "pcc_gc_frame_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_frame_node_tls_pool_drain": ((), "c_void"),
     "pcc_gc_forwarding_index_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_forwarding_index_insert": (("c_ptr", "c_ptr"), "c_int64"),
     }
 
 
 def _cross_object_signatures_part_1():
     return {
-    "pcc_gc_forwarding_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_scheduler_root_list_acquire": ((), "c_void"),
     "pcc_gc_scheduler_root_list_release": ((), "c_void"),
     "pcc_thread_graph_lock_acquire": (("c_ptr",), "c_void"),
@@ -2176,65 +2102,92 @@ def _cross_object_signatures_part_1():
     "pcc_thread_graph_lock_depth": ((), "c_int64"),
     "pcc_thread_note_deferred_tripwire": ((), "c_void"),
     "pcc_thread_world_stop_epoch_held": ((), "c_int64"),
-    "pcc_gc_store_buffer_entry_forget": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_store_buffer_owner_entries": (("c_ptr",), "c_int64"),
-    "pcc_gc_tracing_discharge_debt": (("c_int64",), "c_void"),
-    "pcc_gc_tracing_debt_threshold": ((), "c_int64"),
     "pcc_gc_stackmap_roots_mode": ((), "c_int64"),
-    "pcc_gc_visit_walked_stack_roots": (("c_int64", "c_int64"), "c_int64"),
     "pcc_gc_backend0_mark_root_slot": (("c_ptr", "c_int64"), "c_void"),
     "pcc_thread_stack_high": ((), "c_int64"),
     "pcc_thread_live_count": ((), "c_int64"),
     "pcc_thread_all_stopped_at_gates": ((), "c_int64"),
-    "pcc_thread_collect_stopped_frames": (("c_ptr", "c_int64"), "c_int64"),
-    "pcc_thread_blocking_enter": (("c_ptr",), "c_int64"),
-    "pcc_thread_blocking_leave": (("c_int64",), "c_void"),
-    "pcc_dealloc_trash_pending": ((), "c_int64"),
-    "pcc_gc_forwarding_index_clear": ((), "c_void"),
-    "pcc_gc_forwarding_target_index_find": (("c_ptr",), "c_ptr"),
+    "pcc_list_native_prepare_root": (("c_ptr", "c_ptr", "c_int64"), "c_int64"),
+    "pcc_list_body_pcc_list_grow_for_mutation": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_new": (("c_int64",), "c_ptr"),
+    "pcc_list_body_py_list_from_static_items": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_from_owned_roots": (("c_ptr", "c_int64", "c_ptr"), "c_int64"),
+    "pcc_list_body_py_list_append_from_slots": (("c_ptr", "c_ptr", "c_int64"), "c_void"),
+    "pcc_list_body_py_list_append": (("c_ptr",), "c_void"),
+    "pcc_list_body_py_list_append_fresh_native_instance": (("c_ptr",), "c_void"),
+    "pcc_list_body_py_list_get": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_getitem": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_get_i64": (("c_ptr", "c_int64"), "c_int64"),
+    "pcc_list_body_py_list_get_i64_nonnegative": (("c_ptr", "c_int64"), "c_int64"),
+    "pcc_list_body_py_list_set": (("c_ptr", "c_int64"), "c_void"),
+    "pcc_list_body_py_list_get_for_frame": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_set_from_owned_root": (("c_ptr", "c_int64", "c_ptr", "c_ptr"), "c_void"),
+    "pcc_list_body_py_list_setitem": (("c_ptr", "c_int64"), "c_int64"),
+    "pcc_list_body_py_list_len": (("c_ptr",), "c_int64"),
+    "pcc_list_body_py_list_concat": (("c_ptr",), "c_ptr"),
+    "pcc_list_body_py_list_copy": (("c_ptr",), "c_ptr"),
+    "pcc_list_body_py_list_repeat": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_contains": (("c_ptr",), "c_int64"),
+    "pcc_list_body_py_list_slice": (("c_ptr",), "c_ptr"),
+    "pcc_list_body_py_list_del_slice": (("c_ptr",), "c_int64"),
+    "pcc_list_body_py_list_extend": (("c_ptr",), "c_void"),
+    "pcc_list_body_py_list_insert": (("c_ptr", "c_int64"), "c_void"),
+    "pcc_list_body_py_list_pop": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_list_body_py_list_remove": (("c_ptr",), "c_void"),
+    "pcc_list_body_py_list_clear": (("c_ptr",), "c_void"),
+    "pcc_list_body_py_list_index": (("c_ptr",), "c_int64"),
+    "pcc_list_body_py_list_index_range": (("c_ptr", "c_int64", "c_int64"), "c_int64"),
+    "pcc_list_body_py_list_count": (("c_ptr",), "c_int64"),
+    "pcc_list_body_py_list_reverse": (("c_ptr",), "c_void"),
     }
 
 
 def _cross_object_signatures_part_2():
     return {
-    "pcc_gc_forwarding_target_index_insert": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_native_frame_bind_map": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_gc_native_frame_unbind_map": (("c_ptr",), "c_void"),
+    "pcc_gc_native_frame_enter": (("c_ptr", "c_ptr", "c_int64"), "c_int64"),
+    "pcc_gc_native_frame_leave": (("c_ptr",), "c_int64"),
+    "pcc_gc_native_root_bind_range": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_gc_native_root_unbind": (("c_ptr",), "c_void"),
+    "pcc_gc_native_root_unbind_slots": (("c_ptr",), "c_void"),
+    "pcc_thread_native_root_contains": (("c_ptr",), "c_int64"),
+    "pcc_thread_visit_native_root_frames": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_resolve_root_slot_mode": (("c_ptr", "c_int64", "c_int64"), "c_ptr"),
+    "pcc_gc_resolve_borrowed_root_slot_unlocked": (("c_ptr", "c_int64"), "c_ptr"),
+    "pcc_gc_visit_native_root_frames": (("c_int64", "c_int64"), "c_int64"),
+    "pcc_gc_visit_one_native_root_frame": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_thread_collect_stopped_frames": (("c_ptr", "c_int64"), "c_int64"),
+    "pcc_thread_enable_conservative_roots": ((), "c_void"),
+    "pcc_gc_static_literal_contains": (("c_ptr",), "c_int64"),
+    "pcc_gc_pressure_note_publication": ((), "c_void"),
+    "pcc_gc_pressure_image_enter": ((), "c_void"),
+    "pcc_gc_pressure_image_leave": ((), "c_void"),
+    "pcc_gc_pressure_poll": ((), "c_int64"),
+    "pcc_gc_pressure_collection_completed": ((), "c_void"),
+    "pcc_gc_pressure_counter": (("c_int64",), "c_int64"),
+    "pcc_thread_gc_pressure_safe": ((), "c_int64"),
+    "pcc_gc_collect": (("c_int32",), "c_int64"),
+    "pcc_thread_blocking_enter": (("c_ptr",), "c_int64"),
+    "pcc_thread_blocking_leave": (("c_int64",), "c_void"),
+    "pcc_dealloc_trash_pending": ((), "c_int64"),
+    "pcc_gc_forwarding_target_index_find": (("c_ptr",), "c_ptr"),
+    }
+
+
+def _cross_object_signatures_part_3():
+    return {
     "pcc_list_grow_for_mutation": (("c_ptr", "c_int64"), "c_ptr"),
     "pcc_gc_publish_initialized": (("c_ptr",), "c_void"),
     "pcc_gc_store_ptr_plan_init": (
         ("c_ptr", "c_ptr", "c_int64"),
         "c_void",
     ),
-    "pcc_gc_backend4_retarget_mutator_payload_locked": (
-        (
-            "c_ptr",
-            "c_ptr",
-            "c_int64",
-            "c_ptr",
-            "c_int64",
-            "c_ptr",
-            "c_int64",
-        ),
-        "c_int64",
-    ),
-    "pcc_gc_forwarding_target_index_upsert": (("c_ptr", "c_ptr"), "c_int64"),
-    "pcc_gc_forwarding_target_index_remove": (("c_ptr",), "c_ptr"),
-    "pcc_gc_forwarding_target_index_clear": ((), "c_void"),
     "pcc_gc_identity_index_find": (("c_ptr",), "c_ptr"),
     "pcc_gc_identity_index_insert": (("c_ptr", "c_ptr"), "c_int64"),
     "pcc_gc_identity_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_identity_index_clear": ((), "c_void"),
     "pcc_gc_zpage_owner_index_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_zpage_owner_index_upsert": (("c_ptr", "c_ptr"), "c_int64"),
-    "pcc_gc_zpage_owner_index_plan_capacity": (("c_int64",), "c_int64"),
-    "pcc_gc_zpage_owner_index_plan_commit": (
-        ("c_ptr", "c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_zpage_owner_index_upsert_preallocated": (
-        ("c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_zpage_owner_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_config_ensure": ((), "c_int64"),
     "pcc_gc_backend": ((), "c_int64"),
     "pcc_gc_alloc": (("c_int64", "c_int32", "c_int32"), "c_ptr"),
@@ -2248,6 +2201,9 @@ def _cross_object_signatures_part_2():
     "pcc_gc_root_copy_lease": (("c_ptr", "c_ptr"), "c_int64"),
     "pcc_gc_root_move": (("c_ptr", "c_ptr"), "c_int64"),
     "pcc_gc_root_copy_borrowed_lease": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_root_copy": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_root_copy_borrowed": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_root_copy_prepare_locked": (("c_ptr", "c_ptr", "c_int64", "c_ptr"), "c_int64"),
     "pcc_gc_root_copy_lease_prepare_locked": (("c_ptr", "c_ptr", "c_int64", "c_ptr"), "c_int64"),
     "pcc_gc_root_copy_lease_finish": (("c_ptr",), "c_void"),
     "pcc_gc_object_is_address_pinned": (("c_ptr",), "c_int64"),
@@ -2257,7 +2213,6 @@ def _cross_object_signatures_part_2():
     "pcc_capi_is_type_object_value": (("c_ptr",), "c_int64"),
     "py_incref": (("c_ptr",), "c_void"),
     "py_decref": (("c_ptr",), "c_void"),
-    "pcc_gc_object_list_head": ((), "c_ptr"),
     "pcc_gc_object_set_list_head": (("c_ptr",), "c_void"),
     "pcc_gc_trace_cursor_load": ((), "c_ptr"),
     "pcc_gc_trace_cursor_store": (("c_ptr",), "c_void"),
@@ -2266,156 +2221,59 @@ def _cross_object_signatures_part_2():
     "pcc_gc_object_node_size": (("c_ptr",), "c_int64"),
     "pcc_gc_object_node_next": (("c_ptr",), "c_ptr"),
     "pcc_gc_object_node_set_next": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_object_node_minor_block": (("c_ptr",), "c_ptr"),
-    }
-
-
-def _cross_object_signatures_part_3():
-    return {
-    "pcc_gc_object_node_freeing": (("c_ptr",), "c_int64"),
-    "pcc_gc_object_node_set_freeing": (("c_ptr", "c_int64"), "c_void"),
-    "pcc_gc_object_node_prev": (("c_ptr",), "c_ptr"),
-    "pcc_gc_object_node_set_prev": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_object_node_zpage": (("c_ptr",), "c_ptr"),
-    "pcc_gc_object_node_set_zpage": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_object_node_gc_refs": (("c_ptr",), "c_int64"),
-    "pcc_gc_object_node_set_gc_refs": (("c_ptr", "c_int64"), "c_void"),
-    "pcc_gc_object_node_young_next": (("c_ptr",), "c_ptr"),
-    "pcc_gc_object_node_set_young_next": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_object_node_young_prev": (("c_ptr",), "c_ptr"),
-    "pcc_gc_object_node_set_young_prev": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_object_node_clear_promotion_state": (("c_ptr",), "c_void"),
     }
 
 
 def _cross_object_signatures_part_4():
     return {
-    "pcc_gc_backend3_promotion_unlink": (("c_ptr",), "c_void"),
-    "pcc_gc_object_node_alloc": ((), "c_ptr"),
-    "pcc_gc_object_node_prepare": ((), "c_ptr"),
-    "pcc_gc_object_node_plan_requires_prepare": ((), "c_int64"),
-    "pcc_gc_object_node_take_prepared": (("c_ptr",), "c_ptr"),
-    "pcc_gc_object_node_release": (("c_ptr",), "c_void"),
-    "pcc_gc_object_node_finish_detached": (("c_ptr",), "c_void"),
-    "pcc_gc_object_node_unlink": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_young_link_head": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_young_unlink": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_young_rebuild": ((), "c_void"),
-    "pcc_gc_object_known_size": (("c_ptr",), "c_int64"),
-    "pcc_gc_live_bytes_subtract": (("c_int64",), "c_void"),
-    "pcc_gc_forwarding_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_relocation_member_note": (("c_ptr",), "c_void"),
-    "pcc_gc_forwarding_target_exists": (("c_ptr",), "c_int64"),
-    "pcc_gc_install_forwarding_unlocked": (("c_ptr", "c_ptr"), "c_int64"),
-    "pcc_gc_forwarding_install_plan_prepare": (
-        ("c_ptr", "c_ptr"),
-        "c_ptr",
-    ),
-    "pcc_gc_install_forwarding_preallocated_unlocked": (
-        ("c_ptr", "c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_forwarding_install_plan_finish": (("c_ptr",), "c_void"),
-    "pcc_gc_forwarding_plan_index_capacity": (
-        ("c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_forwarding_plan_index_commit": (
-        ("c_int64", "c_ptr", "c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_forwarding_plan_index_insert": (
-        ("c_int64", "c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_identity_detach": (("c_ptr",), "c_ptr"),
-    "pcc_gc_identity_finish_detached": (("c_ptr",), "c_void"),
-    "pcc_gc_identity_remove": (("c_ptr",), "c_void"),
-    "pcc_gc_relocate_copy_payload": (
-        ("c_ptr", "c_ptr", "c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_relocate_copy_payload_prepared_locked": (
-        ("c_ptr", "c_ptr", "c_int64", "c_int64", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_slot_count_locked": (
-        ("c_ptr",),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_plan_prepare": (
-        ("c_int64",),
-        "c_ptr",
-    ),
-    "pcc_gc_relocation_payload_plan_validate_locked": (
-        ("c_ptr", "c_ptr", "c_int64", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_raw_snapshot_locked": (
-        ("c_ptr", "c_int64", "c_int64", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_raw_prepare": (
-        ("c_ptr",),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_raw_validate_locked": (
-        ("c_ptr", "c_ptr", "c_int64", "c_int64", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_plan_finish": (("c_ptr",), "c_void"),
-    "pcc_capi_visit_extension_module_state_roots": (
-        ("c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_cpy_handle_move_owned_ref": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_generational_oldify_supported_tag": (("c_int64",), "c_int64"),
-    "pcc_gc_generational_mark_forwarded_source_inactive": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_generational_oldify_copy": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend3_remembered_owner_list_head": ((), "c_ptr"),
-    "pcc_gc_backend3_remembered_owner_list_set_head": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_remember_owner": (("c_ptr", "c_int64"), "c_void"),
-    "pcc_gc_backend3_clear_remembered_owners": ((), "c_ptr"),
-    "pcc_gc_backend3_finish_detached_remembered_owners": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_backend3_scan_remembered_owners": (("c_int64",), "c_int64"),
-    "pcc_gc_backend3_drain_remembered_owners": (
-        ("c_int64", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_trace_referents_for_promotion": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_promotion_worklist_unlink": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_enqueue_promotion_owner": (("c_ptr",), "c_void"),
+    "pcc_gc_object_list_revision_bump": ((), "c_void"),
+    "pcc_gc_object_node_freeing": (("c_ptr",), "c_int64"),
+    "pcc_gc_object_node_set_freeing": (("c_ptr", "c_int64"), "c_void"),
+    "pcc_gc_object_node_prev": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_node_set_prev": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_gc_object_node_zpage": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_node_young_next": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_node_set_young_next": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_gc_object_node_young_prev": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_node_set_young_prev": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_gc_object_node_clear_promotion_state": (("c_ptr",), "c_void"),
+    "pcc_gc_continuation_root_list_acquire": ((), "c_void"),
+    "pcc_gc_continuation_root_list_release": ((), "c_void"),
     }
 
 
 def _cross_object_signatures_part_5():
     return {
-    "pcc_gc_relocation_member_count": (("c_ptr",), "c_int64"),
-    "pcc_gc_relocation_member_forget": (("c_ptr",), "c_void"),
-    "pcc_gc_remembered_member_note": (("c_ptr",), "c_void"),
-    "pcc_gc_remembered_member_maybe": (("c_ptr",), "c_int64"),
-    "pcc_gc_remembered_member_require": (("c_ptr",), "c_void"),
-    "pcc_gc_remembered_member_forget": (("c_ptr",), "c_void"),
-    "pcc_gc_remembered_member_clear": ((), "c_void"),
-    "pcc_gc_remembered_member_exact": ((), "c_int64"),
-    "pcc_gc_remembered_member_taint": ((), "c_void"),
-    "pcc_gc_remembered_member_head": (("c_ptr",), "c_ptr"),
-    "pcc_gc_remembered_member_set_head": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_backend3_promotion_unlink": (("c_ptr",), "c_void"),
+    "pcc_gc_object_node_is_record": (("c_ptr",), "c_int64"),
+    "pcc_gc_object_index_record_find": (("c_ptr", "c_ptr"), "c_ptr"),
+    "pcc_allocator_object_node_record_find": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_node_release": (("c_ptr",), "c_void"),
+    "pcc_gc_object_node_unlink": (("c_ptr",), "c_void"),
+    "pcc_gc_backend3_young_unlink": (("c_ptr",), "c_void"),
+    "pcc_gc_live_bytes_subtract": (("c_int64",), "c_void"),
+    "pcc_gc_forwarding_find": (("c_ptr",), "c_ptr"),
+    "pcc_gc_forwarding_target_exists": (("c_ptr",), "c_int64"),
+    "pcc_gc_identity_detach": (("c_ptr",), "c_ptr"),
+    "pcc_gc_identity_finish_detached": (("c_ptr",), "c_void"),
+    "pcc_gc_identity_remove": (("c_ptr",), "c_void"),
+    "pcc_capi_visit_extension_module_state_roots": (
+        ("c_ptr", "c_ptr"),
+        "c_void",
+    ),
+    "pcc_cpy_handle_move_owned_ref": (("c_ptr", "c_ptr"), "c_void"),
+    "pcc_gc_generational_oldify_copy": (("c_ptr",), "c_ptr"),
+    }
+
+
+def _cross_object_signatures_part_6():
+    return {
+    "pcc_gc_trace_referents_for_promotion": (("c_ptr",), "c_void"),
     "pcc_gc_managed_pointer_index_seen": (("c_ptr",), "c_int64"),
     "pcc_gc_object_index_seen": (("c_ptr",), "c_int64"),
     "pcc_gc_index_reclaim_retired": ((), "c_int64"),
     "pcc_gc_reclaim_retired_index_tables": ((), "c_int64"),
-    "pcc_gc_store_buffer_member_forget": (("c_ptr",), "c_void"),
-    "pcc_gc_backend3_promote_cext_owner_referents": (
-        ("c_ptr",),
-        "c_void",
-    ),
+    "pcc_gc_described_visit_slots_slice": (("c_ptr", "c_int64", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
     "pcc_gc_visit_object_slots_slice": (
         ("c_ptr", "c_int64", "c_int64", "c_ptr", "c_ptr", "c_ptr"),
         "c_int64",
@@ -2423,18 +2281,10 @@ def _cross_object_signatures_part_5():
     }
 
 
-def _cross_object_signatures_part_6():
+def _cross_object_signatures_part_7():
     return {
-    "pcc_gc_backend3_drain_promotion_worklist": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend3_promotion_probe_config": (
-        ("c_int64",),
-        "c_void",
-    ),
-    "pcc_gc_backend3_promotion_probe_state": ((), "c_int64"),
     "pcc_gc_generational_promote_young_if_known": (("c_ptr",), "c_void"),
+    "pcc_gc_generational_retain_closed_young": (("c_ptr",), "c_void"),
     "pcc_gc_generational_promote_owned_slot_mode": (
         ("c_ptr", "c_int64", "c_int64"),
         "c_void",
@@ -2447,219 +2297,12 @@ def _cross_object_signatures_part_6():
         ("c_ptr", "c_int64"),
         "c_void",
     ),
-    "pcc_gc_trace_mark_gray_if_known": (("c_ptr",), "c_void"),
-    "pcc_gc_trace_cext_referents_unlocked": (
-        ("c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_zpage_note_owner_promoted": (("c_ptr",), "c_void"),
-    "pcc_gc_generational_promote_frame_roots": (("c_int64",), "c_void"),
-    "pcc_gc_generational_promote_scheduler_roots": (
-        ("c_int64",),
-        "c_void",
-    ),
-    "pcc_gc_generational_promote_tls_exception_root": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_generational_step": (
-        ("c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_incremental_concurrent_step": (("c_int64",), "c_int64"),
-    "pcc_gc_precise_stack_diff_if_requested": ((), "c_void"),
-    "pcc_gc_step": (("c_int64",), "c_int64"),
-    "pcc_gc_tracing_budget_from_debt": ((), "c_int64"),
-    "pcc_gc_tracing_step_cycle": (("c_int64",), "c_int64"),
     "pcc_gc_tracing_record_pause": (
         ("c_int64", "c_int64"),
         "c_void",
     ),
-    "pcc_gc_backend4_step_remembered_roots": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_step_generation_aging": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_store_buffer_enqueue": (
-        ("c_ptr", "c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_evacuation_page_drain": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_relocate_copy_supported_tag": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_remap_heal_slot": (
-        ("c_ptr", "c_int64"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_remap_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_remap_referents": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_remap_cext_ctx_valid": (("c_ptr",), "c_int64"),
-    "pcc_gc_backend4_remap_cext_referents_unlocked": (
-        ("c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_remembered_set_retarget_slot": (
-        ("c_ptr", "c_ptr", "c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_zpage_register_owner_payload_span": (
-        ("c_ptr", "c_ptr", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_zpage_payload_span_preflight_locked": (
-        ("c_ptr", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_zpage_publish_relocation_payload_spans_locked": (
-        ("c_ptr", "c_ptr", "c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_relocation_set_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_relocation_set_add": (("c_ptr",), "c_int64"),
-    "pcc_gc_backend4_relocation_set_remove": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_owner_remembered_slots": (("c_ptr",), "c_int64"),
-    "pcc_gc_backend4_evacuation_page_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_evacuation_page_add": (("c_ptr",), "c_int64"),
-    "pcc_gc_backend4_zpage_page_for_owner": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_relocation_set_contains_page": (("c_ptr",), "c_int64"),
-    "pcc_gc_backend4_evacuation_page_remove": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_free_page_count_for_class": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_free_page_limit_for_class": (
-        ("c_int64",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_zpage_clear_reusable_state": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_cache": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_destroy": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_recycle": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_page_head": (("c_ptr",), "c_ptr"),
-    }
-
-
-def _cross_object_signatures_part_7():
-    return {
-    "pcc_gc_backend4_zpage_set_page_head": (
-        ("c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_zpage_unlink_node": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_find": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_zpage_unlink_page": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_find_owner_for_page": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_zpage_remove_payload_spans": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_remove_payload_span_base": (
-        ("c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_zpage_remove": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_detach_for_relocation": (
-        ("c_ptr",),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_finish_relocation_detach": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_backend4_source_side_table_plan_prepare": (
-        ("c_ptr",),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_source_side_table_plan_commit": (
-        ("c_ptr",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_source_side_table_plan_finish": (
-        ("c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_relocate_copy_preallocated_unlocked": (
-        ("c_ptr", "c_int64", "c_ptr", "c_ptr", "c_ptr", "c_ptr"),
-        "c_ptr",
-    ),
-    "pcc_gc_relocate_copy": (("c_ptr", "c_int64"), "c_ptr"),
-    "pcc_gc_backend4_remap_and_retire_unlocked": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_remap_and_retire_stopped_world": ((), "c_int64"),
-    "pcc_gc_backend4_finish_retained_page_releases": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_finish_remap_retirement": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_park_page": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_drain_parked_pages": ((), "c_void"),
-    "pcc_gc_backend4_note_forwarding_removed_on_page": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_backend4_zpage_note_forwarding_removed": (
-        ("c_ptr",),
-        "c_void",
-    ),
-    "pcc_gc_forwarding_list_head": ((), "c_ptr"),
-    "pcc_gc_forwarding_target_unlink": (("c_ptr",), "c_void"),
-    "pcc_gc_forwarding_unlink_main": (("c_ptr",), "c_void"),
-    "pcc_gc_forwarding_remove": (("c_ptr",), "c_void"),
-    "pcc_gc_forwarding_detach_into_finish": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_forwarding_remove_target": (("c_ptr", "c_ptr"), "c_void"),
-    "pcc_gc_relocation_retire_source_payload_for_target_death_into_finish": (
-        ("c_ptr", "c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_select_relocation_pages": (("c_int64",), "c_int64"),
-    "pcc_gc_backend4_zpage_active_page": (
+    "pcc_gc_record_collection_stw_pause": (
         ("c_int64", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_set_active_page": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_clear_active_page": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_find_reusable_page_for_gen": (
-        ("c_int64", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_find_reusable_page": (
-        ("c_ptr", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_pop_free_page": (("c_int64",), "c_ptr"),
-    "pcc_gc_backend4_zpage_reset": (
-        ("c_ptr", "c_ptr", "c_int64"),
-        "c_void",
-    ),
-    "pcc_gc_backend4_zpage_node_alloc": ((), "c_ptr"),
-    "pcc_gc_backend4_zpage_node_prepare": ((), "c_ptr"),
-    "pcc_gc_backend4_zpage_node_plan_requires_prepare": ((), "c_int64"),
-    "pcc_gc_backend4_zpage_node_take_prepared": (("c_ptr",), "c_ptr"),
-    "pcc_gc_backend4_zpage_node_release": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_link_node_preallocated": (
-        ("c_ptr",),
-        "c_int64",
-    ),
-    "pcc_gc_backend4_zpage_track_page_prepare": (
-        ("c_ptr", "c_ptr", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_track_alloc_preallocated": (
-        ("c_ptr", "c_int64", "c_ptr", "c_ptr", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_backend4_zpage_link_node": (("c_ptr",), "c_void"),
-    "pcc_gc_backend4_zpage_find_page_for_addr": (
-        ("c_ptr", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_relocation_payload_slot_pairs_dispose": (("c_ptr",), "c_void"),
-    "pcc_gc_relocation_payload_count_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
         "c_void",
     ),
     }
@@ -2667,63 +2310,22 @@ def _cross_object_signatures_part_7():
 
 def _cross_object_signatures_part_8():
     return {
-    "pcc_gc_relocation_payload_from_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_relocation_payload_to_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_relocation_payload_retire_count_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_relocation_payload_retire_collect_slot": (
-        ("c_ptr", "c_int64", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_relocation_retire_source_payload": (
-        ("c_ptr",),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_retire_source_payload_into_finish": (
+    "pcc_gc_backend4_zpage_find": (("c_ptr",), "c_ptr"),
+    "pcc_gc_backend4_zpage_remove_payload_span_base": (
         ("c_ptr", "c_ptr"),
         "c_int64",
     ),
-    "pcc_gc_relocation_finish_source_payloads": (("c_ptr",), "c_void"),
+    }
+
+
+def _cross_object_signatures_part_9():
+    return {
     "py_mem_free": (("c_ptr",), "c_void"),
-    "pcc_gc_relocation_payload_slot_pairs_prepare": (
-        ("c_ptr", "c_ptr", "c_int64"),
-        "c_ptr",
-    ),
-    "pcc_gc_relocation_payload_copy_slots": (
-        ("c_ptr", "c_ptr", "c_ptr"),
-        "c_int64",
-    ),
-    "pcc_gc_relocation_payload_retarget_continuation_root_slots": (
-        ("c_ptr", "c_ptr", "c_ptr", "c_ptr"),
-        "c_void",
-    ),
-    "pcc_gc_relocation_payload_fail": (("c_ptr",), "c_int64"),
-    "pcc_gc_relocation_payload_finish": (
-        ("c_ptr", "c_ptr", "c_int64", "c_ptr", "c_ptr", "c_ptr", "c_int64"),
-        "c_int64",
-    ),
     "py_tls_exc_get": ((), "c_ptr"),
     "py_tls_exc_set": (("c_ptr",), "c_void"),
     "pcc_gc_object_index_find": (("c_ptr",), "c_ptr"),
+    "pcc_gc_object_index_find_stable": (("c_ptr",), "c_ptr"),
     "pcc_gc_index_slot_size": ((), "c_int64"),
-    "pcc_gc_object_index_insert": (("c_ptr", "c_ptr"), "c_int64"),
-    "pcc_gc_object_index_plan_capacity": (("c_int64",), "c_int64"),
-    "pcc_gc_object_index_plan_commit": (
-        ("c_ptr", "c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_object_index_insert_preallocated": (
-        ("c_ptr", "c_ptr"),
-        "c_int64",
-    ),
     "pcc_gc_object_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_managed_pointer_index_contains": (("c_ptr",), "c_int64"),
     "pcc_gc_managed_pointer_index_insert": (("c_ptr",), "c_int64"),
@@ -2743,16 +2345,10 @@ def _cross_object_signatures_part_8():
         "c_int32",
     ),
     "pcc_gc_object_is_known_no_lock": (("c_ptr",), "c_int64"),
-    "pcc_gc_object_node_is_active": (("c_ptr",), "c_int64"),
+    "pcc_gc_object_is_known_stable": (("c_ptr",), "c_int64"),
     "pcc_gc_mark_root_gray_if_known": (("c_ptr",), "c_void"),
-    "pcc_gc_gray_count_load_acquire": ((), "c_int64"),
     "pcc_gc_gray_count_increment_acq_rel": ((), "c_void"),
     "pcc_gc_gray_count_decrement_acq_rel": ((), "c_void"),
-    "pcc_gc_gray_count_store_release": (("c_int64",), "c_void"),
-    "pcc_gc_gray_current_roots": ((), "c_void"),
-    "pcc_gc_gray_refcount_external_roots": ((), "c_void"),
-    "pcc_gc_prepare_object_list_mark": (("c_int64",), "c_void"),
-    "pcc_gc_subtract_referent_refs": (("c_ptr",), "c_void"),
     "pcc_gc_visit_object_slots": (
         ("c_ptr", "c_ptr", "c_ptr"),
         "c_int64",
@@ -2762,8 +2358,14 @@ def _cross_object_signatures_part_8():
         "c_int64",
     ),
     "pcc_gc_memoryview_refresh_owned_buffer": (("c_ptr",), "c_int64"),
+    "pcc_memoryview_free_owned_buffer": (("c_ptr",), "c_void"),
     "pcc_errno_location": ((), "c_ptr"),
     "pcc_errno_get": ((), "c_int32"),
+    }
+
+
+def _cross_object_signatures_part_10():
+    return {
     "pcc_errno_linux_c_locale_message": (("c_int32",), "c_ptr"),
     "pcc_errno_message_into": (
         ("c_int32", "c_ptr", "c_int64"),
@@ -2771,11 +2373,6 @@ def _cross_object_signatures_part_8():
     ),
     "pcc_gc_load_ptr": (("c_ptr", "c_ptr"), "c_ptr"),
     "pcc_gc_note_object_freeing": (("c_ptr",), "c_void"),
-    }
-
-
-def _cross_object_signatures_part_9():
-    return {
     "pcc_gc_trace_continuation_roots": ((), "c_int64"),
     "pcc_stop_the_world": ((), "c_int64"),
     "pcc_resume_world": ((), "c_int64"),
@@ -2807,10 +2404,6 @@ def _cross_object_signatures_part_9():
         ),
         "c_int64",
     ),
-    "pcc_gc_visit_registered_root_slots": (
-        ("c_int64", "c_int64"),
-        "c_int64",
-    ),
     "pcc_gc_root_registry_note_mutation_locked": ((), "c_void"),
     "py_decref": (("c_ptr",), "c_void"),
     "py_incref": (("c_ptr",), "c_void"),
@@ -2830,47 +2423,21 @@ def _cross_object_signatures_part_9():
     "pcc_gc_backend0_is_unreachable": (("c_ptr",), "c_int64"),
     "pcc_gc_backend0_mark_reachable": (("c_ptr",), "c_void"),
     "pcc_gc_backend0_clear_referents": (("c_ptr",), "c_void"),
-    "pcc_gc_tracing_has_sweep_candidate": ((), "c_int64"),
-    "pcc_gc_tracing_sweep_unreachable": (("c_int64",), "c_int64"),
-    "pcc_gc_trace_referents": (("c_ptr",), "c_void"),
-    "pcc_gc_begin_mark_cycle": ((), "c_void"),
-    "pcc_gc_finish_tracing_cycle": (
-        ("c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_complete_claimed_tracing_cycle": (
-        ("c_int64", "c_int64"),
-        "c_int64",
-    ),
-    "pcc_gc_tracing_cycle_epoch_advance_unlocked": ((), "c_int64"),
-    "pcc_gc_tracing_finish_claim_clear_unlocked": (
-        ("c_int64", "c_int64"),
-        "c_void",
-    ),
     "pcc_gc_config_ensure": ((), "c_int64"),
-    "pcc_gc_maybe_start_cms_worker": ((), "c_void"),
-    "pcc_gc_tracing_clear_unreachable": (("c_ptr",), "c_void"),
-    "pcc_gc_tracing_finalize_unreachable": (("c_ptr",), "c_void"),
-    "pcc_gc_tracing_recheck_reachability_after_finalizers": ((), "c_void"),
-    "pcc_gc_seed_roots": ((), "c_void"),
-    "pcc_gc_drain_all_gray_unlocked": ((), "c_int64"),
-    "pcc_gc_drain_all_gray_locked_slice": ((), "c_int64"),
+    }
+
+
+def _cross_object_signatures_part_11():
+    return {
     "pcc_refcount_forget": (("c_ptr",), "c_void"),
     "py_gc_untrack": (("c_ptr",), "c_void"),
     "py_user_del_dispatch": (("c_ptr",), "c_void"),
     "py_weakref_invalidate": (("c_ptr",), "c_void"),
-    "py_dealloc_int": (("c_ptr",), "c_void"),
-    }
-
-
-def _cross_object_signatures_part_10():
-    return {
     "py_dealloc_float": (("c_ptr",), "c_void"),
     "py_dealloc_str": (("c_ptr",), "c_void"),
     "py_dealloc_list": (("c_ptr",), "c_void"),
     "py_dealloc_tuple": (("c_ptr",), "c_void"),
-    "pcc_gc_cms_stop_worker": ((), "c_int64"),
-    "pcc_gc_is_cms_worker": ((), "c_int64"),
+    "py_dealloc_described_layout": (("c_ptr",), "c_void"),
     "py_cleanup_two_roots_preserving_exception": (("c_ptr", "c_ptr"), "c_void"),
     "py_dealloc_dict": (("c_ptr",), "c_void"),
     "py_dealloc_set": (("c_ptr",), "c_void"),
@@ -2899,18 +2466,146 @@ def _cross_object_signatures_part_10():
     # Allocator queries behind the primary tracked-object index.
     "pcc_allocator_object_side_slot": (("c_ptr", "c_int64"), "c_ptr"),
     "pcc_allocator_granule_object_slot": (("c_ptr",), "c_ptr"),
-    "pcc_gc_set_mark_color": (("c_ptr", "c_int64"), "c_void"),
     "pcc_gc_free_watch_begin": (("c_ptr", "c_ptr"), "c_void"),
     "pcc_gc_free_watch_end": (("c_ptr",), "c_int64"),
     # Stack-region sharded hot statistics owned by root operations.
     "pcc_gc_metric_shard": ((), "c_int64"),
     "pcc_gc_metric_pin_balance": ((), "c_int64"),
     "pcc_gc_metric_allocation_count": ((), "c_int64"),
-    "pcc_gc_metric_shard_reset": (("c_int64",), "c_void"),
     "pcc_gc_granule_span": (("c_ptr",), "c_ptr"),
+    # A list transaction's lock (py_list): its container lock on GC0.
+    "pcc_list_lock": (("c_ptr",), "c_void"),
+    "pcc_list_unlock": (("c_ptr",), "c_void"),
     }
 
 
+def _cross_object_signatures_part_12():
+    # Additional frame-registry and allocator ABIs.
+    return {
+    "malloc_usable_size": (("c_ptr",), "c_int64"),
+    "pcc_gc_deferred_free_counter": (("c_int64",), "c_int64"),
+    "pcc_gc_gray_worklist_unregister": ((), "c_void"),
+    "pcc_thread_is_running": ((), "c_int64"),
+    "pcc_gc_backend3_enqueue_promotion_owner": (("c_ptr",), "c_void"),
+    "py_dealloc_int": (("c_ptr",), "c_void"),
+    "pcc_gc_note_frame_enter_checked": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_allocator_object_cells_enumerate": (("c_ptr", "c_int64", "c_int64"), "c_int64"),
+    "pcc_gc_managed_pointer_index_enumerate": (("c_ptr", "c_int64", "c_int64"), "c_int64"),
+    "pcc_gc_tracked_materialize": ((), "c_int64"),
+    "pcc_gc_tracked_dematerialize": (("c_int64",), "c_void"),
+    "pcc_gc_tracking_enter_flag_mode": ((), "c_void"),
+    "pcc_gc_tracked_count_flush": ((), "c_void"),
+    # Full collection of the fused collector in bounded stops.
+    "pcc_allocator_object_cells_enumerate_slice": (
+        ("c_ptr", "c_int64", "c_int64", "c_int64", "c_ptr", "c_int64"),
+        "c_int64",
+    ),
+    "pcc_gc_managed_pointer_index_enumerate_slice": (
+        ("c_ptr", "c_int64", "c_int64", "c_int64", "c_ptr", "c_int64"),
+        "c_int64",
+    ),
+    "pcc_gc_backend0_full_abort": ((), "c_void"),
+    "pcc_gc_backend0_full_mark": (("c_ptr",), "c_void"),
+    "pcc_gc_backend0_mark_runtime_roots": ((), "c_void"),
+    "pcc_gc_young_log_note": (("c_ptr",), "c_void"),
+    "pcc_gc_young_log_thread_exit": ((), "c_void"),
+    "pcc_gc_tracked_shard_index": (("c_ptr",), "c_int64"),
+    "pcc_gc_tracked_shard_lock": (("c_int64",), "c_void"),
+    "pcc_gc_tracked_shard_unlock": (("c_int64",), "c_void"),
+    "pcc_allocator_lock_acquire": ((), "c_void"),
+    "pcc_allocator_lock_release": ((), "c_void"),
+    "pcc_thread_detach": (("c_ptr",), "c_void"),
+    # Graph-wait signatures.
+    "pcc_py_gc_minor_graph_lock_for": (("c_int64",), "c_void"),
+    "pcc_gc_record_graph_lock_wait": (("c_int64", "c_int64", "c_int64"), "c_void"),
+    "pcc_thread_graph_lock_acquire_for": (("c_ptr", "c_int64"), "c_void"),
+    # Additional graph-wait signatures.
+    }
+
+
+
+
+def _cross_object_signatures_part_13():
+    return {
+        "py_weakref_invalidate_gc0_candidates": ((), "c_int64"),
+        "py_weakref_clear_gc0_candidates": ((), "c_int64"),
+        "pcc_gc_backend0_is_weak_candidate": (("c_ptr",), "c_int64"),
+        'pcc_gc_shade_gray_atomic': (('c_ptr', 'c_int64'), 'c_void'),
+        'pcc_container_lock': (('c_ptr',), 'c_void'),
+        'pcc_container_unlock': (('c_ptr',), 'c_void'),
+        'pcc_gc_object_index_write_begin': ((), 'c_int64'),
+        'pcc_gc_object_index_write_end': (('c_int64',), 'c_void'),
+        'pcc_gc_metric_store_count': ((), 'c_int64'),
+        "pcc_gc_dealloc_typed": (("c_ptr", "c_int64"), "c_void"),
+    'pcc_gc_note_frame_leave_local': (("c_ptr",), "c_void"),
+    'pcc_thread_local_root_arena_get': ((), 'c_ptr'),
+    'pcc_thread_local_root_arena_set': (('c_ptr',), 'c_void'),
+    'pcc_thread_local_root_slots_stopped': ((), 'c_int64'),
+    'pcc_gc_local_frame_find': (('c_ptr', 'c_ptr', 'c_int64'), 'c_ptr'),
+    'pcc_gc_local_frame_take': (('c_ptr',), 'c_ptr'),
+    'pcc_gc_local_frame_enter': (('c_ptr', 'c_ptr', 'c_int64', 'c_int64', 'c_int64'), 'c_int64'),
+    'pcc_gc_local_frame_leave': (('c_ptr', 'c_int64'), 'c_int64'),
+    'pcc_gc_local_frame_contains': (('c_ptr', 'c_ptr'), 'c_int64'),
+    'pcc_gc_local_frame_visit_stopped': (('c_ptr', 'c_ptr', 'c_ptr', 'c_int64'), 'c_int64'),
+    'pcc_gc_local_frame_slot_count': (('c_ptr',), 'c_int64'),
+    'pcc_gc_local_frame_destroy': (('c_ptr',), 'c_void'),
+    'pcc_gc_note_frame_enter_local_checked': (('c_ptr', 'c_ptr'), 'c_int64'),
+    'pcc_gc_frame_enter_local_mode': (('c_ptr', 'c_ptr', 'c_int64'), 'c_void'),
+    'pcc_gc_frame_leave_local_mode': (('c_ptr', 'c_int64'), 'c_void'),
+    'pcc_gc_frame_enter_local': (('c_ptr', 'c_ptr'), 'c_void'),
+    'pcc_gc_frame_leave_local': (('c_ptr',), 'c_void'),
+    'pcc_gc_frame_enter_local_mapped': (('c_ptr', 'c_ptr'), 'c_void'),
+    'pcc_gc_frame_leave_local_mapped': (('c_ptr',), 'c_void'),
+    'pcc_gc_frame_enter_lifo_local': (('c_ptr', 'c_ptr'), 'c_void'),
+    'pcc_gc_frame_leave_lifo_local': (('c_ptr',), 'c_void'),
+    'pcc_gc_frame_enter_lifo_local_mapped': (('c_ptr', 'c_ptr'), 'c_void'),
+    'pcc_gc_frame_leave_lifo_local_mapped': (('c_ptr',), 'c_void'),
+    }
+
+
+def _cross_object_signatures_part_14():
+    return {
+    "pcc_gc_page_mark_test": (("c_ptr",), "c_int64"),
+    "pcc_gc_object_is_black": (("c_ptr", "c_int64"), "c_int64"),
+    "pcc_gc_page_mark_set": (("c_ptr",), "c_int64"),
+    "pcc_allocator_object_cell_span": (("c_ptr",), "c_ptr"),
+    "pcc_allocator_object_cell_number": (("c_ptr", "c_ptr"), "c_int64"),
+    "pcc_allocator_record_span_page": (("c_ptr",), "c_ptr"),
+    "pcc_allocator_record_span_mark_words": (("c_ptr",), "c_int64"),
+        "pcc_gc_alloc_stage_drain_locked": ((), "c_int64"),
+        "pcc_gc_alloc_stage_thread_exit": ((), "c_void"),
+    }
+
+
+def _cross_object_signatures_part_15():
+    return {
+    "pcc_process_main_boundary": ((), "c_ptr"),
+    "pcc_process_call_main": (("c_ptr", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
+    # GC4 evacuates object slabs (freestanding_gc_relocation_selector).
+    # Allocation debt is published per thread in batches.
+    # Live bytes are published per thread in batches.
+    "pcc_gc_live_bytes_note": (("c_int64",), "c_void"),
+    "pcc_gc_live_bytes_flush": ((), "c_void"),
+    # A registered thread keeps its exception root until it unregisters.
+    "py_tls_exc_retire_root": ((), "c_void"),
+    # A started thread keeps emptied scheduler-root nodes until it exits.
+    "pcc_gc_scheduler_root_tls_cache_drain": ((), "c_void"),
+    "pcc_thread_exit_unregisters": ((), "c_int64"),
+    # A count-free mark's finish lists its candidates for the sweep.
+    # Its sweep clears a candidate whose weak refs are already settled.
+    # Collectors run finalizers and weak callbacks with the world running.
+    "pcc_thread_world_release_held": ((), "c_int64"),
+    "pcc_thread_world_reacquire_held": (("c_int64",), "c_void"),
+    "py_user_del_pending": (("c_ptr",), "c_int64"),
+    "py_gen_finalize_pending": (("c_ptr",), "c_int64"),
+    # Extension objects' tp_finalize runs in that same window.
+    "pcc_capi_cext_finalize_pending": (("c_ptr",), "c_int64"),
+    "pcc_capi_finalize_cext_object": (("c_ptr",), "c_int64"),
+    "py_weakref_queue_gc0_batch": (("c_ptr", "c_ptr", "c_int64"), "c_int64"),
+    "py_weakref_run_queued_callbacks": (("c_ptr", "c_int64"), "c_void"),
+    # The concurrent sweep hands the graph lock to a queued mutator at once.
+    # A mark's finish reads a walked record's bit through its span and cell.
+    }
 
 
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES: dict[
@@ -2926,8 +2621,13 @@ FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_7()
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_8())
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_9())
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_10())
+FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_11())
+FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_12())
 
 
+FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_13())
+FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_14())
+FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_15())
 def is_freestanding_gc_cross_object_runtime_import(
     symbol: str, parameters_source: str, return_source: str
 ) -> bool:
@@ -2949,7 +2649,9 @@ def is_freestanding_gc_cross_object_runtime_import(
 RUNTIME_MUTABLE_GLOBALS = frozenset(
     {
         "pcc_thread_stop_requested",
+        "pcc_gc_gray_worklist_flush_requested",
         "pcc_gc_backend4_auto_step_pending",
+        "pcc_gc_list_container_mode",
         "py_func_code_class_cache",
         "pcc_builtin_function_cache",
     }

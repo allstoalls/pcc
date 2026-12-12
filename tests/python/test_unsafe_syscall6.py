@@ -3,8 +3,8 @@
 The intrinsic is the musl ``arch/x86_64/syscall_arch.h`` ``__syscall6``
 ABI as one fixed inline-asm shape: ``rax``=nr, args in
 ``rdi/rsi/rdx/r10/r8/r9``, ``rcx/r11/memory`` clobbered, raw return in
-``rax``.  Linux x86_64 only; Darwin raw syscalls are unsupported by
-policy (macOS code keeps named libSystem externs).
+``rax``; Linux AArch64 lowers it to ``svc #0``. Darwin raw syscalls are
+unsupported by policy (macOS code keeps named libSystem externs).
 
 Covers on the host:
 - the exact inline-asm IR shape the llvm_capi builder emits;
@@ -18,6 +18,7 @@ Real-machine execution is proven by the docker differential in
 """
 from __future__ import annotations
 
+import re
 import sys
 import textwrap
 
@@ -78,16 +79,29 @@ def test_syscall6_lowers_to_x86_64_linux_syscall_sequence():
     for needle in (
         "mov rax, 1",
         "mov rdi, 1",
-        "mov rsi, QWORD PTR",
         "mov rdx, 16",
         "mov r10, 0",
         "mov r8, 0",
         "mov r9, 0",
     ):
         assert needle in body, f"missing {needle!r} before syscall:\n{asm}"
-    # the raw return value must come back out of rax into the dest slot.
-    after = asm[asm.index("  syscall") :]
-    assert "], rax" in after, f"missing rax spill after syscall:\n{asm}"
+    # rsi carries the message address: loaded directly, from the register
+    # its lea produced, or from the stack slot that holds it.
+    rsi = re.search(r"^  (?:mov|lea) rsi, (.+)$", body, re.M)
+    assert rsi is not None, f"missing rsi load before syscall:\n{asm}"
+    source = rsi.group(1)
+    assert (
+        "pcc_syscall6_msg[rip]" in source
+        or source.startswith("QWORD PTR [")
+        or re.search(r"^  lea " + re.escape(source) + r", pcc_syscall6_msg\[rip\]$", body, re.M)
+    ), f"rsi does not carry the message address:\n{asm}"
+    # The raw return value is consumed from rax before anything else
+    # writes it: a spill to the destination slot or the i32 truncation.
+    after = [
+        line.strip() for line in asm[asm.index("  syscall") :].splitlines()[1:]
+        if line.strip() and not line.strip().endswith(":")
+    ]
+    assert re.search(r", (rax|eax)$", after[0]), f"syscall result not read from rax:\n{asm}"
 
 
 def test_syscall6_fails_closed_on_the_aarch64_self_backend():
@@ -111,10 +125,16 @@ def test_other_inline_asm_shapes_fail_closed_in_the_parser():
         emit_self_asm(ir_text)
 
 
-def test_syscall6_frontend_policy_matches_the_target(tmp_path):
-    """Darwin (and any non-linux-x86_64 host) must reject the intrinsic."""
-    import platform
-
+@pytest.mark.parametrize(
+    "triple, instruction",
+    [
+        ("x86_64-unknown-linux-gnu", "syscall"),
+        ("aarch64-unknown-linux-gnu", "svc #0"),
+        ("arm64-apple-darwin", None),
+    ],
+)
+def test_syscall6_frontend_policy_matches_the_target(tmp_path, triple, instruction):
+    """Linux x86_64 and AArch64 lower the intrinsic; Darwin rejects it."""
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "syscall6_policy.py"
@@ -134,17 +154,16 @@ def test_syscall6_frontend_policy_matches_the_target(tmp_path):
         ).lstrip(),
         encoding="utf-8",
     )
-    host_is_linux_x86_64 = sys.platform.startswith("linux") and platform.machine() in (
-        "x86_64",
-        "amd64",
-    )
-    if host_is_linux_x86_64:
+    if instruction is not None:
         compile_python(
-            str(src), str(out), emit_llvm_only=True, libpython_mode="off",
+            str(src), str(out), emit_llvm_only=True, target_triple=triple,
         )
-        assert 'asm sideeffect "syscall"' in out.read_text(encoding="utf-8")
+        assert f'asm sideeffect "{instruction}"' in out.read_text(encoding="utf-8")
     else:
-        with pytest.raises(NotImplementedError, match="Linux x86_64 only"):
+        with pytest.raises(
+            NotImplementedError,
+            match="requires Linux x86_64 or AArch64; Darwin raw syscalls are unsupported",
+        ):
             compile_python(
-                str(src), str(out), emit_llvm_only=True, libpython_mode="off",
+                str(src), str(out), emit_llvm_only=True, target_triple=triple,
             )

@@ -3,7 +3,8 @@
 This module intentionally covers the object model used by pcc's
 no-libpython path: coroutine driving, futures/tasks, events, queues,
 streams, and protocol/transport base classes. The TCP stream support is
-blocking and deliberately small; it exists so native no-libpython programs can
+deliberately small: a read that finds no data waits for readability on the
+event loop, and writes block. It exists so native no-libpython programs can
 serve simple stream workloads without falling back to CPython.
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ _tcp_listen: "extern" = extern("py_asyncio_tcp_listen", (c_ptr, c_ptr, c_int64),
 _tcp_accept: "extern" = extern("py_asyncio_tcp_accept", (c_ptr,), c_obj)
 _tcp_connect: "extern" = extern("py_asyncio_tcp_connect", (c_ptr, c_ptr), c_obj)
 _fd_recv: "extern" = extern("py_asyncio_fd_recv", (c_ptr, c_int64), c_obj)
+_fd_readable: "extern" = extern("py_asyncio_fd_readable", (c_ptr,), c_int64)
 _fd_send_all: "extern" = extern("py_asyncio_fd_send_all", (c_ptr, c_ptr), c_int64)
 _fd_relay: "extern" = extern("py_asyncio_fd_relay", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 _fd_relay_step: "extern" = extern("py_asyncio_fd_relay_step", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_obj)
@@ -44,8 +46,10 @@ class CancelledError(BaseException):
     pass
 
 
-class TimeoutError(Exception):
-    pass
+# Since Python 3.11 asyncio.TimeoutError is the builtin TimeoutError, so
+# ``except TimeoutError`` catches a wait_for timeout. The global is unbound
+# while the right-hand side runs, so the name reads the builtin.
+TimeoutError = TimeoutError
 
 
 class IncompleteReadError(EOFError):
@@ -61,7 +65,9 @@ class LimitOverrunError(Exception):
         self.consumed = consumed
 
 
-_TASKS = []
+# Private strong identity registry in creation order. Using integer identity
+# keys avoids Task subclasses' user-defined equality/hash during lifecycle.
+_TASKS = {}
 _LOOP_BOX = [None]
 _RUNNING_LOOP_BOX = [None]
 _SERVERS = []
@@ -78,6 +84,23 @@ def _is_none(value):
     if is_tagged_int(value):
         return False
     return load_i32(value, 8) == 0
+
+
+def _is_coroutine(value):
+    # 20 is PY_TYPE_COROUTINE, the type tag of a native coroutine object.
+    if ptr_is_null(value) or is_tagged_int(value):
+        return False
+    return load_i32(value, 8) == 20
+
+
+# A stream read step returns this when its fd has no data yet.
+_WOULD_BLOCK = object()
+
+
+def _reader_ready(loop, fd, future):
+    loop.remove_reader(fd)
+    if not future.done():
+        future.set_result(None)
 
 
 def _bytes_find(data, needle):
@@ -228,7 +251,7 @@ class Task(Future):
         self._cancel_message = None
         self._cancel_count = 0
         self._queued = False
-        _TASKS.append(self)
+        _TASKS[id(self)] = self
         if eager_start and self._loop.is_running():
             self._step()
         else:
@@ -292,8 +315,7 @@ class Task(Future):
         self._waiter = None
         self._coro = None
         self._pending_error = None
-        if self in _TASKS:
-            _TASKS.remove(self)
+        _TASKS.pop(id(self), None)
         self._run_callbacks()
 
     def _step(self):
@@ -825,48 +847,99 @@ class StreamReader:
             self._buffer.extend(data)
         return data
 
-    def read(self, n=-1):
+    def _readable(self):
+        # True when the next _fill_once returns at once: data, end of
+        # stream, an error to raise, or no transport to read.
+        fd = self._fd()
+        if _is_none(fd) or self._eof:
+            return True
+        return _fd_readable(fd) != 0
+
+    def _wait_readable(self):
+        loop = _RUNNING_LOOP_BOX[0]
+        if loop is None:
+            loop = get_event_loop()
+        fd = self._fd()
+        future = loop.create_future()
+        loop.add_reader(fd, _reader_ready, loop, fd, future)
+        return future
+
+    def _complete(self, step, argument):
+        # The fast path completes at once. A read that finds no data waits
+        # for readability on the event loop, not the thread, so the task
+        # that would send the data can run.
+        result = step(argument)
+        if result is _WOULD_BLOCK:
+            return self._complete_when_readable(step, argument)
+        return _completed_future(result)
+
+    async def _complete_when_readable(self, step, argument):
+        result = _WOULD_BLOCK
+        while result is _WOULD_BLOCK:
+            await self._wait_readable()
+            result = step(argument)
+        return result
+
+    def _read_step(self, n):
         if self._exception is not None:
             raise self._exception
         if len(self._buffer) == 0 and not self._eof:
+            if not self._readable():
+                return _WOULD_BLOCK
             size = n
             if size is None or size <= 0:
                 size = 65536
             self._fill_once(size)
-        return _completed_future(self._buffer.take(n))
+        return self._buffer.take(n)
 
-    def readexactly(self, n):
+    def _readexactly_step(self, n):
         if self._exception is not None:
             raise self._exception
         while len(self._buffer) < n and not self._eof:
+            if not self._readable():
+                return _WOULD_BLOCK
             self._fill_once(n - len(self._buffer))
         data = self._buffer.take(n)
         if len(data) < n:
             raise IncompleteReadError(data, n)
-        return _completed_future(data)
+        return data
+
+    def _read_w_step(self, n):
+        if self._exception is not None:
+            raise self._exception
+        while len(self._buffer) < n and not self._eof:
+            if not self._readable():
+                return _WOULD_BLOCK
+            self._fill_once(n - len(self._buffer))
+        return self._buffer.take(n)
+
+    def _readuntil_step(self, separator):
+        if self._exception is not None:
+            raise self._exception
+        while _bytes_find(self._buffer._data, separator) < 0 and not self._eof:
+            if not self._readable():
+                return _WOULD_BLOCK
+            self._fill_once(4096)
+        return self._buffer.take_until(separator)
+
+    def read(self, n=-1):
+        return self._complete(self._read_step, n)
+
+    def readexactly(self, n):
+        return self._complete(self._readexactly_step, n)
 
     def read_n(self, n):
         return self.readexactly(n)
 
     def read_w(self, n):
-        if self._exception is not None:
-            raise self._exception
-        while len(self._buffer) < n and not self._eof:
-            data = self._fill_once(n - len(self._buffer))
-            if len(data) == 0:
-                break
-        return _completed_future(self._buffer.take(n))
+        return self._complete(self._read_w_step, n)
 
     def rollback(self, data):
         self._buffer.prepend(data)
         return None
 
     def readuntil(self, separator=b"\n"):
-        if self._exception is not None:
-            raise self._exception
-        while _bytes_find(self._buffer._data, separator) < 0 and not self._eof:
-            self._fill_once(4096)
-        return _completed_future(self._buffer.take_until(separator))
+        return self._complete(self._readuntil_step, separator)
 
     def read_until(self, separator=b"\n"):
         return self.readuntil(separator)
@@ -1222,6 +1295,8 @@ class _Loop:
         self._timer_sequence = 0
         self._exception_handler = None
         self._task_factory = None
+        # fd -> _Handle of add_reader, polled once per loop iteration.
+        self._readers = {}
 
     def create_future(self):
         return Future(loop=self)
@@ -1265,7 +1340,7 @@ class _Loop:
             delay = 0.001
             if self._timers:
                 delay = max(0.0, self._timers[0][0] - now)
-                if _SERVERS or _ACTIVE_RELAYS:
+                if _SERVERS or _ACTIVE_RELAYS or self._readers:
                     delay = min(delay, 0.001)
             if delay > 0:
                 _time.sleep(delay)
@@ -1274,6 +1349,12 @@ class _Loop:
             record = _heappop(self._timers)
             if not record[2].cancelled():
                 self._ready.append(record[2])
+        if self._readers:
+            # Level-triggered, as a selector loop: a reader whose fd still
+            # has data after its callback is scheduled again next pass.
+            for fd, handle in list(self._readers.items()):
+                if _fd_readable(fd) != 0:
+                    self._ready.append(handle)
         ready = self._ready
         self._ready = []
         for handle in ready:
@@ -1311,6 +1392,7 @@ class _Loop:
         self._closed = True
         self._ready = []
         self._timers = []
+        self._readers = {}
 
     def is_closed(self):
         return self._closed
@@ -1354,10 +1436,16 @@ class _Loop:
                 raise error
 
     def add_reader(self, fd, callback, *args):
-        raise NotImplementedError('reader callbacks require the native I/O adapter')
+        if self._closed:
+            raise RuntimeError('event loop is closed')
+        if not isinstance(fd, int):
+            fd = fd.fileno()
+        self._readers[fd] = _Handle(callback, args, None)
 
     def remove_reader(self, fd):
-        return False
+        if not isinstance(fd, int):
+            fd = fd.fileno()
+        return self._readers.pop(fd, None) is not None
 
     def run_in_executor(self, executor, fn, *args):
         raise NotImplementedError('executor integration is not implemented')
@@ -1399,8 +1487,10 @@ class _Server:
         reader.set_transport(transport)
         writer = StreamWriter(transport, None, reader, self._loop)
         result = self._handler(reader, writer)
-        if not _is_none(result):
-            _py_await(result)
+        # As asyncio.start_server: a coroutine callback runs as a Task, so
+        # it can wait on its streams while the loop serves other work.
+        if _is_coroutine(result):
+            self._loop.create_task(result)
         return True
 
 
@@ -1446,7 +1536,7 @@ def run(awaitable, *, debug=None, loop_factory=None):
     try:
         return loop.run_until_complete(awaitable)
     finally:
-        pending = [task for task in _TASKS if task.get_loop() is loop and not task.done()]
+        pending = [task for task in _TASKS.values() if task.get_loop() is loop and not task.done()]
         for task in pending:
             task.cancel()
         for task in pending:
@@ -1503,7 +1593,7 @@ def create_task(coro, *, name=None, context=None, eager_start=False):
 def all_tasks(loop=None):
     if loop is None:
         loop = get_running_loop()
-    return set(task for task in _TASKS if task.get_loop() is loop and not task.done())
+    return set(task for task in _TASKS.values() if task.get_loop() is loop and not task.done())
 
 
 def current_task(loop=None):

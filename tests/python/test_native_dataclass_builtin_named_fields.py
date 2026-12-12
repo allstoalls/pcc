@@ -48,8 +48,8 @@ main()
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / "records"
     python_program_compiler(str(source), str(output), backend="self",
-                            libpython_mode="off", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+                            runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         ran = subprocess.run([str(output)], capture_output=True, text=True, timeout=10,
                              env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"

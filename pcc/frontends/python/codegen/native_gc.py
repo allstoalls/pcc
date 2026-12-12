@@ -26,6 +26,7 @@ class NativeGcLoweringMixin:
             "gc." + attr.name,
             expr.args,
             expr.kwargs,
+            expr,
         )
 
     def _emit_native_gc_callbacks_method(self, expr: Call) -> Optional[ir.Value]:
@@ -57,6 +58,7 @@ class NativeGcLoweringMixin:
         kind: str,
         args: tuple[Expr, ...],
         kwargs: tuple[tuple[str, Expr], ...],
+        expr: Optional[Expr] = None,
     ) -> Optional[ir.Value]:
         if kwargs:
             return None
@@ -128,11 +130,11 @@ class NativeGcLoweringMixin:
                 name=self._fresh("gc.is_finalized"),
             )
         if kind == "gc.get_count" and not args:
-            return self._emit_gc_i64_3tuple("py_gc_get_count")
+            return self._emit_gc_i64_3tuple("py_gc_get_count", expr)
         if kind == "gc.get_threshold" and not args:
-            return self._emit_gc_i64_3tuple("py_gc_get_threshold")
+            return self._emit_gc_i64_3tuple("py_gc_get_threshold", expr)
         if kind == "gc.get_stats" and not args:
-            return self._emit_gc_stats()
+            return self._emit_gc_stats(expr)
         if kind == "gc.freeze" and not args:
             self.builder.call(self.runtime["py_gc_freeze"], [])
             return self._emit_none_literal()
@@ -201,7 +203,43 @@ class NativeGcLoweringMixin:
             return self._emit_none_literal()
         return None
 
-    def _emit_gc_i64_3tuple(self, helper_name: str) -> ir.Value:
+    def _emit_gc_built_result(self, expr, label, build):
+        """Build a gc.* result in roots, the operand's own root if it waits.
+
+        build(output, add_root) fills output; add_root(label) returns a new
+        root that an exception releases and that is released at the end.
+        No raw result pointer crosses an allocation.
+        """
+        sink = self._slot_call_result_sink(expr) if expr is not None else None
+        output = sink if sink is not None else self._new_slot_call_root(label)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        # A waiting operand's caller already releases its root on error.
+        roots = [] if sink is not None else [output]
+        temporaries = []
+
+        def add_root(root_label):
+            root = self._new_slot_call_root(root_label)
+            roots.append(root)
+            temporaries.append(root)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            return root
+
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            build(output, add_root)
+            self._release_slot_call_roots(tuple(temporaries))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh(label + ".current"))
+        return self._take_slot_call_root(output)
+
+    def _emit_gc_i64_3tuple(self, helper_name: str, expr=None) -> ir.Value:
         # Snapshot the counters before allocating the result tuple.  For
         # gc.get_count() the tuple itself is tracked, so allocating first made
         # the API observe (and report) its own return object.
@@ -216,24 +254,28 @@ class NativeGcLoweringMixin:
                 )
             )
             i += 1
-        out = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 3)],
-            name=self._fresh("gc.tuple"),
-        )
-        i = 0
-        while i < 3:
-            obj = self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [values[i]],
-                name=self._fresh(f"gc.tuple.{i}.obj"),
+        span = getattr(expr, "span", None)
+
+        def build(output, add_root):
+            self._slot_call_runtime_call(
+                "py_tuple_new", (), result_slot=output,
+                suffix_args=(ir.Constant(_I64, 3),), span=span,
             )
-            self.builder.call(
-                self.runtime["py_tuple_set_item"],
-                [out, ir.Constant(_I64, i), obj],
-            )
-            i += 1
-        return out
+            index = 0
+            while index < 3:
+                item = add_root("gc.tuple.item")
+                self._slot_call_runtime_call(
+                    "py_int_from_i64", (), result_slot=item,
+                    suffix_args=(values[index],), span=span,
+                )
+                self._slot_call_runtime_call(
+                    "py_tuple_set_item", (output, item),
+                    suffix_args=(ir.Constant(_I64, index),),
+                    argument_order=(0, 2, 1), span=span,
+                )
+                index += 1
+
+        return self._emit_gc_built_result(expr, "gc.tuple", build)
 
     def _emit_gc_garbage(self) -> ir.Value:
         return self.builder.call(
@@ -242,35 +284,48 @@ class NativeGcLoweringMixin:
             name=self._fresh("gc.garbage"),
         )
 
-    def _emit_gc_stats(self) -> ir.Value:
-        out = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 1)],
-            name=self._fresh("gc.stats"),
-        )
-        stats = self.builder.call(
-            self.runtime["py_dict_new"],
-            [],
-            name=self._fresh("gc.stats.dict"),
-        )
-        for key_name in ("collections", "collected", "uncollectable"):
-            key = self._emit_str_literal(key_name)
-            value = self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [ir.Constant(_I64, 0)],
-                name=self._fresh("gc.stats.value"),
+    def _emit_gc_stats(self, expr=None) -> ir.Value:
+        # CPython's shape: one dict per generation (three), each with these
+        # five keys. The collector keeps no per-generation history, so every
+        # value is zero.
+        span = getattr(expr, "span", None)
+
+        def build(output, add_root):
+            self._slot_call_runtime_call(
+                "py_list_new", (), result_slot=output,
+                suffix_args=(ir.Constant(_I64, 3),), span=span,
             )
-            self.builder.call(
-                self.runtime["py_dict_set"],
-                [stats, key, value],
-            )
-            self._gc_release(value)
-        self.builder.call(
-            self.runtime["py_list_append"],
-            [out, stats],
-        )
-        self._gc_release(stats)
-        return out
+            for _generation in range(3):
+                stats = add_root("gc.stats.dict")
+                self._slot_call_runtime_call(
+                    "py_dict_new", (), result_slot=stats, span=span,
+                )
+                for key_name in (
+                    "collections", "collected", "uncollectable",
+                    "candidates", "duration",
+                ):
+                    key = self._emit_str_literal(key_name)
+                    value = add_root("gc.stats.value")
+                    if key_name == "duration":
+                        self._slot_call_runtime_call(
+                            "py_float_from_f64", (), result_slot=value,
+                            suffix_args=(ir.Constant(ir.DoubleType(), 0.0),),
+                            span=span,
+                        )
+                    else:
+                        self._slot_call_runtime_call(
+                            "py_int_from_i64", (), result_slot=value,
+                            suffix_args=(ir.Constant(_I64, 0),), span=span,
+                        )
+                    self._slot_call_runtime_call(
+                        "py_dict_set", (stats, value), suffix_args=(key,),
+                        argument_order=(0, 2, 1), span=span,
+                    )
+                self._slot_call_runtime_call(
+                    "py_list_append", (output, stats), span=span,
+                )
+
+        return self._emit_gc_built_result(expr, "gc.stats", build)
 
 
 __all__ = ["NativeGcLoweringMixin"]

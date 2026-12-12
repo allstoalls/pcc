@@ -30,8 +30,12 @@ class _Memory:
         self.value = self.make(PY_TYPE_LIST)
         self.none = self.make(PY_TYPE_NONE, 1)
         self.latest = {id(self.cls): self.cls, id(self.value): self.value}
+        # One collector (item 2 (d)): no object moves at a GC point.
+        container_mode = _Slots(8)
+        container_mode.fields[0] = 0
         self.maps = {"pcc_exc_construct_borrowed_frame_map": -2,
-                     "pcc_exc_construct_owned_frame_map": 2}
+                     "pcc_exc_construct_owned_frame_map": 2,
+                     "pcc_gc_list_container_mode": container_mode}
         self.namespace = self._namespace()
         parsed = ast.parse(PORT.read_text(), filename=str(PORT))
         functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)]
@@ -43,25 +47,8 @@ class _Memory:
         return value
 
     def gc(self, phase):
-        if self.graph_depth or phase != self.phase:
-            return
-        for old in list(self.objects):
-            if not old.alive or old.flags & (64 | 16384) or old is self.none:
-                continue
-            new = self.make(old.tag, old.flags)
-            new.references, new.fields = old.references, old.fields.copy()
-            for slots in self.frames.values():
-                for offset, item in list(slots.fields.items()):
-                    if item is old: slots.fields[offset] = new
-            for owner in self.objects:
-                if owner.alive:
-                    owner.fields = {offset: new if item is old else item for offset,item in owner.fields.items()}
-            for key, item in list(self.latest.items()):
-                if item is old: self.latest[key] = new
-            if self.cls is old: self.cls = new
-            if self.value is old: self.value = new
-            old.alive = False
-            self.moves += 1
+        """A GC point: the one collector moves no object here."""
+        return
 
     def read(self, value, offset):
         if isinstance(value, _Object):
@@ -140,6 +127,14 @@ class _Memory:
         value.flags |= 64
         self.pin_metric += 1
 
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        target, offset = self.pointer(slot)
+        value = self.read(target, offset)
+        self.write(target, offset, None)
+        assert value is None or not isinstance(value, _Object) or value.alive
+        return value
+
     def take(self, slots, prior):
         value = slots.fields[0]
         slots.fields[0] = None
@@ -166,10 +161,15 @@ class _Memory:
             "null": lambda: None, "ptr_is_null": lambda value: value is None,
             "is_tagged_int": lambda value: isinstance(value, int),
             "load_ptr": self.read, "load_i32": self.read,
+            # Relaxed atomic header/diagnostic reads; the model has one memory.
+            "atomic_load_i32": lambda value, offset, _order: (
+                0 if isinstance(value, str) else self.read(value, offset) or 0),
             "store_ptr": self.write, "store_i32": self.write, "store_i64": self.write,
             "ptr_add": lambda value, offset: (value, offset),
             "stack_alloc": _Slots, "memset": zero, "strlen": len,
-            "global_addr": self.maps.__getitem__,
+            # The runtime diagnostics switch is a zeroed data word (logging off).
+            "global_addr": lambda name: ("diagnostics-off" if name == "pcc_diagnostics_runtime_log_fast_state"
+                                         else self.maps[name]),
             "global_load_ptr": lambda _name: self.none,
             "pcc_gc_frame_enter": self.frame_enter, "pcc_gc_frame_leave": self.frame_leave,
             "pcc_gc_load_ptr": gc_load, "pcc_gc_store_root": self.store_root,
@@ -178,6 +178,9 @@ class _Memory:
             "pcc_gc_publish_initialized": self.publish,
             "pcc_gc_note_write_barrier": lambda _owner, _value: self.gc("barrier"),
             "pcc_py_gc_minor_graph_lock": lock, "pcc_py_gc_minor_graph_unlock": unlock,
+            "pcc_gc_take_slot": self.take_slot,
+            # Legacy pin/take for users of this model whose runtime module has
+            # not dropped its pins yet (item 2 (d)).
             "pcc_gc_pin": self.pin, "pcc_gc_take_pinned_slot": self.take,
             "py_incref": self.incref, "py_decref": self.decref,
             "pcc_diagnostics_runtime_log_event_code": lambda *_args: self.gc("log"),
@@ -193,7 +196,6 @@ def test_exception_constructs_from_healed_inputs_and_returns_one_owner(phase):
     assert result.fields[16] is memory.cls
     assert result.fields[24].alive and result.fields[24].references == 1
     assert not memory.frames and not memory.graph_depth and memory.pin_metric == 0
-    if phase != "field_store": assert memory.moves > 0
 
 
 @pytest.mark.parametrize("fail", ["allocation", "string"])
@@ -272,11 +274,11 @@ def test_exception_constructor_roots_reach_owned_emitter(tmp_path, monkeypatch, 
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", runtime_ir_passes(str(PORT.parent.parent)))
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", libpython_mode="off", ir_scaffold_mode="on", target_triple=triple)
+                   backend="self", ir_scaffold_mode="on", target_triple=triple)
     text = output.read_text()
     assert "@pcc_exc_construct_borrowed_frame_map" in text
     assert "@pcc_exc_construct_owned_frame_map" in text
-    assert "@pcc_gc_take_pinned_slot(" in text
+    assert "@pcc_gc_take_slot(" in text
     payload = emit_owned_object(text, triple)
     assert len(payload) > 64
     (tmp_path / "py_exc_objects.o").write_bytes(payload)

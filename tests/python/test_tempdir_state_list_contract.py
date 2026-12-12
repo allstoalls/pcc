@@ -14,17 +14,12 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_owned_tempfile_provider import Obj, Ptr, ROOT, Runtime
 from tests.python.test_owned_windows_tempdir import WindowsRuntime
+from tests.python.runtime_body_model import load_functions
 
 LIST_SOURCE = ROOT / 'pcc/runtime/py/py_list.py'
-LIST_FUNCTIONS = {
-    '_debug_bad_container', '_ptr_can_have_header', '_ptr_is_list',
-    '_list_is_sane', '_normalize_index', '_prepare_moving_root',
-    '_reload_moving_root', '_finish_moving_root', '_grow_if_needed',
-    '_list_factory_finish', 'py_list_new', '_append_rooted', 'py_list_append',
-    '_append_rooted_slots',
-    '_list_get_owned_rooted', '_list_get_finish', 'py_list_get',
-    '_list_set_item_transaction', 'py_list_set', 'py_list_setitem', 'py_list_len',
-}
+LIST_ENTRY = LIST_SOURCE.with_name('py_list_native_entry.py')
+LIST_FUNCTIONS = {"py_list_new", "py_list_append", "py_list_get", "py_list_set",
+                  "py_list_setitem", "py_list_len"}
 
 
 class ActualLists:
@@ -46,9 +41,7 @@ class ActualLists:
             'pcc_threads_enabled': lambda: self.threads,
             'pcc_gc_alloc': self.allocate,
             'pcc_gc_pointer_is_managed': lambda p: int(isinstance(p, (Ptr, Obj))),
-            'pcc_gc_foreign_lease_acquire': self.acquire,
             'pcc_gc_note_slot_write_barrier': lambda *args: None,
-            'pcc_gc_backend4_zpage_register_owner_payload_span': lambda *args: 0,
             'pcc_gc_publish_initialized': lambda *args: None,
             'py_gc_track': lambda *args: None,
             'pcc_gc_store_ptr': self.store,
@@ -62,24 +55,25 @@ class ActualLists:
             'pcc_platform_abort': lambda: pytest.fail('unexpected GC abort'),
             '_pcc_debug_bad_incref': lambda *args: pytest.fail('invalid list'),
         })
-        selected = []
-        for node in ast.parse(LIST_SOURCE.read_text()).body:
-            if isinstance(node, ast.FunctionDef) and node.name in LIST_FUNCTIONS:
-                node.decorator_list = []
-                selected.append(node)
-        assert {node.name for node in selected} == LIST_FUNCTIONS
-        exec(compile(ast.Module(selected, type_ignores=[]), str(LIST_SOURCE), 'exec'), ns)
+        runtime.global_store('pcc_gc_config_initialized', 1)
+        runtime.global_store('pcc_gc_list_container_mode', int(bool(threads)))
+        ns.update(pcc_container_lock=lambda owner: self.lock(),
+                  pcc_container_unlock=lambda owner: self.unlock(),
+                  atomic_load_i64=lambda base, offset, order: runtime.read(base, offset))
+        load_functions(LIST_SOURCE.with_name('freestanding_thread_kernel_pthread.py'),
+                       {'pcc_gc_native_frame_bind_map', 'pcc_gc_native_frame_unbind_map'}, ns)
+        load_functions(LIST_SOURCE, {'_native_body_' + name for name in LIST_FUNCTIONS}, ns)
+        load_functions(LIST_ENTRY, LIST_FUNCTIONS | {'pcc_list_native_prepare_root'}, ns)
+        ns['_prepare_moving_root'] = ns['pcc_list_native_prepare_root']
 
     def allocate(self, size, tag, flags):
-        assert size == abi.PYLISTOBJECT_SIZE and tag == abi.PY_TYPE_LIST
+        expected = abi.PYLISTOBJECT_SIZE + (4 * abi.C_POINTER_SIZE if self.threads else 0)
+        assert size == expected and tag == abi.PY_TYPE_LIST
         value = self.runtime.alloc(size)
         self.runtime.write(value, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, tag)
         self.runtime.write(value, abi.PYOBJECTHEADER_FLAGS_OFFSET, flags)
         self.lists.append(value)
         return value
-
-    def acquire(self, slot):
-        return self.runtime.copy_lease(slot, slot)
 
     def lock(self):
         self.lock_depth += 1
@@ -124,7 +118,7 @@ def assert_no_directory(runtime, root):
     assert runtime.global_load('pcc_tempdir_records') is None
 
 
-@pytest.mark.parametrize('backend', range(5))
+@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('threads', (0, 1))
 def test_list_capacity_is_not_length_and_internal_access_is_nonraising(backend, threads):
     runtime = Runtime()
@@ -150,7 +144,7 @@ def test_list_capacity_is_not_length_and_internal_access_is_nonraising(backend, 
 
 
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
-@pytest.mark.parametrize('backend', range(5))
+@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('threads', (0, 1))
 def test_constructor_publishes_four_real_list_items(tmp_path, platform, backend, threads):
     runtime, lists, root = make_runtime(platform, tmp_path, backend, threads)
@@ -174,7 +168,7 @@ def test_constructor_publishes_four_real_list_items(tmp_path, platform, backend,
 @pytest.mark.parametrize('failure', ('pending', 'silent'))
 def test_partial_append_failure_rolls_back_before_finalizer_publication(
         tmp_path, platform, failure_at, failure):
-    runtime, lists, root = make_runtime(platform, tmp_path, backend=4)
+    runtime, lists, root = make_runtime(platform, tmp_path, backend=0)
     append = runtime.ns['py_list_append']
     primary = Obj('exception', (19, 'injected append error'))
     calls = []
@@ -206,7 +200,7 @@ def test_partial_append_failure_rolls_back_before_finalizer_publication(
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
 @pytest.mark.parametrize('boundary', ('malloc', 'root', 'mutex', 'weakref_install', 'attribute'))
 def test_initialization_failure_cleans_owner_and_state_cycle(tmp_path, platform, boundary):
-    runtime, lists, root = make_runtime(platform, tmp_path, backend=4)
+    runtime, lists, root = make_runtime(platform, tmp_path, backend=0)
     register = runtime.ns['_td_register']
     primary = Obj('exception', (19, 'injected attribute error'))
     registration_snapshots = []
@@ -255,22 +249,21 @@ def test_initialization_failure_cleans_owner_and_state_cycle(tmp_path, platform,
 
 
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
-@pytest.mark.parametrize('boundary', ('header', 'items', 'lease'))
+@pytest.mark.parametrize('boundary', ('header', 'items'))
 @pytest.mark.parametrize('pending', (False, True))
 def test_actual_list_factory_failure_rolls_back_directory(tmp_path, platform, boundary, pending):
-    runtime, lists, root = make_runtime(platform, tmp_path, backend=4)
+    runtime, lists, root = make_runtime(platform, tmp_path, backend=0)
     factory = runtime.ns['py_list_new']
     primary = Obj('exception', (19, 'injected list factory error'))
 
     def fail_factory(capacity):
-        name = {'header': 'pcc_gc_alloc', 'items': 'malloc',
-                'lease': 'pcc_gc_foreign_lease_acquire'}[boundary]
+        name = {'header': 'pcc_gc_alloc', 'items': 'malloc'}[boundary]
         original = runtime.ns[name]
 
         def fail(*args):
             if pending:
                 runtime.error = primary
-            return -1 if boundary == 'lease' else None
+            return None
 
         runtime.ns[name] = fail
         try:
@@ -292,7 +285,7 @@ def test_actual_list_factory_failure_rolls_back_directory(tmp_path, platform, bo
 
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
 def test_length_check_preserves_its_pending_exception(tmp_path, platform):
-    runtime, lists, root = make_runtime(platform, tmp_path, backend=4)
+    runtime, lists, root = make_runtime(platform, tmp_path, backend=0)
     primary = Obj('exception', (19, 'injected length error'))
 
     def fail_length(state):
@@ -308,7 +301,7 @@ def test_length_check_preserves_its_pending_exception(tmp_path, platform):
 
 
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
-@pytest.mark.parametrize('backend', (0, 4))
+@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('delete', (False, True))
 @pytest.mark.parametrize('operation', ('context', 'finalizer', 'shutdown'))
 def test_real_state_cleanup_policies(tmp_path, platform, backend, delete, operation):
@@ -340,7 +333,7 @@ def test_real_state_cleanup_policies(tmp_path, platform, backend, delete, operat
 
 @pytest.mark.parametrize('platform', ('posix', 'windows'))
 def test_constructor_keeps_primary_exception_across_rollback(tmp_path, platform):
-    runtime, lists, root = make_runtime(platform, tmp_path, backend=4)
+    runtime, lists, root = make_runtime(platform, tmp_path, backend=0)
     primary = Obj('exception', (19, 'constructor primary'))
     secondary = Obj('exception', (19, 'cleanup secondary'))
     runtime.ns['py_obj_setattr'] = lambda *args: setattr(runtime, 'error', primary) or -1
@@ -389,7 +382,15 @@ def test_finalizer_state_initialization_in_actual_runtime_ir(tmp_path, monkeypat
         assert body.count('@py_list_len(') == 1
         assert body.count('@py_list_setitem(') == 1
         assert '@py_list_set(' not in body
-        assert body.index('@user_py_tempfile__td_register(') < body.index('@py_list_setitem(')
+        # The optimizer may inline _td_register and _td_hold (a plain
+        # registered-slot store since item 2 (d)); an inlined registration
+        # shows as its root-handle registration.
+        register = '@user_py_tempfile__td_register('
+        if text is not raw and register not in body:
+            register = '@pcc_gc_scheduler_root_register_handle('
+        assert body.count(register) == 1
+        assert body.index(register) < body.index('@py_list_setitem(')
         assert '@py_tls_exc_swap_slot(' in body
-        assert '@user_py_tempfile__td_hold(' in body
+        if text is raw:
+            assert '@user_py_tempfile__td_hold(' in body
         assert '@user_py_tempfile__td_windows_cleanup(' in body

@@ -30,8 +30,18 @@ from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
 from pcc.frontends.python.class_body_statements import lower_class_body_statements
-from pcc.frontends.python.method_decorators import split_general_method_decorators
+from pcc.frontends.python.function_annotations import (
+    add_decorated_annotate_accessors,
+    add_function_annotation_accessors,
+    decorated_accessor_key,
+)
+from pcc.frontends.python.method_decorators import (
+    drop_superseded_overloads,
+    split_general_method_decorators,
+)
+from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python import py_parse as pp
+from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 
 _DYN = pa.DynType("dyn")
 
@@ -144,12 +154,107 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         and isinstance(flat[0].expr, pa.StrLit)
     ):
         docstring = flat[0].expr.value
-    return pa.Module(module_name, tuple(flat), docstring)
+    if L.names_package_path and os.path.basename(filename) == "__init__.py":
+        flat = _with_package_path_binding(flat, filename, docstring is not None)
+    module = pa.Module(
+        module_name,
+        drop_superseded_overloads(tuple(flat), L.overload_names, L.typing_aliases),
+        docstring,
+    )
+    if L.annotation_reads:
+        candidates = L.annotation_candidates(mod.body)
+        if candidates:
+            module = add_function_annotation_accessors(module, candidates)
+    decorated = L.decorated_annotation_candidates(mod.body)
+    if decorated:
+        module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
+    return module
+
+
+def _with_package_path_binding(
+    flat: list, filename: str, has_docstring: bool,
+) -> list:
+    """Bind ``__path__`` ahead of the body of a package that names it.
+
+    CPython's import system sets a package's ``__path__`` to its directory
+    before the ``__init__`` body runs, and namespace boilerplate reads it
+    (``__path__ = pkgutil.extend_path(__path__, __name__)``, protobuf's
+    google/__init__.py).  pcc's compiled module has no import-system state
+    to carry it, so the binding is an ordinary module assignment, placed
+    after the docstring and ``from __future__`` imports.  A package that
+    never names ``__path__`` is left as it is.
+    """
+    span = pa.SourceSpan(filename, 1, 1, 1, 1)
+    directory = pa.StrLit(span, pa.StrType("str"), os.path.dirname(os.path.abspath(filename)))
+    binding = pa.Assign(
+        span,
+        (pa.Name(span, _DYN, "__path__"),),
+        pa.ListExpr(span, _DYN, (directory,)),
+        None,
+        True,
+    )
+    index = 1 if has_docstring else 0
+    while (
+        index < len(flat)
+        and isinstance(flat[index], pa.ImportFrom)
+        and flat[index].module == "__future__"
+    ):
+        index += 1
+    return flat[:index] + [binding] + flat[index:]
 
 
 class _Lifter:
     def __init__(self, filename: str) -> None:
         self.filename = filename
+        # Function bodies being lifted around the current statement; a class
+        # body's global declarations depend on whether one encloses it.
+        self.function_depth = 0
+        # Names read as ``NAME.__annotations__`` (function_annotations.py).
+        self.annotation_reads: list[str] = []
+        # Local names of typing.overload and of the typing module, from the
+        # imports lifted so far (method_decorators.drop_superseded_overloads).
+        self.overload_names: set[str] = set()
+        # Local names bound by imports from the pcc package: c_abi_export
+        # and the other compile-time markers of runtime modules.
+        self.pcc_names: set[str] = set()
+        # Whether the module names ``__path__`` (_with_package_path_binding).
+        self.names_package_path = False
+        self.typing_aliases: set[str] = set()
+
+    def annotation_candidates(self, raw_body):
+        """``(name, entries)`` of each undecorated module-level def whose
+        ``__annotations__`` the module reads: its annotations lifted as
+        expressions, keyed in ``__annotations__`` order."""
+        out = []
+        for s in raw_body:
+            if type(s) is not pp._FuncDef or s.decorators:
+                continue
+            if s.name not in self.annotation_reads:
+                continue
+            out.append((s.name, self._annotation_entries(s)))
+        return tuple(out)
+
+    def decorated_annotation_candidates(self, raw_body):
+        """``(key, entries)`` of each decorated module-level def that has
+        annotations, keyed by ``decorated_accessor_key``."""
+        out = []
+        for s in raw_body:
+            if type(s) is not pp._FuncDef or not s.decorators:
+                continue
+            entries = self._annotation_entries(s)
+            if entries:
+                out.append((decorated_accessor_key(s.name, s.line), entries))
+        return tuple(out)
+
+    def _annotation_entries(self, s):
+        entries = []
+        for param in s.params:
+            if len(param) != 4 or param[2] is None:
+                continue
+            entries.append((param[1], self.lift_expr(param[2])))
+        if s.returns is not None:
+            entries.append(("return", self.lift_expr(s.returns)))
+        return tuple(entries)
 
     def _lift_stmt_list(self, body) -> tuple[pa.Stmt, ...]:
         out: list[pa.Stmt] = []
@@ -188,6 +293,32 @@ class _Lifter:
     def _span(self, line: int) -> pa.SourceSpan:
         return pa.SourceSpan(self.filename, line, 1, line, 1)
 
+    def _espan(self, e) -> pa.SourceSpan:
+        """The span of expression node ``e``: the location CPython's
+        compiler gives its instruction (0-based columns, the end exclusive)
+        when the parser recorded a source range, otherwise its line alone.
+
+        That location is the node's ast range, except that an attribute
+        load or a method call whose attribute name ends on a later line
+        than the expression starts begins at that name, as CPython's
+        update_start_location_to_match_attr does: a traceback through a
+        chain of method calls names each call's own line."""
+        if e.col < 0:
+            return pa.SourceSpan(self.filename, e.line, 1, e.line, 1)
+        attr = None
+        if isinstance(e, pp._Attr):
+            attr = e
+        elif isinstance(e, pp._Call) and isinstance(e.func, pp._Attr):
+            attr = e.func
+        if attr is not None and attr.col >= 0 and attr.end_line != e.start_line:
+            name_length = len(attr.name)
+            if name_length > attr.end_col:
+                return pa.SourceSpan(self.filename, attr.end_line, 1, attr.end_line, 1)
+            return pa.SourceSpan(
+                self.filename, attr.end_line, attr.end_col - name_length, e.end_line, e.end_col
+            )
+        return pa.SourceSpan(self.filename, e.start_line, e.col, e.end_line, e.end_col)
+
     # ---------------------------------------------------------------- statements
 
     def lift_stmt(self, s) -> pa.Stmt:
@@ -219,6 +350,10 @@ class _Lifter:
             return self._s_FuncDef(s)
         if t is pp._ClassDef:
             return self._s_ClassDef(s)
+        if t is pp._TypeAlias:
+            raise LiftError(
+                "PCC-PY-TYPE-ALIAS-UNIMPLEMENTED: lazy type-alias evaluation is not implemented"
+            )
         if t is pp._Import:
             return self._s_Import(s)
         if t is pp._ImportFrom:
@@ -316,6 +451,10 @@ class _Lifter:
         )
 
     def _s_FuncDef(self, s: pp._FuncDef) -> pa.FuncDef:
+        if s.type_params:
+            raise LiftError(
+                "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: generic function annotation scopes are not implemented"
+            )
         args_list = []
         for p in s.params:
             args_list.append(self._lift_arg(p))
@@ -325,12 +464,15 @@ class _Lifter:
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
         ret_ty = _lift_type(s.returns) if s.returns is not None else None
+        self.function_depth += 1
+        body = self._lift_stmt_list(s.body)
+        self.function_depth -= 1
         return pa.FuncDef(
             self._span(s.line),
             s.name,
             args,
             ret_ty,
-            self._lift_stmt_list(s.body),
+            body,
             decos,
             False,
             bool(getattr(s, "is_async", False)),
@@ -362,6 +504,10 @@ class _Lifter:
         )
 
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
+        if s.type_params:
+            raise LiftError(
+                "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: generic class annotation scopes are not implemented"
+            )
         bases: list[pa.Expr] = []
         keywords: list[tuple[str, pa.Expr]] = []
         for b in s.bases:
@@ -387,9 +533,21 @@ class _Lifter:
             tuple(bases),
             tuple(keywords),
             # A method's general decorators apply when the class is created,
-            # and so do the body's compound statements.
+            # and so do the body's compound statements. Private names are
+            # mangled first, before those rewrites add names of their own.
             lower_class_body_statements(
-                s.name, split_general_method_decorators(self._lift_stmt_list(s.body)),
+                s.name,
+                split_general_method_decorators(
+                    mangle_class_body(
+                        s.name,
+                        drop_superseded_overloads(
+                            self._lift_stmt_list(s.body),
+                            self.overload_names,
+                            self.typing_aliases,
+                        ),
+                    )
+                ),
+                self.function_depth > 0,
             ),
             decos,
         )
@@ -398,6 +556,10 @@ class _Lifter:
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
+            if m == "typing" or m == "typing_extensions":
+                self.typing_aliases.add(a if a else m)
+            if m == "pcc" or m.startswith("pcc."):
+                self.pcc_names.add(a if a else m.split(".")[0])
         names = tuple(names_list)
         return pa.Import(self._span(s.line), names)
 
@@ -405,6 +567,14 @@ class _Lifter:
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
+            if (
+                m == "overload"
+                and not s.level
+                and (s.module == "typing" or s.module == "typing_extensions")
+            ):
+                self.overload_names.add(a if a else m)
+            if not s.level and s.module and (s.module == "pcc" or s.module.startswith("pcc.")):
+                self.pcc_names.add(a if a else m)
         names = tuple(names_list)
         return pa.ImportFrom(self._span(s.line), s.module, names, s.level)
 
@@ -449,10 +619,10 @@ class _Lifter:
         )
 
     def _s_Global(self, s: pp._Global) -> pa.Global:
-        return pa.Global(self._span(s.line), s.names)
+        return pa.Global(self._span(s.line), tuple(s.names))
 
     def _s_Nonlocal(self, s: pp._Nonlocal) -> pa.Nonlocal:
-        return pa.Nonlocal(self._span(s.line), s.names)
+        return pa.Nonlocal(self._span(s.line), tuple(s.names))
 
     def _s_Del(self, s: pp._Del) -> pa.Delete:
         targets = []
@@ -462,18 +632,21 @@ class _Lifter:
 
     def _s_Assert(self, s: pp._Assert):
         # pcc AST has no Assert — desugar to ``if not test: raise AssertionError(msg)``.
+        # The raise is located at the test, as CPython locates it: a
+        # traceback marks the failed condition.
         span = self._span(s.line)
+        test_span = self._espan(s.test)
         not_test = pa.UnaryOp(span, _DYN, "not", self.lift_expr(s.test))
         msg = self.lift_expr(s.msg) if s.msg is not None else None
         args = (msg,) if msg is not None else ()
         exc = pa.Call(
-            span,
+            test_span,
             _DYN,
-            pa.Name(span, _DYN, "AssertionError"),
+            pa.Name(test_span, _DYN, "AssertionError"),
             args,
             (),
         )
-        raise_stmt = pa.Raise(span, exc, None)
+        raise_stmt = pa.Raise(test_span, exc, None)
         return pa.If(span, not_test, (raise_stmt,), ())
 
     # ---------------------------------------------------------------- expressions
@@ -603,7 +776,7 @@ class _Lifter:
         raise LiftError("no expr lifter for " + t_name)
 
     def _e_Num(self, e: pp._Num) -> pa.Expr:
-        span = self._span(e.line)
+        span = self._espan(e)
         if e.is_int:
             return pa.IntLit(span, pa.IntType("int", 64, True), int(e.text, 0))
         return pa.FloatLit(
@@ -612,7 +785,7 @@ class _Lifter:
 
     def _e_ComplexNum(self, e: pp._ComplexNum) -> pa.Expr:
         return pa.ComplexLit(
-            self._span(e.line),
+            self._espan(e),
             pa.ComplexType("complex"),
             0.0,
             _parse_float_literal_lift(e.text),
@@ -622,20 +795,20 @@ class _Lifter:
         cooked: list[str] = []
         for raw_text, is_raw in e.parts:
             cooked.append(raw_text if is_raw else _decode_escapes(raw_text))
-        return pa.StrLit(self._span(e.line), pa.StrType("str"), "".join(cooked))
+        return pa.StrLit(self._espan(e), pa.StrType("str"), "".join(cooked))
 
     def _e_Bytes(self, e: pp._Bytes) -> pa.BytesLit:
         cooked: list[str] = []
         for raw_text, is_raw in e.parts:
             cooked.append(raw_text if is_raw else _decode_escapes(raw_text, True))
         return pa.BytesLit(
-            self._span(e.line),
+            self._espan(e),
             pa.BytesType("bytes"),
             "".join(cooked).encode("latin-1"),
         )
 
     def _e_FString(self, e: pp._FString) -> pa.Expr:
-        span = self._span(e.line)
+        span = self._espan(e)
         pieces: list[pa.Expr] = []
         for part in e.parts:
             if type(part) is pp._FStringText:
@@ -660,14 +833,25 @@ class _Lifter:
                     pa.Name(span, _DYN, "format"),
                     (inner, pa.StrLit(span, pa.StrType("str"), "")),
                     (),
+                    builtin_callee=True,
                 )
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        # CPython joins the parts with BUILD_STRING: the formatted parts are
+        # str (``format`` raises otherwise) and are concatenated by value,
+        # never through a str subclass's ``__add__``, into an exact str.
         out = pieces[0]
         i = 1
         while i < len(pieces):
-            out = pa.BinOp(span, pa.StrType("str"), "+", out, pieces[i])
+            out = pa.Call(
+                span,
+                pa.StrType("str"),
+                pa.Name(span, _DYN, "__pcc_fstring_concat"),
+                (out, pieces[i]),
+                (),
+                builtin_callee=True,
+            )
             i += 1
         return out
 
@@ -734,6 +918,7 @@ class _Lifter:
                         pa.Name(span, _DYN, "str"),
                         (pa.Name(span, _DYN, field),),
                         (),
+                        builtin_callee=True,
                     )
                 )
                 i = j + 1
@@ -757,15 +942,18 @@ class _Lifter:
         conversion = e.conversion
         if conversion == "r":
             inner = pa.Call(
-                span, pa.StrType("str"), pa.Name(span, _DYN, "repr"), (inner,), ()
+                span, pa.StrType("str"), pa.Name(span, _DYN, "repr"), (inner,), (),
+                builtin_callee=True,
             )
         elif conversion == "s":
             inner = pa.Call(
-                span, pa.StrType("str"), pa.Name(span, _DYN, "str"), (inner,), ()
+                span, pa.StrType("str"), pa.Name(span, _DYN, "str"), (inner,), (),
+                builtin_callee=True,
             )
         elif conversion == "a":
             inner = pa.Call(
-                span, pa.StrType("str"), pa.Name(span, _DYN, "ascii"), (inner,), ()
+                span, pa.StrType("str"), pa.Name(span, _DYN, "ascii"), (inner,), (),
+                builtin_callee=True,
             )
         spec_text = ""
         if e.spec is not None:
@@ -789,6 +977,7 @@ class _Lifter:
                     pa.Name(span, _DYN, "format"),
                     (inner, pa.StrLit(span, pa.StrType("str"), "")),
                     (),
+                    builtin_callee=True,
                 )
             return inner
         spec_arg = self._fstring_spec_to_expr(spec_text, span)
@@ -802,21 +991,25 @@ class _Lifter:
             pa.Name(span, _DYN, "format"),
             (inner, spec_arg),
             (),
+            builtin_callee=True,
         )
         return inner
 
     def _e_Bool(self, e: pp._Bool) -> pa.BoolLit:
-        return pa.BoolLit(self._span(e.line), pa.BoolType("bool"), e.value)
+        return pa.BoolLit(self._espan(e), pa.BoolType("bool"), e.value)
 
     def _e_None(self, e: pp._None) -> pa.NoneLit:
-        return pa.NoneLit(self._span(e.line), pa.NoneType("None"))
+        return pa.NoneLit(self._espan(e), pa.NoneType("None"))
 
     def _e_Name(self, e: pp._Name) -> pa.Name:
-        return pa.Name(self._span(e.line), _DYN, _node_ident(e))
+        ident = _node_ident(e)
+        if ident == "__path__":
+            self.names_package_path = True
+        return pa.Name(self._espan(e), _DYN, ident)
 
     def _e_BinOp(self, e: pp._BinOp) -> pa.BinOp:
         return pa.BinOp(
-            self._span(e.line),
+            self._espan(e),
             _DYN,
             _node_op(e.op),
             self.lift_expr(e.lhs),
@@ -825,12 +1018,12 @@ class _Lifter:
 
     def _e_UnaryOp(self, e: pp._UnaryOp) -> pa.UnaryOp:
         return pa.UnaryOp(
-            self._span(e.line), _DYN, _node_op(e.op), self.lift_expr(e.operand)
+            self._espan(e), _DYN, _node_op(e.op), self.lift_expr(e.operand)
         )
 
     def _e_Compare(self, e: pp._Compare) -> pa.Compare:
         return pa.Compare(
-            self._span(e.line),
+            self._espan(e),
             _DYN,
             _node_op(e.op),
             self.lift_expr(e.lhs),
@@ -841,7 +1034,7 @@ class _Lifter:
         vals = []
         for v in e.values:
             vals.append(self.lift_expr(v))
-        span = self._span(e.line)
+        span = self._espan(e)
         op = _node_op(e.op)
         return self._build_balanced_bool_expr(vals, span, op)
 
@@ -895,7 +1088,7 @@ class _Lifter:
                     args.append(self.lift_expr(a))
                 operand_order.append(("arg", len(args) - 1))
         return pa.Call(
-            self._span(e.line),
+            self._espan(e),
             _DYN,
             self.lift_expr(e.func),
             tuple(args),
@@ -904,13 +1097,18 @@ class _Lifter:
         )
 
     def _e_Attr(self, e: pp._Attr) -> pa.Attr:
+        name = _node_attr_name(e)
+        if name == "__annotations__" and type(e.obj) is pp._Name:
+            ident = _node_ident(e.obj)
+            if ident not in self.annotation_reads:
+                self.annotation_reads.append(ident)
         return pa.Attr(
-            self._span(e.line), _DYN, self.lift_expr(e.obj), _node_attr_name(e)
+            self._espan(e), _DYN, self.lift_expr(e.obj), name
         )
 
     def _e_Subscript(self, e: pp._Subscript) -> pa.Subscript:
         idx = self.lift_expr(e.idx)
-        return pa.Subscript(self._span(e.line), _DYN, self.lift_expr(e.obj), idx)
+        return pa.Subscript(self._espan(e), _DYN, self.lift_expr(e.obj), idx)
 
     def _e_Slice(self, e: pp._Slice) -> pa.Slice:
         lo = None if e.lo is None else self.lift_expr(e.lo)
@@ -919,21 +1117,21 @@ class _Lifter:
         lo = None if isinstance(lo, pa.NoneLit) else lo
         hi = None if isinstance(hi, pa.NoneLit) else hi
         step = None if isinstance(step, pa.NoneLit) else step
-        return pa.Slice(self._span(e.line), _DYN, lo, hi, step)
+        return pa.Slice(self._espan(e), _DYN, lo, hi, step)
 
     def _e_List(self, e: pp._List) -> pa.ListExpr:
         elem_list = []
         for x in e.elems:
             elem_list.append(self.lift_expr(x))
         elems = tuple(elem_list)
-        return pa.ListExpr(self._span(e.line), _DYN, elems)
+        return pa.ListExpr(self._espan(e), _DYN, elems)
 
     def _e_Tuple(self, e: pp._Tuple) -> pa.TupleExpr:
         elem_list = []
         for x in e.elems:
             elem_list.append(self.lift_expr(x))
         elems = tuple(elem_list)
-        return pa.TupleExpr(self._span(e.line), _DYN, elems)
+        return pa.TupleExpr(self._espan(e), _DYN, elems)
 
     def _e_Dict(self, e: pp._Dict) -> pa.DictExpr:
         pairs = []
@@ -948,7 +1146,7 @@ class _Lifter:
                 )
             else:
                 pairs.append((self.lift_expr(k), self.lift_expr(v)))
-        return pa.DictExpr(self._span(e.line), _DYN, tuple(pairs))
+        return pa.DictExpr(self._espan(e), _DYN, tuple(pairs))
 
     def _e_Set(self, e: pp._Set) -> pa.Call:
         # py_ast has no SetExpr — lower to set([...]) so the downstream
@@ -957,7 +1155,7 @@ class _Lifter:
         for x in e.elems:
             arg_list.append(self.lift_expr(x))
         args = tuple(arg_list)
-        span = self._span(e.line)
+        span = self._espan(e)
         list_literal = pa.ListExpr(span, _DYN, args)
         return pa.Call(
             span, _DYN, pa.Name(span, _DYN, "set"), (list_literal,), (),
@@ -966,7 +1164,7 @@ class _Lifter:
 
     def _e_Ternary(self, e: pp._Ternary) -> pa.IfExpr:
         return pa.IfExpr(
-            self._span(e.line),
+            self._espan(e),
             _DYN,
             self.lift_expr(e.cond),
             self.lift_expr(e.then_expr),
@@ -978,12 +1176,12 @@ class _Lifter:
         for p in e.params:
             arg_list.append(self._lift_arg(p))
         args = tuple(arg_list)
-        return pa.Lambda(self._span(e.line), _DYN, args, self.lift_expr(e.body))
+        return pa.Lambda(self._espan(e), _DYN, args, self.lift_expr(e.body))
 
     def _e_Comp(self, e: pp._Comp) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
         # so the lowering stage can rewrite to an explicit loop.
-        span = self._span(e.line)
+        span = self._espan(e)
         sym = {
             "list": "_list_comp",
             "dict": "_dict_comp",
@@ -1031,19 +1229,19 @@ class _Lifter:
 
     def _e_Yield(self, e: pp._Yield) -> pa.Call:
         # No yield node — sentinel call.
-        span = self._span(e.line)
+        span = self._espan(e)
         sym = "_yield_from" if e.is_from else "_yield"
         args = (self.lift_expr(e.value),) if e.value is not None else ()
         return pa.Call(span, _DYN, pa.Name(span, _DYN, sym), args, ())
 
     def _e_Await(self, e: pp._Await) -> pa.Call:
-        span = self._span(e.line)
+        span = self._espan(e)
         return pa.Call(
             span, _DYN, pa.Name(span, _DYN, "__await__"), (self.lift_expr(e.value),), ()
         )
 
     def _e_Starred(self, e: pp._Starred) -> pa.Call:
-        span = self._span(e.line)
+        span = self._espan(e)
         return pa.Call(
             span,
             _DYN,
@@ -1054,7 +1252,7 @@ class _Lifter:
 
     def _e_Assign(self, e: pp._Assign) -> pa.Expr:
         # Walrus / inline assignment in expression position.
-        span = self._span(e.line)
+        span = self._espan(e)
         return pa.Call(
             span,
             _DYN,
@@ -1424,7 +1622,12 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     (freestanding and runtime-port modules have none). Every path that lifts
     a module for compilation must finish it here.
     """
-    return inject_builtin_function_values(fold_module_int_constants(lifted))
+    if not _stream_timing_enabled():
+        return inject_builtin_function_values(fold_module_int_constants(lifted))
+    started = profile_begin(None)
+    folded = fold_module_int_constants(lifted)
+    profile_end(None, "lift_finish_constant_fold", started, None)
+    return inject_builtin_function_values(folded)
 
 
 # Stable reader identity for the synchronous dependency-discovery pair only.

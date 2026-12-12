@@ -97,12 +97,119 @@ def build_export_subclassed_classes(native_exports):
     subclassed = set()
     for key in records:
         subclassed.update(parents[key])
+    for key, info in records.items():
+        if info.get(HAS_DESCENDANT, False):
+            subclassed.add(key)
     return set(records), subclassed
+
+
+def build_export_moved_fields(native_exports):
+    """Per class identity, the fields some descendant stores at another index.
+
+    A method of a class is shared with every subclass instance. A class
+    deriving from several bases with fields, or from a mixin with fields
+    before the base, places the base's fields after the earlier bases'
+    (``class Both(Left, Right)``: Right's ``right`` is slot 0 of a Right and
+    slot 1 of a Both). A fixed slot index is only valid for a field that
+    every descendant keeps at the class's own index; the others must be read
+    and written by name, which the runtime resolves against the instance's
+    actual class. A per-module view may omit the modules that define the
+    descendants, so the facts recorded on the complete graph are included.
+    """
+    records, parents = _export_class_graph(native_exports)
+    moved = _moved_fields_for_graph(records, parents)
+    for key, info in records.items():
+        recorded = info.get(DESCENDANT_MOVED_FIELDS, ())
+        if recorded:
+            moved.setdefault(key, set()).update(recorded)
+    return moved
+
+
+DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
+DESCENDANT_METHODS = "descendant_methods"
+HAS_DESCENDANT = "has_descendant"
+
+
+def _children_for_graph(records, parents):
+    children = {}
+    for key in records:
+        for base in parents[key]:
+            children.setdefault(base, set()).add(key)
+    return children
+
+
+def _moved_fields_for_graph(records, parents):
+    children = _children_for_graph(records, parents)
+    moved = {}
+    for key, info in records.items():
+        fields = tuple(info.get("field_names", ()))
+        if not fields:
+            continue
+        pending = list(children.get(key, ()))
+        seen = {key}
+        while pending:
+            descendant = pending.pop()
+            if descendant in seen:
+                continue
+            seen.add(descendant)
+            pending.extend(children.get(descendant, ()))
+            layout = tuple(records[descendant].get("field_names", ()))
+            index = 0
+            while index < len(fields):
+                if index >= len(layout) or layout[index] != fields[index]:
+                    moved.setdefault(key, set()).add(fields[index])
+                index += 1
+    return moved
+
+
+def annotate_descendant_class_facts(native_exports):
+    """Record descendant facts on every class export of a complete table.
+
+    Per-module compiles read a view holding the module's dependencies, not
+    the modules that subclass its classes. A method override, a moved field
+    slot or the mere existence of a subclass defined downstream must still
+    reach the base class's own module. Each class record (including re-export
+    copies) carries the facts computed here; the readers above add them.
+    """
+    records, parents = _export_class_graph(native_exports)
+    moved = _moved_fields_for_graph(records, parents)
+    overrides = _method_overrides_for_graph(records, parents)
+    subclassed = set()
+    for key in records:
+        subclassed.update(parents[key])
+    for module_name, exports in native_exports.items():
+        for export_name, info in exports.items():
+            if not isinstance(info, dict) or info.get("kind") != "class":
+                continue
+            owner = info.get("owning_module", module_name) or module_name
+            key = owner + "." + info.get("class_name", export_name)
+            info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved.get(key, ())))
+            info[DESCENDANT_METHODS] = tuple(sorted(overrides.get(key, ())))
+            info[HAS_DESCENDANT] = key in subclassed
+
+
+def own_class_descendant_facts(module_exports):
+    """Class name -> its annotated record, for one module's own classes."""
+    facts = {}
+    if isinstance(module_exports, dict):
+        for export_name, info in module_exports.items():
+            if (isinstance(info, dict) and info.get("kind") == "class"
+                    and DESCENDANT_METHODS in info):
+                facts[info.get("class_name", export_name)] = info
+    return facts
 
 
 def build_export_method_overrides(native_exports):
     records, parents = _export_class_graph(native_exports)
+    overrides = _method_overrides_for_graph(records, parents)
+    for key, info in records.items():
+        recorded = info.get(DESCENDANT_METHODS, ())
+        if recorded:
+            overrides.setdefault(key, set()).update(recorded)
+    return overrides
 
+
+def _method_overrides_for_graph(records, parents):
     overrides = {}
     for key, info in records.items():
         methods = set()

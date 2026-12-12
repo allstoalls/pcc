@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from pcc.frontends.python import pipeline_pass_config
 
@@ -65,3 +67,18 @@ def test_unsafe_codegen_modules_remain_skipped():
     assert not pipeline_pass_config.python_ir_pass_should_skip_module(
         "application.main"
     )
+
+
+@pytest.mark.parametrize("cpus,outer,expected", [
+    (1, "", 1), (4, "", 4), (8, "", 8), (10, "", 10), (12, "", 10), (64, "", 10),
+    (12, "2", 6), (64, "4", 10), (12, "24", 1), (12, "invalid", 10),
+])
+def test_parallel_cpu_budget_leaves_the_desktop_two_cores_of_twelve(monkeypatch, cpus, outer, expected):
+    # Stage1 and Stage2 take their worker width from this budget. On a
+    # 12-core M2 Max (8 performance, 4 efficiency) width 12 left nothing for
+    # the desktop: load average 226 during Stage2 at 002aeff9d+priors, with
+    # 11 workers each 2.5x slower than at 4-7 workers. The maintainer set
+    # the width to 10; smaller machines keep every core.
+    monkeypatch.setattr(pipeline_pass_config.os, "cpu_count", lambda: cpus)
+    monkeypatch.setenv(pipeline_pass_config.OUTER_PARALLELISM_ENV, outer)
+    assert pipeline_pass_config.parallel_cpu_budget() == expected

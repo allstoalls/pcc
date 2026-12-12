@@ -10,10 +10,38 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BoolType, Call, DictType, DynType, FloatType, IntType, Lambda, ListType, Name, NoneType, SourceSpan, StrType, TupleExpr, TupleType, Type
+from pcc.frontends.python.py_ast import (
+    Attr,
+    BoolType,
+    Call,
+    DictType,
+    DynType,
+    FloatType,
+    FuncDef,
+    IntType,
+    Lambda,
+    ListType,
+    Name,
+    NoneType,
+    SourceSpan,
+    StrType,
+    TupleExpr,
+    TupleType,
+    Type,
+)
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.hoist_boxing import CELL_CAPTURE, CELL_READ, CELL_UNBOUND
+from pcc.frontends.python.codegen.class_body_scope import (
+    class_nested_scope_env,
+    enter_class_nested_scope,
+    leave_class_nested_scope,
+)
+from pcc.frontends.python.codegen.hoist_boxing import (
+    CELL_CAPTURE,
+    CELL_READ,
+    CELL_UNBOUND,
+    function_local_bindings,
+)
 
 _I8 = ir.IntType(8)
 _I64 = ir.IntType(64)
@@ -198,7 +226,6 @@ class LambdaHelperLoweringMixin:
         module_names.update(getattr(self, "_hoist_wrap_caps", {}).keys())
         if hasattr(self, "class_lowering"):
             module_names.update(self.class_lowering.classes.keys())
-        module_names.update(getattr(self, "_cpy_module_env", {}).keys())
         module_names.update(getattr(self, "_native_extension_module_env", {}).keys())
         module_names.update(getattr(self, "_native_module_aliases", {}).keys())
         module_names.update(getattr(self, "_native_module_object_aliases", {}).keys())
@@ -207,6 +234,10 @@ class LambdaHelperLoweringMixin:
 
         lexical_shadow_names = set(getattr(self, "_lambda_lexical_shadow_names", set()))
         cur_fd = getattr(self, "current_func_def", None)
+        if isinstance(cur_fd, FuncDef):
+            # Source locals shadow providers throughout their lexical scope,
+            # including before assignment and for metadata-only imports.
+            lexical_shadow_names.update(function_local_bindings(cur_fd))
         if cur_fd is not None:
             for p in getattr(cur_fd, "params", ()) or ():
                 pname = getattr(p, "name", "")
@@ -302,6 +333,23 @@ class LambdaHelperLoweringMixin:
                 for body_expr in body_exprs:
                     collect(body_expr, comp_bound, acc)
                 return
+            if isinstance(e, Attr):
+                # An owned provider attribute can be emitted without loading
+                # its compile-time namespace. Ask that expression's owner,
+                # rather than whitelisting imported names as runtime globals.
+                # Lexical receivers (including nested lambda parameters) must
+                # remain ordinary reads even when they share provider spelling.
+                receiver = e.obj
+                while isinstance(receiver, Attr):
+                    receiver = receiver.obj
+                if (
+                    isinstance(receiver, Name)
+                    and receiver.ident not in bound
+                    and receiver.ident not in self.env
+                    and receiver.ident not in lexical_shadow_names
+                    and self._ir_scaffold_owns_symbol_value(e)
+                ):
+                    return
             if isinstance(e, Name):
                 if e.ident in bound:
                     return
@@ -380,15 +428,24 @@ class LambdaHelperLoweringMixin:
             return output
         return None
 
-    def _maybe_emit_native_lambda_func(self, expr: Lambda) -> Optional[ir.Value]:
+    def _maybe_emit_native_lambda_func(
+        self, expr: Lambda, rejection: Optional[list] = None,
+    ) -> Optional[ir.Value]:
         """Lower a small no-closure lambda to a pcc-native function object."""
         arity = len(expr.params)
         if arity > 3:
+            _record_native_lambda_rejection(rejection, "arity")
             return None
         param_names = [p.name for p in expr.params]
         if any(name == "" for name in param_names):
+            _record_native_lambda_rejection(rejection, "parameter-name")
             return None
         free_vars = self._lambda_free_vars(expr, param_names)
+        # In a class body the lambda's free names do not see the body's
+        # bindings; its defaults do (class_body_scope.py).
+        capture_env = class_nested_scope_env(self)
+        if capture_env is None:
+            capture_env = self.env
         # Recheck module-resolvable names at the native-lambda boundary.  The
         # recursive collector above is a nested closure; in a self-hosted
         # compiler its captured ``module_names`` set can conservatively report
@@ -399,7 +456,6 @@ class LambdaHelperLoweringMixin:
         module_names.update(getattr(self, "_hoist_wrap_caps", {}).keys())
         if hasattr(self, "class_lowering"):
             module_names.update(self.class_lowering.classes.keys())
-        module_names.update(getattr(self, "_cpy_module_env", {}).keys())
         module_names.update(
             getattr(self, "_native_extension_module_env", {}).keys()
         )
@@ -414,9 +470,10 @@ class LambdaHelperLoweringMixin:
             getattr(self, "_native_builtin_value_aliases", {}).keys()
         )
         for fv in free_vars:
-            if fv not in self.env and fv not in module_names:
+            if fv not in capture_env and fv not in module_names:
+                _record_native_lambda_rejection(rejection, "free-variable")
                 return None
-        free_var_names = tuple(sorted(fv for fv in free_vars if fv in self.env))
+        free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))
         default_params = tuple(
             (i, p)
             for i, p in enumerate(expr.params)
@@ -429,8 +486,8 @@ class LambdaHelperLoweringMixin:
         }
 
         legacy_adapter = any(
-            getattr(self, "_cpy_env_flags", {}).get(name, False)
-            or self._is_valueclass_payload_type(self.env[name][2])
+            self._cpy_env_flags.get(name, False)
+            or self._is_valueclass_payload_type(capture_env[name][2])
             for name in free_var_names
         ) or any(self._expr_looks_cpython(param.default) for _index, param in default_params)
 
@@ -450,8 +507,8 @@ class LambdaHelperLoweringMixin:
         saved_env = self.env
         saved_env_class_hint = getattr(self, "env_class_hint", {})
         saved_env_class_object_hint = getattr(self, "env_class_object_hint", {})
-        saved_cpy_env_flags = dict(getattr(self, "_cpy_env_flags", {}))
-        saved_cpy_values = set(getattr(self, "_cpy_values", set()))
+        saved_cpy_env_flags = dict(self._cpy_env_flags)
+        saved_cpy_values = set(self._cpy_values)
         saved_owned_cpy_values = set(getattr(self, "_owned_cpy_values", set()))
         saved_current_fn = self.current_function
         saved_current_fd = self.current_func_def
@@ -476,6 +533,16 @@ class LambdaHelperLoweringMixin:
         self.current_function = adapter
         self.current_func_def = None
         self.env = {}
+        # Receiver facts describe the enclosing locals at this point. The
+        # body keeps only those of the values it copies now; a parameter or
+        # a body-local name of the same spelling is a different value.
+        saved_ir_builder_flags = self._ir_builder_env_flags
+        lambda_ir_builder_flags = {}
+        for name in free_var_names:
+            fact = saved_ir_builder_flags.get(name)
+            if fact is not None:
+                lambda_ir_builder_flags[name] = fact
+        self._ir_builder_env_flags = lambda_ir_builder_flags
         self.env_class_hint = {}
         self.env_class_object_hint = {}
         self._cpy_env_flags = {}
@@ -577,6 +644,11 @@ class LambdaHelperLoweringMixin:
                 self._release_slot_call_roots(tuple(roots[1:]))
                 self._try_err_block = self._slot_call_cleanup_block((return_slot,), error_target)
                 self._cpy_operand_cleanup_block = self._try_err_block
+                # Expression lowering can create function-wide roots in the
+                # adapter (e.g. a comprehension's iterator). Retire them on
+                # success as on error, while the separate lexical return slot
+                # still owns its result across any runtime frame leave.
+                self._emit_exit_frame_leaves()
                 self.builder.ret(self._take_slot_call_root(return_slot))
             except NotImplementedError:
                 self.builder = saved_builder
@@ -588,12 +660,14 @@ class LambdaHelperLoweringMixin:
                 self._owned_cpy_values = saved_owned_cpy_values
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
+                self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
                 self._try_err_block = saved_try_err_block
                 self._cpy_operand_cleanup_block = saved_cpy_operand_cleanup_block
                 self._lambda_adapter_root_scope = saved_adapter_scope
                 _restore_ownership_state(self, saved_ownership_state)
+                _record_native_lambda_rejection(rejection, "slot-body")
                 return None
 
         else:
@@ -711,6 +785,7 @@ class LambdaHelperLoweringMixin:
                     self._gc_retain(result_obj)
                 self.builder.call(self.runtime["pcc_gc_store_root"], [return_ptr, result_obj])
                 self._release_rooted_pcc_lifetimes(argument_lifetimes)
+                self._emit_exit_frame_leaves()
                 result_obj = self._leave_return_cleanup_root(result_obj, return_slot, return_ptr)
                 self.builder.ret(result_obj)
             except NotImplementedError:
@@ -723,12 +798,19 @@ class LambdaHelperLoweringMixin:
                 self._owned_cpy_values = saved_owned_cpy_values
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
+                self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
                 self._try_err_block = saved_try_err_block
                 self._cpy_operand_cleanup_block = saved_cpy_operand_cleanup_block
                 _restore_ownership_state(self, saved_ownership_state)
+                _record_native_lambda_rejection(rejection, "legacy-body")
                 return None
+
+        # The adapter is the lambda's function body. A body that needs a
+        # CPython value becomes the same fail-closed stub as a def's body:
+        # calling the lambda raises NotImplementedError.
+        self._strict_stub_function_with_cpy_fallback(adapter, "<lambda>")
 
         self.builder = saved_builder
         self.env = saved_env
@@ -739,6 +821,7 @@ class LambdaHelperLoweringMixin:
         self._owned_cpy_values = saved_owned_cpy_values
         self.current_function = saved_current_fn
         self.current_func_def = saved_current_fd
+        self._ir_builder_env_flags = saved_ir_builder_flags
         self.loop_stack = saved_loops
         self._current_entry_block = saved_entry_block
         self._try_err_block = saved_try_err_block
@@ -752,7 +835,7 @@ class LambdaHelperLoweringMixin:
         capture_exprs = tuple(
             Name(
                 span=expr.span,
-                ty=saved_env[name][2],
+                ty=capture_env[name][2],
                 ident=name,
             )
             for name in free_var_names
@@ -790,7 +873,13 @@ class LambdaHelperLoweringMixin:
                 self._emit_post_call_err_check(expr.span)
                 self._guard_cpy_value_not_null(self.builder.load(captures_root))
                 for index, capture in enumerate(capture_exprs + default_exprs):
-                    item = self._emit_slot_call_operand(capture, "lambda.native.capture")
+                    class_scope = None
+                    if index < len(capture_exprs):
+                        class_scope = enter_class_nested_scope(self)
+                    try:
+                        item = self._emit_slot_call_operand(capture, "lambda.native.capture")
+                    finally:
+                        leave_class_nested_scope(self, class_scope)
                     roots.append(item)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
@@ -826,14 +915,18 @@ class LambdaHelperLoweringMixin:
             name=self._fresh("lambda.native.captures"),
         )
         for i, fv in enumerate(free_var_names):
-            cap_slot = saved_env.get(fv)
+            cap_slot = capture_env.get(fv)
             cap_ty: Type = DynType(name="dyn")
             if cap_slot is not None:
                 cap_ty = cap_slot[2]
-            raw = self._emit_name(
-                Name(span=expr.span, ty=cap_ty, ident=fv),
-            )
-            raw_is_cpy = raw in getattr(self, "_cpy_values", ())
+            class_scope = enter_class_nested_scope(self)
+            try:
+                raw = self._emit_name(
+                    Name(span=expr.span, ty=cap_ty, ident=fv),
+                )
+            finally:
+                leave_class_nested_scope(self, class_scope)
+            raw_is_cpy = raw in self._cpy_values
             obj = self._emit_value_as_pcc_object_or_bridge(
                 raw,
                 cap_ty,
@@ -852,7 +945,7 @@ class LambdaHelperLoweringMixin:
             if default_expr is None:
                 continue
             raw = self._emit_expr(default_expr)
-            raw_is_cpy = raw in getattr(self, "_cpy_values", ())
+            raw_is_cpy = raw in self._cpy_values
             obj = self._emit_value_as_pcc_object_or_bridge(
                 raw,
                 default_expr.ty,
@@ -907,7 +1000,7 @@ class LambdaHelperLoweringMixin:
             slot, _ir_ty, ty = self.env[name]
             val = self.builder.load(slot, name=self._fresh(f"{name}.outer"))
             if (
-                getattr(self, "_cpy_env_flags", {}).get(name, False)
+                self._cpy_env_flags.get(name, False)
                 and isinstance(val.type, ir.PointerType)
                 and not _native_capture_type(ty)
             ):
@@ -948,7 +1041,7 @@ class LambdaHelperLoweringMixin:
             ident=name,
         )
         val = self._emit_name(cap_name)
-        if val in getattr(self, "_cpy_values", ()) and isinstance(
+        if val in self._cpy_values and isinstance(
             val.type, ir.PointerType
         ):
             self.builder.call(self.runtime["py_cpy_incref"], [val])
@@ -1051,7 +1144,6 @@ class LambdaHelperLoweringMixin:
         module_names.update(getattr(self, "_hoist_wrap_caps", {}).keys())
         if hasattr(self, "class_lowering"):
             module_names.update(self.class_lowering.classes.keys())
-        module_names.update(getattr(self, "_cpy_module_env", {}).keys())
         module_names.update(getattr(self, "_native_extension_module_env", {}).keys())
         from pcc.frontends.python.py_ast import Lambda as _Lambda
 
@@ -1139,8 +1231,8 @@ class LambdaHelperLoweringMixin:
         saved_env = self.env
         saved_env_class_hint = getattr(self, "env_class_hint", {})
         saved_env_class_object_hint = getattr(self, "env_class_object_hint", {})
-        saved_cpy_env_flags = dict(getattr(self, "_cpy_env_flags", {}))
-        saved_cpy_values = set(getattr(self, "_cpy_values", set()))
+        saved_cpy_env_flags = dict(self._cpy_env_flags)
+        saved_cpy_values = set(self._cpy_values)
         saved_owned_cpy_values = set(getattr(self, "_owned_cpy_values", set()))
         saved_current_fn = self.current_function
         saved_current_fd = self.current_func_def
@@ -1158,6 +1250,10 @@ class LambdaHelperLoweringMixin:
         setattr(self, "current_function", fn_ir)
         setattr(self, "current_func_def", None)
         setattr(self, "env", {})
+        # Every value here is a CPython object; no enclosing receiver fact
+        # describes one.
+        saved_ir_builder_flags = self._ir_builder_env_flags
+        setattr(self, "_ir_builder_env_flags", {})
         setattr(self, "env_class_hint", {})
         setattr(self, "env_class_object_hint", {})
         setattr(self, "_cpy_env_flags", {})
@@ -1256,6 +1352,7 @@ class LambdaHelperLoweringMixin:
             setattr(self, "_owned_cpy_values", saved_owned_cpy_values)
             setattr(self, "current_function", saved_current_fn)
             setattr(self, "current_func_def", saved_current_fd)
+            setattr(self, "_ir_builder_env_flags", saved_ir_builder_flags)
             setattr(self, "loop_stack", saved_loops)
             setattr(self, "_current_entry_block", saved_entry_block)
             setattr(self, "_try_err_block", saved_try_err_block)
@@ -1276,6 +1373,7 @@ class LambdaHelperLoweringMixin:
         setattr(self, "_owned_cpy_values", saved_owned_cpy_values)
         setattr(self, "current_function", saved_current_fn)
         setattr(self, "current_func_def", saved_current_fd)
+        setattr(self, "_ir_builder_env_flags", saved_ir_builder_flags)
         setattr(self, "loop_stack", saved_loops)
         setattr(self, "_current_entry_block", saved_entry_block)
         setattr(self, "_try_err_block", saved_try_err_block)
@@ -1315,6 +1413,18 @@ class LambdaHelperLoweringMixin:
             name=self._fresh(f"cpy.{sym_base}"),
         )
         return self._mark_owned_cpy_value(result)
+
+
+def _record_native_lambda_rejection(rejection: Optional[list], code: str) -> None:
+    # The public dispatcher owns this one-entry receipt. Nested lambdas get
+    # their own list; no codegen state or exception payload is retained here.
+    # In particular, recording a rejected body happens AFTER its existing
+    # restoration. It does not roll back the partially emitted adapter IR.
+    try:
+        if rejection is not None and not rejection:
+            rejection.append(code)
+    except Exception:
+        pass
 
 
 _PER_FUNCTION_OWNERSHIP_DICTS = (

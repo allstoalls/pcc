@@ -389,10 +389,8 @@ def test_iterator_helpers_match_static_host_signatures_and_call_arity(name):
     )
     module = infer_module(parse_and_lift(source, 'binding.py', 'binding'), external_exports=exports)
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._native_module_exports = exports
     text = str(codegen.generate(module))
-    symbol = 'user_pcc_frontends_python_codegen_layer1_L1CodeGen_' + name
-    call = re.search(r'call [^\n]*@' + symbol + r'\(([^\n]*)\)', text)
-    assert call and len(call[1].split(',')) == len(parameters)
+    from tests.python.test_native_file_re_result_handoff import assert_external_annotation_method_call
+    assert_external_annotation_method_call(text, name, len(parameters))
     assert not re.search(r'\bcall [^\n]*@py_cpy_', text)

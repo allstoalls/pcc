@@ -233,7 +233,6 @@ def test_provenance_commonpath_uses_compiled_provider(tmp_path):
         module = infer_module(modules[index], external_exports=external, derived_class_map=derived)
         generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
         generator._target_triple = "x86_64-pc-windows-msvc"
-        generator._strict_no_libpython = True
         generator._prefer_native_callable_values = True
         generator._skip_program_main = True
         generator._sibling_module_inits = names

@@ -16,14 +16,18 @@ import weakref
 
 import pytest
 
+from tests.python.codegen_body_model import CodegenBodyModel
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CODEGEN = ROOT / "pcc/frontends/python/codegen"
 METHODS = {
-    "owned": ("ownership_lowering.py", "_emit_owned_local_cleanup", "emitted_slot_leaves", "entry_alloca"),
+    "owned": ("ownership_lowering.py", "_emit_exit_frame_leaves", "emitted_slot_leaves", "entry_alloca"),
     "shared": ("return_lowering.py", "_shared_return_exit", "emitted", "base"),
     "register": ("ownership_lowering.py", "_ensure_local_gc_frame_root", "", ""),
     "patch": ("ownership_lowering.py", "_insert_gc_frame_leave_before_terminator", "", ""),
+    "frame_entry": ("ownership_lowering.py", "_gc_frame_entry", "", ""),
+    "private_address": ("private_frame_scopes.py", "record_private_root_address", "", ""),
 }
 
 
@@ -76,6 +80,8 @@ def load_method(kind, *, reference=False, counts=None):
     def import_stub(name, globals=None, locals=None, fromlist=(), level=0):
         if name == "__future__":
             return builtins.__import__(name, globals, locals, fromlist, level)
+        if name == "pcc.frontends.python.codegen.private_frame_scopes":
+            return SimpleNamespace(**{name: namespace[name] for name in fromlist})
         assert name == "pcc.frontends.python.codegen.frame_root_groups"
         return SimpleNamespace(frame_root_group=lambda host, value: host.group(value))
 
@@ -90,13 +96,39 @@ def load_method(kind, *, reference=False, counts=None):
 
     namespace = {
         "__builtins__": dict(vars(builtins), __import__=import_stub),
-        "ir": SimpleNamespace(VoidType=VoidType, PointerType=PointerType, Constant=lambda ty, value: ("constant", value)),
+        "ir": recording_ir(),
         "_CSTR": PointerType(),
         "id": stable_id,
         "compare_identity": compare_identity,
     }
-    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), method], type_ignores=[])
+    support = []
+    if kind == "owned":
+        # The ownership planner and frame-leave ledger are now separate
+        # production owners. Execute the real entry wrapper and both helpers;
+        # invert only the ledger body to the historical linear identity scan.
+        owner_methods = (
+            "_emit_owned_local_cleanup", "_owned_local_cleanup_plan",
+            "_emit_cleanup_root_clear",
+        )
+        support = [
+            copy.deepcopy(next(node for node in ast.walk(tree)
+                               if isinstance(node, ast.FunctionDef) and node.name == helper))
+            for helper in owner_methods
+        ]
+    if kind == "frame_entry":
+        # Run the selector's actual provenance and pairing closure with the
+        # same recording IR sink, without importing compiler/runtime modules.
+        support = [node for node in ast.parse((CODEGEN / "private_frame_scopes.py").read_text()).body
+                   if isinstance(node, ast.FunctionDef)]
+    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0),
+                              *support, method], type_ignores=[])
     exec(compile(ast.fix_missing_locations(module), str(CODEGEN / filename), "exec"), namespace)
+    if kind == "owned":
+        def run_owned(host, *args, **kwargs):
+            for helper in (*owner_methods, name):
+                setattr(host, helper, namespace[helper].__get__(host))
+            return namespace["_emit_owned_local_cleanup"](host, *args, **kwargs)
+        return run_owned
     return namespace[name]
 
 
@@ -106,6 +138,33 @@ class VoidType:
 
 class PointerType:
     pass
+
+
+class IntType:
+    def __init__(self, width):
+        self.width = width
+
+
+class Constant(tuple):
+    def __new__(cls, ty, value):
+        constant = super().__new__(cls, ("constant", value))
+        constant.type, constant.value = ty, value
+        return constant
+
+
+class GlobalVariable:
+    def __init__(self, module, ty, name):
+        self.value_type, self.name = ty, name
+        self.global_constant = True
+        self.initializer = Constant(ty, 1)
+        module.globals[name] = self
+
+
+def recording_ir():
+    return SimpleNamespace(
+        VoidType=VoidType, PointerType=PointerType, IntType=IntType,
+        Constant=Constant, GlobalVariable=GlobalVariable,
+    )
 
 
 class Slot:
@@ -168,7 +227,8 @@ class Builder:
 
 
 class Host:
-    def __init__(self, registry, *, groups=None, payload=(), module=False, return_type=None):
+    def __init__(self, registry, *, groups=None, payload=(), module=False,
+                 return_type=None, mapped=False, root_capacity=1, resume=False):
         self.events = []
         self.builder = Builder(self.events)
         self.current_function = SimpleNamespace(name="f", function_type=SimpleNamespace(return_type=return_type or VoidType()))
@@ -179,7 +239,11 @@ class Host:
         self._shared_return_exits = {}
         self._gc_rooted_local_names = set()
         self._gc_rooted_local_order = []
-        self.frame_map = object()
+        self.module = SimpleNamespace(globals={})
+        self.frame_map = GlobalVariable(self.module, IntType(32), "frame.map.one")
+        self._precise_stack_frames_mapped = mapped
+        self.root_capacity = root_capacity
+        self._generator_ctx_stack = [{"resume_function": self.current_function}] if resume else []
         self.patches = []
         self._return_handoff_sites = []
         self.env = {}
@@ -187,13 +251,22 @@ class Host:
         self.payload = payload
         self.on_leave = None
         self.on_group = None
-        self.runtime = {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root"}
+        self.runtime = {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root",
+                        "pcc_gc_store_return_root": "store_return_root"}
 
     def _ir_type_matches(self, left, right):
         return isinstance(left, PointerType) and isinstance(right, PointerType)
 
     def _gc_one_slot_frame_map(self):
         return self.frame_map
+
+    def _gc_frame_entry(self, name, slot, frame_map=None):
+        selected = load_method("frame_entry")(self, name, slot, frame_map)
+        self.events.append(("frame_entry", name, label(slot), selected))
+        return selected
+
+    def _mark_walked_frames(self):
+        self.events.append(("mark_walked_frames",))
 
     def _emit_entry_gc_frame_enter(self, frame_map, slot):
         assert frame_map is self.frame_map
@@ -237,13 +310,16 @@ class Host:
 
     def _alloca_in_entry(self, ty, name, init_null):
         self.events.append(("alloca", name, init_null))
-        return Slot(name)
+        slot = Slot(name)
+        load_method("private_address")(self, slot, self.root_capacity)
+        return slot
 
     def _as_gc_ptr(self, slot, name=""):
         self.events.append(("as_ptr", label(slot), name))
         return "slot_ptr"
 
     def _emit_gc_frame_leave_lifo_for_slot(self, slot):
+        self._gc_frame_entry("pcc_gc_frame_leave_lifo", slot)
         self.events.append(("leave_lifo", label(slot)))
 
 
@@ -427,10 +503,183 @@ def test_owned_shared_exit_and_module_bypasses_are_unchanged():
 @pytest.mark.parametrize("rooted", [False, True])
 def test_shared_exit_preserves_value_and_cleanup_calls(rooted):
     slot = Slot("local")
-    events, error = outcome("shared", lambda: registered_host([("local", slot)], return_type=PointerType()), rooted=rooted)
-    assert error is None
-    assert ("leave", "local") in events
-    assert ("leave_lifo", "ret.shared") in events if rooted else ("load", "ret.shared", "ret.shared.value") in events
+    for mapped in (False, True):
+        for root_capacity in (0, 1):
+            for resume in (False, True):
+                events, error = outcome("shared", lambda: registered_host(
+                    [("local", slot)], return_type=PointerType(), mapped=mapped,
+                    root_capacity=root_capacity, resume=resume,
+                ), rooted=rooted)
+                assert error is None
+                assert ("leave", "local") in events
+                choices = [event for event in events if event[0] == "frame_entry"]
+                if not rooted:
+                    assert ("load", "ret.shared", "ret.shared.value") in events
+                    assert ("ret", "loaded") in events
+                    assert not choices
+                    assert not any(event[0] in ("call", "leave_lifo") for event in events)
+                    continue
+                suffix = "_local" if root_capacity else ""
+                if mapped and (root_capacity or not resume):
+                    suffix += "_mapped"
+                assert choices == [
+                    ("frame_entry", "pcc_gc_frame_enter_lifo", "ret.shared",
+                     "pcc_gc_frame_enter_lifo" + suffix),
+                    ("frame_entry", "pcc_gc_frame_leave_lifo", "ret.shared",
+                     "pcc_gc_frame_leave_lifo" + suffix),
+                ]
+                assert events.index(choices[0]) < events.index(("position", "ret.shared.leave"))
+                calls = [event for event in events if event[0] == "call"]
+                assert calls == [
+                    ("call", "load_ptr", [("constant", None), "slot_ptr"], "ret.shared.value"),
+                    # The shared slot roots the value without owning it.
+                    ("call", "store_return_root", ["slot_ptr", ("constant", None)], ""),
+                ]
+                assert events.index(calls[1]) < events.index(choices[1])
+                assert ("leave_lifo", "ret.shared") in events
+                assert events.index(choices[1]) < events.index(("ret", "called"))
+
+
+_ROOT_STATE_FIELDS = (
+    "_fn_gc_root_slot_registry", "_fn_gc_root_exit_sites", "_shared_return_exits",
+)
+
+
+class _GenerationBoundary(Exception):
+    """The recording sink stops before real module lowering begins."""
+
+
+def generation_reset_model(mutation=None):
+    # Use the shared production-body loader. IR/declaration/debug effects are
+    # external sinks; the caller and reset bodies themselves are never mocked.
+    def empty_module_builtin_bindings(module):
+        # This recording model deliberately uses empty AST bodies. The real
+        # binding scan is a separate frontend owner; reject nonempty bodies
+        # rather than silently claiming they have no builtin bindings.
+        assert module.body == ()
+        return frozenset()
+
+    model = CodegenBodyModel(
+        {"generation": CODEGEN / "generation_lowering.py"},
+        {"generation": ("GenerationLoweringMixin",)},
+        {
+            "os": SimpleNamespace(environ={}),
+            "ir": SimpleNamespace(Module=lambda name: SimpleNamespace(name=name, globals={})),
+            "debug_source_path": lambda module, fallback: fallback,
+            "closed_young_module_denial": lambda module: "",
+            "module_bound_builtin_names": empty_module_builtin_bindings,
+            "declare_runtime": lambda module: {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root",
+                                               "pcc_gc_store_return_root": "store_return_root"},
+            "marshal": SimpleNamespace(reset_boxed_i64_constants=lambda: None),
+        },
+        constant_factories=("frozenset",),
+    )
+    owner, = [node for node in model.trees["generation"].body
+              if isinstance(node, ast.ClassDef) and node.name == "GenerationLoweringMixin"]
+    # Class-qualified calls below use unbound methods with explicit self.
+    # Fail closed if the owner acquires descriptors or inheritance semantics.
+    assert not owner.bases and not owner.keywords and not owner.decorator_list
+    assert all(isinstance(node, ast.FunctionDef) and not node.decorator_list for node in owner.body)
+    if mutation is not None:
+        _mutate_generation_reset(model, mutation)
+    methods = model.load_methods(model.methods)
+    model.namespaces["generation"]["GenerationLoweringMixin"] = SimpleNamespace(**methods)
+    return methods["_generate_impl"]
+
+
+def _mutate_generation_reset(model, mutation):
+    """Negative controls change source bodies, then use the ordinary loader."""
+    reset = model.methods["_reset_generation_module"][1]
+    generate = model.methods["_generate_impl"][1]
+    if mutation in _ROOT_STATE_FIELDS or mutation == "clear_in_place":
+        selected = []
+        for index, node in enumerate(reset.body):
+            if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Name) and node.value.func.id == "setattr"
+                    and len(node.value.args) == 3 and isinstance(node.value.args[1], ast.Constant)
+                    and node.value.args[1].value in _ROOT_STATE_FIELDS):
+                if mutation == "clear_in_place" or node.value.args[1].value == mutation:
+                    selected.append(index)
+        assert len(selected) == (3 if mutation == "clear_in_place" else 1)
+        for index in reversed(selected):
+            if mutation == "clear_in_place":
+                field = reset.body[index].value.args[1].value
+                reset.body[index] = ast.parse("self." + field + ".clear()").body[0]
+            else:
+                del reset.body[index]
+        return
+    groups = [node for node in generate.body if isinstance(node, ast.If)
+              and any(isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
+                      and child.func.attr == "_reset_generation_module" for child in ast.walk(node))]
+    group, = groups
+    calls = [node for node in group.body if isinstance(node, ast.Expr)
+             and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
+             and node.value.func.attr == "_reset_generation_module"]
+    call, = calls
+    if mutation == "missing_call":
+        group.body[group.body.index(call)] = ast.Pass()
+    elif mutation == "after_lowering":
+        boundary, = [node for node in generate.body if isinstance(node, ast.Expr)
+                     and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
+                     and node.value.func.attr == "prepare_class_init_outlines"]
+        generate.body.remove(group)
+        generate.body.insert(generate.body.index(boundary) + 1, group)
+    else:
+        assert mutation == "unconditional_reset"
+        group.test = ast.Constant(value=True)
+        call.value.args[1] = ast.parse("self.ast_module if module is None else module", mode="eval").body
+
+
+def assert_generation_reset_contract(host, generate):
+    module = SimpleNamespace(name="first", body=())
+    host.ast_module = module
+    host.module.triple, host.module.data_layout = "recording-target", "recording-layout"
+    host._skip_program_main = host._freestanding_module = host._runtime_port_module = False
+    host._sibling_module_inits = ()
+    host._native_module_exports = {}
+    host._module_source_path = ""
+    host._closed_young_closure = host._closed_young_domain_input = None
+    host._di_init = lambda source: None
+    host._declare_printf = lambda: "printf"
+
+    def boundary():
+        # This is the first lowering call after the actual caller/reset path.
+        # A missing, conditional, late or wrong-owner reset must fail here.
+        for name, old in previous.items():
+            current = getattr(host, name)
+            if explicit_module:
+                assert type(current) is dict and current == {}, "reset did not empty " + name
+                assert all(current is not prior for prior in previous.values()), "reset did not replace " + name
+            else:
+                assert current is old and current, "default generation reset " + name
+        assert len({id(getattr(host, name)) for name in _ROOT_STATE_FIELDS}) == 3, "reset aliased owners"
+        raise _GenerationBoundary
+
+    host.class_lowering = SimpleNamespace(prepare_class_init_outlines=boundary)
+    # The default path intentionally retains state. Explicit generation must
+    # replace it on every invocation, for both the same AST and an override.
+    for index, module in enumerate((module, module, SimpleNamespace(name="next", body=()))):
+        previous = {name: getattr(host, name) for name in _ROOT_STATE_FIELDS}
+        assert all(previous.values()), "the fixture must start with all three owners populated"
+        previous_exit = load_method("shared")(host, False)
+        explicit_module = False
+        with pytest.raises(_GenerationBoundary):
+            generate(host)
+        explicit_module = True
+        with pytest.raises(_GenerationBoundary):
+            generate(host, module)
+        # Reuse the same IR function first, then another with the same name.
+        # Both must leave only this generation's roots, with no stale patching.
+        if index:
+            host.current_function = Host([]).current_function
+        host.patches.clear()
+        new_slot = Slot("new module " + str(index))
+        host.register("a", new_slot)
+        assert host.patches == []
+        host.events.clear()
+        new_exit = load_method("shared")(host, False)
+        assert new_exit is not previous_exit
+        assert [event for event in host.events if event[0] == "leave"] == [("leave", new_slot.label)]
 
 
 def test_shared_exit_cache_and_invocation_local_owned_ledger():
@@ -459,33 +708,21 @@ def test_shared_exit_cache_and_invocation_local_owned_ledger():
     new_exit = load_method("shared")(host, False)
     assert new_exit is not first
     assert host._shared_return_exits["f"][0] is fresh
-    # Execute only the actual three reset statements, not module generation.
-    # They must occur together in one block of _generate_impl.
-    tree = ast.parse((CODEGEN / "generation_lowering.py").read_text())
-    generate = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_generate_impl")
-    fields = {"_fn_gc_root_slot_registry", "_fn_gc_root_exit_sites", "_shared_return_exits"}
-    reset_groups = []
-    for parent in ast.walk(generate):
-        for _field, value in ast.iter_fields(parent):
-            if not isinstance(value, list):
-                continue
-            resets = [node for node in value if isinstance(node, ast.Expr)
-                      and isinstance(node.value, ast.Call)
-                      and isinstance(node.value.func, ast.Name) and node.value.func.id == "setattr"
-                      and len(node.value.args) == 3 and isinstance(node.value.args[1], ast.Constant)
-                      and node.value.args[1].value in fields]
-            if resets:
-                reset_groups.append(resets)
-    assert len(reset_groups) == 1
-    resets = reset_groups[0]
-    assert {node.value.args[1].value for node in resets} == fields
-    assert all(ast.unparse(node.value.args[0]) == "self" and ast.unparse(node.value.args[2]) == "{}" for node in resets)
-    exec(compile(ast.Module(body=resets, type_ignores=[]), str(CODEGEN / "generation_lowering.py"), "exec"), {"self": host})
-    new_slot = Slot("new module")
-    host.register("a", new_slot)
-    host.events.clear()
+    assert_generation_reset_contract(host, generation_reset_model())
+
+
+@pytest.mark.parametrize("mutation", [
+    "_fn_gc_root_slot_registry", "_fn_gc_root_exit_sites", "_shared_return_exits",
+    "clear_in_place", "missing_call", "after_lowering", "unconditional_reset",
+])
+def test_generation_reset_contract_rejects_source_regressions(mutation):
+    host = registered_host([("old", Slot("old module"))])
     load_method("shared")(host, False)
-    assert [event for event in host.events if event[0] == "leave"] == [("leave", "new module")]
+    generate = generation_reset_model(mutation)
+    message = ("default generation reset" if mutation == "unconditional_reset" else
+               "reset did not replace" if mutation == "clear_in_place" else "reset did not empty")
+    with pytest.raises(AssertionError, match=message):
+        assert_generation_reset_contract(host, generate)
 
 
 @pytest.mark.parametrize("kind", ["owned", "shared"])

@@ -19,7 +19,6 @@ def test_reused_codegen_rechecks_current_module_and_switch(monkeypatch):
     ordinary = type_infer.infer_module(parse_and_lift(body, "ordinary.py", "ordinary"))
     port = type_infer.infer_module(parse_and_lift("__pcc_runtime_port__ = True\n" + body, "port.py", "port"))
     host = L1CodeGen(ordinary, ir_scaffold_mode="on")
-    host._strict_no_libpython = True
     for module, enabled, expected in ((ordinary, "1", True), (port, "1", False), (ordinary, "0", False), (ordinary, "1", True)):
         monkeypatch.setenv("PCC_KNOWN_ROOT_STORES", enabled)
         text = str(host.generate(module))
@@ -48,7 +47,7 @@ def test_root_store_selection_preserves_raw_scopes(tmp_path, monkeypatch, enable
     source.write_text("def replace(value):\n" + raw_import +
                       "    local = [value]\n    local = [local, value]\n    return local\n")
     output = tmp_path / "root_owner.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", emit_llvm_only=True)
     calls = [line for line in output.read_text().splitlines() if "call " in line]
     assert any("@pcc_gc_store_root_known(" in line for line in calls) == expected
@@ -60,12 +59,11 @@ def test_known_roots_keep_native_lifetimes_all_collectors(tmp_path, monkeypatch,
     source = tmp_path / "lifetime.py"
     source.write_text(PROGRAM)
     binary = tmp_path / "lifetime"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (run.returncode, run.stdout, run.stderr) == (0, "BULK_FRAME_DEFAULT_OK\n", ""), backend
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert (run.returncode, run.stdout, run.stderr) == (0, "BULK_FRAME_DEFAULT_OK\n", "")
 
 
 @pytest.mark.integration
@@ -74,8 +72,7 @@ def test_known_root_copy_take_alias_and_verification(tmp_path, pcc_runtime_archi
     source.write_text(r'''#include "py_runtime.h"
 #include <stdlib.h>
 #include <stdio.h>
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 1;
+int main(void) {
     PyObject *roots[2] = {NULL, NULL};
     int32_t map[1] = {2};
     pcc_gc_frame_enter(map, roots);
@@ -105,6 +102,5 @@ int main(int argc, char **argv) {
 ''')
     binary = tmp_path / "roots"
     compile_owned_c_with_runtime(source, binary, runtime_archive=pcc_runtime_archive)
-    for backend in range(5):
-        run = subprocess.run([str(binary), str(backend)], capture_output=True, text=True, timeout=20)
-        assert (run.returncode, run.stdout, run.stderr) == (0, "KNOWN_ROOTS_OK\n", ""), backend
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "KNOWN_ROOTS_OK\n", "")

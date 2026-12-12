@@ -22,6 +22,63 @@ from pcc.frontends.python.pipeline_ast_wire import (
 )
 from pcc.ir.compat import ir
 from tests.python.root_copy_ir import root_copy_calls
+from tests.python.root_slot_contract import RootSlotContract
+
+
+def _function_roots(module, function):
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+
+    blocks = get_indexed_function_kernel(function).materialize_legacy_blocks(function)
+    return RootSlotContract(blocks, module.globals_)
+
+
+def _attribute_frame_counts(module):
+    roots = [_function_roots(module, function) for function in module.functions
+             if function.name.startswith("user_attribute_borrow_probe")]
+    assert roots
+    return tuple(sum(owner.called(ins, helper) for owner in roots for _, _, ins in owner.rows)
+                 for helper in ("pcc_gc_frame_enter", "pcc_gc_frame_leave",
+                                "pcc_gc_frame_enter_lifo", "pcc_gc_frame_leave_lifo"))
+
+
+def _lifo_slots(roots):
+    """Count all exact lexical registrations, independent of seed location.
+
+    Some unchanged owners (for example call.ret.root) have entry allocas but
+    are NULL-seeded at their call site before publishing a value and entering
+    the frame. The entry-seeded operand contract is checked separately for
+    the receiver owner whose removal this regression actually measures.
+    """
+    slots = [roots.slot(roots.args(ins)[1]) for _, _, ins in roots.rows
+             if roots.called(ins, "pcc_gc_frame_enter_lifo")]
+    assert slots, "expected actual lexical registrations, not an empty ABI counter"
+    return slots
+
+
+def _assert_lexical_take(roots, block, index, take):
+    """The final take consumes the exact owner whose last parking call left."""
+    # One collector: the take is pcc_gc_take_slot(slot) (item 2 (d)).
+    assert roots.called(take, "pcc_gc_take_slot")
+    assert (take.data[1].is_ptr and len(take.data[4]) == 1
+            and take.data[4][0][0].is_ptr), "invalid take signature"
+    slot = roots.slot(roots.args(take)[0])
+    assert roots.require_owning(slot, allow_lifo=True) == (*slot, 1)
+    enters = [ins for _, _, ins in roots.rows
+              if roots.called(ins, "pcc_gc_frame_enter_lifo")
+              and roots.slot(roots.args(ins)[1]) == slot]
+    assert len(enters) == 1, "take needs its exact lexical registration"
+    calls = [(position, ins) for position, ins in enumerate(block.instructions[:index])
+             if ins.kind == "call"]
+    assert calls, "take needs a preceding frame leave"
+    position, leave = calls[-1]
+    assert roots.called(leave, "pcc_gc_frame_leave_lifo"), "frame leave must be the last call before take"
+    assert roots.slot(roots.args(leave)[0]) == slot, "take must leave the same physical slot"
+    assert roots.frame_abi(leave)[1:] == roots.frame_abi(enters[0])[1:], "frame leave ABI does not match registration"
+    assert not any(ins.kind == "store" and roots.slot(ins.data[3]) == slot
+                   for ins in block.instructions[position + 1:index]), "owner overwritten between leave and take"
+    # Includes all success/error returns and enforces physical identities,
+    # matched ABI variants and reverse lexical retirement, not textual order.
+    roots.assert_frame_exits(exact_abi=True)
 
 
 class UnborrowedAttributeCodegen(L1CodeGen):
@@ -47,7 +104,6 @@ def _attribute_emit(source, *, before=False):
 
     typed = type_infer.infer_module(parse_and_lift(source, "attribute_borrow.py", "attribute_borrow"))
     generator = (UnborrowedAttributeCodegen if before else L1CodeGen)(typed, ir_scaffold_mode="on")
-    generator._strict_no_libpython = True
     generator._prefer_native_callable_values = True
     text = str(generator.generate(typed))
     verified = verify_ir_text(text)
@@ -63,19 +119,19 @@ def _assert_attribute_parameter_not_cleared(body, name="value"):
         assert not any(name + ".addr" in call for call in _calls(body, helper)), helper
 
 
-def test_attribute_receiver_reuses_parameter_with_live_lookup_and_leases():
+def test_attribute_receiver_reuses_parameter_with_live_lookup_without_leases():
     source = "def probe(value):\n    return value.data + 1\n"
     before, _ = _attribute_emit(source, before=True)
     after, parsed = _attribute_emit(source)
     assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 1
     assert not _calls(before, "pcc_gc_borrowed_lease_acquire")
-    assert len(_calls(after, "pcc_gc_borrowed_lease_acquire")) == 1
-    assert "value.addr" in _calls(after, "pcc_gc_borrowed_lease_acquire")[0]
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
     copies = root_copy_calls(before, local=True, borrowed=True)
     assert len(copies) == 1 and copies[0].source.startswith("%value.addr")
     assert not root_copy_calls(after, local=True, borrowed=True)
-    assert not _calls(after, "pcc_gc_root_copy_borrowed_lease")
-    assert _calls(after, "pcc_gc_foreign_lease_release")
+    assert not _calls(after, "pcc_gc_root_copy_borrowed")
+    assert not _calls(after, "pcc_gc_foreign_lease_release")
     _assert_attribute_parameter_not_cleared(after)
     from pcc.backend.self_backend_kernel import get_indexed_function_kernel
     from tests.python.root_slot_contract import RootSlotContract
@@ -93,20 +149,22 @@ def test_attribute_receiver_reuses_parameter_with_live_lookup_and_leases():
     "shared = None\ndef probe():\n    return shared.data + 1\n",
 ])
 def test_attribute_unstable_receivers_keep_the_original_owning_policy(source):
-    before, _ = _attribute_emit(source, before=True)
-    after, _ = _attribute_emit(source)
+    before, before_module = _attribute_emit(source, before=True)
+    after, after_module = _attribute_emit(source)
     assert _calls(after, "py_obj_getattr")
     assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
-    for helper in ("pcc_gc_root_copy_lease", "pcc_gc_root_copy_borrowed_lease",
-                   "pcc_gc_frame_enter_lifo", "pcc_gc_frame_leave_lifo", "py_obj_getattr"):
+    for helper in ("pcc_gc_root_copy", "pcc_gc_root_copy_borrowed", "py_obj_getattr"):
         assert len(_calls(before, helper)) == len(_calls(after, helper)), helper
+    before_frames = _attribute_frame_counts(before_module)
+    assert before_frames[0] + before_frames[2] > 0
+    assert _attribute_frame_counts(after_module) == before_frames
     for borrowed in (False, True):
         assert len(root_copy_calls(before, local=True, borrowed=borrowed)) == len(
             root_copy_calls(after, local=True, borrowed=borrowed)
         )
 
 
-def test_attribute_exception_edges_release_lease_without_clearing_parameter():
+def test_attribute_exception_edges_keep_parameter_without_lease():
     source = """def probe(value):
     try:
         return value.data + 1
@@ -116,9 +174,10 @@ def test_attribute_exception_edges_release_lease_without_clearing_parameter():
     before, _ = _attribute_emit(source, before=True)
     after, parsed = _attribute_emit(source)
     assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 1
-    assert len(_calls(after, "pcc_gc_borrowed_lease_acquire")) == 1
-    assert _calls(after, "py_cleanup_one_lease_preserving_exception")
-    assert _calls(after, "pcc_gc_foreign_lease_release")
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
+    assert not _calls(after, "py_cleanup_one_lease_preserving_exception")
+    assert not _calls(after, "pcc_gc_foreign_lease_release")
     # The builtin handler uses its existing inline/tag match, not necessarily
     # the generic py_exc_matches helper. Its selected cleanup remains intact.
     assert len(_calls(before, "py_clear_exception")) == len(_calls(after, "py_clear_exception"))
@@ -139,7 +198,8 @@ def test_attribute_alias_keeps_its_owner_and_each_dynamic_lookup():
     before, _ = _attribute_emit(source, before=True)
     after, _ = _attribute_emit(source)
     assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 2
-    assert len(_calls(after, "pcc_gc_borrowed_lease_acquire")) == 1
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
     assert any(copy.source.startswith("%alias.addr") for copy in
                root_copy_calls(after, local=True, borrowed=False))
     _assert_attribute_parameter_not_cleared(after)
@@ -169,7 +229,8 @@ def probe(value):
     before, _ = _attribute_emit(source, before=True)
     after, _ = _attribute_emit(source)
     assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 1
-    assert len(_calls(after, "pcc_gc_borrowed_lease_acquire")) == 1
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
 
 
 def test_actual_packed_relocation_reader_elides_one_receiver_owner():
@@ -196,10 +257,9 @@ def test_actual_packed_relocation_reader_elides_one_receiver_owner():
         or isinstance(node, py_ast.FuncDef) and node.name in functions
         or isinstance(node, py_ast.ClassDef) and node.name in classes
     )))
-    bodies = []
+    bodies, owners = [], []
     for implementation in (UnborrowedAttributeCodegen, L1CodeGen):
         generator = implementation(selected, ir_scaffold_mode="on")
-        generator._strict_no_libpython = True
         generator._prefer_native_callable_values = True
         generator._module_source_path = paths[0]
         generator._skip_program_main = True
@@ -208,26 +268,45 @@ def test_actual_packed_relocation_reader_elides_one_receiver_owner():
         generator._native_function_object_exports = _closed_world_function_object_exports(exports, names[0])
         generator._native_boxed_int_functions = _closed_world_boxed_int_functions(exports, names[0])
         text = str(generator._generate_initial_module())
-        verify_ir_text(text)
+        verified = verify_ir_text(text)
         found = re.findall(r"^define [^\n]*@user_pcc_backend_native_object__packed_relocation_fields_at\([^\n]*\).*?^}", text, re.M | re.S)
         assert len(found) == 1 and "strict.nolib.stub:" not in found[0] and "@py_cpy_" not in found[0]
         bodies.append(found[0])
+        function = next(fn for fn in verified.functions
+                        if fn.name == "user_pcc_backend_native_object__packed_relocation_fields_at")
+        owners.append(_function_roots(verified, function))
     before, after = bodies
-    assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 2
+    # section.relocation_offset is a declared field of the typed parameter,
+    # read by index from the receiver's operand root; _RELOCATION.size is an
+    # attribute of a module value, looked up by name.
+    for body in (before, after):
+        assert len(_calls(body, "py_obj_getattr")) == 1
+        assert len(re.findall(r"%call\.slot\.runtime[^\n]*@py_instance_get_field\(", body)) == 1
     assert len(root_copy_calls(before, local=True, borrowed=True)) == 2
     assert len(root_copy_calls(after, local=True, borrowed=True)) == 1
-    borrowed = _calls(after, "pcc_gc_borrowed_lease_acquire")
-    assert len(borrowed) == 1 and "section.addr" in borrowed[0]
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
     assert not _calls(before, "pcc_gc_borrowed_lease_acquire")
-    # Precise stack-map mode uses the mapped entry for the same owning slot.
-    # Count both exact ABI spellings, not declarations or similarly named calls.
-    for helpers in (
-        ("pcc_gc_frame_enter_lifo", "pcc_gc_frame_enter_lifo_mapped"),
-        ("pcc_gc_store_root",),
-    ):
-        before_count = sum(len(_calls(before, helper)) for helper in helpers)
-        after_count = sum(len(_calls(after, helper)) for helper in helpers)
-        assert after_count == before_count - 1, helpers
+    # Count every exact lexical frame, including unchanged call-site-seeded
+    # return roots. Prove the specific removed receiver's entry-seeded owner
+    # separately, rather than imposing that policy on unrelated roots.
+    before_slots, after_slots = map(_lifo_slots, owners)
+    assert len(after_slots) == len(before_slots) - 1
+    section_copies = [copy for copy in root_copy_calls(before, local=True, borrowed=True)
+                      if copy.source.startswith("%section.addr")]
+    assert len(section_copies) == 1
+    copied = owners[0].slot(section_copies[0].destination.lstrip("%"))
+    assert before_slots.count(copied) == 1
+    assert owners[0].require_owning(copied, allow_lifo=True) == (*copied, 1)
+    assert not any(copy.source.startswith("%section.addr")
+                   for copy in root_copy_calls(after, local=True, borrowed=True))
+    sections = {owners[1].slot(ins.data[3]) for _, _, ins in owners[1].rows
+                if ins.kind == "load" and str(ins.data[3]).startswith("section.addr")}
+    assert sections
+    assert not sections.intersection(after_slots), "borrowed parameter must not acquire a second lexical owner"
+    for owner in owners:
+        owner.assert_frame_exits(exact_abi=True)
+    assert len(_calls(after, "pcc_gc_store_root")) == len(_calls(before, "pcc_gc_store_root")) - 1
     _assert_attribute_parameter_not_cleared(after, "section")
 
 
@@ -262,7 +341,6 @@ class SlotProbeCodegen(L1CodeGen):
 def _emit(source):
     module = type_infer.infer_module(parse_and_lift(source, "slot_operand.py", "slot_operand"))
     codegen = SlotProbeCodegen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     return str(codegen.generate(module))
 
 
@@ -293,8 +371,8 @@ def test_parameter_operand_copies_authoritative_borrowed_root():
     assert len(copies) == 1
     assert copies[0].source.startswith("%value.addr")
     assert "probe.operand" in copies[0].destination
-    assert not _calls(text, "pcc_gc_root_copy_lease")
-    assert not _calls(text, "pcc_gc_root_copy_borrowed_lease")
+    assert not _calls(text, "pcc_gc_root_copy")
+    assert not _calls(text, "pcc_gc_root_copy_borrowed")
     # This probe returns the copied owner directly; it has no raw-argument
     # consumer and therefore no address transaction to acquire or retire.
     assert not _calls(text, "pcc_gc_foreign_lease_acquire")
@@ -307,7 +385,7 @@ def test_parameter_operand_copies_authoritative_borrowed_root():
     assert any(copy.source.startswith(("%value.addr", "%value.for.obj.addr")) for copy in
                root_copy_calls(rebound, local=True, borrowed=False))
     assert not root_copy_calls(rebound, local=True, borrowed=True)
-    assert not _calls(rebound, "pcc_gc_root_copy_borrowed_lease")
+    assert not _calls(rebound, "pcc_gc_root_copy_borrowed")
 
 
 def test_global_and_class_operands_copy_existing_slots():
@@ -319,7 +397,7 @@ def probe():
     return slot_operand_probe(Box)
 """)
     text = _probe_function(text)
-    copies = _calls(text, "pcc_gc_root_copy_lease")
+    copies = _calls(text, "pcc_gc_root_copy")
     assert len(copies) == 2
     assert any("shared" in _with_slot_origins(text, call) for call in copies)
     assert any("Box" in _with_slot_origins(text, call) for call in copies)
@@ -353,7 +431,8 @@ def test_nested_literal_operands_use_slot_producers():
     assert not _calls(_probe_function(text), "py_tuple_set_item")
     assert not _calls(_probe_function(text), "py_tuple_from_list")
     assert not root_copy_calls(text, borrowed=True)
-    assert "call.slot.argument.lease" in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "call.slot.argument.lease" not in text
     # An explicit sequence argument is evaluated completely before set()
     # hashes its first member. In particular, a raising a.__hash__ must not
     # prevent effect() from running. Keep the independent review's exact
@@ -482,6 +561,13 @@ def test_cpython_parameter_never_enters_native_slot_copy():
 
 
 def test_stale_owned_result_fails_closed():
+    # Keep the existing CI inventory node while extending its fail-closed
+    # coverage to missing owners and bounded diagnostic rendering.
+    _check_slot_call_rejection_identifies_source_without_accepting_borrowed_result()
+    _check_slot_call_rejection_bounds_source_and_never_formats_arbitrary_values()
+    for line, col in ((-1, 0), (0, -1), (True, 0), (0, True),
+                      (2147483648, 0), (0, 2147483648)):
+        _check_slot_call_rejection_rejects_invalid_source_coordinates(line, col)
     with pytest.raises(L1CodegenError, match="lacks an immediate owned-result handoff"):
         _emit("""def probe():
     return slot_stale_probe()
@@ -489,12 +575,227 @@ def test_stale_owned_result_fails_closed():
 
 
 def test_module_operand_leaves_root_before_nonparking_take():
+    from tests.owned_ir_validation import verify_ir_text
+
     text = _emit("slot_operand_probe([1])\n")
-    take = _calls(text, "pcc_gc_take_pinned_slot")[-1]
-    prefix = text[:text.index(take)]
-    assert (_calls(prefix, "pcc_gc_frame_leave_lifo")
-            or _calls(prefix, "pcc_gc_frame_leave_lifo_mapped"))
-    assert prefix.rfind("@pcc_gc_frame_leave_lifo") > prefix.rfind("@pcc_py_gc_minor_graph_unlock")
+    module = verify_ir_text(text)
+    takes = []
+    for function in module.functions:
+        roots = _function_roots(module, function)
+        takes.extend((roots, block, index, ins) for block, index, ins in roots.rows
+                     if roots.called(ins, "pcc_gc_take_slot")
+                     and roots.slot(roots.args(ins)[0])[0].startswith("probe.operand"))
+    assert len(takes) == 1
+    _assert_lexical_take(*takes[0])
+
+
+def _frame_contract_fixture(*, lifo=True, suffix=""):
+    from tests.owned_ir_validation import verify_ir_text
+
+    kind = "_lifo" if lifo else ""
+    enter = "pcc_gc_frame_enter" + kind + suffix
+    leave = "pcc_gc_frame_leave" + kind + suffix
+    module = verify_ir_text(f'''target triple = "x86_64-unknown-linux-gnu"
+@map = internal constant i32 1
+declare void @{enter}(ptr, ptr)
+declare void @{leave}(ptr)
+declare ptr @pcc_gc_take_slot(ptr)
+define ptr @control() {{
+entry:
+  %owner = alloca ptr
+  %other = alloca ptr
+  store ptr null, ptr %owner
+  store ptr null, ptr %other
+  %alias = bitcast ptr %owner to ptr
+  call void @{enter}(ptr @map, ptr %owner)
+  call void @{leave}(ptr %alias)
+  %value = call ptr @pcc_gc_take_slot(ptr %owner)
+  ret ptr %value
+}}
+''')
+    return _function_roots(module, module.functions[0])
+
+
+def _mutated_frame_contract(roots, mutate, *, block_name="entry"):
+    from types import SimpleNamespace
+
+    blocks = [SimpleNamespace(name=block.name, instructions=list(block.instructions),
+                              terminator=block.terminator) for block in roots.blocks]
+    mutate(next(block.instructions for block in blocks if block.name == block_name))
+    return RootSlotContract(blocks, roots.globals.values())
+
+
+def _changed_instruction(ins, **fields):
+    from types import SimpleNamespace
+
+    data = list(ins.data)
+    for key, value in fields.items():
+        data[{"result_type": 1, "callee": 2, "arguments": 4}[key]] = value
+    return SimpleNamespace(kind=ins.kind, data=tuple(data))
+
+
+def test_frame_contract_checks_exact_family_signature_and_balanced_exits():
+    for lifo in (False, True):
+        for suffix in ("", "_mapped", "_local", "_local_mapped"):
+            roots = _frame_contract_fixture(lifo=lifo, suffix=suffix)
+            assert roots.assert_frame_exits(exact_abi=True) == {"entry": {True}}
+            frames = [(index, ins) for _, index, ins in roots.rows
+                      if roots.frame_abi(ins) is not None]
+            assert len(frames) == 2
+            (enter_index, enter), (leave_index, leave) = frames
+            assert roots.frame_abi(enter) == (
+                "pcc_gc_frame_enter" + ("_lifo" if lifo else ""),
+                "_local" in suffix, "_mapped" in suffix,
+            )
+            for changed, diagnostic in (
+                (_changed_instruction(leave, callee=leave.data[2] + "_not_an_abi"),
+                 "return reached with active root frames"),
+                (_changed_instruction(leave, arguments=()), "invalid frame call signature"),
+                (_changed_instruction(leave, result_type=roots.blocks[0].instructions[-1].data[1]),
+                 "invalid frame call signature"),
+                (_changed_instruction(leave, arguments=((leave.data[4][0][0], "other"),)),
+                 "LIFO order" if lifo else "no active registration"),
+            ):
+                mutated = _mutated_frame_contract(
+                    roots, lambda instructions: instructions.__setitem__(leave_index, changed),
+                )
+                with pytest.raises(AssertionError, match=diagnostic):
+                    mutated.assert_frame_exits(exact_abi=True)
+            for other_suffix in ("", "_mapped", "_local", "_local_mapped"):
+                if other_suffix == suffix:
+                    continue
+                other = "pcc_gc_frame_leave" + ("_lifo" if lifo else "") + other_suffix
+                changed = _changed_instruction(leave, callee=other)
+                mutated = _mutated_frame_contract(
+                    roots, lambda instructions: instructions.__setitem__(leave_index, changed),
+                )
+                # Existing consumers opt into the old normalized-family
+                # lifetime contract unless they explicitly request strict ABI.
+                assert mutated.assert_frame_exits() == {"entry": {True}}
+                with pytest.raises(AssertionError, match="ABI does not match registration"):
+                    mutated.assert_frame_exits(exact_abi=True)
+            missing = _mutated_frame_contract(roots, lambda instructions: instructions.pop(leave_index))
+            with pytest.raises(AssertionError, match="return reached with active root frames"):
+                missing.assert_frame_exits(exact_abi=True)
+            duplicate = _mutated_frame_contract(roots, lambda instructions: instructions.insert(enter_index, enter))
+            with pytest.raises(AssertionError, match="active root frames|entered twice"):
+                duplicate.assert_frame_exits(exact_abi=True)
+    _check_receiver_owner_with_callsite_seeded_return()
+
+
+def _check_receiver_owner_with_callsite_seeded_return():
+    """A real producer shape, not a claim about the un-attributed v2 slot.
+
+    unary_call_lowering._call_user allocates call.ret.root in entry, seeds it
+    at the call site, then publishes with store_root before lexical entry.
+    Counting that frame must not call it an entry-seeded operand. The removed
+    section receiver still needs the full original NULL/map/physical-slot
+    proof, and both frames still need exact ABI pairing on every exit.
+    """
+    from types import SimpleNamespace
+    from tests.owned_ir_validation import verify_ir_text
+
+    module = verify_ir_text('''target triple = "x86_64-unknown-linux-gnu"
+@map = internal constant i32 1
+declare void @pcc_gc_frame_enter_lifo_local(ptr, ptr)
+declare void @pcc_gc_frame_leave_lifo_local(ptr)
+declare void @pcc_gc_store_root(ptr, ptr)
+define void @control(ptr %value) {
+entry:
+  %receiver = alloca ptr
+  %call.ret.root = alloca ptr
+  %other = alloca ptr
+  store ptr null, ptr %receiver
+  store ptr null, ptr %other
+  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %receiver)
+  br label %body
+body:
+  store ptr null, ptr %call.ret.root
+  call void @pcc_gc_store_root(ptr %call.ret.root, ptr %value)
+  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %call.ret.root)
+  call void @pcc_gc_store_root(ptr %call.ret.root, ptr null)
+  call void @pcc_gc_frame_leave_lifo_local(ptr %call.ret.root)
+  call void @pcc_gc_frame_leave_lifo_local(ptr %receiver)
+  ret void
+}
+''')
+    roots = _function_roots(module, module.functions[0])
+    assert _lifo_slots(roots) == [("receiver", 0), ("call.ret.root", 0)]
+    assert roots.require_owning("receiver", allow_lifo=True) == ("receiver", 0, 1)
+    roots.assert_frame_exits(exact_abi=True)
+    # Preserve the entry-only helper's boundary for all existing consumers.
+    with pytest.raises(AssertionError, match="NULL initialization before entry"):
+        roots.require_owning("call.ret.root", allow_lifo=True)
+    entry = roots.blocks[0].instructions
+    seed = next(index for index, ins in enumerate(entry)
+                if ins.kind == "store" and roots.slot(ins.data[3]) == ("receiver", 0))
+    registration = next(index for index, ins in enumerate(entry)
+                        if roots.called(ins, "pcc_gc_frame_enter_lifo"))
+    enter = entry[registration]
+    for mutation, diagnostic in (
+        (lambda instructions: instructions.pop(seed), "NULL initialization before entry"),
+        (lambda instructions: instructions.insert(registration, instructions.pop(seed)),
+         "NULL initialization before entry"),
+        (lambda instructions: instructions.__setitem__(seed, SimpleNamespace(
+            kind="store", data=entry[seed].data[:3] + ("other",))), "NULL initialization before entry"),
+        (lambda instructions: instructions.__setitem__(registration, _changed_instruction(
+            enter, arguments=((enter.data[4][0][0], "@missing"), enter.data[4][1]))),
+         "constant i32 owning map"),
+        (lambda instructions: instructions.__setitem__(registration, _changed_instruction(
+            enter, arguments=(enter.data[4][0], (enter.data[4][1][0], "other")))),
+         "exactly one covering owning registration"),
+    ):
+        mutated = _mutated_frame_contract(roots, mutation)
+        with pytest.raises(AssertionError, match=diagnostic):
+            mutated.require_owning("receiver", allow_lifo=True)
+    frame_map = roots.globals["map"]
+    for count in (0, -1, 2):
+        altered = SimpleNamespace(name=frame_map.name, is_constant=True,
+                                  type=frame_map.type, initializer=str(count))
+        mutated = RootSlotContract(roots.blocks, (altered,))
+        with pytest.raises(AssertionError, match="positive owning map|outside its alloca"):
+            mutated.require_owning("receiver", allow_lifo=True)
+    for position in (4, 5):
+        mutated = _mutated_frame_contract(
+            roots, lambda instructions: instructions.pop(position), block_name="body",
+        )
+        with pytest.raises(AssertionError, match="LIFO order|active root frames"):
+            mutated.assert_frame_exits(exact_abi=True)
+    mutated = _mutated_frame_contract(
+        roots, lambda instructions: instructions.__setitem__(4, _changed_instruction(
+            instructions[4], callee="pcc_gc_frame_leave_lifo_local_mapped")), block_name="body",
+    )
+    with pytest.raises(AssertionError, match="ABI does not match registration"):
+        mutated.assert_frame_exits(exact_abi=True)
+
+
+def test_lexical_take_contract_rejects_wrong_owner_and_parking_order():
+    for suffix in ("", "_mapped", "_local", "_local_mapped"):
+        roots = _frame_contract_fixture(suffix=suffix)
+        block, index, take = next(row for row in roots.rows
+                                 if roots.called(row[2], "pcc_gc_take_slot"))
+        _assert_lexical_take(roots, block, index, take)
+        leave_index = index - 1
+        leave = block.instructions[leave_index]
+        # Any other call between the leave and the take breaks the contract.
+        other_call = _changed_instruction(leave, callee="pcc_gc_safepoint", arguments=())
+        for mutation, diagnostic in (
+            (lambda instructions: instructions.pop(leave_index), "last call before take"),
+            (lambda instructions: instructions.insert(index, other_call), "last call before take"),
+            (lambda instructions: instructions.__setitem__(leave_index, _changed_instruction(
+                leave, arguments=((leave.data[4][0][0], "other"),))), "same physical slot"),
+            (lambda instructions: instructions.__setitem__(index, _changed_instruction(
+                take, arguments=((take.data[4][0][0], "other"),))),
+             "exactly one covering owning registration"),
+            (lambda instructions: instructions.insert(index, block.instructions[2]),
+             "owner overwritten between leave and take"),
+            (lambda instructions: instructions.__setitem__(index, _changed_instruction(
+                take, arguments=())), "invalid take signature"),
+        ):
+            mutated = _mutated_frame_contract(roots, mutation)
+            target = next(row for row in mutated.rows if mutated.called(row[2], "pcc_gc_take_slot"))
+            with pytest.raises(AssertionError, match=diagnostic):
+                _assert_lexical_take(mutated, *target)
 
 
 def test_constructor_call_uses_slot_dispatch():
@@ -663,8 +964,9 @@ def test_generic_unary_uses_owned_dispatch_without_literal_integer_proof(source)
     assert produced is not None
     assert "store ptr " + produced.group(1) in produced.group(2)
     assert "probe.operand" in produced.group(2)
-    assert _calls(text, "pcc_gc_foreign_lease_acquire")
-    assert _calls(text, "pcc_gc_foreign_lease_release")
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(text, "pcc_gc_foreign_lease_acquire")
+    assert not _calls(text, "pcc_gc_foreign_lease_release")
     assert not _calls(text, "py_int_neg")
     assert not _calls(text, "py_int_to_i64_lane")
 
@@ -729,8 +1031,9 @@ def test_non_integer_binop_publishes_before_operand_cleanup():
     match = re.search(r"(%[^ ]+) = call ptr[^\n]*@py_obj_add\([^\n]*\n([^\n]+)", text)
     assert match is not None
     assert "store ptr " + match.group(1) in match.group(2)
-    assert _calls(text, "pcc_gc_foreign_lease_acquire")
-    assert _calls(text, "pcc_gc_foreign_lease_release")
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not _calls(text, "pcc_gc_foreign_lease_acquire")
+    assert not _calls(text, "pcc_gc_foreign_lease_release")
 
 
 def test_literal_integer_producer_does_not_admit_machine_arithmetic():
@@ -785,7 +1088,7 @@ def test_original_integer_constructors_pipeline_ir_only(tmp_path, monkeypatch):
     output = source.with_suffix(".ll")
     source.write_text(CONSTRUCTORS)
     compile_python(str(source), str(output), emit_llvm_only=True, backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
     verify_ir_text(text)
@@ -838,3 +1141,183 @@ def test_literal_bool_integer_leaves_preserve_kernel_preconditions():
         # Direct bool inversion still requires the qualified 3.15 warning.
         with pytest.raises(L1CodegenError, match="proven literal-derived integer tree"):
             _emit("def probe():\n    return slot_operand_probe(" + expression + ")\n")
+
+
+
+# Diagnostic-only: unknown ownership still fails at the real operand boundary.
+def _check_slot_call_rejection_identifies_source_without_accepting_borrowed_result():
+    from pcc.frontends.python.py_ast import Call
+
+    class BorrowedResultCodegen(SlotProbeCodegen):
+        def _emit_call_arg_object(self, expr):
+            if (isinstance(expr, Call) and isinstance(expr.func, Name)
+                    and expr.func.ident == "unowned_result"):
+                return self.builder.load(self.env["value"][0])
+            return super()._emit_call_arg_object(expr)
+
+    source = "def probe(value):\n    return slot_operand_probe(unowned_result())\n"
+    module = type_infer.infer_module(parse_and_lift(source, "unowned_slot.py", "unowned_slot"))
+    operand = module.body[0].body[0].value.args[0]
+    codegen = BorrowedResultCodegen(module, ir_scaffold_mode="on")
+    with pytest.raises(L1CodegenError) as caught:
+        codegen.generate(module)
+    message = str(caught.value)
+    assert "slot-call operand has no authoritative source or owned result: Call" in message
+    assert f"source={operand.span.file}:{operand.span.line}:{operand.span.col}" in message
+    assert "callee=name source-owner=none result-sink=unpublished" in message
+    assert "owned=0 scalar=0 permanent=0 pointer=1 cpython=0" in message
+    assert "unowned_result" not in message
+    assert not codegen._slot_call_result_sinks
+
+
+def _check_slot_call_rejection_rejects_invalid_source_coordinates(line, col):
+    from types import SimpleNamespace
+    from pcc.frontends.python.codegen.call_object_lowering import _slot_call_rejection_detail
+
+    expr = SimpleNamespace(span=SimpleNamespace(file="source.py", line=line, col=col))
+    assert "source=unknown" in _slot_call_rejection_detail(expr, False, True)
+
+
+def _check_slot_call_rejection_bounds_source_and_never_formats_arbitrary_values():
+    from types import SimpleNamespace
+    from pcc.frontends.python.codegen.call_object_lowering import _slot_call_rejection_detail
+
+    class Unformattable:
+        def __str__(self):
+            raise AssertionError("diagnostic formatted an arbitrary object")
+
+    invalid = SimpleNamespace(span=SimpleNamespace(file=Unformattable(), line=1, col=2))
+    assert "source=unknown" in _slot_call_rejection_detail(invalid, False, False)
+    path = "x" * 1000 + "\n\r\tsecret.py"
+    expr = SimpleNamespace(span=SimpleNamespace(file=path, line=1, col=2))
+    detail = _slot_call_rejection_detail(expr, True, False)
+    assert "source=..." in detail and "???secret.py:1:2" in detail
+    assert "\n" not in detail and "\r" not in detail and "\t" not in detail
+    assert len(detail) < 450
+    assert "callee=not-call" in detail
+
+
+class _RuntimeErrorEdgeSelected(Exception):
+    """Stop the synchronous control-flow model at its generated error edge."""
+
+
+class _RootCallModel:
+    """Execute the live nonmoving emitter's root and exception boundaries."""
+
+    _slot_call_lease_acquire = L1CodeGen._slot_call_lease_acquire
+    _slot_call_lease_release = L1CodeGen._slot_call_lease_release
+    _slot_call_check_status = L1CodeGen._slot_call_check_status
+
+    def __init__(self, *, pending, count):
+        from types import SimpleNamespace
+
+        self.slots = tuple(object() for _ in range(count))
+        self.values = {slot: object() for slot in self.slots}
+        self.original = object()
+        self.pending = self.original if pending else None
+        self.outer_seen = None
+        self.output = None
+        self.runtime_called = False
+        self.error_checks = 0
+        self._try_err_block = self.outer
+        self._cpy_operand_cleanup_block = self.outer
+        self._slot_call_borrowed_operands = {id(self.slots[-1]): self.slots[-1]}
+        self.builder = SimpleNamespace(call=lambda fn, args, **kwargs: fn(*args),
+                                       load=lambda slot, **kwargs: self.values[slot])
+        self.module = SimpleNamespace(globals={"py_tls_exc_swap_slot": self.swap})
+        # No lease helper is supplied: the production emitter must not call it.
+        self.runtime = {"py_obj_add": self.produce}
+        self.exception_owner = None
+
+    def _current_try_err_block(self):
+        return self._try_err_block
+
+    def _fresh(self, name):
+        return name
+
+    def _as_gc_ptr(self, slot):
+        return slot
+
+    def _value_is_never_gc_object(self, slot):
+        return False
+
+    def produce(self, *values):
+        self.runtime_called = True
+        assert values == tuple(self.values[slot] for slot in self.slots)
+        return 17
+
+    def _publish_slot_call_owned(self, slot, value, label):
+        self.output = value
+
+    def _slot_call_note_published(self, slot):
+        pass
+
+    def swap(self, slot):
+        self.exception_owner, self.pending = self.pending, self.exception_owner
+
+    def _slot_call_cleanup_block(self, roots, target, leases=()):
+        assert roots == ()
+        assert all(isinstance(token, ir.Constant) and token.value == 0
+                   for _, token in leases)
+        return target
+
+    def outer(self):
+        self.outer_seen = self.pending
+        raise _RuntimeErrorEdgeSelected
+
+    def _emit_post_call_err_check(self, span):
+        self.error_checks += 1
+        if self.pending is not None:
+            self._try_err_block()
+
+
+@pytest.mark.parametrize("count", (1, 3))
+@pytest.mark.parametrize("pending", (False, True))
+@pytest.mark.parametrize("result_kind", ("scalar", "object", "iteration"))
+def test_runtime_call_preserves_root_and_exception_owners(count, pending, result_kind):
+    model = _RootCallModel(pending=pending, count=count)
+    outer, cpy = model._try_err_block, model._cpy_operand_cleanup_block
+    kwargs = ({"result_slot": object()} if result_kind == "object" else
+              {"exception_slot": object()} if result_kind == "iteration" else {})
+    before = dict(model.values)
+    if pending and result_kind != "iteration":
+        with pytest.raises(_RuntimeErrorEdgeSelected):
+            L1CodeGen._slot_call_runtime_call(model, "py_obj_add", model.slots, **kwargs)
+        assert model.outer_seen is model.original
+    else:
+        result = L1CodeGen._slot_call_runtime_call(model, "py_obj_add", model.slots, **kwargs)
+        assert result == (None if result_kind == "object" else 17)
+        if result_kind == "iteration":
+            assert model.pending is None
+            assert model.exception_owner is (model.original if pending else None)
+    assert model.values == before
+    assert model._try_err_block is outer and model._cpy_operand_cleanup_block is cpy
+    assert model.runtime_called
+    assert model.error_checks == (0 if result_kind == "iteration" else 1)
+    assert model.output == (17 if result_kind == "object" else None)
+
+
+def test_emitted_argument_leases_are_constant_and_need_no_cleanup(monkeypatch):
+    # One collector: every argument lease is the constant token 0 and its
+    # release the constant 0 (item 2 (d)), so no lease call, status branch or
+    # lease cleanup is emitted for either operand.
+    monkeypatch.setenv('PCC_DIRECT_INDEXED_KERNEL_CAPTURE', '0')
+    monkeypatch.setenv('PCC_DIRECT_INDEXED_KERNEL_EMIT', '0')
+    checks = []
+    original = L1CodeGen._slot_call_check_status
+
+    def observe(self, status, operation, span=None):
+        if operation in ('argument lease', 'argument lease release'):
+            assert isinstance(status, ir.Constant) and status.value == 0, (operation, status)
+            checks.append(operation)
+        return original(self, status, operation, span)
+
+    monkeypatch.setattr(L1CodeGen, '_slot_call_check_status', observe)
+    text = _emit('def probe(left, right):\n    return slot_operand_probe(left + right)\n')
+    body = _probe_function(text)
+    assert _calls(body, 'py_obj_add')
+    assert checks == []  # Do not even construct inert lease tokens.
+    for helper in ('pcc_gc_foreign_lease_acquire', 'pcc_gc_borrowed_lease_acquire',
+                   'pcc_gc_foreign_lease_release', 'py_cleanup_one_lease_preserving_exception'):
+        assert not _calls(body, helper), helper
+    assert '.lease.inert' not in body

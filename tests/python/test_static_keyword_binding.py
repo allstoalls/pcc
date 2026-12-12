@@ -220,7 +220,6 @@ def test_exact_keyword_calls_lower_to_direct_calls(tmp_path, monkeypatch):
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
     codegen._native_module_exports = external
     codegen._sibling_module_inits = ("kwbind_provider",)
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(typed))
     (tmp_path / "kwbind.ll").write_text(text)
@@ -266,10 +265,10 @@ def test_keyword_binding_matches_cpython_on_five_gcs(tmp_path, monkeypatch, pcc_
     binary = tmp_path / "kwbind"
     compile_python_multi(
         paths, str(binary), module_names=names, entry_module="kwbind",
-        backend="self", libpython_mode="off", ir_scaffold_mode="on",
+        backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent")
         environment.pop("LC_ALL", None)
         result = subprocess.run(

@@ -32,8 +32,15 @@ class DynamicTypeLoweringMixin:
             return self._emit_str_literal(enum_string_members[member_name])
         return ir.Constant(_I64, int(enum_members[member_name]))
 
-    def _emit_owned_dynamic_type_constructor(self, expr: Call, operands) -> ir.Value:
-        """Keep type operands alive across later evaluation and runtime entry."""
+    def _emit_owned_dynamic_type_constructor(
+        self, expr: Call, operands, runtime_name: str = "py_class_new_from_objects",
+    ) -> ir.Value:
+        """Keep type operands alive across later evaluation and runtime entry.
+
+        ``type(name, bases, namespace)`` calls py_class_new_from_objects;
+        ``type.__new__(metatype, name, bases, namespace)`` passes the
+        metatype first to py_type_new_from_objects, which records it.
+        """
         sink = self._slot_call_result_sink(expr)
         output = sink
         roots = []
@@ -54,7 +61,7 @@ class DynamicTypeLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call(
-                "py_class_new_from_objects", tuple(arguments), result_slot=output,
+                runtime_name, tuple(arguments), result_slot=output,
                 span=expr.span,
             )
             self._release_slot_call_roots(tuple(arguments))

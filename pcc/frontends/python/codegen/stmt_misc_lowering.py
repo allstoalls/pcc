@@ -9,6 +9,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BYTE
 from pcc.frontends.python.codegen.for_loop_lowering import _for_prepare_owned_object_target, _for_store_owned_target
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I64 = ir.IntType(64)
 
@@ -21,6 +22,7 @@ class StmtMiscLoweringMixin:
             isinstance(expr, Call)
             and isinstance(expr.func, Name)
             and expr.func.ident == "print"
+            and not builtin_call_is_rebound(self, expr)
             and not self._builtin_call_takes_wrapper(expr, "print")
         ):
             self._emit_print_call(expr)
@@ -50,7 +52,7 @@ class StmtMiscLoweringMixin:
             _expression, _slot, discarded = self._slot_call_result_sinks.pop()
         if discarded:
             return
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             if self._cpy_value_is_owned(value):
                 self._guard_cpy_value_not_null(value)
                 self.builder.call(self.runtime["py_cpy_decref"], [value])
@@ -333,13 +335,24 @@ class StmtMiscLoweringMixin:
             and isinstance(value_expr.ty, (IntType, BoolType))
         ):
             exact_value = self._emit_exact_int_operand_object(value_expr)
-        value = (
-            value_payload
-            if value_payload is not None
-            else exact_value
-            if exact_value is not None
-            else self._emit_expr(value_expr)
-        )
+        result_root = self._slot_call_result_sink(expr)
+        rhs_published = False
+        if value_payload is not None:
+            value = value_payload
+        elif exact_value is not None:
+            value = exact_value
+        elif result_root is not None:
+            # Let a nested result producer publish before its own cleanup.
+            self._slot_call_result_sinks.append((value_expr, result_root, False))
+            try:
+                value = self._emit_expr(value_expr)
+            finally:
+                _rhs, _root, rhs_published = self._slot_call_result_sinks.pop()
+            if rhs_published:
+                value = self.builder.load(result_root, name=self._fresh("walrus.rhs"))
+                self._note_owned_object_value(value)
+        else:
+            value = self._emit_expr(value_expr)
         provenance = _method_pointer_provenance(
             self, value, value_expr.ty, source_expr=value_expr,
             newly_owned=self._owned_release_needed(value, value_expr),
@@ -350,9 +363,16 @@ class StmtMiscLoweringMixin:
             if not provenance[3]:
                 value = self._gc_retain(value, name=self._fresh("walrus.result"))
             self._note_owned_object_value(value)
+            # When a surrounding operand supplies an empty authoritative
+            # root, publish before the assignment can release its old owner
+            # and execute a finalizer. The target retains its own copy.
+            if result_root is not None and not rhs_published:
+                self._publish_slot_call_owned(result_root, value, label="walrus result")
+        else:
+            result_root = None
         if isinstance(target, Call) and self._is_walrus_sentinel(target):
             self._store_walrus_chain_target(target, value, value_expr.ty)
-            return value
+            return self.builder.load(result_root, name=self._fresh("walrus.current")) if result_root is not None else value
         if not isinstance(target, (Name, Attr, Subscript)):
             raise NotImplementedError(
                 "walrus target must be a plain Name, Attr, or Subscript"
@@ -373,6 +393,8 @@ class StmtMiscLoweringMixin:
             )
             if boxed is not None:
                 return boxed
+        if result_root is not None:
+            return self.builder.load(result_root, name=self._fresh("walrus.current"))
         return value
 
     def _is_walrus_sentinel(self, expr) -> bool:
@@ -411,12 +433,10 @@ class StmtMiscLoweringMixin:
                 # A plain pointer store does not retain or register a local.
                 # Use the shared replaceable-owner slot protocol so consuming
                 # the surrounding truth test cannot destroy this binding.
-                self._gc_pin(value)
                 slot = _for_prepare_owned_object_target(self, target.ident, value_ty)
                 binding = self._gc_retain(value, name=self._fresh("walrus.binding"))
                 _for_store_owned_target(self, target.ident, slot, binding)
                 mark_local_bound(self, target.ident)
-                self._gc_unpin(value)
                 return
             self._store_value_at_name(
                 target,

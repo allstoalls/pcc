@@ -22,6 +22,7 @@ MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
     "pcc_gc_memoryview_initialize_owned_buffer",
     "pcc_gc_memoryview_refresh_owned_buffer",
+    "pcc_gc_memoryview_write_owned_buffer",
     "pcc_gc_visit_object_slots",
     "pcc_gc_visit_object_slots_slice",
     "pcc_gc_object_slots_visit_slot",
@@ -34,11 +35,12 @@ OWNED_SYMBOLS = {
     "pcc_gc_object_slots_has_no_pointer_slots",
 }
 RAW_FUNCTION_IMPORTS = {
-    "memset",
     "pcc_capi_is_cext_type_tag",
     "pcc_capi_visit_cext_object_slots_i64",
-    "pcc_gc_load_ptr",
+    "pcc_gc_described_visit_slots_slice",
 }
+# The memoryview helpers' pcc_gc_load_ptr calls are loads of their slot since
+# the fused protocol pass (887c56b7d): the object imports no such function.
 RAW_GLOBAL_IMPORTS = {"py_set_dummy"}
 
 
@@ -88,7 +90,6 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
         str(STRICT_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     source = llvm_ir
@@ -110,6 +111,20 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     return obj
 
 
+def _described_object(tmp_path: Path) -> Path:
+    # This is a real second owner, not a test stub for the new dispatch.
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from tests.owned_runtime_c_fixture import runtime_ir
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    owner = RUNTIME_DIR / "py" / "freestanding_gc_described_layout.py"
+    ir = tmp_path / "described.ll"
+    target = host_target_triple()
+    runtime_ir(owner, ir, target)
+    output = tmp_path / "described.o"
+    output.write_bytes(emit_owned_object(ir.read_text(),target))
+    return output
+
+
 def _exported_symbols(source: str) -> set[str]:
     return set(re.findall(r'@c_abi_export\("([^"]+)"\)', source))
 
@@ -124,9 +139,12 @@ def test_object_slot_contract_has_one_production_graph_owner(
 
     assert _exported_symbols(strict) == OWNED_SYMBOLS
     assert "freestanding_gc_object_slots" in makefile
+    # py_obj_gc.py reaches the visitor through its export. py_gc_backend.py
+    # has visited no slots since the one collector (2498f19ff). Neither
+    # defines a visitor of its own.
+    assert "pcc_gc_visit_object_slots = extern(" in obj_gc
+    assert '"pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64' in obj_gc
     for source in (backend, obj_gc):
-        assert "pcc_gc_visit_object_slots = extern(" in source
-        assert '"pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64' in source
         assert "def _py_obj_visit_core_container_owner_slots" not in source
         assert "def _py_obj_gc_visit_core_container_owner_slots" not in source
         assert "def _py_obj_visit_class_slots" not in source
@@ -248,7 +266,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), "-o", str(executable)],
+        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -327,7 +345,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), "-o", str(executable)],
+        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -475,7 +493,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), "-o", str(executable)],
+        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -587,7 +605,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), "-o", str(executable)],
+        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,

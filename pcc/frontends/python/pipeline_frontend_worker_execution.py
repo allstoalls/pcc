@@ -6,8 +6,16 @@ import os
 import sys
 import time
 
+from pcc.frontends.python.codegen.class_override_index import own_class_descendant_facts
+from pcc.frontends.python.compiled_module_imports import (
+    compiled_module_import_targets_in_globals,
+    missing_compiled_module_imports_message,
+)
 from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
+from pcc.frontends.python.pipeline_frontend_metadata_worker import (
+    run_export_worker, run_summary_worker, _publish_worker_failure,
+)
 
 
 def _worker_failure(message: str) -> Exception:
@@ -112,7 +120,6 @@ def _validate_stage1_checkpoint_worker(manifest, native_worker_executable):
         or manifest["assigned_indices"] not in graph["original_chunks"]
         or graph["entry_module"] != manifest["entry_module"]
         or graph["sibling_inits"] != list(manifest["sibling_inits"])
-        or graph["libpython_mode"] != manifest["libpython_mode"]
         or graph["ir_scaffold_mode"] != manifest["ir_scaffold_mode"]
         or graph["exports_sha256"] != checkpoint.file_sha256(manifest["exports_path"])
         or graph["runtime_path"] != os.path.abspath(str(os.environ.get("PCC_RUNTIME_ARCHIVE", "") or ""))
@@ -145,6 +152,7 @@ def _validate_stage1_checkpoint_module_context(manifest, graph, index) -> None:
         )
     source = graph["sources"][index]
     ast_path = os.path.join(manifest["ast_dir"], "module_" + str(index) + ".json")
+    checkpoint.require_compact_ast_wire(ast_path)
     if (
         checkpoint.file_sha256(ast_path) != source["ast_sha256"]
         or checkpoint.file_sha256(source["source_path"]) != source["source_sha256"]
@@ -167,171 +175,6 @@ def _stage1_checkpoint_result_line(record, index, module_name, ir_dir, timing):
         # Historical costs stay in the receipt; they are not new attempt CPU.
         line += "\t0\t0\t0"
     return line + "\tPCO\t" + record["artifact_path"] + "\tREUSED\t1"
-
-
-def run_export_worker(
-    manifest,
-    *,
-    worker_timing_enabled,
-    build_closed_world_context,
-    write_ast_wire,
-    closed_world_reexport_edges,
-    closed_world_module_dependencies,
-    mark_function_object_exports,
-    write_native_exports_wire,
-    write_reexport_edges_wire,
-    owned_export_metadata=None,
-) -> int:
-    import gc
-
-    # Every lifted module stays alive until the worker exits, so automatic
-    # collections only re-traversed a growing, acyclic heap: 43% of a host
-    # worker's CPU, to reclaim a few hundred objects over 394 modules.
-    collector_was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        return _run_export_worker(
-            manifest,
-            worker_timing_enabled=worker_timing_enabled,
-            build_closed_world_context=build_closed_world_context,
-            write_ast_wire=write_ast_wire,
-            closed_world_reexport_edges=closed_world_reexport_edges,
-            closed_world_module_dependencies=closed_world_module_dependencies,
-            mark_function_object_exports=mark_function_object_exports,
-            write_native_exports_wire=write_native_exports_wire,
-            write_reexport_edges_wire=write_reexport_edges_wire,
-            owned_export_metadata=owned_export_metadata,
-        )
-    finally:
-        if collector_was_enabled:
-            gc.enable()
-
-
-def _retain_stage2_export_result(module_name: str, result_path: str) -> None:
-    """Preserve the actual EXPORT row after its ordinary result write."""
-    try:
-        directory = str(os.environ.get("PCC_STAGE2_EXPORT_EVIDENCE_DIR", "") or "")
-        if (
-            not directory
-            or module_name != "pcc.frontends.c.parse.c_parsetab"
-        ):
-            return
-        # Bind the copy to the exact manifest claimed by this coordinator.
-        # Reading two header lines does not deserialize or shrink its module table.
-        with open(os.path.join(directory, "selected.manifest"), "r", encoding="utf-8") as stream:
-            stream.readline()
-            selected_result = stream.readline().rstrip("\r\n")
-        if selected_result != result_path:
-            return
-        destination = os.path.join(directory, "result.tsv")
-        if os.path.exists(destination):
-            return
-        with open(result_path, "rb") as stream:
-            payload: bytes = stream.read()
-        with open(destination + ".pending", "wb") as stream:
-            if stream.write(payload) != len(payload):
-                return
-            stream.flush()
-        os.replace(destination + ".pending", destination)
-    except Exception:
-        # Compilation and its existing result/error protocol remain authoritative.
-        return
-
-
-def _run_export_worker(
-    manifest,
-    *,
-    worker_timing_enabled,
-    build_closed_world_context,
-    write_ast_wire,
-    closed_world_reexport_edges,
-    closed_world_module_dependencies,
-    mark_function_object_exports,
-    write_native_exports_wire,
-    write_reexport_edges_wire,
-    owned_export_metadata=None,
-) -> int:
-    worker_timing = worker_timing_enabled()
-    total_started = time.monotonic() if worker_timing else 0.0
-    result_path = str(manifest["result_path"])
-    ir_dir = str(manifest["ir_dir"])
-    ast_dir = str(manifest.get("ast_dir", "") or "")
-    src_paths = manifest["src_paths"]
-    module_names = manifest["module_names"]
-    assigned_indices = manifest["assigned_indices"]
-    subset_srcs = []
-    subset_names = []
-    for index in assigned_indices:
-        subset_srcs.append(src_paths[index])
-        subset_names.append(module_names[index])
-    parsed_modules, native_exports, _derived_class_map = build_closed_world_context(
-        subset_srcs,
-        subset_names,
-        profile=None,
-        lift_indices=None,
-        merge_exports=False,
-        allow_local_int_abi_proofs=len(module_names) == 1,
-    )
-    if ast_dir:
-        for local_index, ast_module in enumerate(parsed_modules):
-            index = assigned_indices[local_index]
-            ast_path = os.path.join(ast_dir, "module_" + str(index) + ".json")
-            write_ast_wire(ast_path, ast_module)
-    edges = closed_world_reexport_edges(
-        parsed_modules,
-        subset_names,
-        subset_srcs,
-        module_names,
-    )
-    owned_metadata = None
-    if owned_export_metadata is not None:
-        owned_metadata = owned_export_metadata(
-            parsed_modules, subset_names, subset_srcs, module_names, native_exports,
-        )
-    if owned_metadata is None:
-        module_dependencies = closed_world_module_dependencies(
-            parsed_modules,
-            subset_names,
-            subset_srcs,
-            module_names,
-        )
-        function_object_uses = mark_function_object_exports(
-            parsed_modules,
-            subset_names,
-            subset_srcs,
-            native_exports,
-            known_module_names=module_names,
-        )
-    else:
-        module_dependencies, function_object_uses = owned_metadata
-    exports_path = os.path.join(
-        ir_dir,
-        "exports_" + os.path.basename(result_path) + ".json",
-    )
-    edges_path = os.path.join(
-        ir_dir,
-        "reexports_" + os.path.basename(result_path) + ".json",
-    )
-    write_native_exports_wire(
-        exports_path,
-        native_exports,
-        {},
-        function_object_uses=function_object_uses,
-    )
-    write_reexport_edges_wire(
-        edges_path,
-        edges,
-        module_dependencies=module_dependencies,
-    )
-    with open(result_path, "w", encoding="utf-8") as stream:
-        line = "EXPORT\t" + exports_path + "\t" + edges_path
-        if worker_timing:
-            total_ms = int((time.monotonic() - total_started) * 1000)
-            line += "\t" + str(total_ms)
-        stream.write(line + "\n")
-    if worker_timing and len(subset_names) == 1:
-        _retain_stage2_export_result(str(subset_names[0]), result_path)
-    return 0
 
 
 def _note_worker_module(module_name) -> None:
@@ -357,58 +200,6 @@ def _note_worker_module(module_name) -> None:
         pass
 
 
-def _write_one_effect_summary(
-    index,
-    module_name,
-    ast_dir,
-    ir_dir,
-    native_exports,
-    read_ast_wire,
-    build_effect_summary,
-    write_effect_summary,
-):
-    # Keep AST and analysis temporaries within one invocation. A process can
-    # amortize imports/export decoding without owning a batch of live ASTs.
-    ast_path = os.path.join(ast_dir, "module_" + str(index) + ".json")
-    ast_module = read_ast_wire(ast_path)
-    summary = build_effect_summary(ast_module, module_name, native_exports)
-    summary_path = os.path.join(ir_dir, "summary_" + str(index) + ".wire")
-    write_effect_summary(summary_path, summary)
-    return "SUMMARY\t" + str(index) + "\t" + module_name + "\t" + summary_path + "\n"
-
-
-def run_summary_worker(
-    manifest,
-    *,
-    read_native_exports_wire,
-    read_ast_wire,
-    build_effect_summary,
-    write_effect_summary,
-) -> int:
-    assigned_indices = manifest["assigned_indices"]
-    module_names = manifest["module_names"]
-    if not assigned_indices:
-        raise ValueError("frontend summary worker requires at least one module")
-    seen = set()
-    for index in assigned_indices:
-        if index < 0 or index >= len(module_names) or index in seen:
-            raise ValueError("frontend summary worker index is invalid or repeated")
-        seen.add(index)
-    ast_dir = str(manifest.get("ast_dir", "") or "")
-    exports_path = str(manifest.get("exports_path", "") or "")
-    if not ast_dir or not exports_path:
-        raise ValueError("frontend summary worker inputs are missing")
-    native_exports, _derived = read_native_exports_wire(exports_path)
-    ir_dir = str(manifest["ir_dir"])
-    with open(str(manifest["result_path"]), "w", encoding="utf-8") as stream:
-        for index in assigned_indices:
-            stream.write(_write_one_effect_summary(
-                index, module_names[index], ast_dir, ir_dir, native_exports,
-                read_ast_wire, build_effect_summary, write_effect_summary,
-            ))
-    return 0
-
-
 def run_codegen_worker(
     manifest_path: str,
     *,
@@ -431,6 +222,7 @@ def run_codegen_worker(
     safe_exception_text,
     write_worker_error,
     pipeline_error,
+    owned_frozen_scope_input: bool = False,
 ) -> int:
     result_path = ""
     try:
@@ -453,17 +245,29 @@ def run_codegen_worker(
         module_names = manifest["module_names"]
         entry_module = str(manifest["entry_module"])
         sibling_inits = tuple(manifest["sibling_inits"])
-        libpython_mode = str(manifest["libpython_mode"])
         ir_scaffold_mode = str(manifest["ir_scaffold_mode"])
         verbose = bool(manifest["verbose"])
         assigned_indices = manifest["assigned_indices"]
+        closed_young_proof = manifest.get("closed_young_proof")
+        if closed_young_proof is not None:
+            from pcc.frontends.python.closed_young_closure import (
+                validate_closed_young_closure,
+                closed_young_untyped_module_denial,
+                closed_young_typed_module_denial,
+            )
+
+            denial = validate_closed_young_closure(
+                closed_young_proof, src_paths, module_names, entry_module,
+            )
+            if denial:
+                raise _worker_failure("closed young source closure changed: " + denial)
         indexed_sidecar_requested = str(
             os.environ.get("PCC_DIRECT_INDEXED_SIDECAR", "") or ""
         ).strip().lower() in ("1", "true", "yes", "on")
         handoff_request = str(os.environ.get("PCC_INDEXED_HANDOFF_REQUEST", "") or "")
         if handoff_request and (native_worker_executable() or not indexed_sidecar_requested
-                                or libpython_mode != "off" or len(assigned_indices) != 1):
-            raise _worker_failure("host indexed handoff requires a host singleton no-libpython sidecar worker")
+                                or len(assigned_indices) != 1):
+            raise _worker_failure("host indexed handoff requires a host singleton sidecar worker")
         if indexed_sidecar_requested and len(assigned_indices) != 1:
             raise _worker_failure(
                 "indexed sidecar output requires a singleton worker manifest"
@@ -471,7 +275,64 @@ def run_codegen_worker(
         ir_dir = str(manifest["ir_dir"])
         exports_path = str(manifest.get("exports_path", "") or "")
         ast_dir = str(manifest.get("ast_dir", "") or "")
+        if closed_young_proof is not None:
+            from pcc.frontends.python.closed_young_closure import load_closed_young_transport
+            from pcc.frontends.python.pipeline_exports import (
+                _decode_native_exports_wire,
+                _decode_native_exports_wire_for_module,
+            )
+            from pcc.frontends.python.pipeline_ast_wire import _decode_py_ast_wire
+
+            snapshots, denial = load_closed_young_transport(
+                manifest.get("closed_young_transport"), exports_path, ast_dir, assigned_indices,
+            )
+            if denial:
+                raise _worker_failure("closed young transport changed: " + denial)
+            export_snapshot, ast_snapshots = snapshots
+            ast_by_path = {
+                os.path.realpath(os.path.join(ast_dir, "module_" + str(index) + ".json")): text
+                for index, text in ast_snapshots.items()
+            }
+
+            # Decode exactly the bytes whose producer/consumer identities
+            # matched. A hash followed by a second filesystem read is not a
+            # safe input boundary, even with a later check of the same path.
+            def read_verified_exports(path):
+                if os.path.realpath(path) != os.path.realpath(exports_path):
+                    raise _worker_failure("closed young export path changed")
+                return _decode_native_exports_wire(export_snapshot)
+
+            def read_verified_module_exports(path, module_name):
+                if os.path.realpath(path) != os.path.realpath(exports_path):
+                    raise _worker_failure("closed young export path changed")
+                return _decode_native_exports_wire_for_module(export_snapshot, module_name)
+
+            def read_verified_ast(path):
+                return _decode_py_ast_wire(ast_by_path[os.path.realpath(path)], path)
+
+            read_native_exports_wire = read_verified_exports
+            read_native_exports_wire_for_module = read_verified_module_exports
+            read_ast_wire = read_verified_ast
         worker_timing = worker_timing_enabled()
+        worker_cpu_pc_request = None
+        if (os.environ.get("PCC_PROFILE_WORKER_CPU_PC", "") == "1"
+                and sys.implementation.name == "pcc"):
+            from pcc.frontends.python.pipeline_worker_cpu_sampler import prepare_request
+            from pcc.frontends.python.pipeline_targets import host_target_triple
+
+            worker_cpu_pc_request = prepare_request(
+                manifest_path, manifest, native=bool(native_worker_executable()),
+                ordinary=owned_frozen_scope_input, timing=worker_timing,
+                handoff=bool(handoff_request), target=host_target_triple(),
+            )
+        worker_gc_timing = None
+        try:
+            if worker_timing and os.environ.get("PCC_PROFILE_WORKER_GC", "") == "1":
+                from pcc.frontends.python.pipeline_memory import WorkerGcPhaseTiming
+
+                worker_gc_timing = WorkerGcPhaseTiming()
+        except Exception:
+            pass
         checkpoint_root = str(manifest.get("checkpoint_root", "") or "")
         checkpoint_graph = None
         checkpoint_skip_indices = []
@@ -490,7 +351,7 @@ def run_codegen_worker(
         host_batch_limit = host_codegen_batch_limit(
             os.environ, native_worker=bool(native_worker_executable()),
             indexed_split=bool(handoff_request), checkpoint_root=checkpoint_root,
-            action_cache_plan=None, libpython_mode=libpython_mode, artifact_dir=ir_dir,
+            action_cache_plan=None, artifact_dir=ir_dir,
         )
         host_batch = host_batch_limit == 2 and len(assigned_indices) > 1
         if host_batch and (len(assigned_indices) > 2 or not ast_dir or not exports_path):
@@ -587,9 +448,13 @@ def run_codegen_worker(
                         continue
             if lazy_ast_dir:
                 parse_started = time.monotonic() if worker_timing else 0.0
+                if worker_gc_timing is not None:
+                    worker_gc_timing.begin(index, "ast")
                 parsed_modules[index] = read_ast_wire(
                     os.path.join(lazy_ast_dir, "module_" + str(index) + ".json")
                 )
+                if worker_gc_timing is not None:
+                    worker_gc_timing.complete(index, "ast")
                 if worker_timing:
                     parse_ms_by_index[index] = int(
                         (time.monotonic() - parse_started) * 1000
@@ -607,6 +472,12 @@ def run_codegen_worker(
                     + "\n"
                 )
             ast_module = parsed_modules[index]
+            if closed_young_proof is not None:
+                denial = closed_young_untyped_module_denial(
+                    closed_young_proof, ast_module, src_paths[index],
+                )
+                if denial:
+                    raise _worker_failure("closed young untyped module changed: " + denial)
             publish_worker_resource("ast:" + str(index))
             needs_native_extension_exports = module_imports_native_extension(
                 ast_module,
@@ -626,6 +497,8 @@ def run_codegen_worker(
             infer_ms = 0
             try:
                 infer_started = time.monotonic() if worker_timing else 0.0
+                if worker_gc_timing is not None:
+                    worker_gc_timing.begin(index, "infer")
                 typed_module = infer_module(
                     ast_module,
                     external_exports=external_for_this,
@@ -637,7 +510,10 @@ def run_codegen_worker(
                         ast_module,
                         module_name,
                     ),
+                    own_exports=native_exports.get(module_name),
                 )
+                if worker_gc_timing is not None:
+                    worker_gc_timing.complete(index, "infer")
                 publish_worker_resource("infer:" + str(index))
                 if worker_timing:
                     infer_ms = int((time.monotonic() - infer_started) * 1000)
@@ -661,16 +537,41 @@ def run_codegen_worker(
                 ) from exc
             try:
                 _note_worker_module(module_name)
-                codegen = L1CodeGen(
-                    typed_module,
-                    libpython_mode == "on",
-                    ir_scaffold_mode,
-                )
-                codegen._strict_no_libpython = libpython_mode == "off"
-                codegen._prefer_native_callable_values = libpython_mode == "off"
+                codegen = L1CodeGen(typed_module, False, ir_scaffold_mode)
+                codegen._prefer_native_callable_values = True
                 codegen._module_source_path = os.path.abspath(src_paths[index])
+                # The source-mode contract is shared with the serial entry.
+                # Only modules with a directive candidate need a second source
+                # read; ordinary worker inputs keep their existing path.
+                from pcc.frontends.python.py_ast import Assign, Name
+                for statement in ast_module.body:
+                    if (isinstance(statement, Assign) and len(statement.targets) == 1
+                            and isinstance(statement.targets[0], Name)
+                            and statement.targets[0].ident in (
+                                "__pcc_freestanding__", "__pcc_runtime_port__")):
+                        from pcc.frontends.python.pipeline_freestanding import (
+                            source_declares_freestanding_module, source_declares_runtime_port_module,
+                        )
+                        with open(src_paths[index], "r", encoding="utf-8") as source_stream:
+                            mode_source = source_stream.read()
+                        codegen._freestanding_module = source_declares_freestanding_module(mode_source)
+                        codegen._runtime_port_module = source_declares_runtime_port_module(mode_source)
+                        if codegen._freestanding_module:
+                            codegen._thread_safepoints_enabled = False
+                        del mode_source
+                        break
                 codegen._skip_program_main = module_name != entry_module
                 codegen._sibling_module_inits = sibling_inits
+                codegen._program_module_names = set(module_names)
+                if closed_young_proof is not None:
+                    denial = closed_young_typed_module_denial(
+                        closed_young_proof, typed_module, src_paths[index],
+                    )
+                    if denial:
+                        raise _worker_failure("closed young typed module changed: " + denial)
+                    codegen._closed_young_closure = closed_young_proof
+                    if module_name == entry_module:
+                        codegen._closed_young_domain_input = typed_module
                 if module_uses_default_native_exports(module_name):
                     codegen_exports = copy_native_module_exports(
                         codegen._native_module_exports
@@ -681,6 +582,9 @@ def run_codegen_worker(
                     if owner_name != module_name:
                         codegen_exports[owner_name] = exports
                 codegen._native_module_exports = codegen_exports
+                codegen._own_class_descendant_facts = own_class_descendant_facts(
+                    native_exports.get(module_name)
+                )
                 codegen._native_function_object_exports = (
                     closed_world_function_object_exports(
                         native_exports,
@@ -706,9 +610,13 @@ def run_codegen_worker(
             phase_timing_complete = False
             if worker_timing:
                 try:
-                    from pcc.backend.indexed_phase_timing import ModulePhaseTiming
+                    from pcc.backend.indexed_phase_timing import (
+                        ModulePhaseTiming, mark_worker_owned_phase_timing, mark_worker_owned_finalize_timing,
+                    )
 
                     phase_timing = ModulePhaseTiming(module_name)
+                    mark_worker_owned_phase_timing(phase_timing)
+                    mark_worker_owned_finalize_timing(phase_timing)
                 except Exception:
                     # Optional diagnostics must not change compiler outcomes.
                     pass
@@ -775,18 +683,58 @@ def run_codegen_worker(
                 phase_started = phase_timing.start() if phase_timing is not None else 0
                 # This worker owns a fresh instance and has only configured
                 # flags/exports since construction; keep its initial IR.
-                generated_module = codegen._generate_initial_module()
+                if worker_gc_timing is not None:
+                    worker_gc_timing.begin(index, "frontend_generate")
+                # Callback injection is public to this worker helper. Only
+                # the ordinary wrapper can supply the private frozen-input
+                # admission; its lifetime is this one generation.
+                scoped_owner = False
+                if owned_frozen_scope_input:
+                    from pcc.frontends.python.py_ast import Module
+                    scoped_owner = type(codegen) is L1CodeGen and type(typed_module) is Module
+                if scoped_owner:
+                    codegen._owned_frozen_scope_input = True
+                try:
+                    if (worker_cpu_pc_request is not None and scoped_owner
+                            and emit_direct and native_object_output and not indexed_sidecar_output
+                            and require_zero_direct_fallback and not validate_direct
+                            and not emit_text_control and not direct_passes):
+                        from pcc.frontends.python.pipeline_worker_cpu_sampler import generate_sampled
+
+                        generated_module = generate_sampled(codegen, worker_cpu_pc_request)
+                    elif (worker_cpu_pc_request is not None and worker_cpu_pc_request['asm']
+                            and worker_cpu_pc_request['phase'] == 'frontend_generate'
+                            and scoped_owner and emit_direct and not native_object_output
+                            and not indexed_sidecar_output and not validate_direct
+                            and not emit_text_control and not direct_passes):
+                        from pcc.frontends.python.pipeline_worker_cpu_sampler import generate_asm_sampled
+
+                        generated_module = generate_asm_sampled(codegen, worker_cpu_pc_request)
+                    else:
+                        generated_module = codegen._generate_initial_module()
+                finally:
+                    if scoped_owner:
+                        codegen._owned_frozen_scope_input = False
+                if worker_gc_timing is not None:
+                    worker_gc_timing.complete(index, "frontend_generate")
                 if phase_timing is not None:
                     phase_timing.add(0, phase_started)
                 publish_worker_resource("codegen:" + str(index))
+                # The direct routes render no IR text: read the import
+                # globals from the module the codegen built.
+                closure_message = missing_compiled_module_imports_message(
+                    module_name,
+                    compiled_module_import_targets_in_globals(codegen.module.globals),
+                    module_names,
+                )
+                if closure_message:
+                    raise _worker_failure(closure_message)
                 ir_text = str(generated_module) if render_ir_text else ""
                 if direct_passes:
                     from pcc.frontends.python.compiled_owned_passes import run_owned_passes
 
                     pass_started = time.monotonic()
-                    ir_text = run_owned_passes(
-                        ir_text, direct_passes, libpython_mode == "off",
-                    )
+                    ir_text = run_owned_passes(ir_text, direct_passes)
                     publish_worker_resource("passes:" + str(index))
                     if worker_timing:
                         sys.stderr.write(
@@ -834,6 +782,14 @@ def run_codegen_worker(
                                 direct_module, host_target_triple(),
                             )
                         direct_target = direct_module.triple
+                        input_receipt_context = None
+                        input_receipt_capture = None
+                        if emit_direct and str(os.environ.get("PCC_DEBUG_SELF_IR_DUMP_DIR", "") or "").strip():
+                            from pcc.backend.indexed_input_receipts import worker_context
+
+                            input_receipt_context = worker_context(
+                                manifest_path, index, module_name, src_paths[index],
+                            )
                         if phase_timing is not None:
                             phase_timing.target = direct_target
                             phase_timing.route = "indexed-sidecar" if indexed_sidecar_output else "indexed-assembly"
@@ -847,10 +803,13 @@ def run_codegen_worker(
                             )
                         )
                         direct_needs_libpython = bool(direct_libpython_edge)
-                        if libpython_mode == "off" and direct_needs_libpython:
+                        if direct_needs_libpython:
                             raise _worker_failure(
-                                "direct indexed kernel still has libpython edge "
+                                "Python pipeline cannot compile the program natively: "
+                                "generated IR still calls py_cpy_* CPython bridge helpers "
+                                "(direct indexed edge: "
                                 + direct_libpython_edge
+                                + ")"
                             )
                         if (
                             (require_zero_direct_fallback or handoff_request)
@@ -862,6 +821,13 @@ def run_codegen_worker(
                                     codegen.module._direct_indexed_fallback_records
                                 )
                             )
+                        if (worker_cpu_pc_request is not None and worker_cpu_pc_request['asm']
+                                and worker_cpu_pc_request['phase'] == 'frontend_generate'
+                                and not native_object_output
+                                and codegen.module._direct_indexed_fallback_records == 0):
+                            from pcc.frontends.python.pipeline_worker_cpu_sampler import mark_asm_zero
+
+                            mark_asm_zero(worker_cpu_pc_request)
                         if indexed_sidecar_output:
                             if validate_direct or emit_text_control:
                                 raise _worker_failure(
@@ -907,6 +873,10 @@ def run_codegen_worker(
                                 publish_worker_resource("indexed-handoff:" + str(index))
                             else:
                                 encode_indexed_module_file(direct_path, direct_module)
+                            if input_receipt_context is not None:
+                                from pcc.backend.indexed_input_receipts import publish_sidecar_request
+
+                                publish_sidecar_request(direct_path, input_receipt_context, direct_passes)
                             direct_marker = "PIDX"
                         if (
                             release_direct_frontend
@@ -949,7 +919,33 @@ def run_codegen_worker(
                                 or is_x86_64_windows_triple(direct_target)
                             )
                         )
-                        if direct_lines_output:
+                        if input_receipt_context is not None and not indexed_sidecar_output:
+                            from pcc.backend.indexed_input_receipts import begin_capture
+
+                            input_receipt_capture = begin_capture(
+                                direct_module, input_receipt_context, direct_passes,
+                            )
+                        # A Darwin object whose emitter input is unchanged is
+                        # reused (pcc/frontends/python/direct_object_cache.py).
+                        direct_cache_path = ""
+                        direct_cached_object = None
+                        if (
+                            direct_lines_output
+                            and is_aarch64_darwin_triple(direct_target)
+                            and input_receipt_capture is None
+                        ):
+                            from pcc.frontends.python import direct_object_cache
+
+                            direct_cache_path = direct_object_cache.cache_path(
+                                direct_module, direct_target, ir_dir, index,
+                            )
+                            direct_cached_object = direct_object_cache.read(direct_cache_path)
+                        if direct_cached_object is not None:
+                            if worker_timing:
+                                sys.stderr.write(
+                                    "pcc direct object cache hit module=" + module_name + "\n"
+                                )
+                        elif direct_lines_output:
                             if phase_timing is not None:
                                 phase_timing.route = "indexed-native-sections"
                             phase_started = phase_timing.start() if phase_timing is not None else 0
@@ -998,18 +994,38 @@ def run_codegen_worker(
                             if phase_timing is not None:
                                 phase_timing.add(2, phase_started)
                         elif not indexed_sidecar_output:
+                            if worker_gc_timing is not None:
+                                worker_gc_timing.begin(index, "backend_call")
                             phase_started = phase_timing.start() if phase_timing is not None else 0
-                            direct_asm = emit_indexed_assembly(
-                                direct_module,
-                                optimize=True,
-                                stack_map_plans_out=(
-                                    direct_stack_map_plans
-                                    if direct_packed_stack_maps else None
-                                ),
-                                phase_timing=phase_timing,
-                            )
+                            if (worker_cpu_pc_request is not None and worker_cpu_pc_request['asm']
+                                    and worker_cpu_pc_request['phase'] == 'backend_call'
+                                    and scoped_owner and emit_direct and not native_object_output
+                                    and not indexed_sidecar_output and not validate_direct
+                                    and not emit_text_control and not direct_passes
+                                    and direct_target == 'x86_64-unknown-linux-gnu'
+                                    and codegen.module._direct_indexed_fallback_records == 0):
+                                from pcc.frontends.python.pipeline_worker_cpu_sampler import backend_asm_sampled, mark_asm_zero
+
+                                direct_asm = backend_asm_sampled(
+                                    direct_module,
+                                    direct_stack_map_plans if direct_packed_stack_maps else None,
+                                    phase_timing, worker_cpu_pc_request,
+                                )
+                                mark_asm_zero(worker_cpu_pc_request)
+                            else:
+                                direct_asm = emit_indexed_assembly(
+                                    direct_module,
+                                    optimize=True,
+                                    stack_map_plans_out=(
+                                        direct_stack_map_plans
+                                        if direct_packed_stack_maps else None
+                                    ),
+                                    phase_timing=phase_timing,
+                                )
                             if phase_timing is not None:
                                 phase_timing.add(2, phase_started)
+                            if worker_gc_timing is not None:
+                                worker_gc_timing.complete(index, "backend_call")
                         if (
                             release_direct_frontend
                             and emit_direct
@@ -1109,6 +1125,9 @@ def run_codegen_worker(
                                     direct_stack_map_plans.clear()
                                     if not validate_direct:
                                         direct_asm = ""
+                                elif direct_cached_object is not None:
+                                    encoded = direct_cached_object
+                                    direct_cached_object = b""
                                 else:
                                     if direct_lines_output:
                                         phase_started = phase_timing.start() if phase_timing is not None else 0
@@ -1144,6 +1163,10 @@ def run_codegen_worker(
                                 phase_started = phase_timing.start() if phase_timing is not None else 0
                                 with open(direct_path, "wb") as stream:
                                     stream.write(encoded)
+                                if direct_cache_path and direct_cached_object is None:
+                                    from pcc.frontends.python import direct_object_cache
+
+                                    direct_object_cache.store(direct_cache_path, encoded)
                                 if phase_timing is not None:
                                     phase_timing.add(11, phase_started)
                                 if checkpoint_root or host_batch:
@@ -1163,6 +1186,10 @@ def run_codegen_worker(
                                 ) as stream:
                                     stream.write(direct_asm)
                                 direct_marker = "ASM"
+                            if input_receipt_capture is not None and not indexed_sidecar_output:
+                                from pcc.backend.indexed_input_receipts import finish_capture
+
+                                finish_capture(input_receipt_capture, direct_path, direct_marker)
                     if validate_direct or emit_text_control:
                         text_emit_started = (
                             time.monotonic() if worker_timing else 0.0
@@ -1171,6 +1198,11 @@ def run_codegen_worker(
                         text_target = parse_self_backend_target_triple(ir_text)
                         if is_aarch64_darwin_triple(text_target) or text_target == "unknown-unknown-unknown":
                             text_asm = emit_aarch64_darwin_asm(ir_text, optimize=True)
+                        elif is_aarch64_linux_triple(text_target):
+                            # The oracle must use the same code-changing
+                            # options as indexed assembly, not the Linux text
+                            # entry's compatibility default.
+                            text_asm = emit_self_asm(ir_text, aarch64_optimize=True)
                         else:
                             text_asm = emit_self_asm(ir_text)
                         if worker_timing:
@@ -1321,45 +1353,7 @@ def run_codegen_worker(
         publish_worker_resource("complete")
         return 0
     except Exception as exc:
-        exc_type = type(exc).__name__
-        if exc_type is None:
-            exc_type = "Exception"
-        detail = safe_exception_text(exc)
-        if not detail:
-            # An empty message is worse than no error at all: the caller
-            # reports "PyPipelineError: " and the real failure surfaces much
-            # later as an unrelated "linker has no inputs".  Fall back to the
-            # repr.  Importing ``traceback`` here would add a dynamic
-            # libpython-only edge to the strict pcc1 worker; the module marker
-            # written before codegen and the durable failure file below retain
-            # the actionable location without weakening that closure.
-            try:
-                detail = repr(exc)
-            except Exception:
-                detail = "<no message>"
-        message = exc_type + ": " + detail
-        if result_path:
-            try:
-                write_worker_error(result_path, message)
-            except Exception:
-                pass
-        try:
-            sys.stderr.write("pcc frontend worker failed: " + message + "\n")
-        except Exception:
-            pass
-        # Land the failure on disk too.  The stderr line above and the result
-        # file both travel back through machinery that has already been
-        # observed to lose the text entirely under pcc1, and the caller then
-        # reports a bare "compile failed".  A file written here cannot be
-        # degraded by anything downstream.
-        try:
-            base = str(os.environ.get("PCC_COMPILE_PROGRESS_FILE", "") or "")
-            if base:
-                with open(base + ".fail." + str(os.getpid()), "w",
-                          encoding="utf-8") as stream:
-                    stream.write(message + "\n")
-        except Exception:
-            pass
+        _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_error)
         if str(
             os.environ.get("PCC_DEBUG_WORKER_RERAISE", "") or ""
         ).strip() not in ("", "0"):
@@ -1372,3 +1366,5 @@ def run_codegen_worker(
             # the same report.
             raise
         return 1
+
+

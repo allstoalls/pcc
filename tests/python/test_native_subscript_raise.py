@@ -14,7 +14,7 @@ the post-call err check so try/except catches the raise. py_dict_get /
 py_list_get stay non-raising for dict.get()/pop()/setdefault() and other
 internal callers.
 
-Compiles + runs under ``--backend self --python-libpython=off`` in DEFAULT
+Compiles + runs under ``--backend self`` in DEFAULT
 runtime mode (pcc-Python ports — the goal mode).
 """
 from __future__ import annotations
@@ -36,7 +36,6 @@ def _compile_to_ll(tmp_path: Path, source: str, name: str) -> str:
         str(src),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
     )
     return out.read_text(encoding="utf-8")
 
@@ -49,8 +48,7 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
     env.pop("LC_ALL", None)
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", "self", "--python-libpython=off",
-            "--ir-scaffold=on", str(src), "-o", str(exe),
+            "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=420, env=env,
     )
@@ -94,20 +92,27 @@ def test_dict_keyerror_list_indexerror_catch_no_libpython(tmp_path):
 def test_exact_container_getitem_has_one_behavior_owner():
     from pcc.frontends.python.codegen.exact_int_lowering import ExactIntLoweringMixin
     from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_METHODS
-    from pcc.frontends.python.codegen.subscript_lowering import SubscriptLoweringMixin
+    from pcc.frontends.python.codegen.subscript_lowering import (
+        SubscriptLoweringMixin,
+        native_owned_getitem_runtime,
+    )
 
     owner = inspect.getsource(
         SubscriptLoweringMixin._emit_exact_container_subscript_load_object
     )
+    selector = inspect.getsource(native_owned_getitem_runtime)
     ordinary = inspect.getsource(SubscriptLoweringMixin._emit_subscript_load)
     object_boundary = inspect.getsource(ExactIntLoweringMixin._emit_subscript_load_object)
 
+    # The owner takes its runtime symbol from the one selector
+    # (native_owned_getitem_runtime), which return lowering also consults.
+    assert "native_owned_getitem_runtime(" in owner
     for runtime_symbol in (
         "py_list_getitem",
         "py_tuple_getitem",
         "py_dict_getitem",
     ):
-        assert runtime_symbol in owner
+        assert runtime_symbol in selector
         assert runtime_symbol not in ordinary
         assert runtime_symbol not in object_boundary
     assert "_emit_post_call_err_check" in owner
@@ -116,18 +121,50 @@ def test_exact_container_getitem_has_one_behavior_owner():
     assert "_emit_exact_container_subscript_load_object" in L1_CODEGEN_HOST_METHODS
 
 
-def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(tmp_path):
+def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(
+    tmp_path, monkeypatch
+):
+    from pcc.frontends.python.codegen.exact_int_lowering import ExactIntLoweringMixin
+    from pcc.frontends.python.codegen.subscript_lowering import SubscriptLoweringMixin
+
+    # An int element reaches the owner through the exact-int object boundary,
+    # a str element through ordinary expression lowering.  A subscript that is
+    # an operand of arithmetic or of a list display is a slot-call operand
+    # instead: py_obj_subscript, which does not take the annotation as proof
+    # of an exact receiver.
     source = (
         "def list_value(xs: list[int], i: int) -> int:\n"
-        "    return xs[i] + 1\n"
-        "def list_object(xs: list[int], i: int):\n"
-        "    return [xs[i]]\n"
+        "    return xs[i]\n"
+        "def list_object(xs: list[str], i: int) -> str:\n"
+        "    return xs[i]\n"
         "def dict_value(values: dict[str, int], key: str) -> int:\n"
-        "    return values[key] + 1\n"
-        "def dict_object(values: dict[str, int], key: str):\n"
+        "    return values[key]\n"
+        "def dict_object(values: dict[str, str], key: str) -> str:\n"
+        "    return values[key]\n"
+        "def list_operand(xs: list[int], i: int) -> int:\n"
+        "    return xs[i] + 1\n"
+        "def dict_operand(values: dict[str, int], key: str):\n"
         "    return [values[key]]\n"
     )
+    reached: dict[str, set[str]] = {}
+    for mixin, method in (
+        (ExactIntLoweringMixin, "_emit_subscript_load_object"),
+        (SubscriptLoweringMixin, "_emit_subscript_load"),
+        (SubscriptLoweringMixin, "_emit_exact_container_subscript_load_object"),
+    ):
+        def spy(self, expr, *args, _original=getattr(mixin, method), _method=method, **kwargs):
+            reached.setdefault(self.current_function.name, set()).add(_method)
+            return _original(self, expr, *args, **kwargs)
+        monkeypatch.setattr(mixin, method, spy)
     ir_text = _compile_to_ll(tmp_path, source, "exact_container_owner")
+    prefix = "user_exact_container_owner_"
+    owner = "_emit_exact_container_subscript_load_object"
+    for name in ("list_value", "dict_value"):
+        assert {"_emit_subscript_load_object", owner} <= reached[prefix + name], reached
+    for name in ("list_object", "dict_object"):
+        assert {"_emit_subscript_load", owner} <= reached[prefix + name], reached
+    for name in ("list_operand", "dict_operand"):
+        assert owner not in reached.get(prefix + name, set()), reached
 
     def function_body(name: str) -> str:
         marker = "@user_exact_container_owner_" + name + "("
@@ -146,6 +183,10 @@ def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(tmp_
         assert "@py_dict_getitem" in body
         assert "@py_err_occurred" in body
         assert "subscript.dict.getitem" in body
+    for name in ("list_operand", "dict_operand"):
+        body = function_body(name)
+        call = re.search(r"= call ptr \(ptr, ptr\) @py_obj_subscript\(.*\n.*\n.*@py_err_occurred\(\)", body)
+        assert call, body
 
 
 def test_dynamic_int_subscript_keeps_python_keys(tmp_path):

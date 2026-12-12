@@ -22,7 +22,7 @@ class BinaryMemory(Memory):
         self.pins = set()
         self.cleanup_error = False
         tree = ast.parse(PORT.read_text())
-        names = {'_set_binary_owned', 'py_set_difference', '_set_constructor_drop', '_set_constructor_pin'}
+        names = {'_set_hold_binary_operands', '_set_binary_owned', 'py_set_difference', '_set_constructor_drop'}
         body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         assert len(body) == 4
         for node in body:
@@ -35,17 +35,20 @@ class BinaryMemory(Memory):
                 for node in tree.body if isinstance(node, ast.Expr)
                 and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
                 and node.value.func.id == 'define_global_i32'
-                and ast.literal_eval(node.value.args[0]).startswith('pcc_set_binary_')}
+                and (ast.literal_eval(node.value.args[0]).startswith('pcc_set_binary_')
+                     or ast.literal_eval(node.value.args[0]) == 'pcc_set_bulk_pending_map')}
         assert maps['pcc_set_binary_owned_map'] == constants['_SET_BINARY_SLOT_COUNT']
         assert maps['pcc_set_binary_borrowed_map'] == -constants['_SET_BINARY_INCOMING_COUNT']
         assert constants['_SET_BINARY_ERROR'] >= 10  # Core slot9 is a live equality candidate.
         self.ns.update(constants)
         self.ns.update(c_ptr=object, PYOBJECTHEADER_FLAGS_OFFSET=12,
-                       global_addr=lambda name: maps[name],
+                       global_addr=lambda name: (
+                           self.mode if name == 'pcc_gc_list_container_mode' else maps[name]),
                        load_i32=lambda ptr, offset: self.read(ptr, offset) or 0,
                        pcc_gc_frame_enter=self.frame_enter, pcc_gc_frame_leave=self.frame_leave,
                        pcc_gc_root_copy_borrowed_lease=self.copy,
                        pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take,
+                       pcc_gc_take_slot=self.take_slot,
                        py_tls_exc_swap_slot=self.swap,
                        pcc_gc_store_root=self.drop,
                        pcc_platform_abort=lambda: pytest.fail('invalid set owner lease'))
@@ -66,9 +69,9 @@ class BinaryMemory(Memory):
 
     def frame_leave(self, base):
         self.collect('unregister')
+        # One collector: a registered value needs no pin at frame leave.
         for handle in self.frames.pop(base):
-            value = self.read(self.roots.pop(handle), 0)
-            assert value is None or value in self.pins
+            self.roots.pop(handle)
 
     def pin(self, value):
         assert value.alive
@@ -76,6 +79,15 @@ class BinaryMemory(Memory):
             value.leases += 1
             self.pins.add(value)
         value.fields[12] = 64
+
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        assert not self.frames and self.depth == 0
+        value = self.read(slot, 0)
+        self.write(slot, 0, None)
+        if value is not None:
+            assert value.alive and value.refs == 1
+        return value
 
     def take(self, slot, prior):
         assert not self.frames and self.depth == 0
@@ -123,7 +135,8 @@ def test_actual_difference_owners_survive_movement(phase, values):
     assert memory.values(memory.read(memory.caller, 8)) == values[1]
     assert result is not memory.read(memory.caller, 0)
     if phase != 'callback':
-        assert memory.moves > 0
+        # One collector: the point is reached and moves nothing (item 2 (d)).
+        assert memory.collections > 0 and memory.moves == 0
 
 
 @pytest.mark.parametrize('which', (1, 2))

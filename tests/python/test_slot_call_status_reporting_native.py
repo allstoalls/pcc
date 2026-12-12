@@ -1,8 +1,9 @@
 """Actual generated status helper versus its former inline runtime protocol.
 
 Host pcc0 owns IR construction, C compilation, object emission and linking.
-This exercises the real runtime, not a modeled exception provider or pcc1.
-An explicit source-matched runtime is mandatory; this test never builds one.
+The generated-IR harness exercises the real runtime, not a modeled exception
+provider or pcc1. The separate ordinary consumer selects pcc0 and pcc1 explicitly.
+An explicit source-matched runtime is mandatory; these tests never build one.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.frontends.python.py_ast import SourceSpan
 from tests.python.owned_regression_support import (
+    assert_owned_program,
     assert_reference_program,
     explicit_owned_runtime,
 )
@@ -43,9 +45,8 @@ static int64_t invoke(int arm, int64_t first, int64_t second) {
     return candidate_probe(first, second);
 }
 
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 1;
-    if (pcc_gc_backend() != atoi(argv[1])) return 16;
+int main(void) {
+
     PyObject *roots[4] = {NULL, NULL, NULL, NULL};
     int32_t map[1] = {4};
     pcc_gc_frame_enter(map, roots);
@@ -86,7 +87,9 @@ int main(int argc, char **argv) {
         if (invoke(arm, 0, 0) != 17 || py_current_exception() != roots[0]) return 11;
         if (invoke(arm, -1, 0) != -1 || py_current_exception() != roots[0]) return 12;
         if (invoke(arm, 0, -1) != -2 || py_current_exception() != roots[0]) return 13;
-        if (py_exc_traceback_len(roots[0]) != 1) return 14;
+        /* The second site has a span: the pending exception passes through
+           its line and records it, once per arm. */
+        if (py_exc_traceback_len(roots[0]) != 2 + arm) return 14;
         if (pcc_gc_frame_root_slot_count() != root_count) return 15;
     }
     py_clear_exception();
@@ -101,7 +104,7 @@ int main(int argc, char **argv) {
 
 def _run_native(executable, arguments, tmp_path, backend, expected):
     log = tmp_path / ("gc" + str(backend) + ".gc.jsonl")
-    environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_LOG="gc",
+    environment = dict(os.environ, PCC_LOG="gc",
                        PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log), PATH="")
     result = run_process_group_timeout([str(executable)] + arguments, env=environment, timeout=10)
     (tmp_path / ("gc" + str(backend) + ".stdout")).write_text(result.stdout)
@@ -157,8 +160,7 @@ def test_generated_status_helper_matches_inline_real_runtime_all_gc(
         "baseline_ir_sha256": hashlib.sha256((tmp_path / "baseline_probe.ll").read_bytes()).hexdigest(),
         "candidate_ir_sha256": hashlib.sha256((tmp_path / "candidate_probe.ll").read_bytes()).hexdigest(),
     }, indent=2) + "\n")
-    for backend in range(5):
-        _run_native(executable, [str(backend)], tmp_path, backend, "slot-status-runtime-equal\n")
+    _run_native(executable, [], tmp_path, 0, "slot-status-runtime-equal\n")
 
 
 _PROGRAM = '''import gc
@@ -271,7 +273,7 @@ def _capture_actual_status_edges(source, monkeypatch):
     return generated
 
 
-def _assert_actual_status_edges(capture):
+def _assert_actual_status_edges(capture, *, mapped_frames):
     """Prove actual instructions in main, never declarations or other owners."""
     from pcc.backend.self_backend_kernel import get_indexed_function_kernel
     from pcc.backend.self_backend_parse import parse_self_backend_module
@@ -331,47 +333,24 @@ def _assert_actual_status_edges(capture):
         cleanup_calls = [instruction.data for instruction in cleanup_instructions
                          if instruction.kind == "call"]
         cleanup_names = [call[2] for call in cleanup_calls]
-        clears = [call for call in cleanup_calls if call[2] == "pcc_gc_store_root"]
-        # Callable, positional tuple and kwargs are owned caller slots; an
-        # output sink may stay owned by the enclosing operation instead.
-        assert len(clears) >= 3
-        assert all(len(call[4]) == 2 and call[4][1][1] == "null" for call in clears)
-        # The production emitter may use its precise-stack-map entries.
-        # Require one consistent enter/leave pair and the same ordered
-        # exception scope, rather than asserting a retired entry spelling.
-        enter = cleanup_names[0]
-        assert enter in ("pcc_gc_frame_enter_lifo", "pcc_gc_frame_enter_lifo_mapped")
-        leave = ("pcc_gc_frame_leave_lifo_mapped" if enter.endswith("_mapped")
-                 else "pcc_gc_frame_leave_lifo")
-        assert cleanup_names == (
-            [enter, "py_tls_exc_swap_slot"]
-            + ["pcc_gc_store_root"] * len(clears)
-            + ["py_clear_exception", "py_tls_exc_swap_slot"]
-            + [leave] * (len(clears) + 1)
-        )
-        aliases = {instruction.data[1]: instruction.data[3]
-                   for instruction in cleanup_instructions
-                   if instruction.kind == "cast" and instruction.data[0] == "bitcast"
-                   and instruction.data[2].is_ptr and instruction.data[4].is_ptr}
-
-        def root_slot(value):
-            seen = set()
-            while value in aliases:
-                assert value not in seen, "Cyclic pointer aliases in cleanup"
-                seen.add(value)
-                value = aliases[value]
-            return value
-
-        swaps = [call for call in cleanup_calls if call[2] == "py_tls_exc_swap_slot"]
-        assert all(len(call[4]) == 1 and call[4][0][0].is_ptr for call in swaps)
-        exception_slot = root_slot(swaps[0][4][0][1])
-        assert root_slot(swaps[1][4][0][1]) == exception_slot
-        assert root_slot(cleanup_calls[0][4][1][1]) == exception_slot
-        leaves = [call for call in cleanup_calls if call[2] == leave]
-        assert root_slot(leaves[0][4][0][1]) == exception_slot
-        assert [root_slot(call[4][0][1]) for call in leaves[1:]] == [
-            root_slot(call[4][0][1]) for call in clears
-        ]
+        # The four-slot helper owns the TLS swap, reverse-order releases
+        # and restore (test_owned_cleanup_helpers exercises its body).
+        # The caller gives it exactly its result, callable, args and kwargs,
+        # then retires the four corresponding frames in LIFO order.
+        assert len(cleanup_calls) == 5
+        cleanup, *leaves = cleanup_calls
+        assert cleanup[2] == "py_cleanup_four_roots_preserving_exception"
+        assert all(ty.is_ptr for ty, _ in cleanup[4]) and len(cleanup[4]) == 4
+        callable_slot, positional, keywords, output = [value for _, value in call[4]]
+        slots = [value for _, value in cleanup[4]]
+        assert slots == [output, callable_slot, positional, keywords]
+        assert len(set(slots)) == 4
+        expected_leave = "pcc_gc_frame_leave_lifo_local"
+        if mapped_frames:
+            expected_leave += "_mapped"
+        assert all(row[2] == expected_leave
+                   and len(row[4]) == 1 and row[4][0][0].is_ptr for row in leaves)
+        assert [row[4][0][1] for row in leaves] == list(reversed(slots))
         assert cleanup_branch.kind == "br"
         rows.append(dict(witness, error=error_name, cleanup_calls=cleanup_names,
                          cleanup_successor=cleanup_branch.data[0]))
@@ -380,9 +359,14 @@ def _assert_actual_status_edges(capture):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0",), indirect=True)
+@pytest.mark.parametrize("mapped_frames", [False, True], ids=["registered", "mapped"])
 def test_production_callsite_temporaries_exception_and_gc(
     tmp_path, explicit_owned_runtime, python_program_compiler, monkeypatch, capfd,
+    mapped_frames,
 ):
+    # Linux defaults to registered frames; Mach-O defaults to mapped frames.
+    # Both routes must retire exactly the same roots in reverse order.
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1" if mapped_frames else "0")
     source, _ = assert_reference_program(_PROGRAM, "slot-status-owned-callsite-ok\n", tmp_path)
     for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"):
         monkeypatch.setenv(key, "0")
@@ -393,7 +377,7 @@ def test_production_callsite_temporaries_exception_and_gc(
         # An explicit host target selects the supported in-process frontend
         # branch for the full ordinary import closure. Default multi-module
         # worker subprocesses would not inherit these observation wrappers.
-        python_program_compiler(str(source), str(executable), backend="self", libpython_mode="off",
+        python_program_compiler(str(source), str(executable), backend="self",
                                 ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime),
                                 target_triple=target)
     finally:
@@ -409,7 +393,7 @@ def test_production_callsite_temporaries_exception_and_gc(
     (tmp_path / "observed-status-edges.json").write_text(
         json.dumps(capture["witnesses"], indent=2) + "\n"
     )
-    edges = _assert_actual_status_edges(capture)
+    edges = _assert_actual_status_edges(capture, mapped_frames=mapped_frames)
     (tmp_path / "verified-status-edges.json").write_text(json.dumps(edges, indent=2) + "\n")
     assert executable.is_file()
     (tmp_path / "identity.json").write_text(json.dumps({
@@ -421,5 +405,80 @@ def test_production_callsite_temporaries_exception_and_gc(
         "binary_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
         "generated_ir_sha256": hashlib.sha256(text.encode()).hexdigest(),
     }, indent=2) + "\n")
-    for backend in range(5):
-        _run_native(executable, [], tmp_path, backend, "slot-status-owned-callsite-ok\n")
+    _run_native(executable, [], tmp_path, 0, "slot-status-owned-callsite-ok\n")
+
+
+_LEASE_CONSUMER = '''import gc
+events = []
+original = ValueError('lease-consumer-error')
+
+class Operand:
+    def __init__(self, label, fail):
+        self.label = label
+        self.fail = fail
+    def __add__(self, other):
+        gc.collect()
+        assert self.label == 'left'
+        assert other.label == 'right'
+        if self.fail:
+            raise original
+        return [self, other]
+    def __del__(self):
+        events.append(self.label)
+
+def take(*, value, later=None):
+    gc.collect()
+    assert value[0].label == 'left'
+    assert value[1].label == 'right'
+    return value
+
+def later():
+    gc.collect()
+    return None
+
+def success():
+    value = take(value=Operand('left', False) + Operand('right', False), later=later())
+    assert events == []
+    assert value[0].label == 'left'
+    assert value[1].label == 'right'
+
+def failure():
+    try:
+        take(value=Operand('left', True) + Operand('right', False), later=later())
+    except ValueError as caught:
+        assert caught is original
+        assert str(caught) == 'lease-consumer-error'
+    else:
+        raise AssertionError('missing original error')
+
+def main():
+    success()
+    gc.collect()
+    assert sorted(events) == ['left', 'right']
+    events.clear()
+    failure()
+    # CPython's traceback retains callback frames and their operands while
+    # the original exception is globally reachable. Drop that owner first.
+    global original
+    original = None
+    gc.collect()
+    assert sorted(events) == ['left', 'right']
+    print('slot-lease-consumer-ok')
+
+main()
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
+def test_runtime_call_lease_consumer_native_five_gc(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    # This is the real binary-operation consumer, with callbacks, collection,
+    # temporary disposal and exact exception identity. Refusal injection is
+    # deliberately confined to the host control-flow test, not runtime ABI.
+    mode = request.node.callspec.params['python_program_compiler']
+    assert_owned_program(_LEASE_CONSUMER, 'slot-lease-consumer-ok\n', tmp_path,
+                         python_program_compiler, mode, explicit_owned_runtime,
+                         capfd, provenance_probe='2')
+    assert (tmp_path / 'compiler-wrapper.stderr').read_text() == ''

@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _RUNTIME_TREE = ast.parse((ROOT / "pcc/runtime/py/py_str_accessors.py").read_text())
 _RUNTIME_TREE.body = [node for node in _RUNTIME_TREE.body if isinstance(node, ast.FunctionDef)]
 _RUNTIME_FUNCTIONS = compile(_RUNTIME_TREE, "py_str_accessors.py", "exec")
+# The code object owns everything the model needs; do not retain its input AST.
+del _RUNTIME_TREE
 
 
 class _Memory:
@@ -61,6 +63,9 @@ class _EncoderModel:
                 11: NotImplementedError, 13: LookupError, 15: OverflowError,
                 19: MemoryError}[code](bytes(message.data).rstrip(b"\0").decode()),
             "py_raise_owned": self.raise_error,
+            "py_raise_type_named_error": lambda prefix, value, suffix: self.raise_error(
+                TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__
+                          + bytes(suffix.data).rstrip(b"\0").decode())),
             "py_unicode_encode_error": self.unicode_error,
         })
         exec(_RUNTIME_FUNCTIONS, namespace)
@@ -184,7 +189,7 @@ def excess(value: str):
     return value.encode("utf8", "strict", "extra")
 ''')
     output = tmp_path / "encode_binding.ll"
-    compile_python(str(path), str(output), backend="self", libpython_mode="off",
+    compile_python(str(path), str(output), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -205,7 +210,7 @@ def mutable(value: str):
     return bytearray(value, "latin-1")
 ''')
     output = tmp_path / "encode_constructors.ll"
-    compile_python(str(path), str(output), backend="self", libpython_mode="off",
+    compile_python(str(path), str(output), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -215,22 +220,35 @@ def mutable(value: str):
         assert "strict.nolib.stub" not in body[1], name
         assert "@" + helper + "(" in body[1], name
         assert "@py_err_occurred(" in body[1], name
-        assert "@pcc_gc_take_pinned_slot(" in body[1], name
+        assert "@pcc_gc_take_slot(" in body[1], name
         assert "@pcc_gc_store_root(" in body[1], name
 
 
 def test_encoder_scoped_runtime_ir(tmp_path):
     tree = ast.parse((ROOT / "pcc/runtime/py/py_str_accessors.py").read_text())
-    tree.body = [node for node in tree.body if not isinstance(node, ast.FunctionDef)
-                 or node.name.startswith(("_encode_", "_codec_")) or node.name in (
-                     "_utf8_ord_at_byte", "py_str_isascii", "_str_encode_codec", "_str_encode_names_leased",
-                     "_str_encode_guarded", "py_str_encode_with_encoding",
-                     "py_str_utf8_encode", "py_str_ascii_encode", "py_str_latin1_encode")]
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    seeds = {"_utf8_ord_at_byte", "py_str_isascii", "_str_encode_codec", "_str_encode_names_leased",
+             "_str_encode_guarded", "py_str_encode_with_encoding",
+             "py_str_utf8_encode", "py_str_ascii_encode", "py_str_latin1_encode"}
+    assert seeds <= set(functions)
+    selected = seeds | {name for name in functions if name.startswith(("_encode_", "_codec_"))}
+    # The module's helpers the encoders call come along, such as
+    # _str_encode_utf16; a scoped module without them fails to resolve them.
+    pending = list(selected)
+    while pending:
+        for call in ast.walk(functions[pending.pop()]):
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+                name = call.func.id
+                if name in functions and name not in selected:
+                    selected.add(name)
+                    pending.append(name)
+    tree.body = [node for node in tree.body
+                 if not isinstance(node, ast.FunctionDef) or node.name in selected]
     source = tmp_path / "py_runtime_encoding" / "py" / "encoding_runtime.py"
     source.parent.mkdir(parents=True)
     source.write_text(ast.unparse(tree))
     output = tmp_path / "encoding_runtime.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
@@ -247,7 +265,7 @@ def test_encoder_scoped_runtime_ir(tmp_path):
 def test_encoder_runtime_abi_has_no_stubs(tmp_path):
     output = tmp_path / "py_str_accessors.ll"
     compile_python(str(ROOT / "pcc/runtime/py/py_str_accessors.py"), str(output),
-                   backend="self", libpython_mode="off", emit_llvm_only=True, python_library=True)
+                   backend="self", emit_llvm_only=True, python_library=True)
     text = output.read_text()
     verify_ir_text(text)
     assert re.search(r"^define[^\n]*@py_str_encode_with_encoding\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)", text, re.M)
@@ -369,9 +387,9 @@ def test_encode_executes_all_collectors(tmp_path, pcc_diagnostic_runtime_archive
     oracle = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=15)
     assert oracle.returncode == 0, oracle.stderr
     binary = tmp_path / "encode_execution"
-    python_program_compiler(str(path), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(path), str(binary), backend="self",
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         actual = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                                 capture_output=True, text=True, timeout=30)
         assert actual.returncode == 0, (backend, actual.stdout, actual.stderr)

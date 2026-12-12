@@ -357,6 +357,148 @@ entry:
     assert win64.epilogue(function) == epilogue
 
 
+def _is_local_precise_root_argument(load, previous, borrow_slot, root_slot):
+    if load in (f"  mov rcx, {borrow_slot}", f"  mov rcx, {root_slot}"):
+        return True
+    source = load.rsplit(", ", 1)[-1]
+    homes = (borrow_slot, "rbx", "rsi", "rdi", "r12", "r13", "r14", "r15")
+    registers = ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11", *homes[1:])
+    return (
+        load == "  mov rcx, " + source and source in registers
+        and (any(previous == f"  mov {home}, {source}" for home in homes)
+             or previous == f"  mov {source}, {root_slot}")
+    )
+
+
+@pytest.mark.parametrize("offset,expected", ((8, False), (16, True), (24, True), (32, False)))
+@pytest.mark.parametrize("previous", (
+    "  call pcc_gc_frame_enter", "  mov rbx, QWORD PTR [rbp - {offset}]",
+))
+def test_precise_root_argument_oracle_requires_the_expected_slot(offset, expected, previous):
+    assert _is_local_precise_root_argument(
+        f"  mov rcx, QWORD PTR [rbp - {offset}]", previous.format(offset=offset),
+        "QWORD PTR [rbp - 24]", "QWORD PTR [rbp - 16]",
+    ) is expected
+
+
+def _precise_root_return_survives_frame_leave(instructions, root_slot, after_slot):
+    if len(instructions) < 4:
+        return False
+    home = instructions[-1].removeprefix("  mov rax, ")
+    homes = (after_slot, "rbx", "rsi", "rdi", "r12", "r13", "r14", "r15")
+    if home not in homes or instructions[-3:-1] != [
+        f"  lea rcx, {root_slot.removeprefix('QWORD PTR ')}", "  call pcc_gc_frame_leave",
+    ]:
+        return False
+    reload = instructions[:-3]
+    if home != after_slot and reload[-1:] == [f"  mov {home}, {root_slot}"]:
+        return True
+    return any(reload[-2:] == [
+        f"  mov {scratch}, {root_slot}", f"  mov {home}, {scratch}",
+    ] for scratch in ("r10", "r11"))
+
+
+@pytest.mark.parametrize("reload,returned,expected", (
+    (("  mov rbx, {root}",), "rbx", True),
+    (("  mov r10, {root}", "  mov {after}, r10"), "{after}", True),
+    (("  mov r10, {root}", "  mov rbx, r10"), "rbx", True),
+    (("  mov rbx, {borrow}",), "rbx", False),
+    (("  mov rbx, QWORD PTR [rbp - 8]",), "rbx", False),
+    (("  mov r10, {root}",), "r10", False),
+    ((), "rbx", False),
+    (("  mov rbx, {root}", "  mov rbx, 1"), "rbx", False),
+    (("  mov rbx, {root}",), "rsi", False),
+))
+def test_precise_root_return_oracle_requires_a_fresh_preserved_value(reload, returned, expected):
+    slots = dict(root="QWORD PTR [rbp - 16]", borrow="QWORD PTR [rbp - 24]",
+                 after="QWORD PTR [rbp - 40]")
+    instructions = [line.format(**slots) for line in reload] + [
+        "  lea rcx, [rbp - 16]", "  call pcc_gc_frame_leave",
+        "  mov rax, " + returned.format(**slots),
+    ]
+    assert _precise_root_return_survives_frame_leave(
+        instructions, slots["root"], slots["after"],
+    ) is expected
+
+
+def _precise_root_return_retires_before_epilogue(instructions, root_slot, after_slot, epilogue):
+    leave_call = "  call pcc_gc_frame_leave"
+    if instructions.count(leave_call) != 1:
+        return False
+    leave = instructions.index(leave_call)
+    if not _precise_root_return_survives_frame_leave(
+        instructions[:leave + 2], root_slot, after_slot,
+    ):
+        return False
+    home = instructions[leave + 1].removeprefix("  mov rax, ")
+    # Retire precisely the pointer home just copied to RAX. A dword MOV
+    # clears the entire register without changing flags; a spilled home
+    # needs a qword store. Neither is part of the ABI restore sequence.
+    aliases = {"rbx": "ebx", "rsi": "esi", "rdi": "edi", "r12": "r12d",
+               "r13": "r13d", "r14": "r14d", "r15": "r15d"}
+    retirement = f"  mov {after_slot if home == after_slot else aliases[home]}, 0"
+    return instructions[leave + 2:] == [retirement] + epilogue
+
+
+@pytest.mark.parametrize("home,retired", (
+    ("rbx", "ebx"), ("rsi", "esi"), ("rdi", "edi"),
+    ("r12", "r12d"), ("r13", "r13d"), ("r14", "r14d"), ("r15", "r15d"),
+    ("QWORD PTR [rbp - 40]", "QWORD PTR [rbp - 40]"),
+))
+def test_precise_root_retirement_oracle_accepts_only_the_returned_home(home, retired):
+    # Oracle fragments only: register allocation/save insertion and native
+    # execution remain covered by their separate backend/platform tests.
+    root, after = "QWORD PTR [rbp - 16]", "QWORD PTR [rbp - 40]"
+    reload = ([f"  mov r10, {root}", f"  mov {home}, r10"] if home == after
+              else [f"  mov {home}, {root}"])
+    epilogue = win64.epilogue(_frame())
+    instructions = reload + [
+        "  lea rcx, [rbp - 16]", "  call pcc_gc_frame_leave",
+        f"  mov rax, {home}", f"  mov {retired}, 0",
+    ] + epilogue
+    assert _precise_root_return_retires_before_epilogue(instructions, root, after, epilogue)
+
+
+@pytest.mark.parametrize("old,new", (
+    pytest.param(("  mov rbx, {root}",), ("  mov rbx, {borrow}",), id="stale-borrow"),
+    pytest.param(("  mov rbx, {root}",), ("  mov rbx, QWORD PTR [rbp - 8]",), id="wrong-root"),
+    pytest.param(("  lea rcx, [rbp - 16]",), ("  lea rcx, [rbp - 24]",), id="wrong-frame"),
+    pytest.param(("  call pcc_gc_frame_leave",),
+                 ("  mov ebx, 0", "  call pcc_gc_frame_leave"), id="clear-before-leave"),
+    pytest.param(("  mov rax, rbx",),
+                 ("  mov ebx, 0", "  mov rax, rbx"), id="clear-before-return-copy"),
+    pytest.param(("  mov rax, rbx",), ("  mov rax, rsi",), id="wrong-return-home"),
+    pytest.param(("  mov rax, rbx",), ("  mov eax, ebx",), id="truncated-return"),
+    pytest.param(("  mov ebx, 0",), (), id="missing-retirement"),
+    pytest.param(("  mov ebx, 0",), ("  mov esi, 0",), id="wrong-retired-register"),
+    pytest.param(("  mov ebx, 0",), ("  mov ebx, 0", "  mov eax, 0"), id="clobbered-return"),
+    pytest.param(("  mov ebx, 0",), ("  mov bx, 0",), id="partial-retirement"),
+    pytest.param(("  mov ebx, 0",), ("  mov ebx, 1",), id="nonzero-retirement"),
+    pytest.param(("  mov ebx, 0",), ("  xor ebx, ebx",), id="clobbered-flags"),
+    pytest.param(("  mov ebx, 0",), ("  mov ebx, 0", "  mov ebx, 0"), id="duplicate-retirement"),
+    pytest.param(("  mov ebx, 0",), ("  mov ebx, 0", "  nop"), id="arbitrary-prefix"),
+    pytest.param(("  mov rbx, QWORD PTR [rsp + 128]", "  mov rsi, QWORD PTR [rsp + 136]"),
+                 ("  mov rsi, QWORD PTR [rsp + 136]", "  mov rbx, QWORD PTR [rsp + 128]"),
+                 id="reordered-epilogue"),
+    pytest.param(("  pop rbp",), (), id="incomplete-epilogue"),
+))
+def test_precise_root_retirement_oracle_rejects_broken_lifetimes_and_tails(old, new):
+    slots = dict(root="QWORD PTR [rbp - 16]", borrow="QWORD PTR [rbp - 24]",
+                 after="QWORD PTR [rbp - 40]")
+    epilogue = win64.epilogue(_frame())
+    instructions = [
+        "  mov rbx, " + slots["root"], "  lea rcx, [rbp - 16]",
+        "  call pcc_gc_frame_leave", "  mov rax, rbx", "  mov ebx, 0",
+    ] + epilogue
+    old = [line.format(**slots) for line in old]
+    index = instructions.index(old[0])
+    assert instructions[index:index + len(old)] == old
+    instructions[index:index + len(old)] = [line.format(**slots) for line in new]
+    assert not _precise_root_return_retires_before_epilogue(
+        instructions, slots["root"], slots["after"], epilogue,
+    )
+
+
 def test_precise_root_remains_local_across_a_direct_scalar_call(monkeypatch):
     from pcc.backend import target_objects
     from pcc.backend.coff_x86_64 import parse_object
@@ -397,18 +539,13 @@ entry:
     index = lines.index("  call callee")
     instructions = [line for line in lines[:index] if line.startswith("  ")]
     setup = instructions[-4:]
-    # rcx receives %borrow: reloaded from its slot, or copied from the
-    # register the previous instruction stored to the value's home (its slot
-    # or the callee-saved register x86_64_frame_registers keeps it in) or
-    # loaded from %root, when nothing reads the home and its store is dead.
+    # rcx receives %borrow from its home or the same registered root. The
+    # scratch-register load/copy may be retargeted directly to rcx after the
+    # dead borrow-home store is removed; unrelated stack slots are not roots.
     borrow_slot = f"QWORD PTR [rbp - {function.value_slots['borrow'].offset}]"
-    homes = (borrow_slot, "rbx", "rsi", "rdi", "r12", "r13", "r14", "r15")
-    stored = instructions[-5]
-    source = setup[0].rsplit(", ", 1)[1]
-    assert setup[0] == f"  mov rcx, {borrow_slot}" or (
-        setup[0] == "  mov rcx, " + source
-        and (any(stored == f"  mov {home}, {source}" for home in homes)
-             or stored == f"  mov {source}, QWORD PTR [rbp - {-root_offset}]")
+    root_slot = f"QWORD PTR [rbp - {-root_offset}]"
+    assert _is_local_precise_root_argument(
+        setup[0], instructions[-5], borrow_slot, root_slot,
     ), instructions[-5:]
     assert setup[1:] == ["  mov rdx, 11", "  mov r8, 22", "  mov r9, 33"]
     maps = decode_stack_map(next(s.data for s in obj.sections if s.name == ".pcc_stackmaps"))
@@ -418,8 +555,27 @@ entry:
                for location in roots)
     outgoing_top = -win64.frame_size(function) + win64.outgoing_size(function)
     assert all(location.offset >= -function.frame_size > outgoing_top for location in roots)
-    assert f"  mov r10, QWORD PTR [rbp - {-root_offset}]" in lines[index + 1:]
+    # Reload the registered root after callee, preserve that value across
+    # frame_leave, and return it before the epilogue restores saved registers.
+    end = lines.index("  ret", index + 1)
+    post_call = [line for line in lines[index + 1:end + 1] if line.startswith("  ")]
+    leave = post_call.index("  call pcc_gc_frame_leave")
+    after_slot = f"QWORD PTR [rbp - {function.value_slots['after'].offset}]"
+    assert _precise_root_return_survives_frame_leave(
+        post_call[:leave + 2], root_slot, after_slot,
+    ), post_call
+    assert _precise_root_return_retires_before_epilogue(
+        post_call, root_slot, after_slot, win64.epilogue(function),
+    ), post_call
     assert any(section.name == ".xdata" and section.data for section in obj.sections)
+    # This fixture saves RBP, allocates 176 bytes, and saves RBX/RSI/RDI and
+    # XMM10/XMM11 at rsp+32/40/48 and rsp+64/80. The 40-byte prologue owns
+    # 13 unwind slots; pointer retirement must not change those operations.
+    assert win64.frame_size(function) == 176 and win64.outgoing_size(function) == 32
+    assert [section.data for section in obj.sections if section.name == ".xdata"] == [
+        bytes.fromhex("01 28 0d 00 28 b8 05 00 21 a8 04 00 1a 74 06 00 "
+                      "15 64 05 00 10 34 04 00 0b 01 16 00 01 50 00 00"),
+    ]
 
 
 # Independent ABI oracle. Incoming homes are writable by the callee at
@@ -455,13 +611,11 @@ pcc_win64_home_probe:
 
 MANAGED_CALLBACK_SOURCE = '''
 import gc
-import os
 from pcc import i64
 from pcc.extern import c_abi_typed_export, c_int64, c_ptr, extern
 from pcc.unsafe import function_addr
 
 probe = extern("pcc_win64_home_probe", (c_ptr, c_int64, c_int64, c_int64), c_int64)
-collector = extern("pcc_gc_backend", (), c_int64)
 live = []
 
 @c_abi_typed_export("pcc_win64_managed_callback", "i64", ("i64", "i64", "i64", "i64"))
@@ -475,7 +629,6 @@ def callback(a: i64, b: i64, c: i64, d: i64) -> i64:
     return a + 3 * b + 5 * c + 7 * d
 
 def main():
-    assert collector() == int(os.environ["PCC_GC_BACKEND"])
     caller_only = [{"answer": 73}, "caller stack only"]
     payload = ["caller root", {"answer": 41}]
     live.append(payload)
@@ -504,7 +657,7 @@ def test_native_fixture_compiles_and_encodes_without_a_runtime(tmp_path):
     source.write_text(MANAGED_CALLBACK_SOURCE)
     compile_python(
         str(source), str(output), emit_llvm_only=True, backend="self",
-        libpython_mode="off", ir_scaffold_mode="on", target_triple=TARGET,
+        ir_scaffold_mode="on", target_triple=TARGET,
     )
     ir = output.read_text()
     module = verify_ir_text(ir)
@@ -536,7 +689,7 @@ def test_native_fixture_compiles_and_encodes_without_a_runtime(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64"))
-def test_native_win64_home_space_and_rooted_callback_five_collectors(tmp_path, explicit_owned_runtime, capfd):
+def test_native_win64_home_space_and_rooted_callback(tmp_path, explicit_owned_runtime, capfd):
     from pcc.backend.target_objects import encode_assembly_object
     from pcc.frontends.python.pipeline import compile_python
 
@@ -552,9 +705,9 @@ def test_native_win64_home_space_and_rooted_callback_five_collectors(tmp_path, e
     receipt_path = tmp_path / "win64-home-callback.json"
     assert not receipt_path.exists(), "refuse a stale Win64 callback receipt"
     record = {
-        "schema": "pcc.win64-home-callback.v1", "status": "RUNNING",
+        "schema": "pcc.win64-home-callback.v2", "status": "RUNNING",
         "run_id": os.environ.get("PCC_NATIVE_OBJECT_GATE_RUN_ID", ""),
-        "compiler_mode": "host-pcc0", "backend": "self", "libpython": "off",
+        "compiler_mode": "host-pcc0", "backend": "self",
         "target": TARGET, "source_sha256": digest(source),
         "helper_assembly_sha256": hashlib.sha256(HOME_CALLBACK_ASM.encode()).hexdigest(),
         "helper_sha256": digest(helper),
@@ -570,7 +723,7 @@ def test_native_win64_home_space_and_rooted_callback_five_collectors(tmp_path, e
     try:
         try:
             compile_python(
-                str(source), str(executable), backend="self", libpython_mode="off",
+                str(source), str(executable), backend="self",
                 ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime),
                 object_inputs=(str(helper),), target_triple=TARGET,
             )
@@ -579,19 +732,18 @@ def test_native_win64_home_space_and_rooted_callback_five_collectors(tmp_path, e
             (tmp_path / "compile.stdout").write_text(captured.out)
             (tmp_path / "compile.stderr").write_text(captured.err)
         record["binary_sha256"] = digest(executable)
-        for backend in range(5):
-            command = [str(executable)]
-            result = run_process_group_timeout(
-                command, env=dict(os.environ, PCC_GC_BACKEND=str(backend)), timeout=10,
-            )
-            record["executions"].append({
-                "requested_gc_backend": backend, "command": command,
-                "returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr,
-            })
-            save()
-            assert (result.returncode, result.stdout, result.stderr) == (
-                0, "WIN64_HOME_ROOT_CALLBACK_OK\n", "",
-            ), record["executions"][-1]
+        command = [str(executable)]
+        environment = dict(os.environ)
+        environment.pop("PCC_GC_BACKEND", None)
+        result = run_process_group_timeout(command, env=environment, timeout=10)
+        record["executions"].append({
+            "command": command, "returncode": result.returncode,
+            "stdout": result.stdout, "stderr": result.stderr,
+        })
+        save()
+        assert (result.returncode, result.stdout, result.stderr) == (
+            0, "WIN64_HOME_ROOT_CALLBACK_OK\n", "",
+        ), record["executions"][-1]
         assert digest(source) == record["source_sha256"]
         assert digest(helper) == record["helper_sha256"]
         assert digest(executable) == record["binary_sha256"]

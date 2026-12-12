@@ -1,4 +1,4 @@
-"""Actual import-consumer bodies against a relocating, counted-lease model.
+"""Actual import-consumer bodies against the one collector's counted model.
 
 These bounded component checks and emitted IR checks do not qualify native
 collectors or extension loading. No private registry pin is assumed.
@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 import pytest
+
 
 from tests.python.test_compiled_module_parent_publication import _Block, _Memory
 
@@ -62,12 +63,15 @@ class ImportMemory(_Memory):
             py_incref=self.incref, py_decref=self.decref,
             pcc_gc_frame_enter=self.frame_enter, pcc_gc_frame_leave=self.frame_leave,
             pcc_gc_root_copy_borrowed_lease=self.copy_borrowed,
+            pcc_gc_root_copy_borrowed=self.copy_borrowed_status,
+            pcc_gc_root_copy=self.copy_borrowed_status,
             pcc_gc_foreign_lease_acquire=self.acquire,
             pcc_gc_foreign_lease_release=self.release,
             pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_gc_store_root=self.store_root,
             pcc_gc_load_ptr=lambda _owner, slot: self.read(slot, 0),
-            pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take_slot,
+            pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take_pinned_slot,
+            pcc_gc_take_slot=self.take_slot,
             pcc_py_gc_minor_graph_lock=lambda: self.gate('lock'),
             pcc_py_gc_minor_graph_unlock=lambda: None,
             py_tls_exc_swap_slot=self.swap_error, pcc_platform_abort=self.abort,
@@ -94,23 +98,12 @@ class ImportMemory(_Memory):
         return self.latest_objects[value.serial]
 
     def gate(self, phase):
+        # A collection point of the one collector (item 2 (d)): it never
+        # moves an object and frees nothing a counted reference still owns.
         if phase != self.phase:
             return
-        for old in list(self.objects):
-            if not old.alive or old.pin or old.kind == 'none' or self.leases.get(old.serial, 0):
-                continue
-            new = _Block(kind=old.kind)
-            new.bytes, new.fields, new.refs = old.bytes[:], old.fields.copy(), old.refs
-            new.serial, new.text = old.serial, old.text
-            self.objects.append(new)
-            self.latest_objects[new.serial] = new
-            for owner in self.objects + [frame for _mapping, frame in self.frames]:
-                if owner.alive:
-                    owner.fields = {k: new if v is old else v for k, v in owner.fields.items()}
-            if self.error is old:
-                self.error = new
-            old.alive = False
-            self.moves += 1
+        assert all(obj.refs > 0 for obj in self.objects if obj.alive and obj.kind != 'none')
+        self.moves += 1
 
     def malloc(self, size):
         value = _Block(size)
@@ -164,6 +157,19 @@ class ImportMemory(_Memory):
         self.write(destination, 0, value)
         return self.acquire(destination)
 
+    def copy_borrowed_status(self, destination, source):
+        # The status-only copy (24ae31a11): a new reference, no lease token.
+        self.registered(destination)
+        self.registered(source)
+        self.gate('copy')
+        if self.fail == 'copy' and self.pointer(source)[1] == 8:
+            return -1
+        value = self.read(source, 0)
+        assert self.read(destination, 0) is None
+        self.incref(value)
+        self.write(destination, 0, value)
+        return 0
+
     def release(self, slot, token):
         self.gate('release')
         if token:
@@ -181,12 +187,20 @@ class ImportMemory(_Memory):
         assert value.alive
         value.pin = True
 
-    def take_slot(self, slot, prior):
+    def take_pinned_slot(self, slot, prior):
         value = self.read(slot, 0)
         self.write(slot, 0, None)
         if isinstance(value, _Block):
             assert value.alive and value.pin
             value.pin = bool(prior & 64)
+        return value
+
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        value = self.read(slot, 0)
+        self.write(slot, 0, None)
+        if isinstance(value, _Block):
+            assert value.alive
         return value
 
     def store_root(self, slot, value):
@@ -286,8 +300,8 @@ def builtin(m, name='pkg.child'):
     return result
 
 
-@pytest.mark.parametrize('phase', ['len', 'acquire', 'copy', 'frame', 'loader',
-                                   'utf8', 'release', 'store', 'error', 'leave', 'lock'])
+@pytest.mark.parametrize('phase', ['len', 'copy', 'frame', 'loader',
+                                   'utf8', 'store', 'error', 'leave'])
 def test_builtin_import_survives_relocation_at_every_owner_boundary(phase):
     m = ImportMemory(phase=phase)
     m.providers['pkg.child'] = lambda: m.object('module')
@@ -297,7 +311,7 @@ def test_builtin_import_survives_relocation_at_every_owner_boundary(phase):
     m.assert_balanced()
 
 
-@pytest.mark.parametrize('phase', ['len', 'allocation', 'loader', 'acquire', 'release', 'leave'])
+@pytest.mark.parametrize('phase', ['len', 'allocation', 'loader', 'leave'])
 def test_builtin_dotted_import_keeps_top_result_across_child_cleanup(phase):
     m = ImportMemory(phase=phase)
     m.len_result = 0
@@ -311,7 +325,7 @@ def test_builtin_dotted_import_keeps_top_result_across_child_cleanup(phase):
     m.assert_balanced()
 
 
-@pytest.mark.parametrize('failure', ['len', 'allocation', 'lease'])
+@pytest.mark.parametrize('failure', ['len', 'allocation'])
 def test_builtin_failure_releases_new_and_preserves_original_error(failure):
     m = ImportMemory(phase='store', fail=failure)
     m.len_result = 0
@@ -339,7 +353,7 @@ def test_builtin_missing_top_preserves_capi_diagnostic_through_cleanup():
     m.assert_balanced()
 
 
-@pytest.mark.parametrize('phase', ['loader', 'acquire', 'copy', 'leave'])
+@pytest.mark.parametrize('phase', ['loader', 'copy', 'leave'])
 def test_capi_unicode_import_preserves_borrowed_name_and_new_result(phase):
     m = ImportMemory(phase=phase)
     m.providers['pkg'] = lambda: m.object('module')
@@ -350,7 +364,7 @@ def test_capi_unicode_import_preserves_borrowed_name_and_new_result(phase):
     m.assert_balanced()
 
 
-@pytest.mark.parametrize('phase', ['getattr', 'acquire', 'release', 'store', 'error', 'leave', 'pointer'])
+@pytest.mark.parametrize('phase', ['getattr', 'store', 'error', 'leave', 'pointer'])
 def test_capsule_import_roots_module_and_capsule_during_callbacks(phase):
     m = ImportMemory(phase=phase)
     m.providers['pkg'] = lambda: m.object('module')
@@ -364,7 +378,7 @@ def test_capsule_import_roots_module_and_capsule_during_callbacks(phase):
     m.assert_balanced()
 
 
-@pytest.mark.parametrize('failure', ['getattr', 'pointer', 'lease'])
+@pytest.mark.parametrize('failure', ['getattr', 'pointer'])
 def test_capsule_import_preserves_original_error_across_destructors(failure):
     m = ImportMemory(phase='store', fail=failure)
     m.providers['pkg'] = lambda: m.object('module')
@@ -440,7 +454,7 @@ def test_changed_import_consumers_emit_immediate_roots_and_correct_frame_abi(tmp
         assert wrapper.index('store ptr %name,') < wrapper.index('@pcc_gc_frame_enter(')
         assert wrapper.index('store ptr %fromlist,') < wrapper.index('@pcc_gc_frame_enter(')
         finish = _ir_body(text, 'user_' + module + '__import_finish')
-        transfer = finish.index('@pcc_gc_take_pinned_slot(')
+        transfer = finish.index('@pcc_gc_take_slot(')
         assert finish.rfind('@pcc_gc_frame_leave(') < transfer
         assert not re.search(r'\bcall\b', finish[finish.index('\n', transfer):])
         maps = ('pcc_capi_import_borrowed_map', 'pcc_capi_import_owned_map')

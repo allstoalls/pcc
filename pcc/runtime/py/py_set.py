@@ -1,4 +1,4 @@
-"""Phase 4c.8: pcc-Python port of py_set.c.
+"""pcc-Python runtime ported from the removed C file py_set.c.
 
 Open-addressing hash set of PyObject* (unordered, unique).
 
@@ -26,11 +26,13 @@ next: perturb >>= 5; j = (j*5 + perturb + 1) & mask).
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_SET_FROZEN,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
     PY_TYPE_SET,
+    PY_TYPE_STR,
 )
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
@@ -50,6 +52,9 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     stack_alloc,
+    atomic_load_i64,
+    atomic_rmw_i32,
+    atomic_store_i64,
     store_i32,
     store_i64,
     store_ptr,
@@ -57,16 +62,7 @@ from pcc.unsafe import (
 
 py_incref            = extern("py_incref",            (c_ptr,),                     c_void)
 py_decref            = extern("py_decref",            (c_ptr,),                     c_void)
-pcc_gc_backend4_zpage_register_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_register_owner_payload_span",
-    (c_ptr, c_ptr, c_int64),
-    c_int64,
-)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )
@@ -79,12 +75,14 @@ pcc_py_gc_minor_graph_lock = extern(
 pcc_py_gc_minor_graph_unlock = extern(
     "pcc_py_gc_minor_graph_unlock", (), c_void
 )
-pcc_gc_backend4_retarget_mutator_payload_locked = extern(
-    "pcc_gc_backend4_retarget_mutator_payload_locked",
-    (c_ptr, c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64),
-    c_int64,
-)
+pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
+pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
+pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
+pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
+pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
+py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_obj_hash          = extern("py_obj_hash",          (c_ptr,),                     c_int64)
+py_str_hash          = extern("py_str_hash",          (c_ptr,),                     c_int64)
 py_obj_eq            = extern("py_obj_eq",            (c_ptr, c_ptr),               c_int32)
 py_err_occurred      = extern("py_err_occurred",      (),                           c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
@@ -93,6 +91,7 @@ py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+py_hash_key_error = extern("py_hash_key_error", (c_ptr, c_int64), c_void)
 py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),             c_ptr)
 py_raise             = extern("py_raise",             (c_ptr,),                     c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -116,9 +115,6 @@ pcc_gc_store_ptr_plan_finish = extern(
     "pcc_gc_store_ptr_plan_finish", (c_ptr,), c_void
 )
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr),               c_ptr)
-pcc_gc_note_slot_write_barrier = extern(
-    "pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void,
-)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32),  c_ptr)
 py_list_new          = extern("py_list_new",          (c_int64,),                   c_ptr)
 py_list_append       = extern("py_list_append",       (c_ptr, c_ptr),               c_void)
@@ -137,6 +133,17 @@ pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), 
 pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
 
 
+pcc_gc_root_copy_owned_prepare_locked = extern(
+    "pcc_gc_root_copy_owned_prepare_locked", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_gc_store_root_plan_finish = extern("pcc_gc_store_root_plan_finish", (c_ptr,), c_void)
+pcc_gc_register_continuation_root_node = extern(
+    "pcc_gc_register_continuation_root_node", (c_ptr, c_ptr), c_ptr)
+pcc_gc_unregister_continuation_root_node = extern(
+    "pcc_gc_unregister_continuation_root_node", (c_ptr,), c_void)
+pcc_gc_note_store = extern("pcc_gc_note_store", (), c_void)
+define_global_i32("pcc_set_bulk_pending_map", 1)
+
+
 # INITIAL_CAPACITY is intentionally NOT a module-level constant —
 # pcc-Python initializes module-level integers in the auto-generated
 # main(), which the Makefile strips for library .o builds. Inline 8
@@ -151,44 +158,189 @@ def _ptr_is_set(o) -> bool:
     return load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_SET
 
 
-def _set_read_prepare_root(slot, value, backend: int):
-    store_ptr(slot, 0, value)
-    if (
-        (backend == 3 or backend == 4)
-        and ptr_is_null(value) == 0
-        and is_tagged_int(value) == 0
-    ):
-        handle = pcc_gc_scheduler_root_register_handle(slot)
-        if ptr_is_null(handle) == 0:
-            store_ptr(slot, 0, pcc_gc_load_ptr(null(), slot))
-        return handle
-    return null()
+def _set_table_lock(s) -> None:
+    """Lock ``s``'s table in container mode (no-op otherwise).
+
+    In container mode (GC0 without the provenance probe) every transaction
+    on a set's size, capacity, fill or table holds this lock, readers and
+    writers alike, and so does the concurrent collector's scan of the set.
+    A contains or an add of a tagged int or an exact str holds it alone
+    (_set_read_lock, _set_scalar_gc0_locked), so carriers working on
+    different sets do not queue on the graph lock. Every other transaction
+    takes the graph lock outside it (_set_graph_table_lock), which also keeps
+    a table replacement (_rehash frees the old table) excluded from both.
+    The holder takes no other lock, runs no user code and allocates nothing.
+    """
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(s)
 
 
-def _set_read_root_failed(value, backend: int, handle) -> int:
-    if backend != 3 and backend != 4:
+def _set_table_unlock(s) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(s)
+
+
+def _set_read_lock(s) -> None:
+    """Lock ``s`` for a callback-free transaction on its table alone."""
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(s)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _set_read_unlock(s) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(s)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
+def _set_graph_table_lock(s) -> None:
+    """The graph lock, then ``s``'s table lock: a graph-locked transaction
+    that reads or writes ``s``'s table."""
+    pcc_py_gc_minor_graph_lock()
+    _set_table_lock(s)
+
+
+def _set_graph_table_unlock(s) -> None:
+    _set_table_unlock(s)
+    pcc_py_gc_minor_graph_unlock()
+
+
+def _set_graph_table_lock_pair(s, other) -> None:
+    """The graph lock, then both sets' table locks (``other`` may be ``s``)."""
+    pcc_py_gc_minor_graph_lock()
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock_pair(s, other)
+
+
+def _set_graph_table_unlock_pair(s, other) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock_pair(s, other)
+    pcc_py_gc_minor_graph_unlock()
+
+
+def _set_scalar_key_kind(item) -> int:
+    """1 for a tagged int, 2 for an exact str, 0 otherwise: the items whose
+    hash and equality against an entry of their own kind run no callback."""
+    if is_tagged_int(item) != 0:
+        return 1
+    if load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        return 2
+    return 0
+
+
+def _set_scalar_hash(key, kind: int) -> int:
+    # A tagged int or an exact str (_set_scalar_key_kind): neither hash can
+    # raise or run user code.
+    if kind == 1:
+        return py_obj_hash(key)
+    return py_str_hash(key)
+
+
+def _set_gc0_admitted_locked() -> int:
+    """The GC0 retain of pcc_gc_try_init_ptr_locked applies: no foreign
+    switch, no count-free backend, no runtime log (py_dict's gate)."""
+    if (atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0
+            or load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
+            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
         return 0
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return 0
-    return ptr_is_null(handle)
+    return 1
 
 
-def _set_read_reload_root(slot, handle):
-    value = load_ptr(slot, 0)
-    if ptr_is_null(handle) == 0:
-        value = pcc_gc_load_ptr(null(), slot)
-        store_ptr(slot, 0, value)
-    return value
+def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> int:
+    """Contains (mode 0) or add (mode 2) of a tagged-int or exact-str item in
+    one transaction on ``s``'s table.
 
-
-def _set_read_finish_root(handle) -> None:
-    if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
+    Returns 1 when the item is present, 0 when it is absent (contains) or was
+    inserted (add), and -1, with the set unchanged, when the rooted operation
+    must decide: an equal-hash entry of another type needs py_obj_eq, the
+    table is past its growth threshold, the retain is refused, or the GC0
+    retain does not apply. The insert retains the item inside the
+    transaction; the insert that crosses the growth threshold grows the
+    table after it, under the graph lock.
+    """
+    sources = stack_alloc(8)
+    store_ptr(sources, 0, item)
+    status: int = -1
+    crossed: int = 0
+    _set_read_lock(s)
+    entries = load_ptr(s, 40)
+    capacity: int = load_i64(s, 24)
+    if _set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0 and capacity > 0:
+        dummy = global_load_ptr("py_set_dummy")
+        mask: int = capacity - 1
+        perturb: int = hash_value
+        position: int = hash_value & mask
+        tombstone: int = -1
+        probes: int = 0
+        searching: int = 1
+        while searching != 0 and probes < capacity + 16:
+            key = load_ptr(entries, position * 16 + 8)
+            if ptr_is_null(key) != 0:
+                searching = 0
+                if mode == 0:
+                    status = 0
+                else:
+                    fill: int = load_i64(s, 32)
+                    target: int = position
+                    if tombstone >= 0:
+                        target = tombstone
+                    field = ptr_add(entries, target * 16 + 8)
+                    previous = load_ptr(field, 0)
+                    if fill <= (capacity * 2) // 3:
+                        store_ptr(field, 0, null())
+                        if pcc_gc_try_init_ptr_locked(field, sources) != 0:
+                            _set_call_bump_version(entries, capacity)
+                            store_i64(entries, target * 16, hash_value)
+                            atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")
+                            if ptr_is_null(previous) != 0:
+                                store_i64(s, 32, fill + 1)
+                                if fill + 1 > (capacity * 2) // 3:
+                                    crossed = 1
+                            status = 0
+                        else:
+                            store_ptr(field, 0, previous)
+            elif ptr_eq(key, dummy) != 0:
+                if tombstone < 0:
+                    tombstone = position
+            elif load_i64(entries, position * 16) == hash_value:
+                if ptr_eq(key, item) != 0:
+                    status = 1
+                    searching = 0
+                elif is_tagged_int(key) == 0:
+                    # Another tagged int is another value and never equals a
+                    # str; a heap key compares without a callback only as a
+                    # str against a str.
+                    if kind == 2 and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                        if py_str_eq(key, item) != 0:
+                            status = 1
+                            searching = 0
+                    else:
+                        # 1 == True == 1.0, or a user __eq__: py_obj_eq decides.
+                        searching = 0
+            if searching != 0:
+                perturb = _perturb_shift5(perturb)
+                position = (position * 5 + perturb + 1) & mask
+                probes = probes + 1
+    _set_read_unlock(s)
+    # Only the insert that crossed the threshold looks again: _maybe_grow
+    # reads under the graph lock. A later insert finds the table past its
+    # threshold and takes the rooted operation, which grows it.
+    if crossed != 0:
+        _maybe_grow(s)
+    return status
 
 
 def _alloc_entries(capacity: int):
     # SetEntry is 16 bytes: i64 hash + ptr key.
-    total = capacity * 16
+    # Private table trailer, not a PyObject* and not part of the GC4
+    # remembered payload span. All table allocations go through this owner.
+    # It detects a mutation across unlocked Python equality, including ABA
+    # from allocator reuse, without altering the public 48-byte set layout.
+    if capacity <= 0 or capacity > 576460752303423486:
+        return null()
+    total = capacity * 16 + 8
     entries = malloc(total)
     if ptr_is_null(entries) != 0:
         return entries
@@ -215,51 +367,8 @@ def _perturb_shift5(perturb: int) -> int:
     return shifted
 
 
-def _lookup_slot(s, entries, capacity: int, hash_val: int, key) -> int:
-    # Returns slot index (>=0) if key is found, or -(slot+1) for the
-    # insert target if not found (negative encoding).
-    mask: int = capacity - 1
-    perturb: int = hash_val
-    j: int = hash_val & mask
-    first_tombstone: int = -1
-    dummy = global_load_ptr("py_set_dummy")
-    probes: int = 0
-    # Probe budget.  The old bound was ``capacity * 2``, which is NOT
-    # sufficient: ``perturb`` needs 13 shifts to decay from a 64-bit value to
-    # zero, and only once it IS zero does ``j = (j * 5 + 1) & mask`` become a
-    # full-period generator over the table (a = 5, c = 1, m = 2**k satisfies
-    # Hull-Dobell).  At capacity 8 that left three full-period probes, so a
-    # run of negative pointer-aligned keys could cycle over a handful of slots
-    # while free slots were never visited, and the element was dropped in
-    # silence.  ``capacity + 16`` covers the 13 decay steps plus a full period
-    # with margin, and is tighter than ``capacity * 2`` for large tables.
-    limit: int = capacity + 16
-
-    while probes < limit:
-        slot_off: int = j * 16
-        k = _entry_key(s, entries, slot_off)
-        if ptr_is_null(k) != 0:
-            if first_tombstone >= 0:
-                return -(first_tombstone + 1)
-            return -(j + 1)
-        if ptr_eq(k, dummy) != 0:
-            if first_tombstone < 0:
-                first_tombstone = j
-        else:
-            slot_hash: int = load_i64(entries, slot_off)
-            if slot_hash == hash_val:
-                if ptr_eq(k, key) != 0:
-                    return j
-                if py_obj_eq(k, key) != 0:
-                    return j
-        perturb = _perturb_shift5(perturb)
-        j = (j * 5 + perturb + 1) & mask
-        probes = probes + 1
-
-    fallback_slot: int = 0
-    if first_tombstone >= 0:
-        fallback_slot = first_tombstone
-    return -(fallback_slot + 1)
+def _set_call_bump_version(entries, capacity: int) -> None:
+    store_i64(entries, capacity * 16, load_i64(entries, capacity * 16) + 1)
 
 
 def _set_remove_rooted_slot(
@@ -271,13 +380,13 @@ def _set_remove_rooted_slot(
     expected_slot,
     expected_hash: int,
 ) -> int:
-    s = _set_read_reload_root(set_slot, set_handle)
+    owner = load_ptr(set_slot, 0)
     plan = stack_alloc(128)
-    pcc_gc_store_ptr_plan_init(plan, s, pcc_gc_backend())
-    pcc_py_gc_minor_graph_lock()
-    s = _set_read_reload_root(set_slot, set_handle)
+    pcc_gc_store_ptr_plan_init(plan, owner, pcc_gc_backend())
+    _set_graph_table_lock(owner)
+    s = load_ptr(set_slot, 0)
     committed: int = 0
-    if _ptr_is_set(s):
+    if ptr_eq(s, owner) != 0 and _ptr_is_set(s):
         if (
             ptr_eq(load_ptr(s, 40), entries) != 0
             and load_i64(s, 24) == capacity
@@ -311,217 +420,15 @@ def _set_remove_rooted_slot(
                 )
                 if committed != 0:
                     size: int = load_i64(s, 16)
-                    store_i64(s, 16, size - 1)
-    pcc_py_gc_minor_graph_unlock()
+                    atomic_store_i64(s, 16, size - 1, "release")
+                    _set_call_bump_version(entries, capacity)
+    _set_graph_table_unlock(owner)
     pcc_gc_store_ptr_plan_finish(plan)
-    return committed
-
-
-def _set_add_rooted_slot(
-    set_slot,
-    set_handle,
-    item_slot,
-    item_handle,
-    entries,
-    capacity: int,
-    slot: int,
-    hash_val: int,
-) -> int:
-    s = _set_read_reload_root(set_slot, set_handle)
-    item = _set_read_reload_root(item_slot, item_handle)
-    plan = stack_alloc(128)
-    pcc_gc_store_ptr_plan_init(plan, s, pcc_gc_backend())
-    pcc_py_gc_minor_graph_lock()
-    s = _set_read_reload_root(set_slot, set_handle)
-    item = _set_read_reload_root(item_slot, item_handle)
-    committed: int = 0
-    if _ptr_is_set(s):
-        if (
-            ptr_eq(load_ptr(s, 40), entries) != 0
-            and load_i64(s, 24) == capacity
-            and slot >= 0
-            and slot < capacity
-        ):
-            slot_off: int = slot * 16
-            old = load_ptr(entries, slot_off + 8)
-            dummy = global_load_ptr("py_set_dummy")
-            if ptr_is_null(old) != 0 or ptr_eq(old, dummy) != 0:
-                was_tombstone: int = ptr_eq(old, dummy)
-                committed = pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(
-                    plan,
-                    s,
-                    ptr_add(entries, slot_off + 8),
-                    item,
-                    dummy,
-                )
-                if committed != 0:
-                    store_i64(entries, slot_off, hash_val)
-                    size: int = load_i64(s, 16)
-                    store_i64(s, 16, size + 1)
-                    if was_tombstone == 0:
-                        fill: int = load_i64(s, 32)
-                        store_i64(s, 32, fill + 1)
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_store_ptr_plan_finish(plan)
-    if committed != 0:
-        s = _set_read_reload_root(set_slot, set_handle)
-        _maybe_grow(s)
     return committed
 
 
 def _set_lookup_rooted(s, item, mode: int, hash_val: int, hash_known: int) -> int:
-    backend: int = pcc_gc_backend()
-    set_slot = stack_alloc(8)
-    item_slot = stack_alloc(8)
-    candidate_slot = stack_alloc(8)
-    set_handle = _set_read_prepare_root(set_slot, s, backend)
-    if _set_read_root_failed(s, backend, set_handle) != 0:
-        return 0
-    item_handle = _set_read_prepare_root(item_slot, item, backend)
-    if _set_read_root_failed(item, backend, item_handle) != 0:
-        _set_read_finish_root(set_handle)
-        return 0
-    item = _set_read_reload_root(item_slot, item_handle)
-    if hash_known == 0:
-        hash_val = py_obj_hash(item)
-    s = _set_read_reload_root(set_slot, set_handle)
-    item = _set_read_reload_root(item_slot, item_handle)
-    if py_err_occurred() != 0:
-        _set_read_finish_root(item_handle)
-        _set_read_finish_root(set_handle)
-        return 0
-
-    attempts: int = 0
-    done: int = 0
-    found: int = 0
-    while attempts < 16 and done == 0:
-        attempts = attempts + 1
-        s = _set_read_reload_root(set_slot, set_handle)
-        item = _set_read_reload_root(item_slot, item_handle)
-        if not _ptr_is_set(s):
-            done = 1
-            continue
-        capacity: int = load_i64(s, 24)
-        entries = load_ptr(s, 40)
-        if capacity <= 0 or ptr_is_null(entries) != 0:
-            done = 1
-            continue
-        mask: int = capacity - 1
-        perturb: int = hash_val
-        j: int = hash_val & mask
-        probes: int = 0
-        restart: int = 0
-        first_tombstone: int = -1
-        dummy = global_load_ptr("py_set_dummy")
-        while probes < capacity + 16 and done == 0 and restart == 0:
-            slot_off: int = j * 16
-            entry_key = _entry_key(s, entries, slot_off)
-            if ptr_is_null(entry_key) != 0:
-                if mode == 2:
-                    target: int = j
-                    if first_tombstone >= 0:
-                        target = first_tombstone
-                    found = _set_add_rooted_slot(
-                        set_slot,
-                        set_handle,
-                        item_slot,
-                        item_handle,
-                        entries,
-                        capacity,
-                        target,
-                        hash_val,
-                    )
-                done = 1
-            elif ptr_eq(entry_key, dummy) != 0:
-                if first_tombstone < 0:
-                    first_tombstone = j
-            else:
-                entry_hash: int = load_i64(entries, slot_off)
-                if entry_hash == hash_val:
-                    if ptr_eq(entry_key, item) != 0:
-                        found = 1
-                        if mode == 1:
-                            found = _set_remove_rooted_slot(
-                                set_slot,
-                                set_handle,
-                                entries,
-                                capacity,
-                                j,
-                                null(),
-                                0,
-                            )
-                        done = 1
-                    elif not (
-                        is_tagged_int(entry_key) != 0
-                        and is_tagged_int(item) != 0
-                    ):
-                        py_incref(entry_key)
-                        candidate_handle = _set_read_prepare_root(
-                            candidate_slot, entry_key, backend
-                        )
-                        if _set_read_root_failed(
-                            entry_key, backend, candidate_handle
-                        ) != 0:
-                            py_decref(entry_key)
-                            done = 1
-                        else:
-                            before_s = s
-                            equal: int = py_obj_eq(entry_key, item)
-                            s = _set_read_reload_root(set_slot, set_handle)
-                            item = _set_read_reload_root(item_slot, item_handle)
-                            candidate = _set_read_reload_root(
-                                candidate_slot, candidate_handle
-                            )
-                            _set_read_finish_root(candidate_handle)
-                            stable: int = 0
-                            if ptr_eq(s, before_s) != 0 and _ptr_is_set(s):
-                                if (
-                                    load_i64(s, 24) == capacity
-                                    and ptr_eq(load_ptr(s, 40), entries) != 0
-                                ):
-                                    current = _entry_key(s, entries, slot_off)
-                                    if ptr_eq(current, candidate) != 0:
-                                        stable = 1
-                            py_decref(candidate)
-                            if py_err_occurred() != 0:
-                                _set_read_finish_root(item_handle)
-                                _set_read_finish_root(set_handle)
-                                return 0
-                            if stable == 0:
-                                restart = 1
-                            elif equal != 0:
-                                found = 1
-                                if mode == 1:
-                                    found = _set_remove_rooted_slot(
-                                        set_slot,
-                                        set_handle,
-                                        entries,
-                                        capacity,
-                                        j,
-                                        null(),
-                                        0,
-                                    )
-                                done = 1
-            if done == 0 and restart == 0:
-                perturb = _perturb_shift5(perturb)
-                j = (j * 5 + perturb + 1) & mask
-                probes = probes + 1
-        if done == 0 and restart == 0 and mode == 2:
-            if first_tombstone >= 0:
-                found = _set_add_rooted_slot(
-                    set_slot,
-                    set_handle,
-                    item_slot,
-                    item_handle,
-                    entries,
-                    capacity,
-                    first_tombstone,
-                    hash_val,
-                )
-            done = 1
-    _set_read_finish_root(item_handle)
-    _set_read_finish_root(set_handle)
-    return found
+    return _set_scalar_rooted(s, item, mode, hash_val, hash_known)
 
 
 def _rehash_find_empty_slot(
@@ -540,71 +447,21 @@ def _rehash_find_empty_slot(
     return -1
 
 
-def _rehash_refcount_fast(s, new_capacity: int) -> int:
-    old_entries = load_ptr(s, 40)
-    old_capacity: int = load_i64(s, 24)
-    new_entries = _alloc_entries(new_capacity)
-    if ptr_is_null(new_entries) != 0:
-        return -1
-    dummy = global_load_ptr("py_set_dummy")
-    old_index: int = 0
-    new_size: int = 0
-    while old_index < old_capacity:
-        old_off: int = old_index * 16
-        key = load_ptr(old_entries, old_off + 8)
-        if ptr_is_null(key) == 0:
-            if ptr_eq(key, dummy) == 0:
-                hash_value: int = load_i64(old_entries, old_off)
-                target_slot: int = _rehash_find_empty_slot(
-                    new_entries, new_capacity, hash_value
-                )
-                if target_slot < 0:
-                    free(new_entries)
-                    return -1
-                new_off: int = target_slot * 16
-                store_i64(new_entries, new_off, hash_value)
-                store_ptr(new_entries, new_off + 8, key)
-                new_size = new_size + 1
-        old_index = old_index + 1
-    store_ptr(s, 40, new_entries)
-    store_i64(s, 24, new_capacity)
-    store_i64(s, 16, new_size)
-    store_i64(s, 32, new_size)
-    free(old_entries)
-    return 0
-
-
 def _rehash(s, new_capacity: int) -> int:
     if ptr_is_null(s) != 0 or new_capacity <= 0:
         return -1
-    initial_backend: int = pcc_gc_backend()
-    # The unlocked table swap is single-threaded only: another carrier may
-    # be reading the old table under the graph lock.
-    if initial_backend == 0 and pcc_threads_enabled() == 0:
-        return _rehash_refcount_fast(s, new_capacity)
     owner_slot = stack_alloc(8)
     store_ptr(owner_slot, 0, s)
-    owner_handle = null()
-    if initial_backend == 3 or initial_backend == 4:
-        owner_handle = pcc_gc_scheduler_root_register_handle(owner_slot)
-        if ptr_is_null(owner_handle) != 0:
-            return -1
 
     attempt: int = 0
     while attempt < 8:
         attempt = attempt + 1
-        pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            break
-        if ptr_is_null(owner_handle) == 0:
-            s = pcc_gc_load_ptr(null(), owner_slot)
-            store_ptr(owner_slot, 0, s)
+        _set_graph_table_lock(s)
         old_entries = load_ptr(s, 40)
         old_capacity: int = load_i64(s, 24)
         old_size: int = load_i64(s, 16)
         old_fill: int = load_i64(s, 32)
-        pcc_py_gc_minor_graph_unlock()
+        _set_graph_table_unlock(s)
         if ptr_is_null(old_entries) != 0:
             break
         if old_capacity <= 0 or new_capacity < old_capacity:
@@ -622,22 +479,14 @@ def _rehash(s, new_capacity: int) -> int:
             break
         memset(slot_pairs, 0, old_capacity * 16)
 
-        pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            free(slot_pairs)
-            free(new_entries)
-            break
-        if ptr_is_null(owner_handle) == 0:
-            s = pcc_gc_load_ptr(null(), owner_slot)
-            store_ptr(owner_slot, 0, s)
+        _set_graph_table_lock(s)
         if (
             ptr_eq(load_ptr(s, 40), old_entries) == 0
             or load_i64(s, 24) != old_capacity
             or load_i64(s, 16) != old_size
             or load_i64(s, 32) != old_fill
         ):
-            pcc_py_gc_minor_graph_unlock()
+            _set_graph_table_unlock(s)
             free(slot_pairs)
             free(new_entries)
             continue
@@ -678,55 +527,39 @@ def _rehash(s, new_capacity: int) -> int:
 
         retargeted: int = 0
         if copy_valid != 0:
-            retargeted = pcc_gc_backend4_retarget_mutator_payload_locked(
-                s,
-                old_entries,
-                old_capacity * 16,
-                new_entries,
-                new_capacity * 16,
-                slot_pairs,
-                pair_count,
-            )
+            retargeted = 1
         if copy_valid == 0 or retargeted == 0:
-            pcc_py_gc_minor_graph_unlock()
+            _set_graph_table_unlock(s)
             free(slot_pairs)
             free(new_entries)
             break
         pair_index: int = 0
         while pair_index < pair_count:
             new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
-            pcc_gc_note_slot_write_barrier(
-                s, new_slot, load_ptr(new_slot, 0)
-            )
             pair_index = pair_index + 1
+        store_i64(new_entries, new_capacity * 16, load_i64(old_entries, old_capacity * 16) + 1)
         store_ptr(s, 40, new_entries)
         store_i64(s, 24, new_capacity)
-        store_i64(s, 16, new_size)
+        atomic_store_i64(s, 16, new_size, "release")
         store_i64(s, 32, new_size)
-        if retargeted == 2:
-            pcc_gc_backend4_zpage_register_owner_payload_span(
-                s, new_entries, new_capacity * 16
-            )
-        pcc_py_gc_minor_graph_unlock()
+        _set_graph_table_unlock(s)
         free(old_entries)
         free(slot_pairs)
-        if ptr_is_null(owner_handle) == 0:
-            pcc_gc_scheduler_root_unregister_handle(owner_handle)
         return 0
 
-    if ptr_is_null(owner_handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(owner_handle)
     return -1
 
 
 def _maybe_grow(s) -> int:
+    _set_graph_table_lock(s)
     capacity: int = load_i64(s, 24)
     fill: int = load_i64(s, 32)
+    size: int = load_i64(s, 16)
+    _set_graph_table_unlock(s)
     threshold: int = (capacity * 2) // 3
     if fill <= threshold:
         return 0
     new_cap: int = capacity
-    size: int = load_i64(s, 16)
     if size > threshold // 2:
         new_cap = capacity * 2
     return _rehash(s, new_cap)
@@ -748,9 +581,7 @@ def py_set_new():
         return null()
     store_ptr(s, 40, entries)
     store_i64(s, 24, 8)
-    pcc_gc_backend4_zpage_register_owner_payload_span(s, entries, 8 * 16)
     py_gc_track(s)
-    pcc_gc_publish_initialized(s)
     return s
 
 
@@ -769,217 +600,152 @@ def py_set_update(dst, src) -> None:
         return
     if ptr_is_null(src) != 0:
         return
-    backend: int = pcc_gc_backend()
-    dst_slot = stack_alloc(8)
-    src_slot = stack_alloc(8)
-    snapshot_slot = stack_alloc(8)
-    key_slot = stack_alloc(8)
-    dst_handle = _set_read_prepare_root(dst_slot, dst, backend)
-    if _set_read_root_failed(dst, backend, dst_handle) != 0:
-        return
-    src_handle = _set_read_prepare_root(src_slot, src, backend)
-    if _set_read_root_failed(src, backend, src_handle) != 0:
-        _set_read_finish_root(dst_handle)
-        return
-    src = _set_read_reload_root(src_slot, src_handle)
-    if not _ptr_is_set(src):
-        _set_update_iterable(_set_read_reload_root(dst_slot, dst_handle), src)
-        _set_read_finish_root(src_handle)
-        _set_read_finish_root(dst_handle)
-        return
+    _set_scalar_rooted(dst, src, 3, 0, 0)
 
-    source_size: int = load_i64(src, 16)
-    snapshot = py_list_new(source_size if source_size > 0 else 4)
-    if ptr_is_null(snapshot) != 0:
-        _set_read_finish_root(src_handle)
-        _set_read_finish_root(dst_handle)
-        return
-    snapshot_handle = _set_read_prepare_root(
-        snapshot_slot, snapshot, backend
-    )
-    if _set_read_root_failed(snapshot, backend, snapshot_handle) != 0:
-        py_decref(snapshot)
-        _set_read_finish_root(src_handle)
-        _set_read_finish_root(dst_handle)
-        return
 
-    src = _set_read_reload_root(src_slot, src_handle)
-    source_capacity: int = load_i64(src, 24)
+def _set_is_frozen(o) -> int:
+    """1 when ``o`` is a frozenset: a set object carrying PY_FLAG_SET_FROZEN."""
+    if not _ptr_is_set(o):
+        return 0
+    if (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_SET_FROZEN) != 0:
+        return 1
+    return 0
+
+
+@c_abi_export("py_set_freeze_unpublished")
+def _set_freeze(s):
+    """Mark the new, unpublished set ``s`` a frozenset and return it (NULL
+    stays NULL)."""
+    if ptr_is_null(s) == 0:
+        atomic_rmw_i32("or", s, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_SET_FROZEN, "relaxed")
+    return s
+
+
+@c_abi_export("py_set_is_frozen")
+def py_set_is_frozen(o) -> int:
+    return _set_is_frozen(o)
+
+
+@c_abi_export("py_frozenset_new")
+def py_frozenset_new():
+    """A new empty frozenset."""
+    return _set_freeze(py_set_new())
+
+
+@c_abi_export("py_frozenset_from_iterable")
+def py_frozenset_from_iterable(src):
+    """frozenset(src): an exact frozenset argument comes back itself, as in
+    CPython; anything else gives a new frozenset of its items. NULL with the
+    exception set on failure."""
+    if _set_is_frozen(src) != 0:
+        py_incref(src)
+        return src
+    return _set_freeze(py_set_from_iterable(src))
+
+
+def _frozenset_shuffle(h: int) -> int:
+    return ((h ^ 89869747) ^ (h << 16)) * 3644798167
+
+
+def _shift_right_logical(value: int, count: int) -> int:
+    return (value >> count) & ((1 << (64 - count)) - 1)
+
+
+@c_abi_export("py_frozenset_hash")
+def py_frozenset_hash(s) -> int:
+    """CPython's frozenset_hash, so equal frozensets of ints hash alike in
+    both: the shuffled entry hashes xored together (order-free), the size
+    folded in, then dispersed. A frozenset's table never changes after it is
+    published, but the read lock keeps the walk off a concurrent scan."""
+    hash_value: int = 0
     dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < source_capacity:
-        src = _set_read_reload_root(src_slot, src_handle)
-        entries = load_ptr(src, 40)
-        key = _entry_key(src, entries, i * 16)
+    _set_read_lock(s)
+    entries = load_ptr(s, 40)
+    capacity: int = load_i64(s, 24)
+    size: int = load_i64(s, 16)
+    slot: int = 0
+    while slot < capacity:
+        key = load_ptr(entries, slot * 16 + 8)
         if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
-            snapshot = _set_read_reload_root(
-                snapshot_slot, snapshot_handle
-            )
-            py_list_append(snapshot, key)
-            if py_err_occurred() != 0:
-                i = source_capacity
-        i = i + 1
-
-    snapshot = _set_read_reload_root(snapshot_slot, snapshot_handle)
-    snapshot_len: int = py_list_len(snapshot)
-    i = 0
-    while i < snapshot_len and py_err_occurred() == 0:
-        snapshot = _set_read_reload_root(snapshot_slot, snapshot_handle)
-        key = py_list_get(snapshot, i)
-        if ptr_is_null(key) != 0:
-            i = snapshot_len
-        else:
-            key_handle = _set_read_prepare_root(key_slot, key, backend)
-            if _set_read_root_failed(key, backend, key_handle) != 0:
-                py_decref(key)
-                i = snapshot_len
-            else:
-                dst = _set_read_reload_root(dst_slot, dst_handle)
-                key = _set_read_reload_root(key_slot, key_handle)
-                py_set_add(dst, key)
-                key = _set_read_reload_root(key_slot, key_handle)
-                _set_read_finish_root(key_handle)
-                py_decref(key)
-        i = i + 1
-
-    snapshot = _set_read_reload_root(snapshot_slot, snapshot_handle)
-    _set_read_finish_root(snapshot_handle)
-    py_decref(snapshot)
-    _set_read_finish_root(src_handle)
-    _set_read_finish_root(dst_handle)
+            hash_value = hash_value ^ _frozenset_shuffle(load_i64(entries, slot * 16))
+        slot = slot + 1
+    _set_read_unlock(s)
+    hash_value = hash_value ^ ((size + 1) * 1927868237)
+    hash_value = hash_value ^ _shift_right_logical(hash_value, 11) ^ _shift_right_logical(hash_value, 25)
+    hash_value = hash_value * 69069 + 907133923
+    if hash_value == -1:
+        return 590923713
+    return hash_value
 
 
+# The binary operators make a set of the left operand's kind: a frozenset
+# on the left gives a frozenset, as CPython's set_or copies its left
+# operand's type.
 @c_abi_export("py_set_union")
 def py_set_union(a, b):
-    return _set_binary_owned(a, b, 0)
+    frozen: int = _set_is_frozen(a)
+    result = _set_binary_owned(a, b, 0)
+    if frozen != 0:
+        return _set_freeze(result)
+    return result
 
 
 @c_abi_export("py_set_intersection")
 def py_set_intersection(a, b):
-    return _set_binary_owned(a, b, 1)
+    frozen: int = _set_is_frozen(a)
+    result = _set_binary_owned(a, b, 1)
+    if frozen != 0:
+        return _set_freeze(result)
+    return result
 
 
 @c_abi_export("py_set_difference")
 def py_set_difference(a, b):
-    return _set_binary_owned(a, b, 2)
+    frozen: int = _set_is_frozen(a)
+    result = _set_binary_owned(a, b, 2)
+    if frozen != 0:
+        return _set_freeze(result)
+    return result
 
 
 @c_abi_export("py_set_symmetric_difference")
 def py_set_symmetric_difference(a, b):
-    return _set_binary_owned(a, b, 6)
-
-
-def _replace_contents(dst, result) -> None:
-    # Drop every live key in `dst` (decref + tombstone) without freeing the
-    # entries array, then re-add every live key of `result`. Preserves the
-    # receiver object identity while replacing its contents.
-    if not _ptr_is_set(dst):
-        return
-    entries = load_ptr(dst, 40)
-    capacity: int = load_i64(dst, 24)
-    dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < capacity:
-        slot_off: int = i * 16
-        k = _entry_key(dst, entries, slot_off)
-        if ptr_is_null(k) == 0:
-            if ptr_eq(k, dummy) == 0:
-                py_decref(k)
-                store_ptr(entries, slot_off + 8, dummy)   # tombstone
-                sz: int = load_i64(dst, 16)
-                store_i64(dst, 16, sz - 1)
-        i = i + 1
-    # py_set_update re-adds each live key of `result`.
-    py_set_update(dst, result)
+    frozen: int = _set_is_frozen(a)
+    result = _set_binary_owned(a, b, 6)
+    if frozen != 0:
+        return _set_freeze(result)
+    return result
 
 
 @c_abi_export("py_set_intersection_update")
 def py_set_intersection_update(dst, other) -> None:
-    result = py_set_intersection(dst, other)
-    if ptr_is_null(result) != 0:
-        return
-    _replace_contents(dst, result)
-    py_decref(result)
+    _set_scalar_rooted(dst, other, 4, 0, 0)
 
 
 @c_abi_export("py_set_difference_update")
 def py_set_difference_update(dst, other) -> None:
-    result = py_set_difference(dst, other)
-    if ptr_is_null(result) != 0:
-        return
-    _replace_contents(dst, result)
-    py_decref(result)
+    _set_scalar_rooted(dst, other, 5, 0, 0)
 
 
 @c_abi_export("py_set_symmetric_difference_update")
 def py_set_symmetric_difference_update(dst, other) -> None:
-    result = py_set_symmetric_difference(dst, other)
-    if ptr_is_null(result) != 0:
-        return
-    _replace_contents(dst, result)
-    py_decref(result)
+    _set_scalar_rooted(dst, other, 6, 0, 0)
 
 
-def _set_predicate_hold(slots, handles, index: int, value, backend: int) -> int:
-    slot = ptr_add(slots, index * 8)
-    handle = _set_read_prepare_root(slot, value, backend)
-    store_ptr(handles, index * 8, handle)
-    if _set_read_root_failed(value, backend, handle) != 0:
-        py_raise_owned(py_exc_new(19, cstr("cannot root set predicate value")))
-        return 0
+def _set_predicate_hold(slots, index: int, value) -> int:
+    store_ptr(slots, index * 8, value)
     return 1
 
 
-def _set_predicate_load(slots, handles, index: int):
-    return _set_read_reload_root(ptr_add(slots, index * 8), load_ptr(handles, index * 8))
+def _set_predicate_load(slots, index: int):
+    return load_ptr(slots, index * 8)
 
 
-def _set_predicate_drop(slots, handles, index: int) -> None:
-    value = _set_predicate_load(slots, handles, index)
-    _set_read_finish_root(load_ptr(handles, index * 8))
-    store_ptr(handles, index * 8, null())
+def _set_predicate_drop(slots, index: int) -> None:
+    value = _set_predicate_load(slots, index)
     store_ptr(slots, index * 8, null())
     if index >= 2:
         py_decref(value)
-
-
-def _set_update_iterable(dst, src) -> None:
-    # Borrowed destination/input, owned iterator/current item.
-    slots = stack_alloc(32)
-    handles = stack_alloc(32)
-    memset(slots, 0, 32)
-    memset(handles, 0, 32)
-    backend: int = pcc_gc_backend()
-    ok: int = _set_predicate_hold(slots, handles, 0, dst, backend)
-    if ok != 0:
-        ok = _set_predicate_hold(slots, handles, 1, src, backend)
-    if ok != 0:
-        iterator = py_obj_iter(_set_predicate_load(slots, handles, 1))
-        ok = _set_predicate_hold(slots, handles, 2, iterator, backend)
-        if ptr_is_null(iterator) != 0:
-            if py_err_occurred() == 0:
-                py_raise_owned(py_exc_new(3, cstr("object is not iterable")))
-            ok = 0
-    while ok != 0:
-        item = py_obj_next(_set_predicate_load(slots, handles, 2))
-        if ptr_is_null(item) != 0:
-            if py_err_occurred() != 0:
-                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
-                    py_clear_exception()
-            else:
-                py_raise_owned(py_exc_new(7, cstr("set update iterator returned NULL without an exception")))
-            break
-        ok = _set_predicate_hold(slots, handles, 3, item, backend)
-        if ok != 0:
-            py_set_add(_set_predicate_load(slots, handles, 0),
-                       _set_predicate_load(slots, handles, 3))
-            if py_err_occurred() != 0:
-                ok = 0
-        _set_predicate_drop(slots, handles, 3)
-    index: int = 3
-    while index >= 0:
-        _set_predicate_drop(slots, handles, index)
-        index = index - 1
 
 
 # Constructor input, result and pending exception keep separate actual owners.
@@ -994,8 +760,7 @@ define_global_i32("pcc_set_constructor_owned_map", 3)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
@@ -1009,17 +774,6 @@ def _set_constructor_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
             return
     store_i64(tokens, index * _SET_CONSTRUCTOR_SLOT_BYTES, -1)
     pcc_gc_store_root(slot, null())
-
-
-def _set_constructor_pin(slot: c_ptr) -> int:
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior
 
 
 @c_abi_export("py_set_from_iterable")
@@ -1068,7 +822,6 @@ def py_set_from_iterable(src):
     py_clear_exception()
     py_tls_exc_swap_slot(error_slot)
     # The only raw return transfer happens after every callback-capable cleanup.
-    prior: int = _set_constructor_pin(result_slot)
     token = load_i64(tokens, _SET_CONSTRUCTOR_RESULT * _SET_CONSTRUCTOR_SLOT_BYTES)
     if token >= 0:
         if pcc_gc_foreign_lease_release(result_slot, token) < 0:
@@ -1076,67 +829,68 @@ def py_set_from_iterable(src):
             return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
 
 
 def _set_predicate_iterable(a, b, superset: int) -> int:
     # Borrowed receiver/input, owned iterator/matched-set/current item.
     slots = stack_alloc(40)
-    handles = stack_alloc(40)
     memset(slots, 0, 40)
-    memset(handles, 0, 40)
-    backend: int = pcc_gc_backend()
-    ok: int = _set_predicate_hold(slots, handles, 0, a, backend)
+    ok: int = _set_predicate_hold(slots, 0, a)
     if ok != 0:
-        ok = _set_predicate_hold(slots, handles, 1, b, backend)
+        ok = _set_predicate_hold(slots, 1, b)
     if ok != 0:
-        iterator = py_obj_iter(_set_predicate_load(slots, handles, 1))
-        ok = _set_predicate_hold(slots, handles, 2, iterator, backend)
+        iterator = py_obj_iter(_set_predicate_load(slots, 1))
+        ok = _set_predicate_hold(slots, 2, iterator)
         if ptr_is_null(iterator) != 0:
             ok = 0
     if ok != 0 and superset == 0:
         matched = py_set_new()
-        ok = _set_predicate_hold(slots, handles, 3, matched, backend)
+        ok = _set_predicate_hold(slots, 3, matched)
         if ptr_is_null(matched) != 0:
             py_raise_owned(py_exc_new(19, cstr("cannot allocate set predicate state")))
             ok = 0
     result: int = 0
     while ok != 0:
-        item = py_obj_next(_set_predicate_load(slots, handles, 2))
+        item = py_obj_next(_set_predicate_load(slots, 2))
         if ptr_is_null(item) != 0:
             if py_err_occurred() != 0:
                 if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
                     py_clear_exception()
                     if superset != 0:
                         result = 1
-                    elif load_i64(_set_predicate_load(slots, handles, 3), 16) == load_i64(_set_predicate_load(slots, handles, 0), 16):
+                    elif py_set_len(_set_predicate_load(slots, 3)) == py_set_len(_set_predicate_load(slots, 0)):
                         result = 1
             else:
                 py_raise_owned(py_exc_new(7, cstr("set predicate iterator returned NULL without an exception")))
             break
-        ok = _set_predicate_hold(slots, handles, 4, item, backend)
+        ok = _set_predicate_hold(slots, 4, item)
         if ok != 0:
-            hash_val: int = py_obj_hash(_set_predicate_load(slots, handles, 4))
+            hash_val: int = py_obj_hash(_set_predicate_load(slots, 4))
+            if superset != 0 and py_err_occurred() != 0:
+                # issuperset looks each item up as a set element; issubset
+                # builds an intersection, whose hash error CPython keeps.
+                py_hash_key_error(_set_predicate_load(slots, 4), 0)
             found: int = 0
             if py_err_occurred() == 0:
-                found = py_set_contains_hash(_set_predicate_load(slots, handles, 0),
-                                              _set_predicate_load(slots, handles, 4), hash_val)
+                found = py_set_contains_hash(_set_predicate_load(slots, 0),
+                                              _set_predicate_load(slots, 4), hash_val)
             if py_err_occurred() != 0:
                 ok = 0
             elif superset != 0 and found == 0:
                 break
             elif superset == 0 and found != 0:
-                py_set_add_hash(_set_predicate_load(slots, handles, 3),
-                                _set_predicate_load(slots, handles, 4), hash_val)
+                py_set_add_hash(_set_predicate_load(slots, 3),
+                                _set_predicate_load(slots, 4), hash_val)
                 if py_err_occurred() != 0:
                     ok = 0
-                elif load_i64(_set_predicate_load(slots, handles, 3), 16) == load_i64(_set_predicate_load(slots, handles, 0), 16):
+                elif py_set_len(_set_predicate_load(slots, 3)) == py_set_len(_set_predicate_load(slots, 0)):
                     result = 1
                     break
-        _set_predicate_drop(slots, handles, 4)
+        _set_predicate_drop(slots, 4)
     index: int = 4
     while index >= 0:
-        _set_predicate_drop(slots, handles, index)
+        _set_predicate_drop(slots, index)
         index = index - 1
     return result
 
@@ -1147,22 +901,12 @@ def py_set_issubset(a, b) -> int:
         return 0
     if not _ptr_is_set(b):
         return _set_predicate_iterable(a, b, 0)
-    size_a: int = load_i64(a, 16)
-    size_b: int = load_i64(b, 16)
-    if size_a > size_b:
-        return 0
-    entries = load_ptr(a, 40)
-    capacity: int = load_i64(a, 24)
-    dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < capacity:
-        key = _entry_key(a, entries, i * 16)
-        if ptr_is_null(key) == 0:
-            if ptr_eq(key, dummy) == 0:
-                if py_set_contains_hash(b, key, load_i64(entries, i * 16)) == 0:
-                    return 0
-        i = i + 1
-    return 1
+    return _set_scalar_rooted(a, b, 8, 0, 0)
+
+
+@c_abi_export("py_set_tables_equal")
+def py_set_tables_equal(a, b) -> int:
+    return _set_scalar_rooted(a, b, 9, 0, 0)
 
 
 @c_abi_export("py_set_issuperset")
@@ -1176,72 +920,18 @@ def py_set_issuperset(a, b) -> int:
 
 @c_abi_export("py_set_items")
 def py_set_items(s):
-    if not _ptr_is_set(s):
-        return null()
-    size: int = load_i64(s, 16)
-    cap_hint: int = size
-    if cap_hint <= 0:
-        cap_hint = 4
-    out = py_list_new(cap_hint)
-    if ptr_is_null(out) != 0:
-        return null()
-    entries = load_ptr(s, 40)
-    capacity: int = load_i64(s, 24)
-    dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < capacity:
-        key = _entry_key(s, entries, i * 16)
-        if ptr_is_null(key) == 0:
-            if ptr_eq(key, dummy) == 0:
-                py_list_append(out, key)
-        i = i + 1
-    return out
+    return _set_snapshot_owned(s)
 
 
 @c_abi_export("py_set_clear")
 def py_set_clear(s) -> None:
-    # set.clear(): tombstone and release every live key in place, keeping the
-    # receiver and its entries array (the first half of _replace_contents).
-    # A key's finalizer may add to the set and rehash it, so the table is
-    # re-read after every release.
-    if not _ptr_is_set(s):
-        return
-    dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < load_i64(s, 24):
-        entries = load_ptr(s, 40)
-        slot_off: int = i * 16
-        key = _entry_key(s, entries, slot_off)
-        if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
-            store_ptr(entries, slot_off + 8, dummy)
-            store_i64(s, 16, load_i64(s, 16) - 1)
-            py_decref(key)
-        i = i + 1
+    if _ptr_is_set(s):
+        _set_scalar_rooted(s, null(), 7, 0, 0)
 
 
 @c_abi_export("py_set_pop")
 def py_set_pop(s):
-    if not _ptr_is_set(s):
-        return null()
-    size: int = load_i64(s, 16)
-    if size <= 0:
-        py_raise_owned(py_exc_new(4, cstr("pop from an empty set")))
-        return null()
-    entries = load_ptr(s, 40)
-    capacity: int = load_i64(s, 24)
-    dummy = global_load_ptr("py_set_dummy")
-    i: int = 0
-    while i < capacity:
-        slot_off: int = i * 16
-        key = _entry_key(s, entries, slot_off)
-        if ptr_is_null(key) == 0:
-            if ptr_eq(key, dummy) == 0:
-                store_ptr(entries, slot_off + 8, dummy)
-                store_i64(s, 16, size - 1)
-                return key
-        i = i + 1
-    py_raise_owned(py_exc_new(4, cstr("pop from an empty set")))
-    return null()
+    return _set_pop_owned(s)
 
 
 @c_abi_export("py_set_contains")
@@ -1278,7 +968,9 @@ def py_set_remove(s, item) -> int:
 def py_set_len(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    return load_i64(s, 16)
+    # This leaf accepts a raw borrowed ABI address; acquiring a lock here
+    # could park before registering it. Read the published count in place.
+    return atomic_load_i64(s, 16, "acquire")
 
 
 # Slot-based algebra-call binder. These IDs are shared with set_lowering.py:
@@ -1331,6 +1023,22 @@ def _set_call_copy_finish(plan, token: int) -> int:
 
 
 def _set_call_drop(slots, tokens, index: int) -> None:
+    if py_err_occurred() == 0:
+        _set_call_drop_one(slots, tokens, index)
+        return
+    # An equality, __next__, or hash exception belongs to the caller. A
+    # callback while retiring its leased item must not overwrite that error.
+    saved = stack_alloc(8)
+    store_ptr(saved, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_set_bulk_pending_map"), saved)
+    py_tls_exc_swap_slot(saved)
+    _set_call_drop_one(slots, tokens, index)
+    py_clear_exception()
+    py_tls_exc_swap_slot(saved)
+    pcc_gc_frame_leave(saved)
+
+
+def _set_call_drop_one(slots, tokens, index: int) -> None:
     slot = ptr_add(slots, index * 8)
     token: int = load_i64(tokens, index * 8)
     if token >= 0:
@@ -1363,9 +1071,10 @@ def _set_call_move(slots, tokens, destination: int, source: int) -> int:
 
 def _set_call_insert_prepare(slots, target: int, entries, capacity: int,
                              position: int, hash_value: int, plan) -> int:
-    # Lookup still owns the graph lock. Releasing it before insertion would
-    # let a concurrent equal key occupy an earlier newly created tombstone,
-    # even while this selected slot remains empty in the same table.
+    # Lookup still owns the graph and table locks. Releasing them before
+    # insertion would let a concurrent equal key occupy an earlier newly
+    # created tombstone, even while this selected slot remains empty in the
+    # same table.
     s = _set_call_load(slots, target)
     pcc_gc_store_ptr_plan_init(plan, s, pcc_gc_backend())
     if ptr_eq(load_ptr(s, 40), entries) == 0 or load_i64(s, 24) != capacity:
@@ -1379,8 +1088,9 @@ def _set_call_insert_prepare(slots, target: int, entries, capacity: int,
     committed: int = pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(
         plan, s, key_slot, _set_call_load(slots, 7), dummy)
     if committed != 0:
+        _set_call_bump_version(entries, capacity)
         store_i64(entries, position * 16, hash_value)
-        store_i64(s, 16, load_i64(s, 16) + 1)
+        atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")
         if was_empty != 0:
             store_i64(s, 32, load_i64(s, 32) + 1)
     return committed
@@ -1403,11 +1113,13 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
     candidate_plan = stack_alloc(256)
     insertion_plan = stack_alloc(128)
     while py_err_occurred() == 0:
-        pcc_py_gc_minor_graph_lock()
+        # The target's leased slot never changes during the call.
         s = _set_call_load(slots, target)
+        _set_graph_table_lock(s)
         item = _set_call_load(slots, 7)
         entries = load_ptr(s, 40)
         capacity: int = load_i64(s, 24)
+        version: int = load_i64(entries, capacity * 16)
         mask: int = capacity - 1
         perturb: int = hash_value
         position: int = hash_value & mask
@@ -1425,13 +1137,13 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
                 if mode == 2:
                     committed: int = _set_call_insert_prepare(slots, target, entries,
                         capacity, position, hash_value, insertion_plan)
-                    pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_unlock(s)
                     _set_call_insert_finish(slots, target, insertion_plan, committed)
                     if committed == 0:
                         restart = 1
                         break
                 else:
-                    pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_unlock(s)
                 return 0
             if ptr_eq(key, dummy) != 0:
                 if tombstone < 0:
@@ -1441,21 +1153,20 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
                 if not (is_tagged_int(key) != 0 and is_tagged_int(item) != 0):
                     token: int = _set_call_copy_prepare(slots, tokens, 9,
                         ptr_add(entries, position * 16 + 8), candidate_plan)
-                    pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_unlock(s)
                     copied: int = _set_call_copy_finish(candidate_plan, token)
                     if copied == 0:
                         return 0
                     equal = ptr_eq(_set_call_load(slots, 9), _set_call_load(slots, 7))
                     if equal == 0:
                         equal = py_obj_eq(_set_call_load(slots, 9), _set_call_load(slots, 7))
-                    pcc_py_gc_minor_graph_lock()
-                    s = _set_call_load(slots, target)
+                    _set_graph_table_lock(s)
                     stable: int = 0
                     if ptr_eq(load_ptr(s, 40), entries) != 0 and load_i64(s, 24) == capacity:
                         if (load_i64(entries, position * 16) == hash_value
                             and ptr_eq(load_ptr(entries, position * 16 + 8), _set_call_load(slots, 9)) != 0):
                             stable = 1
-                    pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_unlock(s)
                     if stable != 0 and equal != 0 and py_err_occurred() == 0:
                         if mode == 1:
                             stable = _set_remove_rooted_slot(ptr_add(slots, target * 8),
@@ -1471,14 +1182,14 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
                     # Candidate teardown itself may run a finalizer. Restart
                     # even on inequality; remember its proven slot only while
                     # another graph lease revalidates the same table entry.
-                    pcc_py_gc_minor_graph_lock()
-                    s = _set_call_load(slots, target)
-                    if stable == 0 or ptr_eq(load_ptr(s, 40), entries) == 0 or load_i64(s, 24) != capacity:
-                        pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_lock(s)
+                    if (stable == 0 or ptr_eq(load_ptr(s, 40), entries) == 0
+                            or load_i64(s, 24) != capacity or load_i64(entries, capacity * 16) != version):
+                        _set_graph_table_unlock(s)
                         restart = 1
                         break
                 elif equal != 0:
-                    pcc_py_gc_minor_graph_unlock()
+                    _set_graph_table_unlock(s)
                     if mode == 1:
                         if _set_remove_rooted_slot(ptr_add(slots, target * 8), null(),
                             entries, capacity, position, ptr_add(slots, 56), hash_value) == 0:
@@ -1492,100 +1203,272 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
             if tombstone >= 0 and mode == 2:
                 committed = _set_call_insert_prepare(slots, target, entries,
                     capacity, tombstone, hash_value, insertion_plan)
-                pcc_py_gc_minor_graph_unlock()
+                _set_graph_table_unlock(s)
                 _set_call_insert_finish(slots, target, insertion_plan, committed)
                 if committed != 0:
                     return 0
             else:
-                pcc_py_gc_minor_graph_unlock()
+                _set_graph_table_unlock(s)
                 _set_call_error(7, cstr("set call lookup exhausted its table"))
                 return 0
     return 0
 
 
-def _set_call_replace(slots, target: int, source: int) -> int:
-    # Atomic visible replacement, including finalizer reentrancy. Keep the
-    # target payload allocation; use existing slot plans to defer all old-key
-    # decrefs until the entire new table/size is visible. This preserves GC4
-    # remembered-slot identity without swapping two owners' payload spans.
-    target_set = _set_call_load(slots, target)
-    source_set = _set_call_load(slots, source)
-    if ptr_eq(target_set, source_set) != 0:
-        return 1
-    needed: int = load_i64(source_set, 24)
-    if load_i64(target_set, 24) < needed:
-        if _rehash(target_set, needed) != 0:
-            _set_call_error(19, cstr("cannot grow set call replacement"))
+# The root registry accepts positive frame-map widths up to 100000. Use real
+# contiguous owning root ranges, not an array of untraced PyObject* pointers.
+# The caller allocates stable descriptors/slots; registrations outlive all
+# releases, so any later key's finalizer may collect before it is released.
+def _set_call_bulk_register(owners, groups, capacity: int) -> int:
+    offset: int = 0
+    group: int = 0
+    while offset < capacity:
+        width: int = capacity - offset
+        if width > 65536:
+            width = 65536
+        descriptor = ptr_add(groups, group * 16)
+        store_i32(descriptor, 0, width)
+        node = pcc_gc_register_continuation_root_node(descriptor, ptr_add(owners, offset * 8))
+        if ptr_is_null(node) != 0:
             return 0
-    capacity: int = load_i64(target_set, 24)
-    if capacity > 72057594037927935:
-        _set_call_error(19, cstr("set call replacement is too large"))
+        store_ptr(descriptor, 8, node)
+        offset = offset + width
+        group = group + 1
+    return 1
+
+
+def _set_call_bulk_retire(owners, groups, capacity: int) -> None:
+    offset: int = 0
+    group: int = 0
+    while offset < capacity:
+        descriptor = ptr_add(groups, group * 16)
+        node = load_ptr(descriptor, 8)
+        if ptr_is_null(node) != 0:
+            break
+        width: int = load_i32(descriptor, 0)
+        i: int = 0
+        while i < width:
+            slot = ptr_add(owners, (offset + i) * 8)
+            if ptr_is_null(load_ptr(slot, 0)) == 0:
+                pcc_gc_store_root(slot, null())
+            i = i + 1
+        store_ptr(descriptor, 8, null())
+        pcc_gc_unregister_continuation_root_node(node)
+        offset = offset + width
+        group = group + 1
+
+
+def _set_call_exchange_locked(owner, field, root, dummy, backend: int) -> None:
+    # Both slots OWN their values. Move, don't retain/release: all fallible
+    # preparations precede the first exchange. A set tombstone owns nothing.
+    # Field identity never changes: GC4's owner/remembered span remains valid.
+    old = load_ptr(field, 0)
+    if ptr_eq(old, dummy) != 0:
+        old = null()
+    elif ptr_is_null(old) == 0:
+        old = pcc_gc_resolve_root_slot_unlocked(field, 0)
+    new = pcc_gc_resolve_root_slot_unlocked(root, 0)
+    if backend != 0:
+        pcc_gc_note_store()
+    store_ptr(root, 0, old)
+    store_ptr(field, 0, new)
+
+
+def _set_call_replace(slots, target: int, source: int) -> int:
+    # source=-1 is clear. The caller leases both real sets for the whole
+    # operation. Stage retained new owners first; either snapshot is complete
+    # or the original receiver is unchanged. Preparation can never partially
+    # publish. Only after unlocking do retired owners run any finalizers.
+    while True:
+        target_set = _set_call_load(slots, target)
+        source_set = target_set
+        if source >= 0:
+            source_set = _set_call_load(slots, source)
+        _set_graph_table_lock_pair(target_set, source_set)
+        capacity: int = load_i64(target_set, 24)
+        needed: int = 0
+        if source >= 0:
+            if ptr_eq(target_set, source_set) != 0:
+                _set_graph_table_unlock_pair(target_set, source_set)
+                return 1
+            if load_i64(source_set, 16) >= capacity:
+                needed = load_i64(source_set, 24)
+                if needed <= capacity:
+                    if capacity > 288230376151711743:
+                        _set_graph_table_unlock_pair(target_set, source_set)
+                        _set_call_error(19, cstr("set call replacement is too large"))
+                        return 0
+                    needed = capacity * 2
+        elif load_i64(target_set, 16) == 0 and load_i64(target_set, 32) == 0:
+            _set_graph_table_unlock_pair(target_set, source_set)
+            return 1
+        _set_graph_table_unlock_pair(target_set, source_set)
+        old_capacity: int = capacity
+        if needed > capacity:
+            capacity = needed
+        if capacity <= 0 or capacity > 72057594037927935:
+            _set_call_error(19, cstr("set call replacement is too large"))
+            return 0
+        result: int = _set_call_replace_capacity(slots, target, source, old_capacity, capacity)
+        if result >= 0:
+            return result
+        # A concurrent growth finished while preparing scratch storage. The
+        # receiver was not touched. Recompute from its active table.
+
+
+def _set_call_prepare_growth_locked(owner, old, old_capacity: int,
+        target, capacity: int, pairs, dummy, backend: int) -> int:
+    # Build a private borrowed image in the same positions. On a failed
+    # preflight, all original slot owners, their order, and capacity survive.
+    # The retarget pair names the *real* old/new owner fields; both are in
+    # this one receiver's graph domain, not fields of another set.
+    i: int = 0
+    count: int = 0
+    while i < old_capacity:
+        old_slot = ptr_add(old, i * 16 + 8)
+        key = load_ptr(old_slot, 0)
+        if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+            key = pcc_gc_resolve_root_slot_unlocked(old_slot, 0)
+            new_slot = ptr_add(target, i * 16 + 8)
+            store_ptr(new_slot, 0, key)
+            store_ptr(pairs, count * 16, old_slot)
+            store_ptr(pairs, count * 16 + 8, new_slot)
+            count = count + 1
+        i = i + 1
+    # Provision a missing *old* span before retargeting. On counted GC4 this
+    # makes a successful retarget cover the exact existing span, with no late
+    # allocation or fallible registration after the commit point. Count-free
+    # and non-GC4 simply have no old slot metadata to transfer.
+    if backend == 4:
         return 0
-    replacement = _alloc_entries(capacity)
-    plans = malloc(capacity * 128)
-    if ptr_is_null(replacement) != 0 or ptr_is_null(plans) != 0:
-        free(replacement)
+    status: int = 1
+    return status
+
+
+def _set_call_replace_capacity(slots, target: int, source: int, old_capacity: int, capacity: int) -> int:
+    group_bytes: int = ((capacity + 65535) // 65536) * 16
+    owners = malloc(capacity * 8)
+    groups = malloc(group_bytes)
+    replacement = null()
+    plans = null()
+    expanded = null()
+    retired = null()
+    pairs = null()
+    if capacity > old_capacity:
+        expanded = _alloc_entries(capacity)
+        pairs = malloc(old_capacity * 16)
+    if source >= 0:
+        replacement = _alloc_entries(capacity)
+        plans = malloc(capacity * 128)
+    if (ptr_is_null(owners) != 0 or ptr_is_null(groups) != 0
+            or (source >= 0 and (ptr_is_null(replacement) != 0 or ptr_is_null(plans) != 0))
+            or (capacity > old_capacity and (ptr_is_null(expanded) != 0 or ptr_is_null(pairs) != 0))):
+        free(pairs)
+        free(expanded)
         free(plans)
+        free(replacement)
+        free(groups)
+        free(owners)
         _set_call_error(19, cstr("cannot allocate set call replacement"))
         return 0
-    index: int = 0
-    while index < capacity:
-        pcc_gc_store_ptr_plan_init(ptr_add(plans, index * 128), target_set, pcc_gc_backend())
-        index = index + 1
-    pcc_py_gc_minor_graph_lock()
-    target_set = _set_call_load(slots, target)
-    source_set = _set_call_load(slots, source)
-    ok: int = 1
-    if load_i64(target_set, 24) != capacity or load_i64(source_set, 16) >= capacity:
-        ok = 0
-    dummy = global_load_ptr("py_set_dummy")
-    index = 0
-    source_capacity: int = load_i64(source_set, 24)
-    source_entries = load_ptr(source_set, 40)
-    while index < source_capacity and ok != 0:
-        key_slot = ptr_add(source_entries, index * 16 + 8)
-        key = load_ptr(key_slot, 0)
-        if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
-            # Source owns the key. Transfer forwarding references before
-            # staging a borrowed copy inside this same graph transaction.
-            key = pcc_gc_resolve_root_slot_unlocked(key_slot, 0)
-            hash_value: int = load_i64(source_entries, index * 16)
-            position: int = _rehash_find_empty_slot(replacement, capacity, hash_value)
-            if position < 0:
-                ok = 0
+    memset(owners, 0, capacity * 8)
+    memset(groups, 0, group_bytes)
+    result: int = _set_call_bulk_register(owners, groups, capacity)
+    prepared: int = 0
+    if result == 0:
+        _set_call_error(19, cstr("cannot register set replacement owners"))
+    else:
+        target_set = _set_call_load(slots, target)
+        source_set = target_set
+        if source >= 0:
+            source_set = _set_call_load(slots, source)
+        _set_graph_table_lock_pair(target_set, source_set)
+        new_size: int = 0
+        if load_i64(target_set, 24) != old_capacity:
+            result = -1
+        dummy = global_load_ptr("py_set_dummy")
+        if source >= 0 and result == 1:
+            new_size = load_i64(source_set, 16)
+            if new_size >= capacity:
+                result = -1
+            source_cap: int = load_i64(source_set, 24)
+            source_entries = load_ptr(source_set, 40)
+            i: int = 0
+            while i < source_cap and result == 1:
+                field = ptr_add(source_entries, i * 16 + 8)
+                key = load_ptr(field, 0)
+                if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+                    h: int = load_i64(source_entries, i * 16)
+                    pos: int = _rehash_find_empty_slot(replacement, capacity, h)
+                    if pos < 0:
+                        result = 0
+                    else:
+                        # Only the occupancy and cached hash are needed. Never
+                        # leave an untraced actual key in this raw scratch.
+                        store_ptr(replacement, pos * 16 + 8, dummy)
+                        store_i64(replacement, pos * 16, h)
+                        status: int = pcc_gc_root_copy_owned_prepare_locked(
+                            ptr_add(owners, pos * 8), field, ptr_add(plans, prepared * 128))
+                        prepared = prepared + 1
+                        if status != 0:
+                            result = 0
+                i = i + 1
+        backend: int = pcc_gc_backend()
+        entries = load_ptr(target_set, 40)
+        if result == 1 and capacity > old_capacity:
+            if _set_call_prepare_growth_locked(target_set, entries, old_capacity,
+                    expanded, capacity, pairs, dummy, backend) == 0:
+                result = 0
             else:
-                store_ptr(replacement, position * 16 + 8, key)
-                store_i64(replacement, position * 16, hash_value)
-        index = index + 1
-    entries = load_ptr(target_set, 40)
-    index = 0
-    if ok != 0:
-        while index < capacity:
-            key = load_ptr(replacement, index * 16 + 8)
-            committed: int = pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(
-                ptr_add(plans, index * 128), target_set,
-                ptr_add(entries, index * 16 + 8), key, dummy)
-            if committed == 0:
-                ok = 0
-            store_i64(entries, index * 16, load_i64(replacement, index * 16))
-            index = index + 1
-        store_i64(target_set, 16, load_i64(source_set, 16))
-        store_i64(target_set, 32, load_i64(source_set, 16))
-    pcc_py_gc_minor_graph_unlock()
-    index = 0
-    while index < capacity:
-        pcc_gc_store_ptr_plan_finish(ptr_add(plans, index * 128))
-        index = index + 1
+                # All remaining actions are infallible ownership moves. The
+                # old malloc payload is released only after unlocking.
+                retired = entries
+                store_i64(expanded, capacity * 16, load_i64(entries, old_capacity * 16))
+                entries = expanded
+                expanded = null()
+                store_ptr(target_set, 40, entries)
+                store_i64(target_set, 24, capacity)
+        if result == 1:
+            i = 0
+            while i < capacity:
+                field = ptr_add(entries, i * 16 + 8)
+                _set_call_exchange_locked(target_set, field, ptr_add(owners, i * 8), dummy, backend)
+                new_hash: int = 0
+                if source >= 0:
+                    new_hash = load_i64(replacement, i * 16)
+                store_i64(entries, i * 16, new_hash)
+                i = i + 1
+            atomic_store_i64(target_set, 16, new_size, "release")
+            store_i64(target_set, 32, new_size)
+            _set_call_bump_version(entries, capacity)
+        _set_graph_table_unlock_pair(target_set, source_set)
+        free(retired)
+        i = 0
+        while i < prepared:
+            pcc_gc_store_root_plan_finish(ptr_add(plans, i * 128))
+            i = i + 1
+        if result == 0:
+            _set_call_error(7, cstr("cannot retain set replacement contents"))
+    error = stack_alloc(8)
+    store_ptr(error, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_set_bulk_pending_map"), error)
+    py_tls_exc_swap_slot(error)
+    _set_call_bulk_retire(owners, groups, capacity)
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(error)
+    free(pairs)
+    free(expanded)
     free(plans)
     free(replacement)
-    if ok == 0:
-        _set_call_error(7, cstr("set changed during replacement"))
-    return ok
+    free(groups)
+    free(owners)
+    return result
 
 
 def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: int = 3) -> int:
     # Modes: add, discard, intersection into target (against match), xor,
-    # difference into target (against match), full-scan binary intersection.
+    # difference into target (against match), full-scan binary intersection,
+    # or first intersection only (mode 6: 1=no common key, 2=common key).
     # Exact sets carry cached hashes. Other iterables invoke __hash__ once
     # for each delivered item, and preserve errors/partial mutation.
     is_set: int = 1 if _ptr_is_set(_set_call_load(slots, source)) else 0
@@ -1611,8 +1494,8 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
         hash_value: int = 0
         matched: int = 0
         if is_set != 0:
-            pcc_py_gc_minor_graph_lock()
             other = _set_call_load(slots, source)
+            _set_graph_table_lock(other)
             capacity: int = load_i64(other, 24)
             entries = load_ptr(other, 40)
             selected: int = 0
@@ -1627,7 +1510,7 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
                     token = _set_call_copy_prepare(slots, tokens, 7,
                         ptr_add(entries, position * 16 + 8), item_plan)
                     break
-            pcc_py_gc_minor_graph_unlock()
+            _set_graph_table_unlock(other)
             if selected == 0:
                 break
             if _set_call_copy_finish(item_plan, token) == 0:
@@ -1644,11 +1527,21 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
             if _set_call_lease(slots, tokens, 7) == 0:
                 break
             hash_value = py_obj_hash(_set_call_load(slots, 7))
+            if mode != 2 and mode != 5 and py_err_occurred() != 0:
+                # An intersection (modes 2 and 5) keeps the bare hash error,
+                # as CPython's set_intersection does.
+                py_hash_key_error(_set_call_load(slots, 7), 0)
         if py_err_occurred() == 0:
             if mode == 0:
                 _set_call_lookup(slots, tokens, target, hash_value, 2)
             elif mode == 1:
                 _set_call_lookup(slots, tokens, target, hash_value, 1)
+            elif mode == 6 or mode == 7:
+                # Both inputs and the current key are leased. Do not fetch
+                # another item or allocate a result container after a hit.
+                found: int = _set_call_lookup(slots, tokens, target, hash_value, 0)
+                if py_err_occurred() == 0 and ((mode == 6 and found != 0) or (mode == 7 and found == 0)):
+                    return 2
             elif mode == 2 or mode == 4 or mode == 5:
                 found: int = _set_call_lookup(slots, tokens, match, hash_value, 0)
                 selected_match: int = 1 - found if mode == 4 else found
@@ -1659,10 +1552,14 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
                 found = _set_call_lookup(slots, tokens, target, hash_value, 1)
                 if found == 0 and py_err_occurred() == 0:
                     _set_call_lookup(slots, tokens, target, hash_value, 2)
+        if (mode == 6 or mode == 7) and py_err_occurred() != 0:
+            return 0  # outer owner saves the error before retiring any item
         _set_call_drop(slots, tokens, 7)
         if mode == 2 and matched != 0 and py_err_occurred() == 0:
-            if load_i64(_set_call_load(slots, target), 16) == load_i64(_set_call_load(slots, match), 16):
+            if py_set_len(_set_call_load(slots, target)) == py_set_len(_set_call_load(slots, match)):
                 break
+    if mode == 6 or mode == 7:
+        return 1 if py_err_occurred() == 0 else 0
     _set_call_drop(slots, tokens, 7)
     _set_call_drop(slots, tokens, 6)
     return 1 if py_err_occurred() == 0 else 0
@@ -1708,7 +1605,7 @@ def _set_call_algebra(slots, tokens, method: int) -> int:
             if _set_call_new(slots, tokens, 5) == 0:
                 return 0
             if (_ptr_is_set(_set_call_load(slots, 4))
-                    and load_i64(_set_call_load(slots, 4), 16) > load_i64(_set_call_load(slots, 3), 16)):
+                    and py_set_len(_set_call_load(slots, 4)) > py_set_len(_set_call_load(slots, 3))):
                 _set_call_apply(slots, tokens, 5, 3, 2, 4)
             else:
                 _set_call_apply(slots, tokens, 5, 4, 2)
@@ -1769,6 +1666,8 @@ def py_set_call_method_slots(receiver_slot, method: int, args_slot, kwargs_slot,
             ok = 0
             break
         index = index + 1
+    # frozenset.union and its kin answer a frozenset, as set_or does.
+    frozen: int = _set_is_frozen(load_ptr(receiver_slot, 0))
     if ok != 0:
         ok = _set_call_copy(slots, tokens, 0, receiver_slot)
     if ok != 0:
@@ -1786,6 +1685,8 @@ def py_set_call_method_slots(receiver_slot, method: int, args_slot, kwargs_slot,
                 store_i64(tokens, 24, -1)
                 if pcc_gc_foreign_lease_release(result_slot, token) < 0:
                     _set_call_error(7, cstr("set result address lease cleanup failed"))
+                elif frozen != 0:
+                    _set_freeze(load_ptr(result_slot, 0))
         else:
             # The immortal None object needs no lease/refcount increment.
             store_ptr(result_slot, 0, global_load_ptr("py_None"))
@@ -1816,23 +1717,9 @@ define_global_i32("pcc_set_binary_borrowed_map", -2)
 define_global_i32("pcc_set_binary_owned_map", 11)
 
 
-def _set_binary_owned(a, b, operation: int):
-    borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
-    store_ptr(borrowed, 0, a)
-    store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
-    pcc_gc_frame_enter(global_addr("pcc_set_binary_borrowed_map"), borrowed)
-    slots = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
-    tokens = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
-    memset(slots, 0, _SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
-    index: int = 0
-    while index < _SET_BINARY_SLOT_COUNT:
-        store_i64(tokens, index * _SET_BINARY_SLOT_BYTES, -1)
-        index = index + 1
-    pcc_gc_frame_enter(global_addr("pcc_set_binary_owned_map"), slots)
+def _set_hold_binary_operands(slots, tokens, borrowed) -> int:
     left_slot = ptr_add(slots, _SET_BINARY_LEFT * _SET_BINARY_SLOT_BYTES)
     right_slot = ptr_add(slots, _SET_BINARY_RIGHT * _SET_BINARY_SLOT_BYTES)
-    result_slot = ptr_add(slots, _SET_BINARY_RESULT * _SET_BINARY_SLOT_BYTES)
-    error_slot = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
     token: int = pcc_gc_root_copy_borrowed_lease(left_slot, borrowed)
     store_i64(tokens, _SET_BINARY_LEFT * _SET_BINARY_SLOT_BYTES, token)
     ok: int = 1
@@ -1846,6 +1733,25 @@ def _set_binary_owned(a, b, operation: int):
         if token < 0:
             _set_call_error(7, cstr("cannot retain right set operand"))
             ok = 0
+    return ok
+
+
+def _set_binary_owned(a, b, operation: int):
+    borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    store_ptr(borrowed, 0, a)
+    store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_borrowed_map"), borrowed)
+    slots = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    tokens = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    memset(slots, 0, _SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    index: int = 0
+    while index < _SET_BINARY_SLOT_COUNT:
+        store_i64(tokens, index * _SET_BINARY_SLOT_BYTES, -1)
+        index = index + 1
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_owned_map"), slots)
+    result_slot = ptr_add(slots, _SET_BINARY_RESULT * _SET_BINARY_SLOT_BYTES)
+    error_slot = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
+    ok: int = _set_hold_binary_operands(slots, tokens, borrowed)
     # IDs match the slot-based algebra binder. Each operation keeps the
     # original operand owners; callback mutation must not swap source aliases.
     if ok != 0 and operation != 0 and operation != 1 and operation != 2 and operation != 6:
@@ -1896,7 +1802,6 @@ def _set_binary_owned(a, b, operation: int):
         _set_constructor_drop(slots, tokens, _SET_BINARY_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(error_slot)
-    prior: int = _set_constructor_pin(result_slot)
     token = load_i64(tokens, _SET_BINARY_RESULT * _SET_BINARY_SLOT_BYTES)
     if token >= 0:
         if pcc_gc_foreign_lease_release(result_slot, token) < 0:
@@ -1904,4 +1809,361 @@ def _set_binary_owned(a, b, operation: int):
             return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)
+
+
+@c_abi_export("py_set_isdisjoint")
+def py_set_isdisjoint(a, b) -> int:
+    borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    store_ptr(borrowed, 0, a)
+    store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_borrowed_map"), borrowed)
+    slots = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    tokens = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    memset(slots, 0, _SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    index: int = 0
+    while index < _SET_BINARY_SLOT_COUNT:
+        store_i64(tokens, index * _SET_BINARY_SLOT_BYTES, -1)
+        index = index + 1
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_owned_map"), slots)
+    error_slot = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
+    ok: int = _set_hold_binary_operands(slots, tokens, borrowed)
+    disjoint: int = 0
+    if ok != 0:
+        left = _set_call_load(slots, _SET_BINARY_LEFT)
+        right = _set_call_load(slots, _SET_BINARY_RIGHT)
+        valid: int = 1 if _ptr_is_set(left) else 0
+        identical: int = 1 if ptr_eq(left, right) != 0 else 0
+        target: int = _SET_BINARY_LEFT
+        source: int = _SET_BINARY_RIGHT
+        if valid != 0:
+            # The published sizes (py_set_len) only choose the side to walk.
+            left_size: int = py_set_len(left)
+            if identical != 0:
+                disjoint = 1 if left_size == 0 else 0
+            elif _ptr_is_set(right):
+                # With two exact set tables CPython walks the smaller one,
+                # using the entry's cached hash and the other table's equality.
+                if py_set_len(right) > left_size:
+                    target = _SET_BINARY_RIGHT
+                    source = _SET_BINARY_LEFT
+        if valid == 0:
+            _set_call_error(3, cstr("isdisjoint requires a set receiver"))
+        elif identical == 0:
+            outcome: int = _set_call_apply(slots, tokens, target, source, 6)
+            disjoint = 1 if outcome == 1 else 0
+    # Preserve __iter__/__next__/hash/equality exceptions and discard only
+    # errors raised while releasing the iterator/key leases.
+    py_tls_exc_swap_slot(error_slot)
+    index = _SET_BINARY_ERROR - 1
+    while index >= 0:
+        _set_constructor_drop(slots, tokens, index)
+        index = index - 1
+    py_clear_exception()
+    py_tls_exc_swap_slot(error_slot)
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return disjoint
+
+
+def _set_scalar_rooted(a, b, mode: int, hash_value: int, hash_known: int) -> int:
+    # Raw C ABI inputs are borrowed. Register incoming slots before retaining
+    # either operand: even a hash callback can collect or re-enter the receiver.
+    # Modes 0..2 are contains/remove/add, 3..6 are the public legacy mutating
+    # algebra ABI and mode 7 is clear (no source). One lookup authority also
+    # owns all variadic/captured mutator paths.
+    # A contains or an add of a tagged int or an exact str is one transaction
+    # on the table: neither its hash nor its equality runs a callback, so no
+    # operand needs a root slot (_set_scalar_gc0_locked).
+    if (mode == 0 or mode == 2) and ptr_is_null(b) == 0 and _ptr_is_set(a):
+        kind: int = _set_scalar_key_kind(b)
+        if kind != 0:
+            if hash_known == 0:
+                hash_value = _set_scalar_hash(b, kind)
+                hash_known = 1
+            decided: int = _set_scalar_gc0_locked(a, b, kind, hash_value, mode)
+            if decided >= 0:
+                return decided
+    borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    store_ptr(borrowed, 0, a)
+    store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_borrowed_map"), borrowed)
+    slots = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    tokens = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    memset(slots, 0, _SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    i: int = 0
+    while i < _SET_BINARY_SLOT_COUNT:
+        store_i64(tokens, i * _SET_BINARY_SLOT_BYTES, -1)
+        i = i + 1
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_owned_map"), slots)
+    ok: int = _set_hold_binary_operands(slots, tokens, borrowed)
+    result: int = 0
+    if ok != 0 and _ptr_is_set(_set_call_load(slots, 0)):
+        if mode == 7:
+            _set_call_replace(slots, 0, -1)
+        elif mode <= 2:
+            ok = _set_call_move(slots, tokens, 7, 4)
+            if ok != 0:
+                if hash_known == 0:
+                    hash_value = py_obj_hash(_set_call_load(slots, 7))
+                    if py_err_occurred() != 0:
+                        py_hash_key_error(_set_call_load(slots, 7), 0)
+                if py_err_occurred() == 0:
+                    result = _set_call_lookup(slots, tokens, 0, hash_value, mode)
+        elif mode == 3:
+            # py_set_update's C ABI consumes an exact set's original keys in
+            # table order.  A destination equality callback can add to or
+            # replace the *source*; never import such later keys.  A traced,
+            # coherent snapshot also prevents retaining a raw table across it.
+            if _ptr_is_set(_set_call_load(slots, 4)):
+                store_ptr(slots, 5 * _SET_BINARY_SLOT_BYTES,
+                          _set_snapshot_owned(_set_call_load(slots, 4)))
+                if ptr_is_null(_set_call_load(slots, 5)) != 0:
+                    _set_call_error(19, cstr("cannot snapshot set update source"))
+                elif _set_call_lease(slots, tokens, 5) != 0:
+                    _set_call_apply(slots, tokens, 0, 5, 0)
+            else:
+                _set_call_apply(slots, tokens, 0, 4, 0)
+        elif mode == 4:
+            if _set_call_new(slots, tokens, 5) != 0:
+                if (_ptr_is_set(_set_call_load(slots, 4))
+                        and py_set_len(_set_call_load(slots, 4)) > py_set_len(_set_call_load(slots, 0))):
+                    ok = _set_call_apply(slots, tokens, 5, 0, 2, 4)
+                else:
+                    ok = _set_call_apply(slots, tokens, 5, 4, 2, 0)
+                if ok != 0:
+                    _set_call_replace(slots, 0, 5)
+        elif mode == 5:
+            _set_call_apply(slots, tokens, 0, 4, 1)
+        elif mode == 6:
+            if _set_call_new(slots, tokens, 8) != 0:
+                if _ptr_is_set(_set_call_load(slots, 4)):
+                    ok = _set_call_replace(slots, 8, 4)
+                else:
+                    ok = _set_call_apply(slots, tokens, 8, 4, 0)
+                if ok != 0:
+                    if ptr_eq(_set_call_load(slots, 0), _set_call_load(slots, 4)) != 0:
+                        _set_call_replace(slots, 0, -1)
+                    else:
+                        _set_call_apply(slots, tokens, 0, 8, 3)
+        elif (mode == 8 or mode == 9) and _ptr_is_set(_set_call_load(slots, 4)):
+            left_size: int = py_set_len(_set_call_load(slots, 0))
+            right_size: int = py_set_len(_set_call_load(slots, 4))
+            if left_size <= right_size and (mode != 9 or left_size == right_size):
+                result = 1 if _set_call_apply(slots, tokens, 4, 0, 7) == 1 else 0
+    error_slot = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
+    py_tls_exc_swap_slot(error_slot)
+    memset(borrowed, 0, _SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    i = _SET_BINARY_ERROR - 1
+    while i >= 0:
+        _set_constructor_drop(slots, tokens, i)
+        i = i - 1
+    py_clear_exception()
+    py_tls_exc_swap_slot(error_slot)
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return result
+
+
+def _set_pop_owned(s):
+    borrowed = stack_alloc(_SET_CONSTRUCTOR_SLOT_BYTES)
+    store_ptr(borrowed, 0, s)
+    pcc_gc_frame_enter(global_addr("pcc_set_constructor_borrowed_map"), borrowed)
+    slots = stack_alloc(_SET_CONSTRUCTOR_SLOT_COUNT * _SET_CONSTRUCTOR_SLOT_BYTES)
+    tokens = stack_alloc(_SET_CONSTRUCTOR_SLOT_COUNT * _SET_CONSTRUCTOR_SLOT_BYTES)
+    memset(slots, 0, _SET_CONSTRUCTOR_SLOT_COUNT * _SET_CONSTRUCTOR_SLOT_BYTES)
+    i: int = 0
+    while i < _SET_CONSTRUCTOR_SLOT_COUNT:
+        store_i64(tokens, i * _SET_CONSTRUCTOR_SLOT_BYTES, -1)
+        i = i + 1
+    pcc_gc_frame_enter(global_addr("pcc_set_constructor_owned_map"), slots)
+    output = ptr_add(slots, _SET_CONSTRUCTOR_RESULT * _SET_CONSTRUCTOR_SLOT_BYTES)
+    error = ptr_add(slots, _SET_CONSTRUCTOR_ERROR * _SET_CONSTRUCTOR_SLOT_BYTES)
+    token: int = pcc_gc_root_copy_borrowed_lease(slots, borrowed)
+    store_i64(tokens, 0, token)
+    if token < 0:
+        _set_call_error(7, cstr("cannot retain set pop receiver"))
+    elif _ptr_is_set(_set_call_load(slots, _SET_CONSTRUCTOR_SOURCE)):
+        leaseplan = stack_alloc(256)
+        storeplan = stack_alloc(128)
+        selected: int = 0
+        token = -1
+        committed: int = 0
+        s = _set_call_load(slots, _SET_CONSTRUCTOR_SOURCE)
+        _set_graph_table_lock(s)
+        dummy = global_load_ptr("py_set_dummy")
+        entries = load_ptr(s, 40)
+        capacity: int = load_i64(s, 24)
+        i = 0
+        while i < capacity:
+            field = ptr_add(entries, i * 16 + 8)
+            key = load_ptr(field, 0)
+            if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+                selected = 1
+                # The NEW return has its own registered, counted address lease
+                # before the table relinquishes its owner; do not rehash or
+                # compare the selected key, or use a borrowed raw return.
+                token = pcc_gc_root_copy_lease_prepare_locked(output, field, 0, leaseplan)
+                store_i64(tokens, _SET_CONSTRUCTOR_RESULT * _SET_CONSTRUCTOR_SLOT_BYTES, token)
+                if token >= 0:
+                    pcc_gc_store_ptr_plan_init(storeplan, s, pcc_gc_backend())
+                    committed = pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(
+                        storeplan, s, field, dummy, dummy)
+                    if committed != 0:
+                        atomic_store_i64(s, 16, load_i64(s, 16) - 1, "release")
+                        _set_call_bump_version(entries, capacity)
+                break
+            i = i + 1
+        _set_graph_table_unlock(s)
+        if selected == 0:
+            _set_call_error(4, cstr("pop from an empty set"))
+        else:
+            pcc_gc_root_copy_lease_finish(leaseplan)
+            if token >= 0:
+                pcc_gc_store_ptr_plan_finish(storeplan)
+            if committed == 0:
+                _set_call_error(15 if token == -2 else 7, cstr("cannot retain set pop result"))
+    ok: int = 0 if py_err_occurred() != 0 else 1
+    py_tls_exc_swap_slot(error)
+    store_ptr(borrowed, 0, null())
+    _set_constructor_drop(slots, tokens, _SET_CONSTRUCTOR_SOURCE)
+    if ok == 0:
+        _set_constructor_drop(slots, tokens, _SET_CONSTRUCTOR_RESULT)
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    token = load_i64(tokens, _SET_CONSTRUCTOR_RESULT * _SET_CONSTRUCTOR_SLOT_BYTES)
+    if token >= 0:
+        if pcc_gc_foreign_lease_release(output, token) < 0:
+            pcc_platform_abort()
+            return null()
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(output)
+
+
+
+
+def _set_snapshot_into(slots, tokens) -> int:
+    # Slot 0 is the leased set, slot 3 the private leased output list. Copy
+    # keys in actual iteration order in *one* table transaction. Heap scratch
+    # is fully registered, even when frame roots on conservative stacks can
+    # be elided. List operations run afterwards, without the table lock.
+    while True:
+        capacity: int = py_set_len(_set_call_load(slots, 0))
+        if capacity == 0:
+            return 1
+        if capacity < 0 or capacity > 72057594037927935:
+            _set_call_error(19, cstr("set snapshot is too large"))
+            return 0
+        owners = malloc(capacity * 8)
+        plans = malloc(capacity * 128)
+        group_bytes: int = ((capacity + 65535) // 65536) * 16
+        groups = malloc(group_bytes)
+        if ptr_is_null(owners) != 0 or ptr_is_null(plans) != 0 or ptr_is_null(groups) != 0:
+            free(groups)
+            free(plans)
+            free(owners)
+            _set_call_error(19, cstr("cannot allocate set snapshot"))
+            return 0
+        memset(owners, 0, capacity * 8)
+        memset(groups, 0, group_bytes)
+        prepared: int = 0
+        ok: int = _set_call_bulk_register(owners, groups, capacity)
+        if ok == 0:
+            _set_call_error(19, cstr("cannot register set snapshot"))
+        else:
+            s = _set_call_load(slots, 0)
+            _set_graph_table_lock(s)
+            if load_i64(s, 16) > capacity:
+                ok = -1
+            else:
+                entries = load_ptr(s, 40)
+                bound: int = load_i64(s, 24)
+                dummy = global_load_ptr("py_set_dummy")
+                i: int = 0
+                while i < bound:
+                    field = ptr_add(entries, i * 16 + 8)
+                    key = load_ptr(field, 0)
+                    if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+                        status: int = pcc_gc_root_copy_owned_prepare_locked(
+                            ptr_add(owners, prepared * 8), field, ptr_add(plans, prepared * 128))
+                        prepared = prepared + 1
+                        if status != 0:
+                            ok = 0
+                            break
+                    i = i + 1
+            _set_graph_table_unlock(s)
+            i = 0
+            while i < prepared:
+                pcc_gc_store_root_plan_finish(ptr_add(plans, i * 128))
+                i = i + 1
+            if ok == 0:
+                _set_call_error(7, cstr("cannot retain set snapshot key"))
+            i = 0
+            while i < prepared and ok == 1 and py_err_occurred() == 0:
+                owner = ptr_add(owners, i * 8)
+                token: int = pcc_gc_foreign_lease_acquire(owner)
+                if token < 0:
+                    _set_call_error(15 if token == -2 else 7, cstr("cannot lease set snapshot key"))
+                    ok = 0
+                else:
+                    py_list_append(_set_call_load(slots, 3), load_ptr(owner, 0))
+                    if pcc_gc_foreign_lease_release(owner, token) != 0:
+                        pcc_platform_abort()
+                i = i + 1
+        error = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
+        py_tls_exc_swap_slot(error)
+        _set_call_bulk_retire(owners, groups, capacity)
+        py_clear_exception()
+        py_tls_exc_swap_slot(error)
+        free(groups)
+        free(plans)
+        free(owners)
+        if ok >= 0:
+            return 1 if ok != 0 and py_err_occurred() == 0 else 0
+
+
+def _set_snapshot_owned(s):
+    borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    store_ptr(borrowed, 0, s)
+    store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, null())
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_borrowed_map"), borrowed)
+    slots = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    tokens = stack_alloc(_SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    memset(slots, 0, _SET_BINARY_SLOT_COUNT * _SET_BINARY_SLOT_BYTES)
+    i: int = 0
+    while i < _SET_BINARY_SLOT_COUNT:
+        store_i64(tokens, i * _SET_BINARY_SLOT_BYTES, -1)
+        i = i + 1
+    pcc_gc_frame_enter(global_addr("pcc_set_binary_owned_map"), slots)
+    ok: int = _set_hold_binary_operands(slots, tokens, borrowed)
+    output = ptr_add(slots, _SET_BINARY_RESULT * _SET_BINARY_SLOT_BYTES)
+    error = ptr_add(slots, _SET_BINARY_ERROR * _SET_BINARY_SLOT_BYTES)
+    if ok != 0 and _ptr_is_set(_set_call_load(slots, 0)):
+        hint: int = py_set_len(_set_call_load(slots, 0))
+        store_ptr(output, 0, py_list_new(hint))
+        if ptr_is_null(load_ptr(output, 0)) != 0:
+            _set_call_error(19, cstr("cannot allocate set snapshot list"))
+            ok = 0
+        else:
+            ok = _set_call_lease(slots, tokens, _SET_BINARY_RESULT)
+        if ok != 0:
+            ok = _set_snapshot_into(slots, tokens)
+    py_tls_exc_swap_slot(error)
+    memset(borrowed, 0, _SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
+    i = _SET_BINARY_ERROR - 1
+    while i >= 0:
+        if i != _SET_BINARY_RESULT:
+            _set_constructor_drop(slots, tokens, i)
+        i = i - 1
+    if ok == 0:
+        _set_constructor_drop(slots, tokens, _SET_BINARY_RESULT)
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    token: int = load_i64(tokens, _SET_BINARY_RESULT * _SET_BINARY_SLOT_BYTES)
+    if token >= 0 and pcc_gc_foreign_lease_release(output, token) < 0:
+        pcc_platform_abort()
+        return null()
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(output)

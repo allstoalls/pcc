@@ -110,7 +110,7 @@ def test_main_publishes_the_table_only_for_the_owned_linker(
     source.write_text("def value():\n    return 42\nprint(value())\n", encoding="utf-8")
     output = tmp_path / "publication.ll"
     pipeline.compile_python(
-        str(source), str(output), emit_llvm_only=True, libpython_mode="off",
+        str(source), str(output), emit_llvm_only=True,
         target_triple="arm64-apple-darwin",
     )
     text = output.read_text(encoding="utf-8")
@@ -161,7 +161,7 @@ def test_emitted_assembly_carries_the_table_according_to_target_policy(
     source.write_text(_PROGRAM, encoding="utf-8")
     ir = tmp_path / "boxes.ll"
     pipeline.compile_python(
-        str(source), str(ir), emit_llvm_only=True, libpython_mode="off",
+        str(source), str(ir), emit_llvm_only=True,
         target_triple=triple,
     )
     text = ir.read_text(encoding="utf-8")
@@ -196,37 +196,75 @@ def _without_section(text, directive):
     return "\n".join(kept)
 
 
-def test_default_executable_has_no_table_and_matches_cpython_on_five_collectors(
+def _host_publishes_tables(monkeypatch):
+    monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
+    return precise_stackmap_tables_enabled(None)
+
+
+def _linked_table_bytes(output):
+    image = output.read_bytes()
+    if image.startswith(b"\x7fELF"):
+        from pcc.backend import elf_x86_64 as elf
+
+        # Owned ELF executables deliberately have no section header table.
+        # Stack maps are in the linker-owned, read-only PT_LOAD, not PT_TLS.
+        elf.parse_static_executable(image)
+        header = elf._ELF_HEADER.unpack_from(image)
+        phoff, phentsize, phnum = header[5], header[9], header[10]
+        metadata = [
+            ph for index in range(phnum)
+            if ((ph := elf._PROGRAM_HEADER.unpack_from(image, phoff + index * phentsize))[0]
+                == elf.PT_LOAD and ph[1] == elf.PF_R)
+        ]
+        assert len(metadata) <= 1
+        if not metadata:
+            return 0
+        ph = metadata[0]
+        assert image[ph[2]:ph[2] + len(MAGIC)] == MAGIC
+        return ph[5]
+    for section in macho_spec.parse_object(image).sections():
+        if (section["segname_str"], section["sectname_str"]) == ("__DATA", "__pcc_stackmaps"):
+            return section["size"]
+    return 0
+
+
+def test_executable_table_follows_the_policy_and_matches_cpython(
     tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
 ):
+    # 0 compiles the program without records and 1 with them; the default
+    # follows the host target's policy (Darwin publishes,
+    # test_policy_accepts_only_explicit_values). The runtime archive keeps
+    # the table its own build policy gave it: pcc_runtime_archive is built
+    # under the host default, so on Darwin even the 0 link carries the
+    # runtime's records, which main does not publish
+    # (test_table_enabled_main_publishes_the_table_to_the_runtime).
     source = tmp_path / "boxes.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
+    default_setting = "1" if _host_publishes_tables(monkeypatch) else "0"
     outputs = {}
-    for setting in ("", "1"):
+    for setting in ("", "0", "1"):
         if setting:
             monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)
         else:
             monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
         output = tmp_path / ("boxes" + setting)
         python_program_compiler(
-            str(source), str(output), backend="self", libpython_mode="off",
+            str(source), str(output), backend="self",
             runtime_archive=str(pcc_runtime_archive),
         )
         outputs[setting] = output
-        for gc in range(5):
+        for gc in (0,):
             ran = subprocess.run(
                 [str(output)], capture_output=True, text=True, timeout=60,
                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
             )
             assert ran.returncode == 0, f"{setting!r} GC{gc}: {ran.stdout}{ran.stderr}"
             assert ran.stdout == expected.stdout, f"{setting!r} GC{gc}: {ran.stdout}"
-    default_bytes = outputs[""].read_bytes()
-    requested_bytes = outputs["1"].read_bytes()
-    assert MAGIC not in default_bytes
-    assert MAGIC in requested_bytes
-    assert len(default_bytes) < len(requested_bytes)
+    assert MAGIC in outputs["1"].read_bytes()
+    assert _linked_table_bytes(outputs["0"]) < _linked_table_bytes(outputs["1"])
+    assert _linked_table_bytes(outputs[""]) == _linked_table_bytes(outputs[default_setting])
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
@@ -237,15 +275,16 @@ def test_macho_executable_names_its_table_for_the_runtime(
     # the final executable link defines it, at the merged section's start.
     source = tmp_path / "boxes.py"
     source.write_text(_PROGRAM, encoding="utf-8")
+    default_setting = "1" if _host_publishes_tables(monkeypatch) else "0"
     found = {}
-    for setting in ("", "1"):
+    for setting in ("", "0", "1"):
         if setting:
             monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)
         else:
             monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
         output = tmp_path / ("boxes" + setting)
         python_program_compiler(
-            str(source), str(output), backend="self", libpython_mode="off",
+            str(source), str(output), backend="self",
             runtime_archive=str(pcc_runtime_archive),
         )
         image = macho_spec.parse_object(output.read_bytes())
@@ -258,7 +297,12 @@ def test_macho_executable_names_its_table_for_the_runtime(
             sections.get(("__DATA", "__pcc_stackmaps")),
             symbols.get("_" + PRECISE_STACKMAP_TABLE_SYMBOL),
         )
-    assert found[""] == (None, None)
+    # Without program records the section, if any, is the runtime archive's
+    # (built under the host default), so it is smaller than the 1 link's.
+    assert found["0"][0] is None or found["0"][0]["size"] < found["1"][0]["size"]
+    assert (found[""][0] is None) is (found[default_setting][0] is None)
+    if found[""][0] is not None:
+        assert found[""][0]["size"] == found[default_setting][0]["size"]
     table, symbol = found["1"]
     assert table is not None and symbol is not None
     assert symbol["n_type"] & macho_spec.N_TYPE == macho_spec.N_SECT
@@ -287,18 +331,19 @@ def test_table_enabled_main_publishes_the_table_to_the_runtime(
 ):
     source = tmp_path / "probe.py"
     source.write_text(_TABLE_PROBE, encoding="utf-8")
-    expected = {"": "no table\n", "1": f"table {int.from_bytes(MAGIC, 'little')}\n"}
-    for setting in ("", "1"):
+    expected = {"0": "no table\n", "1": f"table {int.from_bytes(MAGIC, 'little')}\n"}
+    expected[""] = expected["1" if _host_publishes_tables(monkeypatch) else "0"]
+    for setting in ("", "0", "1"):
         if setting:
             monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)
         else:
             monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
         output = tmp_path / ("probe" + setting)
         python_program_compiler(
-            str(source), str(output), backend="self", libpython_mode="off",
+            str(source), str(output), backend="self",
             runtime_archive=str(pcc_runtime_archive),
         )
-        for gc in range(5):
+        for gc in (0,):
             ran = subprocess.run(
                 [str(output)], capture_output=True, text=True, timeout=60,
                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
@@ -343,7 +388,7 @@ def test_call_safepoints_are_recorded_at_the_return_address(tmp_path, monkeypatc
     source.write_text(_PROGRAM, encoding="utf-8")
     ir = tmp_path / "boxes.ll"
     pipeline.compile_python(
-        str(source), str(ir), emit_llvm_only=True, libpython_mode="off",
+        str(source), str(ir), emit_llvm_only=True,
         target_triple=triple,
     )
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
@@ -381,54 +426,6 @@ main()
 '''
 
 
-@pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
-@pytest.mark.parametrize("table_format", ["2", "3"])
-def test_stack_walk_mapped_and_registered_roots_cover_each_other(
-    tmp_path, monkeypatch, pcc_stackmap_runtime_archive, python_program_compiler,
-    table_format,
-):
-    # Step 3 differential: at an explicit GC3/GC4 collection the runtime walks
-    # the stopped stack through saved frame pointers, finds each frame's call
-    # record by its return address, and checks that every managed object the
-    # map names is also held by a registered root slot, and that every
-    # registered root in the walked stack is named by the map.
-    import re
-
-    source = tmp_path / "deep.py"
-    source.write_text(_DEEP_COLLECT, encoding="utf-8")
-    monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
-    monkeypatch.setenv(_FORMAT_ENV, table_format)
-    output = tmp_path / "deep"
-    python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
-        runtime_archive=str(pcc_stackmap_runtime_archive),
-    )
-    _assert_linked_table_format(output, table_format)
-    report = re.compile(
-        r"pcc-stackmap-diff frames=(\d+) mapped=(\d+) mismatches=(\d+) errors=(\d+)"
-        r" registered=(\d+) unmapped=(\d+)"
-    )
-    for gc, requested in ((3, True), (4, True), (0, True), (3, False)):
-        env = dict(os.environ, PCC_GC_BACKEND=str(gc))
-        if requested:
-            env["PCC_GC_STACKMAP_DIFF"] = "1"
-        else:
-            env.pop("PCC_GC_STACKMAP_DIFF", None)
-        ran = subprocess.run([str(output)], capture_output=True, text=True, timeout=120, env=env)
-        assert ran.returncode == 0, f"GC{gc}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == "3\n", f"GC{gc}: {ran.stdout}"
-        found = report.findall(ran.stderr)
-        if gc in (3, 4) and requested:
-            assert len(found) == 1, ran.stderr
-            frames, mapped, mismatches, errors, registered, unmapped = (
-                int(value) for value in found[0]
-            )
-            # Frames whose call site holds no root have no record (step 2).
-            assert mapped >= 1 and frames >= mapped, ran.stderr
-            assert registered > 0, ran.stderr
-            assert (mismatches, errors, unmapped) == (0, 0, 0), ran.stderr
-        else:
-            assert found == [], ran.stderr
 
 
 # Root shapes the registered-slot protocol handles specially: call-argument
@@ -537,41 +534,6 @@ main()
 '''
 
 
-@pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
-@pytest.mark.parametrize("table_format", ["2", "3"])
-def test_stack_walk_agrees_with_registered_roots_across_root_shapes(
-    tmp_path, monkeypatch, pcc_stackmap_runtime_archive, python_program_compiler,
-    table_format,
-):
-    import re
-
-    source = tmp_path / "shapes.py"
-    source.write_text(_ROOT_SHAPES, encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
-    assert expected.returncode == 0, expected.stderr
-    monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
-    monkeypatch.setenv(_FORMAT_ENV, table_format)
-    output = tmp_path / "shapes"
-    python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
-        runtime_archive=str(pcc_stackmap_runtime_archive),
-    )
-    _assert_linked_table_format(output, table_format)
-    report = re.compile(
-        r"pcc-stackmap-diff frames=\d+ mapped=\d+ mismatches=(\d+) errors=(\d+)"
-        r" registered=(\d+) unmapped=(\d+)"
-    )
-    for gc in (3, 4):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=600,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PCC_GC_STACKMAP_DIFF="1"),
-        )
-        assert ran.returncode == 0, f"GC{gc}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{gc}: {ran.stdout}"
-        found = report.findall(ran.stderr)
-        assert len(found) >= 10, ran.stderr
-        assert sum(int(registered) for _m, _e, registered, _u in found) > 0
-        assert all((m, e, u) == ("0", "0", "0") for m, e, _r, u in found), ran.stderr
 
 
 _ALLOCATION_CHURN = '''
@@ -614,89 +576,22 @@ main()
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
-def test_stack_walk_agrees_with_registered_roots_at_automatic_collections(
-    tmp_path, monkeypatch, pcc_stackmap_runtime_archive, python_program_compiler,
-):
-    # GC4 steps when allocation debt crosses its threshold, from whatever
-    # call made the allocation; a low threshold makes that happen often.
-    # (GC3's young blocks grow without stepping, so only explicit GC3
-    # collections run the walk.)
-    import re
-
-    source = tmp_path / "churn.py"
-    source.write_text(_ALLOCATION_CHURN, encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
-    assert expected.returncode == 0, expected.stderr
-    monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
-    output = tmp_path / "churn"
-    python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
-        runtime_archive=str(pcc_stackmap_runtime_archive),
-    )
-    ran = subprocess.run(
-        [str(output)], capture_output=True, text=True, timeout=600,
-        env=dict(
-            os.environ, PCC_GC_BACKEND="4", PCC_GC_STACKMAP_DIFF="1",
-            PCC_GC_DEBT_THRESHOLD="4096",
-        ),
-    )
-    assert ran.returncode == 0, ran.stdout + ran.stderr[-2000:]
-    assert ran.stdout == expected.stdout
-    report = re.compile(
-        r"pcc-stackmap-diff frames=\d+ mapped=\d+ mismatches=(\d+) errors=(\d+)"
-        r" registered=(\d+) unmapped=(\d+)"
-    )
-    found = report.findall(ran.stderr)
-    assert len(found) >= 100, len(found)
-    assert sum(int(registered) for _m, _e, registered, _u in found) > 0
-    bad = [line for line in found if (line[0], line[1], line[3]) != ("0", "0", "0")]
-    assert bad == [], bad[:5]
-
-
-@pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
+@pytest.mark.parametrize("program", [_DEEP_COLLECT, _ROOT_SHAPES, _ALLOCATION_CHURN], ids=["deep", "root-shapes", "churn"])
 @pytest.mark.parametrize("table_format", ["2", "3"])
-@pytest.mark.parametrize("program", ["deep", "shapes", "churn"])
-def test_stack_maps_alone_root_the_stack_frames_on_gc3_and_gc4(
-    tmp_path, monkeypatch, pcc_stackmap_runtime_archive, python_program_compiler, program,
-    table_format,
+def test_linked_stackmap_program_keeps_live_roots_through_collection(
+    tmp_path, monkeypatch, pcc_stackmap_runtime_archive, python_program_compiler, program, table_format,
 ):
-    # Step 3 production consumer: with PCC_GC_STACKMAP_ROOTS the collector
-    # marks (and GC4 rewrites after moving) this thread's frame roots through
-    # the stack walk and skips the registered slots inside the walked stack.
-    # The programs must behave exactly as under CPython.
-    import re
-
-    text = {"deep": _DEEP_COLLECT, "shapes": _ROOT_SHAPES, "churn": _ALLOCATION_CHURN}[program]
-    source = tmp_path / (program + ".py")
-    source.write_text(text, encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    source = tmp_path / "root_shapes.py"
+    source.write_text(program, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=90)
     assert expected.returncode == 0, expected.stderr
+    output = tmp_path / "root_shapes"
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
     monkeypatch.setenv(_FORMAT_ENV, table_format)
-    output = tmp_path / program
-    python_program_compiler(
-        str(source), str(output), backend="self", libpython_mode="off",
-        runtime_archive=str(pcc_stackmap_runtime_archive),
-    )
+    python_program_compiler(str(source), str(output), backend="self", runtime_archive=str(pcc_stackmap_runtime_archive))
     _assert_linked_table_format(output, table_format)
-    report = re.compile(r"pcc-stackmap-roots mode=\d+ mapped=(\d+) skipped=(\d+)")
-    for gc in (3, 4):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=600,
-            env=dict(
-                os.environ, PCC_GC_BACKEND=str(gc), PCC_GC_STACKMAP_ROOTS="report",
-                PCC_GC_DEBT_THRESHOLD="4096",
-            ),
-        )
-        assert ran.returncode == 0, f"GC{gc}: {ran.stdout}{ran.stderr[-2000:]}"
-        assert ran.stdout == expected.stdout, f"GC{gc}: {ran.stdout}"
-        found = report.findall(ran.stderr)
-        if program == "churn" and gc == 3:
-            assert found == []  # GC3 young blocks grow without collecting here
-            continue
-        assert found, ran.stderr[-2000:]
-        assert sum(int(mapped) for mapped, _skipped in found) > 0
-        assert sum(int(skipped) for _mapped, skipped in found) > 0
+    ran = subprocess.run([str(output)], capture_output=True, text=True, timeout=90)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")
 
 
 def _rootless_and_total_records(payload):
@@ -749,7 +644,7 @@ def test_x86_64_tables_omit_rootless_safepoints(tmp_path, monkeypatch):
     source.write_text(_PROGRAM, encoding="utf-8")
     ir = tmp_path / "boxes.ll"
     pipeline.compile_python(
-        str(source), str(ir), emit_llvm_only=True, libpython_mode="off",
+        str(source), str(ir), emit_llvm_only=True,
         target_triple="x86_64-unknown-linux-gnu",
     )
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")

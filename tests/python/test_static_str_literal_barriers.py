@@ -79,7 +79,6 @@ def test_str_literal_operands_emit_no_gc_protocol():
 
     typed = infer_module(parse_and_lift(PROGRAM, "lits.py", "lits"))
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(typed))
     assert "@.pystr.obj." in text
     protocol = re.findall(
@@ -96,9 +95,9 @@ def test_str_literal_operands_match_cpython_on_five_collectors(tmp_path: Path, p
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "lits"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                              capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr[-2000:]

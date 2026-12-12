@@ -12,6 +12,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import textwrap
 from types import SimpleNamespace
 
 import pytest
@@ -282,6 +283,7 @@ def test_timeout_retains_manifest_before_worker_removes_workspace(tmp_path, fron
     worker.write_text(
         "import os, shutil, signal, sys, time\n"
         "from pathlib import Path\n"
+        "time.sleep(0.7)  # Exercise startup longer than the guard budget.\n"
         "manifest = Path(sys.argv[-1])\n"
         "def stop(*args):\n"
         "    shutil.rmtree(manifest.parent)\n"
@@ -290,9 +292,70 @@ def test_timeout_retains_manifest_before_worker_removes_workspace(tmp_path, fron
         "print(os.getpid(), flush=True)\n"
         "while True: time.sleep(0.01)\n"
     )
+    # The cleanup scenario requires an installed handler, not fast interpreter
+    # startup. Keep the readiness rendezvous inside the original 8s watchdog.
+    # Only this fixture's Popen is wrapped; production guard clocks/caps remain
+    # unchanged, including startup time in the 0.6s deadline.
+    launcher = tmp_path / "ready_guard.py"
+    launcher.write_text(textwrap.dedent("""\
+        import ctypes
+        import os
+        import runpy
+        import signal
+        import subprocess
+        import sys
+        import time
+        from pathlib import Path
+
+        tool, worker, stdout = sys.argv[1:4]
+        sys.path.insert(0, str(Path(tool).parent))
+        namespace = runpy.run_path(tool)
+        original_popen = subprocess.Popen
+        # Resolve libc before fork. This single-threaded Linux fixture arms the
+        # exact worker before exec, including its interpreter-startup window.
+        libc = ctypes.CDLL(None, use_errno=True)
+        prctl = libc.prctl
+        prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+        prctl.restype = ctypes.c_int
+        PR_SET_PDEATHSIG = 1
+
+        def launch_ready_worker(argv, *args, **kwargs):
+            if argv[:2] != [sys.executable, worker]:
+                return original_popen(argv, *args, **kwargs)
+            if kwargs.get("preexec_fn") is not None:
+                raise RuntimeError("fixture worker already has preexec setup")
+            parent_pid = os.getpid()
+
+            def arm_parent_death():
+                if prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+                    os._exit(126)
+                # A parent killed before prctl cannot deliver the signal.
+                # Check after arming, so death on either side is covered.
+                if os.getppid() != parent_pid:
+                    os._exit(126)
+
+            kwargs["preexec_fn"] = arm_parent_death
+            process = original_popen(argv, *args, **kwargs)
+            deadline = time.monotonic() + 3.0
+            try:
+                while not Path(stdout).read_text().strip():
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("manifest cleanup worker did not become ready")
+                    time.sleep(0.01)
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=2)
+                raise
+            return process
+
+        subprocess.Popen = launch_ready_worker
+        raise SystemExit(namespace["main"](sys.argv[4:]))
+        """))
     result = tmp_path / "result.json"
     command = [
-        sys.executable, str(TOOL), "--result", str(result),
+        sys.executable, str(launcher), str(TOOL), str(worker), str(tmp_path / "target.stdout"),
+        "--result", str(result),
         "--samples", str(tmp_path / "samples.tsv"), "--stdout", str(tmp_path / "target.stdout"),
         "--stderr", str(tmp_path / "target.stderr"), "--cwd", str(ROOT),
         "--timeout", "0.6", "--interval", "0.02", "--max-tree-rss-bytes", str(128 * 1024 * 1024),
@@ -581,3 +644,230 @@ def test_terminal_argv_cleanup_preserves_guard_status_with_mock_processes(
     assert len(cleanup) == len(captures) == len(samples) == 1
     assert receipt["returncode"] == (0 if outcome == "COMPLETE" else -signal.SIGTERM)
     assert receipt["terminal_argv_evidence"]["status"] == ("capture_error" if capture_error else "collected")
+
+
+
+@pytest.mark.parametrize("failure", ["missing_executable", "missing_cwd"])
+def test_process_tree_sampler_launch_failure_has_terminal_receipt(
+    tool, tmp_path, monkeypatch, capsys, failure,
+):
+    result = tmp_path / "result.json"
+    marker = tmp_path / "target-ran"
+    missing = tmp_path / "does-not-exist"
+    command = [
+        sys.executable, "-c",
+        "from pathlib import Path; Path(" + repr(str(marker)) + ").touch()",
+    ]
+    cwd = tmp_path
+    if failure == "missing_executable":
+        command[0] = str(missing)
+    else:
+        cwd = missing
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("failed launch must not sample or signal an unowned child")
+
+    for name in (
+        "_process_identity", "_timed_process_table", "_terminate_owned_processes",
+    ):
+        monkeypatch.setattr(tool, name, forbidden)
+    previous_sigint = signal.getsignal(signal.SIGINT)
+    exit_code = tool.main([
+        "--result", str(result),
+        "--samples", str(tmp_path / "samples.tsv"),
+        "--stdout", str(tmp_path / "stdout"),
+        "--stderr", str(tmp_path / "stderr"),
+        "--cwd", str(cwd),
+        "--timeout", "5",
+        "--no-performance-lock",
+        "--", *command,
+    ])
+
+    assert exit_code == 2
+    assert signal.getsignal(signal.SIGINT) == previous_sigint
+    receipt = json.loads(result.read_text())
+    assert receipt["schema"] == "pcc.process_tree_sample.v1"
+    assert receipt["status"] == "SAMPLER_ERROR"
+    assert receipt["completed_at_utc"] >= receipt["started_at_utc"]
+    assert receipt["elapsed_s"] >= 0
+    assert receipt["returncode"] is None
+    assert receipt["sample_count"] == 0
+    assert receipt["command"] == command
+    assert receipt["cwd"] == str(cwd)
+    assert "FileNotFoundError" in receipt["error"]
+    assert str(missing) in receipt["error"]
+    assert "target launch failed" in capsys.readouterr().err
+    assert not marker.exists()
+    assert Path(receipt["artifacts"]["stdout"]).read_bytes() == b""
+    assert Path(receipt["artifacts"]["stderr"]).read_bytes() == b""
+    assert len(Path(receipt["artifacts"]["samples"]).read_text().splitlines()) == 1
+
+
+def _output_failure_args(tool, tmp_path):
+    return tool._parser().parse_args([
+        "--result", str(tmp_path / "result.json"),
+        "--samples", str(tmp_path / "samples.tsv"),
+        "--stdout", str(tmp_path / "stdout"),
+        "--stderr", str(tmp_path / "stderr"),
+        "--cwd", str(tmp_path), "--timeout", "5",
+        "--no-performance-lock", "--", "must-not-launch",
+    ])
+
+
+@pytest.mark.parametrize("failure", ["stdout", "stderr", "samples", "write", "flush"])
+def test_output_preparation_failure_retains_terminal_receipt(
+    tool, tmp_path, monkeypatch, failure,
+):
+    args = _output_failure_args(tool, tmp_path)
+    original_open = Path.open
+    paths = {Path(getattr(args, name)): name for name in ("stdout", "stderr", "samples")}
+    opened = []
+    original_error = OSError("injected " + failure + " failure")
+
+    class HeaderStream:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return self.stream.__exit__(*exc)
+
+        def write(self, text):
+            if failure == "write":
+                raise original_error
+            return self.stream.write(text)
+
+        def flush(self):
+            if failure == "flush":
+                raise original_error
+            return self.stream.flush()
+
+    def open_output(path, *a, **kw):
+        name = paths.get(path)
+        if name == failure:
+            raise original_error
+        stream = original_open(path, *a, **kw)
+        if name:
+            opened.append((name, stream))
+        return HeaderStream(stream) if name == "samples" else stream
+
+    def forbidden(*a, **kw):
+        pytest.fail("output setup failure must not launch, sample, or signal")
+
+    monkeypatch.setattr(Path, "open", open_output)
+    monkeypatch.setattr(tool.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(tool, "_timed_process_table", forbidden)
+    monkeypatch.setattr(tool, "_terminate_owned_processes", forbidden)
+    previous_sigint = signal.getsignal(signal.SIGINT)
+    with pytest.raises(tool.ProcessTreeSampleError, match="output preparation failed") as caught:
+        tool.run(args)
+    assert caught.value.__cause__ is original_error
+    assert signal.getsignal(signal.SIGINT) == previous_sigint
+    assert all(stream.closed for _, stream in opened)
+    receipt = json.loads(Path(args.result).read_text())
+    assert receipt["status"] == "SAMPLER_ERROR"
+    assert receipt["schema"] == "pcc.process_tree_sample.v1"
+    assert receipt["returncode"] is None and receipt["sample_count"] == 0
+    assert receipt["completed_at_utc"] >= receipt["started_at_utc"]
+    assert receipt["elapsed_s"] >= 0 and receipt["timeout_s"] == 5
+    assert receipt["error"] == "OSError: " + str(original_error)
+    assert receipt["artifacts"] == {name: getattr(args, name) for name, _ in opened}
+    if failure in paths.values():
+        assert not Path(getattr(args, failure)).exists()
+
+
+def test_output_failure_receipt_storage_failure_preserves_original_reason(
+    tool, tmp_path, monkeypatch, capsys,
+):
+    args = _output_failure_args(tool, tmp_path)
+    original_open = Path.open
+    original_persist = tool._persist
+
+    def fail_stdout(path, *a, **kw):
+        if path == Path(args.stdout):
+            raise OSError("stdout denied")
+        return original_open(path, *a, **kw)
+
+    def fail_terminal(path, payload):
+        if payload["status"] == "SAMPLER_ERROR":
+            raise OSError("receipt storage unavailable")
+        return original_persist(path, payload)
+
+    monkeypatch.setattr(Path, "open", fail_stdout)
+    monkeypatch.setattr(tool, "_persist", fail_terminal)
+    monkeypatch.setattr(tool.subprocess, "Popen", lambda *a, **kw: pytest.fail("target launch"))
+    monkeypatch.setattr(tool, "_parser", lambda: SimpleNamespace(parse_args=lambda argv: args))
+    assert tool.main([]) == 2
+    error = capsys.readouterr().err
+    assert "stdout denied" in error and "could not persist failure receipt" in error
+    assert "receipt storage unavailable" in error
+    # Failed storage leaves the last durable checkpoint; do not claim recovery.
+    assert json.loads(Path(args.result).read_text())["status"] == "RUNNING"
+
+
+@pytest.mark.parametrize("existing", ["result", "stdout", "stderr", "samples"])
+def test_output_preparation_does_not_rewrite_existing_evidence(
+    tool, tmp_path, monkeypatch, existing,
+):
+    args = _output_failure_args(tool, tmp_path)
+    path = Path(getattr(args, existing))
+    path.write_bytes(b"existing evidence\n")
+    monkeypatch.setattr(tool.subprocess, "Popen", lambda *a, **kw: pytest.fail("target launch"))
+    with pytest.raises(tool.ProcessTreeSampleError, match="refusing existing output"):
+        tool.run(args)
+    assert path.read_bytes() == b"existing evidence\n"
+    if existing != "result":
+        assert not Path(args.result).exists()
+
+
+def test_postlaunch_output_close_error_is_not_classified_as_prelaunch(
+    tool, tmp_path, monkeypatch,
+):
+    args = _output_failure_args(tool, tmp_path)
+    original_open = Path.open
+    launched, cleaned = [], []
+
+    class CloseFailure:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            return self.stream
+
+        def __exit__(self, *exc):
+            self.stream.__exit__(*exc)
+            raise OSError("post-launch close failed")
+
+    def open_output(path, *a, **kw):
+        stream = original_open(path, *a, **kw)
+        return CloseFailure(stream) if path == Path(args.stderr) else stream
+
+    child = SimpleNamespace(pid=10, returncode=None)
+
+    def launch(*a, **kw):
+        launched.append(True)
+        return child
+
+    def fail_sample(**kw):
+        raise OSError("sampling failed")
+
+    def cleanup(process, observed):
+        cleaned.append(process)
+        process.returncode = -signal.SIGTERM
+
+    monkeypatch.setattr(Path, "open", open_output)
+    monkeypatch.setattr(tool.subprocess, "Popen", launch)
+    monkeypatch.setattr(tool, "_process_identity", lambda pid: tool._ProcessIdentity(10, 1, (100, 0)))
+    monkeypatch.setattr(tool, "_timed_process_table", fail_sample)
+    monkeypatch.setattr(tool, "_capture_terminal_argv", lambda *a: ({}, {}))
+    monkeypatch.setattr(tool, "_capture_worker_manifests", lambda *a, **kw: {})
+    monkeypatch.setattr(tool, "_terminate_owned_processes", cleanup)
+    with pytest.raises(OSError, match="post-launch close failed"):
+        tool.run(args)
+    assert launched == [True] and cleaned == [child]
+    # Post-launch close failure is an unchanged boundary, not a no-child claim.
+    receipt = json.loads(Path(args.result).read_text())
+    assert receipt["status"] == "RUNNING"
+    assert "returncode" not in receipt and "completed_at_utc" not in receipt

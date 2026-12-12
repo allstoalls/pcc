@@ -1,4 +1,8 @@
-"""Publication failures must unwind the actual direct-call argument owners."""
+"""A direct call's argument owners unwind once, on the call's error edge.
+
+Publication of the result into the consumer's output slot is a store and
+cannot raise, so it has no cleanup edge of its own.
+"""
 import re
 
 import pytest
@@ -33,9 +37,7 @@ def test_publication_edges_release_arguments_once(arguments, owned_count, pinned
 
     def observe_publication(host, slot, value, **kwargs):
         if active and kwargs.get('label') == 'user call':
-            target = host._current_try_err_block()
-            publications.append((None if target is None else target.name,
-                                 active[-1], str(value)))
+            publications.append((active[-1], str(value)))
         return publish(host, slot, value, **kwargs)
 
     monkeypatch.setattr(L1CodeGen, '_call_user', observe_call)
@@ -50,20 +52,28 @@ def test_publication_edges_release_arguments_once(arguments, owned_count, pinned
         source += '    ' + statement
     body = _function(_emit(source))
     assert len(publications) == 1
-    target, arguments, returned = publications[0]
+    arguments, returned = publications[0]
     assert len(arguments) == pinned_count
     assert sum(owned for value, owned in arguments) == owned_count
-    if pinned_count:
-        cleanup = re.search(r'^' + re.escape(target) + r':\n(.*?)(?=^\S|\Z)', body, re.M | re.S)
-        assert cleanup is not None
-        assert len(re.findall(r'\bcall [^\n]*@pcc_gc_unpin\(', cleanup[1])) == pinned_count
-        assert len(re.findall(r'\bcall [^\n]*@pcc_gc_release\(', cleanup[1])) == owned_count
-        assert re.search(r'\bbr label %', cleanup[1])
-        # Acquire and release status failures both target that exact cleanup.
-        assert len(re.findall(r'label %' + re.escape(target) + r'(?=[,\s])', body)) >= 2
-    else:
-        # No argument owner or pin to unwind: no argument cleanup edge.
-        assert 'call.publication.arguments.cleanup' not in body
+    # One collector: nothing is pinned and publication has no cleanup edge.
+    assert '@pcc_gc_unpin(' not in body
+    assert 'publication.arguments.cleanup' not in body
     call = re.search(r'^\s*' + re.escape(returned) + r' = call [^\n]*@user_binding_callee\([^\n]*\)\n', body, re.M)
     assert call is not None
-    assert body[call.end():].lstrip().startswith('store ptr ' + returned + ', ptr ')
+    after = body[call.end():]
+    assert after.lstrip().startswith('store ptr ' + returned + ', ptr ')
+    # The call's error check is the next conditional branch in its block.
+    branch = re.search(r'^\s*br i1 [^\n]*', after, re.M)
+    assert branch is not None and not re.search(r'^\S', after[:branch.start()], re.M)
+    error_target = re.search(r'label %"?([-.\w]+)', branch[0]).group(1)
+    owned = [str(value) for value, is_owned in arguments if is_owned]
+    if owned:
+        assert error_target.startswith('call.err.cleanup'), branch[0]
+        cleanup = re.search(r'^' + re.escape(error_target) + r':\n(.*?)(?=^\S|\Z)', body, re.M | re.S)
+        assert cleanup is not None
+        assert len(re.findall(r'\bcall [^\n]*@pcc_gc_release\(', cleanup[1])) == owned_count
+        for value in owned:
+            assert cleanup[1].count('@pcc_gc_release(ptr ' + value + ')') == 1, value
+    else:
+        # No argument owner to unwind: no argument cleanup edge.
+        assert not error_target.startswith('call.err.cleanup'), branch[0]

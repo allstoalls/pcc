@@ -80,9 +80,13 @@ except BaseException as exc:
 # as GC backend, runtime archive, worker count, profiling, IR passes, and native
 # object-emitter policy intentionally remain outside this pre-pass key.
 _CODEGEN_ENV_NAMES = (
+    "PCC_VECTOR_VALUES",
+    "PCC_VECTOR_BORROWED_ROOTS",
     "PCC_DISABLE_BULK_GENERATOR_FRAME_INIT",
     "PCC_INLINE_GENERATOR_FRAMES",
     "PCC_GENERATOR_FIRST_ENTRY_INIT",
+    "PCC_GENERATOR_SHARED_EXIT",
+    "PCC_GENERATOR_SHARED_FRAME_SAVE",
     "PCC_KNOWN_OBJECT_REFS",
     "PCC_KNOWN_ROOT_STORES",
     "PCC_FAST_COMPLETED_CONTINUATIONS",
@@ -107,6 +111,7 @@ _CODEGEN_ENV_NAMES = (
 
 
 _CACHE_HELPER_CODE = r"""
+import errno
 import hashlib
 import json
 import os
@@ -138,8 +143,8 @@ def parse_plan_input(path):
     pos += 1
     identity, platform, machine, compiler_path = lines[pos:pos + 4]
     pos += 4
-    entry, libpython_mode, scaffold = lines[pos:pos + 3]
-    pos += 3
+    entry, scaffold = lines[pos:pos + 2]
+    pos += 2
     sibling_count = int(lines[pos]); pos += 1
     siblings = lines[pos:pos + sibling_count]; pos += sibling_count
     env_count = int(lines[pos]); pos += 1
@@ -168,7 +173,6 @@ def parse_plan_input(path):
         "compiler_sha256": sha256_file(compiler_path),
         "entry_module": entry,
         "sibling_inits": siblings,
-        "libpython_mode": libpython_mode,
         "ir_scaffold_mode": scaffold,
         "codegen_environment": environment,
         "sources": sources,
@@ -287,7 +291,6 @@ if mode == "plan":
             "codegen_environment": material["codegen_environment"],
             "entry_module": material["entry_module"],
             "ir_scaffold_mode": material["ir_scaffold_mode"],
-            "libpython_mode": material["libpython_mode"],
             "sibling_inits": material["sibling_inits"],
         }
         options_digest = hashlib.sha256(
@@ -403,8 +406,19 @@ elif mode == "publish":
             os.makedirs(parent, exist_ok=True)
             os.mkdir(temporary)
             target_bundle = os.path.join(temporary, "ir.bundle")
-            os.replace(bundle_path, target_bundle)
+            source_sha256 = None
+            try:
+                os.replace(bundle_path, target_bundle)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                # The input scratch file may live on a different filesystem.
+                # Copy into unpublished staging; the final rename stays atomic.
+                source_sha256 = sha256_file(bundle_path)
+                shutil.copy2(bundle_path, target_bundle)
             manifest["bundle_sha256"] = sha256_file(target_bundle)
+            if source_sha256 is not None and manifest["bundle_sha256"] != source_sha256:
+                raise ValueError("frontend cache bundle copy checksum mismatch")
             with open(os.path.join(temporary, "manifest.json"), "w", encoding="utf-8") as stream:
                 json.dump(manifest, stream, sort_keys=True, separators=(",", ":"))
                 stream.write("\n")
@@ -570,7 +584,6 @@ def plan_python_frontend_ir_cache(
     host_python: str,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     source_root: str = "",
 ):
@@ -590,7 +603,6 @@ def plan_python_frontend_ir_cache(
             stream.write(_safe_field(_machine_name()) + "\n")
             stream.write(_safe_field(os.path.abspath(compiler_executable)) + "\n")
             stream.write(_safe_field(entry_module) + "\n")
-            stream.write(_safe_field(libpython_mode) + "\n")
             stream.write(_safe_field(ir_scaffold_mode) + "\n")
             stream.write(str(len(sibling_inits)) + "\n")
             for name in sibling_inits:

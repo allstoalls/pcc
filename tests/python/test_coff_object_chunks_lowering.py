@@ -65,7 +65,6 @@ def test_coff_chunks_lower_to_owned_join_and_list_operations(tmp_path, monkeypat
         external = {name: value for name, value in exports.items() if name != module.name}
         typed = infer_module(module, external_exports=external, derived_class_map=derived)
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         codegen._sibling_module_inits = tuple(external)

@@ -3,6 +3,21 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.ir_function_body import function_body
+
+
+def _emit_units(ir_text: str) -> str:
+    """Assemble each translation unit of an emit-llvm concatenation.
+
+    Internal names such as frame maps repeat across units with different
+    values, so the concatenation is not one module.
+    """
+    from pcc.backend.self_backend_dispatch import emit_self_asm
+
+    units = re.split(r"^; ---- module: [^\n]+ ----\n", ir_text, flags=re.M)[1:]
+    assert units
+    return "\n".join(emit_self_asm(unit) for unit in units)
+
 
 def test_cross_module_valueclass_method_keeps_direct_aggregate_abi(tmp_path) -> None:
     from pcc.frontends.python.pipeline import compile_python_multi
@@ -54,7 +69,6 @@ def pick(source: Source) -> int:
         entry_module="consumer",
         module_names=["consumer", "provider"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -66,9 +80,7 @@ def pick(source: Source) -> int:
         rf"define external {aggregate} @user_provider_Source_read\(",
         ir_text,
     )
-    pick_start = ir_text.index("@user_consumer_pick")
-    pick_end = ir_text.index("\n}", pick_start)
-    pick_ir = ir_text[pick_start:pick_end]
+    pick_ir = function_body(ir_text, "user_consumer_pick")
     assert re.search(
         rf"call {aggregate} \(ptr\) @user_provider_Source_read\(",
         pick_ir,
@@ -90,9 +102,7 @@ def pick(source: Source) -> int:
     assert "@py_obj_call" not in holder_ir
     assert "@py_valuebox_new" not in holder_ir
 
-    from pcc.backend.self_backend_dispatch import emit_self_asm
-
-    assembly = emit_self_asm(ir_text)
+    assembly = _emit_units(ir_text)
     assert "_user_provider_Source_read:" in assembly
     assert "_user_consumer_Holder_read:" in assembly
 
@@ -146,7 +156,6 @@ def pick(source: Source) -> int:
         entry_module="consumer",
         module_names=["consumer", "provider", "records"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -158,9 +167,7 @@ def pick(source: Source) -> int:
         rf"define external {aggregate} @user_provider_Source_read\(",
         ir_text,
     )
-    pick_start = ir_text.index("@user_consumer_pick")
-    pick_end = ir_text.index("\n}", pick_start)
-    pick_ir = ir_text[pick_start:pick_end]
+    pick_ir = function_body(ir_text, "user_consumer_pick")
     assert re.search(
         rf"call {aggregate} \(ptr\) @user_provider_Source_read\(",
         pick_ir,
@@ -214,7 +221,6 @@ def use_span() -> int:
         entry_module="pcc.backend.consumer",
         module_names=["pcc.backend.consumer", "pcc.backend.records"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -229,17 +235,13 @@ def use_span() -> int:
         rf"define external ptr @user_pcc_backend_consumer_read_span\({aggregate} %span, ptr %index\)",
         ir_text,
     ), ir_text
-    read_start = ir_text.index("@user_pcc_backend_consumer_read_span")
-    read_end = ir_text.index("\n}", read_start)
-    read_ir = ir_text[read_start:read_end]
+    read_ir = function_body(ir_text, "user_pcc_backend_consumer_read_span")
     assert re.search(
         rf"call i64 \({aggregate}, i64\) "
         rf"@user_pcc_backend_records_Triple_get_unchecked\({aggregate}",
         read_ir,
     ), read_ir
-    use_start = ir_text.index("@user_pcc_backend_consumer_use_span")
-    use_end = ir_text.index("\n}", use_start)
-    use_ir = ir_text[use_start:use_end]
+    use_ir = function_body(ir_text, "user_pcc_backend_consumer_use_span")
     assert re.search(
         rf"call ptr \({aggregate}, ptr\) @user_pcc_backend_consumer_read_span\({aggregate}",
         use_ir,
@@ -248,9 +250,7 @@ def use_span() -> int:
     assert "@py_instance_new" not in use_ir
     assert "@py_valuebox_get_field" not in use_ir
 
-    from pcc.backend.self_backend_dispatch import emit_self_asm
-
-    assembly = emit_self_asm(ir_text)
+    assembly = _emit_units(ir_text)
     assert "_user_pcc_backend_consumer_read_span:" in assembly
 
 
@@ -305,7 +305,6 @@ def pick(source: Source) -> int:
         entry_module="pkg.consumer",
         module_names=["pkg.consumer", "pkg.provider", "pkg.records"],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -317,9 +316,7 @@ def pick(source: Source) -> int:
         rf"define external {aggregate} @user_pkg_provider_Source_read\(",
         ir_text,
     )
-    pick_start = ir_text.index("@user_pkg_consumer_pick")
-    pick_end = ir_text.index("\n}", pick_start)
-    pick_ir = ir_text[pick_start:pick_end]
+    pick_ir = function_body(ir_text, "user_pkg_consumer_pick")
     assert re.search(
         rf"call {aggregate} \(ptr\) @user_pkg_provider_Source_read\(",
         pick_ir,
@@ -393,7 +390,6 @@ def build_reload(holder: Holder, target: str) -> Reload:
             "pcc.unsafe",
         ],
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -403,5 +399,18 @@ def build_reload(holder: Holder, target: str) -> Reload:
 
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
-    assembly = emit_self_asm(ir_text)
-    assert "_user_pcc_backend_repro_consumer_build_reload:" in assembly
+    # --emit-llvm-only writes a diagnostic concatenation of translation
+    # units, not a link-resolved module. Internal globals (notably each
+    # module's frame-map constants) are allowed to share names across units.
+    # Emit every actual unit independently, as the real object pipeline does.
+    sections = re.split(r"^; ---- module: ([^\n]+) ----\n", ir_text, flags=re.M)
+    names = sections[1::2]
+    modules = dict(zip(names, sections[2::2]))
+    assert len(modules) == len(names)
+    assert {"pcc.backend.repro_consumer", "pcc.backend.self_backend_value_arena",
+            "pcc.unsafe"} <= modules.keys()
+    for module_name, module_ir in modules.items():
+        assembly = emit_self_asm(module_ir)
+        assert assembly
+        if module_name == "pcc.backend.repro_consumer":
+            assert "_user_pcc_backend_repro_consumer_build_reload:" in assembly

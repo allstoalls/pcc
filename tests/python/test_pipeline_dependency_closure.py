@@ -7,7 +7,7 @@ def test_pipeline_dependency_closure_facade_has_single_function_owners():
     from pcc.frontends.python import pipeline_dependency_closure as closure
 
     for name in (
-        "_validate_package_site_no_libpython_abi",
+        "_validate_package_site_native_abi",
         "_top_level_import_targets",
         "_package_import_targets",
         "_collect_relative_module_closure",
@@ -48,3 +48,161 @@ def test_import_classification_uses_shared_policy_tables():
         _classify_python_import("myapp.worker", native_modules={"myapp.worker"})
         == "native_user_module"
     )
+
+
+def test_owned_full_body_bulk_mask_is_exact_on_source_line_boundaries():
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    def legacy(masked):
+        return "".join(line.replace(":", "\n").replace(";", "\n") + "\n"
+                       for line in masked.splitlines())
+
+    cases = ["", "\n", "\n\n", "import a", "import a\n", "import a\r\n",
+             "import a\rfrom b import c", "if True: import a; import b",
+             "def f():\n    import hidden\nclass C:\n    import eager",
+             "text = \"colon:semicolon;import ghost\" # import comment",
+             "text = '''unterminated\nimport ghost", "from pkg import (a,\n b",
+             "bad = \"unterminated", "from p import a;# comment:ignored"]
+    for sep in ("\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+        cases.append("if True: import a" + sep + "from b import c;" + sep)
+    for source in cases:
+        masked = closure._source_import_discovery_text(
+            closure._without_inactive_runtime_imports(source))
+        assert not masked or masked.endswith("\n")
+        assert closure._absolute_import_scan_source(masked, True, True) == legacy(masked)
+        assert closure._absolute_import_scan_source(masked, True, False) == legacy(masked)
+
+
+def test_absolute_discovery_bulk_only_owned_full_body_and_observers_keep_order(monkeypatch):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    calls = []
+    original_scan = closure._absolute_import_scan_source
+    original_direct = closure._iter_source_import_specs
+    original_from = closure._iter_source_import_from_specs
+
+    def scan(masked, include_bodies, canonical):
+        calls.append(("scan", include_bodies, canonical))
+        return original_scan(masked, include_bodies, canonical)
+
+    def direct(source, *, top_level_only):
+        calls.append(("direct", source, top_level_only))
+        return original_direct(source, top_level_only=top_level_only)
+
+    def from_specs(source, *, top_level_only):
+        calls.append(("from", source, top_level_only))
+        return original_from(source, top_level_only=top_level_only)
+
+    monkeypatch.setattr(closure, "_absolute_import_scan_source", scan)
+    monkeypatch.setattr(closure, "_iter_source_import_specs", direct)
+    monkeypatch.setattr(closure, "_iter_source_import_from_specs", from_specs)
+    source = "import first; from package import child\ndef f():\n    import deferred\n"
+    eager, lazy = closure._source_absolute_import_discovery_pair(source)
+    assert eager == ["first", "package", "package.child"]
+    assert lazy == ["first", "deferred", "package", "package.child"]
+    assert [call[0] for call in calls] == ["scan", "direct", "from", "scan", "direct", "from"]
+    assert calls[0] == ("scan", False, False)
+    assert calls[3] == ("scan", True, True)
+    assert calls[1][1:] == calls[2][1:] and calls[4][1:] == calls[5][1:]
+    calls.clear()
+
+    # A substituted mask may contain noncanonical line endings or no final LF.
+    # Preserve the actual historical scan text and reader order in that case.
+    custom_mask = "import custom\r\nfrom changed import x;import last"
+    monkeypatch.setattr(closure, "_source_import_discovery_text", lambda source: custom_mask)
+    got = closure._source_absolute_imports_for_discovery(source, include_function_bodies=True)
+    old_scan = "".join(line.replace(":", "\n").replace(";", "\n") + "\n"
+                       for line in custom_mask.splitlines())
+    assert got == ["custom", "last", "changed", "changed.x"]
+    assert calls == [("scan", True, False), ("direct", old_scan, False), ("from", old_scan, False)]
+
+
+def test_ir_scaffold_link_provider_is_only_added_for_linked_closures():
+    """pipeline.py and codegen modules emit user_pcc_ir_ir_* calls, so a
+    linked closure needs pcc.ir.ir as their link provider.  A per-module
+    request (emit-only, not auto-closed) does not link: adding the provider
+    there made pipeline.py a two-source compile, which --python-library
+    rejects ("python_library mode only supports a single Python source")."""
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline
+    from pcc.frontends.python.pipeline_dependency_closure import _filter_ir_scaffold_closure
+
+    root = Path(pipeline.__file__).resolve().parents[3]
+    source = str(root / "pcc/frontends/python/pipeline.py")
+    module = "pcc.frontends.python.pipeline"
+    linked = _filter_ir_scaffold_closure([source], [module], ir_scaffold_mode="on")
+    assert linked[1] == [module, "pcc.ir.ir"]
+    per_module = _filter_ir_scaffold_closure(
+        [source], [module], ir_scaffold_mode="on", link_providers=False,
+    )
+    assert per_module == ([source], [module])
+    # The compat scaffold is still replaced by its provider, not kept.
+    compat = str(root / "pcc/ir/compat.py")
+    replaced = _filter_ir_scaffold_closure(
+        [compat], ["pcc.ir.compat"], ir_scaffold_mode="on", link_providers=False,
+    )
+    assert replaced[1] == ["pcc.ir.ir"]
+
+
+def test_python_library_emit_request_for_pipeline_is_one_source():
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline
+
+    root = Path(pipeline.__file__).resolve().parents[3]
+    source = str(root / "pcc/frontends/python/pipeline.py")
+    module = pipeline._module_name_from_src(source)
+    sources, modules, recursive = pipeline._prepare_single_source_compile_closure(
+        source, module, emit_llvm_only=True, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=True,
+    )
+    assert (sources, modules, recursive) == ([source], [module], False)
+    # An executable build still closes over the provider.
+    sources, modules, _recursive = pipeline._prepare_single_source_compile_closure(
+        source, module, emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    assert "pcc.ir.ir" in modules
+
+
+def test_program_outside_the_pcc_tree_gets_the_ir_scaffold_provider(tmp_path):
+    """A program elsewhere resolves pcc.ir.compat from the pcc tree, as a
+    program inside it does. Its ON-mode closure held only the program, so
+    the link failed on every user_pcc_ir_ir_* call."""
+    from pcc.frontends.python import pipeline
+
+    program = tmp_path / "builds_ir.py"
+    program.write_text(
+        "from pcc.ir.compat import ir\n"
+        "print(ir.IntType(64))\n",
+        encoding="utf-8",
+    )
+    source = str(program)
+
+    def closure(mode, emit_llvm_only=False):
+        return pipeline._prepare_single_source_compile_closure(
+            source, "__main__", emit_llvm_only=emit_llvm_only,
+            ir_scaffold_mode=mode, recursive_stdlib=False, python_library=False,
+        )[1]
+
+    on = closure("on")
+    assert on[0] == "builds_ir"
+    assert "pcc.ir.ir" in on
+    # The provider's own imports come with it, as they do inside the tree.
+    assert "pcc.ir.direct_indexed_kernel" in on
+    assert "pcc.ir.compat" not in on
+    # OFF mode compiles the interface itself, like a program inside the tree.
+    off = closure("off")
+    assert "pcc.ir.compat" in off
+    assert "pcc.ir.ir" in off
+    # An emit-only request is not closed over its imports.
+    assert closure("on", emit_llvm_only=True) == ["__main__"]
+    # No other pcc module is admitted through this route.
+    other = tmp_path / "imports_compiler.py"
+    other.write_text("from pcc.kernel_ir import ir_types\n", encoding="utf-8")
+    left_out = pipeline._prepare_single_source_compile_closure(
+        str(other), "__main__", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )[1]
+    assert left_out == ["imports_compiler"]

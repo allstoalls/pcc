@@ -354,7 +354,6 @@ def test_native_ir_omits_optional_host_event_callback():
 '''
     module = infer_module(parse_and_lift(source, "phase_boundary.py", "phase_boundary"))
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    generator._strict_no_libpython = True
     result = str(generator.generate())
     assert "unavailable_host_adapter" not in result
     definition = re.search(r"^define[^\n]*@user_phase_boundary_run\([^\n]*\) \{", result, re.MULTILINE)
@@ -1374,7 +1373,6 @@ def test_staged_native_ir_prunes_window_cleanup_and_exception_adapters():
 '''
     module = infer_module(parse_and_lift(source, "row_boundary.py", "row_boundary"))
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    generator._strict_no_libpython = True
     result = str(generator.generate())
     assert "unavailable_row_store" not in result
     # Unused alloca debug names may survive pruning; no host call may.

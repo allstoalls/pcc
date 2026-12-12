@@ -56,6 +56,7 @@ class FileRuntime(Runtime):
             'pcc_platform_abort':lambda:pytest.fail('owned runtime aborted'),
             'pcc_gc_alloc':self.alloc_object,
             'pcc_gc_root_copy_borrowed_lease':self.copy_lease,
+            'pcc_gc_root_copy_borrowed':self.root_copy,
             'pcc_gc_foreign_lease_acquire':self.acquire,
             'py_bool_from_bit':lambda bit:self.true if bit else self.false,
             'py_text_codec_id':lambda obj:0 if obj.value.lower() in ('utf-8','utf8') else 1,
@@ -102,6 +103,10 @@ class FileRuntime(Runtime):
             'pcc_capi_is_cext_type_tag':lambda tag:0,
             'pcc_gc_note_slot_write_barrier':lambda *args:None,
             'py_runtime_error_if_unset':self.error_if_unset,
+            # The index protocol's TypeErrors name the operand types
+            # (py_obj_ops_dispatch).
+            'py_raise_type_named_error':self.type_named_error,
+            'py_raise_conversion_result_error':self.conversion_result_error,
         })
         self.load_selected(ROOT/'pcc/runtime/py/py_int_core.py',
             {'_bigint_i64_clamped','py_int_value_i64','_load_u32'})
@@ -111,6 +116,15 @@ class FileRuntime(Runtime):
             {'_index_slot_error','_index_slot_open','_index_slot_copy','_index_slot_adopt',
              '_index_slot_close','_index_slot_dispatch','_index_slot_checked',
              'py_index_i64_checked_slots'}, ('_INDEX_',))
+
+    def type_name(self, value):
+        return self.ns['py_obj_type_name'](value).value
+
+    def type_named_error(self, prefix, value, suffix):
+        self.error=Obj('exception',(3,self.raw(prefix).decode()+self.type_name(value)+self.raw(suffix).decode()))
+
+    def conversion_result_error(self, receiver, message, result):
+        self.error=Obj('exception',(3,self.type_name(receiver)+self.raw(message).decode()+self.type_name(result)))
 
     def error_if_unset(self, context, message):
         if self.error is None:self.error=Obj('exception',(7,self.raw(message).decode()))

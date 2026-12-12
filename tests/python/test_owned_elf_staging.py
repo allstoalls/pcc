@@ -718,3 +718,31 @@ def test_staged_publication_rejects_source_aliases(tmp_path, destination):
                                   objects=[str(obj)], archives=[str(archive)])
     assert obj.read_bytes() == original
     assert archive.read_bytes() == archive_bytes
+
+
+def test_deferred_elf_link_phase_receipt_keeps_the_real_image(tmp_path, monkeypatch, capsys):
+    from pcc.backend.owned_link_driver import main
+
+    object_path = tmp_path / "input.pco"
+    object_path.write_bytes(elf.emit_relocatable(_exit_42_object()))
+    manifest = tmp_path / "manifest"
+    manifest.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(object_path) + "\n")
+    args = ["pcc-owned-link", "--target", TARGET, "--internal-input-manifest", str(manifest)]
+    monkeypatch.delenv("PCC_STAGE2_LINK_PHASE_TIMING", raising=False)
+    control = tmp_path / "control"
+    main(args + ["--out", str(control)])
+    assert "pcc coarse phase" not in capsys.readouterr().err
+    observed = tmp_path / "observed"
+    monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING", "1")
+    main(args + ["--out", str(observed)])
+    assert observed.read_bytes() == control.read_bytes()
+    rows = [dict(part.split("=", 1) for part in line.split() if "=" in part)
+            for line in capsys.readouterr().err.splitlines()
+            if line.startswith("pcc coarse phase scope=coordinator")]
+    assert rows[0]["phase"] == rows[-1]["phase"] == "artifact_link"
+    assert rows[0]["event"] == "begin" and rows[-1]["event"] == "complete"
+    assert {row["phase"] for row in rows if row["event"] == "complete"} >= {
+        "elf_stage_inputs", "elf_link_image", "elf_image_resolve_relocate",
+        "elf_verify_inputs", "elf_write_image", "artifact_link",
+    }
+    assert all(row["clock_ok"] == "1" and row["gc_available"] == "0" for row in rows)

@@ -189,12 +189,30 @@ def render_print_branch(memory, error, source=ROOT):
             raw = bytes(memory.read(value, offset + index) for index in range(count))
         output.append(raw)
         return len(raw)
-    namespace.update(load_i64=read_i64, write=write,
+    # _format runs here outside a print call, so no print buffer is
+    # installed (pcc_tls_print_buffer is null) and text goes straight to
+    # write(). A branch that renders through a callback detaches and
+    # restores the buffer around it (_print_buffer_release/_reacquire).
+    print_buffer = {'pcc_tls_print_buffer': None}
+    load_global = namespace['global_load_ptr']
+    def global_load_ptr(name):
+        return print_buffer[name] if name in print_buffer else load_global(name)
+    def global_store_ptr(name, value):
+        assert name in print_buffer, name
+        print_buffer[name] = value
+    def ptr_add(value, offset):
+        # _write_fd_all offsets a pointer that is already an interior one.
+        if isinstance(value, tuple):
+            return value[0], value[1] + offset
+        return value, offset
+    namespace.update(load_i64=read_i64, write=write, ptr_add=ptr_add,
+                     global_load_ptr=global_load_ptr, global_store_ptr=global_store_ptr,
                      py_int_value_i64=lambda value: value,
                      py_obj_str=memory.stubs['py_obj_str'])
     bodies(source / 'pcc/runtime/py/py_print_fmt.py', namespace,
            names={'_format', '_format_str', '_format_int', '_write_i64', '_write_lit'})
     namespace['_format'](error)
+    assert print_buffer['pcc_tls_print_buffer'] is None
     return b''.join(output).decode()
 
 

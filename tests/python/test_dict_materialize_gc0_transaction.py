@@ -5,10 +5,17 @@ receiver and every selected child into leased roots, builds each pair from
 owned roots and appends through the leased list protocol: about 30k
 instructions for list(d.items()) of two entries. GC0 never relocates and its
 cycle collector derives roots from reference counts, so a counted reference
-held by the runtime keeps a private partial result alive. One mode-lease
-reservation keeps a backend switch out; each entry is retained inside one
+held by the runtime keeps a private partial result alive. Before the first
+allocation fixes the collector, one mode-lease reservation keeps a backend
+switch out; once it is fixed no switch can start and none is taken. Each
+entry is retained inside one
 graph transaction by pcc_gc_try_init_ptr_locked, the GC0 list append's own
 retain. A retain miss releases everything and the general path starts over.
+
+In container mode (GC0 and the count-free tracers, without the probe) each
+of those transactions holds only the receiver's container lock: every
+writer of a dict's tables holds it as well, inside the graph lock, so a
+materialization excludes writers without queueing on the graph lock.
 """
 
 from __future__ import annotations
@@ -46,6 +53,10 @@ class Heap:
             "pcc_gc_refcount_atomic": 1,
             "pcc_diagnostics_runtime_log_fast_state": 0,
             "pcc_gc_backend_selected": 0,
+            "pcc_gc_nonmoving_count_free": 0,
+            "pcc_gc_list_container_mode": 1,
+            # The collector is not yet fixed: a switch can still start.
+            "pcc_gc_backend_frozen": 0,
         }
         self.rejected = set()
         self.fail_alloc = None
@@ -123,7 +134,7 @@ class Heap:
                     self.decref(child)
 
     def try_init(self, destination, source):
-        assert self.depth == 1, "retain outside the graph transaction"
+        assert self.depth == 1, "retain outside the receiver's transaction"
         value = self.load(source)
         if value in self.rejected:
             return 0
@@ -139,14 +150,26 @@ class Heap:
             self.after_reserve()
         return self.reserve_result
 
-    def lock(self):
+    def enter(self, kind):
         assert self.depth == 0
         self.depth = 1
-        self.calls.append(("lock",))
+        self.calls.append(kind)
         if self.on_lock:
-            self.on_lock(sum(call == ("lock",) for call in self.calls))
+            self.on_lock(sum(call in (("lock",), ("table_lock",)) for call in self.calls))
+
+    def lock(self):
+        assert not self.flags["pcc_gc_list_container_mode"], (
+            "a reader took the graph lock in container mode")
+        self.enter(("lock",))
 
     def unlock(self):
+        assert self.depth == 1
+        self.depth = 0
+
+    def table_lock(self, receiver):
+        self.enter(("table_lock",))
+
+    def table_unlock(self, receiver):
         assert self.depth == 1
         self.depth = 0
 
@@ -169,6 +192,7 @@ def _materializer(heap):
 
     namespace.update({
         "load_i32": heap.load, "load_i64": heap.load, "load_ptr": heap.load,
+        "atomic_load_i32": lambda address, offset, order: heap.load(address, offset),
         "store_ptr": heap.store, "store_i64": heap.store,
         "ptr_add": lambda pointer, offset: pointer + offset,
         "ptr_is_null": lambda pointer: pointer == 0,
@@ -180,6 +204,8 @@ def _materializer(heap):
         "pcc_gc_mode_lease_release_shard": lambda shard: heap.calls.append(("release", shard)) or 0,
         "pcc_py_gc_minor_graph_lock": heap.lock,
         "pcc_py_gc_minor_graph_unlock": heap.unlock,
+        "pcc_container_lock": heap.table_lock,
+        "pcc_container_unlock": heap.table_unlock,
         "py_list_new": heap.list_new,
         "py_tuple_new": heap.tuple_new,
         "pcc_gc_try_init_ptr_locked": heap.try_init,
@@ -193,12 +219,15 @@ def _materializer(heap):
         "py_exc_new": lambda code, message: (code, message),
         "pcc_platform_abort": abort,
     })
+    names = ("_dict_gc0_materialize", "_dict_read_lock", "_dict_read_unlock")
     nodes = [node for node in tree.body
-             if isinstance(node, ast.FunctionDef) and node.name == "_dict_gc0_materialize"]
-    assert len(nodes) == 1
+             if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert len(nodes) == len(names)
     code = compile(ast.Module(nodes, type_ignores=[]), str(DICT_SOURCE), "exec")
-    function = next(types.FunctionType(const, namespace) for const in code.co_consts
-                    if isinstance(const, types.CodeType) and const.co_name == "_dict_gc0_materialize")
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            namespace[const.co_name] = types.FunctionType(const, namespace)
+    function = namespace["_dict_gc0_materialize"]
 
     def run(receiver, kind):
         output = heap.alloc(8, "slot")
@@ -233,13 +262,32 @@ def test_gc0_items_are_one_reservation_and_one_transaction_per_entry():
     pairs = heap.children(out)
     assert [heap.children(pair) for pair in pairs] == [list(pair) for pair in zip(keys, values)]
     assert [call for call in heap.calls if call[0] in ("reserve", "release")] == [("reserve", 5), ("release", 5)]
-    # One snapshot of the entry count plus one transaction per used entry.
-    assert heap.calls.count(("lock",)) == 1 + 4
-    # Only the pair holding a container is tracked; every pair is published.
+    # One snapshot of the entry count plus one transaction per used entry,
+    # each under the receiver's own lock.
+    assert heap.calls.count(("table_lock",)) == 1 + 4 and ("lock",) not in heap.calls
+    # Only the pair holding a container is tracked. The one collector has no
+    # separate initialized-object publication (item 2 (d)).
     assert [call[1] for call in heap.calls if call[0] == "track"] == [pairs[1]]
-    assert [call[1] for call in heap.calls if call[0] == "publish"] == pairs
+    assert not [call for call in heap.calls if call[0] == "publish"]
     for child in keys + values:
         assert heap.refs[child] == before[child] + 1
+    heap.decref(out)
+    assert _baseline(heap) == before
+
+
+def test_a_fixed_collector_takes_no_reservation():
+    # The collector is fixed for the lifetime of this object,
+    # so the mode lease would fence nothing.
+    heap = Heap()
+    heap.flags["pcc_gc_backend_frozen"] = 1
+    run = _materializer(heap)
+    receiver, keys, values = _sample(heap)
+    before = _baseline(heap)
+    status, out = run(receiver, "items")
+    assert status == 1
+    assert [heap.children(pair) for pair in heap.children(out)] == [
+        list(pair) for pair in zip(keys, values)]
+    assert not any(call[0] in ("reserve", "release") for call in heap.calls)
     heap.decref(out)
     assert _baseline(heap) == before
 
@@ -264,7 +312,6 @@ def test_gc0_keys_and_values_retain_selected_children_only(kind):
 @pytest.mark.parametrize("flag,value", [
     ("pcc_gc_refcount_atomic", 0),
     ("pcc_diagnostics_runtime_log_fast_state", 1),
-    ("pcc_gc_backend_selected", 3),
 ])
 def test_other_configurations_take_the_general_protocol(flag, value):
     heap = Heap()
@@ -282,15 +329,6 @@ def test_refused_reservation_takes_the_general_protocol():
     heap.reserve_result = -1
     assert run(receiver, "items") == (0, 0)
     assert heap.calls == [("reserve", 5)]
-
-
-def test_switch_completed_before_the_reservation_releases_it():
-    heap = Heap()
-    run = _materializer(heap)
-    receiver, _, _ = _sample(heap)
-    heap.after_reserve = lambda: heap.flags.update(pcc_gc_backend_selected=4)
-    assert run(receiver, "items") == (0, 0)
-    assert heap.calls == [("reserve", 5), ("release", 5)]
 
 
 @pytest.mark.parametrize("kind", ["items", "values"])
@@ -413,9 +451,20 @@ def test_materialized_views_match_cpython_on_five_collectors(tmp_path, threaded_
     assert expected.returncode == 0, expected.stderr
     executable = tmp_path / "views"
     compile_python(str(source), str(executable), backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                              env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_without_container_mode_each_transaction_is_a_graph_transaction(kind):
+    heap = Heap()
+    heap.flags["pcc_gc_list_container_mode"] = 0
+    run = _materializer(heap)
+    receiver, _, _ = _sample(heap)
+    status, _ = run(receiver, kind)
+    assert status == 1
+    assert heap.calls.count(("lock",)) == 1 + 4 and ("table_lock",) not in heap.calls

@@ -4,7 +4,7 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_ptr, c_int, c_int64, extern
 from pcc.unsafe import (
     malloc, free, null, ptr_is_null, ptr_to_int, ptr_add, stack_alloc,
-    load_i8, load_i32, load_i64, store_i8, store_i32, cstr,
+    load_i8, load_i32, load_i64, store_i8, store_i32, store_i64, cstr,
 )
 
 __pcc_freestanding__ = True
@@ -48,6 +48,51 @@ def stat_size(path: c_ptr) -> i64:
         result = load_i64(info, 8)
     CloseHandle(handle)
     return result
+
+
+@c_abi_export("pcc_win_stat_path_basic")
+def stat_path_basic(path: c_ptr, output: c_ptr) -> i64:
+    """Read actual metadata of the target, without a float timestamp roundtrip."""
+    if ptr_is_null(path):
+        return -14
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return -22
+    # Same attribute-only, shared metadata handle as stat_size. It follows
+    # symlinks and can query directories; it does not open file contents.
+    handle = CreateFileW(wide, 128, 7, null(), 3, 33554432, null())
+    failure: i64 = error() if ptr_to_int(handle) == -1 else 0
+    free(wide)
+    if failure:
+        return failure
+    basic = stack_alloc(40)
+    standard = stack_alloc(24)
+    if GetFileInformationByHandleEx(handle, 0, basic, 40) == 0:
+        failure = error()
+    elif GetFileInformationByHandleEx(handle, 1, standard, 24) == 0:
+        failure = error()
+    CloseHandle(handle)
+    if failure:
+        return failure
+    mode: i64 = 32768
+    size: i64 = load_i64(standard, 8)
+    if load_i8(standard, 21):
+        mode = 16384
+        size = 0
+    # FILE_BASIC_INFO.LastWriteTime is a signed 64-bit count of 100ns
+    # intervals since 1601-01-01. Normalize exact seconds/nanoseconds,
+    # including times before the Unix epoch.
+    ticks: i64 = load_i64(basic, 16) - 116444736000000000
+    seconds: i64 = ticks // 10000000
+    remainder: i64 = ticks - seconds * 10000000
+    if remainder < 0:
+        seconds = seconds - 1
+        remainder = remainder + 10000000
+    store_i64(output, 0, mode)
+    store_i64(output, 8, size)
+    store_i64(output, 16, seconds)
+    store_i64(output, 24, remainder * 100)
+    return 0
 
 
 @c_abi_export("pcc_win_is_symlink")

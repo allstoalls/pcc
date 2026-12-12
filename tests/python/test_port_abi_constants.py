@@ -75,6 +75,7 @@ PUBLIC_TYPE_TAGS: dict[str, int] = {
     "PY_TYPE_CPY_HANDLE": 32,
     "PY_TYPE_ELLIPSIS": 33,
     "PY_TYPE_NOTIMPLEMENTED": 34,
+    "PY_TYPE_DESCRIBED_LAYOUT": 35,
     "PY_TYPE_USER": 100,
     "PY_TYPE_PROPERTY": 101,
     "PY_TYPE_CLASSMETHOD": 102,
@@ -261,7 +262,6 @@ def test_runtime_library_codegen_inlines_generated_abi_constant_imports(tmp_path
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -295,7 +295,6 @@ def test_imported_abi_tag_can_initialize_unsafe_native_global(tmp_path):
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -318,7 +317,6 @@ def test_generated_type_tag_preserves_allocator_i32_abi(tmp_path):
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -658,7 +656,13 @@ def test_generated_type_tags_are_not_used_as_offsets_or_private_enum_values():
 
     private_domain_sources = {
         "freestanding_gc_mapped_roots.py": ("stack_offset >= PY_TYPE_",),
-        "freestanding_gc_relocation_payload.py": ("role == PY_TYPE_",),
+        # The retired relocation-payload module no longer owns this domain.
+        # The live bounded marker, subtraction, promotion and terminal-clear
+        # consumers all carry the numeric slot-role ABI independently of tags.
+        "freestanding_gc_backend0_incremental.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
+        "freestanding_gc_backend0_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
+        "freestanding_gc_generational_promotion.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
+        "freestanding_gc_sweep_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
         "freestanding_re_engine.py": ("guard >= PY_TYPE_",),
         "py_capi_cext_runtime.py": ("member_type == PY_TYPE_",),
     }
@@ -771,6 +775,8 @@ def test_frontend_type_tag_dispatch_tables_match_generated_aliases():
         "dict": abi.PY_TYPE_DICT,
         "tuple": abi.PY_TYPE_TUPLE,
         "set": abi.PY_TYPE_SET,
+        # A frozenset is a set object told apart by its frozen header bit.
+        "frozenset": abi.PY_TYPE_SET,
         "bytes": abi.PY_TYPE_BYTES,
         "bytearray": abi.PY_TYPE_BYTEARRAY,
     }
@@ -924,6 +930,22 @@ def test_frontend_type_tag_dispatch_does_not_copy_numeric_abi():
     assert not violations, "frontend copied public object tags:\n  " + "\n  ".join(
         violations
     )
+
+
+def test_inline_generator_gc_layout_is_preserved_by_regeneration():
+    from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
+    from pcc.runtime.freestanding_abi_spec import ABI_SPEC
+    import pcc.runtime.py.py_abi_constants as abi
+
+    expected = {
+        "object.gen.inline_frame_flag": abi.PY_FLAG_GEN_INLINE_FRAME,
+        "object.gen.inline_items_offset": abi.PYINLINEGENOBJECT_ITEMS_OFFSET,
+        "object.gen.inline_length_offset": abi.PYINLINEGENOBJECT_LENGTH_OFFSET,
+    }
+    # Comparing generated maps only with one another could silently remove
+    # all three keys while their allocator and GC visitor still require them.
+    for table in (ABI_SPEC, ABI_CONSTANTS):
+        assert {key: table[key] for key in expected} == expected
 
 
 def test_freestanding_layout_aliases_project_generated_class_records():

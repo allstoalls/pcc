@@ -9,6 +9,8 @@ built one such string per character: over half of all allocations in a pcc1
 compile.  Where a one-character string is still materialized, ASCII ones are
 shared immortal objects, as CPython shares its latin-1 characters (identity of
 equal strings stays an implementation detail, so it is not asserted here).
+An ASCII membership test scans with the runtime's word-at-a-time memchr; the
+program checks it at haystack lengths around one and two 8-byte words.
 """
 
 import os
@@ -65,6 +67,13 @@ def main():
         print("IndexError", exc)
     word = "state"
     print(word[1] == "tt"[0], word[1:2] == word[1], len(word[1:2]), word[1:2] + word[4])
+    # An ASCII character against haystacks of every length class: found in
+    # an 8-byte word, in the byte tail, after non-ASCII text, or absent.
+    probes = "a" + "h" + "$" + "-" + "z" + "q" + "\\u00e9" + "\\u20ac" + "\\x00"
+    hay = "\\u00e9" + "abcdefgh" * 3 + "\\u20acxyz$-"
+    for size in (0, 1, 7, 8, 9, 15, 16, 17, len(hay)):
+        part = hay[:size]
+        print(size, "".join("1" if probes[i] in part else "0" for i in range(len(probes))))
 
 
 main()
@@ -77,7 +86,7 @@ def _compile_to_ir(tmp_path, source_text, name):
     src = tmp_path / (name + ".py")
     out = tmp_path / (name + ".ll")
     src.write_text(source_text, encoding="utf-8")
-    compile_python(str(src), str(out), emit_llvm_only=True, libpython_mode="off")
+    compile_python(str(src), str(out), emit_llvm_only=True)
     return out.read_text(encoding="utf-8")
 
 
@@ -109,10 +118,10 @@ def test_character_projection_matches_cpython_under_all_collectors(
     assert reference.returncode == 0, reference.stderr
     binary = tmp_path / "char_projection"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=60,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),

@@ -43,6 +43,7 @@ class _IntTextModel:
     def __init__(self):
         self.error = None
         self.locked = 0
+        self.payload_locked = []
         self.roots = []
         self.allocations = []
         self.index_hook = None
@@ -62,9 +63,12 @@ class _IntTextModel:
             "store_i64": lambda p, o, v: self.set_integer(p, o, v, "q"),
             "store_ptr": self.set_pointer,
             "py_obj_type_tag": self.tag,
+            "py_bytes_data_ptr": self.payload,
             "pcc_gc_load_ptr": lambda _owner, slot: self.get_pointer(slot),
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
+            "py_bytearray_payload_lock": self.payload_lock,
+            "py_bytearray_payload_unlock": self.payload_unlock,
             "py_int_from_i64": lambda value: value,
             "py_int_mul": self.multiply, "py_int_add": lambda a, b: a + b,
             "py_incref": lambda _obj: None, "py_decref": lambda _obj: None,
@@ -95,9 +99,20 @@ class _IntTextModel:
             return result
         return _Pointer(owner=pointer, offset=offset)
 
+    def payload(self, leaf):
+        assert self.locked and leaf.alive
+        assert leaf in self.payload_locked, "bytearray payload read outside its lock"
+        return memoryview(leaf.value)
+
     def byte(self, pointer, offset):
+        if isinstance(pointer, memoryview):
+            assert self.locked, "mutable payload escaped the graph-locked snapshot"
+            return pointer[offset]
+        if isinstance(pointer, _Pointer) and isinstance(pointer.owner, _Input):
+            return self.byte(pointer.owner, pointer.offset + offset)
         if isinstance(pointer, _Input):
             assert self.locked and pointer.alive
+            assert pointer.tag == abi.PY_TYPE_BYTES, "mutable bytes are not necessarily inline"
             return pointer.value[offset - abi.PYBYTESOBJECT_DATA_OFFSET]
         return pointer.owner[pointer.offset + offset]
 
@@ -136,6 +151,14 @@ class _IntTextModel:
         if isinstance(value, int):
             return abi.PY_TYPE_INT
         return abi.PY_TYPE_INSTANCE
+
+    def payload_lock(self, leaf):
+        # The bytearray payload lock nests inside the graph lock.
+        assert self.locked and leaf.alive
+        self.payload_locked.append(leaf)
+
+    def payload_unlock(self, leaf):
+        assert self.locked and self.payload_locked.pop() is leaf
 
     def lock(self):
         self.locked += 1
@@ -193,7 +216,7 @@ class _IntTextModel:
     def convert(self, value, *base):
         argument = (self.boxed_none if base[0] is None else base[0]) if base else None
         result = self.ns["py_obj_as_int_object_args"](_Input(value), argument)
-        assert not self.allocations and not self.roots and not self.locked
+        assert not self.allocations and not self.roots and not self.locked and not self.payload_locked
         if self.error:
             raise self.error
         return result
@@ -246,6 +269,16 @@ def test_memoryview_omitted_and_explicit_base_model(factory):
     assert str(actual.value) == str(expected.value)
 
 
+def test_snapshot_walks_nested_views_to_the_mutable_leaf():
+    payload = bytearray(b"+12_345")
+    inner = _Input(memoryview(payload))
+    outer = _Input(memoryview(payload))
+    outer.base = inner  # CPython normally flattens this chain; the PCC ABI need not.
+    model = _IntTextModel()
+    assert model.ns["py_obj_as_int_object_args"](outer, None) == int(payload)
+    assert not model.error and not model.roots and not model.allocations and not model.locked
+
+
 def test_base_callback_reloads_root_and_snapshot_outlives_source_model():
     class Base:
         def __index__(self):
@@ -288,7 +321,7 @@ def scalar(value: bytes) -> int:
     return int(value)
 ''')
     target = tmp_path / "int_text.ll"
-    compile_python(str(source), str(target), backend="self", libpython_mode="off",
+    compile_python(str(source), str(target), backend="self",
                    python_library=True, emit_llvm_only=True)
     text = target.read_text()
     verify_ir_text(text)
@@ -296,8 +329,15 @@ def scalar(value: bytes) -> int:
         body = re.search(r"^define[^\n]*@user_int_text_" + name + r"\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
         assert body, name
         assert "@py_obj_as_int_object_args(" in body[1], name
-        assert "@pcc_gc_foreign_lease_acquire(" in body[1], name
-        assert "@pcc_gc_foreign_lease_release(" in body[1], name
+        # The argument is held by a counted root across the call: stored
+        # (retained) before it and taken and released after it. Code
+        # generation takes no address lease since 22d737106.
+        roots = re.findall(r"@pcc_gc_store_root\(ptr (%int\.argument\.root[\w.]*),", body[1])
+        assert roots, name
+        for root in roots:
+            assert re.search(r"@pcc_gc_take_slot\(ptr " + re.escape(root) + r"\)", body[1]), (name, root)
+        assert "@pcc_gc_release_known(" in body[1], name
+        assert "@pcc_gc_foreign_lease_" not in body[1], name
         assert "strict.nolib.stub" not in body[1] and "@py_cpy_" not in body[1], name
 
 
@@ -305,7 +345,7 @@ def test_int_text_runtime_ir_preserves_existing_abi(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
     target = tmp_path / "py_int_parse.ll"
-    compile_python(str(RUNTIME), str(target), backend="self", libpython_mode="off",
+    compile_python(str(RUNTIME), str(target), backend="self",
                    python_library=True, emit_llvm_only=True)
     text = target.read_text()
     verify_ir_text(text)
@@ -385,9 +425,9 @@ def test_int_text_executes_all_collectors(tmp_path, pcc_diagnostic_runtime_archi
     oracle = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)
     assert oracle.returncode == 0, oracle.stderr
     binary = tmp_path / "int_text_program"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for collector in range(5):
+    for collector in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(collector)))
         assert result.returncode == 0, (collector, result.stdout, result.stderr)

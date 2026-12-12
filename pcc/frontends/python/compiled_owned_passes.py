@@ -8,6 +8,8 @@ the CFG builder refuses to read; both fail closed, so composing them cannot
 produce IR that neither would have produced alone.
 """
 
+import os
+
 from pcc.ir.optimization.mem2reg import mem2reg_text
 from pcc.ir.optimization.instsimplify import simplify_module_text
 from pcc.ir.optimization.simplifycfg import simplify_cfg_text
@@ -15,14 +17,23 @@ from pcc.ir.optimization.foldselect import fold_two_entry_phi_text
 from pcc.ir.optimization.instcombine import instcombine_text
 from pcc.ir.optimization.dce import dce_module_text
 from pcc.ir.optimization.inline import inline_module
+from pcc.ir.optimization.jump_thread import jump_thread_text
+from pcc.ir.optimization.outline_slow_paths import outline_slow_paths_text
 
 from pcc.frontends.python.compiled_default_passes import _has_py_cpy_call, _mem2reg_function, _sroa_function, run_compiled_default_tier
 
 
 OWNED_PASS_NAMES = (
     "mem2reg", "sroa", "instsimplify", "simplifycfg", "fold-two-entry-phi",
-    "instcombine", "dce", "inline", "inline-defined",
+    "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide",
+    "jump-thread", "outline-slow-paths",
 )
+# inline-defined-wide is the runtime archive's definition inliner. Runtime
+# chains (allocation, release, root stores) pass through many small helpers
+# whose bodies exceed the general 32-instruction limit, so each kept its
+# call, frame, entry poll and thread-local lookup. Applications keep the
+# general limit.
+WIDE_DEFINITION_LIMIT = 96
 
 
 def owns_passes(names: list[str]) -> bool:
@@ -57,12 +68,17 @@ def _single_scalar_pass(text: str, name: str) -> str:
     return "".join(out)
 
 
-def run_owned_passes(text: str, names: list[str], strict_no_libpython: bool) -> str:
+def run_owned_passes(text: str, names: list[str]) -> str:
     if not owns_passes(names):
         raise ValueError("unsupported owned optimizer pass list")
-    if strict_no_libpython and _has_py_cpy_call(text):
+    if _has_py_cpy_call(text):
         return text
     current = text
+    # The one collector answers these calls without work
+    # (pcc/frontends/python/fused_protocol_pass.py).
+    from pcc.frontends.python.fused_protocol_pass import fused_protocol_text
+
+    current, _fused = fused_protocol_text(current)
     index = 0
     while index < len(names):
         name = names[index]
@@ -70,7 +86,7 @@ def run_owned_passes(text: str, names: list[str], strict_no_libpython: bool) -> 
             if name == "mem2reg" and index + 1 < len(names) and names[index + 1] == "sroa":
                 current, _changed = mem2reg_text(current)
                 current = run_compiled_default_tier(
-                    current, ["mem2reg", "sroa"], strict_no_libpython=strict_no_libpython
+                    current, ["mem2reg", "sroa"]
                 )
                 index += 1
             elif name == "mem2reg":
@@ -88,10 +104,19 @@ def run_owned_passes(text: str, names: list[str], strict_no_libpython: bool) -> 
                 current, changed = instcombine_text(current)
             elif name == "dce":
                 current, changed = dce_module_text(current)
+            elif name == "jump-thread":
+                current, changed = jump_thread_text(current)
+            elif name == "outline-slow-paths":
+                current, changed = outline_slow_paths_text(current)
             elif name == "inline":
                 current, changed = inline_module(current)
             elif name == "inline-defined":
                 current, changed = inline_module(current, include_definitions=True)
+            elif name == "inline-defined-wide":
+                current, changed = inline_module(
+                    current, include_definitions=True,
+                    definition_limit=WIDE_DEFINITION_LIMIT,
+                )
         except Exception as exc:
             _write_owned_pass_exc(name, index, exc)
             raise

@@ -39,8 +39,6 @@ from pcc.unsafe import (
 py_class_new_builtin = extern(
     "py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
 )
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -51,9 +49,8 @@ py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), 
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
 py_sys_modules_rollback = extern("py_sys_modules_rollback", (c_ptr,), c_void)
 py_sys_modules_finish_import = extern("py_sys_modules_finish_import", (c_ptr, c_ptr), c_ptr)
-py_sys_modules_owner_adopt = extern("py_sys_modules_owner_adopt", (c_ptr, c_ptr, c_int64), c_void)
-py_sys_modules_owner_drop = extern("py_sys_modules_owner_drop", (c_ptr, c_ptr, c_int64), c_void)
-py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr, c_ptr), c_ptr)
+py_sys_modules_owner_drop = extern("py_sys_modules_owner_drop", (c_ptr, c_int64), c_void)
+py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
@@ -65,6 +62,16 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_take_frames = extern("py_exc_take_frames", (c_ptr, c_ptr), c_void)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 
 
 # Shared with py_sys_modules_owner_*: each published pointer owns one ref.
@@ -126,7 +133,6 @@ def pcc_runtime_module_class():
         return cls
     cls = py_class_new_builtin(cstr("module"), null(), 0, null(), 0)
     if not ptr_is_null(cls):
-        pcc_gc_pin(cls)
         global_store_ptr("pcc_runtime_module_class_cache", cls)
     return cls
 
@@ -216,7 +222,7 @@ def _compiled_module_has_init(name) -> bool:
     return not ptr_is_null(_lookup_init_node(name))
 
 
-def _compiled_module_ensure_parents_into(module_name, slots, tokens) -> None:
+def _compiled_module_ensure_parents_into(module_name, slots) -> None:
     if ptr_is_null(module_name):
         return
     index: int = 0
@@ -229,23 +235,20 @@ def _compiled_module_ensure_parents_into(module_name, slots, tokens) -> None:
             memcpy(parent, module_name, index)
             store_i8(parent, index, 0)
             store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_compiled_module_import_by_name(parent))
-            py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
             free(parent)
             if py_err_occurred():
                 return
-            py_sys_modules_owner_drop(slots, tokens, _MI_OUTPUT)
+            py_sys_modules_owner_drop(slots, _MI_OUTPUT)
         index = index + 1
 
 
 @c_abi_export("py_compiled_module_ensure_parent_packages")
 def py_compiled_module_ensure_parent_packages(module_name) -> int:
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
-    memset(tokens, 255, _MI_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
-    _compiled_module_ensure_parents_into(module_name, slots, tokens)
-    py_sys_modules_owner_finish(slots, tokens)
+    _compiled_module_ensure_parents_into(module_name, slots)
+    py_sys_modules_owner_finish(slots)
     if py_err_occurred():
         return -1
     return 0
@@ -318,27 +321,23 @@ def _publish_compiled_module_parent(name, module) -> int:
     return 0
 
 
-def _create_compiled_module_node(name, slots, tokens):
-    # Publish each NEW result before the lease helper can park. Borrowed
+def _create_compiled_module_node(name, slots):
+    # Publish each NEW result before the next call can park. Borrowed
     # namespace/class values become explicit references in the same frame.
     store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_module_attrs_dict(name, 1))
     py_incref(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_TEMP)
     if ptr_is_null(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE)) or py_err_occurred():
         return null()
     store_ptr(slots, _MI_AUX * C_POINTER_SIZE, pcc_runtime_module_class())
     py_incref(load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_AUX)
     if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) or py_err_occurred():
         return null()
     store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_instance_new(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_CREATOR)
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         return null()
     pcc_gc_store_ptr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), ptr_add(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), 24), load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
-    py_sys_modules_owner_drop(slots, tokens, _MI_AUX)
+    py_sys_modules_owner_drop(slots, _MI_AUX)
     store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_str_new(name, strlen(name)))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_AUX)
     if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) or py_err_occurred():
         return null()
     if py_instance_setattr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), cstr("__name__"), load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) != 0:
@@ -370,11 +369,10 @@ def _create_compiled_module_node(name, slots, tokens):
     return node
 
 
-def _compiled_module_import_into(name, slots, tokens) -> None:
+def _compiled_module_import_into(name, slots) -> None:
     if ptr_is_null(name) or load_i8(name, 0) == 0:
         return
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
 
@@ -395,7 +393,6 @@ def _compiled_module_import_into(name, slots, tokens) -> None:
     # object, including its completed publication, rather than initializing or
     # manufacturing another module when the outer import resumes.
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(name))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
     # Parent initialization can import and then delete this child. Recheck
@@ -406,25 +403,140 @@ def _compiled_module_import_into(name, slots, tokens) -> None:
             "compiled module reinitialization requires per-instance globals after sys.modules deletion"
         )))
         return
-    node = _create_compiled_module_node(name, slots, tokens)
+    node = _create_compiled_module_node(name, slots)
     if ptr_is_null(node):
         return
     if _run_compiled_module_init(name) != 0:
         _discard_module_node(name, node)
         return
-    # Completion consumes its own reference. This frame retains the creator
-    # lease until live-entry publication and every callback have completed.
+    # Completion consumes its own reference. This frame keeps the creator
+    # root until live-entry publication and every callback have completed.
     py_incref(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
-    py_sys_modules_owner_adopt(slots, tokens, _MI_OUTPUT)
 
 
 @c_abi_export("py_compiled_module_import_by_name")
 def py_compiled_module_import_by_name(name):
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
-    memset(tokens, 255, _MI_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
-    _compiled_module_import_into(name, slots, tokens)
-    return py_sys_modules_owner_finish(slots, tokens)
+    _compiled_module_import_into(name, slots)
+    return py_sys_modules_owner_finish(slots)
+
+
+def _cannot_import_name_message(module_name, name, location):
+    """``cannot import name '<name>' from '<module_name>' (<location>)`` in
+    a malloc buffer."""
+    parts = stack_alloc(7 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("cannot import name '"))
+    store_ptr(parts, C_POINTER_SIZE, name)
+    store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' from '"))
+    store_ptr(parts, 3 * C_POINTER_SIZE, module_name)
+    store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' ("))
+    store_ptr(parts, 5 * C_POINTER_SIZE, location)
+    store_ptr(parts, 6 * C_POINTER_SIZE, cstr(")"))
+    total: int = 0
+    index: int = 0
+    while index < 7:
+        total = total + strlen(load_ptr(parts, index * C_POINTER_SIZE))
+        index = index + 1
+    message = malloc(total + 1)
+    if ptr_is_null(message):
+        return null()
+    at: int = 0
+    index = 0
+    while index < 7:
+        part = load_ptr(parts, index * C_POINTER_SIZE)
+        length: int = strlen(part)
+        memcpy(ptr_add(message, at), part, length)
+        at = at + length
+        index = index + 1
+    store_i8(message, at, 0)
+    return message
+
+
+@c_abi_export("py_import_from_error")
+def py_import_from_error(module, module_name, name) -> None:
+    """Make a failed ``from <module_name> import <name>`` an ImportError.
+
+    CPython's IMPORT_FROM turns the AttributeError of a name the module does
+    not have into ``ImportError: cannot import name ...``, which an
+    ``except ImportError`` around an optional import catches (protobuf's
+    api_implementation imports google.protobuf.internal._api_implementation
+    that way).  Any other pending exception is left as it is.  As CPython's,
+    the message ends with ``module``'s file, or ``unknown location`` when it
+    has none, the ImportError carries ``name``, ``path`` and ``name_from``,
+    and it keeps the frames the lookup's error recorded. ``module`` is
+    rooted by the caller; ``module_name`` and ``name`` are C strings.
+    """
+    if py_err_occurred() == 0:
+        return
+    attribute_error = py_exc_builtin_class(6)  # PY_EXC_ATTRIBUTEERROR
+    if ptr_is_null(attribute_error):
+        return
+    if py_exc_matches(py_current_exception(), attribute_error) == 0:
+        return
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    # The AttributeError moves from the thread state to slot _MI_ERROR, so
+    # the lookups below run with no exception pending.
+    py_tls_exc_swap_slot(ptr_add(slots, _MI_ERROR * C_POINTER_SIZE))
+    _import_from_error_into(module, module_name, name, slots)
+    raised = null()
+    if py_err_occurred() == 0:
+        raised = pcc_gc_take_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+        if ptr_is_null(raised):
+            # No ImportError could be made: the AttributeError stays.
+            py_tls_exc_swap_slot(ptr_add(slots, _MI_ERROR * C_POINTER_SIZE))
+    index: int = 0
+    while index < _MI_COUNT:
+        py_sys_modules_owner_drop(slots, index)
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    if not ptr_is_null(raised):
+        py_raise_owned(raised)
+
+
+def _import_from_error_into(module, module_name, name, slots) -> None:
+    """Build the ImportError in slot _MI_CREATOR (path in _MI_TEMP, values
+    in _MI_AUX); an error raised on the way is left pending."""
+    if not ptr_is_null(module):
+        store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_obj_getattr_maybe(module, cstr("__file__")))
+        found = load_ptr(slots, _MI_TEMP * C_POINTER_SIZE)
+        if ptr_is_null(found) or py_str_check(found) == 0:
+            # No usable __file__ (a builtin module has none): unknown location.
+            py_clear_exception()
+            py_sys_modules_owner_drop(slots, _MI_TEMP)
+    path = load_ptr(slots, _MI_TEMP * C_POINTER_SIZE)
+    location = cstr("unknown location")
+    if not ptr_is_null(path):
+        location = py_str_utf8(path)
+    message = _cannot_import_name_message(module_name, name, location)
+    if ptr_is_null(message):
+        store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_exc_new(20, cstr("cannot import name")))  # PY_EXC_IMPORTERROR
+    else:
+        store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_exc_new(20, message))  # PY_EXC_IMPORTERROR
+        free(message)
+    if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)):
+        return
+    py_exc_take_frames(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), load_ptr(slots, _MI_ERROR * C_POINTER_SIZE))
+    if _import_error_attribute(slots, cstr("name"), module_name) != 0:
+        return
+    if _import_error_attribute(slots, cstr("name_from"), name) != 0:
+        return
+    if not ptr_is_null(path):
+        py_obj_setattr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), cstr("path"), path)
+
+
+def _import_error_attribute(slots, attribute, text) -> int:
+    """Set attribute ``attribute`` of the ImportError in slot _MI_CREATOR
+    to the str of C string ``text``; -1 with the error set when it fails."""
+    store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_str_new(text, strlen(text)))
+    value = load_ptr(slots, _MI_AUX * C_POINTER_SIZE)
+    if ptr_is_null(value):
+        return -1
+    if py_obj_setattr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), attribute, value) != 0:
+        return -1
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    return 0

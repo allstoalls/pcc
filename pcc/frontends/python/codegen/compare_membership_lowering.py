@@ -43,10 +43,17 @@ from pcc.frontends.python.codegen.method_call_lowering import (
     _method_source_arg_type,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.call_object_lowering import (
+    frame_operand_sources,
+    restore_frame_operand_modes,
+    set_frame_operand_modes,
+)
 from pcc.frontends.python.codegen.unary_call_lowering import (
     folded_int_literal, is_i64_int_literal,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -68,6 +75,8 @@ _BUILTIN_TYPE_TAGS = {
     "dict": PY_TYPE_DICT,
     "tuple": PY_TYPE_TUPLE,
     "set": PY_TYPE_SET,
+    # A frozenset is a set object; the frozen header bit tells them apart.
+    "frozenset": PY_TYPE_SET,
     "bytes": PY_TYPE_BYTES,
     "bytearray": PY_TYPE_BYTEARRAY,
 }
@@ -84,6 +93,67 @@ _MIRRORED_COMPARE_OP = {
 
 
 class CompareMembershipLoweringMixin:
+    def _emit_frame_rooted_membership(self, expr, runtime_name):
+        sources = frame_operand_sources(self, (expr.lhs, expr.rhs))
+        if sources is None:
+            return None
+        previous = set_frame_operand_modes(self, sources)
+        try:
+            primitive = self.builder.call(
+                self.runtime["py_obj_contains_builtin_rooted"],
+                [self._as_gc_ptr(sources[1][0]), self._as_gc_ptr(sources[0][0])],
+                name=self._fresh("frame.contains.primitive"),
+            )
+            self._emit_post_call_err_check(expr.span)
+            primitive_end = self.builder.block
+            leased_block = self.current_function.append_basic_block(self._fresh("contains.leased"))
+            result_block = self.current_function.append_basic_block(self._fresh("contains.value"))
+            handled = self.builder.icmp_signed(
+                ">=", primitive, ir.Constant(_I64, 0), name=self._fresh("contains.handled"),
+            )
+            self.builder.cbranch(handled, result_block, leased_block)
+            self.builder.position_at_end(leased_block)
+            leased = self._slot_call_runtime_call(
+                runtime_name, tuple(source[0] for source in sources),
+                argument_order=(1, 0), span=expr.span,
+            )
+            leased_end = self.builder.block
+            self.builder.branch(result_block)
+            self.builder.position_at_end(result_block)
+            status = self.builder.phi(_I64, name=self._fresh("contains.value"))
+            status.add_incoming(primitive, primitive_end)
+            status.add_incoming(leased, leased_end)
+        finally:
+            restore_frame_operand_modes(self, previous)
+        contains = self.builder.icmp_signed(
+            "!=", status, ir.Constant(status.type, 0), name=self._fresh("frame.contains"),
+        )
+        if expr.op == "not in":
+            return self.builder.not_(contains, name=self._fresh("frame.not_in"))
+        return contains
+
+    def _emit_frame_rooted_object_compare(self, expr):
+        """Compare stable local inputs without creating temporary owners.
+
+        Both expressions must be local names: evaluating a general RHS can
+        rebind the LHS (including a named expression). Mutable closure cells,
+        resumable frames and runtime raw-pointer code keep their existing
+        capture paths. The call still leases objects on its callback path.
+        """
+        if expr.op not in ("==", "!=", "<", "<=", ">", ">="):
+            return None
+        sources = frame_operand_sources(self, (expr.lhs, expr.rhs))
+        if sources is None:
+            return None
+        roots = tuple(source[0] for source in sources)
+        previous = set_frame_operand_modes(self, sources)
+        try:
+            return self._emit_runtime_object_compare(
+                expr, None, None, "frame", roots=roots,
+            )
+        finally:
+            restore_frame_operand_modes(self, previous)
+
     def _emit_runtime_object_compare(
         self,
         expr: Compare,
@@ -146,7 +216,31 @@ class CompareMembershipLoweringMixin:
         self.builder.branch(done_block)
         self.builder.position_at_end(slow_block)
         if roots is not None:
-            compared = self._slot_call_runtime_call(runtime_name, roots, span=expr.span)
+            # Exact primitive pairs need no temporary owner/address lease.
+            # A negative probe result keeps the general counted-lease path,
+            # including its exception-preserving cleanup around callbacks.
+            operation = {"<": 0, "<=": 1, "==": 2, "!=": 2, ">": 4, ">=": 5}[expr.op]
+            primitive = self.builder.call(
+                self.runtime["py_obj_compare_builtin_rooted"],
+                [self._as_gc_ptr(roots[0]), self._as_gc_ptr(roots[1]), ir.Constant(_I64, operation)],
+                name=self._fresh(name_prefix + ".cmp.primitive"),
+            )
+            self._emit_post_call_err_check(self._expr_span_or_none(expr))
+            primitive_end = self.builder.block
+            leased_block = self.current_function.append_basic_block(self._fresh("obj.cmp.leased"))
+            result_block = self.current_function.append_basic_block(self._fresh("obj.cmp.value"))
+            handled = self.builder.icmp_signed(
+                ">=", primitive, ir.Constant(_I64, 0), name=self._fresh("obj.cmp.handled"),
+            )
+            self.builder.cbranch(handled, result_block, leased_block)
+            self.builder.position_at_end(leased_block)
+            leased = self._slot_call_runtime_call(runtime_name, roots, span=expr.span)
+            leased_end = self.builder.block
+            self.builder.branch(result_block)
+            self.builder.position_at_end(result_block)
+            compared = self.builder.phi(_I64, name=self._fresh("obj.cmp.value"))
+            compared.add_incoming(primitive, primitive_end)
+            compared.add_incoming(leased, leased_end)
         else:
             compared = self.builder.call(
                 self.runtime[runtime_name],
@@ -249,6 +343,105 @@ class CompareMembershipLoweringMixin:
             hit = self.builder.xor(hit, ir.Constant(_I1, 1), name=self._fresh("str.char.miss"))
         return hit
 
+    def _emit_compare_object(self, expr: Compare) -> ir.Value:
+        """A rich comparison used as a value: the object its selected method
+        returned (Language Reference 6.10.1), not that object's truth.
+
+        Type inference makes a comparison dynamic only when an operand may
+        select a user method; a boolean context keeps ``_emit_compare``.
+        Both operands are owning roots, evaluated left to right, and the
+        runtime result goes straight to the output root (the caller's slot
+        when it sinks one), so every callback sees rooted inputs.
+        """
+        operation = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op]
+        dunder = {
+            "==": "__eq__", "!=": "__ne__", "<": "__lt__",
+            "<=": "__le__", ">": "__gt__", ">=": "__ge__",
+        }[expr.op]
+        sink = self._slot_call_result_sink(expr)
+        target = self._dunder_dispatch_target(expr.lhs, dunder)
+        if sink is None and target is not None and self._ir_type_matches(
+            target[1].methods[dunder].function_type.return_type, _I1,
+        ):
+            # A statically bound method declared ``-> bool`` answers a bool.
+            truth = self._emit_compare(expr)
+            return marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, truth, BoolType(name="bool"),
+            )
+        previous = self._current_try_err_block()
+        error_target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("rich.compare.result")
+            roots.append(output)
+        try:
+            operands = []
+            for operand, label in ((expr.lhs, "rich.compare.lhs"), (expr.rhs, "rich.compare.rhs")):
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                root = self._emit_slot_call_operand(operand, label)
+                roots.append(root)
+                operands.append(root)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            # Two tagged ints are exact ints in [-2**62, 2**62 - 1] whose words
+            # order as their values, and int's comparisons cannot be
+            # overridden: the answer is an immortal bool, with no call.
+            label = "int.eq" if expr.op in ("==", "!=") else "int.cmp"
+            words = [
+                # A permanent literal operand is its value, not a root.
+                operand if self._value_is_never_gc_object(operand)
+                else self.builder.load(operand, name=self._fresh("rich.word"))
+                for operand in operands
+            ]
+            lhs_bits = self.builder.ptrtoint(words[0], _I64, name=self._fresh("rich.lhs.bits"))
+            rhs_bits = self.builder.ptrtoint(words[1], _I64, name=self._fresh("rich.rhs.bits"))
+            both_tagged = self.builder.icmp_unsigned(
+                "!=",
+                self.builder.and_(
+                    self.builder.and_(lhs_bits, rhs_bits, name=self._fresh("rich.tags")),
+                    ir.Constant(_I64, 1),
+                ),
+                ir.Constant(_I64, 0),
+                name=self._fresh("rich.tagged"),
+            )
+            fast_block = self.current_function.append_basic_block(self._fresh(label + ".fast"))
+            slow_block = self.current_function.append_basic_block(self._fresh(label + ".slow"))
+            done_block = self.current_function.append_basic_block(self._fresh(label + ".done"))
+            self.builder.cbranch(both_tagged, fast_block, slow_block)
+            self.builder.position_at_end(fast_block)
+            truth = self.builder.icmp_signed(
+                expr.op, lhs_bits, rhs_bits, name=self._fresh("rich.tagged.truth"),
+            )
+            true_object = self.builder.load(
+                declare_runtime_global(self.module, "py_True"), name=self._fresh("rich.true"),
+            )
+            false_object = self.builder.load(
+                declare_runtime_global(self.module, "py_False"), name=self._fresh("rich.false"),
+            )
+            answer = self.builder.select(
+                truth, true_object, false_object, name=self._fresh("rich.tagged.answer"),
+            )
+            self._note_never_gc_object(answer)
+            self._publish_slot_call_owned(output, answer, label="tagged comparison")
+            self.builder.branch(done_block)
+            self.builder.position_at_end(slow_block)
+            self._slot_call_runtime_call(
+                "py_obj_richcompare", tuple(operands), result_slot=output,
+                suffix_args=(ir.Constant(_I64, operation),), span=self._expr_span_or_none(expr),
+            )
+            self.builder.branch(done_block)
+            self.builder.position_at_end(done_block)
+            self._release_slot_call_roots(tuple(operands))
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh("rich.compare.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
     def _emit_compare(self, expr: Compare) -> ir.Value:
         if isinstance(expr.lhs.ty, RawPointerType) or isinstance(expr.rhs.ty, RawPointerType):
             manual = (getattr(self, "_runtime_port_module", False)
@@ -334,16 +527,15 @@ class CompareMembershipLoweringMixin:
             lhs = self._emit_expr(expr.lhs)
             lhs_owned = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.lhs)
             )
             lhs_pinned = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
             )
             lhs_cleanup = ()
             if lhs_pinned:
-                self._gc_pin(lhs)
                 lhs_cleanup = ((lhs, lhs_owned),)
             rhs = self._emit_expr_with_cpy_operand_cleanup(
                 expr.rhs,
@@ -353,15 +545,9 @@ class CompareMembershipLoweringMixin:
             )
             rhs_owned = (
                 isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
+                and rhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.rhs)
             )
-            rhs_pinned = (
-                isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
-            )
-            if rhs_pinned:
-                self._gc_pin(rhs)
             lhs_obj = marshal.marshal_to_object(
                 self.builder,
                 self.module,
@@ -387,12 +573,8 @@ class CompareMembershipLoweringMixin:
                 ir.Constant(_I32, 0),
                 name=self._fresh("int.obj.cmp.i1"),
             )
-            if lhs_pinned:
-                self._gc_unpin(lhs)
             if lhs_owned:
                 self._gc_release(lhs)
-            if rhs_pinned:
-                self._gc_unpin(rhs)
             if rhs_owned:
                 self._gc_release(rhs)
             return result
@@ -556,7 +738,7 @@ class CompareMembershipLoweringMixin:
                         other_expr,
                         receiver_live,
                     )
-                    if other_val in getattr(self, "_cpy_values", ()):
+                    if other_val in self._cpy_values:
                         self._guard_cpy_value_not_null(
                             other_val,
                             receiver_live,
@@ -622,6 +804,9 @@ class CompareMembershipLoweringMixin:
                     ):
                         exact_mixed = True
         if exact_mixed:
+            rooted = self._emit_frame_rooted_object_compare(expr)
+            if rooted is not None:
+                return rooted
             # A mixed comparison is an object boundary for an unbounded
             # Python int. Emitting it in the scaffold i64 lane first changes
             # +2**63 into -2**63 before either dynamic or float comparison.
@@ -705,6 +890,38 @@ class CompareMembershipLoweringMixin:
                         rhs,
                         rhs_ty,
                     )
+                    tagged_pair = None
+                    if isinstance(lhs_ty if rhs_dyn_obj else rhs_ty, IntType):
+                        # As in _emit_runtime_object_compare: two tagged
+                        # words are exact ints and are equal exactly when
+                        # their bits are; any other pair (bigint, bool,
+                        # float, user __eq__) takes the runtime call.
+                        lhs_bits = self.builder.ptrtoint(
+                            lhs_obj, _I64, name=self._fresh("obj.scalar.lbits"))
+                        rhs_bits = self.builder.ptrtoint(
+                            rhs_obj, _I64, name=self._fresh("obj.scalar.rbits"))
+                        both = self.builder.and_(
+                            lhs_bits, rhs_bits, name=self._fresh("obj.scalar.tags"))
+                        tagged = self.builder.icmp_unsigned(
+                            "!=",
+                            self.builder.and_(both, ir.Constant(_I64, 1)),
+                            ir.Constant(_I64, 0),
+                            name=self._fresh("obj.scalar.tagged"),
+                        )
+                        fast_block = self.current_function.append_basic_block(
+                            self._fresh("int.eq.fast"))
+                        slow_block = self.current_function.append_basic_block(
+                            self._fresh("int.eq.slow"))
+                        done_block = self.current_function.append_basic_block(
+                            self._fresh("int.eq.done"))
+                        self.builder.cbranch(tagged, fast_block, slow_block)
+                        self.builder.position_at_end(fast_block)
+                        fast_eq = self.builder.icmp_unsigned(
+                            "==", lhs_bits, rhs_bits, name=self._fresh("obj.scalar.fast"))
+                        fast_end = self.builder.block
+                        self.builder.branch(done_block)
+                        self.builder.position_at_end(slow_block)
+                        tagged_pair = (fast_eq, fast_end, done_block)
                     eq = self.builder.call(
                         self.runtime["py_obj_eq_value"],
                         [lhs_obj, rhs_obj],
@@ -716,6 +933,15 @@ class CompareMembershipLoweringMixin:
                         ir.Constant(_I32, 0),
                         name=self._fresh("obj.scalar.eq.i1"),
                     )
+                    if tagged_pair is not None:
+                        fast_eq, fast_end, done_block = tagged_pair
+                        slow_end = self.builder.block
+                        self.builder.branch(done_block)
+                        self.builder.position_at_end(done_block)
+                        joined = self.builder.phi(_I1, name=self._fresh("obj.scalar.eq.joined"))
+                        joined.add_incoming(fast_eq, fast_end)
+                        joined.add_incoming(eq_i1, slow_end)
+                        eq_i1 = joined
                     if expr.op == "!=":
                         return self.builder.not_(
                             eq_i1,
@@ -793,6 +1019,12 @@ class CompareMembershipLoweringMixin:
             # valueboxes here (value equality), not identity instances
             return self._emit_owned_string_predicate(expr, False, object_compare=True)
 
+        if isinstance(lhs_ty, ClassType) or isinstance(rhs_ty, ClassType):
+            # A class/scalar comparison may run either operand's protocol.
+            # Keep evaluated owners alive through RHS effects and callbacks,
+            # and retire them on both success and exception edges.
+            return self._emit_owned_string_predicate(expr, False, object_compare=True)
+
         lhs = self._emit_expr(expr.lhs)
         rhs = self._emit_expr(expr.rhs)
         if (
@@ -831,17 +1063,6 @@ class CompareMembershipLoweringMixin:
                 self.builder, self.module, self.runtime, rhs, rhs_ty
             )
             return self._emit_runtime_object_compare(expr, lo, ro, "dyn")
-        if isinstance(lhs_ty, ClassType) or isinstance(rhs_ty, ClassType):
-            # A class instance against a scalar (``key == 1``) has no integer
-            # reading: box both and let the runtime protocol answer (user
-            # dunders, NotImplemented, then identity or the builtin order).
-            lo = marshal.marshal_to_object(
-                self.builder, self.module, self.runtime, lhs, lhs_ty
-            )
-            ro = marshal.marshal_to_object(
-                self.builder, self.module, self.runtime, rhs, rhs_ty
-            )
-            return self._emit_runtime_object_compare(expr, lo, ro, "class")
         lv = self._to_int64(lhs, lhs_ty)
         rv = self._to_int64(rhs, rhs_ty)
         if (
@@ -897,7 +1118,7 @@ class CompareMembershipLoweringMixin:
             return False
         if isinstance(value.type, ir.PointerType):
             # A CPython-backed value keeps its ``_to_double`` unbox.
-            return value not in getattr(self, "_cpy_values", ())
+            return value not in self._cpy_values
         # pcc.u64 keeps its uitofp: type inference rejects a raw int meeting
         # a float, so only the signed lane arrives here.
         return (
@@ -1063,12 +1284,15 @@ class CompareMembershipLoweringMixin:
         ``dynamic_operand`` ("lhs"/"rhs") names the dynamic side of an object
         comparison whose other side is statically a str.
         """
+        if not contains:
+            rooted = self._emit_frame_rooted_object_compare(expr)
+            if rooted is not None:
+                return rooted
         lhs = self._emit_expr_as_pcc_object(expr.lhs) if object_compare else self._emit_expr(expr.lhs)
         if not self._owned_release_needed(lhs, expr.lhs):
             # A borrowed global/field may lose its original owner when the
             # RHS runs. A pin prevents movement, but does not replace a ref.
             lhs = self._gc_retain(lhs, name=self._fresh("str.lhs.retain"))
-        self._gc_pin(lhs)
         rhs = self._emit_expr_with_cpy_operand_cleanup(
             expr.rhs, (), pinned_pcc=((lhs, True),), as_pcc_object=object_compare,
         )
@@ -1076,8 +1300,6 @@ class CompareMembershipLoweringMixin:
         if object_compare and not rhs_owned:
             rhs = self._gc_retain(rhs, name=self._fresh("str.rhs.retain"))
             rhs_owned = True
-        if rhs_owned:
-            self._gc_pin(rhs)
         cleanup = ((lhs, True),)
         if rhs_owned:
             cleanup = ((lhs, True), (rhs, True))
@@ -1093,10 +1315,8 @@ class CompareMembershipLoweringMixin:
                 result = self._emit_runtime_object_compare(
                     expr, lhs, rhs, "str.predicate", pinned_release_on_error=cleanup,
                 )
-            self._gc_unpin(lhs)
             self._gc_release(lhs)
             if rhs_owned:
-                self._gc_unpin(rhs)
                 self._gc_release(rhs)
             return result
         operands = [rhs, lhs] if contains else [lhs, rhs]
@@ -1111,10 +1331,8 @@ class CompareMembershipLoweringMixin:
         result = self.builder.icmp_signed(
             "!=", status, ir.Constant(status.type, 0), name=self._fresh("str.predicate.i1"),
         )
-        self._gc_unpin(lhs)
         self._gc_release(lhs)
         if rhs_owned:
-            self._gc_unpin(rhs)
             self._gc_release(rhs)
         if expr.op in ("!=", "not in"):
             result = self.builder.not_(result, name=self._fresh("str.predicate.not"))
@@ -1373,6 +1591,7 @@ class CompareMembershipLoweringMixin:
                 isinstance(src, Call)
                 and isinstance(src.func, Name)
                 and src.func.ident == "type"
+                and not builtin_call_is_rebound(self, src)
                 and len(src.args) == 1
                 and not src.kwargs
             ):
@@ -1385,10 +1604,12 @@ class CompareMembershipLoweringMixin:
             return None
 
         obj_expr = type_call_arg(expr.lhs)
-        tag = builtin_type_tag(expr.rhs)
+        type_expr = expr.rhs
+        tag = builtin_type_tag(type_expr)
         if obj_expr is None or tag is None:
             obj_expr = type_call_arg(expr.rhs)
-            tag = builtin_type_tag(expr.lhs)
+            type_expr = expr.lhs
+            tag = builtin_type_tag(type_expr)
         if obj_expr is None or tag is None:
             return None
 
@@ -1404,6 +1625,20 @@ class CompareMembershipLoweringMixin:
             ir.Constant(_I64, tag),
             name=self._fresh("type.eq.builtin"),
         )
+        if tag == PY_TYPE_SET:
+            # set or frozenset: the frozen header bit names the type.
+            frozen = self.builder.call(
+                self.runtime["py_set_is_frozen"],
+                [obj],
+                name=self._fresh("type.frozen"),
+            )
+            kind = self.builder.icmp_signed(
+                "!=" if type_expr.ident == "frozenset" else "==",
+                frozen,
+                ir.Constant(_I64, 0),
+                name=self._fresh("type.eq.set_kind"),
+            )
+            eq = self.builder.and_(eq, kind, name=self._fresh("type.eq.set"))
         if expr.op in ("!=", "is not"):
             return self.builder.not_(eq, name=self._fresh("type.ne.builtin"))
         return eq
@@ -1441,7 +1676,7 @@ class CompareMembershipLoweringMixin:
         def identity_temp_needs_release(src: Expr, raw: ir.Value) -> bool:
             if not isinstance(raw.type, ir.PointerType):
                 return False
-            if raw in getattr(self, "_cpy_values", ()):
+            if raw in self._cpy_values:
                 return False
             # An emitter-recorded owner (a dynamic ``functions[0](x)`` call
             # result, say) is owned whatever the AST shape suggests; leaving
@@ -1452,19 +1687,18 @@ class CompareMembershipLoweringMixin:
                 return True
             return isinstance(src, (IntLit, FloatLit, BoolLit))
 
-        lhs = self._emit_expr(expr.lhs)
-        rhs = self._emit_expr(expr.rhs)
-        lhs_obj = marshal.marshal_to_object(
-            self.builder, self.module, self.runtime, lhs, expr.lhs.ty
-        )
-        rhs_obj = marshal.marshal_to_object(
-            self.builder, self.module, self.runtime, rhs, expr.rhs.ty
-        )
-        # Compare pointers as integers so the IR is independent of the
-        # llvmlite version's pointer-compare support.
-        lhs_i = self.builder.ptrtoint(lhs_obj, _I64, name=self._fresh("is.l"))
-        rhs_i = self.builder.ptrtoint(rhs_obj, _I64, name=self._fresh("is.r"))
-        eq = self.builder.icmp_signed("==", lhs_i, rhs_i, name=self._fresh("is"))
+        # Identity consumes the object projection, even when a raw-int
+        # scaffold inferred an int-typed operand. Emitting a typed container
+        # load as a scalar first would narrow a bignum and rebox a different
+        # object. Keep the original getitem/attribute owner for cleanup.
+        lhs = self._emit_as_object(expr.lhs)
+        rhs = self._emit_as_object(expr.rhs)
+        lhs_obj = lhs
+        rhs_obj = rhs
+        # Keep addresses in the pointer lane. Integer copies can outlive
+        # the comparison in machine storage and conservatively retain
+        # an otherwise dead object. Owned IR supports pointer equality.
+        eq = self.builder.icmp_signed("==", lhs_obj, rhs_obj, name=self._fresh("is"))
         result = eq
         if expr.op == "is not":
             result = self.builder.not_(eq, name=self._fresh("is_not"))
@@ -1546,7 +1780,7 @@ class CompareMembershipLoweringMixin:
                 expr.rhs,
                 lhs_live,
             )
-            if rhs_value in getattr(self, "_cpy_values", ()):
+            if rhs_value in self._cpy_values:
                 self._guard_cpy_value_not_null(rhs_value, lhs_live)
             container_cpy, container_owned = (
                 self._marshal_to_cpython_consuming_source(
@@ -1586,13 +1820,24 @@ class CompareMembershipLoweringMixin:
                 )
             return contains
         container_ty = expr.rhs.ty
+        weak_dict_kind = self._weak_dict_kind_for_expr(expr.rhs)
+        if weak_dict_kind == "value":
+            frame_helper = "py_weak_value_dict_contains"
+        elif isinstance(container_ty, ListType):
+            frame_helper = "py_list_contains"
+        elif isinstance(container_ty, DictType):
+            frame_helper = "py_dict_contains"
+        else:
+            frame_helper = "py_obj_contains"
+        rooted = self._emit_frame_rooted_membership(expr, frame_helper)
+        if rooted is not None:
+            return rooted
         if (
             isinstance(container_ty, StrType)
             and isinstance(expr.lhs.ty, StrType)
             and not self._expr_looks_cpython(expr.lhs)
         ):
             return self._emit_owned_string_predicate(expr, True)
-        weak_dict_kind = self._weak_dict_kind_for_expr(expr.rhs)
 
         # Evaluate each operand once, in Python order. Preserve the original
         # domain until the container is known: a late CPython container must
@@ -1602,7 +1847,7 @@ class CompareMembershipLoweringMixin:
             lhs_raw = valueclass_needle
         else:
             lhs_raw = self._emit_expr(expr.lhs)
-        lhs_is_cpy = lhs_raw in getattr(self, "_cpy_values", ())
+        lhs_is_cpy = lhs_raw in self._cpy_values
         cpy_live = ()
         pcc_live = ()
         if lhs_is_cpy:
@@ -1621,12 +1866,40 @@ class CompareMembershipLoweringMixin:
                 )
             if lhs is lhs_raw and not self._owned_release_needed(lhs, expr.lhs):
                 lhs = self._gc_retain(lhs, name=self._fresh("membership.lhs.retain"))
-            self._gc_pin(lhs)
             pcc_live = ((lhs, True),)
+        borrowed_container = None
+        if (not lhs_is_cpy
+                and isinstance(expr.lhs, StrLit)
+                and self._value_is_never_gc_object(lhs)
+                and weak_dict_kind != "value"
+                and not isinstance(container_ty, (ListType, DictType))):
+            from pcc.frontends.python.codegen.call_object_lowering import (
+                stable_parameter_operand_source,
+            )
+            borrowed_container = stable_parameter_operand_source(self, expr.rhs)
+        if borrowed_container is not None:
+            # A literal searched in an unchanged borrowed parameter: the
+            # runtime reads the slot itself and protects the container only
+            # when the search can run user code (not for a str in a str).
+            status = self.builder.call(
+                self.runtime["py_obj_contains_borrowed"],
+                [self._as_gc_ptr(borrowed_container), lhs],
+                name=self._fresh("native.contains"),
+            )
+            self._emit_post_call_err_check(
+                getattr(expr, "span", None), pinned_release_on_error=pcc_live,
+            )
+            self._gc_release(lhs)
+            contains = self.builder.icmp_signed(
+                "!=", status, ir.Constant(status.type, 0), name=self._fresh("in.i1"),
+            )
+            if expr.op == "not in":
+                return self.builder.not_(contains, name=self._fresh("not_in"))
+            return contains
         rhs_raw = self._emit_expr_with_cpy_operand_cleanup(
             expr.rhs, cpy_live, pinned_pcc=pcc_live,
         )
-        if rhs_raw in getattr(self, "_cpy_values", ()):
+        if rhs_raw in self._cpy_values:
             self._guard_cpy_value_not_null(
                 rhs_raw, cpy_live, pinned_pcc_on_error=pcc_live,
             )
@@ -1640,7 +1913,6 @@ class CompareMembershipLoweringMixin:
                 self._guard_cpy_value_not_null(
                     lhs_cpy, (rhs_raw,), pinned_pcc_on_error=pcc_live,
                 )
-                self._gc_unpin(lhs)
                 self._gc_release(lhs)
             result = self._emit_cpy_method_call1_value(
                 rhs_raw, "__contains__", lhs_cpy,
@@ -1660,17 +1932,18 @@ class CompareMembershipLoweringMixin:
             )
             if rhs is rhs_raw and not self._owned_release_needed(rhs, expr.rhs):
                 rhs = self._gc_retain(rhs, name=self._fresh("membership.rhs.retain"))
-            self._gc_pin(rhs)
             if lhs_is_cpy:
                 lhs = self._emit_value_as_pcc_object_or_bridge(
                     lhs, expr.lhs.ty, "membership.cpy.needle",
                     pinned_pcc_on_error=((rhs, True),),
                 )
-                self._gc_pin(lhs)
             if weak_dict_kind == "value":
                 helper = "py_weak_value_dict_contains"
             elif isinstance(container_ty, StrType):
-                helper = "py_str_contains"
+                # The needle's type is not known to be str here: the checked
+                # search reads a str subclass by its value and raises
+                # PyUnicode_Contains's TypeError for anything else.
+                helper = "py_str_contains_item"
             elif isinstance(container_ty, ListType):
                 helper = "py_list_contains"
             elif isinstance(container_ty, DictType):
@@ -1687,9 +1960,7 @@ class CompareMembershipLoweringMixin:
                 getattr(expr, "span", None),
                 pinned_release_on_error=((lhs, True), (rhs, True)),
             )
-            self._gc_unpin(rhs)
             self._gc_release(rhs)
-            self._gc_unpin(lhs)
             self._gc_release(lhs)
         contains = self.builder.icmp_signed(
             "!=", status, ir.Constant(status.type, 0), name=self._fresh("in.i1"),
@@ -1747,7 +2018,7 @@ class CompareMembershipLoweringMixin:
         """
         if not isinstance(lhs_expr.ty, (IntType, BoolType)):
             return None
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return None
         if not isinstance(value.type, ir.IntType) or value.type.width > 64:
             return None
@@ -1828,8 +2099,6 @@ class CompareMembershipLoweringMixin:
                 acc = self.builder.or_(acc, eq_i1, name=self._fresh("tup.or"))
         else:
             cleanup = ((lhs_obj, True),) if owned else ()
-            if owned:
-                self._gc_pin(lhs_obj)
             fn = self.current_function
             found_bb = fn.append_basic_block(name=self._fresh("tup.in.found"))
             done_bb = fn.append_basic_block(name=self._fresh("tup.in.done"))
@@ -1857,9 +2126,7 @@ class CompareMembershipLoweringMixin:
             result.add_incoming(ir.Constant(_I1, 1), found_bb)
             result.add_incoming(ir.Constant(_I1, 0), miss_end)
             acc = result
-            if owned:
-                self._gc_unpin(lhs_obj)
-        if owned and lhs_obj not in getattr(self, "_cpy_values", ()):
+        if owned and lhs_obj not in self._cpy_values:
             self._gc_release(lhs_obj)
         if negate:
             return self.builder.not_(acc, name=self._fresh("tup.not_in"))
@@ -1901,7 +2168,6 @@ class CompareMembershipLoweringMixin:
         """Keep the operand live through truth callbacks and their error edge."""
         if not pcc_owned:
             return self._truthy(value, source_ty)
-        self._gc_pin(value)
         old_error = self._current_try_err_block()
         target = old_error if old_error is not None else self._ensure_fn_err_exit()
         self._try_err_block = self._make_cpy_operand_cleanup_block(
@@ -1915,13 +2181,11 @@ class CompareMembershipLoweringMixin:
             result = self._truthy(value, DynType(name="dyn"))
         finally:
             self._try_err_block = old_error
-        self._gc_unpin(value)
         return result
 
     def _coerce_boolexpr_operand(self, value, source, result_ty, pcc_owned: bool):
         old_error = self._current_try_err_block()
         if pcc_owned:
-            self._gc_pin(value)
             target = old_error if old_error is not None else self._ensure_fn_err_exit()
             self._try_err_block = self._make_cpy_operand_cleanup_block(
                 (),
@@ -1935,7 +2199,6 @@ class CompareMembershipLoweringMixin:
         finally:
             self._try_err_block = old_error
         if pcc_owned:
-            self._gc_unpin(value)
             if isinstance(coerced.type, ir.PointerType):
                 # Native pointer-to-pointer coercions preserve the object;
                 # a representation alias transfers the same single owner.
@@ -1963,7 +2226,6 @@ class CompareMembershipLoweringMixin:
         # This is a proven native object, including a borrowed Name promoted
         # above. The source-shape bridge cannot consume that new owner, and a
         # scalar-typed pointer must not take its foreign-pointer passthrough.
-        self._gc_pin(value)
         converted, converted_owned = self._marshal_to_cpython(
             value,
             DynType(name="dyn"),
@@ -1972,7 +2234,6 @@ class CompareMembershipLoweringMixin:
             converted,
             pinned_pcc_on_error=((value, True),),
         )
-        self._gc_unpin(value)
         self._gc_release(value)
         return converted, converted_owned
 
@@ -2002,7 +2263,7 @@ class CompareMembershipLoweringMixin:
                     newly_owned=True,
                 )
         value = self._emit_expr(source)
-        source_is_cpy = value in getattr(self, "_cpy_values", ())
+        source_is_cpy = value in self._cpy_values
         boxed = self._emit_value_as_pcc_object_or_bridge(
             value,
             source.ty,
@@ -2025,7 +2286,7 @@ class CompareMembershipLoweringMixin:
         fn = self.current_function
 
         lhs = self._emit_expr(expr.left)
-        lhs_is_cpy = lhs in getattr(self, "_cpy_values", ())
+        lhs_is_cpy = lhs in self._cpy_values
         lhs_owned = False
         lhs_pcc_owned = False
         if lhs_is_cpy:
@@ -2078,7 +2339,7 @@ class CompareMembershipLoweringMixin:
             elif lhs_pcc_owned:
                 self._gc_release(lhs_val)
             rhs = self._emit_expr(expr.right)
-            rhs_is_cpy = rhs in getattr(self, "_cpy_values", ())
+            rhs_is_cpy = rhs in self._cpy_values
             rhs_owned = False
             rhs_pcc_owned = False
             if rhs_is_cpy:
@@ -2153,7 +2414,7 @@ class CompareMembershipLoweringMixin:
 
         self.builder.position_at_end(rhs_bb)
         rhs = self._emit_expr(expr.right)
-        rhs_is_cpy = rhs in getattr(self, "_cpy_values", ())
+        rhs_is_cpy = rhs in self._cpy_values
         rhs_pcc_owned = False
         if rhs_is_cpy:
             self._guard_cpy_value_not_null(rhs)

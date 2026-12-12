@@ -96,7 +96,15 @@ def test_supported_power_values_keep_their_owned_route(expression, powers, expec
     source = _source(expression)
     text = _emit(source)
     verify_ir_text(text)
-    assert len(assert_rooted_power(_probe_function(text))) == powers
+    function = _probe_function(text)
+    if " or " in expression or " and " in expression:
+        # ``True or x`` joins a bool with another value, and a join never
+        # converts (types.value_join_type), so the base is dynamic: the
+        # power dispatches on the runtime tag through py_obj_pow.
+        assert "@py_int_pow(" not in function
+        assert len(assert_rooted_power(function, "py_obj_pow")) == powers
+    else:
+        assert len(assert_rooted_power(function)) == powers
     namespace = {"slot_operand_probe": lambda value: value}
     exec(source, namespace)
     result = namespace["probe"](True, 2, -1)

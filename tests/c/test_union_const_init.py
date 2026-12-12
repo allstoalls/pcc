@@ -81,3 +81,74 @@ def test_static_const_union_nested_struct_initializer():
 
     r = compile_and_run_owned_c(source)
     assert r.returncode == 0, r.stderr
+
+
+def test_static_union_holding_an_address_keeps_the_address():
+    # upb's generated mini tables are arrays of exactly this shape: a union
+    # whose designated member points at another global.  The address used to
+    # become 0, and upb's decoder crashed loading descriptor.proto.
+    source = r"""
+        struct T { int a; };
+        typedef union { const struct T *const *p; const int *e; } Sub;
+        typedef union { int (*fn)(void); long raw; } Callback;
+        struct Holder { int tag; Sub sub; };
+
+        const struct T t = {42};
+        const struct T *t_ptr = &t;
+        static const int values[3] = {5, 6, 7};
+        static int seven(void) { return 7; }
+
+        static const Sub subs[3] = {
+            {.p = &t_ptr},
+            {.e = &values[2]},
+            {.e = 0},
+        };
+        static const Sub first = {&t_ptr};
+        static const Callback callback = {seven};
+        static const struct Holder holder = {3, {.e = &values[1]}};
+
+        int main(void) {
+            if (subs[0].p != &t_ptr || (*subs[0].p)->a != 42) return 1;
+            if (subs[1].e != &values[2] || *subs[1].e != 7) return 2;
+            if (subs[2].e != 0) return 3;
+            if (first.p != &t_ptr) return 4;
+            if (callback.fn() != 7) return 5;
+            if (holder.tag != 3 || *holder.sub.e != 6) return 6;
+            return 0;
+        }
+    """
+
+    r = compile_and_run_owned_c(source)
+    assert r.returncode == 0, (r.returncode, r.stderr)
+
+
+def test_static_pointer_wide_integer_holding_an_address():
+    # upb and CPython-style tables store addresses in integer fields:
+    # ``static long g = (long)&x;``.  GCC and Clang accept a cast of an
+    # address constant to a pointer-wide integer, with a constant offset.
+    # pcc rejected it as "initializer is not a compile-time constant".
+    source = r"""
+        static int x = 5;
+        static int arr[4] = {1, 2, 3, 4};
+        static int seven(void) { return 7; }
+        static long g = (long)&x;
+        static long gs[3] = {(long)&x, (long)&arr[2], (long)arr};
+        static unsigned long gu = (unsigned long)&arr[1] + 8;
+        static long back = 4 + (long)&arr[2] - 8;
+        static unsigned long fn = (unsigned long)seven;
+        struct S { long a; void *p; int tag; };
+        static struct S s = {(long)&x, &x, 9};
+
+        int main(void) {
+            if (g != (long)&x || *(int *)g != 5) return 1;
+            if (gs[0] != (long)&x || gs[1] != (long)&arr[2] || gs[2] != (long)arr) return 2;
+            if (gu != (unsigned long)&arr[3] || *(int *)gu != 4) return 3;
+            if (back != (long)&arr[1] || *(int *)back != 2) return 4;
+            if (((int (*)(void))fn)() != 7) return 5;
+            if (s.a != (long)&x || s.p != &x || s.tag != 9) return 6;
+            return 0;
+        }
+    """
+
+    r = compile_and_run_owned_c(source)
+    assert r.returncode == 0, (r.returncode, r.stderr)

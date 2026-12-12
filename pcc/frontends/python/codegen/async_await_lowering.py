@@ -101,6 +101,11 @@ def emit_resumable_await(host, expr):
         host.builder.position_at_end(failed)
         host.builder.call(host.runtime["py_clear_exception"], [])
         host.builder.call(swap, [host._as_gc_ptr(exception)])
+        # The awaited error left the step without this frame.
+        frame_exc = host.builder.call(
+            host.runtime["py_current_exception"], [], name=host._fresh("await.frame.exc"),
+        )
+        host._emit_exception_frame(frame_exc, expr.span)
         host.builder.branch(host._try_err_block)
 
         host.builder.position_at_end(completed)
@@ -112,7 +117,6 @@ def emit_resumable_await(host, expr):
         # Retain and first publication are under one graph lock. The borrowed
         # payload remains owned by the registered exception throughout.
         host.builder.store(owned, output)
-        host.builder.call(host.runtime["pcc_gc_note_slot_write_barrier"], [null, host._as_gc_ptr(output), owned])
         host._slot_call_note_published(output)
         host.builder.call(host.runtime["pcc_py_gc_minor_graph_unlock"], [])
         host._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))

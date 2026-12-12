@@ -1,4 +1,4 @@
-"""pcc-Python port of py_os_path.c.
+"""pcc-Python runtime ported from the removed C file py_os_path.c.
 
 Narrow os.path runtime helpers: join, basename, and exists. Non-string
 path objects are coerced through py_obj_str before reading UTF-8 bytes.
@@ -8,14 +8,14 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET,
-    PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_FLAG_GC_PINNED,
-    PY_TYPE_BYTES, PY_TYPE_INT, PY_TYPE_LIST,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_BYTES, PY_TYPE_INT, PY_TYPE_LIST,
     PY_TYPE_STR, PY_TYPE_TUPLE,
 )
 from pcc.extern import (
     extern, c_abi_export, c_double, c_ptr, c_int32, c_int64, c_void,
 )
 from pcc.unsafe import (
+    atomic_rmw_i32,
     target_sys_platform, windows_full_path,
     chmod_file,
     cstr,
@@ -44,9 +44,15 @@ from pcc.unsafe import (
     sync_file,
     unlinkat,
     stat_size,
+    stat_fields,
+    lstat_fields,
+    stat_path_basic,
     is_symlink,
     lstat_kind,
+    readlink,
     strlen,
+    symlink_file,
+    utimens_file,
 )
 
 
@@ -60,8 +66,8 @@ py_file_open      = extern("py_file_open",      (c_ptr, c_ptr),   c_ptr)
 py_file_read_all  = extern("py_file_read_all",  (c_ptr,),         c_ptr)
 py_file_close     = extern("py_file_close",     (c_ptr,),         c_void)
 py_str_byte_len   = extern("py_str_byte_len",   (c_ptr,),         c_int64)
-# Low-level platform-portable stat helpers (defined in C; see
-# src/py_os_substrate.c). Avoids encoding struct stat layout — which
+# Low-level platform-portable stat helpers (defined in py_os_substrate.py).
+# Avoids encoding struct stat layout — which
 # differs between Linux and macOS — in pcc-Python.
 py_path_stat_kind  = extern("py_path_stat_kind",  (c_ptr,),         c_int32)
 py_path_stat_mtime = extern("py_path_stat_mtime", (c_ptr,),         c_double)
@@ -77,13 +83,10 @@ mkdir_sys          = extern("mkdir",              (c_ptr, c_int32), c_int32)
 access             = extern("pcc_platform_access", (c_ptr, c_int64), c_int64)
 getenv             = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 memcmp_c           = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int64)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_note_write_barrier = extern("pcc_gc_note_write_barrier", (c_ptr, c_ptr), c_void)
 
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -92,17 +95,17 @@ py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_p
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_os_error_new = extern("py_os_error_new", (c_int64, c_ptr), c_ptr)
+py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_decode_utf8_surrogateescape = extern(
+    "py_bytes_decode_utf8_surrogateescape", (c_ptr,), c_ptr,
+)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 
@@ -138,20 +141,12 @@ define_global_i32("pcc_os_errno_owned_map", _OSE_COUNT)
 define_global_i32("pcc_os_errno_borrowed_map", -2)
 
 
-def _path_clear_root_prefix(slots, pins, count: int) -> None:
-    # Reverse acquisition order preserves pre-existing pins even when two
-    # owned slots alias. Clear through the canonical root-store RC owner.
+def _path_clear_root_prefix(slots, count: int) -> None:
+    # Clear through the canonical root-store RC owner, in reverse order.
     index: int = count
     while index > 0:
         index = index - 1
-        offset: int = index * 8
-        value = load_ptr(slots, offset)
-        if not ptr_is_null(value):
-            prior_pin: int = load_i64(pins, offset)
-            pcc_gc_unpin(value)
-            if prior_pin:
-                store_i32(value, 12, load_i32(value, 12) | 64)
-        pcc_gc_store_root(ptr_add(slots, offset), null())
+        pcc_gc_store_root(ptr_add(slots, index * 8), null())
 
 
 
@@ -188,37 +183,21 @@ def _path_drive_length(data, n: int) -> int:
     return second
 
 
-def _path_windows_equal_build(left, left_len: int, right, right_len: int, slots, pins) -> int:
+def _path_windows_equal_build(left, left_len: int, right, right_len: int, slots) -> int:
     left_text = py_str_new(left, left_len)
     store_ptr(slots, 0, left_text)
-    if not ptr_is_null(left_text):
-        store_i64(pins, 0, load_i32(left_text, 12) & 64)
-        pcc_gc_pin(left_text)
-        pcc_gc_note_write_barrier(null(), left_text)
     if ptr_is_null(left_text):
         return 0
     right_text = py_str_new(right, right_len)
     store_ptr(slots, 8, right_text)
-    if not ptr_is_null(right_text):
-        store_i64(pins, 8, load_i32(right_text, 12) & 64)
-        pcc_gc_pin(right_text)
-        pcc_gc_note_write_barrier(null(), right_text)
     if ptr_is_null(right_text):
         return 0
     left_key = py_os_path_normcase(load_ptr(slots, 0))
     store_ptr(slots, 16, left_key)
-    if not ptr_is_null(left_key):
-        store_i64(pins, 16, load_i32(left_key, 12) & 64)
-        pcc_gc_pin(left_key)
-        pcc_gc_note_write_barrier(null(), left_key)
     if ptr_is_null(left_key):
         return 0
     right_key = py_os_path_normcase(load_ptr(slots, 8))
     store_ptr(slots, 24, right_key)
-    if not ptr_is_null(right_key):
-        store_i64(pins, 24, load_i32(right_key, 12) & 64)
-        pcc_gc_pin(right_key)
-        pcc_gc_note_write_barrier(null(), right_key)
     if ptr_is_null(right_key):
         return 0
     left_key = load_ptr(slots, 16)
@@ -232,12 +211,10 @@ def _path_windows_equal_build(left, left_len: int, right, right_len: int, slots,
 def _path_windows_equal(left, left_len: int, right, right_len: int) -> int:
     # The caller owns stable raw spans; this frame owns all allocated keys.
     slots = stack_alloc(32)
-    pins = stack_alloc(32)
     memset(slots, 0, 32)
-    memset(pins, 0, 32)
     pcc_gc_frame_enter(global_addr("pcc_os_path_compare_frame_map"), slots)
-    result: int = _path_windows_equal_build(left, left_len, right, right_len, slots, pins)
-    _path_clear_root_prefix(slots, pins, 4)
+    result: int = _path_windows_equal_build(left, left_len, right, right_len, slots)
+    _path_clear_root_prefix(slots, 4)
     pcc_gc_frame_leave(slots)
     return result
 
@@ -385,16 +362,32 @@ def py_os_makedirs(path, mode: int, exist_ok: int):
             saved: int = load_i8(buf, i)
             store_i8(buf, i, 0)
             component_mode: int = mode if i == end else 511
-            if mkdir_sys(buf, component_mode) != 0:
+            made: int = mkdir_sys(buf, component_mode)
+            if made != 0:
+                # Read errno before the stat below can replace it.
+                number: int = _os_failure_errno(made)
                 kind: int = py_path_stat_kind(buf)
                 if kind != 2 or (i == end and exist_ok == 0):
+                    # CPython raises the failing mkdir's OSError subclass,
+                    # naming the whole path for the last component and the
+                    # parent being created otherwise.
+                    component = null()
+                    if i != end:
+                        component = py_str_new(buf, i)
                     store_i8(buf, i, saved)
                     free(buf)
                     if ptr_is_null(owned) == 0:
                         py_decref(owned)
-                    py_raise_owned(
-                        py_exc_new(14, cstr("could not create directory"))
-                    )
+                    if number == 0 or (i != end and ptr_is_null(component)):
+                        py_raise_owned(
+                            py_exc_new(14, cstr("could not create directory"))
+                        )
+                    elif i == end:
+                        _os_raise_errno(number, path, null())
+                    else:
+                        _os_raise_errno(number, component, null())
+                    if ptr_is_null(component) == 0:
+                        py_decref(component)
                     return null()
             store_i8(buf, i, saved)
         i = i + 1
@@ -420,51 +413,38 @@ def _os_errno_fail(kind: int, message) -> int:
     return -1
 
 
-def _os_errno_adopt(slots, tokens, index: int) -> int:
+def _os_errno_adopt(slots, index: int) -> int:
     slot = ptr_add(slots, index * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(slot, 0)):
         return _os_errno_fail(19, cstr("os error could not allocate its fields"))
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    store_i64(tokens, index * C_POINTER_SIZE, token)
-    if token < 0:
-        return _os_errno_fail(19, cstr("os error could not lease an owner"))
     return 0
 
 
-def _os_errno_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    token: int = load_i64(tokens, index * C_POINTER_SIZE)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
-            return
-    store_i64(tokens, index * C_POINTER_SIZE, -1)
-    pcc_gc_store_root(slot, null())
+def _os_errno_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
-def _os_errno_body(slots, tokens, borrowed, number: int, paths: int) -> int:
-    # Copy the caller's path owners before any allocation can move them.
+def _os_errno_body(slots, borrowed, number: int, paths: int) -> int:
+    # Copy the caller's path owners before any allocation.
     index: int = 0
     while index < paths:
-        token: int = pcc_gc_root_copy_borrowed_lease(
-            ptr_add(slots, (_OSE_FIRST + index) * C_POINTER_SIZE),
-            ptr_add(borrowed, index * C_POINTER_SIZE))
-        store_i64(tokens, (_OSE_FIRST + index) * C_POINTER_SIZE, token)
-        if token < 0:
+        if pcc_gc_root_copy_borrowed(
+                ptr_add(slots, (_OSE_FIRST + index) * C_POINTER_SIZE),
+                ptr_add(borrowed, index * C_POINTER_SIZE)) < 0:
             return _os_errno_fail(7, cstr("os error could not retain its path"))
         index = index + 1
     message = stack_alloc(256)
     pcc_errno_message_into(number, message, 256)
     store_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE, py_int_from_i64(number))
-    if _os_errno_adopt(slots, tokens, _OSE_NUMBER) != 0:
+    if _os_errno_adopt(slots, _OSE_NUMBER) != 0:
         return -1
     store_ptr(slots, _OSE_MESSAGE * C_POINTER_SIZE, py_str_new(message, strlen(message)))
-    if _os_errno_adopt(slots, tokens, _OSE_MESSAGE) != 0:
+    if _os_errno_adopt(slots, _OSE_MESSAGE) != 0:
         return -1
     # OSError(errno, strerror, filename[, winerror, filename2]) selects the
     # errno subclass and keeps args == (errno, strerror), as CPython's.
     store_ptr(slots, _OSE_ARGS * C_POINTER_SIZE, py_tuple_new(5 if paths == 2 else 3))
-    if _os_errno_adopt(slots, tokens, _OSE_ARGS) != 0:
+    if _os_errno_adopt(slots, _OSE_ARGS) != 0:
         return -1
     args = load_ptr(slots, _OSE_ARGS * C_POINTER_SIZE)
     py_tuple_set_item(args, 0, load_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE))
@@ -477,7 +457,7 @@ def _os_errno_body(slots, tokens, borrowed, number: int, paths: int) -> int:
         return -1
     store_ptr(slots, _OSE_ERROR * C_POINTER_SIZE,
               py_os_error_new(14, load_ptr(slots, _OSE_ARGS * C_POINTER_SIZE)))
-    if _os_errno_adopt(slots, tokens, _OSE_ERROR) != 0:
+    if _os_errno_adopt(slots, _OSE_ERROR) != 0:
         return -1
     error = load_ptr(slots, _OSE_ERROR * C_POINTER_SIZE)
     py_incref(error)
@@ -492,19 +472,14 @@ def _os_raise_errno(number: int, first, second) -> None:
     store_ptr(borrowed, C_POINTER_SIZE, second)
     pcc_gc_frame_enter(global_addr("pcc_os_errno_borrowed_map"), borrowed)
     slots = stack_alloc(_OSE_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_OSE_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _OSE_COUNT * C_POINTER_SIZE)
-    index: int = 0
-    while index < _OSE_COUNT:
-        store_i64(tokens, index * C_POINTER_SIZE, -1)
-        index = index + 1
     pcc_gc_frame_enter(global_addr("pcc_os_errno_owned_map"), slots)
-    _os_errno_body(slots, tokens, borrowed, number, 1 if ptr_is_null(second) else 2)
+    _os_errno_body(slots, borrowed, number, 1 if ptr_is_null(second) else 2)
     # Hold the raised exception while releasing the field owners.
     py_tls_exc_swap_slot(ptr_add(slots, _OSE_PENDING * C_POINTER_SIZE))
-    index = _OSE_ERROR
+    index: int = _OSE_ERROR
     while index >= _OSE_FIRST:
-        _os_errno_drop(slots, tokens, index)
+        _os_errno_drop(slots, index)
         index = index - 1
     py_clear_exception()
     py_tls_exc_swap_slot(ptr_add(slots, _OSE_PENDING * C_POINTER_SIZE))
@@ -561,6 +536,91 @@ def py_os_replace(source, destination):
     py_decref(destination_owned)
     if result != 0:
         _os_raise_errno(number, source, destination)
+        return null()
+    return global_load_ptr("py_None")
+
+
+@c_abi_export("py_os_readlink")
+def py_os_readlink(path):
+    """``os.readlink(path)`` for a str path: the link's target, decoded as
+    file names are (UTF-8 with surrogateescape)."""
+    item, owned = _coerce_path_str(path)
+    if ptr_is_null(item) != 0:
+        py_decref(owned)
+        py_raise_owned(py_exc_new(3, cstr("path must be string-like")))
+        return null()
+    size: int = 1024
+    while size <= 1048576:
+        buffer = malloc(size)
+        if ptr_is_null(buffer) != 0:
+            py_decref(owned)
+            py_raise_owned(py_exc_new(19, cstr("os.readlink: out of memory")))
+            return null()
+        length: int = readlink(py_str_utf8(item), buffer, size)
+        if length < 0:
+            number: int = _os_failure_errno(length)
+            free(buffer)
+            py_decref(owned)
+            _os_raise_errno(number, path, null())
+            return null()
+        if length < size:
+            raw = py_bytes_new(buffer, length)
+            free(buffer)
+            py_decref(owned)
+            if ptr_is_null(raw) != 0:
+                return null()
+            text = py_bytes_decode_utf8_surrogateescape(raw)
+            py_decref(raw)
+            return text
+        # A target that fills the buffer may be truncated: read it again
+        # with room to spare.
+        free(buffer)
+        size = size * 2
+    py_decref(owned)
+    py_raise_owned(py_exc_new(19, cstr("os.readlink: link target too long")))
+    return null()
+
+
+@c_abi_export("py_os_symlink")
+def py_os_symlink(target, link, directory: int):
+    """``os.symlink(target, link)`` for two NUL-free str paths."""
+    target_item, target_owned = _coerce_path_str(target)
+    link_item, link_owned = _coerce_path_str(link)
+    if ptr_is_null(target_item) != 0 or ptr_is_null(link_item) != 0:
+        py_decref(target_owned)
+        py_decref(link_owned)
+        py_raise_owned(py_exc_new(3, cstr("path must be string-like")))
+        return null()
+    result: int = symlink_file(py_str_utf8(target_item), py_str_utf8(link_item), directory)
+    py_decref(target_owned)
+    py_decref(link_owned)
+    if result != 0:
+        _os_raise_errno(0 - result, target, link)
+        return null()
+    return global_load_ptr("py_None")
+
+
+@c_abi_export("py_os_utime_ns")
+def py_os_utime_ns(path, access_seconds: int, access_nanos: int, modify_seconds: int,
+                   modify_nanos: int, now: int, nofollow: int):
+    """``os.utime`` on a NUL-free str path: the current time when ``now``
+    is nonzero, otherwise the two (seconds, nanoseconds) pairs."""
+    item, owned = _coerce_path_str(path)
+    if ptr_is_null(item) != 0:
+        py_decref(owned)
+        py_raise_owned(py_exc_new(3, cstr("path must be string-like")))
+        return null()
+    times = stack_alloc(32)
+    store_i64(times, 0, access_seconds)
+    store_i64(times, 8, access_nanos)
+    store_i64(times, 16, modify_seconds)
+    store_i64(times, 24, modify_nanos)
+    if now != 0:
+        times = null()
+    result: int = utimens_file(py_str_utf8(item), times, nofollow)
+    py_decref(owned)
+    if result != 0:
+        _os_raise_errno(0 - result, path, null())
         return null()
     return global_load_ptr("py_None")
 
@@ -793,51 +853,37 @@ def _fs_fail(kind: int, message) -> int:
     return -1
 
 
-def _fs_open(slots, tokens) -> None:
+def _fs_open(slots) -> None:
     memset(slots, 0, _FS_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _FS_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_os_fsencode_frame_map"), slots)
     py_tls_exc_swap_slot(ptr_add(slots, _FS_ENTRY_ERROR * C_POINTER_SIZE))
 
 
-def _fs_adopt(slots, tokens, index: int) -> int:
+def _fs_adopt(slots, index: int) -> int:
     slot = ptr_add(slots, index * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(slot, 0)):
         return _fs_fail(19, cstr("filesystem encoding returned no owner"))
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    if token < 0:
-        return _fs_fail(7, cstr("filesystem encoding could not lease its owner"))
-    store_i64(tokens, index * C_POINTER_SIZE, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     return -1 if py_err_occurred() else 0
 
 
-def _fs_copy(slots, tokens, index: int, source, borrowed: int) -> int:
+def _fs_copy(slots, index: int, source, borrowed: int) -> int:
     destination = ptr_add(slots, index * C_POINTER_SIZE)
-    token: int = pcc_gc_root_copy_borrowed_lease(destination, source) if borrowed else pcc_gc_root_copy_lease(destination, source)
-    if token < 0:
+    status: int = pcc_gc_root_copy_borrowed(destination, source) if borrowed else pcc_gc_root_copy(destination, source)
+    if status < 0:
         return _fs_fail(7, cstr("filesystem encoding requires an authoritative owner"))
-    store_i64(tokens, index * C_POINTER_SIZE, token)
     return 0
 
 
-def _fs_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * C_POINTER_SIZE)
-    if pcc_gc_foreign_lease_release(slot, load_i64(tokens, index * C_POINTER_SIZE)) != 0:
-        pcc_platform_abort()
-        return
-    store_i64(tokens, index * C_POINTER_SIZE, 0)
-    pcc_gc_store_root(slot, null())
+def _fs_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
-def _fs_close(slots, tokens, keep_result: int = 0) -> None:
+def _fs_close(slots, keep_result: int = 0) -> None:
     py_tls_exc_swap_slot(ptr_add(slots, _FS_EXIT_ERROR * C_POINTER_SIZE))
     index: int = _FS_RESULT
     while index >= _FS_PATH:
         if not keep_result or index != _FS_RESULT:
-            _fs_drop(slots, tokens, index)
+            _fs_drop(slots, index)
         index = index - 1
     py_clear_exception()
     if not ptr_is_null(load_ptr(slots, _FS_EXIT_ERROR * C_POINTER_SIZE)):
@@ -850,7 +896,7 @@ def _fs_close(slots, tokens, keep_result: int = 0) -> None:
         pcc_gc_frame_leave(slots)
 
 
-def _fs_encode(slots, tokens) -> int:
+def _fs_encode(slots) -> int:
     # Normalize via the shared special-method protocol. Bytes retain their
     # exact contents; text follows the runtime filesystem codec contract.
     path = load_ptr(slots, _FS_PATH * C_POINTER_SIZE)
@@ -859,19 +905,19 @@ def _fs_encode(slots, tokens) -> int:
         kind: int = load_i32(path, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         native_path = kind == PY_TYPE_STR or kind == PY_TYPE_BYTES
     if native_path:
-        if _fs_copy(slots, tokens, _FS_NORMALIZED,
+        if _fs_copy(slots, _FS_NORMALIZED,
                     ptr_add(slots, _FS_PATH * C_POINTER_SIZE), 0) != 0:
             return -1
     else:
         store_ptr(slots, _FS_NORMALIZED * C_POINTER_SIZE, py_file_fspath(path))
-        if _fs_adopt(slots, tokens, _FS_NORMALIZED) != 0:
+        if _fs_adopt(slots, _FS_NORMALIZED) != 0:
             return -1
     path = load_ptr(slots, _FS_NORMALIZED * C_POINTER_SIZE)
     if load_i32(path, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES:
-        return _fs_copy(slots, tokens, _FS_ENCODED,
+        return _fs_copy(slots, _FS_ENCODED,
                         ptr_add(slots, _FS_NORMALIZED * C_POINTER_SIZE), 0)
     store_ptr(slots, _FS_ENCODED * C_POINTER_SIZE, py_text_encode_ids(path, 0, 3))
-    return _fs_adopt(slots, tokens, _FS_ENCODED)
+    return _fs_adopt(slots, _FS_ENCODED)
 
 
 @c_abi_export("py_os_fsencode_slots")
@@ -880,28 +926,53 @@ def py_os_fsencode_slots(path_slot, output_slot) -> int:
     if ptr_is_null(path_slot) or ptr_is_null(output_slot):
         return _fs_fail(7, cstr("filesystem encoding requires input and output roots"))
     slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots, tokens)
+    _fs_open(slots)
     status: int = -1
     if not ptr_is_null(load_ptr(output_slot, 0)):
         _fs_fail(7, cstr("filesystem encoding output must be empty"))
-    elif _fs_copy(slots, tokens, _FS_PATH, path_slot, 0) == 0:
-        status = _fs_encode(slots, tokens)
+    elif _fs_copy(slots, _FS_PATH, path_slot, 0) == 0:
+        status = _fs_encode(slots)
         if status == 0:
             encoded = ptr_add(slots, _FS_ENCODED * C_POINTER_SIZE)
             if pcc_gc_root_move(output_slot, encoded) != 0:
                 status = _fs_fail(7, cstr("filesystem encoding could not publish its owner"))
-            else:
-                token: int = load_i64(tokens, _FS_ENCODED * C_POINTER_SIZE)
-                store_i64(tokens, _FS_ENCODED * C_POINTER_SIZE, 0)
-                if pcc_gc_foreign_lease_release(output_slot, token) != 0:
-                    pcc_platform_abort()
-                    status = -1
-    _fs_close(slots, tokens)
+    _fs_close(slots)
     return status
 
 
-def _fs_suppress_link_error(slots, tokens) -> None:
+@c_abi_export("py_os_path_stat_fields")
+def py_os_path_stat_fields(path, output, operation: int) -> int:
+    """Resolve the real filesystem path using the existing rooted encoder."""
+    borrowed = stack_alloc(C_POINTER_SIZE)
+    store_ptr(borrowed, 0, path)
+    pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
+    slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
+    _fs_open(slots)
+    status: int = -1
+    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0 and _fs_encode(slots) == 0:
+        encoded = load_ptr(slots, _FS_ENCODED * C_POINTER_SIZE)
+        raw = ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET)
+        length: int = load_i64(encoded, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+        index: int = 0
+        while index < length and load_i8(raw, index) != 0:
+            index = index + 1
+        if index != length:
+            status = _fs_fail(2, cstr("embedded null byte"))
+        elif operation == 0:
+            status = stat_fields(raw, output)
+        elif operation == 1:
+            status = lstat_fields(raw, output)
+        elif operation == 2:
+            status = stat_path_basic(raw, output)
+        else:
+            status = _fs_fail(2, cstr("invalid path stat operation"))
+    _fs_close(slots)
+    store_ptr(borrowed, 0, null())
+    pcc_gc_frame_leave(borrowed)
+    return status
+
+
+def _fs_suppress_link_error(slots) -> None:
     # islink/lexists suppress OSError and ValueError (including encoding
     # errors), but preserves TypeError and arbitrary PathLike exceptions.
     # Cached exception classes already have mapped owning slots; copy from
@@ -911,33 +982,29 @@ def _fs_suppress_link_error(slots, tokens) -> None:
     if ptr_is_null(load_ptr(error, 0)):
         return
     matched: int = 0
-    if _fs_adopt(slots, tokens, _FS_QUERY_ERROR) == 0:
+    if _fs_adopt(slots, _FS_QUERY_ERROR) == 0:
         kind: int = 2
         while True:
-            if _fs_copy(slots, tokens, _FS_QUERY_CLASS,
+            if _fs_copy(slots, _FS_QUERY_CLASS,
                         ptr_add(global_addr("py_exc_classes"), kind * C_POINTER_SIZE), 0) != 0:
                 break
             matched = py_exc_matches(load_ptr(error, 0),
                                       load_ptr(slots, _FS_QUERY_CLASS * C_POINTER_SIZE))
-            _fs_drop(slots, tokens, _FS_QUERY_CLASS)
+            _fs_drop(slots, _FS_QUERY_CLASS)
             if matched or kind == 14:
                 break
             kind = 14
     py_clear_exception()
     if matched:
-        _fs_drop(slots, tokens, _FS_QUERY_ERROR)
+        _fs_drop(slots, _FS_QUERY_ERROR)
         py_clear_exception()
     else:
-        if pcc_gc_foreign_lease_release(error, load_i64(tokens, _FS_QUERY_ERROR * C_POINTER_SIZE)) != 0:
-            pcc_platform_abort()
-            return
-        store_i64(tokens, _FS_QUERY_ERROR * C_POINTER_SIZE, 0)
         py_tls_exc_swap_slot(error)
 
 
-def _fs_link_query(slots, tokens, nofollow_exists: int = 0) -> int:
+def _fs_link_query(slots, nofollow_exists: int = 0) -> int:
     result: int = 0
-    if _fs_encode(slots, tokens) == 0:
+    if _fs_encode(slots) == 0:
         encoded = load_ptr(slots, _FS_ENCODED * C_POINTER_SIZE)
         raw = ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET)
         length: int = load_i64(encoded, PYBYTESOBJECT_BYTE_LEN_OFFSET)
@@ -952,7 +1019,7 @@ def _fs_link_query(slots, tokens, nofollow_exists: int = 0) -> int:
             else:
                 result = is_symlink(raw)
     if py_err_occurred():
-        _fs_suppress_link_error(slots, tokens)
+        _fs_suppress_link_error(slots)
     return result
 
 
@@ -962,12 +1029,11 @@ def py_os_path_islink(path) -> int:
     store_ptr(borrowed, 0, path)
     pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
     slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots, tokens)
+    _fs_open(slots)
     result: int = 0
-    if _fs_copy(slots, tokens, _FS_PATH, borrowed, 1) == 0:
-        result = _fs_link_query(slots, tokens)
-    _fs_close(slots, tokens)
+    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0:
+        result = _fs_link_query(slots)
+    _fs_close(slots)
     store_ptr(borrowed, 0, null())
     pcc_gc_frame_leave(borrowed)
     return result
@@ -980,26 +1046,23 @@ def py_os_path_islink_result(path):
     store_ptr(borrowed, 0, path)
     pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
     slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots, tokens)
+    _fs_open(slots)
     result: int = 0
-    if _fs_copy(slots, tokens, _FS_PATH, borrowed, 1) == 0:
-        result = _fs_link_query(slots, tokens)
+    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0:
+        result = _fs_link_query(slots)
     output = ptr_add(slots, _FS_RESULT * C_POINTER_SIZE)
     if py_err_occurred():
         py_tls_exc_swap_slot(output)
     else:
         pcc_gc_store_root(output, py_bool_from_bit(result))
-    _fs_close(slots, tokens, 1)
+    _fs_close(slots, 1)
     pcc_py_gc_minor_graph_lock()
     value = load_ptr(output, 0)
-    prior_pin: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(value)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave(slots)
     store_ptr(borrowed, 0, null())
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(output, prior_pin)
+    return pcc_gc_take_slot(output)
 
 
 @c_abi_export("py_os_path_lexists")
@@ -1008,12 +1071,11 @@ def py_os_path_lexists(path) -> int:
     store_ptr(borrowed, 0, path)
     pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
     slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots, tokens)
+    _fs_open(slots)
     result: int = 0
-    if _fs_copy(slots, tokens, _FS_PATH, borrowed, 1) == 0:
-        result = _fs_link_query(slots, tokens, 1)
-    _fs_close(slots, tokens)
+    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0:
+        result = _fs_link_query(slots, 1)
+    _fs_close(slots)
     store_ptr(borrowed, 0, null())
     pcc_gc_frame_leave(borrowed)
     return result
@@ -1026,26 +1088,23 @@ def py_os_path_lexists_result(path):
     store_ptr(borrowed, 0, path)
     pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
     slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots, tokens)
+    _fs_open(slots)
     result: int = 0
-    if _fs_copy(slots, tokens, _FS_PATH, borrowed, 1) == 0:
-        result = _fs_link_query(slots, tokens, 1)
+    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0:
+        result = _fs_link_query(slots, 1)
     output = ptr_add(slots, _FS_RESULT * C_POINTER_SIZE)
     if py_err_occurred():
         py_tls_exc_swap_slot(output)
     else:
         pcc_gc_store_root(output, py_bool_from_bit(result))
-    _fs_close(slots, tokens, 1)
+    _fs_close(slots, 1)
     pcc_py_gc_minor_graph_lock()
     value = load_ptr(output, 0)
-    prior_pin: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(value)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave(slots)
     store_ptr(borrowed, 0, null())
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(output, prior_pin)
+    return pcc_gc_take_slot(output)
 
 
 @c_abi_export("py_os_path_isabs")
@@ -1087,8 +1146,8 @@ def py_os_path_isdir(path) -> int:
     return 0
 
 
-def _path_abspath_build(path, slots, pins) -> None:
-    # Inputs are borrowed and pinned by the managed call boundary. New owned
+def _path_abspath_build(path, slots) -> None:
+    # Inputs are borrowed from the managed call boundary. New owned
     # strings go into an already registered slot before any following call.
     if ptr_is_null(path):
         return
@@ -1096,10 +1155,6 @@ def _path_abspath_build(path, slots, pins) -> None:
     if _type_of(path) != PY_TYPE_STR:
         converted = py_obj_str(path)
         store_ptr(slots, 0, converted)
-        if not ptr_is_null(converted):
-            store_i64(pins, 0, load_i32(converted, 12) & 64)
-            pcc_gc_pin(converted)
-            pcc_gc_note_write_barrier(null(), converted)
         if ptr_is_null(converted):
             return
         item = load_ptr(slots, 0)
@@ -1114,19 +1169,11 @@ def _path_abspath_build(path, slots, pins) -> None:
                 length = length + 1
             out = py_str_new(result, length)
             store_ptr(slots, 8, out)
-            if not ptr_is_null(out):
-                store_i64(pins, 8, load_i32(out, 12) & 64)
-                pcc_gc_pin(out)
-                pcc_gc_note_write_barrier(null(), out)
         free(buffer)
         return
     if in_len > 0 and load_i8(data, 0) == 47:
         out = py_str_new(data, in_len)
         store_ptr(slots, 8, out)
-        if not ptr_is_null(out):
-            store_i64(pins, 8, load_i32(out, 12) & 64)
-            pcc_gc_pin(out)
-            pcc_gc_note_write_barrier(null(), out)
         return
     cwd_ptr = py_path_getcwd()
     if ptr_is_null(cwd_ptr):
@@ -1137,10 +1184,6 @@ def _path_abspath_build(path, slots, pins) -> None:
     if in_len == 0:
         out = py_str_new(cwd_ptr, cwd_len)
         store_ptr(slots, 8, out)
-        if not ptr_is_null(out):
-            store_i64(pins, 8, load_i32(out, 12) & 64)
-            pcc_gc_pin(out)
-            pcc_gc_note_write_barrier(null(), out)
         return
     # getcwd("/") already supplies the separator. Inventing a second slash
     # would create a distinct POSIX // prefix that normpath must preserve.
@@ -1148,10 +1191,6 @@ def _path_abspath_build(path, slots, pins) -> None:
     total: int = cwd_len + separator_len + in_len
     out = py_str_new(null(), total)
     store_ptr(slots, 8, out)
-    if not ptr_is_null(out):
-        store_i64(pins, 8, load_i32(out, 12) & 64)
-        pcc_gc_pin(out)
-        pcc_gc_note_write_barrier(null(), out)
     if ptr_is_null(out):
         return
     out = load_ptr(slots, 8)
@@ -1165,23 +1204,17 @@ def _path_abspath_build(path, slots, pins) -> None:
 @c_abi_export("py_os_path_abspath")
 def py_os_path_abspath(path):
     slots = stack_alloc(24)
-    pins = stack_alloc(24)
     memset(slots, 0, 24)
-    memset(pins, 0, 24)
     pcc_gc_frame_enter(global_addr("pcc_os_path_abspath_frame_map"), slots)
-    _path_abspath_build(path, slots, pins)
+    _path_abspath_build(path, slots)
     if not ptr_is_null(load_ptr(slots, 8)):
         # abspath is normpath(join(cwd, path)), including dot/dotdot and
         # the POSIX two-leading-slash rule. Reuse the existing path algorithm.
         normalized = py_os_path_normpath(load_ptr(slots, 8))
         store_ptr(slots, 16, normalized)
-        if not ptr_is_null(normalized):
-            store_i64(pins, 16, load_i32(normalized, 12) & 64)
-            pcc_gc_pin(normalized)
-            pcc_gc_note_write_barrier(null(), normalized)
-    _path_clear_root_prefix(slots, pins, 2)
+    _path_clear_root_prefix(slots, 2)
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 16), load_i64(pins, 16))
+    return pcc_gc_take_slot(ptr_add(slots, 16))
 
 
 def _windows_expanduser(item):
@@ -1470,17 +1503,13 @@ def _path_component_is_dotdot(data, start: int, n: int) -> int:
     return 0
 
 
-def _path_normpath_build(path, slots, pins) -> None:
+def _path_normpath_build(path, slots) -> None:
     if ptr_is_null(path):
         return
     item = path
     if _type_of(path) != PY_TYPE_STR:
         converted = py_obj_str(path)
         store_ptr(slots, 0, converted)
-        if not ptr_is_null(converted):
-            store_i64(pins, 0, load_i32(converted, 12) & 64)
-            pcc_gc_pin(converted)
-            pcc_gc_note_write_barrier(null(), converted)
         if ptr_is_null(converted):
             return
         item = load_ptr(slots, 0)
@@ -1550,10 +1579,6 @@ def _path_normpath_build(path, slots, pins) -> None:
         out_len = out_len + 1
     result = py_str_new(work, out_len)
     store_ptr(slots, 8, result)
-    if not ptr_is_null(result):
-        store_i64(pins, 8, load_i32(result, 12) & 64)
-        pcc_gc_pin(result)
-        pcc_gc_note_write_barrier(null(), result)
     free(work)
     free(starts)
     free(lens)
@@ -1563,14 +1588,12 @@ def _path_normpath_build(path, slots, pins) -> None:
 @c_abi_export("py_os_path_normpath")
 def py_os_path_normpath(path):
     slots = stack_alloc(16)
-    pins = stack_alloc(16)
     memset(slots, 0, 16)
-    memset(pins, 0, 16)
     pcc_gc_frame_enter(global_addr("pcc_os_path_normpath_frame_map"), slots)
-    _path_normpath_build(path, slots, pins)
-    _path_clear_root_prefix(slots, pins, 1)
+    _path_normpath_build(path, slots)
+    _path_clear_root_prefix(slots, 1)
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 8), load_i64(pins, 8))
+    return pcc_gc_take_slot(ptr_add(slots, 8))
 
 
 @c_abi_export("py_os_path_splitdrive")
@@ -2035,17 +2058,13 @@ def _path_bytes_equal(left, right, length: int) -> int:
     return 1
 
 
-def _path_relpath_build(path, start, slots, pins) -> None:
+def _path_relpath_build(path, start, slots) -> None:
     if ptr_is_null(path):
         return
     path_item = path
     if _type_of(path) != PY_TYPE_STR:
         converted = py_obj_str(path)
         store_ptr(slots, 0, converted)
-        if not ptr_is_null(converted):
-            store_i64(pins, 0, load_i32(converted, 12) & 64)
-            pcc_gc_pin(converted)
-            pcc_gc_note_write_barrier(null(), converted)
         if ptr_is_null(converted):
             return
         path_item = load_ptr(slots, 0)
@@ -2054,18 +2073,10 @@ def _path_relpath_build(path, start, slots, pins) -> None:
         return
     path_absolute = py_os_path_abspath(path_item)
     store_ptr(slots, 8, path_absolute)
-    if not ptr_is_null(path_absolute):
-        store_i64(pins, 8, load_i32(path_absolute, 12) & 64)
-        pcc_gc_pin(path_absolute)
-        pcc_gc_note_write_barrier(null(), path_absolute)
     if ptr_is_null(path_absolute):
         return
     start_absolute = py_os_path_abspath(start)
     store_ptr(slots, 16, start_absolute)
-    if not ptr_is_null(start_absolute):
-        store_i64(pins, 16, load_i32(start_absolute, 12) & 64)
-        pcc_gc_pin(start_absolute)
-        pcc_gc_note_write_barrier(null(), start_absolute)
     if ptr_is_null(start_absolute):
         return
     windows: int = _path_windows()
@@ -2096,7 +2107,7 @@ def _path_relpath_build(path, start, slots, pins) -> None:
     common: int = 0
     while common < path_count and common < start_count:
         # Reload from the registered owners on each iteration, including the
-        # edge after a loop safepoint. Owners stay pinned while callees use
+        # edge after a loop safepoint. Owners stay rooted while callees use
         # interior views. Dynamic views do not outlive the leaf comparison.
         path_data = ptr_add(load_ptr(slots, 8), 40)
         start_data = ptr_add(load_ptr(slots, 16), 40)
@@ -2120,10 +2131,6 @@ def _path_relpath_build(path, start, slots, pins) -> None:
         free(start_lengths)
         out = py_str_new(cstr("."), 1)
         store_ptr(slots, 24, out)
-        if not ptr_is_null(out):
-            store_i64(pins, 24, load_i32(out, 12) & 64)
-            pcc_gc_pin(out)
-            pcc_gc_note_write_barrier(null(), out)
         return
     output_len: int = 2 * up + total - 1
     j: int = common
@@ -2132,10 +2139,6 @@ def _path_relpath_build(path, start, slots, pins) -> None:
         j = j + 1
     out = py_str_new(null(), output_len)
     store_ptr(slots, 24, out)
-    if not ptr_is_null(out):
-        store_i64(pins, 24, load_i32(out, 12) & 64)
-        pcc_gc_pin(out)
-        pcc_gc_note_write_barrier(null(), out)
     if ptr_is_null(out):
         free(path_offsets)
         free(path_lengths)
@@ -2177,15 +2180,13 @@ def _path_relpath_build(path, start, slots, pins) -> None:
 @c_abi_export("py_os_path_relpath")
 def py_os_path_relpath(path, start):
     slots = stack_alloc(32)
-    pins = stack_alloc(32)
     memset(slots, 0, 32)
-    memset(pins, 0, 32)
     pcc_gc_frame_enter(global_addr("pcc_os_path_relpath_frame_map"), slots)
-    _path_relpath_build(path, start, slots, pins)
-    _path_clear_root_prefix(slots, pins, 3)
-    # The result remains pinned through the last potentially parking call.
+    _path_relpath_build(path, start, slots)
+    _path_clear_root_prefix(slots, 3)
+    # The result remains rooted through the last potentially parking call.
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 24), load_i64(pins, 24))
+    return pcc_gc_take_slot(ptr_add(slots, 24))
 
 
 @c_abi_export("py_os_path_exists")

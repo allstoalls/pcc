@@ -21,15 +21,20 @@ def _abi_values(text: str) -> str:
 
 def test_hot_container_constructors_use_pcc_gc_alloc_in_pcc_python_ports():
     expectations = {
-        "pcc/runtime/py/py_list.py": "pcc_gc_alloc(40, 5, 0)",
-        "pcc/runtime/py/py_tuple.py": "pcc_gc_alloc(bytes_total, 7, 0)",
-        "pcc/runtime/py/py_dict.py": "pcc_gc_alloc(56, 6, 0)",
-        "pcc/runtime/py/py_set.py": "pcc_gc_alloc(48, 8, 0)",
+        # A list owner is the 40-byte object, or that object with its first
+        # four item slots inline (a5b2bb00a).
+        "pcc/runtime/py/py_list.py": ("object_size: int = 40",
+                                      "object_size = object_size + 4 * 8",
+                                      "pcc_gc_alloc(object_size, 5, 0)"),
+        "pcc/runtime/py/py_tuple.py": ("pcc_gc_alloc(bytes_total, 7, 0)",),
+        "pcc/runtime/py/py_dict.py": ("pcc_gc_alloc(56, 6, 0)",),
+        "pcc/runtime/py/py_set.py": ("pcc_gc_alloc(48, 8, 0)",),
     }
-    for rel, needle in expectations.items():
+    for rel, needles in expectations.items():
         text = _read(rel)
         assert 'extern("pcc_gc_alloc"' in text
-        assert needle in text, f"{rel} port bypasses pcc_gc_alloc"
+        for needle in needles:
+            assert needle in text, f"{rel} port bypasses pcc_gc_alloc: {needle!r}"
 
 
 def test_split_string_accessors_allocate_strings_through_gc():

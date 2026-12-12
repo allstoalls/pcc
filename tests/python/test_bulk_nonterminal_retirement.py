@@ -17,16 +17,21 @@ SHARDS = "pcc_gc_mode_lease_shards"
 
 
 class Model:
-    def __init__(self, *, fast=1, log=0, active=0, switch=False, contend=False, shard=0):
+    def __init__(self, *, fast=1, log=0, active=0, switch=False, contend=False, shard=0,
+                 frozen=0):
+        # frozen=0: before the first allocation fixes the collector, when a
+        # switch can still start and the batch reserves a mode-lease shard.
         self.memory = {"pcc_gc_refcount_atomic": fast,
                        "pcc_diagnostics_runtime_log_fast_state": log,
-                       "pcc_gc_foreign_lease_active": active}
+                       "pcc_gc_foreign_lease_active": active,
+                       "pcc_gc_backend_frozen": frozen}
         self.switch = switch
         self.contend = contend
         self.namespace = {"i64": int, "null": lambda: 0, "ptr_is_null": lambda p: p == 0,
                           "is_tagged_int": lambda p: p & 1, "global_addr": lambda n: n,
                           "ptr_to_int": lambda p: p,
                           "load_ptr": self.load, "load_i32": self.load,
+                          "atomic_load_i32": lambda p, o, order: self.load(p, o),
                           "atomic_load_i64": lambda p, o, order: self.load(p, o),
                           "atomic_cas_i64": self.cas,
                           "MODE_LEASE_SHARD_COUNT": 32, "MODE_LEASE_SHARD_STRIDE": 128}
@@ -105,6 +110,19 @@ def test_unadmitted_modes_do_not_consume_references(settings):
     assert m.shards_balanced(settings.get("shard", 0))
 
 
+def test_a_fixed_collector_retires_without_a_mode_lease():
+    # The counted runtime is fixed for the lifetime of the process
+    # and GC0 never moves an object: the reservation would fence nothing, so
+    # even a saturated shard does not stop the batch, and no shard changes.
+    m = Model(frozen=1, shard=(1 << 63) - 1)
+    shared = m.object(2000, 3)
+    immortal = m.object(3000, 1, abi.PY_FLAG_IMMORTAL, abi.PY_TYPE_STR)
+    assert m.run([shared, immortal, 5]) == 0
+    assert m.memory[shared] == 2
+    assert m.memory["pcc_gc_foreign_lease_active"] == 0
+    assert m.shards_balanced((1 << 63) - 1)
+
+
 def test_batch_limit_and_cas_loss_leave_a_replayable_prefix():
     m = Model(active=4)
     assert m.run([0] * 130) == 66
@@ -124,8 +142,7 @@ PROBE = r'''
 #include <stdlib.h>
 extern int32_t pcc_gc_refcount_atomic;
 extern int64_t pcc_gc_foreign_lease_count_quiescent(void);
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1]))) return 1;
+int main(void) {
     PyObject *roots[3] = {NULL, NULL, NULL};
     int32_t map = 3;
     pcc_gc_frame_enter(&map, roots);
@@ -164,9 +181,9 @@ def test_owned_c_batch_admission_and_balance_five_gc(tmp_path, pcc_runtime_archi
     source.write_text(PROBE)
     output = tmp_path / "batch"
     compile_owned_c_with_runtime(source, output, runtime_archive=pcc_runtime_archive)
-    for gc in range(5):
+    for gc in (0,):
         for probe in ("0", "2"):
-            result = subprocess.run([str(output), str(gc)], capture_output=True, text=True,
+            result = subprocess.run([str(output)], capture_output=True, text=True,
                                     timeout=20, env=dict(os.environ, PATH="/nonexistent",
                                                         PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
             assert (result.returncode, result.stdout, result.stderr) == (0, "BULK_RETIREMENT_OK\n", ""), (gc, probe)
@@ -217,9 +234,9 @@ def test_native_terminal_order_reentry_and_resurrection_five_gc(tmp_path, pcc_ru
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)
     assert reference.returncode == 0, reference.stderr
     output = tmp_path / "lifetime"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc)))
         assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), gc

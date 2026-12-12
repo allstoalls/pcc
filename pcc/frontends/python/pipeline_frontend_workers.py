@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -11,7 +12,10 @@ from pcc.extern import c_int64, extern
 
 _native_current_rss_bytes = extern("pcc_os_current_rss_bytes", (), c_int64)
 _native_peak_rss_bytes = extern("pcc_os_peak_rss_bytes", (), c_int64)
-_native_gc_backend = extern("pcc_gc_backend", (), c_int64)
+# pcc has one collector (number 0, docs/status.md "One collector"). Worker
+# cost models and recorded execution-class keys keep that number, so priors
+# recorded before the selector's removal keep their keys.
+_ONE_COLLECTOR = 0
 
 
 _TRUE_VALUES = ("1", "true", "yes", "on")
@@ -21,6 +25,8 @@ WORKER_MANIFEST_V2 = "pcc.frontends.python.codegen_worker.v2"
 WORKER_MANIFEST_V3 = "pcc.frontends.python.codegen_worker.v3"
 WORKER_MANIFEST_V4 = "pcc.frontends.python.codegen_worker.v4"
 WORKER_MANIFEST_V5 = "pcc.frontends.python.codegen_worker.v5"
+WORKER_MANIFEST_V6 = "pcc.frontends.python.codegen_worker.v6"
+WORKER_ERROR_MAX_BYTES = 16384
 
 # Export batches retain all lifted ASTs until publication. Keep their size
 # independent of the number of active processes. Codegen is one module per
@@ -133,14 +139,9 @@ def _worker_peak_rss_bytes() -> int:
 
 
 def _worker_collector() -> int:
-    if sys.implementation.name == "pcc":
-        return _native_gc_backend()
-    # Host projection for a command which will start a native worker. Native
-    # callers above read the actual runtime selector, not its initial env hint.
-    value = str(os.environ.get("PCC_GC_BACKEND", "0"))
-    if value not in ("0", "1", "2", "3", "4"):
-        raise FrontendWorkerContractError("invalid worker collector identity")
-    return int(value)
+    # Host and native workers run the same one collector; the runtime no
+    # longer reads PCC_GC_BACKEND, so neither does this projection.
+    return _ONE_COLLECTOR
 
 
 def _resident_coordinator_reserve(configured_floor: int, observed_rss: int) -> int:
@@ -486,6 +487,13 @@ def codegen_chunks(src_paths, jobs: int):
         weighted.insert(insert_at, (weight, index))
         index += 1
 
+    if jobs >= len(src_paths):
+        # Singleton ownership is a cardinality contract, not a positive-cost
+        # assumption. Empty package markers have zero source weight and must
+        # not share the same still-zero bucket. Retain the weighted order used
+        # by nonempty singleton assignments; admission width is unchanged.
+        return [[source_index] for _weight, source_index in weighted]
+
     chunks = []
     totals = []
     index = 0
@@ -596,7 +604,6 @@ def write_worker_manifest(
     *,
     entry_module: str,
     sibling_inits,
-    libpython_mode: str,
     ir_scaffold_mode: str,
     verbose: bool,
     job_kind: str = "codegen",
@@ -604,7 +611,19 @@ def write_worker_manifest(
     checkpoint_build_digest: str = "",
     checkpoint_graph_digest: str = "",
     checkpoint_skip_indices=(),
+    closed_young_proof=None,
 ) -> None:
+    closed_young_transport = None
+    if closed_young_proof is not None:
+        if checkpoint_root or job_kind != "codegen":
+            raise FrontendWorkerContractError("closed young proof requires ordinary codegen")
+        from pcc.frontends.python.closed_young_closure import prepare_closed_young_transport
+
+        closed_young_transport, denial = prepare_closed_young_transport(
+            exports_path, ast_dir, assigned_indices,
+        )
+        if denial:
+            raise FrontendWorkerContractError("closed young transport denied: " + denial)
     if checkpoint_root:
         _validate_checkpoint_manifest(
             checkpoint_root,
@@ -617,7 +636,8 @@ def write_worker_manifest(
         )
     with open(path, "w", encoding="utf-8") as stream:
         stream.write(
-            (WORKER_MANIFEST_V5 if checkpoint_root else WORKER_MANIFEST_V4)
+            (WORKER_MANIFEST_V6 if closed_young_proof is not None else
+             WORKER_MANIFEST_V5 if checkpoint_root else WORKER_MANIFEST_V4)
             + "\n"
         )
         stream.write(result_path + "\n")
@@ -626,7 +646,6 @@ def write_worker_manifest(
         stream.write(job_kind + "\n")
         stream.write(ast_dir + "\n")
         stream.write(entry_module + "\n")
-        stream.write(libpython_mode + "\n")
         stream.write(ir_scaffold_mode + "\n")
         stream.write("1\n" if verbose else "0\n")
         stream.write(str(len(sibling_inits)) + "\n")
@@ -654,6 +673,9 @@ def write_worker_manifest(
             stream.write(str(len(checkpoint_skip_indices)) + "\n")
             for index in checkpoint_skip_indices:
                 stream.write(str(index) + "\n")
+        if closed_young_proof is not None:
+            stream.write(json.dumps(closed_young_proof, sort_keys=True, separators=(",", ":")) + "\n")
+            stream.write(json.dumps(closed_young_transport, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def _validate_checkpoint_manifest(
@@ -696,6 +718,7 @@ def read_worker_manifest(path: str):
         WORKER_MANIFEST_V3,
         WORKER_MANIFEST_V4,
         WORKER_MANIFEST_V5,
+        WORKER_MANIFEST_V6,
     ):
         raise FrontendWorkerContractError(
             "invalid frontend codegen worker manifest"
@@ -718,7 +741,7 @@ def read_worker_manifest(path: str):
             position += 1
             job_kind = lines[position]
             position += 1
-        if version in (WORKER_MANIFEST_V4, WORKER_MANIFEST_V5):
+        if version in (WORKER_MANIFEST_V4, WORKER_MANIFEST_V5, WORKER_MANIFEST_V6):
             exports_path = lines[position]
             position += 1
             job_kind = lines[position]
@@ -726,8 +749,6 @@ def read_worker_manifest(path: str):
             ast_dir = lines[position]
             position += 1
         entry_module = lines[position]
-        position += 1
-        libpython_mode = lines[position]
         position += 1
         ir_scaffold_mode = lines[position]
         position += 1
@@ -752,7 +773,7 @@ def read_worker_manifest(path: str):
                 raise FrontendWorkerContractError(
                     "invalid frontend worker module entry"
                 )
-            if version == WORKER_MANIFEST_V5 and parts[0] != str(index):
+            if version in (WORKER_MANIFEST_V5, WORKER_MANIFEST_V6) and parts[0] != str(index):
                 raise FrontendWorkerContractError("invalid Stage1 checkpoint module ordinal")
             src_paths.append(parts[2])
             module_names.append(parts[1])
@@ -766,6 +787,15 @@ def read_worker_manifest(path: str):
             assigned_indices.append(int(lines[position]))
             position += 1
             index += 1
+        closed_young_proof = None
+        closed_young_transport = None
+        if version == WORKER_MANIFEST_V6:
+            closed_young_proof = json.loads(lines[position])
+            closed_young_transport = json.loads(lines[position + 1])
+            position += 2
+            if (not isinstance(closed_young_proof, dict)
+                    or not isinstance(closed_young_transport, dict) or job_kind != "codegen"):
+                raise ValueError("invalid closed young proof record")
         checkpoint_root = ""
         checkpoint_build_digest = ""
         checkpoint_graph_digest = ""
@@ -801,14 +831,13 @@ def read_worker_manifest(path: str):
         raise FrontendWorkerContractError(
             "frontend codegen worker manifest has trailing records"
         )
-    return {
+    result = {
         "result_path": result_path,
         "ir_dir": ir_dir,
         "exports_path": exports_path,
         "ast_dir": ast_dir,
         "job_kind": job_kind,
         "entry_module": entry_module,
-        "libpython_mode": libpython_mode,
         "ir_scaffold_mode": ir_scaffold_mode,
         "verbose": verbose,
         "sibling_inits": tuple(sibling_inits),
@@ -820,12 +849,63 @@ def read_worker_manifest(path: str):
         "checkpoint_graph_digest": checkpoint_graph_digest,
         "checkpoint_skip_indices": checkpoint_skip_indices,
     }
+    if closed_young_proof is not None:
+        result["closed_young_proof"] = closed_young_proof
+        result["closed_young_transport"] = closed_young_transport
+    return result
 
 
 def write_worker_error(result_path: str, message: str) -> None:
-    safe = str(message).replace("\t", " ").replace("\n", " ")
+    safe = str(message).replace("\t", " ").replace("\n", " ").replace("\r", " ")
     with open(result_path, "w", encoding="utf-8") as stream:
         stream.write("ERR\t" + safe + "\n")
+
+
+def read_worker_error(result_path: str) -> str:
+    """Read only a complete, bounded failure record from an owned result.
+
+    A failed process may leave no result, a partial write, or completed OK
+    rows. None is a diagnostic. Invalid artifacts must not replace the
+    coordinator's original worker-failure exception with a reader error.
+    """
+    try:
+        with open(result_path, "rb") as stream:
+            data = stream.read(WORKER_ERROR_MAX_BYTES + 1)
+        if len(data) > WORKER_ERROR_MAX_BYTES:
+            return ""
+        text = data.decode("utf-8")
+    except (OSError, UnicodeError):
+        return ""
+    if not text.startswith("ERR\t") or not text.endswith("\n"):
+        return ""
+    # Host text writers translate LF to CRLF on Windows. Remove exactly one
+    # complete wire terminator; embedded CR/control characters remain invalid.
+    if text.endswith("\r\n"):
+        message = text[4:-2]
+    else:
+        message = text[4:-1]
+    has_content = False
+    for char in message:
+        codepoint = ord(char)
+        # Match the full wire line/control rejection set explicitly. Native
+        # splitlines only handles CR/LF, so it cannot own this validation.
+        if (
+            codepoint < 32 or codepoint == 127
+            or codepoint == 0x85 or codepoint == 0x2028 or codepoint == 0x2029
+        ):
+            return ""
+        # These are the remaining CPython Unicode whitespace codepoints
+        # after the controls above are rejected. Owned strip is ASCII-only.
+        # Track content without trimming or skipping later invalid characters.
+        if not (
+            codepoint == 0x20 or codepoint == 0xA0 or codepoint == 0x1680
+            or (codepoint >= 0x2000 and codepoint <= 0x200A)
+            or codepoint == 0x202F or codepoint == 0x205F or codepoint == 0x3000
+        ):
+            has_content = True
+    if not has_content:
+        return ""
+    return message
 
 
 def read_worker_ir(ir_path: str, module_name: str) -> str:
@@ -881,7 +961,7 @@ def shell_quote_arg(text: str) -> str:
     return output + "'"
 
 
-def run_worker_commands(commands, max_parallel=None) -> None:
+def run_worker_commands(commands, max_parallel=None, stage2_checkpoint=None) -> None:
     commands = list(commands)
     if not commands:
         return
@@ -904,18 +984,128 @@ def run_worker_commands(commands, max_parallel=None) -> None:
     if budget > 0:
         tasks = resource_tasks_for_commands(commands)
         if tasks is not None:
-            run_resource_worker_processes(
-                commands, tasks, max_parallel, budget,
-                trace_path=str(tasks[0]["report_path"]) + ".admission.tsv",
-            )
+            trace_path = str(tasks[0]["report_path"]) + ".admission.tsv"
+            if stage2_checkpoint is None:
+                run_resource_worker_processes(
+                    commands, tasks, max_parallel, budget, trace_path=trace_path,
+                )
+            else:
+                run_resource_worker_processes(
+                    commands, tasks, max_parallel, budget, trace_path=trace_path,
+                    stage2_checkpoint=stage2_checkpoint,
+                )
             return
+    if stage2_checkpoint is not None:
+        raise FrontendWorkerContractError("Stage2 checkpoint requires resource-admitted workers")
     run_worker_processes(commands, max_parallel)
+
+
+def run_weighted_worker_commands(commands, reservations, max_parallel,
+                                 undeclared_budget_bytes) -> None:
+    """Run ordered commands, admitting each by its reserved peak bytes.
+
+    A declared worker tree budget pays for the resident coordinator first;
+    the caller's undeclared budget applies otherwise.  The pool starts the
+    first pending command that fits, so callers order heaviest first.
+    """
+    commands = list(commands)
+    if not commands:
+        return
+    try:
+        width = int(max_parallel)
+    except (TypeError, ValueError):
+        width = 1
+    width = max(1, min(width, len(commands)))
+    from pcc.frontends.python import worker_process_pool
+
+    budget = worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, ""))
+    if budget > 0:
+        available = compiled_native_worker_budget(budget, WORKER_COORDINATOR_RESERVE_BYTES)
+    else:
+        available = int(undeclared_budget_bytes)
+    worker_process_pool.run_weighted_worker_processes(
+        commands, list(reservations), width, available,
+    )
 
 
 def _artifact_size(path: str) -> int:
     with open(path, "rb") as stream:
         stream.seek(0, 2)
         return int(stream.tell())
+
+
+def native_backend_emit_broker_enabled() -> bool:
+    """Only the owned native compiler under a process-tree guard."""
+    return (
+        sys.implementation.name == "pcc"
+        and worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, "")) > 0
+        and bool(os.environ.get("PCC_WORKER_TREE_STATE_PATH", ""))
+        # A resource-owned child may carry its parent's live shared-pool
+        # lease. Do not recursively acquire that lease while the owner waits.
+        and not os.environ.get("PCC_WORKER_RESOURCE_REPORT", "")
+        and bool(own_worker_prefixes())
+    )
+
+
+def _native_backend_emit_tasks(commands, own_prefixes):
+    """Describe private, one-item, sub-threshold owned PCO emit workers."""
+    from pcc.frontends.python.pipeline_stage1_checkpoint import file_sha256
+    import shlex
+
+    flag = "--pcc-self-backend-emit-batch-worker"
+    version = "pcc.self_backend.emit_batch.v1"
+    tasks = []
+    paths = set()
+    oversized_count = 0
+    for command in commands:
+        argv = shlex.split(command)
+        if len(argv) < 3 or argv[-2] != flag:
+            raise FrontendWorkerContractError("mixed native emit inventory")
+        path = argv[-1]
+        if argv not in [prefix + [flag, path] for prefix in own_prefixes]:
+            raise FrontendWorkerContractError("native emit worker owner mismatch")
+        with open(path, "r", encoding="utf-8") as stream:
+            lines = stream.read().splitlines()
+        if len(lines) != 5 or lines[0] != version:
+            raise FrontendWorkerContractError("native emit requires one manifest item")
+        ir_path, result_path, obj_path, cc = lines[1:]
+        directory = os.path.dirname(path)
+        basename = os.path.basename(path)
+        if basename.startswith("self_backend_emit_oversized_"):
+            oversized_count += 1
+        elif not any(basename.startswith("self_backend_emit_" + lane + "_")
+                     for lane in ("small", "medium", "huge")):
+            raise FrontendWorkerContractError("native emit manifest lane is unknown")
+        if (not os.path.isabs(path) or cc or not obj_path.endswith(".pco")
+                or not all(os.path.dirname(item) == directory
+                           for item in (ir_path, result_path, obj_path))
+                or len({path, ir_path, result_path, obj_path}) != 4
+                or any(item in paths for item in (path, ir_path, result_path, obj_path))):
+            raise FrontendWorkerContractError("native emit manifest is not private owned PCO")
+        paths.update((path, ir_path, result_path, obj_path))
+        size = _artifact_size(ir_path)
+        tasks.append({
+            "class": directory + "|" + " ".join(argv[:-2]) + "|native-backend-emit|"
+                     + str(_ONE_COLLECTOR),
+            "inputs": [size],
+            "estimate_bytes": 0,
+            "report_path": path + ".rss",
+            "observation_owner": directory,
+            "diagnostic_phase": "backend-emit",
+            "diagnostic_modules": [os.path.basename(ir_path)],
+            "diagnostic_indices": [],
+            "restartable": True,
+            "source_identity": file_sha256(path) + "|" + file_sha256(ir_path),
+        })
+    # The oversized lane retains its existing separate admission policy.
+    if oversized_count:
+        if oversized_count != len(tasks):
+            raise FrontendWorkerContractError("mixed native emit size lanes")
+        return None
+    if tasks:
+        largest = max(range(len(tasks)), key=lambda index: tasks[index]["inputs"][0])
+        tasks[largest]["calibrate_before_peers"] = True
+    return tasks
 
 
 def resource_tasks_for_commands(commands):
@@ -933,6 +1123,10 @@ def resource_tasks_for_commands(commands):
     worker_arg = "--pcc-python-multi-codegen-worker"
     preload_arg = "--pcc-preload-delta-worker"
     own_prefixes = own_worker_prefixes()
+    if native_backend_emit_broker_enabled():
+        emit_arg = "--pcc-self-backend-emit-batch-worker"
+        if any(emit_arg in shlex.split(command) for command in commands):
+            return _native_backend_emit_tasks(commands, own_prefixes)
     tasks = []
     input_hashes = {}
     for command in commands:
@@ -961,12 +1155,13 @@ def resource_tasks_for_commands(commands):
                 "class": (
                     os.path.dirname(roots_path) + "|" + owner
                     + "|preload-delta|full-graph|"
-                    + str(os.environ.get("PCC_GC_BACKEND", "0"))
+                    + str(_ONE_COLLECTOR)
                     + "|" + identities[0]
                 ),
                 "inputs": [_artifact_size(exports_path), _artifact_size(roots_path), len(roots)],
                 "estimate_bytes": 0,
                 "report_path": out_path + ".rss",
+                "observation_owner": os.path.dirname(roots_path),
                 "diagnostic_phase": "preload-delta",
                 "diagnostic_modules": roots,
                 "diagnostic_indices": [],
@@ -1007,7 +1202,7 @@ def resource_tasks_for_commands(commands):
         execution_class = (
             os.path.dirname(path) + "|" + owner + "|" + manifest["job_kind"]
             + "|" + ("module-indexed" if len(indices) == 1 else "full-graph")
-            + "|" + str(os.environ.get("PCC_GC_BACKEND", "0"))
+            + "|" + str(_ONE_COLLECTOR)
             + "|" + str(os.environ.get("PCC_PYTHON_IR_PASSES", ""))
             + "|" + str(os.environ.get("PCC_DIRECT_INDEXED_SIDECAR", ""))
             + "|" + str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND", ""))
@@ -1018,6 +1213,7 @@ def resource_tasks_for_commands(commands):
                        sum(ast_sizes), max(ast_sizes, default=0), export_bytes, len(indices)],
             "estimate_bytes": 0,
             "report_path": path + ".rss",
+            "observation_owner": os.path.dirname(path),
             "diagnostic_phase": manifest["job_kind"],
             "diagnostic_modules": [manifest["module_names"][index] for index in indices],
             "diagnostic_indices": list(indices),
@@ -1033,4 +1229,10 @@ def resource_tasks_for_commands(commands):
             tasks[-1]["startup_prior_model"] = "host-" + manifest["job_kind"] + "-v1"
             if manifest["job_kind"] == "codegen" and len(indices) > 1:
                 tasks[-1]["class"] += "|host-codegen-batch:" + str(len(indices))
+            elif manifest["job_kind"] == "codegen" and exports_path:
+                # A worker for one module, CPython or native pcc. Native
+                # Stage2 at 002aeff9d (766 workers, 48 MB exports): v1 held
+                # 2960 MB on average against 290 MB peaks; this model's
+                # worst padded peak was 1.24x, absorbed by completed samples.
+                tasks[-1]["startup_prior_model"] = "host-codegen-module-v1"
     return tasks

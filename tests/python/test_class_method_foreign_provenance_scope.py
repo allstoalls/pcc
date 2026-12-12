@@ -43,13 +43,18 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     text = str(codegen.generate(module))
     native = _body(text, "write_native")
     foreign = _body(text, "read_foreign")
-    assert "@py_cpy_call" in foreign
-    assert "@py_cpy_" not in native
-    assert "@pcc_gc_root_copy_borrowed_lease(" in native
+    # decimal is not part of this compile: the method that uses it is the
+    # fail-closed stub, and the other method keeps its native body.
+    assert "strict.nolib.stub" in foreign
+    assert "strict.nolib.stub" not in native
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
+    # One collector: a borrowed parameter is copied by the status-only
+    # local root copy (24ae31a11).
+    assert "@pcc_gc_root_copy_local(" in native
     verify_ir_text(text)
 
 
-def test_method_foreign_capture_keeps_bridge_and_native_cell_owner():
+def test_method_foreign_capture_is_the_stub():
     module, codegen = _codegen(
         "from decimal import Decimal\n"
         "class Probe:\n"
@@ -59,18 +64,8 @@ def test_method_foreign_capture_keeps_bridge_and_native_cell_owner():
     )
     text = str(codegen.generate(module))
     body = _body(text, "capture_foreign")
-    bridge = re.search(
-        r"(?P<result>%[^ ]+) = call [^\n]*@py_cpy_to_pcc_obj\(ptr (?P<source>%[^)]+)\)",
-        body,
-    )
-    assert bridge is not None
-    source = bridge.group("source")
-    # Hoisting stores the foreign local in a native closure cell. The NEW
-    # foreign result is bridged and disposed; the closure then captures
-    # that managed cell through its own authoritative slot.
-    assert re.search(r"@py_cpy_decref\(ptr " + re.escape(source) + r"\)", body)
-    assert "lambda.native.capture.operand" in body
-    assert "@pcc_gc_root_copy_lease(" in body
+    assert "strict.nolib.stub" in body
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)
 
 
@@ -133,7 +128,7 @@ def test_generator_method_does_not_inherit_prior_foreign_local():
     verify_ir_text(text)
 
 
-def test_method_preserves_foreign_module_global_domain():
+def test_method_using_a_foreign_module_global_is_the_stub():
     module, codegen = _codegen(
         "from decimal import Decimal as foreign_global\n"
         "class Probe:\n"
@@ -142,7 +137,6 @@ def test_method_preserves_foreign_module_global_domain():
     )
     text = str(codegen.generate(module))
     body = _body(text, "read_foreign_global")
-    assert "@py_cpy_call" in body
-    assert "foreign_global" in body
-    assert "@py_obj_call_method" not in body
+    assert "strict.nolib.stub" in body
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)

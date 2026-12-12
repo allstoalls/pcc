@@ -21,6 +21,7 @@ import ast as _py_ast
 from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.private_names import mangle_class_body
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +191,9 @@ class _Lifter:
             for kw in node.keywords
             if kw.arg is not None
         )
-        body_stmts = tuple(self.lift_stmt(s) for s in node.body)
+        body_stmts = mangle_class_body(
+            node.name, tuple(self.lift_stmt(s) for s in node.body)
+        )
         decorators = tuple(self.lift_expr(d) for d in node.decorator_list)
         return pa.ClassDef(
             span=self._span(node),
@@ -777,9 +780,18 @@ class _Lifter:
                 pieces.append(self.lift_expr(piece))
         if not pieces:
             return pa.StrLit(span=span, ty=_DYN, value="")
+        # BUILD_STRING concatenates the str parts by value into an exact str
+        # without consulting a str subclass's ``__add__``.
         result = pieces[0]
         for p in pieces[1:]:
-            result = pa.BinOp(span=span, ty=_DYN, op="+", lhs=result, rhs=p)
+            result = pa.Call(
+                span=span,
+                ty=_DYN,
+                func=pa.Name(span=span, ty=_DYN, ident="__pcc_fstring_concat"),
+                args=(result, p),
+                kwargs=(),
+                builtin_callee=True,
+            )
         return result
 
     def _expr_FormattedValue(self, node: _py_ast.FormattedValue) -> pa.Expr:
@@ -807,7 +819,8 @@ class _Lifter:
         format_name = pa.Name(span=span, ty=_DYN, ident="format")
         spec = pa.StrLit(span=span, ty=_DYN, value=self._literal_format_spec(node.format_spec))
         return pa.Call(
-            span=span, ty=_DYN, func=format_name, args=(inner, spec), kwargs=()
+            span=span, ty=_DYN, func=format_name, args=(inner, spec), kwargs=(),
+            builtin_callee=True,
         )
 
     def _expr_NamedExpr(self, node: _py_ast.NamedExpr) -> pa.Expr:

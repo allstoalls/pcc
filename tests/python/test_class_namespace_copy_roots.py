@@ -27,6 +27,8 @@ class NamespaceMemory(DictMemory):
         self.mutate_source = False
         self.fail_write = False
         self.cleanup_error = False
+        self.abc_inits = []
+        self.subclass_inits = []
         self.ns.update({
             'c_ptr': object,
             'strlen': self.strlen,
@@ -34,25 +36,46 @@ class NamespaceMemory(DictMemory):
             'pcc_gc_frame_leave': self.frame_leave,
             'pcc_gc_pin': self.pin,
             'pcc_gc_take_pinned_slot': self.take_pinned,
+            'pcc_gc_take_slot': self.take_slot,
             'py_str_utf8': self.name,
             'py_list_get': self.list_get,
             'py_tuple_get': self.tuple_get,
             'py_class_write_namespace_key_slots': self.publish_key,
             'py_class_abort_definition_slots': self.abort_class,
             'py_class_new_abi': self.class_new,
+            'py_class_init_abc': self.init_abc,
+            'py_class_init_subclass': self.init_subclass,
             '_ptr_is_class': lambda value: isinstance(value, Object) and value.alive and value.tag == abi.PY_TYPE_CLASS,
             '_ptr_can_have_header': lambda value: isinstance(value, Object) and value.alive,
             # This model is the general slot protocol; the GC0 transaction
             # is test_dict_materialize_gc0_transaction's.
             '_dict_gc0_materialize': lambda receiver, kind, output: 0,
+            # Dict materialization copies each owner without an address
+            # lease and finishes the plan after the outermost unlock, as
+            # test_dict_materialization_owners models it.
+            'pcc_gc_root_copy_owned_prepare_locked': self.copy_owned_prepare,
+            # The one collector's split copy (item 2 (d) U8): owning source only here.
+            'pcc_gc_root_copy_prepare_locked': lambda destination, source, borrowed, plan: (
+                self.copy_owned_prepare(destination, source, plan) if borrowed == 0
+                else pytest.fail('unexpected borrowed namespace source')),
+            'pcc_gc_store_root_plan_finish': self.copy_finish,
+            'py_tuple_from_owned_roots': self.tuple_from_owned_roots,
+            'py_list_append_from_slots': self.append_from_slots,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),
             ('freestanding_class_namespace.py', (), {'_class_namespace_source_locked', '_class_namespace_copy_locked', 'pcc_class_namespace_acquire_slots', 'pcc_class_namespace_install_slots'}),
-            ('py_dict.py', ('_dict_materialize_',), {'py_dict_items', 'py_dict_get_default_slots'}),
+            ('py_dict.py', ('_dict_materialize_',), {'py_dict_items', 'py_dict_get_default_slots',
+                                                     '_dict_fast0_key_kind', '_dict_fast0_hash',
+                                                     '_dict_get_default_gc0_locked',
+                                                     '_dict_gc0_admitted_locked',
+                                                     '_dict_table_lock', '_dict_table_unlock',
+                                                     '_dict_graph_table_lock', '_dict_graph_table_unlock',
+                                                     '_dict_read_lock', '_dict_read_unlock'}),
             ('py_class.py', ('_class_apply_',), {'_special_open', '_special_copy', '_special_adopt',
                 '_special_drop', '_special_close', '_special_error', '_special_publish',
-                'py_class_apply_namespace_dict', '_class_new_from_objects_body', 'py_class_new_from_objects',
+                'py_class_apply_namespace_dict', '_class_new_from_objects_body',
+                '_class_new_from_objects', 'py_class_new_from_objects',
                 '_class_write_acquire_namespace', '_class_read_namespace_body', 'py_class_read_namespace_slots'}),
         ):
             path = ROOT / file
@@ -66,6 +89,47 @@ class NamespaceMemory(DictMemory):
                     node.decorator_list = []
                     body.append(node)
             exec(compile(ast.Module(body, []), str(path), 'exec'), self.ns)
+
+    def copy_owned_prepare(self, destination, source, plan):
+        token = self.copy_prepare(destination, source, 0, plan)
+        if token < 0:
+            return token
+        value = self.read(destination, 0)
+        if isinstance(value, Object):
+            value.leases -= token
+        return 0
+
+    def tuple_from_owned_roots(self, sources, count, output):
+        pair = self.new_tuple(count)
+        if pair is None:
+            return -1
+        self.write(output, 0, pair)
+        for index in range(count):
+            source = self.read(sources, index * abi.C_POINTER_SIZE)
+            value = self.read(source, 0)
+            if isinstance(value, Object):
+                # An owned root holds no address lease (None is immortal).
+                assert value.leases == (1000 if value is self.none else 0)
+            pair.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * abi.C_POINTER_SIZE] = value
+            self.write(source, 0, None)
+        # py_tuple_from_owned_roots: a status only, no output lease (4c).
+        return 0
+
+    def append_from_slots(self, destination, source, borrowed):
+        assert borrowed == 0
+        token = self.acquire(destination)
+        self.collect('callback')
+        self.lock()
+        obj, value = self.read(destination, 0), self.read(source, 0)
+        assert obj.alive and obj.leases > 0
+        count = obj.fields[abi.PYLISTOBJECT_LENGTH_OFFSET]
+        self.write(obj.fields[abi.PYLISTOBJECT_ITEMS_OFFSET], count * 8, value)
+        obj.fields[abi.PYLISTOBJECT_LENGTH_OFFSET] += 1
+        if isinstance(value, Object):
+            assert value.alive and value.refs > 0
+            value.refs += 1
+        self.unlock()
+        self.release(destination, token)
 
     def global_addr(self, name):
         # Frame maps are keyed by name; every other global is a zero cell.
@@ -96,6 +160,15 @@ class NamespaceMemory(DictMemory):
         if isinstance(value, Object):
             assert value.alive and value.leases > 0
             value.leases -= 1
+        self.write(slot, 0, None)
+        return value
+
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the slot's owner; the one collector
+        # pins nothing (item 2 (d)).
+        value = self.read(slot, 0)
+        if isinstance(value, Object):
+            assert value.alive
         self.write(slot, 0, None)
         return value
 
@@ -176,6 +249,23 @@ class NamespaceMemory(DictMemory):
             assert self.read(bases, index * 8).alive
         return self.make_class(name.value)
 
+    def init_subclass(self, cls):
+        # type.__new__ calls the parent's __init_subclass__ once the
+        # namespace is published and before ABCMeta's step.
+        assert cls.alive and cls not in self.abc_inits
+        assert self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
+        self.subclass_inits.append(cls)
+        return 0
+
+    def init_abc(self, cls, names, count, root):
+        # type(name, bases, ns) runs ABCMeta.__new__'s hook once the
+        # namespace is published; a type() class passes no own names.
+        assert cls.alive and not names and count == 0 and root == 0
+        assert self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
+        assert self.subclass_inits[-1:] == [cls]
+        self.abc_inits.append(cls)
+        return 0
+
     def make_class(self, label='target', flags=0):
         cls = self.make(label, abi.PY_TYPE_CLASS)
         cls.fields.update({abi.PYOBJECTHEADER_FLAGS_OFFSET: flags,
@@ -221,9 +311,31 @@ def test_type_constructor_keeps_name_bases_namespace_and_result(phase):
     memory = NamespaceMemory(phase)
     caller = memory.input_roots((memory.wrap('Created'), memory.wrap(()), memory.source({'value': ('kept',)}, True)))
     output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
-    assert output.alive and memory.error is None
+    assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
     assert memory.unwrap(memory.read(output, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields['value']) == ('kept',)
     assert len(memory.roots) == 3 and not memory.frames and memory.depth == 0
+    assert all(obj.leases == (1000 if obj is memory.none else 0) for obj in memory.objects if obj.alive)
+
+
+@pytest.mark.parametrize('phase', PHASES)
+def test_explicit_metaclass_is_owned_before_the_namespace_and_hooks(phase):
+    memory = NamespaceMemory(phase)
+    caller = memory.input_roots((memory.make_class('Meta'), memory.wrap('Created'),
+                                 memory.wrap(()), memory.source({'value': 1}, False)))
+
+    def set_meta(cls, meta):
+        assert not memory.writes and not memory.subclass_inits
+        memory.collect('callback')
+        assert cls.alive and cls.leases > 0 and meta.alive and meta.leases > 0
+        assert meta is memory.read(caller, 0)
+        meta.refs += 1
+        memory.write(cls, abi.PYCLASSOBJECT_METACLASS_OFFSET, meta)
+
+    memory.ns['py_class_set_metaclass'] = set_meta
+    output = memory.ns['_class_new_from_objects'](*(memory.read(caller, i * 8) for i in range(4)))
+    assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
+    assert memory.read(output, abi.PYCLASSOBJECT_METACLASS_OFFSET) is memory.read(caller, 0)
+    assert len(memory.roots) == 4 and not memory.frames and memory.depth == 0
     assert all(obj.leases == (1000 if obj is memory.none else 0) for obj in memory.objects if obj.alive)
 
 
@@ -232,7 +344,8 @@ def test_type_constructor_rejects_a_name_with_nul_before_creating_a_class(phase)
     memory = NamespaceMemory(phase)
     caller = memory.input_roots((memory.wrap('A\0B'), memory.wrap(()), memory.source({'value': ('kept',)}, True)))
     output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
-    assert output is None and memory.error[0] == 2
+    assert output is None and memory.error[0] == 2 and not memory.abc_inits
+    assert not memory.subclass_inits
     assert not any(obj.tag == abi.PY_TYPE_CLASS and obj.value == 'A\0B' for obj in memory.objects)
     assert len(memory.roots) == 3 and not memory.frames and memory.depth == 0
     assert all(obj.leases == (1000 if obj is memory.none else 0) for obj in memory.objects if obj.alive)
@@ -303,7 +416,7 @@ def test_type_constructor_copies_owned_nonempty_base_snapshot(phase):
     memory.set_tuple(bases, 1, memory.make_class('right'))
     caller = memory.input_roots((memory.wrap('Created'), bases, memory.source({'value': ('kept',)}, False)))
     output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
-    assert output.alive and memory.error is None
+    assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
     assert memory.unwrap(memory.read(output, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields['value']) == ('kept',)
     assert len(memory.roots) == 3 and not memory.frames
 

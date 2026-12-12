@@ -4,7 +4,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, BoolLit, Call, DynType, IntType, Name, RawPointerType, StrLit, TupleExpr
-from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 
 
 _VOID = ir.VoidType()
@@ -207,9 +207,10 @@ class ExternScaffoldMixin:
                 want = self._EXTERN_CTYPE_IR[argtype_names[i]]
                 if (
                     self._raw_addresses_are_ints()
-                    and isinstance(want, ir.IntType)
+                    and (isinstance(want, ir.IntType)
+                         or (argtype_names[i] == "c_ptr" and isinstance(a.ty, IntType)))
                     and isinstance(v.type, ir.PointerType)
-                    and v not in getattr(self, "_cpy_values", ())
+                    and v not in self._cpy_values
                     and not self._value_is_never_gc_object(v)
                 ):
                     # Unboxing can allocate an OverflowError. Keep the source
@@ -258,12 +259,25 @@ class ExternScaffoldMixin:
                 # The declaration, not an annotation or symbol name, proves
                 # NEW ownership. Publish before argument cleanup can park.
                 self._publish_slot_call_owned(result_slot, result, label="extern c_obj result")
+                # The published slot's own cleanup releases the result.
+                self._extern_raise_pending(self._try_err_block if object_roots else target)
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
             self._release_rooted_pcc_lifetimes(tuple(object_roots))
             return self.builder.load(result_slot, name=self._fresh("extern.object.result.current"))
         result = self.builder.call(fn, ir_args, name=call_name)
+        if self._raw_addresses_are_ints():
+            previous = self._current_try_err_block()
+            target = previous if previous is not None else self._ensure_fn_err_exit()
+            if object_roots:
+                target = self._make_cpy_operand_cleanup_block(
+                    (), (), target, "extern.result.cleanup",
+                    rooted_pcc_lifetimes=tuple(object_roots),
+                )
+            self._extern_raise_pending(
+                target, owned_result=result if restype_name == "c_obj" else None,
+            )
         if object_roots:
             if restype_name == "c_obj":
                 # An owned result may alias an argument. An argument's unpin
@@ -278,11 +292,7 @@ class ExternScaffoldMixin:
                     [ir.Constant(_CSTR, None), self._as_gc_ptr(result_root)],
                     name=self._fresh("extern.object.result.current"),
                 )
-                # Reestablish the pin after possible alias unpins. The extra
-                # pair balances metrics and covers root deregistration itself.
-                self._gc_pin(result)
                 self._leave_container_temp_root(result_root)
-                self._gc_unpin(result)
             else:
                 self._release_rooted_pcc_lifetimes(tuple(object_roots))
         if restype_name == "c_rawptr" and self._raw_addresses_are_ints():
@@ -294,39 +304,10 @@ class ExternScaffoldMixin:
             self._note_owned_object_value(result)
         return result
 
-    def _extern_prior_pin(self, value: ir.Value) -> ir.Value:
-        """Read a managed object's pin lease without dereferencing immediates."""
-        bits = self.builder.ptrtoint(value, _I64)
-        tagged = self.builder.icmp_unsigned(
-            "!=", self.builder.and_(bits, ir.Constant(_I64, 1)), ir.Constant(_I64, 0)
-        )
-        nonnull = self.builder.icmp_unsigned("!=", value, ir.Constant(_CSTR, None))
-        managed = self.builder.and_(nonnull, self.builder.not_(tagged))
-        header = self.current_function.append_basic_block(self._fresh("extern.pin.header"))
-        ready = self.current_function.append_basic_block(self._fresh("extern.pin.ready"))
-        empty = self.builder._block
-        self.builder.cbranch(managed, header, ready)
-        self.builder.position_at_end(header)
-        byte_pointer = self.builder.bitcast(value, _CSTR, name=self._fresh("extern.pin.bytes"))
-        address = self.builder.gep(byte_pointer, [ir.Constant(_I64, PYOBJECTHEADER_FLAGS_OFFSET)])
-        flags = self.builder.load(self.builder.bitcast(address, _I32.as_pointer()))
-        previous = self.builder.zext(
-            self.builder.and_(flags, ir.Constant(_I32, PY_FLAG_GC_PINNED)), _I64
-        )
-        header_exit = self.builder._block
-        self.builder.branch(ready)
-        self.builder.position_at_end(ready)
-        prior = self.builder.phi(_I64, name=self._fresh("extern.pin.prior"))
-        prior.add_incoming(ir.Constant(_I64, 0), empty)
-        prior.add_incoming(previous, header_exit)
-        return prior
-
     def _extern_enter_root(self, value, owned: bool, label: str):
-        # Save the prior state before acquiring the temporary lease. Aliased
-        # arguments acquire in source order and release in reverse order.
-        prior = self._extern_prior_pin(value)
+        # Aliased arguments enter in source order and leave in reverse order.
         slot = self._enter_container_temp_root(value, self._fresh(label))
-        return (slot, owned, prior)
+        return (slot, owned)
 
     def _extern_load_root(self, root):
         return self.builder.call(
@@ -335,55 +316,36 @@ class ExternScaffoldMixin:
             name=self._fresh("extern.argument.current"),
         )
 
-    def _extern_repin_root(self, root):
-        # A later operand or a nested call may have temporarily pinned and
-        # unpinned an alias. Roots remain authoritative; reestablish our one
-        # lease without changing its metric before exposing any raw pointer.
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_lock"], [])
-        value = self._extern_load_root(root)
-        self._gc_unpin(value)
-        self._gc_pin(value)
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_unlock"], [])
-        return value
-
     def _extern_take_root(self, root):
         """Consume a source owner, then transfer the root's retained owner."""
-        slot, owned, prior = root
+        slot, owned = root
         if owned:
             # store_root retained a distinct reference. Release the expression
             # (or c_obj result) owner while that root still protects the object;
             # then reload because a release can run code or safepoint.
             self._gc_release(self._extern_load_root(root), known_object=True)
-        self._extern_repin_root(root)
         if not (self.current_func_def is not None
                 and getattr(self, "_runtime_threads_enabled", False)):
             self._emit_gc_frame_leave_lifo_for_slot(slot)
-        # Unlike container-root cleanup, this no-park handoff restores the
-        # external pin state and clears the slot without a relocation window.
+        # Unlike container-root cleanup, this no-park handoff clears the slot
+        # and transfers its owner; the one collector pins nothing to restore.
         return self.builder.call(
-            self.runtime["pcc_gc_take_pinned_slot"],
-            [self._as_gc_ptr(slot), prior],
+            self.runtime["pcc_gc_take_slot"],
+            [self._as_gc_ptr(slot)],
             name=self._fresh("extern.argument.take"),
         )
 
     def _extern_release_roots(self, roots):
         for root in reversed(roots):
             value = self._extern_take_root(root)
-            # take_pinned_slot transfers rather than decrefs the root owner.
+            # take_slot transfers rather than decrefs the root owner.
             # Operand cleanup consumes it even when the source was borrowed.
             self._gc_release(value, known_object=True)
 
     def _extern_release_foreign_leases(self, leases):
-        failed = ir.Constant(_I1, 0)
-        for root, acquired in reversed(leases):
-            status = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"],
-                [self._as_gc_ptr(root[0]), acquired],
-                name=self._fresh("extern.lease.release"),
-            )
-            bad = self.builder.icmp_signed("<", status, ir.Constant(_I64, 0))
-            failed = self.builder.or_(failed, bad)
-        return failed
+        # One collector: no foreign-address lease is taken, so none is
+        # released and no release can fail.
+        return ir.Constant(_I1, 0)
 
     def _extern_cleanup_block(self, roots, target, leases=()):
         if not roots and not leases:
@@ -399,7 +361,41 @@ class ExternScaffoldMixin:
         self.builder.position_at_end(saved)
         return cleanup
 
+    def _extern_raise_pending(self, error_block, owned_result=None):
+        """Raise the exception a foreign call left pending, at the call.
+
+        The foreign function may have called a c_abi_export function whose
+        body raised, or a runtime helper that reports failure by setting the
+        thread's pending exception. That exception is still pending when the
+        foreign call returns, so the call raises it, as an ordinary Python
+        call would, through ERROR_BLOCK, which releases the call's operands.
+        An OWNED_RESULT the call returned anyway is released first.
+        Runtime ports and freestanding kernels keep their own raw protocol.
+        """
+        if not self._raw_addresses_are_ints():
+            return
+        pending = self.builder.call(
+            self.runtime["py_err_occurred"], [], name=self._fresh("extern.pending")
+        )
+        raised = self.builder.icmp_signed(
+            "!=", pending, ir.Constant(_I64, 0), name=self._fresh("extern.raised")
+        )
+        ready = self.current_function.append_basic_block(self._fresh("extern.pending.clear"))
+        if owned_result is None:
+            self.builder.cbranch(raised, error_block, ready)
+        else:
+            error = self.current_function.append_basic_block(self._fresh("extern.pending.result"))
+            self.builder.cbranch(raised, error, ready)
+            self.builder.position_at_end(error)
+            # The release accepts NULL, the usual result of a failed call.
+            self._gc_release(owned_result, known_object=True)
+            self.builder.branch(error_block)
+        self.builder.position_at_end(ready)
+
     def _extern_check_lease_cleanup(self, failed, roots):
+        if isinstance(failed, ir.Constant) and failed.value == 0:
+            # No lease was taken (one collector), so none can fail to retire.
+            return
         pending = self.builder.call(self.runtime["py_err_occurred"], [])
         clear = self.builder.icmp_signed("==", pending, ir.Constant(_I64, 0))
         error = self.current_function.append_basic_block(self._fresh("extern.lease.cleanup.error"))
@@ -459,7 +455,7 @@ class ExternScaffoldMixin:
             root = None
             if (isinstance(value.type, ir.PointerType)
                     and not isinstance(expr.ty, RawPointerType)
-                    and value not in getattr(self, "_cpy_values", ())
+                    and value not in self._cpy_values
                     and not self._value_is_never_gc_object(value)):
                 root = self._extern_enter_root(
                     value, self._owned_release_needed(value, expr), "extern.argument.root"
@@ -491,40 +487,10 @@ class ExternScaffoldMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = previous_cpy
             arguments.append(value)
-        # Counted leases, separate from Boolean pins, survive a callback that
-        # pins/unpins the same object. Only validated managed projections enter
-        # this API; integer/raw-pointer operands retain their separate contract.
+        # One collector: a managed object never moves while it is referenced,
+        # so a c_str/c_obj projection takes no foreign-address lease (the
+        # runtime answered token 0 for every lease, and its release 0).
         leases = []
-        for index, root, value, ctype in projections:
-            if root is None or ctype not in ("c_str", "c_obj"):
-                continue
-            acquired = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"],
-                [self._as_gc_ptr(root[0])], name=self._fresh("extern.lease.acquire"),
-            )
-            failed = self.builder.icmp_signed("<", acquired, ir.Constant(_I64, 0))
-            error = self.current_function.append_basic_block(self._fresh("extern.lease.acquire.error"))
-            ready = self.current_function.append_basic_block(self._fresh("extern.lease.acquire.ready"))
-            self.builder.cbranch(failed, error, ready)
-            self.builder.position_at_end(error)
-            previous = self._current_try_err_block()
-            target = previous if previous is not None else self._ensure_fn_err_exit()
-            self._try_err_block = self._extern_cleanup_block(tuple(roots), target, tuple(leases))
-            try:
-                overflow = self.current_function.append_basic_block(self._fresh("extern.lease.overflow"))
-                invalid = self.current_function.append_basic_block(self._fresh("extern.lease.invalid"))
-                self.builder.cbranch(self.builder.icmp_signed("==", acquired, ir.Constant(_I64, -2)), overflow, invalid)
-                self.builder.position_at_end(overflow)
-                self._emit_builtin_exception_and_branch("OverflowError", "foreign-address lease count overflow", None)
-                self.builder.position_at_end(invalid)
-                self._emit_builtin_exception_and_branch("RuntimeError", "foreign-address lease requires a stable managed owner", None)
-            finally:
-                self._try_err_block = previous
-            self.builder.position_at_end(ready)
-            leases.append((root, acquired))
-        # Pin the complete set before deriving the first interior pointer.
-        for root in roots:
-            self._extern_repin_root(root)
         for index, root, value, ctype in projections:
             if root is not None:
                 value = self._extern_load_root(root)
@@ -545,6 +511,8 @@ class ExternScaffoldMixin:
                 # Result ownership is independent even when it aliases an
                 # argument. Its root survives all alias unpins and callbacks.
                 self._publish_slot_call_owned(result_slot, result, label="extern c_obj result")
+                # The published slot's own cleanup releases the result.
+                self._extern_raise_pending(self._try_err_block)
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
@@ -554,16 +522,14 @@ class ExternScaffoldMixin:
             return self.builder.load(result_slot, name=self._fresh("extern.result.current"))
         result = self.builder.call(fn, arguments,
                                    name="" if isinstance(ret_ty, ir.VoidType) else self._fresh("extern.result"))
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        self._extern_raise_pending(
+            self._extern_cleanup_block(tuple(roots), target),
+            owned_result=result if restype == "c_obj" else None,
+        )
         if restype == "c_obj":
             result_root = self._extern_enter_root(result, True, "extern.result.root")
-            prior = result_root[2]
-            # If the result aliases an operand, discard this call's temporary
-            # leases from the restored state. Earliest acquisition wins.
-            for root in reversed(roots):
-                alias = self.builder.icmp_unsigned("==", result, self._extern_load_root(root))
-                prior = self.builder.select(alias, root[2], prior,
-                                             name=self._fresh("extern.result.alias.prior"))
-            result_root = (result_root[0], True, prior)
             release_failed = self._extern_release_foreign_leases(tuple(leases))
             self._extern_check_lease_cleanup(release_failed, tuple(roots) + (result_root,))
             self._extern_release_roots(tuple(roots))
@@ -703,6 +669,12 @@ class ExternScaffoldMixin:
                 if v_ty.width != 64:
                     v = self.builder.sext(v, _I64, name=self._fresh("extern.addr.sext"))
                 return self.builder.inttoptr(v, _CSTR, name=self._fresh("extern.addr.ptr"))
+            if (ctype_name == "c_ptr" and isinstance(v_ty, ir.PointerType)
+                    and isinstance(ty, IntType)):
+                # The same int address in its boxed form (an exact-int local
+                # such as ``slot = stack_alloc(4)``) is the address its value
+                # holds, as in the i64 lane above -- never the box itself.
+                return self._pointer_or_address_operand(v, ty)
             return v
         if isinstance(want, ir.IntType):
             i64 = self._to_int64(v, ty)

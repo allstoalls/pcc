@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API exception surface.
 
-This module replaces the C py_capi_shim.c block that defined the PyExc_*
+This module replaces the removed C file py_capi_shim.c block that defined the PyExc_*
 singleton data symbols, the exception-tag mapping, every PyErr_* error
 function, and the printf-style message formatter shared with
 PyUnicode_FromFormat.  It is a semantic pcc-Python module (PY_MODULES), not
@@ -103,6 +103,7 @@ py_exc_print_unhandled = extern("py_exc_print_unhandled", (c_ptr,), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
@@ -119,7 +120,7 @@ pcc_stdio_float_raw_capacity = extern(
 )
 
 # --- PyExc_* singleton data symbols -------------------------------------
-# Mirror of py_capi_shim.c: each PyExc_* is a linker-visible pointer global
+# Mirror of the removed py_capi_shim.c: each PyExc_* is a linker-visible pointer global
 # whose value is the address of a stable sentinel int.  C extensions compare
 # `PyErr_ExceptionMatches(PyExc_ValueError)` / pass PyExc_* into error
 # setters, so the addresses must be stable and distinct per class.  IOError
@@ -291,14 +292,20 @@ def _capi_is_unicode_encode_type(type) -> int:
     # Sentinel symbols are raw addresses, not managed objects with headers.
     # A direct builtin class can only exist after its canonical cache entry.
     cached = load_ptr(global_addr("py_exc_classes"), 59 * 8)
-    return 0 if ptr_is_null(cached) else ptr_eq(type, cached)
+    # Two returns, not ``0 if ... else ptr_eq(...)``: that mixes an int and
+    # a bool, which boxes both arms in a helper that must manage no object.
+    if ptr_is_null(cached):
+        return 0
+    return ptr_eq(type, cached)
 
 
 def _capi_is_unicode_decode_type(type) -> int:
     if ptr_eq(type, global_load_ptr("PyExc_UnicodeDecodeError")):
         return 1
     cached = load_ptr(global_addr("py_exc_classes"), 58 * 8)
-    return 0 if ptr_is_null(cached) else ptr_eq(type, cached)
+    if ptr_is_null(cached):
+        return 0
+    return ptr_eq(type, cached)
 
 
 def _capi_set_unicode_decode_value(value) -> None:
@@ -616,7 +623,7 @@ def PyErr_NormalizeException(exc, val, tb) -> None:
 
 
 # --- printf-style message formatter -------------------------------------
-# Faithful pcc-Python port of py_capi_shim.c's pcc_capi_format_message
+# Faithful pcc-Python port of the removed py_capi_shim.c's pcc_capi_format_message
 # (C's %-mini-language: %s %R %S %U %d %i %u %x %X %o %p %c %f %e %g and
 # their length/precision variants).  Numeric text is produced without a host
 # snprintf dependency; float text reuses the freestanding stdio emitter.
@@ -895,6 +902,26 @@ def PyUnicode_FromFormatV(format, vargs):
     cursor = va_cursor(vargs)
     _format_message(message, 2048, format, cursor)
     return py_str_new(message, strlen(message))
+
+
+# PyBytes_FromFormat shares the str formatter: the same 2048-byte message
+# buffer, and its text ends at the first NUL, so %c cannot embed one.
+@c_abi_typed_export("PyBytes_FromFormat", "ptr", ("ptr",))
+@c_abi_variadic_export("PyBytes_FromFormat")
+def PyBytes_FromFormat(format):
+    message = stack_alloc(2048)
+    cursor = va_start()
+    _format_message(message, 2048, format, cursor)
+    va_end(cursor)
+    return py_bytes_new(message, strlen(message))
+
+
+@c_abi_typed_export("PyBytes_FromFormatV", "ptr", ("ptr", "ptr"))
+def PyBytes_FromFormatV(format, vargs):
+    message = stack_alloc(2048)
+    cursor = va_cursor(vargs)
+    _format_message(message, 2048, format, cursor)
+    return py_bytes_new(message, strlen(message))
 
 
 @c_abi_typed_export("PyErr_Format", "ptr", ("ptr", "ptr"))

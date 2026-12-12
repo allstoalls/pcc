@@ -306,6 +306,106 @@ SUPPORTED_CASES: tuple[FeatureCase, ...] = (
         """,
     ),
     FeatureCase(
+        # Language reference 8.2/8.3: a ``break`` executed in the loop body
+        # skips the ``else`` clause, however deeply the body nests it.
+        "loop_else_break_inside_with",
+        """
+        class Scope:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, kind, value, trace):
+                return False
+
+        def for_scan(limit):
+            for i in range(4):
+                with Scope():
+                    if i == limit:
+                        break
+            else:
+                return "else"
+            return "break"
+
+        def while_scan(limit):
+            i = 0
+            while i < 4:
+                with Scope():
+                    try:
+                        if i == limit:
+                            break
+                    finally:
+                        i = i + 1
+            else:
+                return "else"
+            return "break"
+
+        def nested_with(limit):
+            for i in range(4):
+                with Scope():
+                    with Scope() as inner:
+                        if i == limit:
+                            break
+            else:
+                return "else"
+            return "break"
+
+        def main() -> None:
+            print(for_scan(2), for_scan(9))
+            print(while_scan(2), while_scan(9))
+            print(nested_with(0), nested_with(9))
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
+        # A ``break`` in the ``else`` clause of an inner loop is outside that
+        # loop: it terminates the enclosing loop and skips its ``else``.
+        "loop_else_break_in_inner_loop_else",
+        """
+        def for_outer(limit):
+            for i in range(4):
+                for j in range(2):
+                    if j == 5:
+                        break
+                else:
+                    if i == limit:
+                        break
+            else:
+                return "else"
+            return "break"
+
+        def while_outer(limit):
+            i = 0
+            while i < 4:
+                j = 0
+                while j < 2:
+                    j = j + 1
+                else:
+                    if i == limit:
+                        break
+                i = i + 1
+            else:
+                return "else"
+            return "break"
+
+        def inner_break_stays_inner(limit):
+            for i in range(4):
+                for j in range(4):
+                    if j == limit:
+                        break
+            else:
+                return "else"
+            return "break"
+
+        def main() -> None:
+            print(for_outer(1), for_outer(9))
+            print(while_outer(1), while_outer(9))
+            print(inner_break_stays_inner(1), inner_break_stays_inner(9))
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
         "enumerate_zip_loop",
         """
         def main() -> None:
@@ -1248,6 +1348,195 @@ SUPPORTED_CASES: tuple[FeatureCase, ...] = (
         """,
     ),
     FeatureCase(
+        # A local rebound with another type in one arm and converted in a
+        # nested elif (format_lowering's field-reference shape), and an else
+        # arm reading the value from before the if (test_if_join_nested_rebinding.py).
+        "if_join_widens_nested_rebinding",
+        """
+        def classify(parts, nargs, names):
+            fields = []
+            auto_index = 0
+            for part in parts:
+                if not isinstance(part, tuple):
+                    fields.append(part)
+                    continue
+                spec, kind, ref, conv = part
+                if kind == "auto":
+                    ref = auto_index
+                    auto_index += 1
+                elif kind == "index":
+                    ref = int(ref)
+                if kind == "name":
+                    if ref not in names:
+                        return None
+                elif ref < 0 or ref >= nargs:
+                    return None
+                fields.append((spec, kind, ref, conv))
+            return fields
+
+        def else_reads_before(pair, flag):
+            label, value = pair
+            if flag:
+                value = 0
+            else:
+                print("else sees", value)
+            return value
+
+        def main() -> None:
+            parts = ["lit", ("", "auto", "", None), (">3", "index", "1", "r"), ("", "name", "x", None)]
+            print(classify(parts, 2, {"x": 1}))
+            print(classify(parts, 1, {"x": 1}))
+            print(else_reads_before(("a", "text"), False))
+            print(else_reads_before(("a", "text"), True))
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
+        # Language reference 8.2/8.3: a local the loop rebinds with another
+        # type is read at the loop top after the back edge or a continue, and
+        # after the loop when it ran zero times or left by break
+        # (test_loop_backedge_type_join.py).
+        "loop_backedge_widens_rebinding",
+        """
+        def while_backedge(n):
+            ref = 0
+            out = []
+            i = 0
+            while i < n:
+                out.append(int(ref) * 10)
+                ref = "5"
+                i += 1
+            return out
+
+        def for_backedge(items):
+            ref = 0
+            out = []
+            for s in items:
+                if isinstance(ref, int):
+                    out.append(ref + 1)
+                else:
+                    out.append(int(ref) + 1)
+                ref = s
+            return out
+
+        def zero_iterations(items: list[str]):
+            x = 0
+            for s in items:
+                x = s
+            if isinstance(x, int):
+                return x + 1
+            return x
+
+        def break_exit(d):
+            x = 0
+            n = 0
+            while n < 3:
+                x = "s"
+                if d:
+                    break
+                x = 1
+                n += 1
+            if isinstance(x, str):
+                return x + "!"
+            return x * 2
+
+        def continue_edge(n):
+            x = 0
+            out = []
+            i = 0
+            while i < n:
+                i += 1
+                out.append(x if isinstance(x, str) else x + 100)
+                x = "c"
+                if i % 2:
+                    continue
+                x = i
+            return out
+
+        def main() -> None:
+            print(while_backedge(2))
+            print(for_backedge(["7", "8"]))
+            print(zero_iterations([]), zero_iterations(["a", "b"]))
+            print(break_exit(True), break_exit(False))
+            print(continue_edge(4))
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
+        # Code generator state that every function body touches: comprehension
+        # scope restore, static re flags at module scope, finally blocks left
+        # by break/continue, an except binding, a literal dict binding and a
+        # module attribute (test_codegen_constructor_owned_state.py).
+        "constructor_owned_codegen_state",
+        """
+        import math
+        import re
+
+        FLAGS = re.IGNORECASE
+        WORD = re.compile("ab+", FLAGS)
+
+        def matches(text):
+            local = re.compile("c+", FLAGS)
+            return WORD.match(text) is not None, local.match(text[3:]) is not None
+
+        def shadowing():
+            x = 99
+            squares = [x * x for x in range(4)]
+            return x, squares
+
+        def for_finally():
+            out = []
+            for i in range(5):
+                try:
+                    if i == 1:
+                        continue
+                    if i == 3:
+                        break
+                    out.append(i)
+                finally:
+                    out.append(-i)
+            return out
+
+        def while_finally():
+            out = []
+            i = 0
+            while i < 4:
+                i = i + 1
+                try:
+                    if i == 2:
+                        continue
+                    out.append(i)
+                finally:
+                    out.append(10 * i)
+            return out
+
+        def except_binding():
+            try:
+                raise ValueError("bad")
+            except ValueError as exc:
+                message = str(exc)
+            return message
+
+        def literal_dict():
+            table = {"a": 1, "b": 2}
+            return table["a"] + table["b"]
+
+        def main() -> None:
+            print(matches("ABBcc"))
+            print(matches("xyzzz"))
+            print(shadowing())
+            print(for_finally())
+            print(while_finally())
+            print(except_binding())
+            print(literal_dict())
+            print(math.pi > 3)
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
         "function_annotations_runtime",
         """
         def f(x: int) -> int:
@@ -1537,7 +1826,6 @@ def _compile_and_run_pcc(
         str(src),
         str(out),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     return subprocess.run(

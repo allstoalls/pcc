@@ -169,7 +169,8 @@ static PyArray_Descr pccnp_string_descr =
 
 static void pccnp_ready_descr(PyArray_Descr *descr) {
     PyObject_Init((PyObject *)descr, &pccnp_array_descr_type);
-    descr->ob_base.flags |= PCCNP_PY_FLAG_IMMORTAL;
+    /* The pcc object header leads every object, whatever its C-API head. */
+    ((PyObjectHeader *)descr)->flags |= PCCNP_PY_FLAG_IMMORTAL;
 }
 
 static void pccnp_ready_all_descriptors(void) {

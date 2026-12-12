@@ -9,10 +9,12 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Attr, Call, Compare, DictType, DynType, StrType, Expr, FloatType, For, FuncDef, If, IfExpr, ImportFrom, IntLit, IntType, ListType, Name, Slice, Subscript, TupleType, TupleExpr, Try, UnaryOp, While, With
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, function_hidden_builtin_names
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
-from pcc.frontends.python.py_ast import assignment_storage_annotation
+from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation
 
 
 _I1 = ir.IntType(1)
@@ -28,6 +30,35 @@ def _exact_int_is_walrus_call(expr) -> bool:
         and expr.func.ident in ("_walrus", "__walrus__")
         and len(expr.args) == 2
     )
+
+
+def _exact_int_expr_rebinds_name(expr, ident: str) -> bool:
+    """True when evaluating ``expr`` can assign the local ``ident``: a
+    walrus (also inside a comprehension, which binds in the enclosing
+    function) naming it. Plain expressions rebind no local otherwise."""
+    pending = [expr]
+    while pending:
+        node = pending.pop()
+        if node is None:
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if _exact_int_is_walrus_call(node):
+            target = node.args[0]
+            if not isinstance(target, Name) or target.ident == ident:
+                return True
+        if isinstance(node, Expr):
+            for field in _dataclass_field_names(node):
+                if field != "span" and field != "ty":
+                    if field == "params" and isinstance(node, Lambda):
+                        # Arg records are not Expr nodes, but lambda defaults
+                        # execute in the enclosing scope when it is created.
+                        for param in node.params:
+                            pending.append(param.default)
+                    else:
+                        pending.append(_dataclass_field_value(node, field, None))
+    return False
 
 
 def _collect_walrus_target_binding_types(target, out) -> None:
@@ -58,13 +89,16 @@ def _collect_local_binding_types_from_target(target, target_ty, out) -> None:
             _collect_local_binding_types_from_target(elem, elem.ty, out)
 
 
-def _collect_local_binding_types(stmts, out) -> None:
+def _collect_local_binding_types(stmts, out, hidden=frozenset()) -> None:
     """Collect function-local binding representations without nested scopes.
 
     This is deliberately a representation inventory rather than a type join.
     Inference is allowed to keep the Python semantic type of each statement;
     codegen still needs to know before the entry block whether one local name
-    is written through both the raw-int and object projections.
+    is written through both the raw-int and object projections. ``hidden``
+    holds the builtins' names a binding hides in this function
+    (function_hidden_builtin_names): a loop over such a binding is no
+    builtin's loop.
     """
     for stmt in stmts:
         if isinstance(stmt, Assign):
@@ -94,6 +128,7 @@ def _collect_local_binding_types(stmts, out) -> None:
                 isinstance(stmt.iter, Call)
                 and isinstance(stmt.iter.func, Name)
                 and stmt.iter.func.ident == "enumerate"
+                and (stmt.iter.builtin_callee or "enumerate" not in hidden)
                 and isinstance(stmt.target, TupleExpr)
                 and len(stmt.target.elems) == 2
             )
@@ -120,16 +155,16 @@ def _collect_local_binding_types(stmts, out) -> None:
                 )
 
         if isinstance(stmt, (If, While, For)):
-            _collect_local_binding_types(stmt.body, out)
-            _collect_local_binding_types(stmt.else_body, out)
+            _collect_local_binding_types(stmt.body, out, hidden)
+            _collect_local_binding_types(stmt.else_body, out, hidden)
         elif isinstance(stmt, Try):
-            _collect_local_binding_types(stmt.body, out)
+            _collect_local_binding_types(stmt.body, out, hidden)
             for handler in stmt.handlers:
-                _collect_local_binding_types(handler.body, out)
-            _collect_local_binding_types(stmt.else_body, out)
-            _collect_local_binding_types(stmt.finally_body, out)
+                _collect_local_binding_types(handler.body, out, hidden)
+            _collect_local_binding_types(stmt.else_body, out, hidden)
+            _collect_local_binding_types(stmt.finally_body, out, hidden)
         elif isinstance(stmt, With):
-            _collect_local_binding_types(stmt.body, out)
+            _collect_local_binding_types(stmt.body, out, hidden)
         elif isinstance(stmt, FuncDef):
             continue
 
@@ -283,7 +318,9 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names) -> tuple[st
             binding_types.append(
                 (arg.name, arg.annotation or DynType(name="dyn"))
             )
-    _collect_local_binding_types(fd.body, binding_types)
+    _collect_local_binding_types(
+        fd.body, binding_types, function_hidden_builtin_names(host, fd),
+    )
 
     scalar_bindings = set()
     object_bindings = set()
@@ -341,7 +378,9 @@ def forced_exact_int_local_names(host, fd: FuncDef, global_names, box_int_abi: b
             binding_types.append(
                 (arg.name, arg.annotation or DynType(name="dyn"))
             )
-    _collect_local_binding_types(fd.body, binding_types)
+    _collect_local_binding_types(
+        fd.body, binding_types, function_hidden_builtin_names(host, fd),
+    )
 
     int_bindings = set()
     object_bindings = set()
@@ -513,10 +552,11 @@ class ExactIntLoweringMixin:
             # itself holds the object (`py_instance_set_field` stores a ptr).
             #
             # Two primitives, picked by what is statically known:
-            #   * `py_instance_get_field` when the container's class and the
-            #     field index are known;
-            #   * `py_obj_getattr` otherwise (e.g. inside a function where the
-            #     class hint does not resolve).
+            #   * `py_instance_get_field` when the ordinary read would load a
+            #     declared field slot (_declared_instance_field_read_index);
+            #   * `py_obj_getattr` otherwise: a class object, a live class
+            #     attribute the field does not shadow, a property or a
+            #     descriptor, or a receiver whose class hint does not resolve.
             # Both return a NEW reference, registered as an owned dynamic-call
             # value. A receiver the expression itself produced -- `items[0]`,
             # `make()` -- is released once the field is read, on the error
@@ -525,15 +565,7 @@ class ExactIntLoweringMixin:
             container = self._emit_expr(expr.obj)
             if isinstance(container.type, ir.PointerType):
                 release_receiver = self._owned_release_needed(container, expr.obj)
-                field_index = None
-                if isinstance(expr.obj, Name):
-                    hint = self._class_hint_for_expr(expr.obj)
-                    if hint is not None:
-                        class_info = self.class_lowering.classes.get(hint)
-                        if class_info is not None:
-                            field_index = self.class_lowering.lookup_field_index(
-                                class_info, expr.name
-                            )
+                field_index = self._declared_instance_field_read_index(expr)
                 if field_index is not None and not release_receiver:
                     got = self.builder.call(
                         self.runtime["py_instance_get_field"],
@@ -558,9 +590,7 @@ class ExactIntLoweringMixin:
                     # The release may run a finalizer or a collection; a
                     # relocating backend must not move the field object held
                     # only in this register.
-                    self._gc_pin(got)
                     self._gc_release_if_owned(container, expr.obj)
-                    self._gc_unpin(got)
                 return got
         if isinstance(expr, Call) and self._call_is_int_builtin(expr):
             # `int(<str>)` has an object-returning form.  Taking it here keeps a
@@ -571,6 +601,11 @@ class ExactIntLoweringMixin:
             obj = self.emit_int_builtin_as_object(expr)
             if obj is not None:
                 return obj
+        if isinstance(expr, Call):
+            # Inline math.floor/ceil/trunc: math.floor(1e300) is exact.
+            rounded = self._emit_native_math_rounding_object(expr)
+            if rounded is not None:
+                return rounded
         if (
             isinstance(expr, Call)
             and self._native_builtin_value_kind_for_expr(expr.func)
@@ -584,11 +619,7 @@ class ExactIntLoweringMixin:
             )
         if (
             isinstance(expr, Name)
-            and getattr(
-                self,
-                "_exact_int_env_flags",
-                {},
-            ).get(expr.ident, False)
+            and self._exact_int_env_flags.get(expr.ident, False)
         ):
             value = self._emit_expr(expr)
             if isinstance(value.type, ir.PointerType):
@@ -649,18 +680,19 @@ class ExactIntLoweringMixin:
             lhs = self._emit_exact_int_operand_object(expr.lhs)
             lhs_owned = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.lhs)
             )
             lhs_pinned = (
                 isinstance(lhs.type, ir.PointerType)
-                and lhs not in getattr(self, "_cpy_values", ())
+                and lhs not in self._cpy_values
             )
             lhs_cleanup = ()
             lhs_root_slot = None
             lhs_root_lifetimes = ()
             lhs_generator_slot = None
             lhs_quiet_unpinned = False
+            lhs_reload_local = False
             if lhs_pinned:
                 generator_stack = getattr(self, "_generator_ctx_stack", ())
                 if generator_stack:
@@ -679,12 +711,10 @@ class ExactIntLoweringMixin:
                         lhs_generator_slot,
                         name=self._fresh("exact.int.lhs.frame.ptr"),
                     )
-                    self._gc_pin(lhs)
                     self.builder.call(
                         self.runtime["pcc_gc_store_root"],
                         [lhs_generator_root, lhs],
                     )
-                    self._gc_unpin(lhs)
                     if lhs_owned:
                         self._gc_release(lhs)
 
@@ -758,7 +788,6 @@ class ExactIntLoweringMixin:
                         [resumed_lhs_root, self._emit_none_literal()],
                     )
                     lhs_owned = True
-                    self._gc_pin(lhs)
                     lhs_cleanup = ((lhs, True),)
                 elif self._exact_int_operand_is_gc_quiet(expr.rhs):
                     # The rhs is a local/global load or a literal: nothing
@@ -768,6 +797,13 @@ class ExactIntLoweringMixin:
                     # pure protocol.  The operands are pinned only around the
                     # slow runtime call below.
                     lhs_quiet_unpinned = True
+                elif self._exact_int_lhs_reloads_from_local(expr.lhs, expr.rhs, lhs_owned):
+                    # A plain local is rooted by its own frame slot, which a
+                    # moving collector updates, and the rhs cannot rebind
+                    # it: reload it after the rhs instead of copying it into
+                    # a temporary root and back.
+                    lhs_quiet_unpinned = True
+                    lhs_reload_local = True
                 else:
                     # A pin keeps the object immobile, but later operand
                     # lowering can still relocate it on another thread.  Keep
@@ -785,6 +821,8 @@ class ExactIntLoweringMixin:
                     as_pcc_object=True,
                     rooted_pcc_lifetimes=lhs_root_lifetimes,
                 )
+            if lhs_reload_local:
+                lhs = self._emit_exact_int_operand_object(expr.lhs)
             if lhs_root_slot is not None:
                 lhs = self.builder.call(
                     self.runtime["pcc_gc_load_ptr"],
@@ -797,22 +835,19 @@ class ExactIntLoweringMixin:
                     ],
                     name=self._fresh("exact.int.lhs.rooted"),
                 )
-                # The root held a temporary retain in addition to the source
-                # owner's reference.  Clear only that retain here; the
-                # reloaded pointer now carries the original ownership bit.
+                lhs, lhs_owned = self._keep_rooted_exact_int_lhs(lhs, lhs_owned)
                 self._release_rooted_pcc_lifetimes(((lhs_root_slot, False),))
-                self._gc_pin(lhs)
                 lhs_cleanup = ((lhs, lhs_owned),)
             if lhs_quiet_unpinned:
                 lhs_cleanup = ((lhs, lhs_owned),)
             rhs_owned = (
                 isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
+                and rhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.rhs)
             )
             rhs_pinned = (
                 isinstance(rhs.type, ir.PointerType)
-                and rhs not in getattr(self, "_cpy_values", ())
+                and rhs not in self._cpy_values
             )
             # Both operands are exact-int objects here whether or not the
             # enclosing function boxes every int local, so the tagged fast
@@ -826,17 +861,15 @@ class ExactIntLoweringMixin:
                     slow_pins = slow_pins + (lhs,)
                 if rhs_pinned:
                     slow_pins = slow_pins + (rhs,)
-            else:
-                if lhs_quiet_unpinned:
-                    self._gc_pin(lhs)
-                if rhs_pinned:
-                    self._gc_pin(rhs)
             operand_cleanup = lhs_cleanup
             if rhs_pinned:
                 operand_cleanup = operand_cleanup + ((rhs, rhs_owned),)
             # Shift kernels validate the exact count. A preliminary i64
             # projection would reject valid huge right/zero-left shifts and
             # misclassify huge negative counts before the runtime sees them.
+            # The operation of an augmented assignment names ``<op>=`` in
+            # its operand TypeError.
+            inplace_code = self._inplace_binop_code(expr)
             if inline_capable:
                 inline = self._emit_inline_tagged_int_binop_or_call(
                     expr.op,
@@ -846,24 +879,29 @@ class ExactIntLoweringMixin:
                     slow_pins=slow_pins,
                     slow_err_check=True,
                     slow_err_cleanup=operand_cleanup,
+                    inplace_code=inplace_code,
                 )
                 if inline is not None:
-                    if lhs_pinned and not lhs_quiet_unpinned:
-                        self._gc_unpin(lhs)
                     if lhs_owned:
                         self._gc_release(lhs)
                     if rhs_owned:
                         self._gc_release(rhs)
+                    # A fast tagged word needs no release; the slow kernel
+                    # returns one heap owner. The merged SSA is safe to take.
+                    self._note_owned_object_value(inline)
                     return inline
-                # No inline shape after all: the unconditional call below
-                # needs the deferred pins in place.
-                for pinned in slow_pins:
-                    self._gc_pin(pinned)
-            result = self.builder.call(
-                self.runtime[fn_name],
-                [lhs, rhs],
-                name=self._fresh("exact.int"),
-            )
+            if inplace_code is not None:
+                result = self.builder.call(
+                    self.runtime["py_obj_inplace_op"],
+                    [lhs, rhs, ir.Constant(_I64, inplace_code)],
+                    name=self._fresh("exact.int"),
+                )
+            else:
+                result = self.builder.call(
+                    self.runtime[fn_name],
+                    [lhs, rhs],
+                    name=self._fresh("exact.int"),
+                )
             self._emit_post_call_err_check(
                 None,
                 pinned_release_on_error=operand_cleanup,
@@ -881,14 +919,11 @@ class ExactIntLoweringMixin:
                     result,
                     pinned_pcc_on_error=operand_cleanup,
                 )
-            if lhs_pinned:
-                self._gc_unpin(lhs)
             if lhs_owned:
                 self._gc_release(lhs)
-            if rhs_pinned:
-                self._gc_unpin(rhs)
             if rhs_owned:
                 self._gc_release(rhs)
+            self._note_owned_object_value(result)
             return result
         if (
             isinstance(expr, UnaryOp)
@@ -916,16 +951,15 @@ class ExactIntLoweringMixin:
             operand = self._emit_exact_int_operand_object(expr.operand)
             operand_owned = (
                 isinstance(operand.type, ir.PointerType)
-                and operand not in getattr(self, "_cpy_values", ())
+                and operand not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.operand)
             )
             operand_pinned = (
                 isinstance(operand.type, ir.PointerType)
-                and operand not in getattr(self, "_cpy_values", ())
+                and operand not in self._cpy_values
             )
             operand_cleanup = ()
             if operand_pinned:
-                self._gc_pin(operand)
                 operand_cleanup = ((operand, operand_owned),)
             if expr.op == "~":
                 result = self.builder.call(
@@ -947,10 +981,9 @@ class ExactIntLoweringMixin:
                 result,
                 pinned_pcc_on_error=operand_cleanup,
             )
-            if operand_pinned:
-                self._gc_unpin(operand)
             if operand_owned:
                 self._gc_release(operand)
+            self._note_owned_object_value(result)
             return result
         if isinstance(expr, IntLit):
             value = int(expr.value)
@@ -968,6 +1001,18 @@ class ExactIntLoweringMixin:
             "pcc.u64",
         ):
             return False
+        if isinstance(expr, Subscript):
+            # A managed container stores Python objects, not bounded i64
+            # payloads. Its ordinary int element annotation is no range proof,
+            # including in raw-scaffold functions without an int signature.
+            # Admit the existing exact-object load before arithmetic, compares
+            # or local planning can narrow a bignum. Explicit machine ints
+            # returned above; value arrays keep their separate payload lane.
+            return (
+                not getattr(self, "_freestanding_module", False)
+                and isinstance(expr.obj.ty, (DictType, ListType, TupleType))
+                and not isinstance(expr.idx, Slice)
+            )
         if isinstance(expr, Attr):
             # An ordinary object's int field has no machine-width range
             # proof. Preserve its object projection when planning a local;
@@ -980,7 +1025,7 @@ class ExactIntLoweringMixin:
         ):
             return True
         if isinstance(expr, Name):
-            if getattr(self, "_exact_int_env_flags", {}).get(
+            if self._exact_int_env_flags.get(
                 expr.ident,
                 False,
             ):
@@ -1018,11 +1063,19 @@ class ExactIntLoweringMixin:
                     return True
                 return self._int_expr_needs_exact_object_boundary(expr.args[0])
             return False
+        if self._native_math_rounding_kind(expr) is not None:
+            # Inline math.floor/ceil/trunc(<float>) is int(<float>) of the
+            # rounded value, with the same unbounded range.
+            arg = expr.args[0]
+            if isinstance(arg.ty, FloatType):
+                return self._int_exprs_are_boxed()
+            return self._int_expr_needs_exact_object_boundary(arg)
         if (
             isinstance(expr, Call)
             and isinstance(expr.func, Name)
             and expr.func.ident == "pow"
             and expr.func.ident not in self.functions
+            and not builtin_call_is_rebound(self, expr)
             and len(expr.args) == 2
             and not expr.kwargs
         ):
@@ -1037,6 +1090,7 @@ class ExactIntLoweringMixin:
             and isinstance(expr.func, Name)
             and expr.func.ident == "pow"
             and expr.func.ident not in self.functions
+            and not builtin_call_is_rebound(self, expr)
             and len(expr.args) == 3
             and not expr.kwargs
         ):
@@ -1158,18 +1212,19 @@ class ExactIntLoweringMixin:
         lhs = self._emit_exact_int_operand_object(expr.lhs)
         lhs_owned = (
             isinstance(lhs.type, ir.PointerType)
-            and lhs not in getattr(self, "_cpy_values", ())
+            and lhs not in self._cpy_values
             and self._pcc_pointer_source_is_owned(expr.lhs)
         )
         lhs_pinned = (
             isinstance(lhs.type, ir.PointerType)
-            and lhs not in getattr(self, "_cpy_values", ())
+            and lhs not in self._cpy_values
         )
         lhs_cleanup = ()
         lhs_root_slot = None
         lhs_root_lifetimes = ()
         lhs_generator_slot = None
         lhs_quiet_unpinned = False
+        lhs_reload_local = False
         if lhs_pinned:
             generator_stack = getattr(self, "_generator_ctx_stack", ())
             if generator_stack:
@@ -1188,12 +1243,10 @@ class ExactIntLoweringMixin:
                     lhs_generator_slot,
                     name=self._fresh("exact.int.compare.lhs.frame.ptr"),
                 )
-                self._gc_pin(lhs)
                 self.builder.call(
                     self.runtime["pcc_gc_store_root"],
                     [lhs_generator_root, lhs],
                 )
-                self._gc_unpin(lhs)
                 if lhs_owned:
                     self._gc_release(lhs)
 
@@ -1269,10 +1322,12 @@ class ExactIntLoweringMixin:
                     [resumed_lhs_root, self._emit_none_literal()],
                 )
                 lhs_owned = True
-                self._gc_pin(lhs)
                 lhs_cleanup = ((lhs, True),)
             elif self._exact_int_operand_is_gc_quiet(expr.rhs):
                 lhs_quiet_unpinned = True
+            elif self._exact_int_lhs_reloads_from_local(expr.lhs, expr.rhs, lhs_owned):
+                lhs_quiet_unpinned = True
+                lhs_reload_local = True
             else:
                 lhs_root_slot = self._enter_container_temp_root(
                     lhs,
@@ -1286,6 +1341,8 @@ class ExactIntLoweringMixin:
                 as_pcc_object=True,
                 rooted_pcc_lifetimes=lhs_root_lifetimes,
             )
+        if lhs_reload_local:
+            lhs = self._emit_exact_int_operand_object(expr.lhs)
         if lhs_root_slot is not None:
             lhs = self.builder.call(
                 self.runtime["pcc_gc_load_ptr"],
@@ -1298,17 +1355,17 @@ class ExactIntLoweringMixin:
                 ],
                 name=self._fresh("exact.int.compare.lhs.rooted"),
             )
+            lhs, lhs_owned = self._keep_rooted_exact_int_lhs(lhs, lhs_owned)
             self._release_rooted_pcc_lifetimes(((lhs_root_slot, False),))
-            self._gc_pin(lhs)
             lhs_cleanup = ((lhs, lhs_owned),)
         rhs_owned = (
             isinstance(rhs.type, ir.PointerType)
-            and rhs not in getattr(self, "_cpy_values", ())
+            and rhs not in self._cpy_values
             and self._pcc_pointer_source_is_owned(expr.rhs)
         )
         rhs_pinned = (
             isinstance(rhs.type, ir.PointerType)
-            and rhs not in getattr(self, "_cpy_values", ())
+            and rhs not in self._cpy_values
         )
         pred = {
             "==": "==",
@@ -1329,13 +1386,46 @@ class ExactIntLoweringMixin:
             rhs,
             slow_pins=slow_pins,
         )
-        if lhs_pinned and not lhs_quiet_unpinned:
-            self._gc_unpin(lhs)
         if lhs_owned:
             self._gc_release(lhs)
         if rhs_owned:
             self._gc_release(rhs)
         return result_i1
+
+    def _keep_rooted_exact_int_lhs(self, lhs: ir.Value, lhs_owned: bool):
+        """Own the reloaded earlier operand before its temporary root goes.
+
+        The root holds a retain of its own. An owned operand keeps its
+        reference past the root. A borrowed one (a module global, or a local
+        that a walrus rebinds) may have lost its source's reference while the
+        rhs ran -- ``G + f()`` where ``f`` rebinds ``G`` -- so the root's
+        retain can be its last, and GC0 frees an object at its last release.
+        Retain it for the operation; the caller releases it after the result.
+        """
+        if lhs_owned:
+            return lhs, True
+        kept = self._gc_retain(lhs, name=self._fresh("exact.int.lhs.kept"))
+        return kept, True
+
+    def _exact_int_lhs_reloads_from_local(self, lhs: Expr, rhs: Expr, lhs_owned: bool) -> bool:
+        """True when the earlier operand is a borrowed load of a plain
+        function local that lowering ``rhs`` cannot rebind.
+
+        Its frame slot is a registered root that keeps it alive (GC0 counts
+        the slot's reference) and that a moving collector updates, so it is
+        loaded again after ``rhs`` instead of parked in a temporary root.
+        Only a walrus can rebind a local inside an expression; a closure
+        cell is never a plain Name here (hoist_boxing rewrites it), and a
+        module global, which any call may rebind, is not in ``env``.
+        Generator and coroutine frames keep their frame-slot protocol.
+        """
+        if lhs_owned or not isinstance(lhs, Name):
+            return False
+        if getattr(self, "_generator_ctx_stack", ()):
+            return False
+        if lhs.ident in self._cpy_env_flags or lhs.ident not in self.env:
+            return False
+        return not _exact_int_expr_rebinds_name(rhs, lhs.ident)
 
     def _exact_int_operand_is_gc_quiet(self, expr: Expr) -> bool:
         """True when lowering *expr* cannot allocate, raise or run a collector.
@@ -1348,19 +1438,16 @@ class ExactIntLoweringMixin:
         if isinstance(expr, (IntLit, BoolLit)):
             return True
         if isinstance(expr, Name):
-            if expr.ident in getattr(self, "_cpy_env_flags", {}):
+            if expr.ident in self._cpy_env_flags:
                 return False
             return expr.ident in self.env or expr.ident in self._module_globals
         if isinstance(expr, Attr) and isinstance(expr.obj, Name):
-            # A slot read (`py_instance_get_field`) on a class-hinted receiver
+            # A slot read (`py_instance_get_field`) of a declared field
             # retains and returns the field; it never allocates or raises.
-            hint = self._class_hint_for_expr(expr.obj)
-            if hint is None or not hasattr(self, "class_lowering"):
+            # A by-name read can run __get__ or raise.
+            if not hasattr(self, "class_lowering"):
                 return False
-            info = self.class_lowering.classes.get(hint)
-            if info is None:
-                return False
-            return self.class_lowering.lookup_field_index(info, expr.name) is not None
+            return self._declared_instance_field_read_index(expr) is not None
         return False
 
     def _emit_inline_tagged_int_compare_or_call(
@@ -1405,15 +1492,11 @@ class ExactIntLoweringMixin:
         self.builder.branch(join_bb)
 
         self.builder.position_at_end(slow_bb)
-        for pinned in slow_pins:
-            self._gc_pin(pinned)
         cmp_i32 = self.builder.call(
             self.runtime["py_int_cmp"],
             [lhs, rhs],
             name=self._fresh("exact.int.cmp"),
         )
-        for pinned in reversed(slow_pins):
-            self._gc_unpin(pinned)
         slow = self.builder.icmp_signed(
             pred,
             cmp_i32,
@@ -1458,6 +1541,10 @@ class ExactIntLoweringMixin:
 
     def _emit_expr_as_pcc_object(self, expr: Expr) -> ir.Value:
         if isinstance(expr.ty, IntType):
+            if isinstance(expr, IntLit):
+                # Use the tagged word or immortal literal, even for i64
+                # values outside the tagged lane. No fresh box to retain.
+                return self._emit_int_literal_object(expr.value)
             exact = self._maybe_emit_exact_int_object(expr)
             if exact is not None:
                 return exact
@@ -1478,7 +1565,7 @@ class ExactIntLoweringMixin:
             if boxed_valueclass is not None:
                 return boxed_valueclass
         value = self._emit_expr(expr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             # CPython-bridge result (e.g. ``random.randint(...)`` as a
             # comprehension element) — convert to a pcc object before it
             # is stored into a pcc container, or the raw foreign pointer
@@ -1491,13 +1578,18 @@ class ExactIntLoweringMixin:
         boxed_valueclass = self._emit_valueclass_payload_to_object(value, expr.ty)
         if boxed_valueclass is not None:
             return boxed_valueclass
-        return marshal.marshal_to_object(
+        boxed = marshal.marshal_to_object(
             self.builder,
             self.module,
             self.runtime,
             value,
             expr.ty,
         )
+        if isinstance(expr.ty, IntType) and not isinstance(value.type, ir.PointerType):
+            # py_int_from_i64 may allocate outside the tagged range. Do
+            # not apply this rule to an already-boxed borrowed Name.
+            self._note_owned_object_value(boxed)
+        return boxed
 
     def _emit_subscript_load_object(self, expr: Subscript) -> Optional[ir.Value]:
         if isinstance(expr.idx, Slice):

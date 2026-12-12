@@ -59,7 +59,6 @@ class PublicationProbe(L1CodeGen):
 def test_class_method_mixed_scalars_publish_into_owning_roots(module_name):
     module = infer_module(parse_and_lift(_BODY, 'scalar_locals.py', module_name))
     codegen = PublicationProbe(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     calls = list(re.finditer(r'^  (%[^ ]+) = call [^\n]*@py_float_from_f64\([^\n]*\)\n', text, re.M))
@@ -121,7 +120,6 @@ class Allocator:
 '''
     module = infer_module(parse_and_lift(source, 'box_error.py', 'box_error'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     match = re.search(
@@ -193,3 +191,181 @@ class Allocator:
     assert '.owned.release' not in null_error
     assert '.scalar.move' not in null_error
     assert 'item.addr' not in null_error
+
+
+def test_annotated_object_float_uses_box_owner_instead_of_retaining_again():
+    source = '''def probe(value: float) -> float:
+    boxed: object = value + 0.5
+    return float(boxed)
+'''
+    module = infer_module(parse_and_lift(source, 'annotated_box.py', 'annotated_box'))
+    codegen = L1CodeGen(module, ir_scaffold_mode='on')
+    text = str(codegen.generate(module))
+    fn = re.search(r'^define [^\n]*@user_annotated_box_probe\([^\n]*\).*?^}',
+                   text, re.M | re.S)
+    assert fn is not None
+    body = fn.group(0)
+    assert body.count('@py_float_from_f64(') == 1
+    assert 'boxed.local.borrowed.retain' not in body
+    assert re.search(r'@pcc_gc_root_move\(ptr %boxed\.addr\.[0-9]+, ptr %boxed\.scalar\.box', body)
+
+
+ANNOTATED_FLOAT_PROGRAM = '''\
+def probe(value: float) -> float:
+    boxed: object = value + 0.5
+    return float(boxed)
+
+def exercise() -> bool:
+    return probe(1.25) == 1.75
+
+assert exercise()
+print("ANNOTATED_FLOAT_LOCAL_OK")
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_annotated_object_float_single_owner_native(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    import json
+    import os
+    import subprocess
+
+    from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FLOAT
+
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(
+        ANNOTATED_FLOAT_PROGRAM, "ANNOTATED_FLOAT_LOCAL_OK\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd,
+    )
+    # The simple typed call and comparison remain native doubles; there is
+    # exactly one 24-byte float allocation, produced inside the object local.
+    log = tmp_path / "float-owner.jsonl"
+    result = subprocess.run(
+        [str(tmp_path / "program.out")], capture_output=True, text=True, timeout=10,
+        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "alloc,refcount",
+             "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(log)},
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "ANNOTATED_FLOAT_LOCAL_OK\n", "",
+    )
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    allocations = [
+        event for event in events if
+        (event["category"], event["event"], event["value0"], event["value1"]) ==
+        ("alloc", "alloc_object", 24, PY_TYPE_FLOAT)
+    ]
+    assert len(allocations) == 1, allocations
+    obj = allocations[0]["ptr"]
+    ref_events = [
+        (event["event"], event["value0"]) for event in events
+        if event["category"] == "refcount" and event["ptr"] == obj
+    ]
+    assert ("free", 0) in ref_events, ref_events
+    assert ("incref", 2) not in ref_events, ref_events
+
+
+ANNOTATED_INT_BOOL = """\
+def new_literal() -> bool:
+    value: object = 4611686018427387907
+    return bool(value)
+
+def literal_edges(edge: int) -> bool:
+    positive_tagged: object = 4611686018427387903
+    positive_heap: object = 4611686018427387904
+    negative_tagged: object = -4611686018427387904
+    negative_heap: object = -4611686018427387905
+    beyond_i64: object = 1180591620717411303429
+    return (positive_tagged == edge - 1 and positive_heap == edge and
+            negative_tagged == -edge and negative_heap == -edge - 1 and
+            beyond_i64 == (edge << 8) + 5)
+
+def computed(n: int) -> bool:
+    value: object = (n << 62) + 3
+    return bool(value)
+
+def negate_and_invert(n: int) -> bool:
+    negative: object = -n
+    inverse: object = ~n
+    return negative == -9223372036854775808 and inverse == -9223372036854775809
+
+def by_name(n: int) -> bool:
+    value: object = n
+    return value is n
+
+def by_identity(n: int) -> bool:
+    value: object = int(n)
+    return value is n
+
+def direct_identity(n: int) -> int:
+    return +n
+
+def by_returned_identity(n: int) -> bool:
+    value: object = direct_identity(n)
+    return value is n
+
+def by_bit(n: int, bit: bool) -> bool:
+    pred: object = n > 0
+    named: object = bit
+    return pred is named
+
+def main() -> None:
+    two = 2
+    source: int = two << 62
+    assert new_literal()
+    assert literal_edges(source >> 1)
+    assert computed(0)
+    assert computed(1)
+    assert negate_and_invert(source)
+    assert by_name(source)
+    assert by_identity(source)
+    assert by_returned_identity(source)
+    replacement: int = (two + 1) << 62
+    assert source is not replacement
+    assert float(source) == 9223372036854775808.0
+    assert by_bit(1, True)
+    assert by_bit(0, False)
+    print("INT_BOOL_OWNER_OK")
+main()
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_annotated_object_int_and_bool_ownership_native(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    import json
+    import os
+    import subprocess
+
+    from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_INT
+
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(
+        ANNOTATED_INT_BOOL, "INT_BOOL_OWNER_OK\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd,
+    )
+    log = tmp_path / "int-bool-owner.jsonl"
+    result = subprocess.run(
+        [str(tmp_path / "program.out")], capture_output=True, text=True, timeout=10,
+        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "alloc,refcount",
+             "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(log)},
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INT_BOOL_OWNER_OK\n", "")
+    # Big integers use the digit allocator, not pcc_gc_alloc; their traced
+    # refcount events (including terminal free) carry the integer tag.
+    terminal = {}
+    free_count = 0
+    for line in log.read_text().splitlines():
+        event = json.loads(line)
+        if (event["category"], event["event"]) == ("alloc", "alloc_object"):
+            assert event["value1"] != PY_TYPE_BOOL  # neither singleton is a fresh box
+        if event["category"] == "refcount" and event["value1"] == PY_TYPE_INT:
+            terminal[event["ptr"]] = (event["event"], event["value0"])
+            if event["event"] == "free":
+                free_count += 1
+    assert terminal, "Expected heap integers outside the tagged lane"
+    assert all(last == ("free", 0) for last in terminal.values()), terminal
+    assert free_count >= 3

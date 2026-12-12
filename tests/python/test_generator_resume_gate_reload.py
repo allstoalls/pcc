@@ -111,9 +111,76 @@ def test_generator_resume_reloads_its_generator_and_frame_after_gates(tmp_path: 
     src = tmp_path / "gates.py"
     src.write_text(SOURCE, encoding="utf-8")
     out = tmp_path / "gates.ll"
-    compile_python(str(src), str(out), emit_llvm_only=True, libpython_mode="off")
+    compile_python(str(src), str(out), emit_llvm_only=True)
     text = out.read_text(encoding="utf-8")
     for name in ("walk", "counter"):
         across = _managed_values_live_across_gates(text, r"[^ (]*_" + name + r"__gen_resume")
         assert across, name + ": the resume body has no loop-latch gate to check"
         assert all(values == [] for values in across.values()), (name, across)
+
+
+def test_generator_resume_retires_borrowed_owners_on_every_initialized_exit(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "retired_owners.py"
+    source.write_text('''def values():
+    try:
+        yield 1
+        yield 2
+        return 3
+    finally:
+        print("finished")
+''')
+    output = tmp_path / "retired_owners.ll"
+    compile_python(str(source), str(output), emit_llvm_only=True)
+    text = output.read_text()
+    _, blocks, _ = _function_blocks(text, r"[^ (]*_values__gen_resume")
+    slots = set(re.findall(
+        r"(%gen\.(?:frame\.)?borrowed\.slot\.[-.\w]+) = getelementptr",
+        "\n".join(line for lines in blocks.values() for line in lines),
+    ))
+    assert len(slots) == 2
+    checked = set()
+    failures = 0
+    for label, instructions in blocks.items():
+        if not instructions or not instructions[-1].startswith("ret "):
+            continue
+        if label.startswith("activation.failure"):
+            # The recursion guard can fail before either alloca is initialized.
+            assert not any(slot in line for slot in slots for line in instructions)
+            failures += 1
+            continue
+        checked.add(label)
+        for slot in slots:
+            clear = "store ptr null, ptr " + slot
+            positions = [index for index, line in enumerate(instructions)
+                         if line == clear]
+            assert len(positions) == 1, (label, slot, instructions)
+            # Retirement follows the last generator/frame use, including a
+            # yielded state update and exception/terminal cleanup.
+            assert not any(slot in line for line in instructions[positions[0] + 1:])
+    # Parks and returns share one exit each per resume function: both
+    # yields branch to the park exit and completion to the finish exit,
+    # so those and the exceptional exit are the rets checked above.
+    successors = {label: re.findall(r"label %([-.\w]+)", lines[-1])
+                  for label, lines in blocks.items() if lines}
+
+    def rets_from(start):
+        seen, pending = set(), [start]
+        while pending:
+            label = pending.pop()
+            if label not in seen:
+                seen.add(label)
+                pending.extend(successors.get(label, ()))
+        return seen & checked
+
+    park = [label for label in blocks if label.startswith("gen.shared.exit")]
+    finish = [label for label in blocks if label.startswith("gen.shared.finish")]
+    assert len(park) == 1 and len(finish) == 1, "one park and one finish exit"
+    parks = [label for label, targets in successors.items() if park[0] in targets]
+    assert len(parks) >= 2, "cover both yields"
+    assert rets_from(park[0]), "the yields reach a checked return"
+    assert rets_from(finish[0]), "ordinary completion reaches a checked return"
+    assert any(label.startswith("err.") for label in checked), "cover the exceptional exit"
+    assert len(checked) >= 3
+    assert failures == 1

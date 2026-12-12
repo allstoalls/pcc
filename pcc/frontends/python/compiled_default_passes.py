@@ -41,12 +41,7 @@ def is_compiled_default_tier(pass_names: list[str]) -> bool:
     return tuple(normalized) == COMPILED_DEFAULT_TIER
 
 
-def run_compiled_default_tier(
-    ir_text: str,
-    pass_names: list[str],
-    *,
-    strict_no_libpython: bool,
-) -> str:
+def run_compiled_default_tier(ir_text: str, pass_names: list[str]) -> str:
     """Run the exact self-hosted tier, leaving unsupported IR unchanged."""
 
     text = str(ir_text)
@@ -57,7 +52,7 @@ def run_compiled_default_tier(
             + " with passes "
             + ",".join(COMPILED_DEFAULT_TIER)
         )
-    if strict_no_libpython and _has_py_cpy_call(text):
+    if _has_py_cpy_call(text):
         # Match the host runner's strict-mode rule.  Declarations alone do not
         # block optimization; an actual fallback call does.
         return text
@@ -276,7 +271,14 @@ def _mem2reg_single_block_function(lines: list[str]) -> list[str]:
             "events": [],
             "safe": block_ids[index] not in blocked,
         }
-    if not candidates:
+    # Check the completed table: a later alloca of the same name replaces its
+    # earlier row. The scan can invalidate a candidate, but never enable one.
+    has_safe_candidate = False
+    for _name, candidate in candidates.items():
+        if candidate["safe"]:
+            has_safe_candidate = True
+            break
+    if not has_safe_candidate:
         return lines
 
     for index, line in enumerate(lines):

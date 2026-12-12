@@ -20,18 +20,36 @@ from pcc.frontends.python.codegen.runtime_abi import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 STATE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_state.py"
-SELECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_relocation_selector.py"
 ROOT_OPERATIONS_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_root_operations.py"
+# Other GC kernel objects that own registered scalar storage.
+PRESSURE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_pressure.py"
+INDEX_TABLE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_index_table.py"
+DEFERRED_FREE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_deferred_free.py"
+GRAY_WORKLIST_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_gray_worklist.py"
+ALLOC_STAGE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_alloc_stage.py"
 SUBSTRATE_SOURCE = RUNTIME_DIR / "py" / "py_substrate.py"
 
 
-def _state_definitions(path: Path) -> dict[str, tuple[str, int | None]]:
+_THREAD_LOCAL_KINDS = {
+    "define_thread_local_i32": "define_global_i32",
+    "define_thread_local_i64": "define_global_i64",
+    "define_thread_local_ptr_null": "define_global_ptr_null",
+}
+
+
+def _state_definitions(
+    path: Path, *, thread_locals: bool = False
+) -> dict[str, tuple[str, int | None]]:
     definitions: dict[str, tuple[str, int | None]] = {}
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
-        if node.func.id not in {
+        kind = node.func.id
+        if thread_locals:
+            # Registered storage types do not distinguish thread locals.
+            kind = _THREAD_LOCAL_KINDS.get(kind, kind)
+        if kind not in {
             "define_global_i32",
             "define_global_i64",
             "define_global_ptr_null",
@@ -44,9 +62,9 @@ def _state_definitions(path: Path) -> dict[str, tuple[str, int | None]]:
             continue
         assert name not in definitions
         value = None
-        if node.func.id in {"define_global_i32", "define_global_i64"}:
+        if kind in {"define_global_i32", "define_global_i64"}:
             value = ast.literal_eval(node.args[1])
-        definitions[name] = (node.func.id, value)
+        definitions[name] = (kind, value)
     return definitions
 
 
@@ -70,7 +88,6 @@ def _build_object(tmp_path: Path, emitter: str) -> Path:
         str(STATE_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     source = llvm_ir
@@ -106,11 +123,11 @@ extern int32_t pcc_gc_pause;
 extern int32_t pcc_gc_stepmul;
 extern int32_t pcc_gc_minor_heap_size;
 extern int32_t pcc_gc_minor_alloc_max;
-extern int32_t pcc_gc_next_object_id;
+extern int32_t pcc_gc_full_concurrent;
 extern int64_t pcc_gc_table_lock_owner_token;
 extern void *py_gc_head;
 extern void *pcc_gc_root_slots;
-extern void *pcc_gc_backend4_zpage_head;
+extern void *pcc_gc_young_handover_blocks;
 
 int main(void) {
     int marker = 0;
@@ -121,15 +138,15 @@ int main(void) {
     if (pcc_gc_pause != 1000 || pcc_gc_stepmul != 10000) return 5;
     if (pcc_gc_minor_heap_size != 1048576) return 6;
     if (pcc_gc_minor_alloc_max != 256) return 7;
-    if (pcc_gc_next_object_id != 1) return 8;
-    if (py_gc_head || pcc_gc_root_slots || pcc_gc_backend4_zpage_head) return 9;
+    if (pcc_gc_full_concurrent != 2) return 8;
+    if (py_gc_head || pcc_gc_root_slots || pcc_gc_young_handover_blocks) return 9;
     if (pcc_gc_table_lock_owner_token != 0) return 13;
 
-    pcc_gc_backend_selected = 4;
-    pcc_gc_next_object_id = 91;
+    pcc_gc_pause = 600;
+    pcc_gc_full_concurrent = 0;
     pcc_gc_root_slots = &marker;
-    if (pcc_gc_backend_selected != 4) return 10;
-    if (pcc_gc_next_object_id != 91) return 11;
+    if (pcc_gc_pause != 600) return 10;
+    if (pcc_gc_full_concurrent != 0) return 11;
     if (pcc_gc_root_slots != &marker) return 12;
     return 0;
 }
@@ -159,41 +176,22 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     tmp_path: Path, emitter: str
 ):
     expected = _state_definitions(STATE_SOURCE)
-    # Recycled GC-tracking nodes add one pointer plus one bounded-pool count;
-    # the refcount provenance probe adds its mode, first-miss report flag and
-    # unmanaged-operation counter, the in-place refcount gate
-    # (pcc_gc_refcount_fast) one more, the GC4 cross-thread medium-buffer
-    # flush counters (flushes, flushed entries) two more, and the GC4
-    # remembered-page table (head, entries, slot entries, high water) four.
-    # The source already held 201 against this 200 pin; the GC4 evacuation
-    # page find memo (page, node, revision) adds three, the published
-    # precise stack-map table pointer one, and the differential walk's
-    # mapped-object buffer (values, count, capacity) three, and the table's
-    # address index (entries, count, location base) three, and the cached
-    # stack-map rooting setting one; GC0's inline atomic refcount gate
-    # (pcc_gc_refcount_atomic) one more, GC0's automatic collection the
-    # survivors of the last collection, and tracing pacing the heap marked.
-    # Current committed storage has 223 symbols (the old 215 pin was stale).
-    # Mark completion now has its own flag, separate from moving work.
-    # Three collector-private fields bind GC0 candidate validation.
-    # GC3 records when a step must promote young objects in place.
-    # The pin balance and allocation count moved to the root-operations
-    # shard table (pcc_gc_metric_shards) with the pin word's padding.
-    # Sharded tracked lists added their table lock depth (503d32958).
-    assert len(expected) == 227
-    assert expected["pcc_gc_backend3_oldify_suspended"] == ("define_global_i32", 0)
+    # dc32b7e77 removed pcc_gc_stackmap_index and pcc_gc_stackmap_location_base;
+    # pcc_gc_backend0_young_request is thread-local in freestanding_gc_tracking.
+    assert len(expected) == 180
+    # No collector forwards an object: no read needs a barrier.
+    assert expected["pcc_gc_read_barrier_enabled"] == ("define_global_i32", 0)
+    assert expected["pcc_gc_full_concurrent"] == ("define_global_i32", 2)
+    assert expected["pcc_gc_full_slice_us"] == ("define_global_i64", 200)
+    assert expected["pcc_gc_young_handover_blocks"] == ("define_global_ptr_null", None)
     assert expected["pcc_gc_backend0_subset_active"] == ("define_global_i32", 0)
     assert expected["pcc_gc_backend0_subset_pairs"] == ("define_global_ptr_null", None)
     assert expected["pcc_gc_backend0_subset_count"] == ("define_global_i64", 0)
-    assert expected["pcc_gc_cms_sweep_pending"] == ("define_global_i32", 0)
     assert expected["pcc_gc_refcount_atomic"] == ("define_global_i32", 0)
-    assert expected["pcc_gc_tracked_after_collect"] == ("define_global_i64", 0)
-    assert expected["pcc_gc_tracing_marked_bytes"] == ("define_global_i64", 0)
+    for word in ("pcc_gc_tracked_after_collect", "pcc_gc_tracked_after_full", "pcc_gc_young_log_chunks"):
+        assert expected[word] == ("define_global_i64", 0)
+        assert word in FREESTANDING_GC_I64_GLOBALS
     assert expected["pcc_gc_precise_stackmap_table"] == ("define_global_ptr_null", None)
-    assert expected["pcc_gc_backend4_deferred_recycle_pages"] == (
-        "define_global_i64",
-        0,
-    )
     assert _state_definitions(SUBSTRATE_SOURCE) == {}
 
     obj = _build_object(tmp_path, emitter)
@@ -243,14 +241,8 @@ def test_production_archive_plan_includes_freestanding_gc_state():
     assert "build_py/freestanding_gc_state.o" in archive_lines[0]
 
 
-def test_gc_state_storage_types_are_registered_in_runtime_abi():
-    definitions = _state_definitions(STATE_SOURCE)
-    for owner_source in (SELECTOR_SOURCE, ROOT_OPERATIONS_SOURCE):
-        owner_definitions = _state_definitions(owner_source)
-        assert set(definitions).isdisjoint(owner_definitions)
-        definitions.update(owner_definitions)
-    assert definitions["pcc_gc_foreign_lease_active"] == ("define_global_i64", 0)
-    expected = {
+def _storage_types(definitions):
+    return {
         name: (
             "i32" if kind == "define_global_i32"
             else "i64" if kind == "define_global_i64"
@@ -258,6 +250,26 @@ def test_gc_state_storage_types_are_registered_in_runtime_abi():
         )
         for name, (kind, _value) in definitions.items()
     }
+
+
+def test_gc_state_storage_types_are_registered_in_runtime_abi():
+    definitions = _state_definitions(STATE_SOURCE)
+    with_thread_locals = dict(definitions)
+    for owner_source in (
+        ROOT_OPERATIONS_SOURCE,
+        PRESSURE_SOURCE,
+        INDEX_TABLE_SOURCE,
+        DEFERRED_FREE_SOURCE,
+        GRAY_WORKLIST_SOURCE,
+        ALLOC_STAGE_SOURCE,
+    ):
+        owner_definitions = _state_definitions(owner_source)
+        assert set(definitions).isdisjoint(owner_definitions)
+        definitions.update(owner_definitions)
+        owner_storage = _state_definitions(owner_source, thread_locals=True)
+        assert set(with_thread_locals).isdisjoint(owner_storage)
+        with_thread_locals.update(owner_storage)
+    assert definitions["pcc_gc_foreign_lease_active"] == ("define_global_i64", 0)
     registered = {name: "i32" for name in FREESTANDING_GC_I32_GLOBALS}
     registered.update({name: "i64" for name in FREESTANDING_GC_I64_GLOBALS})
     registered.update({name: "ptr" for name in FREESTANDING_GC_PTR_GLOBALS})
@@ -266,7 +278,13 @@ def test_gc_state_storage_types_are_registered_in_runtime_abi():
         for name, kind in registered.items()
         if name.startswith(("pcc_gc_", "py_gc_"))
     }
-    assert registered == expected
+    # Every shared global is registered with its storage type. A thread
+    # local is registered only when another object reads it, and then with
+    # its type; nothing registered lacks a definition.
+    globals_ = _storage_types(definitions)
+    storage = _storage_types(with_thread_locals)
+    assert {name: registered.get(name) for name in globals_} == globals_
+    assert {name: storage.get(name) for name in registered} == registered
 
 
 def test_raw_gc_state_uses_string_kinds_not_managed_llvm_type_registry():
@@ -279,10 +297,15 @@ def test_raw_gc_state_uses_string_kinds_not_managed_llvm_type_registry():
         for name, (kind, _value) in _state_definitions(STATE_SOURCE).items()
     }
     # The application safepoint gate intentionally imports this existing
-    # raw flag through declare_runtime_global; no other raw state may leak.
-    assert set(expected) & set(RUNTIME_GLOBALS) == {"pcc_gc_backend4_auto_step_pending"}
-    assert expected["pcc_gc_backend4_auto_step_pending"] == "i32"
-    assert str(RUNTIME_GLOBALS["pcc_gc_backend4_auto_step_pending"]) == "i32"
+    # raw flag through declare_runtime_global, and the root pin lock gate
+    # (OwnershipLoweringMixin._emit_root_pin_lock) reads the frozen
+    # container-mode word; no other raw state may leak.
+    assert set(expected) & set(RUNTIME_GLOBALS) == {
+        "pcc_gc_backend4_auto_step_pending", "pcc_gc_list_container_mode",
+    }
+    for name in ("pcc_gc_backend4_auto_step_pending", "pcc_gc_list_container_mode"):
+        assert expected[name] == "i32"
+        assert str(RUNTIME_GLOBALS[name]) == "i32"
     assert all(isinstance(name, str) for name in runtime_abi.FREESTANDING_GC_RUNTIME_GLOBALS)
 
 
@@ -350,12 +373,11 @@ def test_current_production_archive_gc_state_drives_all_five_collectors(
         str(executable),
         backend="self",
         ir_scaffold_mode="on",
-        libpython_mode="off",
         runtime_archive=str(pcc_runtime_archive),
     )
 
     expected = "(2000, 10, 10)\n(701, 11, 12)\nFalse\nTrue\n6\n"
-    for backend in range(5):
+    for backend in (0,):
         env = dict(os.environ)
         env.pop("LC_ALL", None)
         env["PCC_GC_BACKEND"] = str(backend)

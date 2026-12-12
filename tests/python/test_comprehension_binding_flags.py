@@ -23,7 +23,6 @@ main()
 '''
     module = type_infer.infer_module(parse_and_lift(source, 'bound_flags.py', 'bound_flags'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     flags = re.findall(r'(%\.bound\.value\.owned\.[0-9]+) = alloca i1', text)
     assert len(flags) == 2, flags
@@ -139,9 +138,9 @@ def test_comprehension_binding_flags_native(
     assert reference.returncode == 0, reference.stderr
     assert reference.stdout == expected
     python_program_compiler(str(path), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True,
                                 timeout=20, env=dict(os.environ, PATH='',
                                                     PCC_GC_BACKEND=str(backend)))

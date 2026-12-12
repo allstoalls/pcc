@@ -278,6 +278,12 @@ def compute_free_names(
                 # callee name, even when an outer scope binds ``set``.
                 walk(x.args, bound)
                 return
+            if getattr(x, "builtin_callee", False):
+                # The compiler's call of a builtin reads its operands, never
+                # a binding of the callee's name.
+                walk(x.args, bound)
+                walk(x.kwargs, bound)
+                return
             # Use getattr-with-default rather than direct .ident
             # access: pcc-py self-host's isinstance dispatch can
             # return True against ``Name`` for a base ``Expr``

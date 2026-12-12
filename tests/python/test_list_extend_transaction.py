@@ -49,9 +49,9 @@ def test_extend_matches_cpython_on_five_collectors(tmp_path, threaded_pcc_runtim
     assert expected.returncode == 0, expected.stderr
     executable = tmp_path / "extend_semantics"
     compile_python(str(source), str(executable), backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                              env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
@@ -114,9 +114,9 @@ def test_concurrent_extend_and_clear_keep_pairs_on_five_collectors(tmp_path, thr
     source.write_text(CONCURRENT, encoding="utf-8")
     executable = tmp_path / "extend_concurrent"
     compile_python(str(source), str(executable), backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on",
+                   ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         for attempt in range(3):
             ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                                  env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))

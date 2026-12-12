@@ -213,7 +213,6 @@ def generate_matrix_ir(directory: Path, cell_id):
     for module in modules:
         typed = infer_module(module, external_exports={key: value for key, value in exports.items() if key != module.name})
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         codegen._skip_program_main = module.name != LAUNCHER_MODULE
@@ -261,7 +260,10 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
             assert (binder_calls, direct_calls) == (0, 1), cell_id
         else:
             assert (binder_calls, direct_calls) == (1, 0), cell_id
-            assert "@pcc_gc_root_copy_lease(" in body.group(0) or "@pcc_gc_foreign_lease_acquire(" in body.group(0)
+            # The binder's operands are copied into owned roots; the one
+            # collector's copies take no address lease.
+            assert re.search(r"\bcall [^\n]*@pcc_gc_root_copy(_borrowed|_local)?\(",
+                             body.group(0)), cell_id
 
 
 @pytest.mark.integration
@@ -290,9 +292,9 @@ def test_binder_contract_native_five_gc(tmp_path, monkeypatch, cell_id):
     files, names = write_matrix_sources(tmp_path, cell_id)
     binary = tmp_path / "binder_contract"
     compile_python_multi(files, str(binary), module_names=names, entry_module=LAUNCHER_MODULE,
-                         backend="self", libpython_mode="off", ir_scaffold_mode="on",
+                         backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(archive))
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
                            PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)

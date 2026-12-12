@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -39,16 +40,23 @@ def _row(wall, cpu, instructions, cycles, rss, footprint):
 
 
 def _write_build_evidence(
-    tool, tmp_path, compilers, runtime, *, shared_logical_source_root=True
+    tool, tmp_path, compilers, runtime, *, shared_logical_source_root=True,
+    source_variable=None,
 ):
+    if source_variable is None:
+        source_variable = tool.PRIMARY_SOURCE
     canonical_source = tmp_path / "canonical-source"
     canonical_build_root = tmp_path / "canonical-stage-build"
 
     def populate_source(root, primary_text):
         (root / "pcc" / "ir").mkdir(parents=True)
+        (root / "pcc" / "driver").mkdir()
         (root / "scripts").mkdir()
         (root / "utils" / "fake_libc_include").mkdir(parents=True)
-        (root / tool.PRIMARY_SOURCE).write_text(primary_text, encoding="utf-8")
+        (root / tool.PRIMARY_SOURCE).write_text("exact = True\n", encoding="utf-8")
+        variable = root / source_variable
+        variable.parent.mkdir(parents=True, exist_ok=True)
+        variable.write_text(primary_text, encoding="utf-8")
         (root / "pcc" / "driver" / "cli_core.py").write_text("common = 1\n", encoding="utf-8")
         (root / "pcc" / "__main__.py").write_text("main = 1\n", encoding="utf-8")
         (root / "AGENTS.md").write_text("# frozen\n", encoding="utf-8")
@@ -197,8 +205,6 @@ def _write_build_evidence(
             "--ir-scaffold=on",
             "--backend",
             "self",
-            "--python-libpython",
-            "off",
             str(logical_source_root / "pcc" / "__main__.py"),
             "-o",
             str(built_compiler),
@@ -266,10 +272,10 @@ def _write_build_evidence(
         tool._seal_source_snapshot(source_root, arm + " fixture source snapshot")
         receipts.append(receipt)
     source_diff = tmp_path / "candidate-vs-baseline.diff"
-    baseline_text = (snapshot_roots["baseline"] / tool.PRIMARY_SOURCE).read_text(
+    baseline_text = (snapshot_roots["baseline"] / source_variable).read_text(
         encoding="utf-8"
     )
-    candidate_text = (snapshot_roots["candidate"] / tool.PRIMARY_SOURCE).read_text(
+    candidate_text = (snapshot_roots["candidate"] / source_variable).read_text(
         encoding="utf-8"
     )
     source_diff.write_text(
@@ -277,8 +283,8 @@ def _write_build_evidence(
             difflib.unified_diff(
                 baseline_text.splitlines(keepends=True),
                 candidate_text.splitlines(keepends=True),
-                fromfile="baseline/" + tool.PRIMARY_SOURCE,
-                tofile="candidate/" + tool.PRIMARY_SOURCE,
+                fromfile="baseline/" + source_variable,
+                tofile="candidate/" + source_variable,
                 lineterm="\n",
             )
         ),
@@ -325,6 +331,22 @@ def test_time_parser_uses_labels_not_line_positions():
             "1 maximum resident set size\n1 instructions retired\n"
             "1 cycles elapsed\n1 peak memory footprint\n"
         )
+
+
+@pytest.mark.parametrize("metric,label", [
+    ("instructions", "instructions retired"),
+    ("cycles", "cycles elapsed"),
+    ("peak_footprint_bytes", "peak memory footprint"),
+])
+def test_time_parser_rejects_unavailable_counters(metric, label):
+    tool = _load_tool()
+    complete = (
+        "real 1.0\nuser 0.8\nsys 0.1\n"
+        "100 maximum resident set size\n100 instructions retired\n"
+        "100 cycles elapsed\n100 peak memory footprint\n"
+    )
+    with pytest.raises(tool.CompileABError, match=f"expected one {metric}, found 0"):
+        tool.parse_time_output(complete.replace(f"100 {label}\n", ""))
 
 
 def test_measurement_environment_drops_ambient_pcc_state(monkeypatch, tmp_path):
@@ -787,7 +809,12 @@ def test_failure_status_only_updates_the_claimed_output(tmp_path):
     assert recorded["run_token"] == "ours"
 
 
-def test_build_receipts_bind_compilers_runtime_manifests_and_single_diff(tmp_path):
+@pytest.mark.parametrize("source_variable", [
+    "pcc/ir/ir.py", "pcc/frontends/python/pipeline_import_scan.py",
+])
+def test_build_receipts_bind_compilers_runtime_manifests_and_single_diff(
+    tmp_path, source_variable,
+):
     tool = _load_tool()
     compilers = []
     for arm in ("candidate", "baseline"):
@@ -797,7 +824,9 @@ def test_build_receipts_bind_compilers_runtime_manifests_and_single_diff(tmp_pat
     runtime = tmp_path / "runtime.a"
     runtime.write_bytes(b"runtime")
     runtime_sha = tool.sha256_path(runtime)
-    receipts, source_diff = _write_build_evidence(tool, tmp_path, compilers, runtime)
+    receipts, source_diff = _write_build_evidence(
+        tool, tmp_path, compilers, runtime, source_variable=source_variable,
+    )
     loaded = [
         tool._load_build_receipt(
             receipt,
@@ -811,9 +840,14 @@ def test_build_receipts_bind_compilers_runtime_manifests_and_single_diff(tmp_pat
         )
     ]
     single = tool._validate_single_variable(
-        loaded[0], loaded[1], [tool.PRIMARY_SOURCE], source_diff
+        loaded[0], loaded[1], [source_variable], source_diff
     )
-    assert single["changed_sources"] == [tool.PRIMARY_SOURCE]
+    assert single["changed_sources"] == [source_variable]
+    assert single["allowed_changed_sources"] == [source_variable]
+    if source_variable == tool.IMPORT_SCAN_SOURCE:
+        assert loaded[0]["receipt"]["primary_source_sha256"] == (
+            loaded[1]["receipt"]["primary_source_sha256"]
+        )
     assert single["logical_source_root"].endswith(
         "/canonical-stage-build/source-snapshot"
     )
@@ -840,18 +874,29 @@ def test_build_receipts_bind_compilers_runtime_manifests_and_single_diff(tmp_pat
     ] = "f" * 64
     with pytest.raises(tool.CompileABError, match="different build producer"):
         tool._validate_single_variable(
-            loaded[0], mismatched_producer, [tool.PRIMARY_SOURCE], source_diff
+            loaded[0], mismatched_producer, [source_variable], source_diff
         )
 
     mismatched_env = copy.deepcopy(loaded[1])
     mismatched_env["receipt"]["environment"]["PCC_PY_FRONTEND_JOBS"] = "9"
     with pytest.raises(tool.CompileABError, match="build environments differ"):
         tool._validate_single_variable(
-            loaded[0], mismatched_env, [tool.PRIMARY_SOURCE], source_diff
+            loaded[0], mismatched_env, [source_variable], source_diff
+        )
+
+    source_diff.write_text("not the canonical source diff\n", encoding="utf-8")
+    with pytest.raises(tool.CompileABError, match="canonical diff"):
+        tool._validate_single_variable(
+            loaded[0], loaded[1], [source_variable], source_diff
         )
 
 
-def test_single_variable_rejects_distinct_absolute_consumed_source_roots(tmp_path):
+@pytest.mark.parametrize("source_variable", [
+    "pcc/ir/ir.py", "pcc/frontends/python/pipeline_import_scan.py",
+])
+def test_single_variable_rejects_distinct_absolute_consumed_source_roots(
+    tmp_path, source_variable,
+):
     tool = _load_tool()
     compilers = []
     for arm in ("candidate", "baseline"):
@@ -866,6 +911,7 @@ def test_single_variable_rejects_distinct_absolute_consumed_source_roots(tmp_pat
         compilers,
         runtime,
         shared_logical_source_root=False,
+        source_variable=source_variable,
     )
     loaded = [
         tool._load_build_receipt(
@@ -881,7 +927,88 @@ def test_single_variable_rejects_distinct_absolute_consumed_source_roots(tmp_pat
     ]
     with pytest.raises(tool.CompileABError, match="different absolute source roots"):
         tool._validate_single_variable(
-            loaded[0], loaded[1], [tool.PRIMARY_SOURCE], source_diff
+            loaded[0], loaded[1], [source_variable], source_diff
+        )
+
+
+@pytest.mark.parametrize("allowed", [
+    ["pcc/driver/cli_core.py"],
+    ["scripts/run_pcc_native_deferred.py"],
+    ["pcc/runtime/py/sample.py"],
+    ["pcc/frontends/python/../python/pipeline_import_scan.py"],
+    ["pcc/ir/ir.py", "pcc/frontends/python/pipeline_import_scan.py"],
+    ["pcc/frontends/python/pipeline_import_scan.py", "scripts/bootstrap.py"],
+    ["pcc/frontends/python/pipeline_import_scan.py", "pcc/runtime/py/sample.py"],
+])
+def test_single_variable_rejects_unadmitted_or_mixed_sources(tmp_path, allowed):
+    tool = _load_tool()
+    baseline = {"source_manifest": {"files": {name: "a" * 64 for name in allowed}}}
+    candidate = {"source_manifest": {"files": {name: "b" * 64 for name in allowed}}}
+    with pytest.raises(tool.CompileABError, match="only admits exactly one"):
+        tool._validate_single_variable(
+            candidate, baseline, allowed, tmp_path / "unused.diff",
+        )
+
+
+@pytest.mark.parametrize("allowed", [
+    [],
+    ["pcc/frontends/python/pipeline_import_scan.py"] * 2,
+])
+def test_scanner_single_variable_rejects_empty_or_duplicate_allowlist(
+    tmp_path, allowed,
+):
+    tool = _load_tool()
+    with pytest.raises(tool.CompileABError, match="non-empty and unique"):
+        tool._validate_single_variable({}, {}, allowed, tmp_path / "unused.diff")
+
+
+@pytest.mark.parametrize("extra_source", [
+    "pcc/ir/ir.py",
+    "pcc/driver/cli_core.py",
+    "scripts/run_pcc_native_deferred.py",
+    "pcc/runtime/py/sample.py",
+])
+def test_scanner_single_variable_rejects_undeclared_source_changes(
+    tmp_path, extra_source,
+):
+    tool = _load_tool()
+    paths = (tool.IMPORT_SCAN_SOURCE, extra_source)
+    baseline = {"source_manifest": {"files": {name: "a" * 64 for name in paths}}}
+    candidate = {"source_manifest": {"files": {name: "b" * 64 for name in paths}}}
+    with pytest.raises(tool.CompileABError, match="not single-variable"):
+        tool._validate_single_variable(
+            candidate, baseline, [tool.IMPORT_SCAN_SOURCE], tmp_path / "unused.diff",
+        )
+
+
+@pytest.mark.parametrize("field,error", [
+    ("origin_source_root", "same canonical source path"),
+    ("build_output_root", "same canonical build-output alias"),
+    ("runtime_bundle", "different runtime bundle"),
+    ("external_tools", "different external tool"),
+    ("producer_tools", "different build producer"),
+    ("host_python_runtime", "different host Python runtimes"),
+])
+def test_scanner_single_variable_preserves_identity_gates(tmp_path, field, error):
+    tool = _load_tool()
+    common = {
+        "origin_source_root": "/canonical-source",
+        "source_root": "/canonical-build/source-snapshot",
+        "logical_source_root": "/canonical-build/source-snapshot",
+        "build_output_root": "/canonical-build",
+        "runtime_bundle": {"sha256": "c" * 64},
+        "external_tools": [{"sha256": "d" * 64}],
+        "producer_tools": {"sha256": "e" * 64},
+        "host_python_runtime": {"sha256": "f" * 64},
+    }
+    candidate = copy.deepcopy(common)
+    baseline = copy.deepcopy(common)
+    candidate["source_manifest"] = {"files": {tool.IMPORT_SCAN_SOURCE: "a" * 64}}
+    baseline["source_manifest"] = {"files": {tool.IMPORT_SCAN_SOURCE: "b" * 64}}
+    candidate[field] = "different"
+    with pytest.raises(tool.CompileABError, match=error):
+        tool._validate_single_variable(
+            candidate, baseline, [tool.IMPORT_SCAN_SOURCE], tmp_path / "unused.diff",
         )
 
 
@@ -964,7 +1091,7 @@ def test_build_receipt_rejects_origin_consumption_and_output_overlap(tmp_path):
     receipt["environment"]["PCC_SOURCE_ROOT"] = origin
     receipt["environment"]["PCC_REPO_ROOT"] = origin
     receipt["environment_sha256"] = tool._canonical_sha256(receipt["environment"])
-    receipt["command"][14] = str(Path(origin) / "pcc" / "__main__.py")
+    receipt["command"][12] = str(Path(origin) / "pcc" / "__main__.py")
     receipt["command_sha256"] = tool._canonical_sha256(receipt["command"])
     receipts[0].write_text(json.dumps(receipt), encoding="utf-8")
     with pytest.raises(tool.CompileABError, match="owned build snapshot"):
@@ -996,7 +1123,7 @@ def test_build_receipt_rejects_origin_consumption_and_output_overlap(tmp_path):
 
 @pytest.mark.parametrize(
     ("position", "replacement_name"),
-    ((3, "other.time"), (8, "other.profile.json"), (16, "other-pcc1")),
+    ((3, "other.time"), (8, "other.profile.json"), (14, "other-pcc1")),
 )
 def test_build_receipt_binds_exact_command_artifact_paths(
     tmp_path, position, replacement_name
@@ -1365,8 +1492,72 @@ def test_runtime_bundle_can_verify_against_an_isolated_source_root(
     assert Path(bundle["archive"]).read_bytes() == b"frozen runtime"
 
 
+def _write_protocol_timer(tmp_path):
+    """Keep real child execution, but supply explicitly synthetic test metrics.
+
+    These manifest tests already use fake compilers and runtime receipts. A
+    hosted Darwin VM need not expose hardware counters to test that protocol.
+    Production timing and its fail-closed parser are not replaced there.
+    """
+    timer = tmp_path / "fixture-time"
+    timer.write_text(
+        "#!/usr/bin/env python3\n"
+        "import subprocess\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "assert sys.argv[1:3] == ['-lp', '-o']\n"
+        "result = subprocess.run(sys.argv[4:], check=False)\n"
+        "Path(sys.argv[3]).write_text(\n"
+        "    'real 1.0\\nuser 0.8\\nsys 0.1\\n'\n"
+        "    '100 maximum resident set size\\n100 instructions retired\\n'\n"
+        "    '100 cycles elapsed\\n100 peak memory footprint\\n',\n"
+        "    encoding='utf-8',\n"
+        ")\n"
+        "raise SystemExit(result.returncode)\n",
+        encoding="utf-8",
+    )
+    timer.chmod(0o755)
+    return timer
+
+
+@pytest.mark.parametrize("returncode", [0, 7])
+def test_protocol_timer_preserves_real_child_output_and_status(tmp_path, returncode):
+    timer = _write_protocol_timer(tmp_path)
+    metrics = tmp_path / "fixture.time"
+    result = subprocess.run(
+        [sys.executable, str(timer), "-lp", "-o", str(metrics),
+         sys.executable, "-c",
+         "import sys; print('child stdout'); print('child stderr', file=sys.stderr); "
+         f"raise SystemExit({returncode})"],
+        text=True, capture_output=True, timeout=10,
+    )
+    assert result.returncode == returncode
+    assert result.stdout == "child stdout\n"
+    assert result.stderr == "child stderr\n"
+    assert _load_tool().parse_time_output(metrics.read_text(encoding="utf-8")) == {
+        "wall_s": 1.0, "user_s": 0.8, "system_s": 0.1, "cpu_s": 0.9,
+        "max_rss_bytes": 100, "instructions": 100, "cycles": 100,
+        "peak_footprint_bytes": 100,
+    }
+
+
 def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkeypatch):
+    _assert_runner_manifest_for_source(tmp_path, monkeypatch, "pcc/ir/ir.py")
+
+
+def test_runner_writes_scanner_manifest_for_four_matched_pairs(tmp_path, monkeypatch):
+    _assert_runner_manifest_for_source(
+        tmp_path, monkeypatch, "pcc/frontends/python/pipeline_import_scan.py",
+    )
+
+
+def _assert_runner_manifest_for_source(
+    tmp_path, monkeypatch, source_variable, *, unchanged_control=False,
+    guarded=False, failure=None,
+):
     tool = _load_tool()
+    real_linkage = tool._linkage
+    monkeypatch.setattr(tool, "TIME_BINARY", _write_protocol_timer(tmp_path))
     monkeypatch.setattr(tool, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(
         tool,
@@ -1435,6 +1626,7 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
         tmp_path,
         compilers,
         runtime,
+        source_variable=source_variable,
     )
     recorded_producer_tools = json.loads(
         receipts[0].read_text(encoding="utf-8")
@@ -1455,7 +1647,10 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
     warmup = tmp_path / "warmup.py"
     warmup.write_text("warmup\n", encoding="utf-8")
     inputs = []
-    for index, value in enumerate(("74856", "84856", "94856", "104856"), 1):
+    expected_values = ["74856", "84856", "94856", "104856"]
+    if unchanged_control:
+        expected_values += ["114856", "124856"]
+    for index, value in enumerate(expected_values, 1):
         source = tmp_path / f"pair{index}.py"
         source.write_text(value + "\n", encoding="utf-8")
         inputs.append(source)
@@ -1474,7 +1669,7 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
         "--source-diff",
         str(source_diff),
         "--allowed-changed-source",
-        tool.PRIMARY_SOURCE,
+        source_variable,
         "--warmup",
         str(warmup),
         "--output-dir",
@@ -1483,10 +1678,30 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
         "100",
     ]
     for source, expected in zip(
-        inputs, ("74856", "84856", "94856", "104856"), strict=True
+        inputs, expected_values, strict=True
     ):
         argv.extend(("--input", str(source), "--expected-output", expected))
-    manifest = tool.run(tool._parser().parse_args(argv))
+    launches = []
+    if unchanged_control:
+        argv.extend(("--unchanged-control", "--frontend-jobs", "1" if guarded else "2",
+                     "--self-backend-jobs", "2"))
+        _mock_control_processes(tool, tmp_path, monkeypatch, launches,
+                                linkage_validator=real_linkage, failure=failure)
+    args = tool._parser().parse_args(argv)
+
+    def run():
+        if guarded:
+            contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+            with tool._performance_lock() as token:
+                return tool.run_guarded(args, performance_lock_token=token, **contract)
+        return tool.run(args)
+
+    if failure is not None:
+        with pytest.raises(tool.CompileABError):
+            run()
+        persisted = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+        return tool, None, persisted, launches, args
+    manifest = run()
     persisted = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == persisted["status"] == "DENIED"
     assert manifest["claim_level"] == "optimization-slice"
@@ -1500,9 +1715,11 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
         "host_source_roots"
     ]["baseline"]
     assert manifest["host_helper_policy"] == "common-frozen-baseline-build-evidence"
+    assert manifest["single_variable"]["changed_sources"] == [source_variable]
+    assert manifest["single_variable"]["allowed_changed_sources"] == [source_variable]
     assert manifest["runtime_bundle"]["archive"].endswith("runtime-bundle/runtime.a")
     assert manifest["compiler_linkage"]["candidate"]["checked"] is True
-    assert len(manifest["pairs"]) == 4
+    assert len(manifest["pairs"]) == len(expected_values)
     assert manifest["warmup"]["schedule"] == [
         "candidate",
         "baseline",
@@ -1510,13 +1727,607 @@ def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkey
         "candidate",
     ]
     assert [pair["order"] for pair in manifest["pairs"]] == [
-        ["candidate", "baseline"],
-        ["baseline", "candidate"],
-        ["candidate", "baseline"],
-        ["baseline", "candidate"],
+        list(tool.pair_order(index)) for index in range(1, len(expected_values) + 1)
     ]
     assert all(
         pair["candidate"]["binary_sha256"] == pair["baseline"]["binary_sha256"]
         for pair in manifest["pairs"]
     )
     assert all(pair["candidate"]["run"]["returncode"] == 0 for pair in manifest["pairs"])
+    return tool, manifest, persisted, launches, args
+
+
+def _admission_receipt_fixture(tmp_path):
+    tool = _load_tool()
+    compilers = []
+    for arm in ("candidate", "baseline"):
+        compiler = tmp_path / arm
+        compiler.write_bytes(arm.encode())
+        compilers.append(compiler)
+    runtime = tmp_path / "runtime.a"
+    runtime.write_bytes(b"runtime")
+    receipts, _ = _write_build_evidence(
+        tool, tmp_path, compilers, runtime, shared_logical_source_root=False,
+    )
+    return tool, receipts[0], compilers[0], runtime
+
+
+def _load_admission_receipt(tool, path, compiler, runtime):
+    return tool._load_build_receipt(
+        path, arm="candidate", compiler_sha256=tool.sha256_path(compiler),
+        runtime_sha256=tool.sha256_path(runtime),
+        compiler_size_bytes=compiler.stat().st_size,
+    )
+
+
+@pytest.mark.parametrize("shape", ["historical", "caller", "explicit", "external_guard", "automatic"])
+def test_build_receipt_admits_known_budget_extension_without_changing_history(tmp_path, shape):
+    tool, path, compiler, runtime = _admission_receipt_fixture(tmp_path)
+    receipt = json.loads(path.read_text())
+    if shape != "historical":
+        receipt["memory_budget_selection"] = {
+            "selection_kind": shape, "max_tree_rss_bytes": 1024,
+            "observation": {"platform": "fixture", "available_bytes": 2048},
+        }
+        receipt["environment"]["PCC_WORKER_TREE_BUDGET_BYTES"] = "1024"
+        receipt["environment_sha256"] = tool._canonical_sha256(receipt["environment"])
+        path.write_text(json.dumps(receipt))
+    loaded = _load_admission_receipt(tool, path, compiler, runtime)
+    assert loaded["receipt"] == receipt
+    assert ("memory_budget_selection" in loaded["receipt"]) == (shape != "historical")
+
+
+@pytest.mark.parametrize("selection,advertised", [
+    (None, "1024"), ([], "1024"), ({}, "1024"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": True}, "True"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": "1024"}, "1024"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": 1024.0}, "1024"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": 0}, "0"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": -1}, "-1"),
+    ({"selection_kind": "unknown", "max_tree_rss_bytes": 1024}, "1024"),
+    ({"max_tree_rss_bytes": 1024}, "1024"),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": 1024}, None),
+    ({"selection_kind": "caller", "max_tree_rss_bytes": 1024}, "2048"),
+])
+def test_build_receipt_rejects_invalid_admission_extension(tmp_path, selection, advertised):
+    tool, path, compiler, runtime = _admission_receipt_fixture(tmp_path)
+    receipt = json.loads(path.read_text())
+    receipt["memory_budget_selection"] = selection
+    if advertised is not None:
+        receipt["environment"]["PCC_WORKER_TREE_BUDGET_BYTES"] = advertised
+    receipt["environment_sha256"] = tool._canonical_sha256(receipt["environment"])
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(tool.CompileABError, match="admission budget"):
+        _load_admission_receipt(tool, path, compiler, runtime)
+
+
+@pytest.mark.parametrize("with_selection", [False, True])
+def test_build_receipt_admission_extension_does_not_allow_unknown_fields(tmp_path, with_selection):
+    tool, path, compiler, runtime = _admission_receipt_fixture(tmp_path)
+    receipt = json.loads(path.read_text())
+    if with_selection:
+        receipt["memory_budget_selection"] = {
+            "selection_kind": "caller", "max_tree_rss_bytes": 1024,
+        }
+        receipt["environment"]["PCC_WORKER_TREE_BUDGET_BYTES"] = "1024"
+        receipt["environment_sha256"] = tool._canonical_sha256(receipt["environment"])
+    receipt["unrecognized_admission_override"] = True
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(tool.CompileABError, match="fields mismatch"):
+        _load_admission_receipt(tool, path, compiler, runtime)
+
+
+@pytest.mark.parametrize("selected_by_guard", [False, True])
+def test_stage1_produced_admission_receipt_passes_strict_loader(tmp_path, monkeypatch, selected_by_guard):
+    """Exercise the actual receipt producer with all process launches replaced."""
+    import subprocess
+
+    tool, fixture_path, _compiler, runtime = _admission_receipt_fixture(tmp_path)
+    fixture = json.loads(fixture_path.read_text())
+    spec = importlib.util.spec_from_file_location(
+        "stage1_admission_producer", ROOT / "scripts/run_pcc_stage1_build.py",
+    )
+    assert spec is not None and spec.loader is not None
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    output = tmp_path / "produced-build"
+    cap = 1024
+    args = builder._parser().parse_args([
+        "--arm", "candidate", "--source-root", str(fixture_path.parent / "source-snapshot"),
+        "--runtime-archive", str(runtime), "--output-dir", str(output),
+        "--jobs", "2", "--self-backend-jobs", "2", "--memory-budget-bytes", str(cap),
+    ])
+    args.jobs = 2
+    monkeypatch.setenv("PATH", os.defpath)
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(cap))
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
+    monkeypatch.delenv("PCC_WORKER_TREE_RECOVERY", raising=False)
+    if selected_by_guard:
+        # The inherited-cap branch performs no host observation or process launch.
+        args.memory_budget_selection = builder._host_memory_budget_selection(cap)
+    monkeypatch.setattr(tool, "require_claim_platform", lambda: None)
+    monkeypatch.setattr(tool, "_prepare_runtime_bundle", lambda *a, **k: {"archive": str(runtime)})
+    monkeypatch.setattr(tool, "runtime_bundle_evidence", lambda bundle: fixture["runtime_bundle"])
+    monkeypatch.setattr(tool, "_verify_runtime_bundle", lambda bundle: None)
+    monkeypatch.setattr(tool, "external_tool_evidence", lambda python: fixture["external_tools"])
+    monkeypatch.setattr(tool, "host_python_runtime_evidence", lambda python: fixture["host_python_runtime"])
+    linkage = {"checked": True, "links_libpython": False, "links_llvm": False, "stdout": "fixture"}
+    monkeypatch.setattr(tool, "_linkage", lambda *a, **k: linkage)
+    monkeypatch.setattr(builder, "run_function_smoke", lambda *a, **k: None)
+    launches = []
+
+    def fake_process(command, **kwargs):
+        launches.append(command)
+        if len(launches) == 1:
+            assert command[0] == str(tool.TIME_BINARY)
+            (output / "pcc1").write_bytes(b"synthetic compiler")
+            (output / "pcc1").chmod(0o755)
+            (output / "stage1.time").write_bytes((fixture_path.parent / "stage1.time").read_bytes())
+            (output / "stage1.profile.json").write_text("{}\n")
+        else:
+            assert command == [str(output / "pcc1"), "--help"]
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("admission receipt regression must not launch a real process")
+
+    monkeypatch.setattr(tool, "_run_process", fake_process)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    builder._run_build(args, tool, run_token="admission-fixture")
+    loaded = _load_admission_receipt(tool, output / "build-receipt.json", output / "pcc1", runtime)
+    selection = loaded["receipt"]["memory_budget_selection"]
+    assert selection["max_tree_rss_bytes"] == cap
+    assert selection["selection_kind"] == ("explicit" if selected_by_guard else "caller")
+    assert loaded["receipt"]["environment"]["PCC_WORKER_TREE_BUDGET_BYTES"] == str(cap)
+    assert len(launches) == 2
+    stage_spec = importlib.util.spec_from_file_location(
+        "stage_ab_admission_consumer", ROOT / "scripts/run_pcc_stage_ab.py",
+    )
+    assert stage_spec is not None and stage_spec.loader is not None
+    stage_ab = importlib.util.module_from_spec(stage_spec)
+    stage_spec.loader.exec_module(stage_ab)
+    stage_ab._assert_stage1_admission_budget(
+        loaded["receipt"], expected=cap, arm="candidate",
+    )
+
+
+def _write_guard_contract(tool, tmp_path, monkeypatch):
+    """Synthetic protocol evidence only. No guard or compiler is executed."""
+    from scripts import run_process_tree_sample as sampler
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("guard contract validation must not observe the host")
+
+    monkeypatch.setattr(sampler, "_host_memory_observation", forbidden)
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 100.0)
+    monkeypatch.setenv("PATH", os.defpath)
+    path = tmp_path / "outer-guard.json"
+    cap = 3 * 1024**3
+    observation = {
+        "platform": "darwin", "reclaimable_bytes": cap + tool.CI_TREE_RESERVE_BYTES,
+        "disk_free_bytes": 32 * 1024**3, "swap_total_bytes": 0,
+        "swap_used_bytes": 0, "swap_free_bytes": 0,
+    }
+    selection = sampler.select_tree_memory_budget(
+        0, default_ceiling=tool.CI_TREE_CEILING_BYTES,
+        minimum_bytes=tool.CI_TREE_FLOOR_BYTES,
+        reserve_bytes=tool.CI_TREE_RESERVE_BYTES, observation=observation,
+    )
+    environment = {
+        "PCC_WORKER_TREE_BUDGET_BYTES": str(cap),
+        "PCC_WORKER_TREE_STATE_PATH": str(path) + ".worker-rss.tsv",
+        "PCC_WORKER_TREE_RECOVERY": "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t200.0",
+    }
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+    command = [sys.executable, str(tmp_path / "ci-orchestrator.py"), "--guarded"]
+    payload = {
+        "schema": "pcc.process_tree_sample.v1", "status": "RUNNING",
+        "command": command, "cwd": str(tmp_path.resolve()),
+        "environment": environment, "max_tree_rss_bytes": cap,
+        "memory_budget_selection": selection,
+        "resource_preflight": selection["resource_preflight"],
+        "darwin_preflight_reserve_bytes": tool.CI_TREE_RESERVE_BYTES,
+        "started_at_utc": "2026-11-13T00:00:00+00:00",
+        "timeout_s": 100.0, "interval_s": 0.25,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return {
+        "guard_result_path": path, "expected_guard_command": command,
+        "expected_guard_cwd": tmp_path, "campaign_deadline_monotonic": 200.0,
+    }
+
+
+def _mock_control_processes(tool, tmp_path, monkeypatch, launches, *, linkage_validator, failure=None):
+    """Exercise real harness parsing and validation, replacing only Popen."""
+    monkeypatch.setattr(tool, "require_claim_platform", lambda: None)
+    otool = tmp_path / "fake-otool"
+    otool.write_text("protocol fixture", encoding="utf-8")
+    monkeypatch.setattr(tool, "OTOOL_BINARY", otool)
+    # Restore the real linkage validator replaced by the old smoke helper.
+    monkeypatch.setattr(tool, "_linkage", linkage_validator)
+    monkeypatch.setattr(tool, "_process_group_exists", lambda process: False)
+
+    class Process:
+        def __init__(self, command, **kwargs):
+            self.command = command
+            self.pid = 12345
+            self.returncode = 0
+            self.stdout = ""
+            self.stderr = ""
+            launches.append({"command": command, **kwargs})
+            if command[0] == str(tool.TIME_BINARY):
+                assert command[1:3] == ["-lp", "-o"]
+                assert command[5:8] == ["--ir-scaffold=on", "--backend", "self"]
+                assert command[9] == "-o"
+                source, output = Path(command[8]), Path(command[10])
+                output.write_bytes(source.read_bytes())
+                output.chmod(0o755)
+                wall = 10 if "arm-a" in command[4] else 12
+                if "-ctl-a" in output.name:
+                    wall = 8  # Deliberate control drift must not adjust A/B.
+                Path(command[3]).write_text(
+                    f"real {wall}.0\nuser 8.0\nsys 1.0\n"
+                    "100 maximum resident set size\n100 instructions retired\n"
+                    "100 cycles elapsed\n100 peak memory footprint\n",
+                    encoding="utf-8",
+                )
+                if output.name == "pair1-ctl-b.bin":
+                    if failure == "bytes":
+                        output.write_bytes(b"different\n")
+                    elif failure == "compiler_mutation":
+                        # The real snapshot is sealed. Deliberately corrupt our
+                        # owned fixture, then restore its mode so this reaches
+                        # the identity guard rather than failing at open().
+                        compiler = Path(command[4])
+                        original_mode = compiler.stat().st_mode
+                        assert original_mode & 0o222 == 0
+                        compiler.chmod(original_mode | 0o200)
+                        try:
+                            compiler.write_bytes(b"changed compiler")
+                        finally:
+                            compiler.chmod(original_mode)
+                    elif failure == "deadline":
+                        monkeypatch.setattr(tool.time, "monotonic", lambda: 201.0)
+            elif command[0] == str(otool):
+                assert command[1] == "-L"
+                if failure == "linkage" and Path(command[2]).name == "pair1-ctl-b.bin":
+                    self.stdout = "libpython3.15.dylib\n"
+                else:
+                    self.stdout = "libSystem.B.dylib\n"
+            else:
+                assert len(command) == 1
+                self.stdout = Path(command[0]).read_text(encoding="utf-8")
+                if Path(command[0]).name.startswith("pair1-ctl-"):
+                    if failure == "stdout":
+                        self.stdout = "wrong\n"
+                    elif failure == "stderr":
+                        self.stderr = "unexpected diagnostic\n"
+                    elif failure == "returncode":
+                        self.returncode = 1
+
+        def communicate(self, timeout):
+            launches[-1]["timeout"] = timeout
+            return self.stdout, self.stderr
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("control protocol regression must not launch a real process")
+
+    monkeypatch.setattr(tool.subprocess, "Popen", Process)
+    monkeypatch.setattr(tool.subprocess, "run", forbidden)
+
+
+def test_guarded_budget_forwards_actual_admission_and_equal_private_environments(tmp_path, monkeypatch):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    budget = tool._validated_worker_budget(**contract)
+    assert budget.max_tree_rss_bytes == 3 * 1024**3
+    assert budget.deadline_monotonic == 200.0
+    assert budget.remaining_timeout(120) == 100.0
+    monkeypatch.setenv("PCC_UNRELATED_FORGED_SETTING", "1")
+    environments = []
+    for name in ("arm-a", "arm-b", "ctl-a", "ctl-b"):
+        private = tmp_path / name
+        env = tool._measurement_env(
+            tmp_path / "runtime.a", 0, host_source_root=tmp_path / "common-source",
+            host_python=Path(sys.executable), private_root=private,
+            frontend_jobs=1, self_backend_jobs=2, worker_budget=budget,
+        )
+        assert all(env[key] == budget.environment[key] for key in tool.WORKER_BUDGET_KEYS)
+        assert env["PCC_MACHO_LINK_JOBS"] == "2"
+        assert "PCC_UNRELATED_FORGED_SETTING" not in env
+        environments.append(tool._normalized_measurement_env(
+            env, host_source_root=tmp_path / "common-source", private_root=private,
+        ))
+    assert all(value == environments[0] for value in environments)
+
+
+@pytest.mark.parametrize("missing", [
+    "PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH", "PCC_WORKER_TREE_RECOVERY",
+])
+def test_guarded_budget_rejects_partial_environment(tmp_path, monkeypatch, missing):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    monkeypatch.delenv(missing)
+    with pytest.raises(tool.CompileABError, match="budget is missing or mismatched"):
+        tool._validated_worker_budget(**contract)
+
+
+@pytest.mark.parametrize("mutation", [
+    "schema", "status", "command", "cwd", "cap", "cap_below_floor", "ceiling",
+    "reserve", "selection", "observation", "preflight", "environment", "mailbox",
+    "recovery", "retry", "grace", "nan_deadline", "expired", "extended", "timing", "started_at_utc",
+])
+def test_guarded_budget_rejects_forged_or_malformed_contract(tmp_path, monkeypatch, mutation):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    path = contract["guard_result_path"]
+    payload = json.loads(path.read_text())
+    if mutation in ("schema", "status", "cwd", "started_at_utc"):
+        payload[mutation] = "wrong"
+    elif mutation == "command":
+        payload["command"] = ["unrelated"]
+    elif mutation == "cap":
+        payload["max_tree_rss_bytes"] = 5 * 1024**3
+    elif mutation == "cap_below_floor":
+        payload["max_tree_rss_bytes"] = 1024**3
+    elif mutation == "ceiling":
+        payload["memory_budget_selection"]["default_ceiling_bytes"] *= 2
+    elif mutation == "reserve":
+        payload["memory_budget_selection"]["configured_host_memory_reserve_bytes"] = 0
+    elif mutation == "selection":
+        payload["memory_budget_selection"]["selection_kind"] = "explicit"
+    elif mutation == "observation":
+        payload["memory_budget_selection"]["observation"]["reclaimable_bytes"] += 1024**3
+    elif mutation == "preflight":
+        payload["resource_preflight"] = {}
+    elif mutation == "environment":
+        payload["environment"]["PCC_WORKER_TREE_BUDGET_BYTES"] = "1"
+    elif mutation == "timing":
+        payload["timeout_s"] = 0
+    else:
+        key = "PCC_WORKER_TREE_RECOVERY"
+        replacements = {
+            "mailbox": "not-the-guard.worker-rss.tsv", "recovery": "malformed",
+            "retry": "pcc.worker-tree-recovery.v1\t1.0,30.0\t31.0\t200.0",
+            "grace": "pcc.worker-tree-recovery.v1\t1.0,3.0\t5.0\t200.0",
+            "nan_deadline": "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\tnan",
+            "expired": "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t99.0",
+            "extended": "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t201.0",
+        }
+        if mutation == "mailbox":
+            key = "PCC_WORKER_TREE_STATE_PATH"
+        payload["environment"][key] = replacements[mutation]
+        monkeypatch.setenv(key, replacements[mutation])
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(tool.CompileABError):
+        tool._validated_worker_budget(**contract)
+
+
+def test_guard_budget_revalidates_receipt_environment_and_original_deadline(tmp_path, monkeypatch):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    budget = tool._validated_worker_budget(**contract)
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 199.0)
+    assert budget.remaining_timeout(100) == 1.0
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 200.0)
+    with pytest.raises(tool.CompileABError, match="deadline exhausted"):
+        budget.verify()
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 100.0)
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(4 * 1024**3))
+    with pytest.raises(tool.CompileABError, match="environment changed"):
+        budget.verify()
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(3 * 1024**3))
+    payload = json.loads(contract["guard_result_path"].read_text())
+    payload["status"] = "TIMEOUT"
+    contract["guard_result_path"].write_text(json.dumps(payload))
+    with pytest.raises(tool.CompileABError, match="guard contract changed"):
+        budget.verify()
+
+
+def test_guarded_entry_rejects_fake_lock_and_silent_default_workers(tmp_path, monkeypatch):
+    from argparse import Namespace
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "REPO_ROOT", tmp_path)
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    args = Namespace(unchanged_control=True, frontend_jobs=10, self_backend_jobs=8,
+                     output_dir=str(tmp_path / "output"))
+    with pytest.raises(tool.CompileABError, match="live performance lock token"):
+        tool.run_guarded(args, performance_lock_token=True, **contract)
+    with tool._performance_lock() as token:
+        with pytest.raises(tool.CompileABError, match="frontend=1 and backend<=2"):
+            tool.run_guarded(args, performance_lock_token=token, **contract)
+        args.frontend_jobs = 1
+        args.self_backend_jobs = 2
+        args.unchanged_control = False
+        with pytest.raises(tool.CompileABError, match="requires the unchanged control"):
+            tool.run_guarded(args, performance_lock_token=token, **contract)
+    with pytest.raises(tool.CompileABError, match="live performance lock token"):
+        tool.run_guarded(args, performance_lock_token=token, **contract)
+
+
+def test_guarded_child_refuses_missing_budget_before_popen(tmp_path, monkeypatch):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    monkeypatch.setattr(tool, "_ACTIVE_WORKER_BUDGET", tool._validated_worker_budget(**contract))
+    def forbidden(*args, **kwargs):
+        pytest.fail("malformed budget must be rejected before Popen")
+    monkeypatch.setattr(tool.subprocess, "Popen", forbidden)
+    with pytest.raises(tool.CompileABError, match="child environment does not match"):
+        tool._run_process(["never-run"], timeout=10, env={}, cwd=tmp_path)
+
+
+def test_control_requires_six_inputs_before_any_process(tmp_path, monkeypatch):
+    from argparse import Namespace
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "require_claim_platform", lambda: None)
+    monkeypatch.setattr(tool, "TIME_BINARY", Path(sys.executable))
+    args = Namespace(inputs=["a", "b", "c", "d"], unchanged_control=True)
+    with pytest.raises(tool.CompileABError, match="six distinct matched inputs"):
+        tool._run_experiment(args, run_token="not-launched")
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_unchanged_control_uses_baseline_and_keeps_metrics_separate(tmp_path, monkeypatch, guarded):
+    tool, manifest, persisted, launches, args = _assert_runner_manifest_for_source(
+        tmp_path, monkeypatch, "pcc/frontends/python/pipeline_import_scan.py",
+        unchanged_control=True, guarded=guarded,
+    )
+    assert manifest == persisted
+    control = manifest["unchanged_control"]
+    assert control["status"] == "MEASURED"
+    assert control["identity_sha256"] == tool._canonical_sha256(control["identity"])
+    assert len(control["pairs"]) == 6
+    assert len({pair["input_sha256"] for pair in control["pairs"]}) == 6
+    assert len(control["warmup"]) == 2
+    assert manifest["candidate"]["snapshot"] != manifest["baseline"]["snapshot"]
+    for index, pair in enumerate(control["pairs"], 1):
+        assert pair["status"] == "VALIDATED"
+        assert pair["order"] == (["control_a", "control_b"] if index % 2 else ["control_b", "control_a"])
+        for arm in ("control_a", "control_b"):
+            assert pair[arm]["command"][4] == manifest["baseline"]["snapshot"]
+            assert pair[arm]["command"][8] == manifest["pairs"][index - 1]["input"]
+            assert pair[arm]["binary_sha256"] == manifest["pairs"][index - 1]["baseline"]["binary_sha256"]
+            assert pair[arm]["run"]["stdout"] == pair["expected_stdout"]
+            assert pair[arm]["linkage"]["checked"]
+    a, b = (control["environment_by_context"][key] for key in ("control_a", "control_b"))
+    assert a["HOME"] != b["HOME"]
+    assert a["PCC_SOURCE_ROOT"] == b["PCC_SOURCE_ROOT"] == manifest["host_source_roots"]["baseline"]
+    assert control["summary"]["pair_wins"]["wall_s"] == {"control_a": 6, "control_b": 0, "ties": 0}
+    assert control["summary"]["paired_median_control_b_over_a_ratios"]["wall_s"] == 1.5
+    assert control["summary"]["drift_subtracted_from_ab"] is False
+    assert control["summary"]["ab_thresholds_relaxed"] is False
+    assert manifest["summary"]["paired_median_wall_speedup"] == 1.2
+    assert manifest["summary"]["verdict"] == "DENY"  # Original 100x threshold remains.
+    assert manifest["claim_level"] == "optimization-slice"
+    assert "pcc2-to-pcc3 fixed point" in manifest["does_not_prove"]
+    timed = [row for row in launches if row["command"][0] == str(tool.TIME_BINARY)]
+    assert len(timed) == 32  # 4 A/B + 4 A/A warmups, 12 A/B + 12 A/A measurements.
+    if guarded:
+        assert manifest["worker_budget"]["max_tree_rss_bytes"] == 3 * 1024**3
+        assert manifest["worker_budget"]["per_arm_tree_rss_claim"] is False
+        assert manifest["protocol"]["measurement_worker_policy"] == {
+            "requested_frontend_jobs": 1,
+            "effective_frontend_policy": "explicit_serial_native_frontend",
+            "effective_frontend_jobs": 1, "self_backend_jobs": 2,
+            "macho_link_jobs": 2, "production_stage2_native_auto_equivalent": False,
+        }
+        assert manifest["mode"].endswith("/serial-compile-slice")
+        for row in launches:
+            assert row["env"]["PCC_PY_FRONTEND_JOBS"] == "1"
+            assert row["env"]["PCC_SELF_BACKEND_JOBS"] == "2"
+            assert row["env"]["PCC_MACHO_LINK_JOBS"] == "2"
+            assert row["timeout"] <= 100
+            for key in tool.WORKER_BUDGET_KEYS:
+                assert row["env"][key] == manifest["worker_budget"]["worker_environment"][key]
+    else:
+        assert "worker_budget" not in manifest
+
+
+@pytest.mark.parametrize("failure", ["bytes", "stdout", "stderr", "returncode", "linkage", "compiler_mutation", "deadline"])
+def test_control_failure_retains_partial_receipt_and_cannot_accept(tmp_path, monkeypatch, failure):
+    _tool, _manifest, persisted, launches, _args = _assert_runner_manifest_for_source(
+        tmp_path, monkeypatch, "pcc/frontends/python/pipeline_import_scan.py",
+        unchanged_control=True, guarded=True, failure=failure,
+    )
+    assert persisted["status"] == "ERROR"
+    if failure == "compiler_mutation":
+        assert "unchanged control compiler changed during A/B" in persisted["error"]
+        compiler = Path(persisted["unchanged_control"]["identity"]["compiler"]["path"])
+        assert compiler.read_bytes() == b"changed compiler"
+        assert compiler.stat().st_mode == persisted["unchanged_control"]["identity"]["compiler"]["mode"]
+    assert "summary" not in persisted
+    assert len(persisted["pairs"]) == 1
+    control = persisted["unchanged_control"]
+    assert control["status"] == "IN_PROGRESS"
+    assert len(control["pairs"]) == 1
+    assert control["pairs"][0]["status"] == "IN_PROGRESS"
+    assert "metrics" in control["pairs"][0]["control_a"]
+    assert "metrics" in control["pairs"][0]["control_b"]
+    assert not any("pair2-" in row["command"][-1] for row in launches)
+
+
+def test_ordinary_environment_does_not_trust_inherited_budget_without_contract(tmp_path, monkeypatch):
+    tool = _load_tool()
+    monkeypatch.setenv("PATH", os.defpath)
+    for key in tool.WORKER_BUDGET_KEYS:
+        monkeypatch.setenv(key, "forged")
+    env = tool._measurement_env(
+        tmp_path / "runtime.a", 0, host_source_root=tmp_path / "source",
+        host_python=Path(sys.executable), private_root=tmp_path / "private",
+        frontend_jobs=10, self_backend_jobs=8,
+    )
+    assert not any(key in env for key in tool.WORKER_BUDGET_KEYS)
+    assert env["PCC_PY_FRONTEND_JOBS"] == "10"
+    assert env["PCC_SELF_BACKEND_JOBS"] == "8"
+    assert env["PCC_MACHO_LINK_JOBS"] == "8"
+
+
+def test_guarded_measurement_rejects_numeric_two_frontend_bypass(tmp_path, monkeypatch):
+    tool = _load_tool()
+    budget = tool._validated_worker_budget(**_write_guard_contract(tool, tmp_path, monkeypatch))
+    with pytest.raises(tool.CompileABError, match="frontend=1 and backend<=2"):
+        tool._measurement_env(
+            tmp_path / "runtime.a", 0, host_source_root=tmp_path / "source",
+            host_python=Path(sys.executable), private_root=tmp_path / "private",
+            frontend_jobs=2, self_backend_jobs=2, worker_budget=budget,
+        )
+
+
+def test_guard_progress_rewrites_preserve_live_admission_contract(tmp_path, monkeypatch):
+    tool = _load_tool()
+    contract = _write_guard_contract(tool, tmp_path, monkeypatch)
+    budget = tool._validated_worker_budget(**contract)
+    path = contract["guard_result_path"]
+    original_stat = path.stat()
+    payload = json.loads(path.read_text())
+    payload.update(elapsed_s=10.0, sample_count=40, peak_tree_rss_bytes=123456,
+                   peak_process_count=3, process_table_retry_count=1,
+                   command_lookup_failure_count=0,
+                   largest_process_observed={"pid": 42, "rss_bytes": 123456})
+    replacement = path.with_suffix(".tmp")
+    replacement.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(replacement, path)
+    assert path.stat().st_ino != original_stat.st_ino
+    budget.verify()
+    assert budget.remaining_timeout(120) == 100
+    payload["timeout_s"] += 1
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(tool.CompileABError, match="guard contract changed"):
+        budget.verify()
+
+
+@pytest.mark.parametrize("jobs,accepted", [("8", True), ("1", True), ("0", False), ("x", False)])
+def test_build_receipts_accept_parallel_ir_pass_jobs(tmp_path, jobs, accepted):
+    """The pass pool is byte-identical to the serial loop
+    (test_owned_passes_parallel), so a Stage1 receipt may record any positive
+    pass-job count; bootstrap already runs the passes in parallel."""
+    tool = _load_tool()
+    compilers = []
+    for arm in ("candidate", "baseline"):
+        compiler = tmp_path / arm
+        compiler.write_text(arm, encoding="utf-8")
+        compilers.append(compiler)
+    runtime = tmp_path / "runtime.a"
+    runtime.write_bytes(b"runtime")
+    receipts, _source_diff = _write_build_evidence(tool, tmp_path, compilers, runtime)
+    payload = json.loads(receipts[0].read_text(encoding="utf-8"))
+    payload["environment"]["PCC_PYTHON_IR_PASS_JOBS"] = jobs
+    payload["environment_sha256"] = tool._canonical_sha256(payload["environment"])
+    receipts[0].write_text(json.dumps(payload), encoding="utf-8")
+
+    def load():
+        return tool._load_build_receipt(
+            receipts[0],
+            arm="candidate",
+            compiler_sha256=tool.sha256_path(compilers[0]),
+            runtime_sha256=tool.sha256_path(runtime),
+            compiler_size_bytes=compilers[0].stat().st_size,
+        )
+
+    if accepted:
+        load()
+    else:
+        with pytest.raises(tool.CompileABError, match="invalid PCC_PYTHON_IR_PASS_JOBS"):
+            load()

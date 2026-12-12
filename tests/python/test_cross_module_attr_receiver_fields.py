@@ -97,7 +97,6 @@ def test_attr_receiver_with_known_class_reads_field_by_index():
     typed = infer_module(parse_and_lift(HELPER, "helper.py", "pkg.helper"), external_exports=exports)
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
     codegen._skip_program_main = True
-    codegen._strict_no_libpython = True
     merged = dict(codegen._native_module_exports or {})
     merged.update(exports)
     codegen._native_module_exports = merged
@@ -117,9 +116,9 @@ def test_attr_receiver_fields_match_cpython_on_five_collectors(tmp_path: Path, p
     )
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "host"
-    compile_python(str(entry), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(entry), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                              capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr

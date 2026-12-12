@@ -120,7 +120,7 @@ def test_atomic_intrinsics_single_thread_semantics(tmp_path, backend):
     src.write_text(PROGRAM, encoding="utf-8")
     compile_python(
         str(src), str(exe),
-        ir_scaffold_mode="on", libpython_mode="off", backend=backend,
+        ir_scaffold_mode="on", backend=backend,
     )
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=30,
@@ -140,7 +140,6 @@ def test_atomic_cas_loop_matches_removed_dec_if_positive_helper(tmp_path, backen
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend=backend,
     )
     result = subprocess.run(
@@ -199,21 +198,21 @@ def test_dynamic_address_parameters_reach_raw_memory(tmp_path):
     exe = tmp_path / "dynamic_address.out"
     src.write_text(DYNAMIC_ADDRESS_PROGRAM, encoding="utf-8")
     compile_python(
-        str(src), str(exe), ir_scaffold_mode="on", libpython_mode="off", backend="self",
+        str(src), str(exe), ir_scaffold_mode="on", backend="self",
     )
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "40\n42\n0\n9\n42\n9\n"
 
 
-def _compile_to_ll(tmp_path, source: str) -> str:
+def _compile_to_ll(tmp_path, source: str, target_triple=None) -> str:
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "atomics_ir.py"
     out = tmp_path / "atomics_ir.ll"
     src.write_text(source, encoding="utf-8")
     compile_python(
-        str(src), str(out), emit_llvm_only=True, libpython_mode="off",
+        str(src), str(out), emit_llvm_only=True, target_triple=target_triple,
     )
     return out.read_text(encoding="utf-8")
 
@@ -241,10 +240,12 @@ def test_atomic_intrinsics_emit_ordered_llvm_shapes(tmp_path):
         assert needle in ir_text, f"missing {needle!r} in emitted IR"
 
 
-def test_atomic_intrinsics_lower_to_aarch64_exclusives(tmp_path):
+def test_atomic_intrinsics_lower_to_aarch64_linux_exclusives(tmp_path):
+    """Linux AArch64 does not guarantee ARMv8.1 LSE (Cortex-A53/A72 are
+    ARMv8.0), so the self backend keeps LLVM's exclusive-monitor mapping."""
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
-    ir_text = _compile_to_ll(tmp_path, PROGRAM)
+    ir_text = _compile_to_ll(tmp_path, PROGRAM, "aarch64-unknown-linux-gnu")
     asm = emit_self_asm(ir_text)
     for needle in (
         "ldar ",
@@ -266,10 +267,46 @@ def test_atomic_intrinsics_lower_to_aarch64_exclusives(tmp_path):
         "stxrb ",
     ):
         assert needle in asm, f"missing {needle!r} in self-backend asm"
-    # relaxed accesses must stay plain: the monotonic i64 load emits ldr,
-    # not ldar; count both mnemonics to prove the ordering actually chooses.
+    # Relaxed accesses must stay plain: the monotonic i64 load emits ldr,
+    # not ldar; count the ordered loads to prove the ordering chooses.
+    # LDAPR is an Apple-only selection, as in LLVM.
     assert asm.count("ldar ") >= 3
+    assert "ldapr " not in asm
     assert "cbnz w13," in asm
+
+
+def test_atomic_intrinsics_lower_to_darwin_arm64_lse(tmp_path):
+    """Every arm64 macOS machine implements ARMv8.1 LSE (Apple M1 and later):
+    read-modify-write, exchange and compare-exchange are single LSE
+    instructions with the ordering in their suffix, as LLVM selects them."""
+    from pcc.backend.self_backend_dispatch import emit_self_asm
+
+    ir_text = _compile_to_ll(tmp_path, PROGRAM, "arm64-apple-darwin")
+    asm = emit_self_asm(ir_text)
+    for needle in (
+        "ldaddal ",
+        "ldclral ",
+        "swpal ",
+        "casal ",
+        # relaxed rmw/cas keep the plain (unordered) LSE forms
+        "ldset ",
+        "cas ",
+        # byte-flag test_and_set is an exchange; clears are byte stores
+        "swpalb ",
+        "swpab ",
+        "swpb ",
+        "stlrb ",
+        "strb ",
+        "stlr ",
+        "dmb ish",
+    ):
+        assert needle in asm, f"missing {needle!r} in self-backend asm"
+    for exclusive in ("ldaxr", "stlxr", "ldxr", "stxr", "clrex"):
+        assert exclusive not in asm, f"unexpected {exclusive!r} with LSE available"
+    # On Apple arm64 acquire loads are LDAPR, seq_cst ones LDAR; relaxed
+    # loads stay plain.
+    assert asm.count("ldar ") + asm.count("ldapr ") >= 3
+    assert "ldapr " in asm
 
 
 @pytest.mark.parametrize(
@@ -314,7 +351,7 @@ def test_atomic_intrinsics_fail_closed(tmp_path, call, message_part):
     )
     with pytest.raises(Exception) as excinfo:
         compile_python(
-            str(src), str(out), emit_llvm_only=True, libpython_mode="off",
+            str(src), str(out), emit_llvm_only=True,
         )
     assert message_part in str(excinfo.value)
 
@@ -340,6 +377,6 @@ def test_atomic_ordering_must_be_a_string_literal(tmp_path):
     )
     with pytest.raises(Exception) as excinfo:
         compile_python(
-            str(src), str(out), emit_llvm_only=True, libpython_mode="off",
+            str(src), str(out), emit_llvm_only=True,
         )
     assert "string literal" in str(excinfo.value)

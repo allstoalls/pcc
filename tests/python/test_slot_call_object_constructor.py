@@ -51,17 +51,11 @@ def test_canonical_object_class_is_slots_only_before_publication():
 
 
 @pytest.mark.parametrize('kind', ('base', 'subclass', 'non-instance', 'extension'))
-@pytest.mark.parametrize('relocate', (False, True))
-def test_weakref_exact_base_check_uses_one_relocation_epoch(kind, relocate):
+def test_weakref_exact_base_check_reads_class_in_one_graph_transaction(kind):
     state = {'depth': 0, 'base': 2000, 'target': 1000, 'class': 2000 if kind == 'base' else 3000}
     tag = abi.PY_TYPE_STR if kind == 'non-instance' else 65536 if kind == 'extension' else abi.PY_TYPE_USER_CLASS_START
     reads = []
     def lock():
-        if relocate:
-            state['target'] = 1100
-            state['base'] = 2200
-            if kind == 'base':
-                state['class'] = 2200
         state['depth'] += 1
     def unlock():
         state['depth'] -= 1
@@ -76,7 +70,6 @@ def test_weakref_exact_base_check_uses_one_relocation_epoch(kind, relocate):
     ns.update(load_i32=lambda value, offset: tag,
               pcc_capi_is_cext_type_tag=lambda value: int(kind == 'extension'),
               pcc_py_gc_minor_graph_lock=lock, pcc_py_gc_minor_graph_unlock=unlock,
-              pcc_gc_note_relocation_read=lambda value: state['target'],
               pcc_gc_load_ptr=load, ptr_add=lambda value, offset: value + offset,
               global_addr=lambda name: name, null=lambda: None,
               ptr_is_null=lambda value: int(value is None), ptr_eq=lambda a, b: int(a == b))

@@ -9,7 +9,6 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
-from tests.runtime_build_cache import cached_threaded_pcc_python_runtime
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +32,15 @@ RAW_FUNCTION_IMPORTS = {
     # The scheduler-root list word its walks hold.
     "pcc_gc_scheduler_root_list_acquire",
     "pcc_gc_scheduler_root_list_release",
+    # And the continuation-root list word.
+    "pcc_gc_continuation_root_list_acquire",
+    "pcc_gc_continuation_root_list_release",
+    "pcc_thread_native_root_contains",
+    "pcc_thread_owns_stopped_world",
+    "pcc_stop_the_world",
+    "pcc_resume_world",
+    "pcc_thread_local_root_slots_stopped",
+    "pcc_platform_abort",
 }
 RAW_GLOBAL_IMPORTS = {
     "pcc_gc_scheduler_root_head",
@@ -51,7 +59,6 @@ def _compile_object(tmp_path: Path, emitter: str) -> tuple[Path, str]:
         str(ROOT_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -90,6 +97,24 @@ def test_root_introspection_has_one_strict_source_owner_and_shared_lock():
         strict_body = strict.split("def " + name, 1)[1].split("\n\n@", 1)[0]
         assert "pcc_py_gc_minor_graph_lock()" in strict_body
         assert "pcc_py_gc_minor_graph_unlock()" in strict_body
+
+    # Local carrier arenas require a stopped cut; acquire it before the graph
+    # lock, count both storage owners, and resume only a stop acquired here.
+    frame_body = strict.split("def pcc_gc_frame_root_slot_count", 1)[1].split(
+        "\n\n@", 1
+    )[0]
+    assert "if pcc_thread_owns_stopped_world() == 0:" in frame_body
+    assert frame_body.index("pcc_stop_the_world()") < frame_body.index(
+        "pcc_py_gc_minor_graph_lock()"
+    )
+    assert frame_body.index("pcc_py_gc_minor_graph_lock()") < frame_body.index(
+        "pcc_thread_local_root_slots_stopped()"
+    )
+    assert 'global_load_ptr("pcc_gc_frame_head")' in frame_body
+    assert "if stopped_here != 0:" in frame_body
+    assert frame_body.index("pcc_py_gc_minor_graph_unlock()") < frame_body.index(
+        "pcc_resume_world()"
+    )
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
@@ -179,11 +204,13 @@ int main(void) {
 #include <stdint.h>
 #include <stdio.h>
 
+/* Give each registered scheduler and frame root a stable process-lifetime slot. */
+static PyObject *scheduler_slot = NULL;
+static PyObject *frame_slots[2];
+
 int main(void) {
     int32_t frame_map[] = {2, 0, 8};
     int32_t continuation_map[] = {3, 0, 8, 16};
-    PyObject *scheduler_slot = NULL;
-    PyObject *frame_slots[2] = {NULL, NULL};
     PyObject *continuation_slots[3] = {NULL, NULL, NULL};
     void *handle = pcc_gc_scheduler_root_register_handle(&scheduler_slot);
     if (handle == NULL) return 1;
@@ -280,7 +307,7 @@ def test_production_archive_uniquely_owns_root_introspection(
     implementation = _link_harness(
         tmp_path, "gc_roots_pcc_python", pcc_runtime_archive
     )
-    for backend in range(5):
+    for backend in (0,):
         env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         result = subprocess.run(
             [str(implementation)], env=env, capture_output=True, text=True, timeout=30
@@ -289,19 +316,14 @@ def test_production_archive_uniquely_owns_root_introspection(
         assert result.stdout == ROOTS_EXPECTED[backend]
 
 
-def test_root_introspection_survives_pthread_registry_contention(
-    tmp_path: Path,
-):
-    threaded_pcc_python_archive = (
-        cached_threaded_pcc_python_runtime() / "libpy_runtime_pcc_py.a"
-    )
+def test_root_introspection_survives_pthread_registry_contention(tmp_path: Path, threaded_pcc_runtime_archive: Path):
     implementation = _link_harness(
         tmp_path,
         "gc_roots_threads_pcc_python",
-        threaded_pcc_python_archive,
+        threaded_pcc_runtime_archive,
         concurrent=True,
     )
-    for backend in range(5):
+    for backend in (0,):
         env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         result = subprocess.run(
             [str(implementation)], env=env, capture_output=True, text=True, timeout=30

@@ -256,7 +256,6 @@ def _generate_ir(monkeypatch, method, kind, debug, route):
         patch.setenv("PCC_PY_DEBUG_INFO", "1" if debug else "")
         patch.setattr(L1CodeGen, "_emit_native_func_value", counted_emitter)
         codegen = L1CodeGen(_ir_fixture(kind))
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._skip_program_main = True
         codegen._native_module_exports = {}

@@ -5,6 +5,7 @@ and moving-collector behavior are covered separately by the integration test.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -106,7 +107,6 @@ def _emit(source, monkeypatch):
     monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     module = infer_module(parse_and_lift(source, "super_result.py", "super_result"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     parsed = verify_ir_text(text)
     function = next(fn for fn in parsed.functions if fn.name == "user_super_result_Child_probe")
@@ -165,15 +165,20 @@ def test_super_result_dispatch_branches_publish_into_same_root(monkeypatch, kind
     invocations, roots = _contract(parsed, blocks, static=kind == "staticmethod")
     if kind in ("keywords", "variadic", "splats"):
         assert any(ins.data[2] == "py_func_call_kwargs" for _, _, ins in invocations)
+    # One collector: the binder inputs stay owned references until the call
+    # returns. They take no temporary root or pin, and the publication store
+    # cannot raise, so it has no cleanup edge of its own.
+    assert not any(block.name.startswith("super.publication.arguments.cleanup.")
+                   for block in blocks)
+    assert not re.search(r"super\.[-.\w]*\.tmp\.root", text)
+    assert not re.search(r"\bcall [^\n]*@pcc_gc_unpin\(", text)
     if kind != "staticmethod":
-        cleanup = next(block for block in blocks
-                       if block.name.startswith("super.publication.arguments.cleanup."))
-        calls = [ins.data[2] for ins in cleanup.instructions if ins.kind == "call"]
-        assert "pcc_gc_unpin" in calls and "pcc_gc_release" in calls
-        assert cleanup.terminator.kind == "br"
-        if kind in ("keywords", "variadic", "splats"):
-            assert calls.count("pcc_gc_release") >= 2
-        assert "super.pyfunc.args.tmp.root" in text
+        binder_calls = re.findall(
+            r"@py_func_call(?:_kwargs)?\(ptr %[-.\w]+((?:, ptr %[-.\w]+)+)\)", text)
+        assert binder_calls, text
+        for operands in binder_calls:
+            for operand in re.findall(r"%[-.\w]+", operands):
+                assert "@pcc_gc_release(ptr " + operand + ")" in text, operand
 
 
 @pytest.mark.parametrize("branch", ["raw", "pyfunc"])

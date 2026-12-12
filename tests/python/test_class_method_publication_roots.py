@@ -23,7 +23,6 @@ from pcc.frontends.python.type_infer import infer_module
 def emit(source):
     module = infer_module(parse_and_lift(source, 'method_roots.py', 'method_roots'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     proof = check_method_frames(text) if 'class.method.publication' in text else []
@@ -54,8 +53,8 @@ def test_method_publication_keeps_an_authoritative_result_owner(kind):
     assert 'class.method.publication' in text
     assert '@py_class_add_method(' in text and '@py_class_setattr_raw(' in text
     # The terminal callable producer and descriptor constructors must publish
-    # before the first lease, error check, or other parking call.
-    pattern = re.compile(r'(%[^ ]+) = call [^\n]*@(pcc_gc_take_pinned_slot|py_staticmethod_new|py_classmethod_new)\([^\n]*\)\n'
+    # before the first error check or other parking call.
+    pattern = re.compile(r'(%[^ ]+) = call [^\n]*@(pcc_gc_take_slot|pcc_gc_take_pinned_slot|py_staticmethod_new|py_classmethod_new)\([^\n]*\)\n'
                          r'\s*store ptr \1, ptr (%[^ ,\n]*class\.method\.[^ ,\n]*)')
     matches = list(pattern.finditer(text))
     assert matches, kind
@@ -149,7 +148,7 @@ class Meta(type):
 class Box(metaclass=Meta):
 ''' + decorator + '    def first(' + parameters + '):\n        return value\n    second = first\n'
     text = emit(source)
-    for symbol in ('main', '_pcc_py_module_init_method_roots'):
+    for symbol in ('main',):
         body = re.search(r'^define [^\n]*@' + re.escape(symbol) + r'\([^\n]*\).*?^}', text, re.M | re.S)
         assert body is not None, symbol
         calls = re.findall(r'\bcall\b[^\n]*@user_method_roots_factory\(', body[0])

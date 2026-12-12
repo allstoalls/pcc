@@ -2,7 +2,7 @@
 
 Previously only the 2-arg form ``d.setdefault(k, default)`` was lowered
 natively; the 1-arg form ``d.setdefault(k)`` fell through to a dynamic
-getattr and was rejected under ``--python-libpython=off``. CPython inserts
+getattr and was rejected under the native pipeline. CPython inserts
 ``{k: None}`` for a missing key and returns ``None``; for a present key it
 returns the existing value and does not overwrite it. See slice
 S-P0-SELF-DICT-SETDEFAULT-1ARG.
@@ -12,21 +12,18 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
-_REPO_ROOT = Path(__file__).absolute().parents[2]
-_BUILD = _REPO_ROOT / "build"
-_BUILD.mkdir(parents=True, exist_ok=True)
 
-
-def _compile_to_ll(source: str, name: str, *, mode: str) -> str:
+def _compile_to_ll(tmp_path: Path, source: str, *, mode: str) -> str:
     from pcc.frontends.python.pipeline import compile_python
 
-    src = _BUILD / f"{name}.py"
-    out = _BUILD / f"{name}.ll"
+    src = tmp_path / "setdefault_probe.py"
+    out = src.with_suffix(".ll")
     src.write_text(source, encoding="utf-8")
     compile_python(
         str(src),
@@ -48,36 +45,38 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _check_setdefault(body):
+    assert body is not None
+    # One lookup, including for a user-defined key with observable __hash__.
+    assert body.count("@py_dict_setdefault_slots(") == 1, body
+    assert "@py_None" in body and "@py_obj_type_tag(" in body, body
+    assert "@py_dict_get(" not in body and "@py_dict_set(" not in body, body
+    assert "@py_cpy_" not in body and "cpy.fn.setdefault" not in body, body
+    assert "cpy.call1.setdefault" not in body, body
+
+
 @pytest.mark.parametrize("mode", ["off", "on"])
-def test_dict_setdefault_1arg_uses_native_runtime(mode):
-    """1-arg ``setdefault`` lowers to py_dict_get + py_dict_set, no cpy
-    fallback."""
+def test_dict_setdefault_1arg_uses_native_runtime(tmp_path, mode):
+    """Use the guarded, single-probe dict operation with a None default."""
     program = textwrap.dedent("""
         def f(values: dict[str, object], key: str) -> object:
             return values.setdefault(key)
         """)
-    ir = _compile_to_ll(program, f"dict_setdefault_1arg_{mode}", mode=mode)
-    body = _function_body(ir, "f")
-    assert body is not None
-    assert "@py_dict_get" in body, body
-    assert "@py_dict_set" in body, body
-    assert "cpy.fn.setdefault" not in body, body
-    assert "cpy.call1.setdefault" not in body, body
+    ir = _compile_to_ll(tmp_path, program, mode=mode)
+    _check_setdefault(_function_body(ir, "f"))
 
 
-def test_dyn_dict_setdefault_1arg_uses_native_runtime():
-    """The DynType-dict path (``values`` untyped) also routes the 1-arg
-    form through the native runtime, not a dynamic getattr."""
+@pytest.mark.parametrize("mode", ["off", "on"])
+def test_dyn_dict_setdefault_1arg_uses_native_runtime(tmp_path, mode):
+    """An untyped receiver retains general method dispatch on a tag miss."""
     program = textwrap.dedent("""
         def f(values, key):
             return values.setdefault(key)
         """)
-    ir = _compile_to_ll(program, "dyn_dict_setdefault_1arg", mode="on")
+    ir = _compile_to_ll(tmp_path, program, mode=mode)
     body = _function_body(ir, "f")
-    assert body is not None
-    assert "@py_dict_get" in body, body
-    assert "@py_dict_set" in body, body
-    assert "cpy.fn.setdefault" not in body, body
+    _check_setdefault(body)
+    assert "@py_obj_load_method(" in body, body
 
 
 def test_dict_setdefault_1arg_runtime_matches_cpython(tmp_path):
@@ -116,7 +115,6 @@ def test_dict_setdefault_1arg_runtime_matches_cpython(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     got = subprocess.run(
@@ -128,7 +126,7 @@ def test_dict_setdefault_1arg_runtime_matches_cpython(tmp_path):
     assert got.returncode == 0, got.stderr
 
     ref = subprocess.run(
-        ["python3", str(src)],
+        [sys.executable, str(src)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -168,7 +166,6 @@ def test_dict_setdefault_1arg_scalar_valued_dict_is_none_gap(tmp_path):
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     got = subprocess.run(

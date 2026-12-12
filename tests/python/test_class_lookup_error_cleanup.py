@@ -34,6 +34,12 @@ class _LookupCleanupModel(SpecialCallModel):
         self.unregistered = []
         self.slots = 0
         self.ns.update(
+            # pcc_gc_pin/unpin publish the pin bit with one atomic read-
+            # modify-write and count the pin in a stack-selected shard.
+            atomic_rmw_i32=self.atomic_rmw,
+            atomic_rmw_i64=self.atomic_rmw,
+            frame_address=lambda: 0,
+            logical_shift_right_i64=lambda value, bits: (value & ((1 << 64) - 1)) >> bits,
             _metaclass=lambda _cls: self.meta,
             py_builtin_type_class_tag=lambda _cls: 0,
             py_incref=self.retain,
@@ -41,7 +47,7 @@ class _LookupCleanupModel(SpecialCallModel):
             py_current_exception=lambda: self.error,
             py_raise=self.restore_error,
             _metaclass_call_body=self.body,
-            _instance_getattr_default_body=self.instance_body,
+            _instance_getattr_default_body=self.default_instance_body,
             _instance_getattr_custom_body=self.instance_body,
         )
         _functions(
@@ -56,9 +62,15 @@ class _LookupCleanupModel(SpecialCallModel):
         )
         _functions(
             RUNTIME / "freestanding_gc_root_operations.py",
-            {"pcc_gc_pin", "pcc_gc_unpin", "pcc_gc_take_pinned_slot"},
+            {"pcc_gc_pin", "pcc_gc_unpin", "pcc_gc_take_pinned_slot", "pcc_gc_take_slot"},
             self.ns,
         )
+
+    def atomic_rmw(self, operation, base, offset, value, order):
+        old = self.load(base, offset)
+        self.store(base, offset, {"or": old | value, "and": old & value,
+                                  "add": old + value, "sub": old - value}[operation])
+        return old
 
     def register(self, slot):
         # These existing wrappers publish populated input slots. The newer
@@ -94,10 +106,7 @@ class _LookupCleanupModel(SpecialCallModel):
         saved_error = self.slots + 7 * self.abi.C_POINTER_SIZE
         assert saved_error in self.registered.values()
         assert self.load(saved_error) == self.original
-        assert (
-            self.load(self.original, self.abi.PYOBJECTHEADER_FLAGS_OFFSET)
-            & self.abi.PY_FLAG_GC_PINNED
-        )
+        # One collector: the saved slot's reference keeps it; no pin.
         # The slot-6 alias was already released. TLS and the saved slot are
         # now the only owners, so replacing TLS would destroy an unheld error.
         assert self.references[self.original] == 2
@@ -110,10 +119,6 @@ class _LookupCleanupModel(SpecialCallModel):
         assert value == self.original, "cleanup restored the wrong exception"
         assert self.references[value] == 1
         assert self.slots + 7 * self.abi.C_POINTER_SIZE in self.registered.values()
-        assert (
-            self.load(value, self.abi.PYOBJECTHEADER_FLAGS_OFFSET)
-            & self.abi.PY_FLAG_GC_PINNED
-        )
         self.restored.append(value)
         self.retain(value)
         self.set_error_owned(value)
@@ -129,6 +134,10 @@ class _LookupCleanupModel(SpecialCallModel):
 
     def instance_body(self, _inst, _cls, _name, slots, pins):
         return self.body(slots, pins)
+
+    def default_instance_body(self, inst, cls, name, slots, pins, out_self):
+        assert out_self == 0, "ordinary attribute lookup must not request an unbound receiver"
+        return self.instance_body(inst, cls, name, slots, pins)
 
     def invoke(self, entry):
         if entry == "metaclass":

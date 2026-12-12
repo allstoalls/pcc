@@ -235,7 +235,7 @@ class ElfInputStore:
             )
             try:
                 if (type(obj) is elf.ElfObject and type(obj.machine) is int
-                        and obj.machine == elf.EM_AARCH64 and type(summaries) is list
+                        and obj.machine in (elf.EM_AARCH64, elf.EM_X86_64) and type(summaries) is list
                         and len(summaries) == len(ranges)):
                     proof = _ClassificationProof(digest, size, ranges, tuple(summaries))
             except MemoryError:
@@ -334,7 +334,7 @@ class ElfInputStore:
 def _classification_is_empty(store, owner, section_index, section, relocations) -> bool:
     """Consume only a completed staged proof, after the original checked load."""
     if (type(store) is not ElfInputStore or type(owner) is not _InputObject
-            or type(owner.machine) is not int or owner.machine != elf.EM_AARCH64
+            or type(owner.machine) is not int or owner.machine not in (elf.EM_AARCH64, elf.EM_X86_64)
             or type(owner.sections) is not tuple or type(section_index) is not int
             or not 1 <= section_index <= len(owner.sections)
             or owner.sections[section_index - 1] is not section

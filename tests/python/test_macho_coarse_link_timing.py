@@ -101,7 +101,7 @@ def _owner(monkeypatch, timer, *, failure=None, error=None, host_owned=None,
     def prepare(objects, **kwargs):
         operation("prepare")
         assert objects == [("decoded", b"encoded")] + ([b"extra"] if extra_input else [])
-        expected = dict(archives=[b"archive"], _consume_inputs=True, _source_view=True)
+        expected = dict(archives=[b"archive"], _consume_inputs=True, _source_view=True, runtime_main=True)
         if host_owned is not None:
             expected["compact_budget"] = budget
         if timer is not None:
@@ -160,8 +160,20 @@ def _owner(monkeypatch, timer, *, failure=None, error=None, host_owned=None,
           _build_signature_prefix=verify)
     _stub(monkeypatch, "pcc.backend.native_object", NativeObject=None,
           decode_packed_native_object=decode)
+
+    def load_ordered_link_inputs(ordered):
+        # The owner's input loader over this harness's open, decode and clock.
+        loaded = []
+        for kind, path in ordered:
+            assert kind == "PCO"
+            started = clock()
+            with open_file(path, "rb") as stream:
+                loaded.append((decode(stream.read()), (clock() - started) * 1000.0))
+        return loaded
+
     _stub(monkeypatch, "pcc.backend.macho_internal_inputs",
-          read_internal_input_manifest=lambda path: [("PCO", "object.pco")])
+          read_internal_input_manifest=lambda path: [("PCO", "object.pco")],
+          load_ordered_link_inputs=load_ordered_link_inputs)
     if host_owned is not None:
         def prepare_paths(paths, **kwargs):
             operation("prepare_paths")
@@ -207,8 +219,11 @@ def test_macho_bridge_preserves_untimed_kwargs_and_timer_identity(monkeypatch):
                 SelfBackendLinkError=LinkError,
                 _owned_macho_link_covers_surface=lambda **kwargs: True,
                 _owned_macho_link_in_process=lambda **kwargs: calls.append(kwargs),
+                # The single-function AST stub does not inherit the module's
+                # opt-in ELF map constant. An ordinary Mach-O link keeps it off.
+                _FUNCTION_MAP_FOR="PCC_OWNED_ELF_FUNCTION_MAP_FOR",
                 os=types.SimpleNamespace(path=types.SimpleNamespace(isfile=lambda path: True),
-                                         access=lambda path, mode: True, X_OK=1),
+                                         access=lambda path, mode: True, X_OK=1, environ={}),
             )
             invoke = _function("run_link_command", namespace)
             for _ in range(2):
@@ -331,7 +346,7 @@ def test_macho_optional_clock_and_sink_faults_preserve_stub_output(monkeypatch):
 
 
 def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
-                   failure=None, error=None, selections=False):
+                   failure=None, error=None, selections=False, required_symbols=(), runtime_main=False):
     """Execute the real prepare body; only format/merge boundaries are stubs."""
     operations = []
     receipts = [] if selections else None
@@ -341,6 +356,8 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         operations.append((name, *args))
         if failure == name:
             raise error
+
+    expected_runtime_main = runtime_main
 
     def runtime_format():
         operation("format")
@@ -361,7 +378,8 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         operation("archive", archive)
         return [types.SimpleNamespace(name="member", data=archive + b":object")]
 
-    def select(members, pending, *, already_defined, selected_members):
+    def select(members, pending, *, already_defined, selected_members, runtime_main):
+        assert runtime_main is expected_runtime_main
         operation("select", tuple(pending), tuple(already_defined))
         if selected_members is not None:
             selected_members.extend(members)
@@ -389,6 +407,9 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         _external_symbol_state=state, read_archive=read, select_members=select,
         link_relocatable_native=merge,
     )
+    # Keep inventory admission real: it runs before the timed preparation
+    # boundaries and must not be replaced with an accept-all fixture stub.
+    _function("_validated_symbol_inventory", namespace, "pcc/backend/macho_exec.py")
     invoke = _function("prepare_executable_object", namespace, "pcc/backend/macho_exec.py")
 
     def run():
@@ -396,7 +417,7 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         before = list(inputs)
         kwargs = dict(archives=archives, _consume_inputs=consume,
                       _source_view=consume, archive_selections=receipts,
-                      compact_budget=budget)
+                      compact_budget=budget, required_symbols=required_symbols, runtime_main=runtime_main)
         if timer is not None:
             kwargs["coordinator_timing"] = timer
         output = invoke(inputs, **kwargs)
@@ -405,6 +426,37 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         return output
 
     return run, operations, receipts
+
+
+@pytest.mark.parametrize("symbols", [
+    "provided", {"provided"}, ("provided", "provided"), ("",), ("bad\0name",),
+])
+def test_macho_prepare_inventory_rejection_precedes_timing(symbols):
+    timer = Timer()
+    run, operations, _receipts = _prepare_owner(timer, required_symbols=symbols)
+
+    with pytest.raises(LinkError, match="required symbols"):
+        run()
+    assert operations == []
+    assert timer.events == []
+
+
+def test_macho_prepare_required_symbols_preserve_timing():
+    reference = None
+    for enabled in (False, True):
+        timer = Timer() if enabled else None
+        run, operations, _receipts = _prepare_owner(
+            timer, required_symbols=("provided",), runtime_main=True,
+        )
+        assert run() == b"unchanged merged payload"
+        if enabled:
+            assert operations == reference
+            assert [(event[0], event[1]) for event in timer.events] == [
+                (event, phase) for phase in PREPARE_PHASES
+                for event in ("begin", "complete")
+            ]
+        else:
+            reference = list(operations)
 
 
 def _prepare_success_contracts():

@@ -41,6 +41,7 @@ class PercentMemory:
     def __init__(self, source, relocate=True, failure=None, alias=False, lease_failure=None, copy_failure=None, custom_tag=ABI['PY_TYPE_BYTES']):
         self.source = source
         self.relocate = relocate
+        self.collections = 0
         self.failure = failure
         self.alias = alias
         self.lease_failure = lease_failure
@@ -112,22 +113,9 @@ class PercentMemory:
         assert self.pending_new is None, ('unpublished NEW crossed a call', self.pending_new)
         if not self.relocate:
             return
-        protected = {self.load(slot).identity for slot in self.leases
-                     if isinstance(self.load(slot), Handle)}
-        protected.update(i for i, obj in self.objects.items() if obj['pinned'])
-        # Move every live unleased object, including tuple/dict children.
-        # Traced heap references are logical IDs; raw local handles become
-        # stale and must never be reused across this simulated parking point.
-        moved = {identity for identity, obj in self.objects.items()
-                 if self.frames and obj['refs'] > 0 and identity not in protected}
-        for identity in moved:
-            self.objects[identity]['generation'] += 1
-        for frame, count in self.frames.items():
-            for offset in range(abs(count)):
-                slot = frame + offset * 8
-                value = self.memory.get(slot)
-                if isinstance(value, Handle) and value.identity in moved:
-                    self.memory[slot] = self.current(value.identity)
+        # One collector (item 2 (d)): the collection point is reached and
+        # moves nothing.
+        self.collections += 1
 
     def acquire(self, slot):
         self.park()
@@ -162,6 +150,23 @@ class PercentMemory:
         self.object(value)['refs'] += 1
         self.store(destination, 0, value)
         return self.acquire(destination)
+
+    def root_copy(self, destination, source):
+        # pcc_gc_root_copy(_borrowed): a status only; the one collector takes
+        # no lease (item 2 (d)). The lease forms above stay for the models of
+        # modules that still lease (U10).
+        self.park()
+        self.copy_count += 1
+        if self.copy_count == self.copy_failure:
+            self.pending = 'copy-error'
+            return -1
+        value = self.load(source)
+        assert self.load(destination) is None
+        if value is None:
+            return 0
+        self.object(value)['refs'] += 1
+        self.store(destination, 0, value)
+        return 0
 
     def decref(self, value):
         if value is None:
@@ -263,16 +268,16 @@ class PercentMemory:
         def swap(slot):
             self.park()
             self.pending, self.memory[slot] = self.load(slot), self.pending
-        def pin(slot):
-            self.park()
+        def take_slot(slot):
+            # pcc_gc_take_slot: transfer the owner; nothing pinned.
             value = self.load(slot)
-            if value is None:
-                return 0
-            obj = self.object(value)
-            prior = int(obj['pinned'])
-            obj['pinned'] = True
-            return prior
-        def take(slot, prior):
+            if value is not None:
+                self.pending_new = value.identity
+            self.memory[slot] = None
+            return value
+        def take_pinned(slot, prior):
+            # The legacy take, for users of this model whose runtime module
+            # has not dropped its pins yet (py_class, item 2 (d) U5).
             value = self.load(slot)
             if value is not None:
                 self.object(value)['pinned'] = bool(prior)
@@ -350,12 +355,13 @@ class PercentMemory:
             global_load_ptr=lambda name: None,
             pcc_gc_frame_enter=enter, pcc_gc_frame_leave=leave,
             pcc_gc_root_copy_borrowed_lease=self.copy, pcc_gc_root_copy_lease=self.copy,
+            pcc_gc_root_copy_borrowed=self.root_copy, pcc_gc_root_copy=self.root_copy,
             pcc_gc_foreign_lease_acquire=self.acquire, pcc_gc_foreign_lease_release=self.release,
             pcc_gc_store_root=self.drop, py_tls_exc_swap_slot=swap,
             pcc_py_gc_minor_graph_lock=lambda: self.park(),
             pcc_py_gc_minor_graph_unlock=lambda: None,
             pcc_gc_note_slot_write_barrier=lambda *args: None,
-            pcc_gc_take_pinned_slot=take, _unicode_format_pin=pin,
+            pcc_gc_take_slot=take_slot, pcc_gc_take_pinned_slot=take_pinned,
             pcc_platform_abort=lambda: pytest.fail('owner protocol abort'),
             py_clear_exception=lambda: setattr(self, 'pending', None),
             py_err_occurred=lambda: int(self.pending is not None),
@@ -374,6 +380,10 @@ class PercentMemory:
             py_str_new=lambda data, count: (self.park(), self.new(ABI['PY_TYPE_STR'], self.payload(data, count).decode(), 'key', pending=True))[1],
             py_bytes_new=lambda data, count: (self.park(), self.new(ABI['PY_TYPE_BYTES'], self.payload(data, count), 'key', pending=True))[1],
             py_float_to_f64=lambda value: self.object(value)['data'],
+            # No int or float subclass instance here: a live exact number is
+            # its own payload, anything else has none.
+            py_number_payload=lambda value: value if self.object(value)['tag'] in (
+                ABI['PY_TYPE_INT'], ABI['PY_TYPE_BOOL'], ABI['PY_TYPE_FLOAT']) else None,
             py_int_from_f64_exact=float_to_int,
             py_int_to_i64=lambda value, overflow: self.object(value)['data'],
             py_chr_from_i64=lambda number: (self.park(), self.new(ABI['PY_TYPE_STR'], chr(number), 'character', pending=True))[1],
@@ -401,7 +411,7 @@ class PercentMemory:
 
     def install(self):
         tree = ast.parse(self.source.read_text())
-        names = {'_format_callback_adopt', '_format_callback_drop', '_type_of',
+        names = {'_format_callback_drop', '_type_of',
                  '_format_percent', '_format_percent_body', '_parse_digits', '_skip_digits', '_is_digit_byte',
                  '_append_type_name', '_append_type_name_body', '_append_pystr', '_bytes_payload', '_bytes_payload_length',
                  'py_str_mod', 'py_bytes_mod'}
@@ -458,6 +468,7 @@ def test_percent_text_actual_bodies_publish_each_conversion(runtime_source, relo
     status = model.env['_percent_text'](output, argument, Payload(b'%s'), cursor, conversion, 0, 0, -1, bytes_mode)
     model.finish()
     assert status == 0 and bytes(model.load(output).value) == expected
+    assert (model.collections > 0) == relocate
     assert model.objects[argument.identity]['refs'] == 1
     assert model.pending is None
     assert all(obj['refs'] == 0 for identity, obj in model.objects.items() if identity != argument.identity)
@@ -565,31 +576,6 @@ def test_percent_final_result_failures_preserve_original_exception(runtime_sourc
     assert model.objects[value.identity]['refs'] == 1
     assert all(obj['refs'] == 0 for identity, obj in model.objects.items()
                if identity not in (format_obj.identity, value.identity))
-
-
-@pytest.mark.parametrize('role', ('method', 'args', 'converted', 'rendered', 'key', 'result', 'bytearray'))
-def test_percent_lease_failure_retires_the_already_published_owner(runtime_source, role):
-    model = PercentMemory(runtime_source, True, lease_failure=role)
-    if role in ('method', 'args', 'converted', 'rendered'):
-        value = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
-        output = model.buffer(32)
-        status = model.env['_percent_text'](output, value, Payload(b'%s'), model.alloc(72),
-                    115 if role == 'rendered' else 98, 0, 0, -1, 0 if role == 'rendered' else 1)
-        model.finish()
-        assert status == -1
-        baseline = {value.identity: 1}
-    else:
-        value = model.new(ABI['PY_TYPE_BYTES'] if role == 'bytearray' else ABI['PY_TYPE_STR'], b'TEXT' if role == 'bytearray' else 'TEXT')
-        arguments = model.new(ABI['PY_TYPE_DICT'], {'key': value.identity}, children=[value]) if role == 'key' else value
-        format_obj = model.new(ABI['PY_TYPE_BYTEARRAY'] if role == 'bytearray' else ABI['PY_TYPE_STR'],
-                               b'%s' if role == 'bytearray' else '%(key)s' if role == 'key' else '%s')
-        baseline = {identity: obj['refs'] for identity, obj in model.objects.items()}
-        result = model.env['py_bytes_mod' if role == 'bytearray' else 'py_str_mod'](format_obj, arguments)
-        model.finish(result)
-        assert result is None
-    assert model.lease_failed and model.pending == 'lease-error'
-    assert all(model.objects[identity]['refs'] == refs for identity, refs in baseline.items())
-    assert all(obj['refs'] == 0 for identity, obj in model.objects.items() if identity not in baseline)
 
 
 @pytest.mark.parametrize('relocate', (False, True))

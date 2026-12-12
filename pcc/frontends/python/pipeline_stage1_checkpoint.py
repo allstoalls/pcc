@@ -17,6 +17,7 @@ import os
 BUILD_SCHEMA = "pcc.stage1-checkpoint.build.v1"
 GRAPH_SCHEMA = "pcc.stage1-checkpoint.graph.v1"
 MODULE_SCHEMA = "pcc.stage1-checkpoint.module.v1"
+AST_SCHEMA = "pcc.frontends.python.py_ast.v3"
 OBJECT_FORMAT = "ELF64-LE-ET_REL"
 VALIDATION_SCHEMA = "pcc.stage1-checkpoint.elf-x86-64.v1"
 _RECORD_FIELDS = (
@@ -32,7 +33,7 @@ _MODULE_FIELDS = (
 _GRAPH_FIELDS = (
     "stage", "producer_role", "owner", "backend", "target", "module_names",
     "original_chunks", "sources", "entry_module", "sibling_inits",
-    "libpython_mode", "ir_scaffold_mode", "worker_prefix", "jobs",
+    "ir_scaffold_mode", "worker_prefix", "jobs",
     "exports_sha256", "exports_size", "runtime_path", "runtime_sha256",
     "worker_schema", "ast_schema", "export_reader_by_chunk",
 )
@@ -41,6 +42,16 @@ _TEMP_SEQUENCE = 0
 
 class CheckpointError(Exception):
     """The checkpoint cannot safely provide or persist the requested state."""
+
+
+def require_compact_ast_wire(path: str) -> None:
+    # The owned writer emits this exact header before the file table and AST.
+    # Pin the transport schema without decoding a second complete AST just to
+    # classify it; the graph hashes every byte and the worker decodes it.
+    prefix = ('{"schema": "' + AST_SCHEMA + '", "files": ').encode("ascii")
+    with open(path, "rb") as stream:
+        if stream.read(len(prefix)) != prefix:
+            raise CheckpointError("Stage1 checkpoint requires the compact AST wire v3")
 
 
 def _hex4(value: int) -> str:
@@ -52,6 +63,13 @@ def _hex4(value: int) -> str:
 def _quote(value: str) -> str:
     # Match JSON ensure_ascii=True without expanding the native JSON keyword
     # surface. Native checkpoint use is forbidden, but this source is compiled.
+    # The graph, receipts, module names and SHA256 strings overwhelmingly
+    # contain literal ASCII. Preserve the same bytes without allocating a
+    # list item and invoking ord for every individual character. Subclasses
+    # and all escaped/non-ASCII strings retain the original encoder.
+    if (type(value) is str and value.isascii() and value.isprintable()
+            and '"' not in value and "\\" not in value):
+        return '"' + value + '"'
     parts = ['"']
     escapes = {8: "\\b", 9: "\\t", 10: "\\n", 12: "\\f", 13: "\\r",
                34: '\\"', 92: "\\\\"}
@@ -249,11 +267,11 @@ def _graph_payload(payload) -> None:
     _fields(payload, _GRAPH_FIELDS, "graph payload")
     if (not _integer(payload["stage"]) or payload["stage"] != 1
             or payload["producer_role"] != "host-pcc0" or payload["owner"] != "cpython"
-            or payload["backend"] != "self" or payload["libpython_mode"] != "off"
+            or payload["backend"] != "self"
             or not isinstance(payload["target"], str)
             or not payload["target"].startswith("x86_64-")
             or "-linux-" not in payload["target"]):
-        raise CheckpointError("graph requires host Stage1 self no-libpython x86_64 Linux")
+        raise CheckpointError("graph requires host Stage1 self x86_64 Linux")
     names = payload.get("module_names")
     chunks = payload.get("original_chunks")
     if not isinstance(names, list) or not names or not isinstance(chunks, list) or not chunks:
@@ -290,7 +308,7 @@ def _graph_payload(payload) -> None:
     readers = ["module_indexed" if len(chunk) == 1 else "full_graph" for chunk in chunks]
     if (payload["export_reader_by_chunk"] != readers
             or payload["worker_schema"] != "pcc.frontends.python.codegen_worker.v5"
-            or payload["ast_schema"] != "pcc.frontends.python.py_ast.v1"
+            or payload["ast_schema"] != AST_SCHEMA
             or not _digest(payload["exports_sha256"]) or not _digest(payload["runtime_sha256"])
             or not _integer(payload["exports_size"]) or payload["exports_size"] == 0
             or not _name(payload["runtime_path"]) or not os.path.isabs(payload["runtime_path"])
@@ -425,7 +443,16 @@ def load_module(root: str, build_digest: str, graph_digest: str, index: int,
     root = _root(root)
     _build(root, build_digest)
     graph = _graph(root, build_digest, graph_digest)
-    _binding(graph["payload"], index, module_name, assigned_indices)
+    return _load_module_bound(
+        root, build_digest, graph_digest, graph["payload"],
+        index, module_name, assigned_indices, artifact_dir,
+    )
+
+
+def _load_module_bound(root, build_digest, graph_digest, graph_payload,
+                       index, module_name, assigned_indices, artifact_dir):
+    """Restore one receipt within an already authenticated graph boundary."""
+    _binding(graph_payload, index, module_name, assigned_indices)
     try:
         receipt, data = _module(root, build_digest, graph_digest, index, module_name, assigned_indices)
     except (CheckpointError, OSError, ValueError, TypeError):
@@ -442,6 +469,48 @@ def load_module(root: str, build_digest: str, graph_digest: str, index: int,
     if file_sha256(record["artifact_path"]) != receipt["object_sha256"]:
         raise CheckpointError("restored checkpoint object changed during materialization")
     return record
+
+
+def load_module_masks(root: str, build_digest: str, graph_digest: str,
+                      module_names, chunks, artifact_dir: str, restored_records=None):
+    """Restore a coordinator's complete, immutable assignment in one batch.
+
+    The outer checkpoint owner holds its exclusive lock through scheduling.
+    Authenticate build and graph before *and after* restoration; every hit
+    still validates its individual receipt, binding, ELF object and digest.
+    Re-reading the full source inventory/graph per cold miss duplicated
+    hundreds of seconds on a compiler-sized graph.
+    """
+    if not _digest(graph_digest):
+        raise CheckpointError("invalid checkpoint graph digest")
+    root = _root(root)
+    _build(root, build_digest)
+    graph = _graph(root, build_digest, graph_digest)
+    payload = graph["payload"]
+    names = list(module_names)
+    original_chunks = [list(chunk) for chunk in chunks]
+    if names != payload["module_names"] or original_chunks != payload["original_chunks"]:
+        raise CheckpointError("checkpoint batch assignments differ from graph")
+    masks = []
+    loaded_records = {}
+    for chunk in original_chunks:
+        skipped = []
+        for index in chunk:
+            record = _load_module_bound(
+                root, build_digest, graph_digest, payload,
+                index, names[index], chunk, artifact_dir,
+            )
+            if record is not None:
+                skipped.append(index)
+                if restored_records is not None:
+                    loaded_records[index] = record
+        masks.append(skipped)
+    # A changed identity is a build failure, not an admissible partial mask.
+    _build(root, build_digest)
+    _graph(root, build_digest, graph_digest)
+    if restored_records is not None:
+        restored_records.update(loaded_records)
+    return masks
 
 
 def publish_module(root: str, build_digest: str, graph_digest: str, index: int,

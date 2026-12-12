@@ -1,7 +1,7 @@
 """Closed-world import ownership policy for the Python frontend.
 
 Keep the classification tables in one module so dependency discovery and
-libpython fallback analysis cannot silently drift apart.
+import analysis cannot silently drift apart.
 """
 
 from __future__ import annotations
@@ -98,14 +98,20 @@ COMPILE_TIME_ONLY_IMPORT_MODULES = frozenset(
     {"__future__", "typing", "click", "abc"}
 )
 
+# Compile-time-only modules whose provider has no run-time role: their import
+# statements are dropped and the compiler lowers every name they bind (abc.ABC
+# is the runtime's class). A linked provider is never initialized, so a read of
+# one of its class globals finds NULL. typing is not one of them: its provider
+# brings the owned _typing module that typing's run-time values live in.
+UNLINKED_COMPILE_TIME_PROVIDERS = frozenset({"__future__", "click", "abc"})
+
 TEST_FACADE_IMPORT_MODULES = ("pytest", "pcc.test_runner")
 
-# Deliberate runtime components resolved from the pcc source/install root even
-# when the application lives outside that tree. The literal semantic target is
-# shared with stdlib providers; compiler implementation modules stay excluded.
-# Gateway/web packages resolve through the package site after their repo split.
+# Only runtime components shared with stdlib providers resolve from the pcc
+# source/install root. Applications use ordinary project or package-site imports.
 PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
-    "pcc.driver.python_target", "pcc.stdlib._structseq",
+    "pcc.driver.python_target",
+    "pcc.stdlib._structseq",
 )
 
 ANNOTATION_ONLY_IMPORT_MODULES = frozenset(
@@ -164,7 +170,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # values; recognizing decorator syntax alone cannot own its imports.
     # ``json``: builtin dispatch owns ``loads``/``dumps``, but
     # ``JSONDecodeError`` is a class value.  ``except json.JSONDecodeError``
-    # left ``py_cpy_ensure_init`` in the IR, so ``--python-libpython=off``
+    # left ``py_cpy_ensure_init`` in the IR, so the native pipeline
     # replaced the whole enclosing function with a fail-closed stub, and
     # ``from json import JSONDecodeError`` raised "No module named 'json'".
     # ``pcc/tools/runtime_archive_provenance._load_json_object`` catches that
@@ -182,11 +188,53 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``pickle``: as for json, builtin dispatch owns dumps/loads while
     # ``HIGHEST_PROTOCOL``, ``DEFAULT_PROTOCOL`` and the error classes are
     # values of the compiled provider; ``range(pickle.HIGHEST_PROTOCOL + 1)``
-    # stubbed its whole function under --python-libpython=off.
+    # stubbed its whole function in the native pipeline.
+    # ``weakref``: builtin dispatch owns ref/proxy and the no-argument weak
+    # dictionaries; ``WeakSet`` is CPython's pure-Python ``_weakrefset``
+    # class compiled from the provider. ``c_gnu_attributes`` keeps one, so a
+    # pcc1 carrying the C frontend needs it in the native closure.
+    # ``shutil``: builtin dispatch owns rmtree and which, while the copy
+    # family (copyfileobj, copy2, copytree) and move are the provider's.
+    # Without it ``pcc.package`` install and uv.lock sync each lost whole
+    # functions to fail-closed no-libpython stubs.
+    # ``inspect``: builtin dispatch folds signature, getsource, getmro and
+    # the is* predicates where the target is known at compile time; module
+    # lookup, source files and currentframe are the provider's. PLY's lex
+    # and yacc validators call getmodule, getsourcefile and getsourcelines,
+    # and value_model walks currentframe(), so each of those functions was
+    # a fail-closed no-libpython stub.
     {"os", "platform", "subprocess", "contextvars", "contextlib", "functools",
-     "json", "math", "time", "shlex", "pickle"}
+     "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect"}
 )
 
+
+
+# Values of compiler-owned modules that class lowering implements as bases:
+# the Enum/IntEnum emulation, typing's generic and protocol markers (typing is
+# compile-time only) and the runtime's two abc classes.
+CLASS_LOWERING_OWNED_BASES = frozenset(
+    {"enum.Enum", "enum.IntEnum", "typing.Generic", "typing.Protocol", "abc.ABC", "abc.ABCMeta"}
+)
+
+
+def owned_base_module(module_name: str) -> bool:
+    """Whether a base named through ``module_name`` can only be a value of
+    compiler-owned lowering: a builtin-dispatch module without a compiled
+    provider, or a compile-time-only module. builtins' types have their own
+    base handling; a provider's classes resolve as ordinary classes."""
+    if module_name == "builtins":
+        return False
+    if module_name in COMPILE_TIME_ONLY_IMPORT_MODULES:
+        return True
+    return (module_name in NATIVE_BUILTIN_IMPORTS
+            and module_name not in NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER)
+
+
+_WEAKREF_DISPATCH_OWNED = frozenset(
+    {"ref", "proxy", "WeakValueDictionary", "WeakKeyDictionary"}
+)
+
+_SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
 
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
@@ -194,8 +242,24 @@ def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     module also has a compiled provider binding. pickle's provider keeps a
     host-CPython fallback for dumps/loads whose flattened format cannot nest
     (``[1, (2, 3.5)]`` came back as ``[1, (2,), 3.5]``); a provider's other
-    values, and functools.partial, belong to the provider."""
+    values, and functools.partial, belong to the provider. The weakref
+    runtime owns true weak references; its provider holds only WeakSet.
+    shutil's runtime owns rmtree and which: the provider's own definitions
+    of them only route a first-class use back to that dispatch, so a call
+    reaching them would recurse."""
+    if module_name == "weakref":
+        return attribute in _WEAKREF_DISPATCH_OWNED
+    if module_name == "shutil":
+        return attribute in _SHUTIL_DISPATCH_OWNED
     return module_name == "pickle" and attribute in ("dumps", "loads")
+
+
+def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
+    """Whether ``from module import attribute`` binds builtin dispatch's
+    value although the module has a compiled provider. The weakref provider
+    holds only WeakSet: ``from weakref import ref`` must name the runtime's
+    true weak reference, exactly as ``weakref.ref(...)`` does."""
+    return module_name == "weakref" and attribute in _WEAKREF_DISPATCH_OWNED
 
 
 # A shallow explicit multi-file compile normally admits every directly
@@ -204,7 +268,7 @@ def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
     {"os", "platform", "subprocess", "contextvars", "contextlib", "functools",
-     "json", "math", "time", "shlex"}
+     "json", "math", "time", "shlex", "weakref"}
 )
 
 NATIVE_IMPORT_FROMS = {
@@ -338,6 +402,7 @@ NATIVE_IMPORT_FROMS = {
             "yield_now",
             "sleep_current",
             "block_current_on_fd",
+            "wait_current_on_fd",
             "readable",
             "writable",
             "tcp_listen",

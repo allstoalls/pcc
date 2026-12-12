@@ -31,6 +31,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from pcc.unsafe import abi_constant, load_i8, load_i32, load_i64
+
 from . import macho_spec as spec
 from .indexed_phase_timing import (
     CoarsePhaseTiming,
@@ -48,6 +50,7 @@ from .macho_parallel import (
     ParallelLinkError,
     ShardedSymbolDefinitions,
     SymbolDefinition,
+    cpu_bound_link_jobs,
     ordered_parallel_map,
 )
 from .native_object import (
@@ -61,10 +64,12 @@ from .native_object import (
     PackedNativeSection,
     PackedNativeSymbol,
     is_native_object_bytes,
+    _NATIVE_PAYLOAD_READS,
     _decode_index,
     _packed_relocation_fields_at,
     _packed_relocation_sort_indices,
     _packed_section_target_relocations,
+    _relocation_fields_at,
 )
 from .precise_stackmap import (
     ARCH_AARCH64,
@@ -179,6 +184,14 @@ def _symbol_is_weak_reference(symbol) -> bool:
     if isinstance(symbol, NativeSymbol):
         return symbol.weak_reference
     return bool(symbol["n_desc"] & spec.N_WEAK_REF)
+
+
+def _symbol_is_weak_definition(symbol) -> bool:
+    if isinstance(symbol, PackedNativeSymbol):
+        return symbol.weak_definition
+    if isinstance(symbol, NativeSymbol):
+        return symbol.weak_definition
+    return bool(symbol["n_desc"] & spec.N_WEAK_DEF)
 
 
 def _symbol_name(symbol) -> str:
@@ -499,7 +512,9 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
     entering that API.  Reserve every external spelling up front so the
     result is independent of input order.
     """
-    external_names = {
+    # The external spellings are already the initial used-name set.
+    # Do not keep a second full set alive throughout local renaming.
+    used_names = {
         _symbol_name(symbol)
         for symbols in symbol_tables
         for symbol in symbols
@@ -510,7 +525,6 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
         for symbols in symbol_tables
         for symbol in symbols
     }
-    used_names = set(external_names)
     renames: list[dict[str, str]] = []
 
     for input_index, symbols in enumerate(symbol_tables):
@@ -541,7 +555,104 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
             used_names.add(candidate)
             reserved_names.add(candidate)
         renames.append(mapping)
+        del local_names
+    del used_names, reserved_names
     return renames
+
+
+
+def _packed_relocation_records(
+    data: bytes,
+    base: int,
+    count: int,
+    order: int,
+    sorted_indices: list[int],
+    symbol_names: list[str],
+    section_keys: tuple,
+    offset_bias: int,
+):
+    """One packed section's records in link order, or None to defer.
+
+    Each 44-byte wire record (``native_object._RELOCATION``) is read in
+    place, so a row allocates only its ``Relocation``: no field tuple, no
+    per-row attribute lookups and one shared key per target section. Every
+    tracked allocation advances the young-collection trigger, and each
+    collection stops all link workers. The caller checked the span; a row
+    this loop does not prove (a missing symbol, an index outside the name or
+    section table) returns None before its record is built, and
+    ``_read_relocations`` replays the section through its reference loop.
+    """
+    out: list[Relocation] = []
+    names_count = len(symbol_names)
+    keys_count = len(section_keys)
+    native = _NATIVE_PAYLOAD_READS
+    data_offset = 0
+    if native:
+        data_offset = abi_constant("object.bytes.data_offset")
+    ordinal = 0
+    while ordinal < count:
+        storage_index = ordinal
+        if order > 0:
+            storage_index = count - 1 - ordinal
+        elif order == 0:
+            storage_index = sorted_indices[ordinal]
+        start = base + storage_index * 44
+        if native:
+            cursor = data_offset + start
+            offset = load_i64(data, cursor)
+            if offset < 0:
+                offset = offset + 0x10000000000000000
+            symbol_raw = load_i32(data, cursor + 8) & 0xFFFFFFFF
+            relocation_type = load_i32(data, cursor + 12) & 0xFFFFFFFF
+            pcrel_raw = load_i8(data, cursor + 16) & 0xFF
+            length = load_i8(data, cursor + 17) & 0xFF
+            addend = load_i64(data, cursor + 20)
+            target_raw = load_i32(data, cursor + 28) & 0xFFFFFFFF
+            minuend_raw = load_i32(data, cursor + 32) & 0xFFFFFFFF
+            target_offset_raw = load_i64(data, cursor + 36)
+        else:
+            fields = _relocation_fields_at(data, start)
+            offset = int(fields[0])
+            symbol_raw = int(fields[1])
+            relocation_type = int(fields[2])
+            pcrel_raw = int(fields[3])
+            length = int(fields[4])
+            addend = int(fields[5])
+            target_raw = int(fields[6])
+            minuend_raw = int(fields[7])
+            target_offset_raw = int(fields[8])
+        target_section = None
+        symbol_name = ""
+        if target_raw != 0xFFFFFFFF:
+            if target_raw < 1 or target_raw > keys_count:
+                return None
+            target_section = section_keys[target_raw - 1]
+        else:
+            if symbol_raw >= names_count:
+                return None
+            symbol_name = symbol_names[symbol_raw]
+        minuend = None
+        if minuend_raw != 0xFFFFFFFF:
+            if minuend_raw >= names_count:
+                return None
+            minuend = symbol_names[minuend_raw]
+        target_offset = None
+        if target_offset_raw != -1:
+            target_offset = target_offset_raw
+        relocated = offset + offset_bias
+        out.append(new_relocation(
+            relocated,
+            symbol_name,
+            relocation_type,
+            pcrel_raw != 0,
+            length,
+            addend,
+            target_section,
+            minuend,
+            target_offset,
+        ))
+        ordinal += 1
+    return out
 
 
 def _read_relocations(
@@ -575,6 +686,19 @@ def _read_relocations(
         sorted_indices = []
         if order == 0:
             sorted_indices = _packed_relocation_sort_indices(obj, section)
+        data = obj.encoded
+        base = section.relocation_offset
+        if (type(data) is bytes and type(symbol_names) is list
+                and type(offset_bias) is int and type(count) is int
+                and type(base) is int and type(order) is int
+                and base >= 0 and 0 <= count <= (len(data) - base) // 44):
+            section_keys = tuple([_section_key(item) for item in obj.sections])
+            records = _packed_relocation_records(
+                data, base, count, order, sorted_indices, symbol_names,
+                section_keys, offset_bias,
+            )
+            if records is not None:
+                return records
         for ordinal in range(count):
             storage_index = ordinal
             if order > 0:
@@ -860,6 +984,53 @@ def _fold_relocation_rows_into(
     return count
 
 
+def _validate_weak_definition_object(obj) -> None:
+    """Bound weak ODR support to external code and physical metadata anchors.
+
+    Runtime/DWARF metadata belongs to an emitted body, not its coalesced public
+    name. Section targets and ordinary local anchors retain that distinction;
+    symbolic weak targets must not silently switch to another input's body.
+    """
+    is_native = isinstance(obj, (NativeObject, PackedNativeObject))
+    symbols = obj.symbols if is_native else obj.symbols()
+    sections = obj.sections if is_native else obj.sections()
+    weak_indices = set()
+    for index, symbol in enumerate(symbols):
+        if not _symbol_is_weak_definition(symbol):
+            continue
+        section_index = _symbol_section_index(symbol)
+        if (not (_symbol_type(symbol) & spec.N_EXT)
+                or not 1 <= section_index <= len(sections)
+                or not (_section_flags(sections[section_index - 1]) & spec.S_ATTR_PURE_INSTRUCTIONS)
+                or _symbol_is_weak_reference(symbol)):
+            raise LinkError("weak definition requires an external code symbol")
+        weak_indices.add(index)
+    if not weak_indices:
+        return
+    for section_index, section in enumerate(sections):
+        key = _section_key(section)
+        if key[0] != "__DWARF" and key not in (
+            ("__LD", "__compact_unwind"), ("__TEXT", "__eh_frame"),
+            ("__DATA", "__pcc_stackmaps"),
+        ):
+            continue
+        if isinstance(obj, PackedNativeObject):
+            for fields in obj.relocation_fields(section_index):
+                if fields[1] in weak_indices or fields[7] in weak_indices:
+                    raise LinkError("weak definition metadata requires a physical local or section target")
+        elif isinstance(obj, NativeObject):
+            for relocation in section.relocations:
+                if (relocation.symbol_index in weak_indices
+                        or relocation.minuend_index in weak_indices):
+                    raise LinkError("weak definition metadata requires a physical local or section target")
+        else:
+            for info in obj.relocation_infos(section):
+                if (((info >> spec.RELOC_EXTERN_SHIFT) & 1)
+                        and ((info >> spec.RELOC_TYPE_SHIFT) & 15) != spec.ARM64_RELOC_ADDEND
+                        and (info & spec.RELOC_SYMBOLNUM_MASK) in weak_indices):
+                    raise LinkError("weak definition metadata requires a physical local or section target")
+
+
 def _inspect_link_input(
     item: tuple[int, LinkInput, ShardedSymbolDefinitions],
 ) -> _InspectedLinkInput:
@@ -867,6 +1038,7 @@ def _inspect_link_input(
 
     index, data, definitions = item
     obj = _coerce_link_object(data, index)
+    _validate_weak_definition_object(obj)
     if isinstance(obj, PackedNativeObject):
         symbols = obj.symbols
         targeted = obj.relocation_target_indices
@@ -874,7 +1046,7 @@ def _inspect_link_input(
             if symbol.section_index and symbol.external:
                 definitions.add(
                     symbol.name,
-                    SymbolDefinition(index, symbol_index),
+                    SymbolDefinition(index, symbol_index, symbol.weak_definition),
                 )
         return _InspectedLinkInput(
             obj,
@@ -896,7 +1068,7 @@ def _inspect_link_input(
             if symbol.section_index and symbol.external:
                 definitions.add(
                     symbol.name,
-                    SymbolDefinition(index, symbol_index),
+                    SymbolDefinition(index, symbol_index, symbol.weak_definition),
                 )
         return _InspectedLinkInput(
             obj,
@@ -958,7 +1130,7 @@ def _inspect_link_input(
         ):
             definitions.add(
                 symbol["name"],
-                SymbolDefinition(index, symbol_index),
+                SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(symbol)),
             )
     return _InspectedLinkInput(obj, symbols, frozenset(targeted))
 
@@ -1025,6 +1197,7 @@ def _merge_input_symbols(
             raise LinkError(f"symbol {name!r} has an unsupported type")
         if (
             name[:1] in ("l", "L")
+            and not (sym_type & spec.N_EXT)
             and symbol_index not in targeted_indices
         ):
             # Mach-O assembler-local temporaries that nothing references:
@@ -1032,12 +1205,17 @@ def _merge_input_symbols(
             # the merge. `ld -r` drops them, and so does this — keeping
             # them would make every multi-object link collide on `ltmp0`.
             # Referenced L-labels (pcc emits cstring labels this way) are
-            # real targets and are kept.
+            # real targets and are kept. External definitions are never
+            # assembler-local temporaries, regardless of their spelling.
             continue
         name = local_rename.get(name, name)
         if sym_type & spec.N_EXT:
             owner = external_definitions.owner(name)
-            if owner != SymbolDefinition(index, symbol_index):
+            if owner != SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(sym)):
+                if _symbol_is_weak_definition(sym):
+                    # Retain the physical input body; ordinary symbolic
+                    # references bind only the prevailing definition.
+                    continue
                 raise LinkError(f"duplicate definition of {name!r}")
         if name in defined:
             raise LinkError(f"duplicate definition of {name!r}")
@@ -1062,8 +1240,18 @@ def _merge_input_symbols(
             offset,
             external=bool(sym_type & spec.N_EXT),
             private_external=bool(sym_type & spec.N_PEXT),
+            weak_definition=_symbol_is_weak_definition(sym),
         ))
         defined[name] = merged_key
+
+
+def _read_placed_section_relocations(item) -> list:
+    """One placed input section's records, shifted to its merged base."""
+    obj, sec, symbols, local_rename, base, symbol_names, sections = item
+    return _read_relocations(
+        obj, sec, symbols, local_rename, offset_bias=base,
+        symbol_names=symbol_names, object_sections=sections,
+    )
 
 
 def link_relocatable_native(
@@ -1152,6 +1340,13 @@ def link_relocatable_native(
     local_renames = _local_symbol_renames(symbol_tables)
     text_chunk_index = 0
     text_chunk_key = _TEXT_KEY
+    # Each placed input section's relocation read, and the merged section and
+    # rebase context its records join, in merge order.  The reads depend only
+    # on their own input and placement, so they run on the ordered pool once
+    # every input is placed; their records are then appended in this order.
+    relocation_reads: list = []
+    relocation_owners: list = []
+    relocation_read_bytes = 0
 
     for index, obj in enumerate(parsed_objects):
 
@@ -1396,27 +1591,14 @@ def link_relocatable_native(
                 for region in data_regions_by_section.get(sec_index, ())
             )
 
-            for reloc in _read_relocations(
-                obj, sec, symbols, local_rename, offset_bias=base,
-                symbol_names=relocation_symbol_names,
-                object_sections=sections,
-            ):
-                if reloc.section is None:
-                    target.relocations.append(reloc)
-                    referenced.add(reloc.symbol)
-                    if reloc.minuend is not None:
-                        referenced.add(reloc.minuend)
-                else:
-                    # The stored value is an address in THIS input's space;
-                    # record what it has to be rebased by once the merged
-                    # layout is known.
-                    rebases.append((
-                        target, reloc, input_section_addr, input_merged_key,
-                    ))
-            if relocations_proven and target.proven_prefix_open:
-                target.proven_relocations = len(target.relocations)
-            else:
-                target.proven_prefix_open = False
+            relocation_reads.append((
+                obj, sec, symbols, local_rename, base,
+                relocation_symbol_names, sections,
+            ))
+            relocation_owners.append((
+                target, relocations_proven, input_section_addr, input_merged_key,
+            ))
+            relocation_read_bytes += sec_size
 
         _merge_input_symbols(
             index, symbols, relocation_target_indices[index], sections,
@@ -1424,6 +1606,37 @@ def link_relocatable_native(
             external_definitions, merged, defined, referenced,
             weak_references, strong_references,
         )
+
+    # A read error is reported after the placement loop's own errors and,
+    # among reads, for the earliest input section, as the pool re-raises it.
+    try:
+        relocation_lists = ordered_parallel_map(
+            relocation_reads, _read_placed_section_relocations,
+            total_bytes=relocation_read_bytes, jobs=cpu_bound_link_jobs(),
+        )
+    except ParallelLinkError as exc:
+        raise LinkError(f"parallel relocation reading failed: {exc}") from exc
+    relocation_reads.clear()
+    for position in range(len(relocation_owners)):
+        target, relocations_proven, input_addrs, input_keys = relocation_owners[position]
+        for reloc in relocation_lists[position]:
+            if reloc.section is None:
+                target.relocations.append(reloc)
+                referenced.add(reloc.symbol)
+                if reloc.minuend is not None:
+                    referenced.add(reloc.minuend)
+            else:
+                # The stored value is an address in THIS input's space;
+                # record what it has to be rebased by once the merged
+                # layout is known.
+                rebases.append((target, reloc, input_addrs, input_keys))
+        relocation_lists[position] = None
+        if relocations_proven and target.proven_prefix_open:
+            target.proven_relocations = len(target.relocations)
+        else:
+            target.proven_prefix_open = False
+    relocation_owners = None
+    relocation_lists = None
 
     if _consume_inputs:
         # The merge loop was the inputs' last use; only the payload views in
@@ -1562,7 +1775,8 @@ def link_relocatable_native(
     symbol_at: dict[tuple[tuple[str, str], int], str] = {}
     for key, section in merged.items():
         for sym in section.symbols:
-            symbol_at.setdefault((key, sym.offset), sym.name)
+            if not sym.weak_definition:
+                symbol_at.setdefault((key, sym.offset), sym.name)
 
     for target, entry, input_addrs, input_keys in rebases:
         offset = entry.offset

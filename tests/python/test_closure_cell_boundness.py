@@ -328,7 +328,6 @@ def _generate(source, target="x86_64-unknown-linux-gnu"):
     module = type_infer.infer_module(parse_and_lift(source, '<closure-cells>', 'closure_cells'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
     codegen._target_triple = target
-    codegen._strict_no_libpython = True
     return str(codegen.generate(module))
 
 
@@ -363,9 +362,9 @@ def test_closure_cell_shapes_execute_all_collectors(
     path.write_text(source)
     output = tmp_path / name
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
-    python_program_compiler(str(path), str(output), backend='self', libpython_mode='off',
+    python_program_compiler(str(path), str(output), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend),
                                          PCC_GC_REFCOUNT_PROVENANCE_PROBE='2', PATH='/nonexistent'))
@@ -407,7 +406,7 @@ def test_cell_lowering_uses_registered_host_calls(tmp_path):
                 modules.append(name)
     assert module in modules
     counts = compile_contextual_per_module_fallback_counts(
-        sources, modules, {module}, ir_scaffold_mode='on', strict_no_libpython=True,
+        sources, modules, {module}, ir_scaffold_mode='on',
         emit_ir_dir=str(tmp_path),
     )
     assert counts == {module: 0}

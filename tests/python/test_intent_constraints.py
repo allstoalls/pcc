@@ -124,8 +124,7 @@ def _compile(
     src.write_text(source, encoding="utf-8")
     exe = tmp_path / "prog_bin"
     proc = subprocess.run(
-        ["uv", "run", "pcc", "--backend", backend, "--python-libpython=off",
-         "--ir-scaffold=on", str(src), "-o", str(exe)],
+        ["uv", "run", "pcc", "--backend", backend, "--ir-scaffold=on", str(src), "-o", str(exe)],
         text=True, capture_output=True, timeout=480,
         env=_pcc_env(gc_backend, extra=env_extra),
         cwd=str(REPO_ROOT),
@@ -143,8 +142,7 @@ def _compile_result(tmp_path, source, *, backend="self", env_extra=None):
     src.write_text(source, encoding="utf-8")
     exe = tmp_path / "prog_bin"
     return subprocess.run(
-        ["uv", "run", "pcc", "--backend", backend, "--python-libpython=off",
-         "--ir-scaffold=on", str(src), "-o", str(exe)],
+        ["uv", "run", "pcc", "--backend", backend, "--ir-scaffold=on", str(src), "-o", str(exe)],
         text=True, capture_output=True, timeout=480,
         env=_pcc_env(extra=env_extra),
         cwd=str(REPO_ROOT),
@@ -597,14 +595,16 @@ class TestObligation1ModeLabeling:
     """host pcc != pcc1 | cpython-compat != pcc-native | libpython != no-libpython
     | LLVM-backed != self-backed | stage1 != pcc1->pcc2->pcc3 fixed point."""
 
-    def test_cli_exposes_the_three_mode_axes(self):
+    def test_cli_exposes_the_mode_axes(self):
         src = _read("pcc/driver/cli_core.py")
-        for flag in ("--backend", "--python-libpython", "--ir-scaffold"):
+        for flag in ("--backend", "--ir-scaffold"):
             assert flag in src, f"{flag} mode axis missing from cli_core.py"
+        # The libpython fallback route is removed; no CLI may reintroduce it.
+        for path in ("pcc/driver/cli_core.py", "pcc/driver/cli_bootstrap.py"):
+            assert "--python-libpython" not in _read(path), path
 
     def test_cli_rejects_unlabeled_mode_values(self):
         src = _read("pcc/driver/cli_core.py")
-        assert "invalid --python-libpython" in src
         assert "invalid --ir-scaffold" in src
 
     def test_bootstrap_baseline_keeps_backend_modes_distinct(self):
@@ -730,20 +730,14 @@ class TestObligation5FixedPointContract:
 
 @pytest.mark.intent
 class TestObligation6FiveGCComparativeStatic:
-    """Five backends; one slot trace/update contract; per-backend gates."""
+    """The counted collector, common slot traversal, and bootstrap gate."""
 
-    _GC_KIND_RE = re.compile(r"PCC_GC_KIND_\w+\s*=\s*(\d+)")
-
-    def test_exactly_five_gc_backends(self):
-        header = _read("pcc/runtime/include/py_runtime.h")
-        values = sorted(int(m) for m in self._GC_KIND_RE.findall(header))
-        assert values == [0, 1, 2, 3, 4], f"5-GC matrix changed shape: {values}"
-
-    def test_all_five_backend_names_present(self):
-        header = _read("pcc/runtime/include/py_runtime.h")
-        for name in ("REFCOUNT_CYCLE", "INCREMENTAL_TRICOLOR", "CONCURRENT_MARK_SWEEP",
-                     "GENERATIONAL_MINOR_MAJOR", "COLORED_RELOCATING"):
-            assert f"PCC_GC_KIND_{name}" in header, f"backend slot missing: {name}"
+    def test_counted_collector_is_the_configured_runtime(self):
+        config = _read("pcc/runtime/py/freestanding_gc_public_collection.py")
+        ensure = config.split("def pcc_gc_config_ensure()", 1)[1]
+        assert "backend: i64 = 0" in ensure
+        assert 'store_i32(global_addr("pcc_gc_backend_selected"), 0, backend)' in ensure
+        assert "PCC_GC_BACKEND" not in ensure
 
     def test_single_slot_barrier_contract(self):
         header = _read("pcc/runtime/include/py_runtime.h")
@@ -752,18 +746,16 @@ class TestObligation6FiveGCComparativeStatic:
         assert "pcc_gc_store_ptr" in header
         assert "pcc_gc_slot_is_runtime_root" in internal
         mapped_roots = _read("pcc/runtime/py/freestanding_gc_mapped_roots.py")
-        assert '@c_abi_export("pcc_gc_visit_registered_root_slots")' in mapped_roots
+        assert '@c_abi_export("pcc_gc_visit_native_root_frames")' in mapped_roots
 
-    def test_every_backend_has_its_own_bootstrap_gate(self):
+    def test_only_live_collector_has_a_bootstrap_gate(self):
         gc_dir = REPO_ROOT / "tests" / "python" / "gc"
-        for n in range(5):
-            assert (gc_dir / f"test_pcc_bootstrap_full_gc{n}.py").is_file(), (
-                f"GC backend {n} has no dedicated bootstrap gate"
-            )
+        assert {p.name for p in gc_dir.glob("test_pcc_bootstrap_full_gc*.py")} == {
+            "test_pcc_bootstrap_full_gc0.py",
+        }
 
     def test_gc_production_contract_suite_exists(self):
-        """Finalizer/weakref/cycle production-contract tests must exist for the
-        5-GC equality rule (none may win by weakening these)."""
+        """Keep the finalizer, weakref and cycle production contracts."""
         assert (REPO_ROOT / "tests/python/gc_production_contract").is_dir()
 
 
@@ -866,7 +858,7 @@ class TestObligation3PackageRoundTrip:
 
 @pytest.mark.integration
 class TestPythonSemanticsDifferential:
-    """Conformance corpus: pcc (--backend self --python-libpython=off) must match
+    """Conformance corpus: pcc (--backend self) must match
     the CPython oracle, idiom by idiom. This is the differential/oracle testing
     that CPython's own suite and csmith/EMI embody."""
 

@@ -144,27 +144,35 @@ def test_zlib_runtime_with_self_backend_freestanding_libc(
     tmp_path,
     monkeypatch,
 ):
-    # Availability and extraction are different archive contracts: a valid
-    # zlib program need not reference the constant-null-callee trap. Inspect
-    # its real provider before the evaluator removes the temporary archive.
+    # Availability and extraction are different archive contracts: the real
+    # C program need not reference either managed GC state or the null-callee
+    # trap. Inspect both original providers before the archive is retired.
     provider_witnesses = []
     original_link_inputs = CEvaluator._freestanding_link_inputs
 
     def observe_link_inputs(evaluator, *args, **kwargs):
         inputs = original_link_inputs(evaluator, *args, **kwargs)
         triple = str(evaluator.target_triple or "").lower()
-        if kwargs.get("enabled") and "linux" in triple and (
-            triple.startswith("x86_64") or triple.startswith("amd64")
-        ):
-            from pcc.backend.elf_x86_64 import EM_X86_64
-            from tests.freestanding_archive_provider import require_elf_archive_function
+        if kwargs.get("enabled") and "linux" in triple:
+            from pcc.backend.elf_x86_64 import EM_X86_64, EM_AARCH64
+            from tests.freestanding_archive_provider import require_elf_archive_function, require_elf_archive_object
 
+            if triple.startswith(("x86_64", "amd64")):
+                machine = EM_X86_64
+            elif triple.startswith(("aarch64", "arm64")):
+                machine = EM_AARCH64
+            else:
+                pytest.fail("unexpected Linux freestanding target: " + triple)
             archives = inputs[2]
             assert len(archives) == 1
             assert os.path.basename(archives[0]) == "libpcc_freestanding_c.a"
+            provider_witnesses.append(require_elf_archive_object(
+                archives[0], member_name="freestanding_gc_state.o",
+                symbol_name="py_gc_enabled", machine=machine, expected_data=b"\x01\x00\x00\x00",
+            ))
             provider_witnesses.append(require_elf_archive_function(
                 archives[0], member_name="freestanding_runtime_traps.o",
-                symbol_name="pcc_null_callee_trap", machine=EM_X86_64,
+                symbol_name="pcc_null_callee_trap", machine=machine,
             ))
         return inputs
 
@@ -202,7 +210,7 @@ def test_zlib_runtime_with_self_backend_freestanding_libc(
     if sys.platform.startswith("linux"):
         assert "libpcc_freestanding_c.a(freestanding_linux_libc.o)" in ownership
         assert "libpcc_freestanding_c.a(freestanding_errno.o)" in ownership
-        assert "libpcc_freestanding_c.a(freestanding_gc_state.o)" in ownership
-        assert len(provider_witnesses) == 1
+        assert len(provider_witnesses) == 2
+        assert {row["member"] for row in provider_witnesses} == {"freestanding_gc_state.o", "freestanding_runtime_traps.o"}
         assert "libpy_runtime_pcc_py.a" not in ownership
         assert "libc.a" not in ownership

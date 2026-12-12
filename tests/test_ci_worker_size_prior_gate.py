@@ -1,6 +1,9 @@
 """Pure command/report controls; actual native/xdist gates run in CI."""
 
 import ast
+from collections import Counter
+import copy
+from fnmatch import fnmatchcase
 import hashlib
 import importlib.util
 import json
@@ -12,7 +15,10 @@ import weakref
 
 import pytest
 
+from tests.ci_validation_support import has_only_validation_plan_dependency
+
 from scripts import ci_worker_size_prior_gate as gate
+from scripts import ci_validation_plan
 from tests.integration.test_worker_size_prior_closed_world import require_definition
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +41,13 @@ def put(directory, rows):
     (directory / "live.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
+def parameter_case_count(values):
+    """Count explicit cases without evaluating parameter values or calls."""
+    assert isinstance(values, (ast.List, ast.Tuple)), "dynamic parameter sequence"
+    assert not any(isinstance(value, ast.Starred) for value in values.elts), "expanded parameter sequence"
+    return len(values.elts)
+
+
 def test_default_command_retains_project_xdist(tmp_path):
     assert gate.HOST_FILES[10:14] == (
         "tests/python/test_host_indexed_process_split.py",
@@ -48,7 +61,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert gate.HOST_FILES[7] == "tests/python/test_owned_mem2reg_frontiers.py"
     assert gate.HOST_FILES[8] == "tests/c/test_self_backend_text_index.py"
     assert gate.HOST_FILES[9] == "tests/c/test_self_backend_type_parser.py"
-    assert gate.HOST_COUNTS[:72] == (106, 3, 291, 0, 6, 29, 25, 7, 11, 49, 20, 21, 413, 17, 4, 5, 60, 67, 24, 13, 89, 55, 16, 136, 19, 117, 23, 55, 84, 12, 51, 109, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 42, 31, 25, 43, 21, 6, 43, 4, 85, 11, 111, 177, 9, 12, 26, 54, 30, 9, 76, 39, 31, 17)
+    assert gate.HOST_COUNTS[:72] == (146, 3, 349, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 89, 12, 51, 115, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 31, 25, 43, 24, 6, 44, 8, 1, 11, 153, 232, 9, 12, 3, 11, 30, 9, 76, 54, 35, 23)
     assert gate.HOST_FILES[14:17] == (gate.X87_PREFIX_TEST, gate.X87_ENCODING_TEST, gate.ASSEMBLY_PROFILE_TEST)
     assert gate.HOST_FILES[17] == gate.REGALLOC_FACTS_TEST
     assert gate.HOST_FILES[18:20] == (gate.RSS_READER_TEST, gate.RSS_PUBLICATION_TEST)
@@ -75,7 +88,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                                   gate.MACHO_WINDOWED_PARITY_TEST,
                                   gate.PE_IMAGE_STACKMAP_PARTITION_TEST)
     assert gate.HOST_FILES[53:57] == gate.TWO_ROOT_CLEANUP_TESTS
-    assert gate.HOST_FILES[57:59] == (gate.RUNTIME_ABI_CHUNK_TEST, gate.GC_RELOCATION_PAGE_CURSOR_MODEL_TEST)
+    assert gate.HOST_FILES[57:59] == (gate.RUNTIME_ABI_CHUNK_TEST, gate.STAGE1_INPUT_INVENTORY_TEST)
     assert gate.HOST_FILES[59:61] == (gate.MACHO_SECTION_TARGET_INDEX_TEST, gate.WIN64_DIRECT_SCALAR_TEST)
     assert gate.HOST_FILES[61:63] == (gate.CONSUMED_UNSAFE_TEST, gate.IR_BUILDER_CALL9_TEST)
     assert gate.HOST_FILES[63:65] == (gate.MACHO_ARCHIVE_RETIREMENT_TEST, gate.GC_MARK_COLOR_ATOMIC_TEST)
@@ -90,7 +103,7 @@ def test_default_command_retains_project_xdist(tmp_path):
         "tests/python/test_aarch64_stackmap_emission_retirement.py",
         "tests/python/test_aarch64_stackmap_plan_ownership.py",
     )
-    assert gate.HOST_FILES[72:] == (
+    assert gate.HOST_FILES[72:85] == (
         'tests/python/test_worker_estimate_ratio_fold.py',
         'tests/python/test_root_leave_identity_ledger.py',
         'tests/python/test_float_callback_movement_protocol.py',
@@ -103,8 +116,12 @@ def test_default_command_retains_project_xdist(tmp_path):
         'tests/python/test_str_method_slot_models.py',
         'tests/test_ci_native_find_protocol.py',
         'tests/python/test_str_len_protocol.py',
+        'tests/python/test_worker_observation_scope.py',
     )
-    assert gate.HOST_COUNTS[72:] == (36, 29, 4, 29, 5, 19, 10, 65, 7, 92, 1, 2)
+    assert gate.HOST_COUNTS[72:85] == (36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2, 13)
+    assert gate.HOST_FILES[85:] == ("tests/python/test_lambda_rejection_diagnostics.py",
+                                     "tests/python/test_lambda_scaffold_capture_owner.py")
+    assert gate.HOST_COUNTS[85:] == (33, 30)
     assert "tests/python/test_precise_stackmap_abi.py" not in gate.HOST_FILES
     assert gate.GC_MARK_COLOR_ATOMIC_TEST == "tests/python/test_gc_mark_color_atomic.py"
     assert (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text().count(
@@ -114,44 +131,144 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert "tests/python/test_freestanding_gc_relocation_selector.py" not in gate.HOST_FILES
     assert (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text().count(
         '      - "tests/python/test_runtime_abi_chunking.py"') == 2
-    assert len(gate.HOST_FILES) == len(set(gate.HOST_FILES)) == len(gate.HOST_COUNTS) == 84
-    assert sum(gate.HOST_COUNTS) == 3557 and sum(gate.HOST_COUNTS[:72]) == 3258
-    assert sum(gate.HOST_COUNTS[:70]) == 3210
-    assert sum(gate.HOST_COUNTS[:65]) == 3002
-    assert sum(gate.HOST_COUNTS[:63]) == 2964
-    assert sum(gate.HOST_COUNTS[:62]) == 2955
-    assert sum(gate.HOST_COUNTS[:61]) == 2778
-    assert sum(gate.HOST_COUNTS[:60]) == 2667
-    assert sum(gate.HOST_COUNTS[:59]) == 2656
-    assert sum(gate.HOST_COUNTS[:58]) == 2571
-    assert sum(gate.HOST_COUNTS[:57]) == 2567
-    assert sum(gate.HOST_COUNTS[:53]) == 2454
-    assert sum(gate.HOST_COUNTS[:52]) == 2429
-    assert sum(gate.HOST_COUNTS[:51]) == 2398
-    assert sum(gate.HOST_COUNTS[:50]) == 2356 and sum(gate.HOST_COUNTS[:49]) == 2310
-    assert sum(gate.HOST_COUNTS[:48]) == 2269
-    assert sum(gate.HOST_COUNTS[:47]) == 2226
-    assert sum(gate.HOST_COUNTS[:43]) == 2134
-    assert sum(gate.HOST_COUNTS[:42]) == 2018
-    assert sum(gate.HOST_COUNTS[:40]) == 2009
-    assert sum(gate.HOST_COUNTS[:38]) == 1999
-    assert sum(gate.HOST_COUNTS[:36]) == 1990
-    assert sum(gate.HOST_COUNTS[:34]) == 1972
-    assert sum(gate.HOST_COUNTS[:32]) == 1937
-    assert sum(gate.HOST_COUNTS[:30]) == 1777
-    assert sum(gate.HOST_COUNTS[:28]) == 1681
-    assert sum(gate.HOST_COUNTS[:27]) == 1626
-    assert sum(gate.HOST_COUNTS[:25]) == 1486
-    assert sum(gate.HOST_COUNTS[:23]) == 1331
-    assert sum(gate.HOST_COUNTS[:22]) == 1315
-    assert sum(gate.HOST_COUNTS[:21]) == 1260
-    assert sum(gate.HOST_COUNTS[:20]) == 1171
-    assert sum(gate.HOST_COUNTS[:18]) == 1134
-    assert sum(gate.HOST_COUNTS[:17]) == 1067 and sum(gate.HOST_COUNTS[:16]) == 1007
-    assert sum(gate.HOST_COUNTS[:14]) == 998
+    assert len(gate.HOST_FILES) == len(set(gate.HOST_FILES)) == len(gate.HOST_COUNTS) == 87
+    assert sum(gate.HOST_COUNTS) == 3868 and sum(gate.HOST_COUNTS[:85]) == 3805
+    assert sum(gate.HOST_COUNTS[:72]) == 3444
+    assert sum(gate.HOST_COUNTS[:70]) == 3386
+    assert sum(gate.HOST_COUNTS[:65]) == 3206
+    assert sum(gate.HOST_COUNTS[:63]) == 3191
+    assert sum(gate.HOST_COUNTS[:62]) == 3182
+    assert sum(gate.HOST_COUNTS[:61]) == 2950
+    assert sum(gate.HOST_COUNTS[:60]) == 2797
+    assert sum(gate.HOST_COUNTS[:59]) == 2786
+    assert sum(gate.HOST_COUNTS[:58]) == 2785
+    assert sum(gate.HOST_COUNTS[:57]) == 2777
+    assert sum(gate.HOST_COUNTS[:53]) == 2660
+    assert sum(gate.HOST_COUNTS[:52]) == 2635
+    assert sum(gate.HOST_COUNTS[:51]) == 2604
+    assert sum(gate.HOST_COUNTS[:50]) == 2561 and sum(gate.HOST_COUNTS[:49]) == 2515
+    assert sum(gate.HOST_COUNTS[:48]) == 2474
+    assert sum(gate.HOST_COUNTS[:47]) == 2431
+    assert sum(gate.HOST_COUNTS[:43]) == 2339
+    assert sum(gate.HOST_COUNTS[:42]) == 2223
+    assert sum(gate.HOST_COUNTS[:40]) == 2214
+    assert sum(gate.HOST_COUNTS[:38]) == 2204
+    assert sum(gate.HOST_COUNTS[:36]) == 2195
+    assert sum(gate.HOST_COUNTS[:34]) == 2177
+    assert sum(gate.HOST_COUNTS[:32]) == 2142
+    assert sum(gate.HOST_COUNTS[:30]) == 1976
+    assert sum(gate.HOST_COUNTS[:28]) == 1875
+    assert sum(gate.HOST_COUNTS[:27]) == 1820
+    assert sum(gate.HOST_COUNTS[:25]) == 1680
+    assert sum(gate.HOST_COUNTS[:23]) == 1525
+    assert sum(gate.HOST_COUNTS[:22]) == 1509
+    assert sum(gate.HOST_COUNTS[:21]) == 1433
+    assert sum(gate.HOST_COUNTS[:20]) == 1333
+    assert sum(gate.HOST_COUNTS[:18]) == 1294
+    assert sum(gate.HOST_COUNTS[:17]) == 1227 and sum(gate.HOST_COUNTS[:16]) == 1166
+    assert sum(gate.HOST_COUNTS[:14]) == 1157
+    # Exercise the complete fixed inventory through its real consumer. These
+    # are synthetic all-passed report controls, not collection/run evidence.
+    inventory_nodes = [path + "::test_inventory[" + str(index) + "]"
+                       for path, count in zip(gate.HOST_FILES, gate.HOST_COUNTS)
+                       for index in range(count)]
+
+    def inventory_reports(selected):
+        value = reports(tmp_path, selected)
+        value[0].update(collection_witness=True, workers=6, dist="loadgroup",
+                        markexpr="not integration", platform="linux", machine="x86_64",
+                        keyword="", ignore=[], ignore_glob=[], deselect=[], lf=False,
+                        stepwise=False, stepwise_skip=False, pyargs=False,
+                        noconftest=False, confcutdir="")
+        witness = {
+            "version": 1, "platform": "linux", "machine": "x86_64",
+            "marker": "not integration", "keyword": "", "selected": selected,
+            "rows": [{"canonical_nodeid": node, "nodeid": node, "integration": False,
+                      "selected": True, "gates": []} for node in selected],
+        }
+        value[-1:-1] = [{"event": "collection_witness", "worker": "gw" + str(index),
+                        "witness": copy.deepcopy(witness)} for index in range(6)]
+        return value
+
+    put(tmp_path, inventory_reports(inventory_nodes))
+    assert gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
+                              collection_witness=True) == inventory_nodes
+    assert json.loads((tmp_path / "collection-accounting.json").read_text()) == {
+        "universe_count": 3868, "selected_passed_count": 3868,
+        "platform_unrun": [], "worker_witnesses": 6,
+    }
+    # A complete report cannot pass stale counts or omit the new module. Dropping
+    # the added nodes from every witness/report still fails the fixed receipt.
+    for index, old_count in ((50, 42), (0, 106), (0, 115), (18, 24), (65, 14), (69, 84), (54, 21), (56, 43), (74, 10), (58, 0), (20, 89), (28, 84), (2, 291), (2, 327), (21, 55), (12, 433), (12, 447), (54, 18), (84, 11), (85, 0), (85, 32), (86, 0), (86, 26)):
+        old_counts = list(gate.HOST_COUNTS)
+        old_counts[index] = old_count
+        put(tmp_path, inventory_reports(inventory_nodes))
+        with pytest.raises(AssertionError):
+            gate.verify_pytest(tmp_path, gate.HOST_FILES, old_counts,
+                               collection_witness=True)
+        omitted = {gate.HOST_FILES[index] + "::test_inventory[" + str(case) + "]"
+                   for case in range(min(old_count, gate.HOST_COUNTS[index] - 1), gate.HOST_COUNTS[index])}
+        incomplete = [node for node in inventory_nodes if node not in omitted]
+        put(tmp_path, inventory_reports(incomplete))
+        with pytest.raises(AssertionError):
+            gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
+                               collection_witness=True)
+    # Retain uniqueness, exact total and per-file counts, including equal-total
+    # drift that moves one node from the timing file to the observation file.
+    moved = list(inventory_nodes)
+    moved[moved.index(gate.HOST_FILES[12] + "::test_inventory[446]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    timing_added_moved = list(inventory_nodes)
+    timing_added_moved[timing_added_moved.index(gate.HOST_FILES[12] + "::test_inventory[453]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    cleanup_added_moved = list(inventory_nodes)
+    cleanup_added_moved[cleanup_added_moved.index(gate.HOST_FILES[54] + "::test_inventory[23]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    lambda_moved = list(inventory_nodes)
+    lambda_moved[lambda_moved.index(gate.HOST_FILES[85] + "::test_inventory[32]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    capture_moved = list(inventory_nodes)
+    capture_moved[capture_moved.index(gate.HOST_FILES[86] + "::test_inventory[26]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    scalar_moved = list(inventory_nodes)
+    scalar_moved[scalar_moved.index(gate.HOST_FILES[20] + "::test_inventory[99]")] = (
+        gate.HOST_FILES[28] + "::test_inventory[89]")
+    prior_added_moved = list(inventory_nodes)
+    prior_added_moved[prior_added_moved.index(gate.HOST_FILES[0] + "::test_inventory[132]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    mac_prior_added_moved = list(inventory_nodes)
+    mac_prior_added_moved[mac_prior_added_moved.index(gate.HOST_FILES[2] + "::test_inventory[347]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    publisher_added_moved = list(inventory_nodes)
+    publisher_added_moved[publisher_added_moved.index(gate.HOST_FILES[21] + "::test_inventory[75]")] = (
+        gate.HOST_FILES[84] + "::test_inventory[13]")
+    for invalid in (inventory_nodes + [inventory_nodes[-1]],
+                    inventory_nodes + [gate.HOST_FILES[84] + "::test_inventory[12]"],
+                    inventory_nodes + [gate.HOST_FILES[84] + "::test_inventory[13]"],
+                    moved, timing_added_moved, cleanup_added_moved,
+                    lambda_moved, capture_moved, scalar_moved, prior_added_moved,
+                    mac_prior_added_moved, publisher_added_moved):
+        put(tmp_path, inventory_reports(invalid))
+        with pytest.raises(AssertionError):
+            gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
+                               collection_witness=True)
+
+    # Counting never evaluates data expressions, imports fixtures, or calls
+    # their functions. Expansion/dynamic sequences need an actual inventory.
+    value_tree = ast.parse("[-(1 << 63), (1 << 63) - 1, must_not_execute()]", mode="eval").body
+    assert parameter_case_count(value_tree) == 3
+    assert parameter_case_count(ast.parse("(must_not_execute(),)", mode="eval").body) == 1
+    for expression in ("cases", "tuple(cases)", "[*cases]", "(*cases,)", "[x for x in cases]"):
+        with pytest.raises(AssertionError, match="parameter sequence"):
+            parameter_case_count(ast.parse(expression, mode="eval").body)
     for filename, expected_count in ((gate.MANAGED_SCRATCH_TEST, 34), (gate.MANAGED_MEMORY_TEST, 1),
-                                     (gate.GC_RELOCATION_PAGE_CURSOR_MODEL_TEST, 85),
-                                     (gate.IR_BUILDER_CALL9_TEST, 9)):
+                                     (gate.STAGE1_INPUT_INVENTORY_TEST, 1),
+                                     (gate.IR_BUILDER_CALL9_TEST, 9),
+                                     (gate.HOST_FILES[73], 36),
+                                     (gate.HOST_FILES[75], 41),
+                                     (gate.HOST_FILES[84], 13),
+                                     (gate.HOST_FILES[85], 33),
+                                     (gate.HOST_FILES[86], 30)):
         count = 0
         for node in ast.parse((ROOT / filename).read_text()).body:
             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
@@ -159,7 +276,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 for decorator in node.decorator_list:
                     assert isinstance(decorator, ast.Call)
                     assert ast.unparse(decorator.func) == "pytest.mark.parametrize"
-                    cases *= len(ast.literal_eval(decorator.args[1]))
+                    cases *= parameter_case_count(decorator.args[1])
                 count += cases
         assert count == expected_count
     dirty_tree = ast.parse((ROOT / gate.MANAGED_DIRTY_ROWS_TEST).read_text())
@@ -207,12 +324,13 @@ def test_default_command_retains_project_xdist(tmp_path):
         assert len(nodes) == count and all(not node.decorator_list for node in nodes)
     profiles = [node for node in ast.parse((ROOT / gate.ASSEMBLY_PROFILE_TEST).read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
-    assert len(profiles) == 50 and all(not node.decorator_list for node in profiles[:48])
-    assert [node.name for node in profiles[48:]] == [
+    assert len(profiles) == 51 and all(not node.decorator_list for node in profiles[:49])
+    assert profiles[24].name == "test_elf_command_keeps_exact_original_nine_argument_stage1_shape"
+    assert [node.name for node in profiles[49:]] == [
         "test_arm_facts_hook_is_local_restored_and_business_exception_wins",
         "test_facts_pop_edge_requires_unique_raw_parent_and_child_identity",
     ]
-    assert tuple(len(node.decorator_list[0].args[1].elts) for node in profiles[48:]) == (5, 7)
+    assert tuple(len(node.decorator_list[0].args[1].elts) for node in profiles[49:]) == (5, 7)
     for filename, expected_count in ((gate.FACTS_STRUCTURE_TEST, 43),
                                      (gate.FACTS_NATIVE_BOUNDARY_TEST, 10)):
         count = 0
@@ -258,15 +376,54 @@ def test_default_command_retains_project_xdist(tmp_path):
     for path in gate.HOST_CONTRACT_DATA_INPUTS:
         assert input_names.count(path) == 1
         assert gate.sha(ROOT / path) == hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
-    for path in (*gate.HOST_FILES[72:], *gate.HOST_CONTRACT_DATA_INPUTS):
+    model_helper = "tests/python/codegen_body_model.py"
+    assert input_names.count(model_helper) == 1
+    assert gate.sha(ROOT / model_helper) == hashlib.sha256(
+        (ROOT / model_helper).read_bytes(),
+    ).hexdigest()
+    # This shared loader is already covered by the actual broad filters.
+    # Keep both event routes and the planner's full-qualification boundary.
+    event_filters = (
+        push_filters.split("\n  push:", 1)[1],
+        pull_request_filters.split("\npermissions:", 1)[0],
+    )
+    for event in event_filters:
+        patterns = re.findall(r'^      - "([^"]+)"', event, re.MULTILINE)
+        assert "**" in patterns and "tests/**" in patterns
+        assert any(fnmatchcase(model_helper, pattern) for pattern in patterns)
+        assert not any(pattern.startswith("!") and fnmatchcase(model_helper, pattern[1:])
+                       for pattern in patterns)
+    helper_plan = ci_validation_plan.select([("A", model_helper)])
+    assert helper_plan["legacy"] is True
+    assert set(helper_plan["domains"]) == {*ci_validation_plan.LANGUAGES, "shared", "ci-contracts"}
+    assert helper_plan["changes"] == [{
+        "path": model_helper,
+        "reason": "shared, legacy or unclassified: full qualification",
+    }]
+    assert helper_plan["matrix_native_stage1"]["include"] == list(ci_validation_plan.NATIVE_PLATFORMS)
+    for path in (*gate.HOST_FILES[72:85], *gate.HOST_CONTRACT_DATA_INPUTS):
         assert path in input_names
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
+    # The appended host-only module is covered by the same broad event paths.
+    # No workflow edit or successful Stage1 bundle is needed by default-xdist.
+    lambda_test = gate.HOST_FILES[85]
+    assert input_names.count(lambda_test) == 1
+    for event in event_filters:
+        patterns = re.findall(r'^      - "([^"]+)"', event, re.MULTILINE)
+        assert "**" in patterns and "tests/**" in patterns
+        assert any(fnmatchcase(lambda_test, pattern) for pattern in patterns)
+        assert not any(pattern.startswith("!") and fnmatchcase(lambda_test, pattern[1:])
+                       for pattern in patterns)
+    lambda_plan = ci_validation_plan.select([("A", lambda_test)])
+    assert lambda_plan["legacy"] is True
+    assert set(lambda_plan["domains"]) == {*ci_validation_plan.LANGUAGES, "shared", "ci-contracts"}
+    assert lambda_plan["matrix_native_stage1"]["include"] == list(ci_validation_plan.NATIVE_PLATFORMS)
 
     # The default host phase executes these cases, not their native gates.
     for path, expected_count in zip(
         (*gate.TUPLE_OWNED_ROOT_HOST_TESTS, *gate.AARCH64_STACKMAP_RETIREMENT_HOST_TESTS),
-        (54, 30, 9, 76, 39, 31, 17),
+        (11, 30, 9, 76, 54, 35, 23),
     ):
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
@@ -300,17 +457,9 @@ def test_default_command_retains_project_xdist(tmp_path):
                     cases *= len(values.elts)
             count += cases
         assert count == expected_count
-    assert gate.GC_RELOCATION_PAGE_CURSOR_INPUTS == (
-        gate.GC_RELOCATION_PAGE_CURSOR_MODEL_TEST,
-        "pcc/runtime/py/freestanding_gc_relocation_selector.py",
-        "pcc/runtime/py/freestanding_gc_zpage_lifecycle.py",
-    )
-    assert any(isinstance(node, ast.Starred) and isinstance(node.value, ast.Name)
-               and node.value.id == "GC_RELOCATION_PAGE_CURSOR_INPUTS"
-               for node in ast.walk(identity))
-    for path in gate.GC_RELOCATION_PAGE_CURSOR_INPUTS:
-        assert push_filters.count('      - "' + path + '"') == 1
-        assert pull_request_filters.count('      - "' + path + '"') == 1
+    assert input_names.count(gate.STAGE1_INPUT_INVENTORY_TEST) == 1
+    for filters in (push_filters, pull_request_filters):
+        assert filters.count('      - "' + gate.STAGE1_INPUT_INVENTORY_TEST + '"') == 1
     for path in exception_inputs:
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
@@ -332,6 +481,9 @@ def test_default_command_retains_project_xdist(tmp_path):
         "tests/owned_ir_validation.py",
         "tests/python/owned_regression_support.py",
         "tests/python/process_timeout.py",
+        "tests/python/two_root_lifecycle_support.py",
+        "tests/python/two_root_cleanup_slots.ll.in",
+        "tests/python/test_two_root_lifecycle_support.py",
     )
     assert any(isinstance(node, ast.Starred) and isinstance(node.value, ast.Name)
                and node.value.id == "TWO_ROOT_CLEANUP_INPUTS"
@@ -339,7 +491,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     for path in gate.TWO_ROOT_CLEANUP_INPUTS:
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
-    for path, expected_count in zip(gate.TWO_ROOT_CLEANUP_TESTS, (43, 21, 6, 43)):
+    for path, expected_count in zip(gate.TWO_ROOT_CLEANUP_TESTS, (43, 24, 6, 44)):
         module = ast.parse((ROOT / path).read_text())
         constants = {node.targets[0].id: node.value for node in module.body
                      if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -403,7 +555,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert isinstance(values, (ast.List, ast.Tuple))
                 cases *= len(values.elts)
         direct_cases += cases
-    assert direct_cases == gate.HOST_COUNTS[60] == 111
+    assert direct_cases == gate.HOST_COUNTS[60] == 153
     assert gate.CONSUMED_UNSAFE_INPUTS == (
         "tests/python/test_consumed_unsafe_dependency.py",
         "pcc/frontends/python/pipeline_dependency_closure.py",
@@ -458,7 +610,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert ast.unparse(values) in ("tuple(SIGNATURES)", "tuple(SIGNATURES.items())")
                 cases *= len(signatures[0])
         consumed_cases += cases
-    assert consumed_cases == gate.HOST_COUNTS[61] == 177
+    assert consumed_cases == gate.HOST_COUNTS[61] == 232
     assert gate.STACKMAP_BUDGET_INPUTS == (
         'tests/python/test_compact_stackmap_processing_budget.py',
         'tests/python/test_stackmap_host_budget.py',
@@ -502,11 +654,11 @@ def test_default_command_retains_project_xdist(tmp_path):
                            (gate.MACHO_ARCHIVE_SYMBOL_STATE_TEST, 43),
                            (gate.MACHO_SECTION_PLACEMENT_TEST, 41),
                            (gate.MACHO_ARCHIVE_FRAMING_TEST, 46),
-                           (gate.MACHO_WINDOWED_PREPARE_TEST, 42),
+                           (gate.MACHO_WINDOWED_PREPARE_TEST, 43),
                            (gate.MACHO_WINDOWED_PARITY_TEST, 31),
                            (gate.MACHO_SECTION_TARGET_INDEX_TEST, 11),
                            (gate.MACHO_ARCHIVE_RETIREMENT_TEST, 12),
-                           (gate.HOST_FILES[0], 106),
+                           (gate.HOST_FILES[0], 146),
                            (gate.PE_IMAGE_STACKMAP_PARTITION_TEST, 25)):
         count = 0
         module = ast.parse((ROOT / path).read_text())
@@ -621,29 +773,77 @@ def test_integration_selects_one_owner_without_changing_workers(tmp_path):
     for owner in ("pcc0", "pcc1"):
         scope = {"PROCESS_TEST": gate.PROCESS_TEST, "X87_NATIVE_TEST": gate.X87_NATIVE_TEST, "owner": owner}
         exec(compile(ast.Module(body=setup, type_ignores=[]), "<native-node-selection-only>", "exec"), scope)
-        worker = gate.PROCESS_TEST + "::test_size_prior_native_processes_five_collectors[" + owner + "]"
+        worker = gate.PROCESS_TEST + "::test_size_prior_native_processes_single_collector[" + owner + "]"
         expected = ([gate.X87_NATIVE_TEST + "::test_x87_tables_native_five_gc[pcc0]", worker]
                     if owner == "pcc0" else [worker])
         assert scope["nodes"] == expected
         command = gate.pytest_command(tmp_path, expected, integration=True)
         assert command[-len(expected) - 2:] == ["-m", "integration", *expected]
         assert "-n0" not in command and "-o" not in command
-    # One watchdog covers the compile and its ten executions: 400 s
+    # One watchdog covers the compile and both case executions: 400 s
     # (maintainer decision 2026-10-20; was 300 s).
     assert gate.NATIVE_GATE_TIMEOUT_S == 400
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Name) and node.func.id == "run_pytest"]
-    assert len(calls) == 1
-    assert {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords} == {
-        "integration": "True", "timeout": "NATIVE_GATE_TIMEOUT_S",
-    }
+    assert len(calls) == 2
+    for call in calls:
+        assert {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords} == {
+            "integration": "True", "timeout": "NATIVE_GATE_TIMEOUT_S",
+        }
+    abi_setup = next(node for node in function.body if isinstance(node, ast.Assign)
+                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "abi_node")
+    for owner in ("pcc0", "pcc1"):
+        scope = {"RUNTIME_ABI_CHUNK_TEST": gate.RUNTIME_ABI_CHUNK_TEST, "owner": owner}
+        exec(compile(ast.Module(body=[abi_setup], type_ignores=[]), "<abi-node-selection>", "exec"), scope)
+        expected = gate.RUNTIME_ABI_CHUNK_TEST + "::test_large_abi_signature_literals_compile_and_preserve_values[" + owner + "]"
+        assert scope["abi_node"] == expected
+        command = gate.pytest_command(tmp_path, [expected], integration=True)
+        assert command[-3:] == ["-m", "integration", expected]
+
+
+@pytest.mark.parametrize("corruption", (
+    None, "missing", "duplicate-case", "wrong-request", "mixed-child",
+    "boolean-child", "reused-child", "wrong-binary", "wrong-case-output",
+))
+def test_native_prior_verifier_requires_both_real_single_collector_cases(tmp_path, corruption):
+    binary = tmp_path / "prior-worker.out"
+    rows = []
+    for case, attempts in (("width", 3), ("growth", 4)):
+        rows.append({
+            "case": case, "requested_collector": 0, "observed_child_collectors": [0] * attempts,
+            "child_pids": list(range(100, 100 + attempts)),
+            "command": [str(binary), case, str(tmp_path / ("gc0-" + case))],
+            "status": "PASS", "native_execution": True, "returncode": 0,
+            "stdout": "WORKER_SIZE_PRIOR_OK " + case + "\n", "stderr": "",
+        })
+    if corruption is None:
+        gate.verify_native_prior_executions(rows, binary)
+        return
+    if corruption == "missing":
+        rows.pop()
+    elif corruption == "duplicate-case":
+        rows[1] = rows[0]
+    elif corruption == "wrong-request":
+        rows[1]["requested_collector"] = 4
+    elif corruption == "mixed-child":
+        rows[0]["observed_child_collectors"][1] = 2
+    elif corruption == "boolean-child":
+        rows[0]["observed_child_collectors"][1] = False
+    elif corruption == "reused-child":
+        rows[1]["child_pids"][1] = rows[1]["child_pids"][0]
+    elif corruption == "wrong-binary":
+        rows[1]["command"][0] = "/different/binary"
+    elif corruption == "wrong-case-output":
+        rows[1]["stdout"] = rows[0]["stdout"]
+    with pytest.raises(AssertionError):
+        gate.verify_native_prior_executions(rows, binary)
 
 
 @pytest.mark.parametrize(("nodes", "summary"), [
     (["a.py::one"], "6 workers [1 item]"),
     (["a.py::one", "b.py::two"], "6 workers [2 items]"),
 ])
-def test_exact_six_worker_reports_are_required(tmp_path, nodes, summary):
+def test_exact_six_worker_reports_are_required(tmp_path, nodes, summary, monkeypatch):
     put(tmp_path, reports(tmp_path, nodes))
     # Literal xdist output keeps the fixture from repeating a parser spelling bug.
     (tmp_path / "target.stdout").write_text(
@@ -651,6 +851,147 @@ def test_exact_six_worker_reports_are_required(tmp_path, nodes, summary):
     assert gate.verify_pytest(tmp_path, nodes) == nodes
     assert gate.verify_pytest(tmp_path, [node.split("::")[0] for node in nodes],
                               [1] * len(nodes)) == nodes
+
+    # Real xdist workers can interleave their reports. Preserve per-node phase
+    # order and reject a duplicate, foreign ID, reordered phase, failure, or
+    # xfail marker without changing either node inventory or six-worker count.
+    interleaved = reports(tmp_path, nodes)
+    interleaved[2:-1] = sorted(interleaved[2:-1], key=lambda row:
+                            ("setup", "call", "teardown").index(row["when"]))
+    put(tmp_path, interleaved)
+    assert gate.verify_pytest(tmp_path, nodes) == nodes
+    for fault in ("reorder", "duplicate-phase", "foreign-node", "foreign-json-list",
+                  "missing-nodeid", "failed-call", "xfail"):
+        invalid = copy.deepcopy(interleaved)
+        first_setup = next(row for row in invalid if row["event"] == "report"
+                           and row["nodeid"] == nodes[0] and row["when"] == "setup")
+        first_call = next(row for row in invalid if row["event"] == "report"
+                          and row["nodeid"] == nodes[0] and row["when"] == "call")
+        if fault == "reorder":
+            first_setup["when"], first_call["when"] = first_call["when"], first_setup["when"]
+        elif fault == "duplicate-phase": first_call["when"] = "setup"
+        elif fault == "foreign-node": first_call["nodeid"] = "foreign.py::missing"
+        elif fault == "foreign-json-list": first_call["nodeid"] = [nodes[0]]
+        elif fault == "missing-nodeid": del first_call["nodeid"]
+        elif fault == "failed-call": first_call["outcome"] = "failed"
+        elif fault == "xfail": first_call["wasxfail"] = ""
+        put(tmp_path, invalid)
+        with pytest.raises(KeyError if fault == "missing-nodeid" else AssertionError):
+            gate.verify_pytest(tmp_path, nodes)
+
+    from tests import conftest as test_gates
+
+    # Extend this existing execution node, preserving the canonical HOST_COUNTS.
+    declaration = {"platforms": ("linux",), "machines": ("x86_64", "amd64")}
+    source = ast.parse((ROOT / "tests/c/test_self_backend_text_index.py").read_text())
+    native = next(node for node in source.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "test_repeated_suffix_phi_program_executes_with_owned_linker")
+    mark = native.decorator_list[0]
+    assert {kw.arg: ast.literal_eval(kw.value) for kw in mark.keywords} == declaration
+    extra = "a.py::platform_program"
+    universe = nodes + [extra]
+    paths = list(dict.fromkeys(node.split("::")[0] for node in universe))
+    counts = [sum(node.startswith(path + "::") for node in universe) for path in paths]
+
+    def witnessed(target, machine):
+        marker = SimpleNamespace(args=(), kwargs=declaration)
+        item = SimpleNamespace(iter_markers=lambda _name: iter([marker]))
+        with monkeypatch.context() as patch:
+            patch.setattr(test_gates, "_gate_sys", SimpleNamespace(platform=target))
+            patch.setattr(test_gates, "_gate_platform", SimpleNamespace(machine=lambda: machine))
+            blocked = test_gates._pcc_gate_blocked_reason(item) is not None
+        assert blocked == (target != "linux" or machine.lower() not in ("x86_64", "amd64"))
+        selected = nodes + ([] if blocked else [extra + "@owned"])
+        value = reports(tmp_path, selected)
+        value[0].update(collection_witness=True, workers=6, dist="loadgroup",
+                        markexpr="not integration", platform=target, machine=machine.lower(),
+                        keyword="", ignore=[], ignore_glob=[], deselect=[], lf=False,
+                        stepwise=False, stepwise_skip=False, pyargs=False,
+                        noconftest=False, confcutdir="")
+        raw = [{"canonical_nodeid": node, "nodeid": node, "integration": False,
+                "selected": True, "gates": []} for node in nodes]
+        raw.append({"canonical_nodeid": extra, "nodeid": extra if blocked else extra + "@owned",
+                    "integration": False, "selected": not blocked,
+                    "gates": [{"args": [], "kwargs": {key: list(val) for key, val in declaration.items()}}]})
+        # A marker-excluded integration case is outside the ordinary universe,
+        # even when an environmental gate also prevented its selection.
+        raw.append({"canonical_nodeid": "a.py::integration", "nodeid": "a.py::integration",
+                    "integration": True, "selected": False,
+                    "gates": [{"args": [], "kwargs": {"env": "PCC_MISSING_CONTROL"}}]})
+        witness = {"version": 1, "platform": target, "machine": machine.lower(),
+                   "marker": "not integration", "keyword": "", "rows": raw, "selected": selected}
+        value[-1:-1] = [{"event": "collection_witness", "worker": "gw" + str(i),
+                        "witness": copy.deepcopy(witness)} for i in range(6)]
+        return value, selected
+
+    for target, machine in (("linux", "x86_64"), ("linux", "AMD64"),
+                            ("linux", "aarch64"), ("win32", "AMD64"), ("darwin", "arm64")):
+        value, selected = witnessed(target, machine)
+        put(tmp_path, value)
+        assert gate.verify_pytest(tmp_path, paths, counts, collection_witness=True) == selected
+        accounting = json.loads((tmp_path / "collection-accounting.json").read_text())
+        assert accounting["universe_count"] == len(universe)
+        assert accounting["selected_passed_count"] == len(selected)
+        assert [row["nodeid"] for row in accounting["platform_unrun"]] == ([] if extra + "@owned" in selected else [extra])
+        assert all(row["status"] == "UNRUN" for row in accounting["platform_unrun"])
+
+    original, _ = witnessed("linux", "aarch64")
+    for fault in ("missing-witness", "duplicate-worker", "null-witness", "disagreement", "host",
+                  "marker", "keyword", "filter", "wrong-file", "duplicate-node", "missing-node",
+                  "removed-report", "crash", "late-witness", "applicable", "no-gate",
+                  "env", "dep", "unavailable", "probe", "unknown", "args", "mixed-marker",
+                  "integration-selected"):
+        value = copy.deepcopy(original)
+        witnesses = [row for row in value if row["event"] == "collection_witness"]
+        if fault == "missing-witness": value.remove(witnesses[-1])
+        elif fault == "duplicate-worker": witnesses[-1]["worker"] = "gw0"
+        elif fault == "null-witness": witnesses[-1]["witness"] = None
+        elif fault == "disagreement": witnesses[-1]["witness"]["rows"].pop()
+        elif fault == "filter": value[0]["deselect"] = [nodes[0]]
+        elif fault == "removed-report": value.pop(3)
+        elif fault == "crash": value.insert(-1, {"event": "worker_crash"})
+        elif fault == "late-witness": value.append(value.pop(value.index(witnesses[-1])))
+        else:
+            for event in witnesses:
+                witness = event["witness"]
+                row = witness["rows"][len(nodes)]
+                condition = row["gates"][0]
+                if fault == "host": witness["machine"] = "x86_64"
+                elif fault == "marker": witness["marker"] = ""
+                elif fault == "keyword": witness["keyword"] = "selected_only"
+                elif fault == "wrong-file": row["canonical_nodeid"] = row["nodeid"] = "other.py::missing"
+                elif fault == "duplicate-node": witness["rows"].append(copy.deepcopy(row))
+                elif fault == "missing-node": witness["rows"].remove(row)
+                elif fault == "applicable": condition["kwargs"]["machines"] = ["aarch64"]
+                elif fault == "no-gate": row["gates"] = []
+                elif fault == "args": condition["args"] = ["unknown prerequisite"]
+                elif fault == "mixed-marker": row["gates"].append({"args": [], "kwargs": {"env": "MISSING"}})
+                elif fault == "integration-selected": witness["rows"][0]["integration"] = True
+                else: condition["kwargs"][fault] = {"type": "function"} if fault == "probe" else "MISSING"
+        put(tmp_path, value)
+        with pytest.raises(AssertionError):
+            gate.verify_pytest(tmp_path, paths, counts, collection_witness=True)
+
+    # The new path is mandatory only for default-xdist; historical reports
+    # cannot gain a platform waiver by being replayed through the verifier.
+    put(tmp_path, reports(tmp_path, nodes))
+    with pytest.raises((AssertionError, KeyError)):
+        gate.verify_pytest(tmp_path, paths, counts, collection_witness=True)
+    command = gate.pytest_command(tmp_path, paths, collection_witness=True)
+    assert "--pcc-live-collection-witness" in command
+    assert "--pcc-live-collection-witness" not in gate.pytest_command(tmp_path, paths)
+
+    # Exercise the real gate owner for mixed prerequisites and malformed data.
+    monkeypatch.delenv("PCC_MISSING_CONTROL", raising=False)
+    for conditions in ({"env": "PCC_MISSING_CONTROL"},
+                       {**declaration, "env": "PCC_MISSING_CONTROL"},
+                       {"probe": lambda: False}):
+        item = SimpleNamespace(iter_markers=lambda _name: iter([SimpleNamespace(kwargs=conditions)]))
+        assert test_gates._pcc_gate_blocked_reason(item) is not None
+    for allowed in ("linux", (), [None]):
+        item = SimpleNamespace(iter_markers=lambda _name: iter([SimpleNamespace(kwargs={"platforms": allowed})]))
+        with pytest.raises(TypeError, match="nonempty sequence"):
+            test_gates._pcc_gate_blocked_reason(item)
 
 
 @pytest.mark.parametrize("summary", [
@@ -767,6 +1108,23 @@ def _strict_check_body(body, indexed, *, actual=False):
     closure.require_definition(text, symbol, bodies=bodies)
 
 
+def _fused_catch_text(body, *, actual=False):
+    from pcc.frontends.python.fused_protocol_pass import fused_protocol_text
+
+    symbol = 'user_pcc_backend_precise_stackmap__native_record_reads_available' if actual else 'user_test'
+    header = ('define i1 @' + symbol + '()' if actual
+              else 'define ptr @' + symbol + '(ptr %exception, i1 %owned)')
+    text, changed = fused_protocol_text(header + ' {\n' + body + '}\n')
+    return symbol, text, changed
+
+
+def _strict_check_section(text, symbol, indexed):
+    from tests.integration import test_worker_size_prior_closed_world as closure
+
+    bodies = closure._index_definition_bodies(text) if indexed else None
+    closure.require_definition(text, symbol, bodies=bodies)
+
+
 @pytest.mark.parametrize('indexed', (False, True))
 @pytest.mark.parametrize('shape', ('direct', 'rooted', 'quoted', 'anonymous', 'restore-current', 'actual-source-ir'))
 def test_strict_body_accepts_only_catch_class_references(indexed, shape):
@@ -803,6 +1161,68 @@ def test_strict_body_accepts_only_catch_class_references(indexed, shape):
 ''').body[0]
         assert ast.dump(function, include_attributes=False) == ast.dump(expected, include_attributes=False)
     _strict_check_body(body, indexed, actual=shape == 'actual-source-ir')
+    # The local ABI transports the same root address. Include direct,
+    # aliased, quoted, and full historical-body shapes without new CI nodes.
+    local_body = body.replace('pcc_gc_frame_enter', 'pcc_gc_frame_enter_local')
+    local_body = local_body.replace('pcc_gc_frame_leave', 'pcc_gc_frame_leave_local')
+    _strict_check_body(local_body, indexed, actual=shape == 'actual-source-ir')
+    if shape in ('rooted', 'anonymous', 'restore-current', 'actual-source-ir'):
+        # Run the actual production transform on the old transport, including
+        # the byte-pinned historical source IR, rather than hand-authoring an
+        # equivalent-looking replacement. Its dedicated NULL word is in the
+        # owning module section, outside the function body.
+        symbol, fused, changed = _fused_catch_text(local_body, actual=shape == 'actual-source-ir')
+        assert changed and '@.pcc.gc.null.slot = internal constant ptr null' in fused
+        _strict_check_section(fused, symbol, indexed)
+    if shape == 'rooted':
+        # The #658 actual failure is a null comparison on the ROOT ADDRESS,
+        # not a comparison (or other use) of the caught exception CLASS.
+        # Match the exact three production operations and prove the gate still
+        # rejects counterfeit guards, mutable sentinels and escaped aliases.
+        symbol, fused, changed = _fused_catch_text(_STRICT_CATCH_BODY)
+        assert changed
+        guard = '%class.live.pcc.null = icmp eq ptr %class.load, null'
+        select = '%class.live.pcc.slot = select i1 %class.live.pcc.null, ptr @.pcc.gc.null.slot, ptr %class.load'
+        load = '%class.live = load ptr, ptr %class.live.pcc.slot'
+        definition = '@.pcc.gc.null.slot = internal constant ptr null'
+        for old, new in (
+            (definition, ''),
+            (definition, definition + '\n' + definition),
+            (definition, definition + '\n@".pcc.gc.null.slot" = internal constant ptr null'),
+            (definition, definition + '\n@"\\2Epcc.gc.null.slot" = internal constant ptr null'),
+            (definition, '@.pcc.gc.null.slot = internal global ptr null'),
+            (definition, '@.pcc.gc.null.slot = internal constant ptr @other'),
+            (guard, guard.replace('icmp eq', 'icmp ne')),
+            (guard, guard.replace('%class.load', '%class.slot')),
+            (select, select.replace('ptr @.pcc.gc.null.slot, ptr %class.load', 'ptr %class.load, ptr @.pcc.gc.null.slot')),
+            (select, select.replace('%class.live.pcc.null', '%owned')),
+            (select, select.replace('@.pcc.gc.null.slot', '@other')),
+            (load, load.replace('%class.live.pcc.slot', '%class.load')),
+            (select, select + '\n call void @unowned_sink(ptr %class.live.pcc.slot)'),
+            (guard, guard + '\n call void @unowned_flag(i1 %class.live.pcc.null)'),
+            (load, load + '\n call void @unowned_sink(ptr %class.live.pcc.slot)'),
+            (load, load + '\n call void @unowned_flag(i1 %class.live.pcc.null)'),
+            (load, load + '\n call void @unowned_sink(ptr %"class.live.pcc.slot")'),
+            (load, load + '\n call void @unowned_flag(i1 %"\\63lass.live.pcc.null")'),
+            (load, load + '\n call void @py_raise_owned(ptr %class.live)'),
+            (' ret ptr null', ' ret ptr %class.live'),
+        ):
+            assert fused.count(old) == 1, old
+            with pytest.raises(AssertionError):
+                _strict_check_section(fused.replace(old, new), symbol, indexed)
+        for substitute in ('%exc.cls.NotImplementedError.1', '%cleanup.slot'):
+            invalid = fused.replace(guard, guard.replace('%class.load', substitute))
+            invalid = invalid.replace(select, select.replace('%class.load', substitute))
+            with pytest.raises(AssertionError):
+                _strict_check_section(invalid, symbol, indexed)
+        # Exact operation rejected by Windows f238 run 43355964970,
+        # Exact operation rejected by Windows f238 run 43355964970,
+        # job 131897138960. The surrounding reduced body is synthetic.
+        local_body = local_body.replace(
+            'call void (ptr, ptr) @pcc_gc_frame_enter_local(ptr @frame_map, ptr %frame.slot)',
+            'call void (ptr, ptr) @pcc_gc_frame_enter_local(ptr @.pcc.gc.frame.map.1, ptr %except.class.slot.11302.21)',
+        ).replace('%class.slot', '%except.class.slot.11302.21')
+        _strict_check_body(local_body, indexed)
 
 
 @pytest.mark.parametrize('indexed', (False, True))
@@ -860,8 +1280,40 @@ def test_strict_body_rejects_class_construction_or_escape(indexed, shape):
         body = body.replace(' %class.slot = alloca ptr\n', '')
     else:
         body = body.replace(' ret ptr null', additions[shape] + ' ret ptr null')
-    with pytest.raises(AssertionError):
-        _strict_check_body(body, indexed)
+    # Retain every constructor, raise, load/return, alias-escape and cleanup
+    # rejection after admitting only the two exact local bookkeeping calls.
+    local_body = body.replace('pcc_gc_frame_enter', 'pcc_gc_frame_enter_local')
+    local_body = local_body.replace('pcc_gc_frame_leave', 'pcc_gc_frame_leave_local')
+    for candidate in (body, local_body):
+        with pytest.raises(AssertionError):
+            _strict_check_body(candidate, indexed)
+        symbol, fused, changed = _fused_catch_text(candidate)
+        if changed:
+            with pytest.raises(AssertionError):
+                _strict_check_section(fused, symbol, indexed)
+    if shape == 'unparsed-frame-operand':
+        local_catch = _STRICT_CATCH_BODY.replace('pcc_gc_frame_enter', 'pcc_gc_frame_enter_local')
+        local_catch = local_catch.replace('pcc_gc_frame_leave', 'pcc_gc_frame_leave_local')
+        for invalid in (
+            'call void @pcc_gc_frame_enter_local_unknown(ptr @frame_map, ptr %class.slot)',
+            'call void @pcc_gc_frame_leave_local_unknown(ptr %frame.slot)',
+            'call void @pcc_gc_frame_enter_local(ptr %class.live, ptr %class.slot)',
+            'call void @pcc_gc_frame_enter_local(ptr %frame.slot, ptr %class.slot)',
+            'call void @pcc_gc_frame_enter_local(ptr null, ptr %class.slot)',
+            'call void @pcc_gc_frame_enter_local(ptr @frame_map, ptr %class.live)',
+            'call void @pcc_gc_frame_enter_local(ptr @frame_map, ptr %class.slot, ptr null)',
+            'call void @pcc_gc_frame_enter_local(ptr %class.slot)',
+            'call void @pcc_gc_frame_leave_local(ptr %class.live)',
+            'call void @pcc_gc_frame_leave_local(ptr %class.slot, ptr null)',
+            'call void @pcc_gc_frame_leave_local(ptr %cleanup.slot)',
+            '%node = call ptr @pcc_gc_frame_enter_local(ptr @frame_map, ptr %class.slot)',
+            'call i64 @pcc_gc_frame_leave_local(ptr %class.slot)',
+            'call void @unowned_sink(ptr %frame.slot)',
+            '%noncatch = load ptr, ptr %class.slot\n ret ptr %noncatch',
+        ):
+            malformed = local_catch.replace(' ret ptr null', ' ' + invalid + '\n ret ptr null')
+            with pytest.raises(AssertionError):
+                _strict_check_body(malformed, indexed)
 
 
 def load_file(name, path, monkeypatch):
@@ -902,6 +1354,137 @@ def load_platform(monkeypatch):
     watchdog.run = lambda *args, **kwargs: None
     monkeypatch.setitem(sys.modules, "scripts.platform_process_watchdog", watchdog)
     return load_file("prior_platform_bootstrap", ROOT / "scripts/bootstrap_platform.py", monkeypatch)
+
+
+@pytest.mark.parametrize("requested", (None, "0", "1"))
+@pytest.mark.parametrize("inherited", (None, "0", "1"))
+def test_bootstrap_stage1_traceback_survives_chain_setup_without_leaking(
+    tmp_path, monkeypatch, requested, inherited,
+):
+    module = load_file("prior_portable_bootstrap", ROOT / "scripts/bootstrap.py", monkeypatch)
+    control, generic = "PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK", "PCC_DEBUG_WORKER_RERAISE"
+    original = {"KEEP": "unchanged", "PCC_BOOTSTRAP_STAGE_TIMEOUT": "7200",
+                "PCC_WORKER_ADMISSION_LOG": "ambient-stale",
+                "PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG": str(tmp_path / "own-admission.log")}
+    if requested is not None:
+        original[control] = requested
+    if inherited is not None:
+        original[generic] = inherited
+    options = module.Options(original)
+    options.out_dir = tmp_path / "bootstrap"
+    before = dict(original)
+    stages = []
+    monkeypatch.setattr(module, "cache_identity_environment", lambda *_args: None)
+    monkeypatch.setattr(module, "verify_fixed_point", lambda _options: 0)
+
+    def stage(number, output, command, current):
+        selected = module.stage_environment(number, current)
+        expected = "1" if number == 1 and requested == "1" else inherited
+        assert selected.get(generic) == expected
+        assert (generic in selected) == (expected is not None)
+        assert control not in selected and selected["KEEP"] == "unchanged"
+        assert "PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG" not in selected
+        assert selected.get("PCC_WORKER_ADMISSION_LOG") == (str(tmp_path / "own-admission.log") if number == 1 else None)
+        assert current.stage_timeout == 7200
+        assert current.max_tree_rss_bytes == 17179869184
+        stages.append(number)
+
+    monkeypatch.setattr(module, "run_stage", stage)
+    assert module._run_locked_chain(options) == 0
+    assert stages == [1, 2, 3]
+    # _run_locked_chain rewrites options.env through child_env before Stage1.
+    # The independent option must survive that, but never reach barrier/link children.
+    assert control not in options.child_env() and control not in options.env
+    assert options.child_env().get(generic) == inherited
+    assert "PCC_WORKER_ADMISSION_LOG" not in options.child_env()
+    assert "PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG" not in options.child_env()
+    assert original == before
+
+
+@pytest.mark.parametrize("requested", (None, "0", "1"))
+@pytest.mark.parametrize("inherited", (None, "0", "1"))
+@pytest.mark.parametrize("provided_runtime", (False, True))
+def test_platform_traceback_is_stage1_only_through_full_chain(
+    tmp_path, monkeypatch, requested, inherited, provided_runtime,
+):
+    """Mocked orchestration only: synthetic images never compile or execute."""
+    module = load_platform(monkeypatch)
+    from pcc.frontends.python import owned_runtime_build as owner, pipeline_targets
+
+    control, generic = "PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK", "PCC_DEBUG_WORKER_RERAISE"
+    for name, value in ((control, requested), (generic, inherited)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    admission = str(tmp_path / "own-admission.log")
+    monkeypatch.setenv("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", admission)
+    monkeypatch.setenv("PCC_WORKER_ADMISSION_LOG", "ambient-stale")
+    for name in ("PCC_HOST_ASSEMBLY_PROFILE", "PCC_HOST_ELF_STAGE_PROFILE", "PCC_HOST_ARM_BACKEND_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "source_identity", lambda *_args: {"commit": "fixed", "clean_commit": True})
+    monkeypatch.setattr(module, "build_configuration", lambda target: {"target": target})
+    monkeypatch.setattr(module.ci_failed_stage_identity, "capture", lambda *_args: None)
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr(module, "dependency_receipt", lambda _path: {"format": "ELF"})
+
+    def write_runtime(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for suffix in ("", ".provenance.json", ".capi_syms"):
+            Path(str(path) + suffix).write_bytes(b"synthetic runtime fixture")
+
+    archive = tmp_path / "input.a"
+    write_runtime(archive)
+    monkeypatch.setattr(owner, "ensure_target_runtime", lambda *_args, **_kwargs: str(archive))
+    events = []
+
+    def run(command, *, log_path, env, timeout, rss_limit, **_kwargs):
+        assert control not in env
+        assert "PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG" not in env
+        assert rss_limit == 17179869184
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if "pcc.frontends.python.owned_runtime_build" in command:
+            assert not provided_runtime and env.get(generic) == inherited and timeout == 6000
+            assert "PCC_WORKER_ADMISSION_LOG" not in env
+            write_runtime(Path(command[command.index("--output") + 1]))
+            events.append("runtime")
+        elif "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.write_bytes(b"\x7fELFsynthetic-same-image")
+            if str(tmp_path / "pcc/__main__.py") in command:
+                number = int(output.stem.removeprefix("pcc"))
+                expected = "1" if number == 1 and requested == "1" else inherited
+                assert env.get(generic) == expected
+                assert (generic in env) == (expected is not None)
+                assert timeout == (7200 if number == 1 else 6000)
+                assert env.get("PCC_WORKER_ADMISSION_LOG") == (admission if number == 1 else None)
+                events.append("stage" + str(number))
+            else:
+                # This independent native-canary opt-in predates Stage1 tracing.
+                assert env[generic] == "1" and timeout == 6000
+                assert "PCC_WORKER_ADMISSION_LOG" not in env
+                events.append("canary-compile")
+        else:
+            assert env[generic] == "1" and timeout == 60
+            assert "PCC_WORKER_ADMISSION_LOG" not in env
+            log_path.write_text("0\n" + str(2 ** 80 + 42) + "\n")
+            events.append("canary-run")
+        return {"seconds": 1, "peak_tree_rss": 1, "command": command, "log": str(log_path)}
+
+    monkeypatch.setattr(module, "run", run)
+    receipt = module.run_chain(
+        "0", tmp_path / "out", stage_limit=3, lock_held=True,
+        timeout=6000, stage1_timeout=7200, rss_limit=17179869184,
+        runtime_archive=archive if provided_runtime else None,
+    )
+    assert events == ([] if provided_runtime else ["runtime"]) + [
+        "stage1", "canary-compile", "canary-run", "stage2", "canary-compile", "canary-run",
+        "stage3", "canary-compile", "canary-run",
+    ]
+    assert [row["stage"] for row in receipt["stages"]] == [1, 2, 3]
+    assert module.os.environ.get(control) == requested
+    assert module.os.environ.get(generic) == inherited
 
 
 @pytest.mark.parametrize("mismatch", ["source", "codegen", "missing"])
@@ -1075,7 +1658,15 @@ def event(event, phase, task, pid, stamp, indices, size=10):
             + " monotonic_s=" + str(stamp) + " mapping_offset=0\n")
 
 
-def test_metrics_keep_wall_worker_time_retry_and_bytes_separate():
+def test_metrics_keep_wall_worker_time_retry_and_bytes_separate(tmp_path, monkeypatch):
+    # Model the platform text-mode default deterministically on any host.
+    # Keep this coverage in the existing canonical inventory node.
+    write_text = Path.write_text
+    def windows_write_text(path, data, encoding=None, errors=None, newline=None):
+        if newline is None:
+            newline = "\r\n"
+        return write_text(path, data, encoding=encoding, errors=errors, newline=newline)
+    monkeypatch.setattr(Path, "write_text", windows_write_text)
     text = (event("start", "export", 0, 1, 0, [0, 1], 30)
             + event("retire", "export", 0, 1, 1, [0, 1], 30)
             + event("start", "codegen", 0, 2, 1, [0], 10)
@@ -1091,6 +1682,35 @@ def test_metrics_keep_wall_worker_time_retry_and_bytes_separate():
     assert result["source_bytes_total"] == result["source_bytes_complete"] == 30
     assert result["completed_modules"] == result["planned_modules"] == 2
     assert result["events"]["cancel"] == 1 and result["open_attempts"] == 0
+    # Dedicated controller records are not merged/reconstructed from stderr.
+    path = tmp_path / "admission.log"
+    lines = [line + " modules=" + repr(["m" + str(i) for i in
+             ast.literal_eval(line.split(" indices=", 1)[1].split(" inputs=", 1)[0])])
+             + " module_count=" + str(len(ast.literal_eval(line.split(" indices=", 1)[1].split(" inputs=", 1)[0])))
+             + " input_count=6 reservation_bytes=500 available_bytes=1000 peak_bytes=0"
+             + " class_sha256=" + "a" * 64 + " cohort=-1 owner_pid=44 record_seq=" + str(seq) + "\n"
+             for seq, line in enumerate(text.splitlines())]
+    raw = "".join(lines)
+    path.write_bytes(raw.encode("utf-8"))
+    receipt = gate.read_stage1_admission(path, 6)
+    assert receipt["metrics"] == result
+    assert receipt["evidence"]["sha256"] == gate.sha(path)
+    assert receipt["evidence"]["owner_pid"] == 44
+    # Controller evidence is deliberately LF-only, not universal-newline text.
+    path.write_bytes(raw.replace("\n", "\r\n").encode("utf-8"))
+    with pytest.raises(AssertionError, match="truncated dedicated Stage1 admission log"):
+        gate.read_stage1_admission(path, 6)
+    for bad in (raw[len(lines[0]):], "".join(lines[:2] + lines[3:6] + lines[7:]),
+                "".join(lines[:2] + [lines[3], lines[2]] + lines[4:]),
+                raw + lines[0], raw[:-1], "foreign\n" + raw,
+                raw.replace("owner_pid=44", "owner_pid=45", 1),
+                raw.replace("modules=['m0', 'm1']", "modules=['m1', 'm0']", 1)):
+        path.write_bytes(bad.encode("utf-8"))
+        with pytest.raises((AssertionError, ValueError, KeyError)):
+            gate.read_stage1_admission(path, 6)
+    path.unlink()
+    with pytest.raises((AssertionError, OSError)):
+        gate.read_stage1_admission(path, 6)
 
 
 def test_partial_metrics_never_count_unfinished_worker_or_source_as_complete():
@@ -1189,6 +1809,13 @@ def test_mapping_pages_preserve_all_modules_and_count_scalars_once():
     assert result["worker_seconds"] == 3
     with pytest.raises(AssertionError):
         gate.admission_metrics(text.replace("mapping_offset=16", "mapping_offset=17", 1), 3)
+    dedicated = "".join(line + " input_count=6 reservation_bytes=500 available_bytes=1000 peak_bytes=0"
+                        + " class_sha256=" + "a" * 64 + " cohort=-1 owner_pid=44 record_seq=" + str(seq) + "\n"
+                        for seq, line in enumerate(text.splitlines()))
+    assert gate.admission_metrics(dedicated, 3, dedicated=True) == result
+    with pytest.raises(AssertionError):
+        gate.admission_metrics(dedicated.replace("mapping_offset=16", "mapping_offset=17", 1), 3, dedicated=True)
+
 
 
 
@@ -1214,18 +1841,108 @@ def workflow_job(text, name):
     return match.group(1)
 
 
+def workflow_path_selected(path, patterns):
+    """The workflow's literal/*/** subset of ordered GitHub path filters."""
+    selected = False
+    for pattern in patterns:
+        excluded = pattern.startswith("!")
+        pattern = pattern[1:] if excluded else pattern
+        # Fail closed when the workflow adds syntax this contract cannot model.
+        assert pattern and not any(char in pattern for char in "![]?+\\"), pattern
+        parts = re.split(r"(\*\*/|\*\*|\*)", pattern)
+        expression = "".join({"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(
+            part, re.escape(part),
+        ) for part in parts)
+        if re.fullmatch(expression, path):
+            selected = not excluded
+    return selected
+
+
+def assert_workflow_paths_cover(text, paths):
+    """Bind every input to both real event routes, not duplicate YAML text."""
+    triggers = re.findall(r"(?ms)^on:\n(.*?)(?=^[^ #\n]|\Z)", text)
+    assert len(triggers) == 1
+    for event in ("push", "pull_request"):
+        header = triggers[0]
+        assert len(re.findall(r"(?m)^  " + event + r":$", header)) == 1, event
+        body = workflow_job(header, event)
+        # Preserve master pushes and unrestricted PR branches. Path coverage
+        # cannot compensate for a disabled event or an added branch/type gate,
+        # including a quoted YAML key. Every noncomment body line is consumed.
+        prefix = ("    branches: [master]\n" if event == "push" else "") + "    paths:\n"
+        assert body.startswith(prefix), event
+        entries = body[len(prefix):]
+        patterns = []
+        for line in entries.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            match = re.fullmatch(r'      - "([^"\\]+)"(?:\s+#.*)?', line)
+            assert match is not None, (event, line)
+            patterns.append(match.group(1))
+        assert patterns and any(not pattern.startswith("!") for pattern in patterns), event
+        for path in paths:
+            assert workflow_path_selected(path, patterns), (event, path)
+
+
+def workflow_native_platforms(body, *, legacy):
+    assert 'matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_native_stage1) }}' in body
+    path = 'pcc/runtime/py/owner.py' if legacy else 'pcc/frontends/cpp/parser.py'
+    plan = ci_validation_plan.select([('M', path)])
+    assert plan['legacy'] is legacy and plan['native_stage1']
+    return plan['matrix_native_stage1']['include']
+
+
 def assert_workflow_marker_permissions(text):
-    # Only the same-run artifact consumer declares permissions. Do not expose
-    # its read scope globally or add any permission to the original producers.
-    assert re.findall(r"(?m)^\s*permissions:[^\n]*", text) == ["    permissions:"]
-    marker = workflow_job(text, "pytest-markers")
-    permission_block = re.search(r"(?m)^    permissions:\n((?:      [^\n]*\n)+)", marker)
-    assert permission_block is not None
-    assert permission_block.group(1) == "      contents: read\n      actions: read\n"
+    # Global scope and A/B request qualification are contents-read only. The
+    # planner, four same-run consumers and explicit A/B receipt reader add
+    # Actions read; no original producer gains permissions.
+    global_block = re.search(r"(?m)^permissions:\n((?:  [^\n]*\n)+)", text)
+    assert global_block is not None and global_block.group(1) == "  contents: read\n"
+    expected = {
+        "validation-plan": "      contents: read\n      actions: read\n",
+        "shared-source-validation": "      contents: read\n      actions: read\n",
+        "source-platform-native-validation": "      contents: read\n      actions: read\n",
+        "source-platform-coverage": "      contents: read\n      actions: read\n",
+        "numpy-private-config-frontier": "      contents: read\n      actions: read\n",
+        "pytest-markers": "      contents: read\n      actions: read\n",
+        "pcc-ab-qualification": "      contents: read\n",
+        "pcc-compile-ab": "      contents: read\n      actions: read\n",
+    }
+    assert len(re.findall(r"(?m)^\s*permissions:[^\n]*", text)) == len(expected) + 1
+    for name, permissions in expected.items():
+        body = workflow_job(text, name)
+        permission_block = re.search(r"(?m)^    permissions:\n((?:      [^\n]*\n)+)", body)
+        assert permission_block is not None
+        assert permission_block.group(1) == permissions
+
+
+def assert_workflow_optional_ab_controls(text):
+    dispatch = workflow_job(text.split("\nconcurrency:\n", 1)[0], "workflow_dispatch")
+    inputs = dispatch.split("      performance_ab:\n", 1)[1]
+    option = re.split(r"(?m)^      [A-Za-z0-9_-]+:", inputs, maxsplit=1)[0]
+    assert re.findall(r"(?m)^        type: (.+)$", option) == ["boolean"]
+    assert re.findall(r"(?m)^        default: (.+)$", option) == ["false"]
+    expected = {
+        "pcc-ab-qualification": "${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab }}",
+        "pcc-compile-ab": "${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab && needs.pcc-ab-qualification.result == 'success' }}",
+    }
+    for name, condition in expected.items():
+        body = workflow_job(text, name)
+        assert re.findall(r"(?m)^    if: (.+)$", body) == [condition]
+
 
 
 def assert_workflow_job_budgets(text):
     expected = {
+        "validation-plan": 5,
+        "source-validation": 15,
+        "shared-source-validation": 15,
+        "source-platform-validation": 15,
+        "source-platform-native-validation": 15,
+        "source-platform-coverage": 15,
+        "numpy-source-frontier": 5,
+        "numpy-private-config-frontier": 5,
+        "orjson-source-frontier": 5,
         "ci-plan": 5,
         "macos-pcc0-regressions": 25,
         "macos-pcc0-float-doc-regressions": 25,
@@ -1235,6 +1952,9 @@ def assert_workflow_job_budgets(text):
         "other-platform-native-wheel": 360,
         "pcc1-package-parity": 200,
         "pytest-markers": 60,
+        "cpp17": 15,
+        "pcc-ab-qualification": 5,
+        "pcc-compile-ab": 200,
     }
     jobs = text.split("\njobs:\n", 1)[1]
     assert re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs) == list(expected)
@@ -1257,11 +1977,18 @@ def test_x86_jump_threading_uses_existing_three_platform_host_gate():
         assert paths.count(jump_test) == 1, event
 
     other = workflow_job(workflow, "other-platform-native-wheel")
-    for platform in ("linux-x86_64", "linux-aarch64", "windows-x86_64"):
-        assert other.count("- { platform: " + platform + ",") == 1
+    assert workflow_native_platforms(other, legacy=True) == [
+        {"platform": "linux-x86_64", "runner": "ubuntu-24.04", "docker_platform": "linux/amd64"},
+        {"platform": "linux-aarch64", "runner": "ubuntu-24.04-arm", "docker_platform": "linux/arm64"},
+        {"platform": "windows-x86_64", "runner": "windows-2022"},
+    ]
+    assert workflow_native_platforms(other, legacy=False) == workflow_native_platforms(other, legacy=True)[:1]
     step_name = "Verify host Stage2 export-retention, AArch64 call-emission, and ELF assembly contracts"
     step = other.split("      - name: " + step_name + "\n", 1)[1].split("      - name:", 1)[0]
-    assert not re.search(r"(?m)^        if:", step)
+    expression = re.search(r"(?m)^        if: \$\{\{ (.+) \}\}$", step).group(1)
+    for legacy in (False, True):
+        rendered = expression.replace("needs.validation-plan.outputs.legacy", repr(str(legacy).lower()))
+        assert eval(rendered, {"__builtins__": {}}, {}) is legacy
     command = step.split("        run: ", 1)[1].split("\n", 1)[0]
     unconditional = command.split(" ${{", 1)[0].split()
     assert unconditional[:9] == [
@@ -1270,10 +1997,43 @@ def test_x86_jump_threading_uses_existing_three_platform_host_gate():
     assert unconditional.count(jump_test) == 1
     assert not any(part.startswith(jump_test + "::") for part in command.split())
     assert not any(option in step for option in ("-n0", "--noconftest", "addopts=", "--dist="))
-    assert other.index(step_name) < other.index("Build Stage1 and run the five-collector native canary")
+    assert other.index(step_name) < other.index("Build Stage1 for the single collector")
 
 
 def test_workflow_starts_stage1_without_independent_validation_dependencies():
+    # Keep these controls in the existing host node, without inflating or
+    # shrinking its fixed inventory. A future input need not be listed literally.
+    control = "tests/python/test_future_contract.py"
+
+    def workflow(push, pull_request):
+        return ("on:\n  push:\n    branches: [master]\n    paths:\n"
+                + "".join('      - "' + pattern + '"\n' for pattern in push)
+                + "  pull_request:\n    paths:\n"
+                + "".join('      - "' + pattern + '"\n' for pattern in pull_request))
+
+    for patterns in ([control], ["**"], ["tests/**"], ["**/test_*.py"],
+                     ["tests/**", "!tests/python/**", control]):
+        assert_workflow_paths_cover(workflow(patterns, patterns), [control])
+    assert workflow_path_selected("test_root.py", ["**/test_*.py"])
+    assert workflow_path_selected("tests/test_direct.py", ["tests/*.py"])
+    for patterns in ([], ["pcc/**"], ["tests/*.py"], ["Tests/**"],
+                     ["**", "!tests/**"], [control, "!" + control]):
+        for push, pull_request in ((patterns, ["**"]), (["**"], patterns)):
+            with pytest.raises(AssertionError):
+                assert_workflow_paths_cover(workflow(push, pull_request), [control])
+    complete = workflow(["**"], ["**"])
+    for broken in (complete.replace("  push:", "  ignored_push:"),
+                   complete.replace("  pull_request:", "  ignored_pull_request:"),
+                   complete.replace("branches: [master]", "branches: [other]"),
+                   complete.replace("  pull_request:\n", "  pull_request:\n    branches: [other]\n"),
+                   complete.replace("  pull_request:\n", '  pull_request:\n    "branches": [other]\n'),
+                   complete.replace("  pull_request:\n", '  pull_request:\n    "types": [closed]\n'),
+                   complete.replace("    paths:\n", "    paths-ignore:\n", 1),
+                   complete.replace('      - "**"', '      - "[t]ests/**"', 1),
+                   "on:\n  workflow_dispatch:\njobs:\n" + complete.split("on:\n", 1)[1]):
+        with pytest.raises(AssertionError):
+            assert_workflow_paths_cover(broken, [control])
+
     text = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
     consumer = "tests/python/test_x86_64_windows_packed_stackmaps.py"
     helper = "tests/python/test_direct_indexed_worker_validation.py"
@@ -1333,10 +2093,11 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     assert '@pytest.mark.pcc_gate(probe=lambda: sys.platform == "win32")' in budget_test
     assert "test_real_windows_direct_root_guard_admits_and_wrapper_does_not" in budget_test
     assert "No compiler, runtime build or native pcc" in budget_test
-    for path in (*gate.HOST_FILES, "tests/fixtures/native/worker_size_priors.py",
-                 "scripts/ci_worker_size_prior_gate.py", "conftest.py", "uv.lock", ".python-version",
-                 "tests/python/test_worker_resource_publication.py"):
-        assert text.count('      - "' + path + '"') == 2, path
+    assert_workflow_paths_cover(text, (
+        *gate.HOST_FILES, "tests/fixtures/native/worker_size_priors.py",
+        "scripts/ci_worker_size_prior_gate.py", "conftest.py", "uv.lock", ".python-version",
+        "tests/python/test_worker_resource_publication.py",
+    ))
     other = workflow_job(text, "other-platform-native-wheel")
     mac = workflow_job(text, "pcc1-package-parity")
     preflight = workflow_job(text, "worker-prior-preflight")
@@ -1364,7 +2125,8 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         "pcc/frontends/python/pipeline_import_scan.py",
     )
     assert "timeout-minutes: 360" in other and "timeout-minutes: 200" in mac
-    assert other.count("- { platform:") == 3
+    assert len(workflow_native_platforms(other, legacy=True)) == 3
+    assert len(workflow_native_platforms(other, legacy=False)) == 1
     assert "uv sync --frozen --dev\n" in other
     assert "uv sync --frozen --dev\n" in mac
     for body in (other, mac):
@@ -1374,9 +2136,9 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         assert body.index("--phase stage1") < body.index("--phase pcc1")
         assert body.count("--phase stage1") == body.count("--phase pcc1") == 1
         assert "build/worker-prior-gate/**/*.json" in body
-        assert "needs:" not in body and "actions/download-artifact" not in body
+        assert has_only_validation_plan_dependency(body) and "actions/download-artifact" not in body
     for body in (preflight, publication):
-        assert "needs:" not in body and "actions/download-artifact" not in body
+        assert has_only_validation_plan_dependency(body) and "actions/download-artifact" not in body
         assert "--phase stage1" not in body and "--phase pcc1" not in body
     assert "fail-fast: false" in preflight
     assert "timeout-minutes: 190" in preflight
@@ -1397,13 +2159,66 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     assert "if: always()" in preflight
     assert "name: bootstrap-${{ matrix.platform }}" in other
     assert "name: bootstrap-macos-arm64" in mac
-    assert "continue-on-error:" not in text and "max-parallel:" not in text
+    def require_fail_closed_error_policy(workflow):
+        # Only aggregate evidence downloads may fail before reconciliation.
+        # Test execution and the final coverage verdict must still fail closed.
+        assert "max-parallel:" not in workflow
+        before, coverage = workflow.split("\n  source-platform-coverage:\n", 1)
+        coverage, after = coverage.split("\n  numpy-source-frontier:\n", 1)
+        assert "continue-on-error:" not in before + after
+        allowed = {
+            "Download authoritative exact-source plan",
+            "Download every source producer without merging directories",
+        }
+        steps = re.split(r"(?m)^      - name: ", coverage)
+        assert "continue-on-error:" not in steps[0]
+        downloads = set()
+        verdict = None
+        for step in steps[1:]:
+            name = step.splitlines()[0]
+            if "continue-on-error:" in step:
+                assert name in allowed and name not in downloads
+                assert step.count("continue-on-error:") == 1
+                assert "\n        continue-on-error: true\n" in step
+                assert "\n        uses: actions/download-artifact@v7\n" in step
+                assert not re.search(r"(?m)^        run:", step)
+                downloads.add(name)
+            if name == "Fail closed on unresolved source-platform coverage":
+                assert verdict is None
+                verdict = step
+        assert downloads == allowed
+        assert verdict == (
+            "Fail closed on unresolved source-platform coverage\n"
+            "        if: always()\n"
+            "        run: python scripts/ci_validation_coverage.py "
+            '--plan "$RUNNER_TEMP/source-coverage-plan/validation-plan.json" '
+            '--artifacts "$RUNNER_TEMP/source-coverage-artifacts" '
+            '--out "$RUNNER_TEMP/source-coverage.json"\n'
+        )
+
+    require_fail_closed_error_policy(text)
+    # Keep negative controls in this existing node: no host-census drift.
+    for invalid in (
+        text.replace("\n  source-platform-coverage:\n", "\n  source-platform-coverage:\n    continue-on-error: true\n"),
+        text.replace("      - name: Fail closed on unresolved source-platform coverage\n",
+                     "      - name: Fail closed on unresolved source-platform coverage\n        continue-on-error: true\n"),
+        text.replace("      - name: Download authoritative exact-source plan\n",
+                     "      - name: Download authoritative exact-source plan\n        run: false\n"),
+        text.replace("        run: python scripts/ci_validation_coverage.py ",
+                     "        run: python scripts/not_the_coverage_gate.py "),
+        text.replace('--out "$RUNNER_TEMP/source-coverage.json"\n',
+                     '--out "$RUNNER_TEMP/source-coverage.json" || true\n'),
+    ):
+        with pytest.raises(AssertionError):
+            require_fail_closed_error_policy(invalid)
     header, jobs = text.split("\njobs:\n", 1)
     assert text.count("concurrency:") == 1 and "concurrency:" not in jobs
     concurrency = header.split("\nconcurrency:\n", 1)[1].strip("\n")
     assert concurrency == (
-        "  group: ${{ github.workflow }}-${{ github.event_name }}-"
-        "${{ github.event_name == 'push' && github.run_attempt == 1 && github.ref "
+        "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' "
+        "&& inputs.performance_ab && 'push' || github.event_name }}-"
+        "${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/master' "
+        "|| github.event_name == 'push' && github.run_attempt == 1 && github.ref "
         "|| format('{0}-{1}', github.run_id, github.run_attempt) }}\n"
         "  cancel-in-progress: false\n"
         "  queue: max"
@@ -1411,7 +2226,9 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     group = concurrency.splitlines()[0].removeprefix("  group: ")
     cancel = concurrency.splitlines()[1].removeprefix("  cancel-in-progress: ")
     queue = concurrency.splitlines()[2].removeprefix("  queue: ")
-    # Retain one active run and up to 100 pending in each unchanged group.
+    # Ordinary events retain their groups. Explicit A/B dispatches share the
+    # initial push group so they cannot compete with its performance owners.
+    # Retain one active run and up to 100 pending in each selected group.
     # GitHub orders arrivals at the group, not commits, and can cancel overflow.
     assert queue == "max"
     base = dict(workflow="gate", event_name="push", ref="refs/heads/master",
@@ -1428,6 +2245,14 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
          "gate-workflow_dispatch-102-1", False),
         ({"event_name": "workflow_dispatch", "run_attempt": "2"},
          "gate-workflow_dispatch-101-2", False),
+        ({"event_name": "workflow_dispatch", "ref": "refs/heads/topic"},
+         "gate-workflow_dispatch-101-1", False),
+        ({"event_name": "workflow_dispatch", "ref": "refs/heads/ci-ab/scanner/b" + "b" * 40 + "-r123-a2/c" + "c" * 40},
+         "gate-workflow_dispatch-101-1", False),
+        ({"event_name": "workflow_dispatch", "ref": "refs/heads/ci-ab/scanner/b" + "b" * 40 + "-r123-a2/c" + "c" * 40,
+          "run_attempt": "3"}, "gate-workflow_dispatch-101-3", False),
+        ({"event_name": "workflow_dispatch", "workflow": "other"},
+         "other-workflow_dispatch-101-1", False),
         ({"event_name": "pull_request", "ref": "refs/pull/7/merge"},
          "gate-pull_request-101-1", False),
         ({"event_name": "pull_request", "ref": "refs/pull/7/merge", "run_id": "102"},
@@ -1440,25 +2265,52 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         # Evaluate only the exact source expressions locked above, not a scheduler.
         github.run_attempt = int(github.run_attempt)
         for full_chain in (False, True):
-            context = dict(github=github, inputs=SimpleNamespace(full_chain=full_chain),
-                           format=str.format)
+            for performance_ab in (False, True):
+                context = dict(github=github,
+                               inputs=SimpleNamespace(full_chain=full_chain,
+                                                      performance_ab=performance_ab),
+                               format=str.format)
 
-            def evaluate(expression):
-                return eval(expression.replace("&&", "and").replace("||", "or"),
-                            {"__builtins__": {}}, context)
+                def evaluate(expression):
+                    return eval(expression.replace("&&", "and").replace("||", "or"),
+                                {"__builtins__": {}}, context)
 
-            actual_group = re.sub(r"\$\{\{ (.*?) \}\}",
-                                  lambda match: str(evaluate(match.group(1))), group)
-            assert actual_group == expected_group
-            assert json.loads(cancel) is expected_cancel
+                actual_group = re.sub(r"\$\{\{ (.*?) \}\}",
+                                      lambda match: str(evaluate(match.group(1))), group)
+                selected_group = expected_group
+                if github.event_name == "workflow_dispatch" and performance_ab:
+                    selected_group = f"{github.workflow}-push-refs/heads/master"
+                assert actual_group == selected_group
+                assert json.loads(cancel) is expected_cancel
     for name in ("macos-pcc0-regressions", "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split"):
         body = workflow_job(text, name)
         assert "timeout-minutes: 25" in body and "scripts/ci_macos_regression_gate.py" in body
-        assert "ci_worker_size_prior_gate.py" not in body and "needs:" not in body
+        assert "ci_worker_size_prior_gate.py" not in body and has_only_validation_plan_dependency(body)
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in mac
     assert 'PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES: "4294967296"' in mac
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in mac
     assert 'PCC_BOOTSTRAP_HOST_MEMORY_RESERVE_BYTES: "536870912"' in mac
+    assert_workflow_optional_ab_controls(text)
+    option = text.split("      performance_ab:\n", 1)[1].split("      ab_baseline_sha:\n", 1)[0]
+    for before, after in (("type: boolean", "type: string"), ("default: false", "default: true")):
+        assert before in option
+        with pytest.raises(AssertionError):
+            assert_workflow_optional_ab_controls(text.replace(option, option.replace(before, after), 1))
+    for name in ("pcc-ab-qualification", "pcc-compile-ab"):
+        body = workflow_job(text, name)
+        for before, after in (
+            ("github.event_name == 'workflow_dispatch'", "github.event_name == 'push'"),
+            (" && inputs.performance_ab", ""),
+            ("!cancelled() && ", ""),
+        ):
+            assert before in body
+            with pytest.raises(AssertionError):
+                assert_workflow_optional_ab_controls(text.replace(body, body.replace(before, after), 1))
+    body = workflow_job(text, "pcc-compile-ab")
+    changed = body.replace(" && needs.pcc-ab-qualification.result == 'success'", "")
+    assert changed != body
+    with pytest.raises(AssertionError):
+        assert_workflow_optional_ab_controls(text.replace(body, changed, 1))
     assert_workflow_marker_permissions(text)
     # Keep these negative controls in the existing node: HOST_COUNTS is an
     # exact execution inventory, not a reason to drop the rejection checks.
@@ -1468,25 +2320,30 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         ("      actions: read\n", "      actions: read\n      id-token: write\n"),
         ("\njobs:\n", "\npermissions: read-all\n\njobs:\n"),
         ("  ci-plan:\n", "  ci-plan:\n    permissions: read-all\n"),
+        ("  source-validation:\n", "  source-validation:\n    permissions: read-all\n"),
         ("  other-platform-native-wheel:\n", "  other-platform-native-wheel:\n    permissions: read-all\n"),
     ):
-        assert text.count(before) == 1
-        with pytest.raises(AssertionError):
-            assert_workflow_marker_permissions(text.replace(before, after, 1))
-    # A push qualifies Stage1 plus the five-collector canary; the full
+        assert text.count(before) >= 1
+        # Check every occurrence: each read-only owner is a hard boundary.
+        for index in range(text.count(before)):
+            prefix, suffix = text.split(before, index + 1)[:-1], text.split(before, index + 1)[-1]
+            mutated = before.join(prefix) + after + suffix
+            with pytest.raises(AssertionError):
+                assert_workflow_marker_permissions(mutated)
+    # A push qualifies Stage1 plus the single-collector canary; the full
     # Stage2/Stage3 chain is a manual dispatch input, never a soft failure.
     assert "full_chain:" in text and "type: boolean" in text
     assert "--phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}" in other
 
 
-def test_other_platform_entry_runs_the_five_gc_matrix_once(tmp_path, monkeypatch):
+def test_other_platform_entry_runs_one_collector_and_real_finalization_gate(tmp_path, monkeypatch):
     tree = ast.parse((ROOT / "scripts/ci_worker_size_prior_gate.py").read_text())
     commands = [node for node in ast.walk(tree) if isinstance(node, ast.List)
                 and any(isinstance(item, ast.Constant) and item.value == "scripts/bootstrap_platform.py" for item in node.elts)]
     assert len(commands) == 1
     elements = commands[0].elts
     constants = [item.value for item in elements if isinstance(item, ast.Constant)]
-    assert constants[:4] == ["scripts/bootstrap_platform.py", "--gc", "all", "--stage"]
+    assert constants[:4] == ["scripts/bootstrap_platform.py", "--gc", "0", "--stage"]
     stage = elements[[getattr(item, "value", None) for item in elements].index("--stage") + 1]
     assert isinstance(stage, ast.Name) and stage.id == "stage_limit"
     assert "--runtime-archive" in constants and "17179869184" in constants
@@ -1498,9 +2355,10 @@ def test_other_platform_entry_runs_the_five_gc_matrix_once(tmp_path, monkeypatch
     # independent native regression must not rebuild or require pcc1 success.
     workflow = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
     other = workflow_job(workflow, "other-platform-native-wheel")
-    name = "Verify GC4 relocation with one mutator in the admitted threaded runtime"
+    name = "Verify collector cross-thread finalization in the admitted runtime"
     step = other.split("      - name: " + name + "\n", 1)[1].split("      - name:", 1)[0]
-    assert "!cancelled() && startsWith(matrix.platform, 'linux-')" in step
+    assert "!cancelled()" in step and "startsWith(matrix.platform, 'linux-')" in step
+    assert "needs.validation-plan.outputs.legacy == 'true'" in step
     assert "steps.platform_runtime.outputs.ready == 'true'" in step
     assert "timeout-minutes: 6" in step
     assert "shell: uv run --frozen --no-sync python {0}" in step
@@ -1514,9 +2372,9 @@ def test_other_platform_entry_runs_the_five_gc_matrix_once(tmp_path, monkeypatch
     assert other.index("id: platform_runtime") < other.index(name) < other.index("--phase pcc1")
     assert "build/worker-prior-gate/**/*.json" in other
     assert "build/worker-prior-gate/**/*.xml" in other
-    probe_path = "tests/python/test_gc_relocation_sweep_verdict.py"
+    probe_path = "tests/python/test_gc0_cross_thread_last_drop.py"
     assert workflow.count('      - "' + probe_path + '"') == 2
-    node = probe_path + "::test_relocation_copy_clears_stale_sweep_verdict_backend4_single_mutator"
+    node = probe_path + "::test_gc0_cross_thread_last_drop_native[pcc0]"
     import textwrap
 
     calls = []
@@ -1525,82 +2383,32 @@ def test_other_platform_entry_runs_the_five_gc_matrix_once(tmp_path, monkeypatch
     # Execute only the workflow wrapper with a mocked runner. No compiler,
     # runtime admission, subprocess or native program runs in this host test.
     exec(compile(textwrap.dedent(step.split("        run: |\n", 1)[1]),
-                 "<gc4 single-mutator workflow>", "exec"), {})
+                 "<single-collector finalization workflow>", "exec"), {})
     args, kwargs = calls.pop()
     assert not calls
-    assert args[:3] == (Path("build/worker-prior-gate"), "gc4-single-mutator-relocation", [node])
+    assert args[:3] == (Path("build/worker-prior-gate"), "collector-cross-thread-finalization", [node])
     assert args[3]["PCC_RUNTIME_ARCHIVE"] == "/admitted/libpy_runtime_pcc_py.a"
     assert kwargs == {"integration": True, "timeout": 300}
     command = gate.pytest_command(tmp_path, [node], integration=True)
     assert command[-3:] == ["-m", "integration", node]
     assert not any(argument in ("-n", "-n0", "--dist", "-o", "--override-ini") for argument in command)
 
-    from tests.python import test_gc_relocation_sweep_verdict as probe
+    from tests.python import test_gc0_cross_thread_last_drop as probe
 
-    probe_tree = ast.parse((ROOT / probe_path).read_text())
-    single = next(item for item in probe_tree.body if isinstance(item, ast.FunctionDef)
-                  and item.name == node.split("::")[1])
-    assert [ast.unparse(mark) for mark in single.decorator_list] == ["pytest.mark.integration"]
-    run_calls = []
-    with monkeypatch.context() as scoped:
-        scoped.setattr(probe, "_run_probe", lambda *args, **kwargs: run_calls.append((args, kwargs)))
-        probe.test_relocation_copy_clears_stale_sweep_verdict_backend4(tmp_path, "pcc_python")
-        probe.test_relocation_copy_clears_stale_sweep_verdict_backend4_single_mutator(tmp_path)
-    assert run_calls == [
-        ((tmp_path, "pcc_python"), {}),
-        ((tmp_path, "pcc_python_single_mutator"), {}),
-    ]
-    archive = tmp_path / "libpy_runtime_pcc_py.a"
-    archive.write_bytes(b"host-test placeholder, never a native runtime")
-    Path(str(archive) + ".capi_syms").write_text("host-test inventory")
-    monkeypatch.setattr(probe, "admitted_runtime", lambda: archive)
-    linked = []
-
-    def fake_link(source, output, **kwargs):
-        linked.append(source.read_text())
-        output.write_bytes(b"host-test placeholder, never a native binary")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(probe, "link_c_harness", fake_link)
-    kinds = ("pcc_python", "pcc_python_single_mutator")
-    for kind in kinds:
-        manifest = {"target_triple": "host-test-only", "members": [
-            {"runtime_build_config": {"threads": True, "refcount": "atomic"}},
-        ]}
-        Path(str(archive) + ".provenance.json").write_text(json.dumps(manifest))
-        executable = probe._compile_probe(tmp_path, kind, 4)
-        receipt = json.loads(executable.with_suffix(".identity.json").read_text())
-        assert receipt["runtime_config"] == {"threads": True, "refcount": "atomic"}
-        assert receipt["compiler"] == "host-pcc0" and receipt["runtime_provisioning"] is False
-        assert set(receipt["runtime_hashes"]) == {"", ".provenance.json", ".capi_syms"}
-        manifest["members"][0]["runtime_build_config"]["threads"] = False
-        Path(str(archive) + ".provenance.json").write_text(json.dumps(manifest))
-        with pytest.raises(AssertionError):
-            probe._compile_probe(tmp_path, "wrong-threads", 4)
-        manifest["members"][0]["runtime_build_config"]["threads"] = True
-        manifest["members"][0]["runtime_build_config"]["refcount"] = "plain"
-        Path(str(archive) + ".provenance.json").write_text(json.dumps(manifest))
-        with pytest.raises(AssertionError):
-            probe._compile_probe(tmp_path, "wrong-refcount", 4)
-    assert linked == [
-        probe.PROBE_SOURCE.replace("@BACKEND@", "4")
-        .replace("@EXPECTED_THREADS@", "1")
-        .replace("@EXPECTED_REFCOUNT_STRATEGY@", "PCC_REFCOUNT_STRATEGY_ATOMIC")
-        for _ in kinds
-    ]
-    for source in linked:
-        assert "if (pcc_threads_enabled() != 1) return 6;" in source
-        assert "if (pcc_refcount_strategy() != PCC_REFCOUNT_STRATEGY_ATOMIC) return 1;" in source
-    assert linked[0].split("    if (pcc_gc_set_backend(backend)", 1)[1] == (
-        linked[1].split("    if (pcc_gc_set_backend(backend)", 1)[1]
-    )
+    assert any(mark.name == "integration"
+               for mark in probe.test_gc0_cross_thread_last_drop_native.pytestmark)
+    owner = other.split("      - name: Build Stage1 for the single collector\n", 1)[1].split("      - name:", 1)[0]
+    assert "if: ${{ !cancelled() && steps.native_dependencies.outcome == 'success' }}" in owner
+    assert "continue-on-error" not in other
+    assert "steps.collector_finalization.outcome == 'success'" in other
+    assert "steps.gc4_relocation" not in other
 
 
 def test_stage1_extension_preserves_other_job_budgets_and_hosted_ceiling():
     text = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
     job_minutes = assert_workflow_job_budgets(text)
     assert max(job_minutes.values()) <= 360
-    # Every original producer and both added jobs retain their exact cap.
+    # Every exact job, including source consumers and frontiers, keeps its cap.
     for name in job_minutes:
         body = workflow_job(text, name)
         for delta in (-1, 1):
@@ -1680,7 +2488,7 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
                 assert counts is None
             else:
                 assert nodes == [gate.ARM_TRANSPORT_TEST]
-                assert counts == ((8,) if integration else (7,))
+                assert counts == ((8,) if integration else (19,))
         elif name.startswith("aarch64-regalloc-"):
             assert target == "darwin" and machine == "arm64"
             assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
@@ -1695,18 +2503,18 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
             assert env["PCC_TEST_NO_NATIVE_PROVISIONING"] == "1"
             assert "runtime-identity" in events
             if name == "linux-elf-format":
-                assert nodes == [gate.ELF_FORMAT_TEST] and counts == (67,)
+                assert nodes == [gate.ELF_FORMAT_TEST] and counts == (71,)
             elif name == "linux-elf-staging":
                 assert nodes == [gate.ELF_STAGING_TEST]
-                assert counts == ((69,) if machine in ("x86_64", "amd64") else (67,))
+                assert counts == ((70,) if machine in ("x86_64", "amd64") else (68,))
             elif name == "linux-elf-x86-packed":
-                assert nodes == [gate.ELF_X86_CLASSIFICATION_TEST, gate.ELF_X86_APPLICATION_TEST]
-                assert counts == (26, 35)
+                assert nodes == [gate.ELF_X86_CLASSIFICATION_TEST, gate.ELF_X86_APPLICATION_TEST, gate.ELF_STAGED_CACHE_TEST]
+                assert counts == (26, 35, 6)
             else:
                 assert name == "linux-elf-owner"
                 assert nodes == [gate.ELF_OWNER_NODE] and counts is None
         elif name == "default-xdist":
-            assert nodes == gate.HOST_FILES and counts == (106, 3, 291, 0, 6, 29, 25, 7, 11, 49, 20, 21, 413, 17, 4, 5, 60, 67, 24, 13, 89, 55, 16, 136, 19, 117, 23, 55, 84, 12, 51, 109, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 42, 31, 25, 43, 21, 6, 43, 4, 85, 11, 111, 177, 9, 12, 26, 54, 30, 9, 76, 39, 31, 17) + (36, 29, 4, 29, 5, 19, 10, 65, 7, 92, 1, 2) and not integration
+            assert nodes == gate.HOST_FILES and counts == (146, 3, 349, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 89, 12, 51, 115, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 31, 25, 43, 24, 6, 44, 8, 1, 11, 153, 232, 9, 12, 3, 11, 30, 9, 76, 54, 35, 23) + (36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2, 13, 33, 30) and not integration
         else:
             assert name == "strict-closure" and integration
         if name == failing:
@@ -1822,7 +2630,7 @@ def test_linux_arm_transport_inputs_markers_and_exact_inventory_are_bound():
                 assert isinstance(mark.args[1], (ast.List, ast.Tuple))
                 count *= len(mark.args[1].elts)
         counts[integration] += count
-    assert counts == {False: 7, True: 8}
+    assert counts == {False: 19, True: 8}
     native = ast.parse((ROOT / gate.ARM_TRANSPORT_NATIVE_TEST).read_text())
     tests = [node for node in native.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
     assert [node.name for node in tests] == ["test_linux_aarch64_transport_executes_tls_varargs_and_managed_reload"]
@@ -1905,7 +2713,20 @@ def test_aarch64_regalloc_gates_keep_tree_and_execution_bounds(tmp_path, monkeyp
     source = ast.parse((ROOT / gate.REGALLOC_TEST).read_text())
     function = next(node for node in source.body if isinstance(node, ast.FunctionDef)
                     and node.name == "test_aarch64_call_result_executes_through_indexed_emission")
-    runs = [node for node in ast.walk(function) if isinstance(node, ast.Call)
+    # The native test delegates to the same emission helper as the host test.
+    # Bind the execution-enabled call before checking the helper's subprocess:
+    # merely finding a bounded run elsewhere would allow a no-op native gate.
+    assert len(function.body) == 1 and isinstance(function.body[0], ast.Expr)
+    call = function.body[0].value
+    assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+    assert call.func.id == "_assert_aarch64_call_result_indexed_emission"
+    assert [ast.unparse(arg) for arg in call.args] == ["tmp_path", "monkeypatch", "mode"]
+    assert len(call.keywords) == 1 and call.keywords[0].arg == "execute_native"
+    assert isinstance(call.keywords[0].value, ast.Constant)
+    assert call.keywords[0].value.value is True
+    helper = next(node for node in source.body if isinstance(node, ast.FunctionDef)
+                  and node.name == call.func.id)
+    runs = [node for node in ast.walk(helper) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "subprocess.run"]
     assert len(runs) == 1
     assert any(keyword.arg == "timeout" and isinstance(keyword.value, ast.Constant)
@@ -2012,7 +2833,7 @@ def test_strict_closure_explicitly_compiles_the_changed_regalloc_module():
     assert "_pcc_py_module_top_pcc_backend_x86_64_encode" in strings
     assert "_X87_FIXED" in strings and "_X87_STACK" in strings
     assert any("py_dict_new" in value for value in strings)
-    assert any("py_bytes_new" in value for value in strings)
+    assert "require_x87_static_tables(source.read_text(), section, initialization)" in calls
     assert any("py_module_attr_set" in value for value in strings)
     assert "required.append(initializer)" in calls
     from tests.integration import test_worker_size_prior_closed_world as control
@@ -2037,14 +2858,15 @@ def test_strict_closure_explicitly_compiles_the_changed_regalloc_module():
         scope = {"name": "pcc.backend.x86_64_encode", "section": section,
                  "required": [], "definition_bodies": control._index_definition_bodies(section),
                  "require_definition": control.require_definition,
-                 "_DEFINITION_BODY": control._DEFINITION_BODY, "re": re}
+                 "_DEFINITION_BODY": control._DEFINITION_BODY, "re": re,
+                 "source": ROOT / "pcc/backend/x86_64_encode.py",
+                 "require_x87_static_tables": control.require_x87_static_tables}
         code = compile(ast.Module(body=[changed], type_ignores=[]), "<fake-x87-module-init-text>", "exec")
-        if index == 0:
+        # Even the former positive counted unrelated constructors and stored
+        # null to both tables. It must no longer satisfy the semantic oracle.
+        with pytest.raises(AssertionError):
             exec(code, scope)
-            assert scope["required"] == [initializer]
-        else:
-            with pytest.raises(AssertionError):
-                exec(code, scope)
+
 
 
 def test_elf_input_sources_strict_modules_and_workflow_are_bound():
@@ -2074,6 +2896,7 @@ def test_elf_input_sources_strict_modules_and_workflow_are_bound():
         "tests/elf_packed_application_preimage.py",
         "tests/python/test_elf_x86_packed_classification.py",
         "tests/python/test_elf_x86_packed_application.py",
+        "tests/python/test_elf_staged_symbol_address_cache.py",
         "tests/elf_x86_packed_classification_reference.py",
         "tests/elf_arm_branch_slot_reference.py",
         "tests/elf_x86_packed_application_reference.py",
@@ -2115,8 +2938,8 @@ def test_elf_input_sources_strict_modules_and_workflow_are_bound():
         assert workflow.count('      - "' + path + '"') == 2, path
     # This control reads the final test source; it neither imports the ELF
     # test modules nor calls their object emitters or native probes.
-    for path, expected, native_count in ((gate.ELF_FORMAT_TEST, 67, 0),
-                                          (gate.ELF_STAGING_TEST, 69, 2),
+    for path, expected, native_count in ((gate.ELF_FORMAT_TEST, 71, 0),
+                                          (gate.ELF_STAGING_TEST, 70, 2),
                                           (gate.ELF_RELOCATION_CONTEXT_TEST, 16, 0),
                                           (gate.ARM_CALL_VENEERS_TEST, 55, 0),
                                           (gate.ELF_PACKED_TEST, 17, 0),
@@ -2128,7 +2951,8 @@ def test_elf_input_sources_strict_modules_and_workflow_are_bound():
                                           (gate.ELF_APPLICATION_TEST, 8, 0),
                                           (gate.ELF_APPLICATION_SOURCE_TEST, 1, 0),
                                           (gate.ELF_X86_CLASSIFICATION_TEST, 26, 0),
-                                          (gate.ELF_X86_APPLICATION_TEST, 35, 0)):
+                                          (gate.ELF_X86_APPLICATION_TEST, 35, 0),
+                                          (gate.ELF_STAGED_CACHE_TEST, 6, 0)):
         total = gated = 0
         for node in ast.parse((ROOT / path).read_text()).body:
             if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
@@ -2151,12 +2975,12 @@ def test_elf_input_sources_strict_modules_and_workflow_are_bound():
 
 
 @pytest.mark.parametrize("name,nodes,counts", [
-    ("linux-elf-format", [gate.ELF_FORMAT_TEST], (67,)),
-    ("linux-elf-staging", [gate.ELF_STAGING_TEST], (69,)),
-    ("linux-elf-staging", [gate.ELF_STAGING_TEST], (67,)),
+    ("linux-elf-format", [gate.ELF_FORMAT_TEST], (71,)),
+    ("linux-elf-staging", [gate.ELF_STAGING_TEST], (70,)),
+    ("linux-elf-staging", [gate.ELF_STAGING_TEST], (68,)),
     ("linux-elf-owner", [gate.ELF_OWNER_NODE], None),
     ("linux-elf-x86-packed",
-     [gate.ELF_X86_CLASSIFICATION_TEST, gate.ELF_X86_APPLICATION_TEST], (26, 35)),
+     [gate.ELF_X86_CLASSIFICATION_TEST, gate.ELF_X86_APPLICATION_TEST, gate.ELF_STAGED_CACHE_TEST], (26, 35, 6)),
 ])
 def test_elf_runtime_slices_keep_original_workers_and_bounds(tmp_path, monkeypatch, name, nodes, counts):
     calls = []
@@ -2504,7 +3328,7 @@ def test_strict_progress_surrounds_real_phases_and_uses_collected_receipt():
             name = ast.unparse(node.func)
             if name == "_record_closed_world_progress":
                 events.append((ast.literal_eval(node.args[3]), ast.literal_eval(node.args[4])))
-            elif name in ("compile_python_multi", "verify_ir_text", "encode_indexed_module_file",
+            elif name in ("compile_python_multi", "verify_ir_text", "verify_ir_bundle", "encode_indexed_module_file",
                           "emit_indexed_module_file", "require_object_symbols"):
                 events.append(name)
             self.generic_visit(node)
@@ -2512,20 +3336,20 @@ def test_strict_progress_surrounds_real_phases_and_uses_collected_receipt():
     Calls().visit(function)
     verify_calls = [node for node in ast.walk(function)
                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id == "verify_ir_text"]
+                    and node.func.id in ("verify_ir_text", "verify_ir_bundle")]
     whole_call = next(node for node in verify_calls if ast.unparse(node.args[0]) == "text")
+    assert whole_call.func.id == "verify_ir_bundle"
     section_call = next(node for node in verify_calls if ast.unparse(node.args[0]) == "section")
     assert not section_call.keywords
-    assert [keyword.arg for keyword in whole_call.keywords] == ["progress"]
-    callback = whole_call.keywords[0].value
+    assert [keyword.arg for keyword in whole_call.keywords] == ["target", "progress"]
+    callback = whole_call.keywords[1].value
     assert isinstance(callback, ast.Lambda)
     assert ast.unparse(callback.body) == (
-        "_record_closed_world_progress(receipt_path, receipt, started, "
-        "{'parse': 'whole-parse', 'verify': 'whole-verify-parsed'}[phase], state)"
+        "_record_bundle_progress(receipt_path, receipt, started, module, phase, state)"
     )
     assert events == [
         ("compile", "started"), "compile_python_multi", ("compile", "complete"),
-        ("whole-verify", "started"), "verify_ir_text", ("whole-verify", "complete"),
+        ("whole-verify", "started"), "verify_ir_bundle", ("whole-verify", "complete"),
         ("module-verify", "started"), "verify_ir_text", ("module-verify", "complete"),
         ("module-emit", "started"), "encode_indexed_module_file", "emit_indexed_module_file",
         "require_object_symbols", ("module-emit", "complete"),
@@ -2621,7 +3445,7 @@ def test_strict_closure_releases_verified_inputs_before_next_consumer(tmp_path, 
 
     def compile_multi(paths, destination, **kwargs):
         assert paths == [str(root / (name.replace(".", "/") + ".py")) for name in names]
-        assert kwargs["module_names"] == list(names) and kwargs["libpython_mode"] == "off"
+        assert kwargs["module_names"] == list(names) and "libpython_mode" not in kwargs
         assert kwargs["emit_llvm_only"] and kwargs["backend"] == "self"
         events.append("compile")
         profile = kwargs["profile"]
@@ -2660,21 +3484,20 @@ def test_strict_closure_releases_verified_inputs_before_next_consumer(tmp_path, 
             assert callable(progress)
             events.append("whole-verify")
             for phase in ("parse", "verify"):
-                progress(phase, "started")
+                progress(names[0], phase, "started")
                 pending = json.loads((output / "worker-size-prior-closed-world.json").read_text())
                 assert pending["status"] == "RUNNING"
                 assert pending["modules"] == {}
-                assert pending["progress"][-1]["phase"] == (
-                    "whole-parse" if phase == "parse" else "whole-verify-parsed"
-                )
-                assert pending["progress"][-1]["state"] == "started"
+                assert pending["bundle_progress"]["phase"] == phase
+                assert pending["bundle_progress"]["module"] == names[0]
+                assert pending["bundle_progress"]["state"] == "started"
                 if failure in (phase, phase + "-publish"):
                     if failure.endswith("-publish"):
                         def failed_final_report(*args, **kwargs):
                             raise OSError("secondary phase reporting failure")
                         monkeypatch.setattr(closure, "_publish_closed_world_receipt", failed_final_report)
                     raise original_error
-                progress(phase, "complete")
+                progress(names[0], phase, "complete")
         else:
             assert progress is None, "section validation unexpectedly publishes whole phases"
             assert len(section_refs) == len(names), "unselected closure sections were copied"
@@ -2689,6 +3512,11 @@ def test_strict_closure_releases_verified_inputs_before_next_consumer(tmp_path, 
                             for name in closure.DEFINITION.findall(value)]
         module_refs.append(weakref.ref(module))
         return module
+
+    def verify_bundle(value, *, target, progress):
+        assert target == "x86_64-unknown-linux-gnu"
+        module = verify(value, progress=progress)
+        return (*names, dependency), Counter(function.name for function in module.functions)
 
     def encode(path, module):
         assert module_refs[-1]() is module
@@ -2718,7 +3546,7 @@ def test_strict_closure_releases_verified_inputs_before_next_consumer(tmp_path, 
         "pcc.frontends.python.pipeline": {"compile_python_multi": compile_multi},
         "pcc.frontends.python.pipeline_targets": {"host_target_triple": lambda: target},
         "pcc.tools.runtime_archive_provenance": {"codegen_checksum": lambda: "fixed-codegen"},
-        "tests.owned_ir_validation": {"verify_ir_text": verify},
+        "tests.owned_ir_validation": {"verify_ir_text": verify, "verify_ir_bundle": verify_bundle},
     }.items():
         module = ModuleType(module_name)
         for key, value in exports.items():
@@ -2754,9 +3582,10 @@ def test_strict_closure_releases_verified_inputs_before_next_consumer(tmp_path, 
         assert "closure_modules" not in receipt and events == ["compile"]
         return
     if failure in ("parse", "verify", "parse-publish", "verify-publish"):
-        phase = "whole-parse" if failure.startswith("parse") else "whole-verify-parsed"
-        assert receipt["progress"][-1]["phase"] == phase
-        assert receipt["progress"][-1]["state"] == "started"
+        phase = "parse" if failure.startswith("parse") else "verify"
+        assert receipt["bundle_progress"]["phase"] == phase
+        assert receipt["bundle_progress"]["module"] == names[0]
+        assert receipt["bundle_progress"]["state"] == "started"
         assert receipt["status"] == ("RUNNING" if failure.endswith("-publish") else "FAIL")
         if not failure.endswith("-publish"):
             assert receipt["error"] == "RuntimeError: synthetic " + failure + " failure"
@@ -3044,7 +3873,11 @@ def test_parser_input_lifetimes_release_only_after_successful_freeze(monkeypatch
     # Resolve relative imports normally, but inside a synthetic package so
     # extracting this traversal cannot import the real parser/arena closure.
     # These headers have no attachment; invoking the debug parser is a bug.
+    from pcc.backend import definition_linkage
+
     package = ModuleType("_pure_parser_input_lifetimes")
+    package.__spec__ = importlib.util.spec_from_file_location(
+        package.__name__, __file__, submodule_search_locations=[])
     package.__path__ = []
     debug_module = ModuleType(package.__name__ + ".self_backend_debug")
     def unexpected_debug_attachment(header):
@@ -3052,6 +3885,7 @@ def test_parser_input_lifetimes_release_only_after_successful_freeze(monkeypatch
     debug_module.debug_attachment = unexpected_debug_attachment
     monkeypatch.setitem(sys.modules, package.__name__, package)
     monkeypatch.setitem(sys.modules, debug_module.__name__, debug_module)
+    monkeypatch.setitem(sys.modules, package.__name__ + ".definition_linkage", definition_linkage)
     scope = {
         "__name__": package.__name__ + ".self_backend_parse",
         "__package__": package.__name__,
@@ -3153,6 +3987,8 @@ def test_stage1_builds_once_without_preflight_success(tmp_path, monkeypatch, tar
         assert command == ["chosen-python", "-m", "pcc.frontends.python.owned_runtime_build", "--output", str(archive)]
         assert directory == out / "runtime-build" and timeout == 1200
         assert "PCC_RUNTIME_ARCHIVE" not in env and "PCC_TEST_NO_NATIVE_PROVISIONING" not in env
+        assert "PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK" not in env
+        assert "PCC_DEBUG_WORKER_RERAISE" not in env
         calls.append("runtime-build")
 
     def identity(path):
@@ -3165,6 +4001,10 @@ def test_stage1_builds_once_without_preflight_success(tmp_path, monkeypatch, tar
         assert cwd == root and env["PCC_RUNTIME_ARCHIVE"] == str(archive)
         assert env["PCC_TEST_NO_NATIVE_PROVISIONING"] == "1"
         assert env["PCC_PY_FRONTEND_WORKER_TIMING"] == "1"
+        assert env["PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK"] == "1"
+        assert env["PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG"] == str(out / "stage1.admission.log")
+        assert "PCC_WORKER_ADMISSION_LOG" not in env
+        assert "PCC_DEBUG_WORKER_RERAISE" not in env
         assert not (out / "preflight.json").exists()
         destination = root / "build" / ("bootstrap" if target == "darwin" else "platform-qualification")
         if target == "darwin":
@@ -3184,7 +4024,7 @@ def test_stage1_builds_once_without_preflight_success(tmp_path, monkeypatch, tar
             (destination / "stage1.process.test/target.stderr").write_text("original diagnostics")
             binary = destination / "pcc1"
         else:
-            assert command == ["chosen-python", "scripts/bootstrap_platform.py", "--gc", "all",
+            assert command == ["chosen-python", "scripts/bootstrap_platform.py", "--gc", "0",
                                "--stage", "3" if full_chain else "1",
                                "--out-dir", str(destination), "--runtime-archive", str(archive),
                                "--timeout", "6000", "--stage1-timeout", "7200",
@@ -3194,18 +4034,20 @@ def test_stage1_builds_once_without_preflight_success(tmp_path, monkeypatch, tar
             (destination / "shared/stage1.log").write_text("original diagnostics")
             binary = destination / "shared" / ("pcc1.exe" if target == "win32" else "pcc1")
         binary.write_bytes(b"new compiler")
+        (out / "stage1.admission.log").write_text("controller diagnostics")
         calls.append("bootstrap")
         return SimpleNamespace(returncode=0)
 
-    def metrics(text, wall):
-        assert text == "original diagnostics" and wall == 1
-        return {"open_attempts": 0, "source_bytes_complete": 10, "source_bytes_total": 10,
-                "completed_modules": 1, "planned_modules": 1, "average_workers": darwin_workers}
+    def metrics(path, wall):
+        assert path == out / "stage1.admission.log" and path.read_text() == "controller diagnostics" and wall == 1
+        return {"metrics": {"open_attempts": 0, "source_bytes_complete": 10, "source_bytes_total": 10,
+                "completed_modules": 1, "planned_modules": 1, "average_workers": darwin_workers},
+                "evidence": {"sha256": gate.sha(path), "owner_pid": 44}}
 
     monkeypatch.setattr(gate, "guarded", guarded)
     monkeypatch.setattr(gate, "runtime_identity", identity)
     monkeypatch.setattr(gate.subprocess, "run", bootstrap)
-    monkeypatch.setattr(gate, "admission_metrics", metrics)
+    monkeypatch.setattr(gate, "read_stage1_admission", metrics)
     gate.run(out, "stage1", full_chain=full_chain)
     assert calls == ["runtime-build", "runtime-identity", "bootstrap", "runtime-identity"]
     receipt = json.loads((out / "stage1.json").read_text())
@@ -3220,6 +4062,145 @@ def test_stage1_builds_once_without_preflight_success(tmp_path, monkeypatch, tar
         assert "darwin_target" not in receipt
     assert receipt["compiler"]["sha256"] == gate.sha(receipt["compiler"]["path"])
     assert not (out / "preflight.json").exists()
+
+
+@pytest.mark.parametrize("phase,target,machine,request_mode,ambient,expected", (
+    ("stage1", "darwin", "arm64", None, None, False),
+    ("stage1", "darwin", "arm64", "0", None, False),
+    ("stage1", "darwin", "arm64", "1", None, True),
+    ("stage1", "linux", "x86_64", None, None, False),
+    ("stage1", "win32", "amd64", None, None, False),
+    ("stage1", "darwin", "arm64", "yes", None, "reject"),
+    ("stage1", "darwin", "arm64", "0", "1", "reject"),
+    ("stage1", "darwin", "arm64", "1", "1", "reject"),
+    ("stage1", "darwin", "arm64", None, "1", "reject"),
+    ("stage1", "linux", "x86_64", "1", None, "reject"),
+    ("stage1", "win32", "amd64", "0", None, "reject"),
+    ("stage1", "darwin", "x86_64", "1", None, "reject"),
+    ("preflight", "darwin", "arm64", "1", None, "reject"),
+    ("pcc1", "darwin", "arm64", "0", None, "reject"),
+))
+def test_mac_stage1_prior_request_is_explicit_and_consumed(phase, target, machine, request_mode, ambient, expected):
+    variants = (request_mode, "backend-only") if request_mode == "1" else (request_mode,)
+    for mode in variants:
+        env = {"ordinary": "unchanged"}
+        if mode is not None:
+            env[gate._MAC_PRIOR_REQUEST] = mode
+        if ambient is not None:
+            env[gate._MAC_PRIOR_EFFECTIVE] = ambient
+        if expected == "reject":
+            with pytest.raises(ValueError):
+                gate._consume_mac_prior_request(env, phase, target, machine)
+        else:
+            selected = gate._consume_mac_prior_request(env, phase, target, machine)
+            assert selected == (mode if expected is True else False)
+            assert env == {"ordinary": "unchanged"}
+    if phase == "stage1" and target == "darwin" and machine == "arm64" and request_mode is None and ambient is None:
+        # Simultaneous ordinary checkpoint tags must not silently select either.
+        with pytest.raises(ValueError):
+            gate._consume_mac_prior_request({gate._MAC_PRIOR_REQUEST: "conflict"}, phase, target, machine)
+        with pytest.raises(ValueError):
+            gate._consume_mac_prior_request({gate._MAC_PRIOR_REQUEST: "backend-only",
+                                             gate._MAC_PRIOR_EFFECTIVE: "backend-only"}, phase, target, machine)
+
+
+@pytest.mark.parametrize("request_mode,guard_mode,bootstrap_rc,expected", (
+    ("0", "absent", 0, "default"),
+    ("1", "observed", 0, "PASS"),
+    ("1", "absent", 0, "FAIL"),
+    ("1", "mismatch", 0, "FAIL"),
+    ("1", "leaked", 0, "FAIL"),
+    ("1", "observed", 97, "FAIL"),
+    ("1", "invalid", 97, "FAIL"),
+))
+def test_mac_stage1_prior_guard_receipt_does_not_change_build_or_audit(tmp_path, monkeypatch, request_mode, guard_mode, bootstrap_rc, expected):
+    modes = (request_mode, "backend-only") if request_mode == "1" else (request_mode,)
+    for mode in modes:
+        cases = (guard_mode, "wrong-mode") if guard_mode == "mismatch" else (guard_mode,)
+        for actual_guard in cases:
+            with monkeypatch.context() as patch:
+                _exercise_mac_stage1_prior_guard(tmp_path / (mode + "-" + actual_guard), patch,
+                                                 mode, actual_guard, bootstrap_rc, expected)
+
+
+def _exercise_mac_stage1_prior_guard(tmp_path, monkeypatch, request_mode, guard_mode, bootstrap_rc, expected):
+    root, out = tmp_path / "repo", tmp_path / "stage1"
+    root.mkdir(parents=True)
+    archive = out / "runtime/libpy_runtime_pcc_py.a"
+    destination = root / "build/bootstrap"
+    source, runtime = {"source": "fixed"}, {"runtime": "verified"}
+    calls = []
+    monkeypatch.setattr(gate, "ROOT", root)
+    monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="darwin", executable="chosen-python"))
+    monkeypatch.setattr(gate, "platform", SimpleNamespace(machine=lambda: "arm64"))
+    monkeypatch.setattr(gate, "source_identity", lambda: source)
+    monkeypatch.setattr(gate, "environment", lambda: {gate._MAC_PRIOR_REQUEST: request_mode})
+    def prepare(_out, actual_archive, env):
+        assert actual_archive == archive
+        assert gate._MAC_PRIOR_REQUEST not in env and gate._MAC_PRIOR_EFFECTIVE not in env
+        calls.append("runtime")
+        return runtime
+    monkeypatch.setattr(gate, "prepare_runtime", prepare)
+    monkeypatch.setattr(gate, "runtime_identity", lambda _archive: runtime)
+    def bootstrap(command, *, cwd, env, stdout, stderr):
+        assert command == ["chosen-python", "scripts/bootstrap.py", "--backend", "self", "--stage", "1", "--out-dir", str(destination)]
+        assert cwd == root and gate._MAC_PRIOR_REQUEST not in env
+        assert env.get(gate._MAC_PRIOR_EFFECTIVE) == (request_mode if request_mode != "0" else None)
+        assert env["PCC_BOOTSTRAP_STAGE_TIMEOUT"] == "7200"
+        assert env["PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES"] == "4294967296"
+        assert env["PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES"] == "2147483648"
+        assert env["PCC_BOOTSTRAP_HOST_MEMORY_RESERVE_BYTES"] == "536870912"
+        assert env.get("PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT") is None
+        calls.append("bootstrap")
+        actual = {"PCC_HOST_INDEXED_PROCESS_SPLIT": "1", "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1", "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1"}
+        if guard_mode in ("observed", "leaked"):
+            actual[gate._MAC_PRIOR_EFFECTIVE] = request_mode
+        if guard_mode == "mismatch":
+            actual[gate._MAC_PRIOR_EFFECTIVE] = "0"
+        if guard_mode == "wrong-mode":
+            actual[gate._MAC_PRIOR_EFFECTIVE] = "backend-only" if request_mode == "1" else "1"
+        if guard_mode == "leaked":
+            actual[gate._MAC_PRIOR_REQUEST] = "1"
+        guard = destination / "stage1.process.test/result.json"
+        gate.save(guard, {"status": "COMPLETE", "returncode": 0, "timeout_s": 7200,
+                          "max_tree_rss_bytes": 3221225472, "peak_tree_rss_bytes": 100,
+                          "darwin_preflight_reserve_bytes": 536870912,
+                          "environment": actual})
+        if guard_mode == "invalid":
+            guard.write_text("invalid json")
+        (guard.parent / "target.stderr").write_text("original")
+        gate.save(out / "profile/stage1.result.json", {"compile_wall_ms": 1000, "returncode": 0,
+                                                       "publish_barrier_returncode": 0})
+        (destination / "pcc1").write_bytes(b"compiler")
+        (out / "stage1.admission.log").write_text("original admission")
+        return SimpleNamespace(returncode=bootstrap_rc)
+    monkeypatch.setattr(gate.subprocess, "run", bootstrap)
+    monkeypatch.setattr(gate, "read_stage1_admission", lambda *args: {"metrics": {
+        "open_attempts": 0, "source_bytes_complete": 10, "source_bytes_total": 10,
+        "completed_modules": 1, "planned_modules": 1, "average_workers": 2}, "evidence": {"owner_pid": 44}})
+    if expected == "FAIL":
+        with pytest.raises((AssertionError, gate.subprocess.CalledProcessError)) as caught:
+            gate.run(out, "stage1")
+        if bootstrap_rc:
+            assert isinstance(caught.value, gate.subprocess.CalledProcessError)
+            assert caught.value.returncode == bootstrap_rc
+    else:
+        gate.run(out, "stage1")
+    assert calls == ["runtime", "bootstrap"]
+    receipt = json.loads((out / "stage1.json").read_text())
+    assert receipt["status"] == ("FAIL" if expected == "FAIL" else "PASS")
+    if request_mode == "0":
+        assert "mac_stage1_prior_experiment" not in receipt
+    else:
+        experiment = receipt["mac_stage1_prior_experiment"]
+        assert experiment["requested"] and experiment["configured"]
+        assert experiment["mode"] == request_mode
+        assert experiment["models"] == [
+            "host-indexed-frontend-v1" if request_mode == "backend-only" else "host-indexed-frontend-v2",
+            "host-indexed-backend-v4"]
+        assert experiment["guard_selector_status"] == ("observed" if guard_mode == "observed" else "unavailable" if guard_mode == "invalid" else "mismatch")
+        if guard_mode != "invalid":
+            assert experiment["guard_sha256"] == gate.sha(destination / "stage1.process.test/result.json")
 
 
 @pytest.mark.parametrize("fault", ("runtime-build", "source", "codegen", "target", "configuration", "bootstrap"))
@@ -3241,6 +4222,8 @@ def test_stage1_stops_at_runtime_or_bootstrap_failure_without_preflight(tmp_path
         calls.append("runtime-identity")
         raise ValueError(fault + " rejected")
     def bootstrap(*args, **kwargs):
+        assert kwargs["env"]["PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK"] == "1"
+        assert "PCC_DEBUG_WORKER_RERAISE" not in kwargs["env"]
         calls.append("bootstrap")
         return SimpleNamespace(returncode=7)
     monkeypatch.setattr(gate, "guarded", build)
@@ -3306,6 +4289,8 @@ def test_arm_packed_width_cache_source_and_observation_contract():
     import copy
     import hashlib
 
+    from tests.elf_external_odr_preimage import without_external_odr
+
     oracle_tree = ast.parse((ROOT / "tests/elf_validate_object_preimage.py").read_text())
     original = ast.literal_eval(next(node.value for node in oracle_tree.body
                                     if isinstance(node, ast.Assign)
@@ -3314,7 +4299,9 @@ def test_arm_packed_width_cache_source_and_observation_contract():
                                     and next(iter(node.targets)).id == "ORIGINAL_VALIDATE_OBJECT_SOURCE"))
     assert hashlib.sha256(original.encode()).hexdigest() == (
         "77c35a2eca9f99889622a6423b294885c0df22feeabce0694b61499b9d9533ae")
-    source = (ROOT / "pcc/backend/elf_x86_64.py").read_text()
+    # Authenticate the complete later ODR delta before applying this older
+    # width-cache proof. The helper never imports or executes either validator.
+    source = without_external_odr((ROOT / "pcc/backend/elf_x86_64.py").read_text())
     tree = ast.parse(source)
     candidate = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                      and node.name == "_validate_object")
@@ -3462,6 +4449,61 @@ else:
     categories = frozenset(ast.literal_eval(one(categories.args)))
     key = "owned_elf_inputs.py:_ClassificationProof"
     assert contract[key] == "semantic_record"
+    frame_key = "self_backend_aarch64_frame.py:PhysicalFrameLayout"
+    assert contract[frame_key] == "phase_shell"
+    typed_classifications = {
+        "self_backend_aarch64_semantics.py:AArch64InstructionSemantics": "native_arena",
+        "self_backend_aarch64_typed_pass_context.py:TypedPassContext": "phase_shell",
+        "self_backend_aarch64_typed_peepholes.py:_Pass": "phase_shell",
+        "self_backend_aarch64_typed_peepholes.py:_SpanOwnerTransfer": "phase_shell",
+        "self_backend_aarch64_typed_peepholes.py:_PeepholeBoundaryRetirement": "phase_shell",
+        "self_backend_aarch64_darwin_regalloc.py:_PreciseCallCrossing": "phase_shell",
+    }
+    for class_key, classification in typed_classifications.items():
+        assert contract[class_key] == classification
+    # Both classes own phase state, not raw record storage. Check the
+    # actual borrowed scope and transient fields, not merely their names.
+    retirement_tree = ast.parse(
+        (ROOT / "pcc/backend/self_backend_aarch64_typed_peepholes.py").read_text())
+    retirement = one(node for node in retirement_tree.body
+                     if isinstance(node, ast.ClassDef)
+                     and node.name == "_PeepholeBoundaryRetirement")
+    expected_retirement = one(ast.parse("""class _PeepholeBoundaryRetirement:
+    """ + '"""Private permission for the one peephole-to-CFG ownership boundary."""' + """
+    def __init__(self, fragments: AArch64EmissionFragments) -> None:
+        self.valid: bool = True
+        self.fragments: AArch64EmissionFragments | None = fragments
+    def revoke(self) -> None:
+        self.valid = False
+        self.fragments = None
+""").body)
+    assert dump(retirement) == dump(expected_retirement)
+    regalloc_tree = ast.parse(
+        (ROOT / "pcc/backend/self_backend_aarch64_darwin_regalloc.py").read_text())
+    crossing = one(node for node in regalloc_tree.body
+                   if isinstance(node, ast.ClassDef)
+                   and node.name == "_PreciseCallCrossing")
+    assert not crossing.bases and not crossing.decorator_list
+    crossing_init = one(node for node in crossing.body
+                        if isinstance(node, ast.FunctionDef) and node.name == "__init__")
+    expected_crossing_init = one(ast.parse("""def __init__(self, kernel, block_base: list[int]) -> None:
+    self.kernel = kernel
+    self.block_base = block_base
+    self.ready = False
+    self.predecessors: list[list[int]] = []
+    self.def_block: dict[int, int] = {}
+    self.use_positions: dict[int, list[int]] = {}
+    self.use_blocks: dict[int, list[int]] = {}
+    self.extra_uses: list[tuple[int, int]] = []
+""").body)
+    assert dump(crossing_init) == dump(expected_crossing_init)
+    projection_contract = ast.literal_eval(one(
+        node.value for node in inventory_tree.body
+        if isinstance(node, ast.AnnAssign)
+        and named(node.target, "DIAGNOSTIC_PROJECTION_SITE_CONTRACT")))
+    for family, count in (("SlotInfo", 2), ("AllocaInfo", 1)):
+        site = "self_backend_aarch64_frame.py:_refresh_legacy_slots:" + family
+        assert projection_contract[site] == (count, "legacy_or_unsupported")
     input_tree = ast.parse((ROOT / "pcc/backend/owned_elf_inputs.py").read_text())
     proof = one(node for node in input_tree.body if isinstance(node, ast.ClassDef)
                 and node.name == "_ClassificationProof")
@@ -3494,13 +4536,43 @@ class _ClassificationProof:
     report = namespace["data_plane_class_contract_report"](ROOT / "pcc/backend")
     assert report["unclassified"] == report["stale_classifications"] == report["invalid_classifications"] == []
     assert report["discovered_class_count"] == report["classified_class_count"]
-    missing = dict(contract)
-    del missing[key]
-    namespace["DATA_PLANE_CLASS_CONTRACT"] = missing
-    missing_report = namespace["data_plane_class_contract_report"](ROOT / "pcc/backend")
-    assert missing_report["unclassified"] == [key]
-    assert missing_report["stale_classifications"] == missing_report["invalid_classifications"] == []
-    assert missing_report["discovered_class_count"] == missing_report["classified_class_count"] + 1
+    # The opt-in x64 MIR now owns explicit managed records and one native
+    # packed integer arena. Do not classify ordinary slotted records as raw
+    # value records or let a newly introduced class escape the broad scan.
+    mir_classifications = {
+        "self_backend_x86_mir.py:X86MIRValue": "semantic_record",
+        "self_backend_x86_mir.py:X86MIRInstruction": "semantic_record",
+        "self_backend_x86_mir.py:X86MIRBlock": "phase_shell",
+        "self_backend_x86_mir.py:X86MIRFunction": "phase_shell",
+        "self_backend_x86_mir.py:X86MIRAllocation": "phase_shell",
+        "self_backend_x86_mir.py:MIRAllocationBudgetExceeded": "target_control",
+        "self_backend_x86_mir.py:_PackedU32": "native_arena",
+        "self_backend_x86_mir_emit.py:MIRUnsupported": "target_control",
+        "self_backend_x86_mir_emit.py:Location": "semantic_record",
+        "self_backend_x86_mir_emit.py:Lowerer": "phase_shell",
+        "self_backend_x86_mir_frame.py:X86MIRFrame": "phase_shell",
+    }
+    for class_key, classification in mir_classifications.items():
+        assert contract[class_key] == classification
+        filename, class_name = class_key.split(":")
+        source_tree = ast.parse((ROOT / "pcc/backend" / filename).read_text())
+        class_node = one(node for node in source_tree.body
+                         if isinstance(node, ast.ClassDef) and node.name == class_name)
+        if classification == "target_control":
+            assert any(named(base, "Exception") for base in class_node.bases)
+        else:
+            slots = one(node for node in class_node.body if assigned(node, "__slots__"))
+            assert ast.literal_eval(slots.value)
+    window_mask_key = "self_backend_aarch64_window_mask.py:NecessaryWindowMask"
+    assert contract[window_mask_key] == "phase_shell"
+    for missing_key in (key, frame_key, *typed_classifications, *mir_classifications, window_mask_key):
+        missing = dict(contract)
+        del missing[missing_key]
+        namespace["DATA_PLANE_CLASS_CONTRACT"] = missing
+        missing_report = namespace["data_plane_class_contract_report"](ROOT / "pcc/backend")
+        assert missing_report["unclassified"] == [missing_key]
+        assert missing_report["stale_classifications"] == missing_report["invalid_classifications"] == []
+        assert missing_report["discovered_class_count"] == missing_report["classified_class_count"] + 1
 
     elf_tests = ast.parse((ROOT / gate.ELF_FORMAT_TEST).read_text())
     observation = next(node for node in elf_tests.body if isinstance(node, ast.FunctionDef)
@@ -3516,3 +4588,30 @@ class _ClassificationProof:
     assert all(not isinstance(node, (ast.Import, ast.ImportFrom))
                or not any(alias.name in ("cProfile", "profile", "subprocess", "ctypes")
                           for alias in node.names) for node in ast.walk(observation))
+
+
+def test_windows_default_prior_uses_guarded_fixture_owner_without_changing_inventory(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from scripts import ci_windows_test_temp
+    events = []
+    original = gate.pytest_command(tmp_path / "default-xdist", gate.HOST_FILES, collection_witness=True)
+    monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="win32", executable=original[0]))
+    @contextmanager
+    def owner(directory, policy, command):
+        assert directory == tmp_path / "default-xdist" and policy == "prior" and command == original
+        events.append("enter")
+        yield ["guarded-owner", *command]
+        events.append("retained")
+    def guarded(command, directory, timeout, env):
+        assert command == ["guarded-owner", *original]
+        assert directory == tmp_path / "default-xdist" and timeout == 300 and env == {}
+        events.append("guard")
+    def verify(directory, nodes, counts, *, collection_witness=False):
+        assert directory == tmp_path / "default-xdist" and nodes == gate.HOST_FILES
+        assert counts == gate.HOST_COUNTS and collection_witness
+        assert events == ["enter", "guard", "retained"]
+        return nodes
+    monkeypatch.setattr(ci_windows_test_temp, "owner", owner)
+    monkeypatch.setattr(gate, "guarded", guarded)
+    monkeypatch.setattr(gate, "verify_pytest", verify)
+    assert gate.run_pytest(tmp_path, "default-xdist", gate.HOST_FILES, {}, counts=gate.HOST_COUNTS) == gate.HOST_FILES

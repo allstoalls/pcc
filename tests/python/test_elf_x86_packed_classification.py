@@ -101,11 +101,15 @@ def test_staged_x86_image_removes_classification_and_application_records(tmp_pat
         calls.append(1)
         constructor(self, *args, **kwargs)
 
-    def no_arm_proof(*_args):
-        raise AssertionError("x86 classification must not enter the ARM negative proof")
+    proof_results = []
+    original_proof = elf._staged_classification_is_empty
+    def checked_proof(*args):
+        result = original_proof(*args)
+        proof_results.append(result)
+        return result
 
     monkeypatch.setattr(elf.ElfRelocation, "__init__", counted)
-    monkeypatch.setattr(elf, "_staged_classification_is_empty", no_arm_proof)
+    monkeypatch.setattr(elf, "_staged_classification_is_empty", checked_proof)
     before = _outcome(original_linker(elf), staged, _input_store=store)
     before_count = len(calls)
     calls.clear()
@@ -116,6 +120,9 @@ def test_staged_x86_image_removes_classification_and_application_records(tmp_pat
     # Staging/validation already completed. Neither owned packed scan needs a
     # projected public record; the generic protocol path remains unchanged.
     assert (before_count, len(calls)) == (2 * row_count, 0)
+    # The section with GOT entries takes the scan, the ordinary data row is
+    # certified empty by the validated source proof.
+    assert proof_results == [False, True]
     assert elf.parse_static_executable(after[1])["tls_segments"] == 1
     store.verify()
 

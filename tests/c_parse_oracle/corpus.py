@@ -68,6 +68,9 @@ CORPUS: dict[str, str] = {
     "decl_struct_def":        "struct Node { int val; struct Node* next; };",
     "decl_union":             "union U { int i; float f; };",
     "decl_bitfield":          "struct F { unsigned a : 3; unsigned b : 5; };",
+    # GNU C/Clang: an extra ';' in a member list declares nothing (CPython's
+    # PyObject_HEAD carries its own ';', so extensions write "PyObject_HEAD;").
+    "decl_struct_extra_semi": "struct S { ; int a;; int b; ; };",
     "decl_init_scalar":       "int x = 42;",
     "decl_init_array":        "int a[3] = {1, 2, 3};",
     "decl_init_nested":       "int m[2][2] = {{1, 2}, {3, 4}};",

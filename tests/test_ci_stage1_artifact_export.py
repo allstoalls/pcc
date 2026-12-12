@@ -378,6 +378,7 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
     """
     from pcc.frontends.python import owned_runtime_build
     from scripts import bootstrap_platform as producer
+    from scripts import platform_process_watchdog as watchdog
     from scripts import verify_pcc1_platform as consumer
     from tests.python.test_pcc1_platform_admission import _executable, _runtime_fixture
 
@@ -427,8 +428,11 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
         # The existing consumer accepts empty logs/samples; don't manufacture
         # observations just to satisfy a packaging nonempty-file check.
         log.with_suffix(".resources.jsonl").write_bytes(b"")
-        return {"seconds": 1.0, "peak_tree_rss": 1, "log": str(log),
-                "command": command, "launched_command": command}
+        record = {"seconds": 1.0, "peak_tree_rss": 1, "log": str(log),
+                  "command": command, "launched_command": command}
+        if kwargs.get("observe_stage1") and not kwargs.get("native"):
+            record["stage1_observation"] = watchdog._stage1_observation(kwargs["env"], "linux")
+        return record
 
     monkeypatch.setattr(producer, "run", modeled_execution)
     shared_directory = root / SHARED
@@ -521,10 +525,6 @@ def test_workflow_retains_original_host_regressions_and_default_workers():
     assert tuple(arg for arg in host_args[len(pytest_command):] if arg in host_tests) == host_tests
     linux_only = (
         "tests/test_ci_stage1_artifact_export.py",
-        "tests/python/test_gc4_copy_page_probe_native.py",
-        "tests/python/test_gc_relocation_membership_lifecycle.py",
-        "tests/python/test_gc_remembered_membership_lifecycle.py",
-        "tests/python/test_gc_remembered_membership_native.py",
         "tests/python/test_owned_runtime_pass_prefix.py",
         "tests/python/test_pipeline_ir_split.py",
         "tests/python/test_pipeline_ir_frame_maps.py",
@@ -542,8 +542,6 @@ def test_workflow_retains_original_host_regressions_and_default_workers():
     for path in (
         "scripts/ci_stage1_artifact_export.py",
         "tests/test_ci_stage1_artifact_export.py",
-        "tests/python/test_gc_remembered_membership_lifecycle.py",
-        "tests/python/test_gc_remembered_membership_native.py",
         "tests/python/test_owned_runtime_pass_prefix.py",
         "tests/python/test_pipeline_ir_split.py",
         "tests/python/test_pipeline_ir_frame_maps.py",

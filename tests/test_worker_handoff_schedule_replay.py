@@ -129,3 +129,52 @@ def test_cli_fixture_is_standalone_text_not_a_production_benchmark(capsys):
     result = json.loads(capsys.readouterr().out)
     assert "not observed" in result["warning"]
     assert result["fixture"]["policies"][0]["completed_tasks"] == 10
+
+
+def dedicated_fixture():
+    import hashlib
+    rows = [
+        ("start", "export", 0, 10, 1, 500, 0),
+        ("retire", "export", 0, 10, 2, 550, 200),
+        ("start", "indexed-frontend", 0, 11, 3, 500, 0),
+        ("retire", "indexed-frontend", 0, 11, 4, 550, 250),
+        ("start", "indexed-backend", 1, 12, 5, 600, 0),
+        ("cancel", "indexed-backend", 1, 12, 6, 800, 400),
+        ("calibrate", "indexed-backend", 1, 13, 7, 800, 0),
+        ("retire", "indexed-backend", 1, 13, 10, 900, 500),
+    ]
+    lines = []
+    for seq, (event, phase, task, pid, stamp, res, peak) in enumerate(rows):
+        inputs = [10, 10, 1, 1, 1, 1]
+        lines.append(f"pcc frontend admission event={event} task={task} pid={pid} phase={phase!r} "
+                     f"indices=[0] modules=['m'] module_count=1 mapping_offset=0 reservation_bytes={res} "
+                     f"available_bytes=1000 peak_bytes={peak} monotonic_s={stamp} input_count=6 "
+                     f"inputs={inputs!r} class_sha256={'a'*64} cohort=-1 owner_pid=44 record_seq={seq}\n")
+    raw = "".join(lines).encode()
+    from scripts.ci_worker_size_prior_gate import admission_metrics
+    receipt = {"status":"PASS", "phase":"stage1", "returncode":0,
+               "source":{"commit":"b"*40, "source_sha256":"c"*64, "clean_commit":True},
+               "admission_evidence":{"owner_pid":44,"size_bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()},
+               "metrics":admission_metrics(raw.decode(), 10, dedicated=True)}
+    return raw, receipt
+
+
+def test_observed_timeline_reconciles_attempts_but_does_not_fabricate_replay():
+    raw, receipt = dedicated_fixture()
+    result = model.observed_timeline(raw, receipt)
+    assert result["indexed_span_s"] == 7
+    assert result["occupancy_s"] == {0:2, 1:5}
+    assert result["cancelled_attempts"] == 1 and result["exclusive_s"] == 3
+    assert result["attempts"][-1]["launch_reservation_bytes"] == 800
+    assert result["attempts"][-1]["terminal_reservation_bytes"] == 900
+    assert result["causal_replay_ready"] is False
+    assert "synchronized_worker_rss" in result["missing_telemetry"]
+
+
+def test_observed_timeline_rejects_unbound_or_truncated_log():
+    raw, receipt = dedicated_fixture()
+    with pytest.raises(ValueError):
+        model.observed_timeline(raw[:-1], receipt)
+    receipt["metrics"]["worker_seconds"] += 1
+    with pytest.raises(ValueError):
+        model.observed_timeline(raw, receipt)

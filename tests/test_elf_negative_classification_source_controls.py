@@ -67,7 +67,7 @@ def _environment():
     rela = struct.Struct("<QQq")
     environment = dict(ElfInputStore=Store, _InputObject=Owner, _InputSection=Section,
                        _InputSource=Source, _ClassificationProof=Proof, struct=struct,
-                       elf=SimpleNamespace(EM_AARCH64=183, _PackedElfRelocations=Packed, _RELA=rela))
+                       elf=SimpleNamespace(EM_AARCH64=183, EM_X86_64=62, _PackedElfRelocations=Packed, _RELA=rela))
     return environment, (Store, Owner, Section, Source, Proof, Packed)
 
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.python.test_foreign_address_leases import Model, _mode_setter
+from tests.python.test_foreign_address_leases import Model
 from tests.python.test_explicit_machine_arithmetic_boundaries import _run_native_all_gc
 
 STORAGE = ("py_none_storage", "py_true_storage", "py_false_storage",
@@ -19,54 +19,6 @@ def test_only_exact_static_header_names_are_admitted_to_the_raw_boundary():
         assert not freestanding_gc_runtime_global_imports(
             'from pcc.unsafe import global_addr\nglobal_addr("' + name + '")'
         )
-
-
-@pytest.mark.parametrize("backend", range(5))
-@pytest.mark.parametrize("active", (0, -1, 9223372036854775807))
-@pytest.mark.parametrize("storage", STORAGE)
-def test_image_static_lease_needs_no_header_probe_or_mode_guard(backend, active, storage):
-    model = Model(backend, initialized=False)
-    slot = 20000
-    model.store(slot, 0, storage)
-    model.store("pcc_gc_refcount_atomic", 0, int(backend == 0))
-    model.store("pcc_gc_foreign_lease_active", 0, active)
-    model.ns["pending_exception"] = pending = object()
-    def unexpected(*args):
-        raise AssertionError("static address entered object or mode protocol")
-    for name in ("load_i32", "atomic_load_i64", "atomic_cas_i64", "pcc_gc_config_ensure",
-                 "pcc_py_gc_minor_graph_lock", "pcc_gc_resolve_root_slot_unlocked",
-                 "pcc_gc_granule_is_object_start", "pcc_gc_managed_pointer_index_seen"):
-        model.ns[name] = unexpected
-    before = dict(model.memory)
-    assert model.acquire(slot) == 0
-    assert model.release(slot, 0) == 0
-    assert model.memory == before and model.ns["pending_exception"] is pending
-
-
-@pytest.mark.parametrize("storage", STORAGE)
-@pytest.mark.parametrize("after", range(5))
-def test_static_lease_survives_mode_change_without_consuming_another_owner(storage, after):
-    model = Model(0)
-    model.store("pcc_gc_refcount_atomic", 0, 1)
-    slot = 20000
-    model.store(slot, 0, storage)
-    assert model.acquire(slot) == 0
-    assert _mode_setter(model)(after) == 0
-    other = model.object(1000, node=after != 0, flags=262144)
-    token = model.acquire(other)
-    assert token == (2 if after == 0 else 1) and model.active() == 1
-    assert model.release(slot, 0) == 0 and model.active() == 1
-    assert model.release(other, token) == 0 and model.active() == 0
-
-
-@pytest.mark.parametrize("tag", (0, 1, 33, 34))
-def test_a_heap_immortal_with_a_singleton_type_still_needs_provenance_and_a_guard(tag):
-    model = Model(0)
-    model.store("pcc_gc_refcount_atomic", 0, 1)
-    slot = model.object(node=False, flags=1, tag=tag)
-    assert model.acquire(slot) == 2 and model.active() == 1
-    assert _mode_setter(model)(4) == -1
-    assert model.release(slot, 2) == 0 and model.active() == 0
 
 
 PROGRAM = '''import threading

@@ -1,0 +1,93 @@
+"""`pcc FILE.java -o OUT`: one Java source file with a main method to an executable.
+
+Step 5 of "Command-line entry" in docs/multilanguage-roadmap.md. The first
+top-level class must declare `public static void main(String[] args)` (JLS
+12.1.4); the startup array is not modeled, so main may not use it. The unit is
+compiled by the owned Java source frontend, emitted by the self backend and
+linked by pcc's own linker; no javac, JVM, C compiler or external linker runs.
+The startup ignores SIGPIPE, as the JVM does, so a closed pipe makes
+PrintStream writes fail silently instead of killing the process; it then calls
+main and exits 0. System.out.print/println is the owned writer in
+pcc/frontends/java/source_lowering.py.
+
+Hosts: arm64 Darwin (Mach-O, libSystem) and x86_64 Linux (static ELF, raw
+system calls). cli_core imports this module on use; native pcc1 contains it.
+"""
+import os
+
+from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target
+
+SIGPIPE, SIG_IGN = 13, 1
+
+
+def _startup(target, symbol):
+    if target == DARWIN:
+        from pcc.backend import macho_obj
+        from pcc.backend.arm64_asm_driver import assemble_file
+        sections, undefined = assemble_file(
+            ".section __TEXT,__text,regular,pure_instructions\n.globl _main\n.p2align 2\n_main:\n"
+            "  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n"
+            f"  mov w0, #{SIGPIPE}\n  mov x1, #{SIG_IGN}\n  bl _signal\n"
+            "  bl _" + symbol + "\n"
+            "  mov w0, #0\n  ldp x29, x30, [sp], #16\n  ret\n")
+        return macho_obj.emit_object(sections, undefined=undefined)
+    from pcc.backend.x86_64_asm_driver import assemble_file
+    # rt_sigaction(SIGPIPE, {SIG_IGN, flags 0, no restorer, empty mask}, NULL, 8):
+    # a 32-byte kernel sigaction on the 16-aligned initial stack.
+    return assemble_file(
+        ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n  sub rsp, 32\n"
+        f"  mov qword ptr [rsp], {SIG_IGN}\n  mov qword ptr [rsp+8], 0\n"
+        "  mov qword ptr [rsp+16], 0\n  mov qword ptr [rsp+24], 0\n"
+        f"  mov rax, 13\n  mov rdi, {SIGPIPE}\n  mov rsi, rsp\n  xor edx, edx\n  mov r10, 8\n  syscall\n"
+        "  call " + symbol + "\n  mov rax, 60\n  mov rdi, 0\n  syscall\n")
+
+
+def link_java_program(compilation, target):
+    obj = compilation.emit_object()
+    if target == DARWIN:
+        from pcc.backend import macho_exec
+        return macho_exec.link_executable([obj, _startup(target, compilation.entry_symbol)])
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+    return link_static_executable([_startup(target, compilation.entry_symbol), parse_relocatable(obj)],
+                                  entry="_start")
+
+
+def _has_startup_main(source, filename):
+    from pcc.frontends.java.source_syntax import SourceParser
+    programs = SourceParser(source, filename).parse_unit()
+    if not programs:
+        return False
+    return any(method.token.text == "main" and method.startup_arguments is not None
+               for method in programs[0].methods)
+
+
+def compile_java_program(path, output, write_error):
+    """Compile PATH to OUTPUT; report through write_error; return the exit status."""
+    from pcc.frontends.java import source as java_source
+    from pcc.frontends.java.diagnostics import JavaError
+    target = host_go_target()
+    if target not in (DARWIN, LINUX):
+        write_error("Error: Java programs need an arm64 Darwin or x86_64 Linux host for owned linking")
+        return 1
+    if not os.path.isfile(path):
+        write_error("Error: input file not found: " + path)
+        return 1
+    with open(path, encoding="utf-8") as stream:
+        source = stream.read()
+    filename = os.path.basename(path)
+    try:
+        if not _has_startup_main(source, filename):
+            write_error("Error: " + filename + ": the first top-level class declares no "
+                        "public static void main(String[] args)")
+            return 1
+        compilation = java_source.compile_source(source, filename=filename, entry="main",
+                                                 descriptor="()V", target=target)
+        image = link_java_program(compilation, target)
+    except JavaError as error:
+        write_error("Error: " + str(error))
+        return 1
+    destination = output or os.path.splitext(path)[0]
+    with open(destination, "wb") as stream:
+        stream.write(image)
+    os.chmod(destination, 0o755)
+    return 0

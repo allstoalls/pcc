@@ -212,7 +212,6 @@ def test_complete_str_len_protocol_has_no_strict_ir_stub(tmp_path):
 
     module = infer_module(parse_and_lift(PROGRAM, "str_len_protocol.py", "str_len_protocol"))
     generator = L1CodeGen(module, ir_scaffold_mode="on")
-    generator._strict_no_libpython = True
     generator._prefer_native_callable_values = True
     text = str(generator.generate(module))
     (tmp_path / "str_len_protocol.py.txt").write_text(PROGRAM, encoding="utf-8")

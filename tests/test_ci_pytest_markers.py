@@ -18,9 +18,80 @@ import pytest
 from scripts import ci_pytest_markers as gate
 
 
+def _workflow_job(workflow, name):
+    bodies = re.findall(r'(?ms)^  ' + re.escape(name)
+                        + r':\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)', workflow)
+    assert len(bodies) == 1, name
+    return bodies[0]
+
+
+def _workflow_step(job, name):
+    # Stop at the next step (named or unnamed), not at some later gate.
+    bodies = re.findall(r'(?ms)^      - name: ' + re.escape(name)
+                        + r'\n(.*?)(?=^      - |\Z)', job)
+    assert len(bodies) == 1, name
+    return bodies[0]
+
+
+def _stage1_handoff_contract(job, *, mac):
+    platform = 'macos-arm64' if mac else '${{ matrix.platform }}'
+    source = ("steps.mac_stage1.outcome == 'success'" if mac else
+              "steps.platform_qualification.outcome == 'success' && steps.platform_runtime.outputs.ready == 'true'")
+    legacy = "needs.validation-plan.outputs.legacy == 'true' && "
+    selection = ("(inputs.full_chain || inputs.pytest_selection != 'not integration')" if mac else
+                 "!inputs.full_chain && inputs.pytest_selection != 'not integration'")
+    revision = '-${{ github.sha }}-${{ github.run_attempt }}'
+
+    def step(name, condition, *, identity=None):
+        body = _workflow_step(job, name)
+        # Exactly one top-level condition at the owning step. A different
+        # platform restriction (not just a Linux equality), a failure-only
+        # branch or an unrelated companion's outcome must not gate it.
+        assert re.findall(r'^        if: (.+)$', body, re.M) == ["${{ !cancelled() && " + condition + " }}"], name
+        if identity is not None:
+            assert re.findall(r'^        id: (.+)$', body, re.M) == [identity], name
+        return body
+
+    def field(body, key, value, indent=8):
+        assert re.findall('^' + ' ' * indent + key + r': (.+)$', body, re.M) == [value], key
+
+    export = step('Export the admitted native Stage1 identity', source, identity='stage1_export')
+    field(export, 'run', 'uv run --frozen --no-sync python scripts/ci_stage1_artifact_export.py --platform ' + platform)
+    if not mac:
+        field(export, 'PCC_RUNTIME_ARCHIVE', '${{ steps.platform_runtime.outputs.archive }}', 10)
+        field(export, 'PCC_STAGE1_EXPORT_SOURCE_SHA256', '${{ steps.platform_runtime.outputs.source_sha256 }}', 10)
+    bundle = step('Preserve the existing native Stage1 bundle',
+                  "steps.stage1_export.outcome == 'success'", identity='stage1_bundle')
+    owner = step('Stage2 to Stage3 / single collector bootstrap owner',
+                 legacy + "steps.stage1_export.outcome == 'success' && " + selection, identity='bootstrap_owner')
+    field(owner, 'run', 'uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker integration '
+          '--partition bootstrap --in-place --platform ' + platform + ' --bundle build/stage1-native-export '
+          '--out build/bootstrap-owner')
+    report = step('Preserve platform-local bootstrap owner and consumed budget', legacy
+                  + "(steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure')")
+    for item, prefix in ((bundle, 'stage1-native-'), (report, 'bootstrap-owner-')):
+        field(item, 'uses', 'actions/upload-artifact@v6')
+        field(item, 'name', prefix + platform + revision, 10)
+        field(item, 'if-no-files-found', 'error', 10)
+    assert ('          path: |\n            build/stage1-native-export/stage1-native.tar.gz\n'
+            '            build/stage1-native-export/manifest.json\n') in bundle
+    field(report, 'path', 'build/bootstrap-owner', 10)
+    assert job.index(export) < job.index(bundle) < job.index(owner) < job.index(report)
+
+    if not mac:
+        java = step('Produce the separately bound Java GC0 ABI object',
+                    "matrix.platform == 'linux-x86_64' && steps.stage1_bundle.outcome == 'success' && "
+                    "contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared')",
+                    identity='java_managed_product')
+        java_upload = step('Preserve the optional Java GC0 object and its binding',
+                           "steps.java_managed_product.outcome == 'success'")
+        field(java_upload, 'name', 'java-managed-gc0-linux-x86_64' + revision, 10)
+        assert job.index(bundle) < job.index(java) < job.index(java_upload) < job.index(owner)
+
+
 def _frozen_baseline_checkout_contract():
     workflow = (gate.ROOT / '.github/workflows/pcc1-package-parity.yml').read_text()
-    job = workflow.split('\n  pytest-markers:\n', 1)[1]
+    job = _workflow_job(workflow, 'pytest-markers')
     frozen = job.split('      # Immutable comparison source, never an executable baseline compiler.\n', 1)[1]
     guard, following = frozen.split('      - uses: actions/checkout@v5\n', 1)
     assert guard.startswith('      - name: Refuse inherited Git runtime configuration before frozen checkout\n')
@@ -128,6 +199,86 @@ def test_frozen_baseline_guard_refuses_inherited_runtime_config_without_values(t
     assert all(path.read_bytes() == data for path, data in config_bytes.items())
 
 
+def test_inventory_streaming_preserves_canonical_bytes_and_atomic_failure(tmp_path, monkeypatch):
+    # The complete inventory writer must use the original canonical bytes and
+    # never expose partial output if serialization fails.
+    stream_dir = tmp_path / "stream"
+    expected_path = stream_dir / "old.json"
+    actual_path = stream_dir / "new.json"
+    payload = {"marker": "not integration", "expected": ["a@group", "λ", "\n"],
+               "selected": ["λ", "a@group"], "gated_out": ["\n"], "unexpected": []}
+    gate.save(expected_path, payload)
+    expected_bytes = expected_path.read_bytes()
+    gate._save_inventory(actual_path, payload)
+    assert actual_path.read_bytes() == expected_bytes
+    # Preserve successful replacement and both existing/absent failure cases.
+    second = dict(payload, selected=[])
+    gate.save(expected_path, second)
+    gate._save_inventory(actual_path, second)
+    assert actual_path.read_bytes() == expected_path.read_bytes()
+    complete = actual_path.read_bytes()
+    missing = stream_dir / "missing.json"
+
+    def broken_dump(value, stream, **kwargs):
+        assert kwargs == {"indent": 2, "sort_keys": True}
+        stream.write('{"partial":')
+        raise OSError("inventory write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate.json, "dump", broken_dump)
+        for target in (actual_path, missing):
+            with pytest.raises(OSError, match="inventory write interrupted"):
+                gate._save_inventory(target, payload)
+    assert actual_path.read_bytes() == complete and not missing.exists()
+    assert set(stream_dir.iterdir()) == {expected_path, actual_path}
+
+
+@pytest.mark.parametrize("worker", ("../outside", "/absolute", "gw0/../gw1", "", None, "controller"))
+def test_marker_go_reference_cache_rejects_invalid_worker_id(tmp_path, worker):
+    with pytest.raises(ValueError, match="invalid marker worker ID"):
+        gate._marker_go_reference_cache(tmp_path, worker)
+    assert not (tmp_path / "go-reference-cache").exists()
+
+
+def test_marker_go_reference_cache_is_fresh_absolute_and_worker_local(tmp_path, monkeypatch):
+    first = gate._marker_go_reference_cache(tmp_path, "gw0")
+    second = gate._marker_go_reference_cache(tmp_path, "gw1")
+    assert first == tmp_path / "go-reference-cache/gw0"
+    assert second == tmp_path / "go-reference-cache/gw1"
+    assert first.is_absolute() and second.is_absolute()
+    assert not (tmp_path / "go-reference-cache").exists()
+    from tests.go.reference_build_cache import reference_build_slot
+    with reference_build_slot(str(first)):
+        assert first.is_dir() and (first / ".pcc-reference-build.lock").is_file()
+        assert not second.exists()
+    with reference_build_slot(str(first)):
+        assert first.is_dir()  # Repeated oracle work by the same owner is valid.
+    with pytest.raises(FileExistsError):
+        gate._marker_go_reference_cache(tmp_path, "gw0")
+    with reference_build_slot(str(second)):
+        assert second.is_dir() and (second / ".pcc-reference-build.lock").is_file()
+    invalid = tmp_path / "invalid"
+    invalid.mkdir()
+    (invalid / "go-reference-cache").write_text("not a directory")
+    with pytest.raises(ValueError, match="invalid Go reference cache root"):
+        gate._marker_go_reference_cache(invalid, "gw0")
+    if os.name != "nt":  # Symlink creation may require Windows runner privileges.
+        base = invalid / "go-reference-cache"
+        base.unlink()
+        base.symlink_to(invalid / "missing", target_is_directory=True)
+        with pytest.raises(ValueError, match="invalid Go reference cache root"):
+            gate._marker_go_reference_cache(invalid, "gw0")
+        base.unlink()
+        base.mkdir()
+        (base / "gw0").symlink_to(invalid / "missing", target_is_directory=True)
+        with pytest.raises(FileExistsError):
+            gate._marker_go_reference_cache(invalid, "gw0")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="absolute marker report directory"):
+        gate._marker_go_reference_cache(".", "gw2")
+
+
+@pytest.mark.xdist_group(name="ci_marker_pytest_fixtures")
 def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
     # Real pytest processes: default six workers, actual test bodies, and both
     # explicit markers. Never invoke a PCC compiler, runtime builder or probe.
@@ -137,7 +288,17 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         '[tool.pytest.ini_options]\naddopts = "-n 6 --dist=loadgroup -m \'not integration\'"\n'
         'markers = ["integration: native group"]\n')
     (corpus / "conftest.py").write_text(
+        'import os\nfrom pathlib import Path\n'
+        'from tests.go.reference_build_cache import reference_build_slot\n'
         'def pytest_collection_modifyitems(config, items):\n'
+        '    worker = config.workerinput["workerid"]\n'
+        '    report = Path(os.environ["PCC_MARKER_REPORT_DIR"])\n'
+        '    cache = Path(os.environ["PCC_GO_REFERENCE_CACHE"])\n'
+        '    assert cache == report / "go-reference-cache" / worker\n'
+        '    assert cache.is_absolute() and not cache.exists()\n'
+        '    with reference_build_slot(str(cache)):\n'
+        '        assert cache.is_dir() and (cache / ".pcc-reference-build.lock").is_file()\n'
+        '    (report / ("go-cache-" + worker)).write_text(str(cache))\n'
         '    dropped = [item for item in items if item.name == "test_unavailable"]\n'
         '    if dropped:\n'
         '        config.hook.pytest_deselected(items=dropped)\n'
@@ -165,10 +326,16 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         assert not any(option in command for option in ("-n", "-n0", "-o", "--collect-only", "--noconftest", "-k", "--ignore"))
         env = dict(os.environ, PYTHONPATH=str(gate.ROOT), PCC_MARKER_REPORT_DIR=str(out))
         env.pop("PYTEST_ADDOPTS", None)
+        inherited = tmp_path / "external-go-cache"
+        env["PCC_GO_REFERENCE_CACHE"] = str(inherited)
         result = subprocess.run(command, cwd=corpus, env=env, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "created: 6/6 workers" in result.stdout
         assert "LoadGroupScheduling" in result.stdout
+        expected = {out / "go-reference-cache" / f"gw{i}" for i in range(6)}
+        assert {Path(path.read_text()) for path in out.glob("go-cache-gw*")} == expected
+        assert set((out / "go-reference-cache").iterdir()) == expected
+        assert not inherited.exists()
         assert (corpus / sentinel).read_text() == "actual body"
         summary = gate.summarize(out, marker)
         rows = json.loads((out / "inventory-gw0.json").read_text())
@@ -181,6 +348,7 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
             assert not (corpus / "integration-ran").exists()
         inventory = out / "inventory-gw0.json"
         old = inventory.read_text()
+        assert old == json.dumps(rows, indent=2, sort_keys=True) + "\n"
         inventory.write_text("{}")
         with pytest.raises(ValueError, match="worker selection differs"):
             gate.summarize(out, marker)
@@ -195,9 +363,24 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     workflow = (gate.ROOT / '.github/workflows/pcc1-package-parity.yml').read_text()
     assert not (gate.ROOT / '.github/workflows/pytest-markers.yml').exists()
     assert 'workflow_run:' not in workflow and 'pull_request_target:' not in workflow
-    job = workflow.split('\n  pytest-markers:\n', 1)[1]
-    assert 'needs: [ci-plan, other-platform-native-wheel, pcc1-package-parity]' in job
-    assert "if: ${{ !cancelled() && needs.ci-plan.result == 'success' }}" in job
+    marker_fields = {
+        'needs': '[ci-plan, other-platform-native-wheel, pcc1-package-parity]',
+        'if': "${{ !cancelled() && needs.ci-plan.result == 'success' }}",
+    }
+
+    def marker_job(text):
+        body = _workflow_job(text, 'pytest-markers')
+        for field, value in marker_fields.items():
+            assert re.findall(r'^    ' + field + r': (.+)$', body, re.M) == [value]
+        return body
+
+    job = marker_job(workflow)
+    for field, value in marker_fields.items():
+        line = '    ' + field + ': ' + value + '\n'
+        misplaced = workflow.replace(line, '', 1).replace(
+            '\n  pcc-compile-ab:\n', '\n  pcc-compile-ab:\n' + line, 1)
+        with pytest.raises(AssertionError):
+            marker_job(misplaced)
     assert 'run-id:' not in job and 'github-token:' not in job  # current run only
     assert 'ref: ${{ github.sha }}' in job and 'persist-credentials: false' in job
     guard, checkout_env, baseline_checkout = _frozen_baseline_checkout_contract()
@@ -239,30 +422,99 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     # Preserve existing independent Stage1/preflight graph, including invalid
     # manual configuration rejection before any existing heavy job can start.
     existing = workflow.split('\n  macos-pcc0-regressions:\n', 1)[1].split('\n  pytest-markers:\n', 1)[0]
-    assert '\n    needs:' not in existing
-    assert existing.count("if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}") == 7
+    assert re.findall(r'^    needs: (.+)$', existing, re.M) == ['validation-plan'] * 7
+    assert existing.count("if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}") == 5
     expected_jobs = {
         'macos-pcc0-regressions', 'macos-pcc0-float-doc-regressions',
         'macos-pcc0-indexed-split', 'worker-prior-preflight',
         'windows-rss-publication', 'other-platform-native-wheel', 'pcc1-package-parity',
     }
-    job_ids = set(re.findall(r'^  ([a-z][a-z0-9-]*):$', workflow.split('jobs:\n', 1)[1], re.M))
-    assert job_ids == expected_jobs | {'ci-plan', 'pytest-markers'}
-    predicate = "    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}"
+    original_jobs = expected_jobs | {
+        'ci-plan', 'pytest-markers', 'validation-plan', 'source-validation',
+        'shared-source-validation', 'numpy-source-frontier', 'orjson-source-frontier', 'cpp17',
+        'source-platform-validation', 'source-platform-native-validation', 'source-platform-coverage',
+    }
+
+    def assert_job_inventory(text):
+        job_ids = re.findall(r'^  ([a-z][a-z0-9-]*):$', text.split('jobs:\n', 1)[1], re.M)
+        ab_jobs = {'pcc-ab-qualification', 'pcc-compile-ab'}
+        assert len(job_ids) == len(set(job_ids))
+        assert set(job_ids) == original_jobs | ab_jobs | {'numpy-private-config-frontier'}
+        dispatch = _workflow_job(text.split('\nconcurrency:\n', 1)[0], 'workflow_dispatch')
+        options = re.findall(r'(?ms)^      performance_ab:\n(.*?)(?=^      [A-Za-z0-9_-]+:|\Z)', dispatch)
+        assert len(options) == 1
+        for field, value in (('type', 'boolean'), ('default', 'false')):
+            assert re.findall(r'^        ' + field + r': (.+)$', options[0], re.M) == [value]
+        predicates = {
+            'pcc-ab-qualification': "${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab }}",
+            'pcc-compile-ab': "${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab && needs.pcc-ab-qualification.result == 'success' }}",
+        }
+        for name, predicate in predicates.items():
+            body = _workflow_job(text, name)
+            needs = re.findall(r'^    needs: \[([^\]\n]*)\]$', body, re.M)
+            assert len(needs) == 1
+            dependencies = needs[0].split(', ')
+            required = original_jobs | ({'pcc-ab-qualification'} if name == 'pcc-compile-ab' else set())
+            assert len(dependencies) == len(set(dependencies))
+            assert set(dependencies) == required
+            assert re.findall(r'^    if: (.+)$', body, re.M) == [predicate]
+
+    assert_job_inventory(workflow)
+    option = workflow.split('      performance_ab:\n', 1)[1].split('      ab_baseline_sha:\n', 1)[0]
+    for before, after in (('type: boolean', 'type: string'), ('default: false', 'default: true')):
+        assert before in option
+        with pytest.raises(AssertionError):
+            assert_job_inventory(workflow.replace(option, option.replace(before, after), 1))
+    for name in ('pcc-ab-qualification', 'pcc-compile-ab'):
+        body = _workflow_job(workflow, name)
+        for before, after in (
+            ('needs: [validation-plan, ', 'needs: ['),
+            ("github.event_name == 'workflow_dispatch'", "github.event_name == 'push'"),
+            (' && inputs.performance_ab', ''),
+            ('!cancelled() && ', ''),
+        ):
+            assert before in body
+            with pytest.raises(AssertionError):
+                assert_job_inventory(workflow.replace(body, body.replace(before, after, 1), 1))
+    body = _workflow_job(workflow, 'pcc-compile-ab')
+    condition = " && needs.pcc-ab-qualification.result == 'success'"
+    assert condition in body
+    with pytest.raises(AssertionError):
+        assert_job_inventory(workflow.replace(body, body.replace(condition, '', 1), 1))
+    predicate = "    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}"
     for name in expected_jobs:
         # Job-level if is independent of ci-plan status and precedes all steps.
         block = workflow.split('\n  ' + name + ':\n', 1)[1]
-        assert block.splitlines()[0] == predicate
+        expected_predicate = predicate
+        if name == 'other-platform-native-wheel':
+            expected_predicate = predicate.replace("outputs.legacy", "outputs.native_stage1")
+        elif name == 'pcc1-package-parity':
+            expected_predicate = predicate.replace("needs.validation-plan.outputs.legacy == 'true'", "(needs.validation-plan.outputs.legacy == 'true' || needs.validation-plan.outputs.source_platform_native == 'true')")
+        assert block.splitlines()[:2] == ["    needs: validation-plan", expected_predicate]
     for selection in ('both', 'integration'):
         assert not (not True or selection == 'not integration')
     nonmac = workflow.split('\n  other-platform-native-wheel:', 1)[1].split('\n  pcc1-package-parity:', 1)[0]
-    export = nonmac.split('      - name: Export the admitted native Stage1 identity', 1)[1].split('      - name: Verify the compiled sibling', 1)[0]
-    assert "matrix.platform == 'linux-x86_64'" not in export
-    assert 'steps.platform_qualification.outcome' in export
     mac = workflow.split('\n  pcc1-package-parity:', 1)[1].split('\n  pytest-markers:', 1)[0]
+    for body, is_mac in ((nonmac, False), (mac, True)):
+        _stage1_handoff_contract(body, mac=is_mac)
+        for name in ('Export the admitted native Stage1 identity', 'Preserve the existing native Stage1 bundle',
+                     'Stage2 to Stage3 / single collector bootstrap owner',
+                     'Preserve platform-local bootstrap owner and consumed budget'):
+            original = _workflow_step(body, name)
+            condition = "if: ${{ !cancelled() && "
+            assert original.count(condition) == 1
+            # Even a platform exclusion the former literal check never saw
+            # must fail. A valid, independently Linux-only Java step cannot
+            # mask a restriction on any of these four real steps.
+            exclusion = "runner.os != 'macOS' && " if is_mac else "runner.os != 'Windows' && "
+            changed = original.replace(condition, condition + exclusion, 1)
+            with pytest.raises(AssertionError):
+                _stage1_handoff_contract(body.replace(original, changed, 1), mac=is_mac)
     assert mac.index('Preserve the existing native Stage1 bundle') < mac.index('Verify the new pcc1 on native prior worker shapes')
     assert '--platform macos-arm64' in mac
-    plan = textwrap.dedent(workflow.split('        run: |\n', 1)[1].split('\n  macos-pcc0-regressions:', 1)[0])
+    ci_plan = re.search(r"(?ms)^  ci-plan:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", workflow)
+    assert ci_plan is not None and ci_plan.group(1).count('        run: |\n') == 1
+    plan = textwrap.dedent(ci_plan.group(1).split('        run: |\n', 1)[1])
     output = tmp_path / 'github-output'
     monkeypatch.setenv('GITHUB_OUTPUT', str(output))
     for full_chain, selection, expected in (
@@ -317,7 +569,10 @@ def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path,
             assert command[command.index('--max-tree-rss-bytes') + 1] == '17179869184'
     with pytest.raises(ValueError, match='Job Object'):
         gate.watchdog_command(tmp_path, 'integration', 'windows-x86_64')
-    from scripts import platform_process_watchdog
+    from scripts import platform_process_watchdog, ci_windows_test_temp
+    # This test isolates the existing watchdog contract. The independent
+    # owner test below checks the guarded capability wrapper and retention.
+    monkeypatch.setattr(ci_windows_test_temp, "owner", lambda directory, policy, command: nullcontext(["guarded-owner", *command]))
     calls = []
     def windows_guard(command, **options):
         calls.append((command, options))
@@ -327,15 +582,22 @@ def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path,
     monkeypatch.setattr(platform_process_watchdog, 'run', windows_guard)
     gate.run_guarded(tmp_path, 'integration', {}, 'windows-x86_64')
     assert len(calls) == 1
-    assert json.loads((tmp_path / 'result.json').read_text())['status'] == 'COMPLETE'
+    result = json.loads((tmp_path / 'result.json').read_text())
+    original = gate.execution_command(tmp_path, 'integration')
+    command = json.loads((tmp_path / 'command.json').read_text())
+    assert command == {'argv': original, 'original_argv': original, 'guarded_argv': ['guarded-owner', *original],
+                       'timeout': 1800, 'outer_performance_lock': False}
+    assert result['status'] == 'COMPLETE' and result['command'] == command['guarded_argv']
     def timeout(*args, **kwargs):
         raise TimeoutError('native Job timeout')
     monkeypatch.setattr(platform_process_watchdog, 'run', timeout)
     with pytest.raises(TimeoutError):
         gate.run_guarded(tmp_path, 'integration', {}, 'windows-x86_64')
     assert json.loads((tmp_path / 'result.json').read_text())['status'] == 'FAIL'
+    assert json.loads((tmp_path / 'command.json').read_text()) == command
 
 
+@pytest.mark.xdist_group(name="ci_marker_pytest_fixtures")
 def test_current_host_watchdog_executes_real_pytest_body(tmp_path, monkeypatch):
     """Each CI OS exercises its real watchdog, not just a mocked OS branch."""
     corpus = tmp_path / 'corpus'
@@ -422,14 +684,16 @@ def test_macos_full_gc_fixture_uses_explicit_admitted_input(tmp_path, monkeypatc
 def test_admitted_fixture_rechecks_lease_source_and_runtime_bytes(tmp_path, monkeypatch):
     from scripts import bootstrap_platform
     from tests import runtime_fixture_provenance
-    source = {'commit': 'a' * 40, 'source_sha256': 'b' * 64, 'clean_commit': True}
+    manifest_source = {'commit': 'a' * 40, 'source_sha256': 'b' * 64, 'clean_commit': True}
+    source = dict(manifest_source, source_file_count=1588,
+                  source_scope='compiler-runtime-headers-build-harness-v1')
     lease = {'repository': 'ikshengmin/pcc', 'run_id': 123, 'run_attempt': 1}
     compiler_rel, runtime_rel = 'build/bootstrap/pcc1', 'build/runtime.a'
     compiler, runtime = tmp_path / compiler_rel, tmp_path / runtime_rel
     compiler.parent.mkdir(parents=True)
     compiler.write_bytes(b'explicit compiler fixture, not executed')
     runtime.write_bytes(b'explicit runtime fixture, not executed')
-    manifest = {'producer': lease, 'platform': 'macos-arm64', 'source': source,
+    manifest = {'producer': lease, 'platform': 'macos-arm64', 'source': manifest_source,
                 'paths': {'compiler': compiler_rel, 'runtime': runtime_rel},
                 'files': {name: {'sha256': gate.digest(tmp_path / name)}
                           for name in (compiler_rel, runtime_rel)}}
@@ -444,15 +708,20 @@ def test_admitted_fixture_rechecks_lease_source_and_runtime_bytes(tmp_path, monk
                         lambda archive, threads: admissions.append((archive, threads)))
     assert gate.admitted_stage1(tmp_path, path, runtime) == compiler
     assert admissions == [(runtime, True)]
-    for key, value in (('producer', dict(lease, run_attempt=2)),
-                       ('platform', 'linux-aarch64'),
-                       ('source', dict(source, commit='c' * 40))):
+    for key, value, error in (('producer', dict(lease, run_attempt=2), 'workflow lease differs'),
+                              ('platform', 'linux-aarch64', 'host platform differs'),
+                              ('source', dict(manifest_source, commit='c' * 40), 'source differs'),
+                              ('source', dict(manifest_source, source_sha256='c' * 64), 'source differs'),
+                              ('source', dict(manifest_source, clean_commit=False), 'source differs'),
+                              ('source', {'commit': source['commit'], 'clean_commit': True}, 'source differs')):
         bad = deepcopy(manifest)
         bad[key] = value
         path.write_text(json.dumps(bad))
-        with pytest.raises(ValueError):
+        monkeypatch.setenv('PCC_CI_STAGE1_MANIFEST_SHA256', gate.digest(path))
+        with pytest.raises(ValueError, match=error):
             gate.admitted_stage1(tmp_path, path, runtime)
     path.write_text(json.dumps(manifest))
+    monkeypatch.setenv('PCC_CI_STAGE1_MANIFEST_SHA256', gate.digest(path))
     compiler.write_bytes(b'tampered')
     with pytest.raises(ValueError, match='bytes differ'):
         gate.admitted_stage1(tmp_path, path, runtime)
@@ -464,7 +733,7 @@ def test_nonmac_shared_stage1_still_executes_requested_later_stages(tmp_path, mo
     source, configuration = {'commit': 'a' * 40}, {'target': 'native'}
     compiler = tmp_path / 'existing-pcc1'
     compiler.write_bytes(b'existing Stage1 contract fixture')
-    shared = {'source': source, 'configuration': configuration,
+    shared = {'source': source, 'configuration': configuration, 'worker_jobs': 4,
               'compiler_path': str(compiler), 'stages': [{'sha256': gate.digest(compiler)}]}
     common = tmp_path / 'shared'
     common.mkdir()
@@ -483,6 +752,7 @@ def test_nonmac_shared_stage1_still_executes_requested_later_stages(tmp_path, mo
     assert result == {'dispatch_only': True} and len(calls) == 1
     assert calls[0][0] == '4' and calls[0][2]['stage_limit'] == 3
     assert calls[0][2]['shared'] == shared
+    assert calls[0][2]['jobs'] == shared['worker_jobs'] == 4
 
 
 def test_workflow_script_entrypoints_import_without_pythonpath(tmp_path):
@@ -524,3 +794,264 @@ def test_manual_full_chain_keeps_shared_export_stage1_only(tmp_path, monkeypatch
     assert exported_shared == shared and exported_shared['stages'] == [{'stage': 1}]
     assert all([stage['stage'] for stage in chain['stages']] == [1, 2, 3]
                for chain in result['chains'])
+
+
+@pytest.mark.parametrize('inherited', [False, True])
+def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatch, inherited):
+    """Exercise routing with inert artifacts, not native compiler qualification."""
+    from types import SimpleNamespace
+    from scripts import bootstrap_platform, ci_worker_size_prior_gate
+    from tests import runtime_fixture_provenance
+
+    monkeypatch.setattr(os, 'environ', {'PCC_PLATFORM_TEST_COMPILER': 'unverified'} if inherited else {})
+    monkeypatch.setattr(gate, 'ROOT', tmp_path)
+    source = {'commit': 'a' * 40, 'source_sha256': 'b' * 64, 'clean_commit': True}
+    bundle = tmp_path / 'bundle'
+    bundle.mkdir()
+    (bundle / 'manifest.json').write_text('{}')
+    compiler, runtime = tmp_path / 'compiler', tmp_path / 'runtime'
+    compiler.write_bytes(b'inert admitted compiler fixture')
+    runtime.write_bytes(b'inert admitted runtime fixture')
+    manifest = {'source': source, 'producer': {},
+                'paths': {'compiler': compiler.name, 'runtime': runtime.name},
+                'files': {path.name: {'sha256': gate.digest(path)} for path in (compiler, runtime)}}
+    monkeypatch.setattr(gate, 'host_platform', lambda: 'linux-x86_64')
+    monkeypatch.setattr(bootstrap_platform, 'source_identity', lambda: source)
+    admitted, executions = [], []
+    def admit(*args):
+        admitted.append(args)
+        return manifest
+    monkeypatch.setattr(gate, 'admit_in_place', admit)
+    monkeypatch.setattr(gate, 'workflow_lease', lambda: {})
+    monkeypatch.setattr(ci_worker_size_prior_gate, 'environment', lambda: dict(os.environ))
+    monkeypatch.setattr(runtime_fixture_provenance, '_verified_test_runtime_archive', lambda *a, **kw: None)
+    monkeypatch.setattr(gate, 'prepare_shared_input', lambda *a: None)
+    def guarded(directory, marker, env, platform, **options):
+        assert env['PCC_PLATFORM_TEST_COMPILER'] == env['PCC_TEST_COMPILER'] == str(compiler)
+        assert env['PCC_CURRENT_PCC1'] == str(compiler)
+        assert env['PCC_TEST_NO_NATIVE_PROVISIONING'] == env['PCC_NO_AUTO_PCC1'] == '1'
+        executions.append(env)
+    monkeypatch.setattr(gate, 'run_guarded', guarded)
+    monkeypatch.setattr(gate, 'summarize', lambda *a: {'status': 'PASS'})
+    args = SimpleNamespace(marker='integration', partition='bootstrap', in_place=True,
+                           platform='linux-x86_64', bundle=bundle, out=tmp_path / 'report',
+                           research_source=None)
+    if inherited:
+        with pytest.raises(ValueError, match='inherited platform compiler override'):
+            gate.run(args)
+        assert not admitted and not executions
+    else:
+        assert gate.run(args)['status'] == 'PASS'
+        assert len(admitted) == len(executions) == 1
+
+
+@pytest.mark.parametrize("policy", ("marker", "remainder", "prior"))
+def test_windows_fixture_owner_wraps_original_command_and_retains_exact_reports(tmp_path, monkeypatch, policy):
+    from scripts import ci_windows_test_temp as owner
+    import tempfile
+    work = tmp_path / "work"
+    work.mkdir()
+    system = tmp_path / "system-temp"
+    system.mkdir()
+    real = tempfile.TemporaryDirectory
+    monkeypatch.setattr(owner.tempfile, "TemporaryDirectory", lambda **kwargs: real(dir=system, **kwargs))
+    command = [sys.executable, "-m", "pytest", "--basetemp", str(work / "tmp"), "-m", "not integration"]
+    if policy == "remainder":
+        command = [sys.executable, "marker-controller.py", "--runtime-phases", str(work)]
+    with owner.owner(work, policy, command) as actual:
+        assert actual[0] == sys.executable and actual[2] == policy and actual[5] == "--"
+        root = Path(actual[3]); assert root.parent == system
+        report = Path(actual[4]); report.parent.mkdir()
+        report.write_text(json.dumps({"status": "PASS", "policy": policy, "scopes": list(owner.SCOPES[policy])}))
+        for scope in owner.SCOPES[policy]:
+            if policy == "remainder":
+                (work / scope).mkdir()
+            base = root / scope / "tmp" / "sub"
+            base.mkdir(parents=True)
+            (base / "result.json").write_text("retained proof")
+            (base / "program.exe").write_bytes(b"not retained")
+        if policy != "remainder":
+            assert actual[6:][actual[6:].index("--basetemp") + 1] == str(root / "single/tmp")
+        else:
+            assert actual[6:] == command
+    assert not root.exists()
+    for scope in owner.SCOPES[policy]:
+        target = work / ("tests" if policy == "prior" else "tmp" if policy == "marker" else scope + "/tmp")
+        assert (target / "sub/result.json").read_text() == "retained proof"
+        assert not (target / "sub/program.exe").exists()
+    retained = json.loads((work / "windows-test-temp/result.json").read_text())
+    assert retained["original_command"] == command and retained["guarded_command"] == actual
+
+
+def test_windows_fixture_owner_missing_capability_proof_fails_closed(tmp_path):
+    from scripts import ci_windows_test_temp as owner
+    command = [sys.executable, "-m", "pytest", "--basetemp", str(tmp_path / "tmp")]
+    with pytest.raises(FileNotFoundError):
+        with owner.owner(tmp_path, "marker", command):
+            pass
+
+
+def test_windows_fixture_owner_guard_failure_is_not_replaced_by_retention(tmp_path, monkeypatch):
+    from scripts import ci_windows_test_temp as owner
+    command = [sys.executable, "-m", "pytest", "--basetemp", str(tmp_path / "tmp")]
+    def fail(*args):
+        raise ValueError("retention failed")
+    monkeypatch.setattr(owner, "_copy_receipts", fail)
+    with pytest.raises(TimeoutError, match="original guard") as error:
+        with owner.owner(tmp_path, "marker", command):
+            raise TimeoutError("original guard")
+    assert "retention failed" in error.value.__notes__[0]
+
+
+@pytest.mark.parametrize("external", (False, True))
+def test_pressure_routing_binds_live_exact_fixture_root(tmp_path, monkeypatch, external):
+    from scripts import ci_windows_test_temp as owner
+    from tests.python.test_gc_pressure_native import PROGRAM
+    reports = tmp_path / "report/pressure"
+    reports.mkdir(parents=True)
+    system = tmp_path / "system-owner"
+    root = system / "pressure/tmp" if external else reports / "tmp"
+    fixture = root / "worker-fixture"
+    fixture.mkdir(parents=True)
+    if external:
+        monkeypatch.setenv(owner.TEMP_ENV, str(system))
+        monkeypatch.setattr(owner, "sys", type("Platform", (), {"platform": "win32"}))
+        assert not (reports / "tmp").exists()
+    else:
+        monkeypatch.delenv(owner.TEMP_ENV, raising=False)
+    command = gate.pressure_test_command(reports)
+    assert gate.pressure_fixture_root(reports, command) == root
+    wrong_command = list(command)
+    wrong_command[wrong_command.index("--basetemp") + 1] = str(tmp_path / "wrong")
+    with pytest.raises(ValueError, match="active owner"):
+        gate.pressure_fixture_root(reports, wrong_command)
+    compiler, runtime = reports / "compiler", reports / "runtime.a"
+    source, helper, output = fixture / "pressure.py", fixture / "guards.o", fixture / "pressure"
+    for item, value in ((compiler, b"compiler"), (runtime, b"runtime"),
+                        (source, PROGRAM.encode()), (helper, b"guard object"), (output, b"output")):
+        item.write_bytes(value)
+    def identity(path):
+        return {"path": str(path.resolve()), "sha256": gate.digest(path)}
+    inputs = {"compiler": identity(compiler), "runtime": identity(runtime),
+              "source": identity(source), "objects": [identity(helper)]}
+    common = {"invocation": "one", "route": "native", "kind": "compile_python",
+              "compiler": str(compiler), "runtime_archive": str(runtime),
+              "test": gate.PRESSURE_MODULE + "::test_pressure_model", "inputs": inputs,
+              "output_path": str(output.resolve())}
+    log = reports / "pcc1-routing.jsonl"
+    rows = [dict(common, event="attempt"), dict(common, event="complete", outcome="passed",
+              returncode=0, inputs_after=inputs, output=identity(output))]
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert gate.verify_pressure_routing(log, compiler, runtime, fixture_root=root) == {
+        "status": "PASS", "log_sha256": gate.digest(log), "native_compiles": 1}
+    if not external:
+        assert gate.verify_pressure_routing(log, compiler, runtime)["status"] == "PASS"
+    wrong = tmp_path / "wrong"
+    wrong.mkdir()
+    with pytest.raises(ValueError, match="escapes its fixture directory"):
+        gate.verify_pressure_routing(log, compiler, runtime, fixture_root=wrong)
+    helper.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="bytes changed"):
+        gate.verify_pressure_routing(log, compiler, runtime, fixture_root=root)
+
+
+def test_windows_capability_probe_preserves_original_publication_error(tmp_path, monkeypatch):
+    from scripts import ci_windows_test_temp as owner
+    from pcc.frontends.python import worker_resource_host_windows as production
+    primary = OSError(50, "actual publisher error")
+    monkeypatch.setattr(production, "open_worker_resource", lambda path: open(path, encoding="utf-8"))
+    def failed_publish(*paths):
+        raise primary
+    monkeypatch.setattr(production, "replace_worker_resource", failed_publish)
+    original = Path.unlink
+    def cleanup(path, *args, **kwargs):
+        if path.name == "positive-held-reader.json":
+            raise PermissionError("probe cleanup failure")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", cleanup)
+    with pytest.raises(OSError) as caught:
+        owner._probe(tmp_path)
+    assert caught.value is primary
+    assert any("probe cleanup failure" in note for note in primary.__notes__)
+    assert not (tmp_path / "positive-held-reader.json.tmp").exists()
+
+
+def test_windows_fixture_owner_temp_cleanup_preserves_guard_timeout(tmp_path, monkeypatch):
+    from scripts import ci_windows_test_temp as owner
+    system = tmp_path / "system"
+    system.mkdir()
+    class Temp:
+        name = str(system)
+        def cleanup(self):
+            raise PermissionError("temp cleanup failed")
+    monkeypatch.setattr(owner.tempfile, "TemporaryDirectory", lambda **kwargs: Temp())
+    command = [sys.executable, "-m", "pytest", "--basetemp", str(tmp_path / "tmp")]
+    primary = TimeoutError("first guard timeout")
+    with pytest.raises(TimeoutError) as caught:
+        with owner.owner(tmp_path, "marker", command):
+            raise primary
+    assert caught.value is primary
+    assert any("temp cleanup failed" in note for note in primary.__notes__)
+
+
+def test_windows_capability_partial_receipt_failure_preserves_first_error(tmp_path, monkeypatch):
+    from scripts import ci_windows_test_temp as owner
+    from types import SimpleNamespace
+    root = tmp_path / "owner"
+    root.mkdir()
+    receipt = tmp_path / "receipt.json"
+    primary = OSError("first capability receipt error")
+    monkeypatch.setattr(owner, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
+    monkeypatch.delenv(owner.TEMP_ENV, raising=False)
+    monkeypatch.setattr(owner, "_probe", lambda path: None)
+    def broken_json(path, value):
+        if value["status"] == "PASS":
+            path.write_text("partial")
+            raise primary
+        raise FileExistsError("secondary receipt error")
+    monkeypatch.setattr(owner, "_json", broken_json)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unproven fixture command ran")
+    monkeypatch.setattr(owner.subprocess, "run", forbidden)
+    command = ["marker", str(root), str(receipt), "--", sys.executable, "-m", "pytest",
+               "--basetemp", str(root / "single/tmp")]
+    with pytest.raises(OSError) as caught:
+        owner.main(command)
+    assert caught.value is primary and receipt.read_text() == "partial"
+    assert any("secondary receipt error" in note for note in primary.__notes__)
+
+
+def test_windows_fixture_receipt_allowlist_matches_declared_upload_contract():
+    from scripts import ci_windows_test_temp as owner
+    for name in ("a.json", "a.jsonl", "a.log", "a.stdout", "a.stderr", "a.tsv", "a.xml"):
+        assert owner._retained(Path(name), "prior")
+    assert not owner._retained(Path("unrelated.txt"), "prior")
+    for name in ("target.stdout", "target.stderr", "worker.resources.jsonl", "worker.windows-job.json",
+                 "inventory-gw0.json", "configuration.json", "weakset-owners/proof.txt"):
+        assert owner._retained(Path(name), "marker")
+    assert not owner._retained(Path("unrelated.txt"), "marker")
+    assert not owner._retained(Path("unrelated.stdout"), "marker")
+
+
+@pytest.mark.parametrize("ancestor", ("root", "scope"))
+def test_windows_fixture_retention_refuses_reparse_ancestor_before_copy(tmp_path, monkeypatch, ancestor):
+    from scripts import ci_windows_test_temp as owner
+    from types import SimpleNamespace
+    import stat
+    root = tmp_path / "owner"
+    scope = root / "single"
+    source = scope / "tmp"
+    source.mkdir(parents=True)
+    (source / "result.json").write_text("declared report")
+    target = tmp_path / "reported"
+    modified = root if ancestor == "root" else scope
+    original = Path.lstat
+    def lstat(path, *args, **kwargs):
+        if path == modified:
+            # A directory reparse (e.g. junction) is not necessarily S_ISLNK.
+            return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with pytest.raises(ValueError, match="reparse"):
+        owner._copy_receipts(source, target, "marker")
+    assert not target.exists()

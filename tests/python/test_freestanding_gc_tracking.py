@@ -21,6 +21,25 @@ MAKEFILE = RUNTIME_DIR / "Makefile"
 
 PUBLIC_SYMBOLS = {"py_gc_track", "py_gc_untrack"}
 INTERNAL_SYMBOLS = {
+    # Per-thread batches of the flag-mode tracked count.
+    "pcc_gc_tracked_count_note",
+    "pcc_gc_tracked_count_flush",
+    # The young log of generational collection.
+    "pcc_gc_young_log_allocate",
+    "pcc_gc_young_log_thread_exit",
+    "pcc_gc_young_log_pace_full",
+    # This thread's young collection request (thread-local; see
+    # test_young_request_per_thread.py).
+    "pcc_gc_young_request_set",
+    "pcc_gc_young_requested",
+    "pcc_gc_young_log_note",
+    "pcc_gc_young_log_forget",
+    "pcc_gc_young_log_collect",
+    "pcc_gc_collect_logged_items",
+    "pcc_gc_visit_young_log",
+    "pcc_gc_release_tracked_view",
+    "pcc_gc_materialize_one",
+    "pcc_gc_young_log_reset",
     "pcc_gc_default_drain_deferred_nodes",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",
@@ -35,21 +54,48 @@ INTERNAL_SYMBOLS = {
     "pcc_gc_tracked_table_owned_by_current",
     "pcc_gc_tracked_shard_lock",
     "pcc_gc_tracked_shard_unlock",
+    # GC0/count-free GC1/2 flag tracking and its cold temporary nodes.
+    "pcc_gc_flag_only_tracking",
+    "pcc_gc_tracked_growth",
+    "pcc_gc_tracked_materialize",
+    "pcc_gc_tracked_dematerialize",
+    "pcc_gc_tracking_enter_flag_mode",
 }
 RAW_FUNCTION_IMPORTS = {
+    # The Darwin thread-local descriptor bootstrap of pcc_tls_tracked_delta.
+    "tlv_bootstrap",
+    # The young log keeps an entry only while its address is a live object.
+    "pcc_gc_backend0_full_abort",
+    "pcc_gc_granule_is_object_start",
+    "pcc_gc_managed_pointer_index_contains",
     "free",
     "malloc",
     "pcc_current_native_thread_token",
-    "pcc_gc_backend",
+    "pcc_current_thread_id",
     "pcc_thread_safepoint",
     "pcc_thread_no_park_enter",
     "pcc_thread_no_park_exit",
     "pcc_platform_abort",
-    "pcc_threads_enabled",
     "py_gc_index_insert",
     "py_gc_index_remove",
+    # Collection-time discovery of the flagged objects.
+    "pcc_allocator_object_cells_enumerate",
+    "pcc_gc_managed_pointer_index_enumerate",
 }
 RAW_GLOBAL_IMPORTS = {
+    # Generational collection: the young bit, the young view and its log.
+    "pcc_gc_tracking_young_bit",
+    "pcc_gc_tracking_young_view",
+    "pcc_gc_young_log_chunks",
+    "pcc_gc_young_handover_blocks",
+    "pcc_gc_young_log_lost",
+    "pcc_gc_young_log_chunk_count",
+    "pcc_gc_full_handover_active",
+    "pcc_gc_full_phase",
+    "pcc_gc_full_slice_pending",
+    "pcc_gc_full_view_active",
+    "pcc_gc_tracking_flag_mode",
+    "pcc_gc_tracking_materialized",
     # py_gc_track schedules GC0's automatic cycle collection.
     "pcc_gc_tracked_after_collect",
     "pcc_gc_backend4_auto_step_pending",
@@ -59,10 +105,16 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_table_lock_owner_token",
     "pcc_gc_table_lock_depth",
     "pcc_gc_tracked_shards",
-    "pcc_gc_tracked_node_pool",
+    # Free nodes stay in their shards' pools; only the shared budget is global.
     "pcc_gc_tracked_node_pool_count",
     "py_gc_head",
     "py_gc_tracked_count",
+}
+# py_gc_track and py_gc_untrack skip the immutable empty-tuple image object
+# by address (it has no tracked heap cell); py_tuple defines it, so it is an
+# image import rather than a collector global.
+RAW_IMAGE_IMPORTS = {
+    "pcc_empty_tuple_storage",
 }
 
 
@@ -76,7 +128,6 @@ def _compile_tracking_object(tmp_path: Path, emitter: str) -> tuple[Path, str]:
         str(TRACKING_SOURCE),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
@@ -306,7 +357,7 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS
+    assert undefined == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | RAW_IMAGE_IMPORTS
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30
@@ -317,7 +368,11 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
         for line in symbols_result.stdout.splitlines()
         if line.strip() and " U " not in line
     }
-    assert defined == PUBLIC_SYMBOLS | INTERNAL_SYMBOLS
+    # The object also defines its thread-local pending-count word.
+    assert defined == PUBLIC_SYMBOLS | INTERNAL_SYMBOLS | {
+        "pcc_tls_tracked_delta", "pcc_tls_young_log_chunk", "pcc_tls_young_log_unbuffered",
+        "pcc_gc_backend0_young_request",
+    }
     assert "cmpxchg ptr" in ir_text
     assert "acq_rel acquire" in ir_text
     assert "store atomic i32" in ir_text
@@ -337,14 +392,7 @@ TRACKING_EXPECTED = (
 # The threaded GC4 tracks the objects it allocates in its own object index;
 # the CPython-compatible table ignores track and untrack, so storage GC4 did
 # not allocate stays untracked and uncounted.
-TRACKING_EXPECTED_GC4 = (
-    "ignored:0\n"
-    "first:0,0\n"
-    "duplicate:0\n"
-    "second:0,0\n"
-    "untrack-first:0,0,0\n"
-    "empty:0\n"
-)
+
 
 
 def test_production_archive_uniquely_owns_tracking_gc0_to_gc4(
@@ -385,7 +433,7 @@ def test_production_archive_uniquely_owns_tracking_gc0_to_gc4(
     implementation = _link_harness(
         tmp_path, "gc_tracking_pcc_python", pcc_runtime_archive
     )
-    for backend in range(5):
+    for backend in (0,):
         env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         result = subprocess.run(
             [str(implementation)],
@@ -395,7 +443,7 @@ def test_production_archive_uniquely_owns_tracking_gc0_to_gc4(
             timeout=30,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        expected = TRACKING_EXPECTED_GC4 if backend == 4 else TRACKING_EXPECTED
+        expected = TRACKING_EXPECTED
         assert result.stdout == expected, f"GC{backend}"
 
 

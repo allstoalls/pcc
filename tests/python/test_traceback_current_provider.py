@@ -29,23 +29,23 @@ def test_interpreted_provider_delegates_to_cpython_with_options():
 
 
 class CurrentModel(Model):
-    def __init__(self, *, handled=True, fail_lease=False, fail_format=False):
+    def __init__(self, *, handled=True, fail_copy=False, fail_format=False):
         super().__init__()
         self.frames = []
         self.pinned = set()
         self.received = []
         self.printed = []
-        self.fail_lease = fail_lease
+        self.fail_copy = fail_copy
         self.fail_format = fail_format
         self.source = self.root(self.object('exception', immortal=False)) if handled else 0
         self.ns.update(
             stack_alloc=lambda size: self.alloc(), memset=self.zero,
             py_handled_exception_slot=lambda: self.source,
             pcc_gc_frame_enter=self.enter, pcc_gc_frame_leave=self.leave,
-            pcc_gc_root_copy_lease=self.copy_lease,
+            pcc_gc_root_copy=self.copy,
             py_exc_traceback_format_exc_abi=self.format_current,
             py_exc_traceback_print_exc_abi=self.print_current,
-            pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take,
+            pcc_gc_take_slot=self.take_slot,
             is_tagged_int=lambda value: False,
             global_load_ptr=lambda name: self.none,
             py_cleanup_one_root_preserving_exception=self.clear_owned,
@@ -79,20 +79,15 @@ class CurrentModel(Model):
         if hasattr(self, 'none_root'):
             self.none = self.load(self.none_root)
 
-    def copy_lease(self, destination, source):
+    def copy(self, destination, source):
+        # pcc_gc_root_copy: a status only; the one collector takes no lease.
         self.move()
-        if self.fail_lease:
+        if self.fail_copy:
             return -1
         assert source in self.roots and destination in self.roots
         assert not self.load(destination)
         self.root_store(destination, self.load(source))
-        return self.acquire(destination)
-
-    def release(self, slot, token):
-        if token == 0:
-            assert not self.leases[slot]
-            return
-        super().release(slot, token)
+        return 0
 
     def clear_owned(self, slot):
         self.move()
@@ -104,7 +99,7 @@ class CurrentModel(Model):
         self.check(exc)
         self.received.append(self.objects.get(exc))
         if exc:
-            assert exc in {self.load(s) for s, count in self.leases.items() if count}
+            assert exc in {self.load(s) for s in self.roots}
         if self.fail_format:
             self.error = 'formatter-error'
             return 0
@@ -115,23 +110,12 @@ class CurrentModel(Model):
         self.check(exc)
         self.printed.append(self.objects.get(exc))
         if exc:
-            assert exc in {self.load(s) for s, count in self.leases.items() if count}
+            assert exc in {self.load(s) for s in self.roots}
 
-    def pin(self, value):
-        self.check(value)
-        slot = next(root for root in self.roots if self.load(root) == value)
-        self.leases[slot] += 1
-        self.pinned.add(slot)
-
-    def take(self, result, prior):
+    def take_slot(self, result):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
         value = self.load(result)
         self.check(value)
-        matching = [slot for slot in self.pinned if self.load(slot) == value]
-        assert matching or not value
-        if value:
-            pinned_slot = matching[0]
-            self.leases[pinned_slot] -= 1
-            self.pinned.remove(pinned_slot)
         self.memory[result] = 0
         return value
 
@@ -149,7 +133,7 @@ def test_current_adapter_keeps_dynamic_owner_and_result_through_moves(handled, p
     assert len(m.printed if printing else m.received) == 1
 
 
-@pytest.mark.parametrize('failure', ['fail_lease', 'fail_format'])
+@pytest.mark.parametrize('failure', ['fail_copy', 'fail_format'])
 def test_current_adapter_error_preserves_owner_and_balances_frames(failure):
     m = CurrentModel(**{failure: True})
     initial_roots = set(m.roots)
@@ -170,7 +154,7 @@ def test_provider_routes_through_handled_slot_without_raw_pointer_escape(tmp_pat
     text = output.read_text()
     body = re.search(r'^define[^\n]*@user_py_exc_traceback__tb_current_call\([^\n]*\)[^\n]*\{\n(.*?)^}', text, re.M | re.S).group(1)
     assert body.index('@pcc_gc_frame_enter(') < body.index('@py_handled_exception_slot(')
-    assert '@pcc_gc_root_copy_lease(' in body
+    assert '@pcc_gc_root_copy(' in body
     assert '@py_current_exception(' not in body
     assert '@pcc_thread_safepoint(' not in body
     assert 'call ptr () @py_exc_traceback_format_current(' not in body
@@ -179,22 +163,27 @@ def test_provider_routes_through_handled_slot_without_raw_pointer_escape(tmp_pat
     assert 'c_ptr' not in provider_text and 'load_ptr' not in provider_text
 
 
-def test_native_provider_defaults_and_unsupported_options_are_explicit(monkeypatch):
+def test_native_provider_defaults_use_runtime_and_options_format_handled(monkeypatch):
     from types import SimpleNamespace
 
     events = []
+    handled = ValueError('provider-options')
     monkeypatch.setattr(provider, '_native_sys', SimpleNamespace(implementation=SimpleNamespace(name='pcc')))
     monkeypatch.setattr(provider, '_format_current', lambda: 'owned-text')
     monkeypatch.setattr(provider, '_print_current', lambda: events.append('printed'))
+    monkeypatch.setattr(provider, '_handled_current', lambda: handled)
     assert provider.format_exc(limit=None, chain=True) == 'owned-text'
     assert provider.print_exc(limit=None, file=None, chain=True) is None
     assert events == ['printed']
+    # Any other option formats the handled exception with the ported
+    # formatter, never the runtime's default printer.
+    assert provider.format_exc(limit=0) == 'ValueError: provider-options\n'
+    assert provider.format_exc(chain=False) == 'ValueError: provider-options\n'
     for options in ({'limit': 0}, {'chain': False}):
-        with pytest.raises(NotImplementedError, match='not implemented'):
-            provider.format_exc(**options)
-    for options in ({'limit': 0}, {'file': io.StringIO()}, {'chain': False}):
-        with pytest.raises(NotImplementedError, match='not implemented'):
-            provider.print_exc(**options)
+        out = io.StringIO()
+        provider.print_exc(file=out, **options)
+        assert out.getvalue() == 'ValueError: provider-options\n'
+    assert events == ['printed']
     with pytest.raises(TypeError):
         provider.format_exc(unexpected=True)
 
@@ -263,7 +252,7 @@ def test_managed_provider_calls_do_not_use_lexical_exception_intrinsic(tmp_path,
     output = tmp_path / 'route.ll'
     compile_python_multi([str(source)], str(output), emit_llvm_only=True,
                          entry_module='route', module_names=['route'], recursive_stdlib=True,
-                         backend='self', libpython_mode='off', ir_scaffold_mode='on')
+                         backend='self', ir_scaffold_mode='on')
     text = output.read_text()
     for function, runtime in [('format_exc', 'py_exc_traceback_format_current'),
                               ('print_exc', 'py_exc_traceback_print_current')]:
@@ -290,7 +279,7 @@ def test_dynamic_provider_and_before_after_rebinding_native(tmp_path, pcc_runtim
     source = tmp_path / 'provider.py'
     source.write_text(PROVIDER_PROGRAM)
     executable = tmp_path / 'provider.out'
-    compile_python(str(source), str(executable), backend='self', libpython_mode='off',
+    compile_python(str(source), str(executable), backend='self',
                    ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
     actual = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)
@@ -300,8 +289,9 @@ def test_dynamic_provider_and_before_after_rebinding_native(tmp_path, pcc_runtim
 
 
 @pytest.mark.integration
-def test_native_provider_print_defaults_and_fail_closed_options(tmp_path, pcc_runtime_archive):
+def test_native_provider_print_defaults_and_options_match_cpython(tmp_path, pcc_runtime_archive):
     import subprocess
+    import sys
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / 'options.py'
@@ -312,44 +302,29 @@ def main():
         raise ValueError("print-provider")
     except ValueError:
         assert traceback.print_exc(limit=None, file=None, chain=True) is None
-    failures = 0
-    try:
-        traceback.format_exc(limit=0)
-    except NotImplementedError:
-        failures += 1
-    try:
-        traceback.format_exc(chain=False)
-    except NotImplementedError:
-        failures += 1
-    try:
+        assert traceback.format_exc(limit=0) == "ValueError: print-provider\\n"
+        assert traceback.format_exc(chain=False) == traceback.format_exc()
         traceback.print_exc(limit=0)
-    except NotImplementedError:
-        failures += 1
-    try:
-        traceback.print_exc(file=42)
-    except NotImplementedError:
-        failures += 1
-    try:
-        traceback.print_exc(chain=False)
-    except NotImplementedError:
-        failures += 1
-    try:
-        traceback.format_exception(None, None, None)
-    except NotImplementedError:
-        failures += 1
-    assert failures == 6
+        failures = 0
+        try:
+            traceback.print_exc(file=42)
+        except AttributeError:
+            failures += 1
+        assert failures == 1
+    assert traceback.format_exception(None, None, None) == ["NoneType: None\\n"]
     print("TRACEBACK_OPTIONS_OK")
 main()
 ''')
     executable = tmp_path / 'options.out'
-    compile_python(str(source), str(executable), backend='self', libpython_mode='off',
+    compile_python(str(source), str(executable), backend='self',
                    ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
     actual = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
-    assert actual.returncode == 0, actual.stderr
-    assert actual.stdout == 'TRACEBACK_OPTIONS_OK\n'
-    assert actual.stderr.startswith('Traceback (most recent call last):\n')
-    assert actual.stderr.endswith('ValueError: print-provider\n')
-    assert actual.stderr.count('Traceback (most recent call last):') == 1
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)
+    assert actual.returncode == expected.returncode == 0, actual.stderr
+    assert actual.stdout == expected.stdout == 'TRACEBACK_OPTIONS_OK\n'
+    assert expected.stderr.count('Traceback (most recent call last):') == 1
+    assert expected.stderr.endswith('ValueError: print-provider\nValueError: print-provider\n')
+    assert actual.stderr == expected.stderr
 
 
 @pytest.mark.integration
@@ -362,7 +337,7 @@ def test_local_traceback_provider_keeps_ordinary_module_semantics(tmp_path, pcc_
     source = tmp_path / 'entry.py'
     source.write_text('import traceback\ndef main():\n    print(traceback.format_exc())\nmain()\n')
     executable = tmp_path / 'entry.out'
-    compile_python(str(source), str(executable), backend='self', libpython_mode='off',
+    compile_python(str(source), str(executable), backend='self',
                    ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
     actual = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)

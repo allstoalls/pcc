@@ -58,6 +58,67 @@ _VOID = ir.VoidType()
 _CSTR = ir.IntType(8).as_pointer()
 
 
+def _scaffold_provider_info(host, exported_name):
+    """The pcc.ir.ir export entry of a provider, including IRBuilder methods."""
+    exports = (host._native_module_exports or {}).get("pcc.ir.ir", {})
+    info = exports.get(exported_name)
+    if info is None and exported_name.startswith("IRBuilder_"):
+        method_name = exported_name[len("IRBuilder_"):]
+        class_info = exports.get("IRBuilder", {})
+        for method in class_info.get("methods", ()):
+            if method.get("name") == method_name:
+                info = method
+                break
+    return info
+
+
+def _scaffold_call_with_result_owner(
+    host, fn, args, name, call_expr, *, label="IR builder.call result",
+):
+    """Publish an explicitly known object producer without changing arguments.
+
+    call0..9 and call_dyn return a new Python Value, even when the represented
+    LLVM instruction is void. scaffold_Constant_obj and scaffold_Constant_f64
+    construct a new Constant; scaffold_Value, scaffold_IRBuilder and the
+    Function, FunctionType and LiteralStructType factories construct a new
+    object of their class. IRBuilder alloca, gep, phi and landingpad and the
+    append_basic_block helpers return their new instruction or block.
+    Only these proven producers use this helper, not arbitrary pointer calls.
+    Preserve the actual declaration, raw operand
+    conversion and call instruction; only its proven object result transfers
+    to an existing consumer slot. This is not an argument-ABI bridge.
+    """
+    info = _scaffold_provider_info(host, fn.name[len("user_pcc_ir_ir_"):])
+    semantic_result = decode_type(info.get("return_ty")) if isinstance(info, dict) else None
+    pointer_result = isinstance(fn.function_type.return_type, ir.PointerType)
+    managed_result = (
+        pointer_result
+        and not getattr(host, "_freestanding_module", False)
+        and fn.name not in host._manual_pointer_abi_functions
+        and not (isinstance(info, dict) and bool(info.get("manual_pointer_abi", False)))
+        and not isinstance(semantic_result, RawPointerType)
+        and not (semantic_result is not None and host._is_valueclass_payload_type(semantic_result))
+    )
+    sink = host._slot_call_result_sink(call_expr)
+    if sink is not None and pointer_result and not managed_result:
+        raise L1CodegenError("scaffold call has no managed result contract: " + fn.name)
+    result = host.builder.call(fn, args, name=name)
+    if not managed_result:
+        return result
+    if sink is None:
+        # Record the producer's owner without emitting a root, conversion,
+        # pin, release or error check on the existing no-sink path.
+        host._note_owned_object_value(result)
+        return result
+    # The caller registered this slot and its error cleanup before evaluating
+    # any operand. Nothing may park between the producer and the first store.
+    host._publish_slot_call_owned(sink, result, label=label)
+    # A provider can return NULL with a pending native exception. Select the
+    # caller's exception-preserving cleanup before later moves or finalizers.
+    host._emit_post_call_err_check(call_expr.span)
+    return host.builder.load(sink, name=host._fresh("scaffold.current"))
+
+
 def _scaffold_emit_declared_call(
     host, symbol, ret_ty, arg_exprs, integer_positions=(), *,
     call_expr=None, owned_result=False,
@@ -69,16 +130,8 @@ def _scaffold_emit_declared_call(
     provider's raw/manual ABI metadata overrides that contract; scalar and
     value-payload results retain their actual physical representation.
     """
-    exports = (host._native_module_exports or {}).get("pcc.ir.ir", {})
     exported_name = symbol[len("user_pcc_ir_ir_"):]
-    info = exports.get(exported_name)
-    if info is None and exported_name.startswith("IRBuilder_"):
-        method_name = exported_name[len("IRBuilder_"):]
-        class_info = exports.get("IRBuilder", {})
-        for method in class_info.get("methods", ()):
-            if method.get("name") == method_name:
-                info = method
-                break
+    info = _scaffold_provider_info(host, exported_name)
     fn = host.module.globals.get(symbol)
     if not isinstance(fn, ir.Function):
         if isinstance(info, dict) and "param_types" in info:
@@ -220,6 +273,7 @@ _IR_BUILDER_METHODS = frozenset(
         "store",
         "load",
         "alloca",
+        "alloca_function_lifetime",
         # branches / control flow
         "branch",
         "cbranch",
@@ -358,6 +412,7 @@ _IR_SCAFFOLD_SIMPLE_METHODS: dict = {
     # Pointer-returning (handle to an LLVM IR value)
     "load": ("ptr", 1),
     "alloca": ("ptr", 1),
+    "alloca_function_lifetime": ("ptr", 3),
     "bitcast": ("ptr", 2),
     "inttoptr": ("ptr", 2),
     "ptrtoint": ("ptr", 2),
@@ -539,6 +594,7 @@ _IR_SCAFFOLD_METHOD_IMPL: frozenset = frozenset(
         "add_incoming",
         "load",
         "alloca",
+        "alloca_function_lifetime",
         "bitcast",
         "inttoptr",
         "ptrtoint",
@@ -949,10 +1005,12 @@ class IrScaffoldLoweringMixin:
             # proof. Admission still requires the independent local/field
             # facts and capability checks above. Rebindings invalidate this
             # shared alias map, and ordinary foreign classes remain rejected.
-            from pcc.frontends.python.pipeline_exports import annotation_module_bindings
+            from pcc.frontends.python.pipeline_exports import _codegen_annotation_module_bindings
 
             root, separator, suffix = module.partition(".")
-            imported = annotation_module_bindings(self.ast_module).get(root)
+            imported = _codegen_annotation_module_bindings(
+                self.ast_module, self._annotation_module_bindings_cache
+            ).get(root)
             if imported is not None:
                 module = imported + (separator + suffix if separator else "")
         return module not in ("pcc.ir.ir", "pcc.ir.compat")
@@ -1060,6 +1118,25 @@ class IrScaffoldLoweringMixin:
             return attr.name
         return None
 
+    def _ir_scaffold_owns_symbol_value(self, attr: Attr) -> bool:
+        """Whether this attribute resolves without loading its namespace.
+
+        Keep this non-emitting query shared with symbol-value emission. A
+        closure may reference an owned provider symbol without capturing the
+        compile-time namespace marker, but an unknown member or ordinary
+        receiver must still follow normal name/attribute resolution.
+        """
+        if not self._ir_scaffold_enabled() or not _is_scaffold_attr(attr):
+            return False
+        if not self._scaffold_receiver_admitted(attr.obj, attr.name):
+            return False
+        if self._ir_module_symbol_target(attr) is not None:
+            return True
+        if not (_is_scaffold_name(attr.obj) and attr.obj.ident == "ir"):
+            return False
+        info = (self._native_module_exports or {}).get("pcc.ir.ir", {}).get(attr.name)
+        return isinstance(info, dict)
+
     def _maybe_emit_ir_scaffold_symbol_value(self, attr: Attr):
         """Lower a bare ``ir.SYMBOL`` -- an ``ir.X`` that is *not* being called.
 
@@ -1077,30 +1154,12 @@ class IrScaffoldLoweringMixin:
         object ``from pcc.ir.ir import X`` would have bound, so a later
         call through the alias runs the real class.
         """
-        if not self._ir_scaffold_enabled():
-            # OFF mode leaves ``ir`` a real imported module object; normal
-            # attribute lowering is correct there.
-            return None
-        if not self._scaffold_receiver_admitted(attr.obj, attr.name):
+        if not self._ir_scaffold_owns_symbol_value(attr):
             return None
         symbol = self._ir_module_symbol_target(attr)
         if symbol is None:
-            # Any other provider export (``isinstance(t, ir.Type)``,
-            # ``ir.PhiInstr``, the ``ir.Undefined`` singleton in the C
-            # codegen) loads through the provider's export table; a plain
-            # name lookup of the elided ``ir`` binding is a NameError.
-            if not (
-                _is_scaffold_attr(attr)
-                and _is_scaffold_name(attr.obj)
-                and attr.obj.ident == "ir"
-            ):
-                return None
             provider = "pcc.ir.ir"
-            info = (self._native_module_exports or {}).get(provider, {}).get(
-                attr.name
-            )
-            if not isinstance(info, dict):
-                return None
+            info = self._native_module_exports[provider][attr.name]
             return self._emit_native_module_export_value(provider, attr.name, info)
         g_name = ".class.pcc_ir_ir." + symbol
         existing = self.module.globals.get(g_name)
@@ -1295,10 +1354,12 @@ class IrScaffoldLoweringMixin:
                 _CSTR,
                 param_tys,
             )
-            return self.builder.call(
+            return _scaffold_call_with_result_owner(
+                self,
                 fn,
                 [receiver, fn_handle] + arg_handles + [name_h],
-                name=self._fresh("scaffold.call"),
+                self._fresh("scaffold.call"),
+                expr,
             )
         # Non-literal args: dynamic-list extern. Args list still
         # gets constructed via py_cpy_* so this is a partial win,
@@ -1315,10 +1376,12 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR, _CSTR],
         )
-        return self.builder.call(
+        return _scaffold_call_with_result_owner(
+            self,
             fn,
             [receiver, fn_handle, list_handle, name_h],
-            name=self._fresh("scaffold.call_dyn"),
+            self._fresh("scaffold.call_dyn"),
+            expr,
         )
 
     def _emit_scaffold_call4_i32(self, expr: Call) -> ir.Value:
@@ -1405,10 +1468,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [receiver, ty_h, size_h, name_h],
-            name=self._fresh("scaffold.alloca"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [receiver, ty_h, size_h, name_h],
+            self._fresh("scaffold.alloca"), expr, label="IR alloca result",
         )
 
     def _emit_scaffold_gep(self, expr: Call) -> ir.Value:
@@ -1462,10 +1524,9 @@ class IrScaffoldLoweringMixin:
                 _CSTR,
                 param_tys,
             )
-            return self.builder.call(
-                fn,
-                [receiver, ptr_handle] + idx_handles + [name_h],
-                name=self._fresh("scaffold.gep"),
+            return _scaffold_call_with_result_owner(
+                self, fn, [receiver, ptr_handle] + idx_handles + [name_h],
+                self._fresh("scaffold.gep"), expr, label="IR gep result",
             )
         list_handle = self._scaffold_to_handle(idx_expr)
         name_h = (
@@ -1479,10 +1540,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [receiver, ptr_handle, list_handle, name_h],
-            name=self._fresh("scaffold.gep_dyn"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [receiver, ptr_handle, list_handle, name_h],
+            self._fresh("scaffold.gep_dyn"), expr, label="IR gep result",
         )
 
     def _emit_scaffold_phi(self, expr: Call) -> ir.Value:
@@ -1525,10 +1585,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [receiver, ty_handle, name_h],
-            name=self._fresh("scaffold.phi"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [receiver, ty_handle, name_h],
+            self._fresh("scaffold.phi"), expr, label="IR phi result",
         )
 
     def _emit_scaffold_switch_add_case(self, expr: Call) -> ir.Value:
@@ -1617,10 +1676,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [receiver, name_h],
-            name=self._fresh("scaffold.append_basic_block"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [receiver, name_h],
+            self._fresh("scaffold.append_basic_block"), expr, label="IR basic block result",
         )
 
     def _emit_scaffold_landingpad(self, expr: Call) -> ir.Value:
@@ -1679,10 +1737,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR, _I1],
         )
-        return self.builder.call(
-            fn,
-            [receiver, ty_handle, name_h, cleanup_value],
-            name=self._fresh("scaffold.landingpad"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [receiver, ty_handle, name_h, cleanup_value],
+            self._fresh("scaffold.landingpad"), expr, label="IR landingpad result",
         )
 
     def _scaffold_to_handle(self, expr: Expr) -> ir.Value:
@@ -1916,16 +1973,13 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 "ir.PointerType scaffold expects one pointee arg"
             )
-        pointee = self._scaffold_to_handle(expr.args[0])
-        fn = self._declare_external_function(
+        # scaffold_PointerType returns a NEW PointerType.
+        return _scaffold_emit_declared_call(
+            self,
             f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_PointerType",
             _CSTR,
-            [_CSTR],
-        )
-        return self.builder.call(
-            fn,
-            [pointee],
-            name=self._fresh("scaffold.PointerType"),
+            expr.args,
+            call_expr=expr, owned_result=True,
         )
 
     def _emit_scaffold_array_type(self, expr: Call) -> ir.Value:
@@ -1955,42 +2009,24 @@ class IrScaffoldLoweringMixin:
                 (1,),
                 call_expr=expr, owned_result=True,
             )
-        ty = self._scaffold_to_handle(expr.args[0])
         if isinstance(value_expr, NoneLit):
-            fn = self._declare_external_function(
+            # None is the Constant's payload, not the helper's result. The
+            # provider constructs a NEW Constant object, just like the i64
+            # helper, and must publish it before error checks or arg cleanup.
+            return _scaffold_emit_declared_call(
+                self,
                 f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_none",
                 _CSTR,
-                [_CSTR],
+                expr.args[:1],
+                call_expr=expr, owned_result=True,
             )
-            return self.builder.call(
-                fn,
-                [ty],
-                name=self._fresh("scaffold.Constant"),
-            )
+        ty = self._scaffold_to_handle(expr.args[0])
         if isinstance(value_expr, FloatLit):
-            value = self._emit_expr(value_expr)
-            fn = self._declare_external_function(
-                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_f64",
-                _CSTR,
-                [_CSTR, _DOUBLE],
-            )
-            return self.builder.call(
-                fn,
-                [ty, value],
-                name=self._fresh("scaffold.Constant"),
-            )
+            return self._emit_scaffold_constant_f64(ty, self._emit_expr(value_expr), expr)
         if isinstance(value_expr.ty, FloatType):
             raw = self._emit_expr(value_expr)
-            value = self._to_double(raw, value_expr.ty)
-            fn = self._declare_external_function(
-                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_f64",
-                _CSTR,
-                [_CSTR, _DOUBLE],
-            )
-            return self.builder.call(
-                fn,
-                [ty, value],
-                name=self._fresh("scaffold.Constant"),
+            return self._emit_scaffold_constant_f64(
+                ty, self._to_double(raw, value_expr.ty), expr,
             )
         raw_value = self._emit_expr(value_expr)
         if isinstance(raw_value.type, ir.IntType):
@@ -2014,12 +2050,10 @@ class IrScaffoldLoweringMixin:
             # An imprecisely typed expression can still produce a machine
             # integer. Adapt that already-evaluated value once; reevaluating
             # its AST would duplicate side effects.
-            self._gc_pin(ty)
             boxed = isinstance(fn.args[1].type, ir.PointerType)
             cleanup = ((ty, False),)
             if boxed:
                 value = self.builder.call(self.runtime["py_int_from_i64"], [value])
-                self._gc_pin(value)
                 cleanup = cleanup + ((value, True),)
                 self._emit_post_call_err_check(expr.span, pinned_release_on_error=cleanup)
             # This known Constant producer returns an object owner, unless
@@ -2057,9 +2091,7 @@ class IrScaffoldLoweringMixin:
                     result_slot=output,
                 )
                 if boxed:
-                    self._gc_unpin(value)
                     self._gc_release(value)
-                self._gc_unpin(ty)
                 if managed_result:
                     if sink is None:
                         return self._take_slot_call_root(output)
@@ -2069,16 +2101,7 @@ class IrScaffoldLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
         if isinstance(raw_value.type, ir.DoubleType):
-            fn = self._declare_external_function(
-                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_f64",
-                _CSTR,
-                [_CSTR, _DOUBLE],
-            )
-            return self.builder.call(
-                fn,
-                [ty, raw_value],
-                name=self._fresh("scaffold.Constant"),
-            )
+            return self._emit_scaffold_constant_f64(ty, raw_value, expr)
         if not isinstance(raw_value.type, ir.PointerType):
             raise ScaffoldUnsupportedError(
                 "ir.Constant scaffold value has unsupported IR type "
@@ -2090,35 +2113,27 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [ty, value],
-            name=self._fresh("scaffold.Constant"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [ty, value], self._fresh("scaffold.Constant"), expr,
+            label="IR Constant object result",
         )
 
-    def _emit_scaffold_constant_exact(self, ty: ir.Value, value_expr) -> ir.Value:
-        """``ir.Constant(ty, <int beyond i64>)`` through the object helper."""
-        if isinstance(value_expr, IntLit):
-            obj = self._emit_int_literal_object(getattr(value_expr, "value"))
-        else:
-            obj = self._emit_exact_int_operand_object(value_expr)
-        owned = (
-            obj not in getattr(self, "_cpy_values", ())
-            and self._pcc_pointer_source_is_owned(value_expr)
-        )
+    def _emit_scaffold_constant_f64(self, ty: ir.Value, value: ir.Value, expr) -> ir.Value:
+        """``ir.Constant(ty, <double>)``: publish the provider's new Constant.
+
+        scaffold_Constant_f64 constructs a NEW object, like the i64, None and
+        object helpers. Its double operand is no object, so only the result
+        transfers to the caller's slot or becomes the local owner.
+        """
         fn = self._declare_external_function(
-            f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_obj",
+            f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Constant_f64",
             _CSTR,
-            [_CSTR, _CSTR],
+            [_CSTR, _DOUBLE],
         )
-        result = self.builder.call(
-            fn,
-            [ty, self.builder.bitcast(obj, _CSTR)],
-            name=self._fresh("scaffold.Constant"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [ty, value], self._fresh("scaffold.Constant"), expr,
+            label="IR Constant f64 result",
         )
-        if owned:
-            self._gc_release(obj)
-        return result
 
     def _emit_scaffold_value(self, expr: Call) -> ir.Value:
         if expr.kwargs or len(expr.args) != 2:
@@ -2130,10 +2145,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR],
         )
-        return self.builder.call(
-            fn,
-            [ty, ref],
-            name=self._fresh("scaffold.Value"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [ty, ref], self._fresh("scaffold.Value"), expr,
+            label="IR Value result",
         )
 
     def _emit_scaffold_irbuilder_ctor(self, expr: Call) -> ir.Value:
@@ -2157,24 +2171,23 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR],
         )
-        return self.builder.call(
-            fn,
-            [block],
-            name=self._fresh("scaffold.IRBuilder"),
+        return _scaffold_call_with_result_owner(
+            self, fn, [block], self._fresh("scaffold.IRBuilder"), expr,
+            label="IR IRBuilder result",
         )
 
     def _emit_scaffold_context_ctor(self, expr: Call) -> ir.Value:
         if expr.kwargs or expr.args:
             raise ScaffoldUnsupportedError("ir.Context scaffold expects no args")
-        fn = self._declare_external_function(
-            f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Context",
-            _CSTR,
-            [],
-        )
-        return self.builder.call(
-            fn,
-            [],
-            name=self._fresh("scaffold.Context"),
+        # The owned provider returns a fresh Context instance, not the module's
+        # shared global_context. Publish that result at the call before any
+        # attribute/container operand or pending-error cleanup can park it.
+        # Keep the provider's actual ABI authoritative (including a raw/manual
+        # override); a pointer-shaped result alone is not an object owner.
+        return _scaffold_emit_declared_call(
+            self, f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Context",
+            _CSTR, expr.args, call_expr=expr,
+            owned_result=not getattr(self, "_freestanding_module", False),
         )
 
     def _emit_scaffold_identified_struct_type(self, expr: Call) -> ir.Value:
@@ -2182,17 +2195,14 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 "ir.IdentifiedStructType scaffold expects (context, name)"
             )
-        context = self._scaffold_to_handle(expr.args[0])
-        name = self._scaffold_to_handle(expr.args[1])
-        fn = self._declare_external_function(
+        # The provider returns a reference the caller owns (a NEW struct type
+        # or the context's existing one).
+        return _scaffold_emit_declared_call(
+            self,
             f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_IdentifiedStructType",
             _CSTR,
-            [_CSTR, _CSTR],
-        )
-        return self.builder.call(
-            fn,
-            [context, name],
-            name=self._fresh("scaffold.IdentifiedStructType"),
+            expr.args,
+            call_expr=expr, owned_result=True,
         )
 
     def _emit_scaffold_simple_symbol(
@@ -2235,48 +2245,41 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 "ir.GlobalVariable scaffold requires a name"
             )
-        lowered = [self._scaffold_to_handle(a) for a in pos_args]
         if name_arg is not None:
-            name_h = self._scaffold_to_handle(name_arg)
             extern_name = f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}{symbol}___init___named"
-            param_tys = [_CSTR] * (arity + 1)
-            fn = self._declare_external_function(
-                extern_name,
-                _CSTR,
-                param_tys,
-            )
-            return self.builder.call(
-                fn,
-                lowered + [name_h],
-                name=self._fresh(f"scaffold.{symbol}"),
-            )
-        extern_name = f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}{symbol}___init__"
-        if symbol == "Module":
-            # Module.__init__ is the instance initializer, not a factory.
-            # Its mangled symbol otherwise happens to satisfy this call with
-            # the wrong receiver/return ABI. The scaffold factory allocates.
-            extern_name = f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Module___init__"
-        param_tys = [_CSTR] * arity
-        fn = self._declare_external_function(extern_name, _CSTR, param_tys)
-        return self.builder.call(
-            fn,
-            lowered,
-            name=self._fresh(f"scaffold.{symbol}"),
+            pos_args.append(name_arg)
+        else:
+            extern_name = f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}{symbol}___init__"
+            if symbol == "Module":
+                # Module.__init__ is the instance initializer, not a factory.
+                # Its mangled symbol otherwise happens to satisfy this call with
+                # the wrong receiver/return ABI. The scaffold factory allocates.
+                extern_name = f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Module___init__"
+        # Each provider is a plain pcc.ir.ir function returning a NEW object
+        # (pcc/ir/ir.py: VoidType___init__, Module___init___named, ...):
+        # publish that owner at the call, as IntType does, and release the
+        # argument owners the call consumed.
+        return _scaffold_emit_declared_call(
+            self, extern_name, _CSTR, tuple(pos_args), call_expr=expr, owned_result=True,
         )
 
     def _emit_scaffold_function_ctor(self, expr: Call) -> ir.Value:
-        """``ir.Function(module, fn_ty, name=...)`` — 2 positional args
-        plus an optional ``name`` kwarg that is meaningful here (it's
-        the LLVM symbol name, not just an SSA hint). Map name kwarg to
-        a third extern argument when present.
+        """``ir.Function(module, fn_ty, name)`` — the constructor's
+        signature, with ``name`` passed positionally or by keyword. The
+        name is meaningful here (it's the LLVM symbol name, not just an
+        SSA hint); when present it becomes a third extern argument.
         """
-        if len(expr.args) != 2:
+        if len(expr.args) not in (2, 3):
             raise ScaffoldUnsupportedError(
-                f"ir.Function expects (module, fn_ty); got " f"{len(expr.args)}"
+                f"ir.Function expects (module, fn_ty[, name]); got " f"{len(expr.args)}"
             )
-        name_arg = None
+        name_arg = expr.args[2] if len(expr.args) == 3 else None
         for key, val in expr.kwargs:
             if key == "name":
+                if name_arg is not None:
+                    raise ScaffoldUnsupportedError(
+                        "ir.Function(...) got multiple values for argument 'name'"
+                    )
                 name_arg = val
             else:
                 raise ScaffoldUnsupportedError(
@@ -2286,15 +2289,17 @@ class IrScaffoldLoweringMixin:
         module_h = self._scaffold_to_handle(expr.args[0])
         fnty_h = self._scaffold_to_handle(expr.args[1])
         if name_arg is None:
+            # Function___init__ is the instance initializer (self, module,
+            # function_type, name), not a factory. The scaffold factory
+            # allocates, as scaffold_Module___init__ does for Module.
             extern = self._declare_external_function(
-                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}Function___init__",
+                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}scaffold_Function___init__",
                 _CSTR,
                 [_CSTR, _CSTR],
             )
-            return self.builder.call(
-                extern,
-                [module_h, fnty_h],
-                name=self._fresh("scaffold.Function"),
+            return _scaffold_call_with_result_owner(
+                self, extern, [module_h, fnty_h], self._fresh("scaffold.Function"), expr,
+                label="IR Function result",
             )
         name_h = self._scaffold_to_handle(name_arg)
         extern = self._declare_external_function(
@@ -2302,10 +2307,9 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR, _CSTR, _CSTR],
         )
-        return self.builder.call(
-            extern,
-            [module_h, fnty_h, name_h],
-            name=self._fresh("scaffold.Function"),
+        return _scaffold_call_with_result_owner(
+            self, extern, [module_h, fnty_h, name_h], self._fresh("scaffold.Function"), expr,
+            label="IR Function result",
         )
 
     def _emit_scaffold_function_type_ctor(self, expr: Call) -> ir.Value:
@@ -2353,10 +2357,10 @@ class IrScaffoldLoweringMixin:
                 _CSTR,
                 [_CSTR, _CSTR, _CSTR],
             )
-            return self.builder.call(
-                extern,
-                [ret_ty_h, params_h, va_h],
-                name=self._fresh("scaffold.FunctionType_dyn"),
+            return _scaffold_call_with_result_owner(
+                self, extern, [ret_ty_h, params_h, va_h],
+                self._fresh("scaffold.FunctionType_dyn"), expr,
+                label="IR FunctionType result",
             )
         param_exprs = list(params_arg.elems)
         param_handles = [self._scaffold_to_handle(p) for p in param_exprs]
@@ -2370,10 +2374,10 @@ class IrScaffoldLoweringMixin:
                 _CSTR,
                 [_CSTR] + [_CSTR] * n + [_CSTR],
             )
-            return self.builder.call(
-                extern,
-                [ret_ty_h] + param_handles + [va_h],
-                name=self._fresh("scaffold.FunctionType"),
+            return _scaffold_call_with_result_owner(
+                self, extern, [ret_ty_h] + param_handles + [va_h],
+                self._fresh("scaffold.FunctionType"), expr,
+                label="IR FunctionType result",
             )
         suffix = "_varargs" if var_arg_lit else ""
         extern = self._declare_external_function(
@@ -2381,27 +2385,47 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR] + [_CSTR] * n,
         )
-        return self.builder.call(
-            extern,
-            [ret_ty_h] + param_handles,
-            name=self._fresh("scaffold.FunctionType"),
+        return _scaffold_call_with_result_owner(
+            self, extern, [ret_ty_h] + param_handles,
+            self._fresh("scaffold.FunctionType"), expr,
+            label="IR FunctionType result",
         )
 
     def _emit_scaffold_literal_struct(self, expr: Call) -> ir.Value:
         """``ir.LiteralStructType([ty1, ty2, ...])`` — variadic
         element list. Uses per-arity extern variants the same way
-        ``builder.call`` does.
+        ``builder.call`` does. A ``packed`` flag other than a literal False
+        passes the element list and the flag to ``LiteralStructType_dyn_packed``.
         """
-        for key, _ in expr.kwargs:
-            if key != "name":
-                raise ScaffoldUnsupportedError(
-                    f"ir.LiteralStructType(...) scaffold accepts only "
-                    f"'name' kwarg; got {key!r}"
-                )
+        packed_expr = None
+        for key, val in expr.kwargs:
+            if key == "name":
+                continue
+            if key == "packed":
+                if not (isinstance(val, BoolLit) and not val.value):
+                    packed_expr = val
+                continue
+            raise ScaffoldUnsupportedError(
+                f"ir.LiteralStructType(...) scaffold accepts only "
+                f"'name' / 'packed' kwargs; got {key!r}"
+            )
         if len(expr.args) != 1:
             raise ScaffoldUnsupportedError(
                 f"ir.LiteralStructType expects (elements_list,); got "
                 f"{len(expr.args)}"
+            )
+        if packed_expr is not None:
+            elements_h = self._scaffold_to_handle(expr.args[0])
+            packed_h = self._scaffold_to_handle(packed_expr)
+            extern = self._declare_external_function(
+                f"{self._IR_TOPLEVEL_SYMBOL_PREFIX}LiteralStructType_dyn_packed",
+                _CSTR,
+                [_CSTR, _CSTR],
+            )
+            return _scaffold_call_with_result_owner(
+                self, extern, [elements_h, packed_h],
+                self._fresh("scaffold.LiteralStructType_dyn_packed"), expr,
+                label="IR LiteralStructType result",
             )
         if _is_scaffold_list_or_tuple(expr.args[0]):
             elem_exprs = self._scaffold_unfold_list_literal(
@@ -2416,10 +2440,10 @@ class IrScaffoldLoweringMixin:
                 _CSTR,
                 [_CSTR] * n,
             )
-            return self.builder.call(
-                extern,
-                elem_handles,
-                name=self._fresh("scaffold.LiteralStructType"),
+            return _scaffold_call_with_result_owner(
+                self, extern, elem_handles,
+                self._fresh("scaffold.LiteralStructType"), expr,
+                label="IR LiteralStructType result",
             )
         # Dynamic element list (runtime-built, e.g. a variadic global-def
         # intrinsic delegating to a helper). The list is constructed by the
@@ -2430,10 +2454,10 @@ class IrScaffoldLoweringMixin:
             _CSTR,
             [_CSTR],
         )
-        return self.builder.call(
-            extern,
-            [list_handle],
-            name=self._fresh("scaffold.LiteralStructType_dyn"),
+        return _scaffold_call_with_result_owner(
+            self, extern, [list_handle],
+            self._fresh("scaffold.LiteralStructType_dyn"), expr,
+            label="IR LiteralStructType result",
         )
 
     def _ir_scaffold_enabled(self) -> bool:

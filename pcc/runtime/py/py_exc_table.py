@@ -1,4 +1,4 @@
-"""Phase 4c.4: pcc-Python port of py_exc_table.c.
+"""pcc-Python runtime ported from the removed C file py_exc_table.c.
 
 Re-implements py_exc_builtin_class — the lazy-bootstrap accessor for
 builtin exception classes. The STATIC ARRAYS (PY_EXC_BUILTIN_NAMES
@@ -91,6 +91,16 @@ def _exc_cache_publish(tag: int, candidate_slot):
     # Both disposal and frame leave may relocate the winner. Its raw CAS
     # address is only a publication result, never a surviving borrowed value.
     return _exc_cache_get(tag)
+
+
+@c_abi_export("py_exc_builtin_class_if_made")
+def py_exc_builtin_class_if_made(exception_tag: int):
+    """The builtin exception class ``exception_tag`` if it exists already,
+    else NULL: unlike py_exc_builtin_class it never constructs one, so class
+    construction can ask it while that class is the one being built."""
+    if exception_tag < 0 or exception_tag >= 65:  # PY_EXC_N_BUILTIN
+        return null()
+    return _exc_cache_get(exception_tag)
 
 
 @c_abi_export("py_exc_builtin_class")

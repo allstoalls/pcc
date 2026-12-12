@@ -53,7 +53,6 @@ def _form_source(form):
 def _hoist(source):
     module = infer_module(parse_and_lift(source, 'transitive.py', 'transitive'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     hoist_nested_funcdefs(codegen)
     return codegen
 

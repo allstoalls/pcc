@@ -39,6 +39,13 @@ def _generate_ir(source: str) -> str:
     return str(cg.generate(typed))
 
 
+def _function_body(ir_text: str, symbol: str) -> str:
+    """The definition of ``symbol``; a global may share its name prefix."""
+    match = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^\}", ir_text, re.M | re.S)
+    assert match is not None, symbol
+    return match.group(0)
+
+
 def test_value_array_uses_nested_aggregate_abi_on_self(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
@@ -57,9 +64,7 @@ def test_value_array_uses_nested_aggregate_abi_on_self(tmp_path):
         ir_text,
     ), ir_text
     for name in ("make_points", "pick_second"):
-        body_start = ir_text.index(f"@user_value_array_mod_{name}")
-        body_end = ir_text.index("\n}", body_start)
-        body = ir_text[body_start:body_end]
+        body = _function_body(ir_text, "user_value_array_mod_" + name)
         assert "@py_list_new" not in body, body
         assert "@py_instance_new" not in body, body
         assert "@py_valuebox_new" not in body, body
@@ -71,7 +76,6 @@ def test_value_array_uses_nested_aggregate_abi_on_self(tmp_path):
     compile_python(
         str(src),
         str(exe),
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
     )
@@ -127,12 +131,8 @@ def test_value_array_checked_index_and_element_escape_match_host_default_and_exp
             print("overflow-error")
         """)
     ir_text = _generate_ir(source)
-    pick_start = ir_text.index("@user_value_array_mod_pick")
-    pick_end = ir_text.index("\n}", pick_start)
-    pick_body = ir_text[pick_start:pick_end]
-    escape_start = ir_text.index("@user_value_array_mod_escape")
-    escape_end = ir_text.index("\n}", escape_start)
-    escape_body = ir_text[escape_start:escape_end]
+    pick_body = _function_body(ir_text, "user_value_array_mod_pick")
+    escape_body = _function_body(ir_text, "user_value_array_mod_escape")
 
     assert "@py_list_new" not in pick_body, pick_body
     assert "@py_instance_new" not in pick_body, pick_body
@@ -155,7 +155,6 @@ def test_value_array_checked_index_and_element_escape_match_host_default_and_exp
         compile_python(
             str(src),
             str(exe),
-            libpython_mode="off",
             ir_scaffold_mode="on",
             backend=backend,
         )

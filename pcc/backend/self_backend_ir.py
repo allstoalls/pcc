@@ -8,6 +8,9 @@ specific register set or calling convention.
 """
 
 from dataclasses import dataclass, field
+import sys
+
+from pcc.extern import c_int64, c_obj, extern
 
 from . import BackendUnavailable
 from .self_backend_call_flags import classify_call_flags
@@ -52,8 +55,18 @@ def text_collection_contains(values, key: str) -> bool:
     return False
 
 
+_NATIVE_TEXT_BUCKET = sys.implementation.name == "pcc"
+_native_ascii_text_bucket = extern(
+    "pcc_compiler_ascii_text_bucket", (c_obj,), c_int64
+)
+
+
 def _text_key_bucket_id(text: str) -> int:
     """Deterministic char-based hash; native str hashing may false-miss."""
+    if _NATIVE_TEXT_BUCKET:
+        candidate = _native_ascii_text_bucket(text)
+        if candidate >= 0:
+            return candidate
     mask = 1099511627775
     value = 0
     index = 0
@@ -1321,6 +1334,8 @@ class TypeParseContext:
     pointer_type_cache: dict[int, tuple[TypeDesc, TypeDesc]] = field(default_factory=dict)
     # Original module metadata and dense per-function source coordinates.
     debug_info: DebugMetadata | None = None
+    # Set only by a module owner that has observed the actual target layout.
+    x86_dynamic_layout_supported: bool = field(default=False, init=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -1350,6 +1365,10 @@ class ParsedModule:
     globals_: tuple[GlobalDef, ...]
     functions: tuple["ParsedFunction", ...]
     type_context: TypeParseContext | None = field(default=None, repr=False, compare=False)
+    # Non-TLS ``external dso_local`` data declarations (see
+    # PreparedModuleSymbols.local_external_symbols). A transport that drops
+    # them only falls back to GOT addressing.
+    local_external_symbols: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -1422,6 +1441,18 @@ class ParsedFunction:
     # their block's br_cond: the compare only sets the flags, the terminator
     # branches on them, and the i1 is never materialised.
     aarch64_fused_branch_values: dict[int, int] = field(default_factory=dict)
+    # icmp value id -> its predicate for compares the AArch64 allocator fused
+    # into the select that immediately follows them: the compare only sets
+    # the flags and the select's csel reads them.
+    aarch64_fused_select_values: dict[int, str] = field(default_factory=dict)
+    # Fused compares that test a masked value (``tst x, #C``), by icmp value
+    # id: the tested value id, the mask, and the condition on the flags that
+    # selects the true edge ("eq" when the masked value is zero).  The folded
+    # ``and`` value ids map to their icmp: they are never emitted.
+    aarch64_test_sources: dict[int, int] = field(default_factory=dict)
+    aarch64_test_masks: dict[int, int] = field(default_factory=dict)
+    aarch64_test_predicates: dict[int, str] = field(default_factory=dict)
+    aarch64_folded_test_ands: dict[int, int] = field(default_factory=dict)
     # The AArch64 allocator proved this function needs no frame: no call, no
     # stack memory, every value in a register.  Its prologue pushes nothing
     # and every return is a bare ``ret``.
@@ -1430,6 +1461,10 @@ class ParsedFunction:
     # The function moves the stack pointer at run time (a counted alloca, see
     # self_backend_dynamic_alloca); every epilogue first restores SP from x29.
     aarch64_dynamic_stack: bool = False
+    # Empty is the legacy is_global-only representation. Keep this at the end
+    # so positional constructors and ordinary indexed wire bytes are unchanged.
+    definition_linkage: str = ""
+    x86_dynamic_stack: bool = field(default=False, init=False, repr=False, compare=False)
 
 
 def parsed_module_instruction_arena_profile(module: ParsedModule) -> dict[str, int]:

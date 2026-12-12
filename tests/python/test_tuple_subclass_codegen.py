@@ -11,7 +11,6 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 def emit(source):
     module=infer_module(parse_and_lift(source,'tuple_boundary.py','tuple_boundary'))
     generator=L1CodeGen(module,emit_cpy_main_exitcode=False,ir_scaffold_mode='on')
-    generator._strict_no_libpython=True
     text=str(generator.generate())
     assert not re.search(r'call[^\n]*@py_cpy_',text)
     return text

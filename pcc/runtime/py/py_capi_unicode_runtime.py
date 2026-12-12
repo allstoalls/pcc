@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API unicode surface.
 
-Replaces the simple PyUnicode_* block of py_capi_shim.c: the thin
+Replaces the simple PyUnicode_* block of the removed py_capi_shim.c: the thin
 construction / accessor / comparison wrappers that delegate to the existing
 pcc-Python str ABIs (py_str_new, py_str_utf8, py_str_byte_len,
 py_str_concat, py_str_contains, py_str_slice, py_str_replace_count,
@@ -43,8 +43,16 @@ from pcc.unsafe import (
     strlen,
 )
 
+# A str subclass instance holds its exact str in a payload slot:
+# py_str_check accepts it, and py_str_payload borrows that str (the str
+# itself for an exact one), which the calls below read.
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+# bytes.decode's decoder: a new str, or NULL with CPython's
+# UnicodeDecodeError raised. Codec 0 is utf-8 and 1 ascii; mode 0 is strict.
+py_text_decode = extern("py_text_decode", (c_ptr, c_int64, c_int64, c_int64), c_ptr)
 pcc_capi_str_utf8_pinned = extern(
     "pcc_capi_str_utf8_pinned", (c_ptr,), c_ptr
 )
@@ -73,6 +81,14 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 PyErr_Fetch = extern("PyErr_Fetch", (c_ptr, c_ptr, c_ptr), c_void)
 PyErr_Restore = extern("PyErr_Restore", (c_ptr, c_ptr, c_ptr), c_void)
+PySequence_Fast = extern("PySequence_Fast", (c_ptr, c_ptr), c_ptr)
+PySequence_Fast_GET_SIZE = extern("PySequence_Fast_GET_SIZE", (c_ptr,), c_int64)
+PySequence_Fast_ITEMS = extern("PySequence_Fast_ITEMS", (c_ptr,), c_ptr)
+py_str_join = extern("py_str_join", (c_ptr, c_ptr), c_ptr)
+py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
+pcc_capi_raise_type_named = extern(
+    "pcc_capi_raise_type_named", (c_int64, c_ptr, c_ptr, c_ptr), c_void
+)
 
 
 def _is_str(obj) -> int:
@@ -111,7 +127,8 @@ def PyUnicode_FromStringAndSize(value, length: int) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_FromObject", "ptr", ("ptr",))
 def PyUnicode_FromObject(obj) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     py_incref(obj)
@@ -125,7 +142,8 @@ def PyUnicode_InternFromString(value) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsUTF8", "ptr", ("ptr",))
 def PyUnicode_AsUTF8(obj) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     return pcc_capi_str_utf8_pinned(obj)
@@ -133,7 +151,8 @@ def PyUnicode_AsUTF8(obj) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsUTF8AndSize", "ptr", ("ptr", "ptr"))
 def PyUnicode_AsUTF8AndSize(obj, size_ptr) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     if not ptr_is_null(size_ptr):
@@ -143,7 +162,8 @@ def PyUnicode_AsUTF8AndSize(obj, size_ptr) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsUTF8String", "ptr", ("ptr",))
 def PyUnicode_AsUTF8String(obj) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     return py_bytes_new(py_str_utf8(obj), py_str_byte_len(obj))
@@ -151,7 +171,8 @@ def PyUnicode_AsUTF8String(obj) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsASCIIString", "ptr", ("ptr",))
 def PyUnicode_AsASCIIString(obj) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     raw = py_str_utf8(obj)
@@ -167,7 +188,8 @@ def PyUnicode_AsASCIIString(obj) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_GetLength", "i64", ("ptr",))
 def PyUnicode_GetLength(obj) -> int:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return -1
     return py_str_len(obj)
@@ -175,7 +197,9 @@ def PyUnicode_GetLength(obj) -> int:
 
 @c_abi_typed_export("PyUnicode_Check", "i32", ("ptr",))
 def PyUnicode_Check(obj) -> int:
-    return _is_str(obj)
+    if py_str_check(obj) != 0:
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PyUnicode_CheckExact", "i32", ("ptr",))
@@ -183,9 +207,49 @@ def PyUnicode_CheckExact(obj) -> int:
     return _is_str(obj)
 
 
+@c_abi_typed_export("PyUnicode_Join", "ptr", ("ptr", "ptr"))
+def PyUnicode_Join(separator, seq) -> c_ptr:
+    # CPython's _PyUnicode_JoinArray: one exact str is returned as is and,
+    # like an empty sequence, never looks at the separator; NULL means " ".
+    fseq = PySequence_Fast(seq, cstr("can only join an iterable"))
+    if ptr_is_null(fseq):
+        return null()
+    count: int = PySequence_Fast_GET_SIZE(fseq)
+    if count == 1:
+        first = load_ptr(PySequence_Fast_ITEMS(fseq), 0)
+        if _is_str(first) != 0:
+            py_incref(first)
+            py_decref(fseq)
+            return first
+    if count <= 1:
+        sep = py_str_new(null(), 0)  # never written between items
+    elif ptr_is_null(separator):
+        sep = py_str_new(cstr(" "), 1)
+    elif py_str_check(separator) == 0:
+        py_decref(fseq)
+        pcc_capi_raise_type_named(
+            3, cstr("separator: expected str instance, "), separator, cstr(" found")
+        )
+        return null()
+    else:
+        sep = py_str_payload(separator)
+        py_incref(sep)
+    if ptr_is_null(sep):
+        py_decref(fseq)
+        return null()
+    out = py_str_join(sep, fseq)
+    py_decref(sep)
+    py_decref(fseq)
+    if ptr_is_null(out):
+        py_runtime_error_if_unset(cstr("PyUnicode_Join"), cstr("join failed without an exception"))
+    return out
+
+
 @c_abi_typed_export("PyUnicode_Compare", "i32", ("ptr", "ptr"))
 def PyUnicode_Compare(left, right) -> int:
-    if _is_str(left) == 0 or _is_str(right) == 0:
+    left = py_str_payload(left)
+    right = py_str_payload(right)
+    if ptr_is_null(left) or ptr_is_null(right):
         _type_error(cstr("expected str"))
         return -1
     if py_obj_eq(left, right) != 0:
@@ -209,7 +273,9 @@ def PyUnicode_CompareWithASCIIString(left, right) -> int:
 
 @c_abi_typed_export("PyUnicode_Concat", "ptr", ("ptr", "ptr"))
 def PyUnicode_Concat(left, right) -> c_ptr:
-    if _is_str(left) == 0 or _is_str(right) == 0:
+    left = py_str_payload(left)
+    right = py_str_payload(right)
+    if ptr_is_null(left) or ptr_is_null(right):
         _type_error(cstr("expected str"))
         return null()
     return py_str_concat(left, right)
@@ -217,7 +283,9 @@ def PyUnicode_Concat(left, right) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_Contains", "i32", ("ptr", "ptr"))
 def PyUnicode_Contains(container, element) -> int:
-    if _is_str(container) == 0 or _is_str(element) == 0:
+    container = py_str_payload(container)
+    element = py_str_payload(element)
+    if ptr_is_null(container) or ptr_is_null(element):
         _type_error(cstr("expected str"))
         return -1
     if py_str_contains(container, element) != 0:
@@ -227,7 +295,8 @@ def PyUnicode_Contains(container, element) -> int:
 
 @c_abi_typed_export("PyUnicode_Substring", "ptr", ("ptr", "i64", "i64"))
 def PyUnicode_Substring(text, start: int, end: int) -> c_ptr:
-    if _is_str(text) == 0:
+    text = py_str_payload(text)
+    if ptr_is_null(text):
         _type_error(cstr("expected str"))
         return null()
     lo = py_int_from_i64(start)
@@ -246,11 +315,10 @@ def PyUnicode_Substring(text, start: int, end: int) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_Replace", "ptr", ("ptr", "ptr", "ptr", "i64"))
 def PyUnicode_Replace(text, substr, replstr, maxcount: int) -> c_ptr:
-    if (
-        _is_str(text) == 0
-        or _is_str(substr) == 0
-        or _is_str(replstr) == 0
-    ):
+    text = py_str_payload(text)
+    substr = py_str_payload(substr)
+    replstr = py_str_payload(replstr)
+    if ptr_is_null(text) or ptr_is_null(substr) or ptr_is_null(replstr):
         _type_error(cstr("expected str"))
         return null()
     return py_str_replace_count(text, substr, replstr, maxcount)
@@ -260,7 +328,9 @@ def PyUnicode_Replace(text, substr, replstr, maxcount: int) -> c_ptr:
 def PyUnicode_Tailmatch(
     text, substr, start: int, end: int, direction: int
 ) -> int:
-    if _is_str(text) == 0 or _is_str(substr) == 0:
+    text = py_str_payload(text)
+    substr = py_str_payload(substr)
+    if ptr_is_null(text) or ptr_is_null(substr):
         _type_error(cstr("expected str"))
         return -1
     length = py_str_len(text)
@@ -303,7 +373,7 @@ def PyUnicode_EqualToUTF8AndSize(unicode, text, text_len: int) -> int:
     if (
         not ptr_is_null(actual)
         and not ptr_is_null(text)
-        and py_str_byte_len(unicode) == text_len
+        and load_i64(size_slot, 0) == text_len
     ):
         if memcmp_c(actual, text, text_len) == 0:
             result = 1
@@ -412,7 +482,8 @@ def _utf8_next_u4(data, length: int, pos_ptr, out_ptr) -> int:
 
 
 def _ucs4_len(text) -> int:
-    if _is_str(text) == 0:
+    text = py_str_payload(text)
+    if ptr_is_null(text):
         return -1
     raw = py_str_utf8(text)
     byte_len = py_str_byte_len(text)
@@ -449,17 +520,7 @@ def PyUnicode_DecodeUTF8(text, size: int, errors) -> c_ptr:
     if not ptr_is_null(errors) and strcmp_c(errors, cstr("strict")) != 0:
         _value_error(cstr("unsupported UTF-8 error handler"))
         return null()
-    pos: int = 0
-    ch_slot = stack_alloc(8)
-    pos_slot = stack_alloc(8)
-    while pos < size:
-        store_i64(pos_slot, 0, pos)
-        ok = _utf8_next_u4(text, size, pos_slot, ch_slot)
-        if ok <= 0:
-            _value_error(cstr("invalid UTF-8 input"))
-            return null()
-        pos = load_i64(pos_slot, 0)
-    return py_str_new(text, size)
+    return py_text_decode(text, size, 0, 0)
 
 
 @c_abi_typed_export("PyUnicode_FromOrdinal", "ptr", ("i32",))
@@ -479,7 +540,8 @@ def PyUnicode_AsLatin1String(unicode) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsEncodedString", "ptr", ("ptr", "ptr", "ptr"))
 def PyUnicode_AsEncodedString(obj, encoding, errors) -> c_ptr:
-    if _is_str(obj) == 0:
+    obj = py_str_payload(obj)
+    if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
     if _enc_utf8(encoding) or _enc_utf8_alt(encoding):
@@ -590,7 +652,8 @@ def PyUnicode_FromKindAndData(kind: int, buffer, size: int) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsUCS4", "ptr", ("ptr", "ptr", "i64", "i32"))
 def PyUnicode_AsUCS4(unicode, buffer, buflen: int, copy_null: int) -> c_ptr:
-    if _is_str(unicode) == 0:
+    unicode = py_str_payload(unicode)
+    if ptr_is_null(unicode):
         _type_error(cstr("expected str"))
         return null()
     if ptr_is_null(buffer):
@@ -628,7 +691,8 @@ def PyUnicode_AsUCS4(unicode, buffer, buflen: int, copy_null: int) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsUCS4Copy", "ptr", ("ptr",))
 def PyUnicode_AsUCS4Copy(unicode) -> c_ptr:
-    if _is_str(unicode) == 0:
+    unicode = py_str_payload(unicode)
+    if ptr_is_null(unicode):
         _type_error(cstr("expected str"))
         return null()
     length = _ucs4_len(unicode)
@@ -666,13 +730,7 @@ def PyUnicode_Decode(text, size: int, encoding, errors) -> c_ptr:
         _value_error(cstr("unsupported decode error handler"))
         return null()
     if strcmp_c(encoding, cstr("ascii")) == 0 or strcmp_c(encoding, cstr("ASCII")) == 0:
-        i: int = 0
-        while i < size:
-            if load_i8(text, i) & 0xFF > 0x7F:
-                _value_error(cstr("invalid ASCII input"))
-                return null()
-            i += 1
-        return py_str_new(text, size)
+        return py_text_decode(text, size, 1, 0)
     if strcmp_c(encoding, cstr("latin-1")) == 0 or strcmp_c(encoding, cstr("latin1")) == 0:
         return PyUnicode_FromKindAndData(1, text, size)  # PyUnicode_1BYTE_KIND
     _value_error(cstr("unsupported encoding"))

@@ -33,6 +33,7 @@ from .self_backend_ir import (
     ParsedFunction,
     ParsedInstr,
     _dot_numeric_text_key_id,
+    _text_key_bucket_id,
     text_key_names_equal,
 )
 from .self_backend_literals import (
@@ -422,27 +423,12 @@ def _stable_text_bucket_key(text: str) -> int:
         # Negative keys reserve a collision-free lane for the canonical
         # ``.N``/``%.N`` aliases while ordinary polynomial keys stay >= 0.
         return -numeric_id - 1
-    # The owned builder's function-wide name allocator gives every generated value and
-    # block a unique decimal suffix (``name.N``).  The suffix is already the
-    # dense provenance key; hashing the often-long diagnostic prefix one
-    # character at a time merely repeats work.  Equal suffixes remain safe:
-    # the open-addressed tables compare the full spelling before accepting an
-    # entry, exactly as they do for ordinary polynomial collisions.
-    suffix_at = text.rfind(".")
-    if 0 <= suffix_at < len(text) - 1:
-        suffix = text[suffix_at + 1 :]
-        if suffix.isdecimal():
-            return -int(suffix) - 1
-    # 1099511627776 is 2**40, so the modulo is a mask.  A `%` per character is
-    # the single most expensive operation in this loop, and under pcc1 an
-    # arbitrary-precision modulo is worse still; masking is bit-identical.
-    mask = 1099511627775
-    value = 0
-    index = 0
-    while index < len(text):
-        value = (value * 131 + ord(text[index])) & mask
-        index += 1
-    return value
+    # Ordinary names need their complete spelling. Generated PHIs can have
+    # different bases but the same final ordinal (``local.N.phi.1``); using
+    # only that suffix makes lookup/insertion quadratic in those names.
+    # Only the canonical numeric aliases above intentionally share a key.
+    # Share the exact char polynomial with the value-slot lookup index.
+    return _text_key_bucket_id(text)
 
 
 def _record_definition(

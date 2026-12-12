@@ -37,7 +37,9 @@ int main(int argc, char **argv) {
     PyObject *roots[4] = {NULL, NULL, NULL, NULL};
     pcc_gc_frame_enter(capture_frame_map, roots);
 
-    PyObject *value = py_tuple_new(0);
+    /* This fixture measures a heap capture's pin balance, not the canonical
+     * image-owned empty tuple, which never needs pinning. */
+    PyObject *value = pcc_gc_alloc(24, PY_TYPE_TUPLE, 0);
     if (value == NULL) return 92;
     pcc_gc_pin(value);
     pcc_gc_store_root_take(&roots[0], value);

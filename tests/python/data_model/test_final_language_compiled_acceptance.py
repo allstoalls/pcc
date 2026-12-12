@@ -21,9 +21,8 @@ def _compile_and_run(
         p = tmp_path / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(textwrap.dedent(content).lstrip(), encoding="utf-8")
-    compile_python(str(src), str(exe), ir_scaffold_mode="on", libpython_mode="off")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
     env = os.environ.copy()
-    env["PCC_PYTHON_LIBPYTHON"] = "off"
     proc = subprocess.run(
         [str(exe)], text=True, capture_output=True, timeout=30, cwd=tmp_path, env=env
     )
@@ -55,6 +54,48 @@ def test_d8_dynamic_import_and_introspection_compiled(tmp_path):
         },
     )
     assert lines == ["42", "True", "42", "module", "doc", "True"]
+
+
+def test_d8_inspect_predicates_answer_values_known_only_at_run_time(tmp_path):
+    # isfunction, isclass and ismethod once answered from the source text:
+    # a function reached through another module, a builtin type or a bound
+    # method on a variable read as False. The expected lines are CPython
+    # 3.15's.
+    lines = _compile_and_run(
+        tmp_path,
+        """
+        import importlib
+        import inspect
+        import mod_d8b
+
+
+        class K:
+            def m(self):
+                return 1
+
+
+        def local():
+            return 1
+
+
+        m = importlib.import_module("mod_d8b")
+        k = K()
+        print(inspect.isfunction(m.fn), inspect.isfunction(mod_d8b.fn), inspect.isfunction(local), inspect.isfunction(len), inspect.isfunction(K), inspect.isfunction(lambda: 0))
+        print(inspect.isclass(K), inspect.isclass(int), inspect.isclass(type(k)), inspect.isclass(k), inspect.isclass(m))
+        print(inspect.ismethod(k.m), inspect.ismethod(K.m), inspect.ismethod(local), inspect.ismethod(m.fn))
+        """,
+        extra_files={
+            "mod_d8b.py": """
+            def fn():
+                return 2
+            """,
+        },
+    )
+    assert lines == [
+        "True True True False False True",
+        "True True True False False",
+        "True False False False",
+    ]
 
 
 def test_t1_metaclass_type_enum_abcmeta_compiled(tmp_path):

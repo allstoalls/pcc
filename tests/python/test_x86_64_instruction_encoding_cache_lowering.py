@@ -112,7 +112,6 @@ def test_instruction_cache_added_shapes_lower_with_real_cross_module_exports(tmp
         external = {name: value for name, value in exports.items() if name != module.name}
         typed = infer_module(module, external_exports=external, derived_class_map=derived)
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         codegen._sibling_module_inits = tuple(external)

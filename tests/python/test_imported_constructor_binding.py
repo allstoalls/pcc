@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from pcc.backend.owned_object_emit import emit_owned_object
+from tests.owned_ir_validation import emits_declared_target_object
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline_context import build_closed_world_context
 from pcc.frontends.python.type_infer import infer_module
@@ -41,12 +41,11 @@ def _compile(tmp_path, monkeypatch, body, provider_source=PROVIDER):
         typed = infer_module(module, external_exports={
             key: value for key, value in exports.items() if key != module.name})
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         emitted = str(codegen.generate(typed))
         (tmp_path / (module.name + '.ll')).write_text(emitted)
-        assert emit_owned_object(emitted, 'x86_64-unknown-linux-gnu')[:4] == b'\x7fELF'
+        assert emits_declared_target_object(emitted)
         assert not re.search(r'\bcall [^\n]*@py_cpy_', emitted)
         outputs.append(emitted)
     return outputs[-1]
@@ -93,7 +92,7 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
     assert len(slots) == len(set(slots)) == 4
     class_name = expression.split('provider.', 1)[1].split('(', 1)[0]
     registrations = list(re.finditer(
-        r'\bcall [^\n]*@pcc_gc_frame_enter_lifo\(ptr [^,\n]+, ptr ([^\n)]+)\)', body))
+        r'\bcall [^\n]*@pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?\(ptr [^,\n]+, ptr ([^\n)]+)\)', body))
     # Each distinct owning cell uses the lexical LIFO protocol, including
     # the result cell that survives operand cleanup until the final take.
     for role, slot in zip(('callable', 'args', 'kwargs', 'result'), slots):
@@ -106,7 +105,7 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
         assert allocation.start() < initialized.start() < registered[0].start() < calls[0].start()
     # The slot ABI returns status; its fourth argument retains the new owner
     # through operand cleanup and transfers that same owner at the return.
-    takes = list(re.finditer(r'\bcall [^\n]*@pcc_gc_take_pinned_slot\(ptr ([^,\n]+),', body))
+    takes = list(re.finditer(r'\bcall [^\n]*@pcc_gc_take_slot\(ptr ([^,\n)]+)\)', body))
     assert len(takes) == 1
     assert root_slot(takes[0].group(1)) == slots[3]
     assert calls[0].start() < takes[0].start()
@@ -129,13 +128,14 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
             if ins.kind != 'call':
                 continue
             runtime = ins.data[2]
-            if runtime == 'pcc_gc_take_pinned_slot':
+            if runtime == 'pcc_gc_take_slot':
                 finished = True
                 break
-            if runtime in ('pcc_gc_frame_leave_lifo', 'pcc_gc_store_root'):
+            leave = runtime.startswith('pcc_gc_frame_leave_lifo')
+            if leave or runtime == 'pcc_gc_store_root':
                 owner = root_slot('%' + ins.data[4][0][1])
                 if owner in slots:
-                    (left if runtime == 'pcc_gc_frame_leave_lifo' else cleared).append(owner)
+                    (left if leave else cleared).append(owner)
         if not finished:
             term = block.terminator
             assert term.kind in ('br', 'br_cond')

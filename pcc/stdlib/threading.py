@@ -3,8 +3,6 @@
 Every native runtime is threaded: Thread.start runs the target on a new
 native thread that executes in parallel with the caller (there is no GIL).
 """
-import functools
-
 from pcc.extern import extern, c_int64, c_ptr, c_obj
 
 _get_ident = extern("py_threading_get_ident", (), c_int64)
@@ -19,9 +17,11 @@ _event_set = extern("py_threading_event_set", (c_ptr,), c_int64)
 _event_clear = extern("py_threading_event_clear", (c_ptr,), c_int64)
 _event_is_set = extern("py_threading_event_is_set", (c_ptr,), c_int64)
 _event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
+_event_wait_args = extern("py_threading_event_wait_args", (c_ptr, c_ptr), c_int64)
 _thread_new = extern("py_threading_thread_new", (c_ptr, c_ptr), c_obj)
 _thread_start = extern("py_threading_thread_start", (c_ptr,), c_int64)
 _thread_join = extern("py_threading_thread_join", (c_ptr,), c_int64)
+_thread_join_args = extern("py_threading_thread_join_args", (c_ptr, c_ptr), c_int64)
 _thread_is_alive = extern("py_threading_thread_is_alive", (c_ptr,), c_int64)
 _condition_new = extern("py_threading_condition_new", (c_ptr,), c_obj)
 _condition_acquire = extern("py_threading_condition_acquire", (c_ptr,), c_int64)
@@ -33,6 +33,21 @@ _condition_notify_all = extern("py_threading_condition_notify_all", (c_ptr,), c_
 _sem_new = extern("py_threading_semaphore_new", (c_int64,), c_obj)
 _sem_acquire = extern("py_threading_semaphore_acquire", (c_ptr,), c_int64)
 _sem_release = extern("py_threading_semaphore_release", (c_ptr,), c_int64)
+
+
+def _bind_keywords(target, kwargs):
+    """``target`` with ``kwargs`` bound; the runtime passes only the args.
+
+    functools.partial would do, but this module does not import functools:
+    pcc's functools imports RLock from here, so a program whose closure
+    initializes threading first stopped in functools on an RLock this
+    module had not defined yet (protobuf's descriptor imports threading).
+    """
+
+    def call(*args):
+        return target(*args, **kwargs)
+
+    return call
 
 
 def get_ident() -> int:
@@ -95,7 +110,9 @@ class Event:
         return _event_is_set(self._ptr) != 0
 
     def wait(self, timeout=None) -> bool:
-        return _event_wait(self._ptr) == 0
+        if timeout is None:
+            return _event_wait(self._ptr) == 0
+        return _event_wait_args(self._ptr, timeout) == 0
 
 
 class Thread:
@@ -114,7 +131,7 @@ class Thread:
         # calls target(*args, **kwargs), so bind the keywords first.
         target = self._target
         if self._kwargs and target is not None:
-            target = functools.partial(target, **self._kwargs)
+            target = _bind_keywords(target, self._kwargs)
         self._native = _thread_new(target, self._args)
         if _thread_start(self._native) != 0:
             raise RuntimeError("native Thread.start failed")
@@ -122,7 +139,10 @@ class Thread:
 
     def join(self, timeout=None) -> None:
         if self._native is not None:
-            _thread_join(self._native)
+            if timeout is None:
+                _thread_join(self._native)
+            else:
+                _thread_join_args(self._native, timeout)
         return None
 
     def is_alive(self) -> bool:

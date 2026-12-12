@@ -48,7 +48,7 @@ def test_dict_producer_contexts_publish_immediately(expression, site):
         assert 'dict.constructor.result.operand' not in function
         assert 'dict.fromkeys.result.operand' not in function
     else:
-        assert '@pcc_gc_take_pinned_slot(' in function
+        assert '@pcc_gc_take_slot(' in function
 
 
 @pytest.mark.parametrize('expression', EXPRESSIONS)
@@ -116,6 +116,10 @@ class _MovingBoundaryModel(DictLoweringMixin, UnaryCallLoweringMixin):
 
     def _fresh(self, label):
         return label
+
+    def _iterator_builtin_is_shadowed(self, name):
+        # The modelled programs bind no local or global named ``dict``.
+        return False
 
     def _current_try_err_block(self):
         return self._try_err_block

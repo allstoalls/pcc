@@ -7,7 +7,7 @@ Search for the error text or symbol after locating its current code path.
 Read the matching experiment and later corrections, expanding as needed.
 Titles, snippets and status are historical locators, not current diagnosis.
 
-593 investigations.
+607 investigations.
 
 - [`2**52` does not round-trip through pcc1's float formatting or parsing](../investigations/pcc1-float-repr-strtod-17-digit-defect.md) — **Root cause identified, minimised to a two-line probe, bisected per stage, and**
   - `stage2 -> stage3` · `verify: cmp pcc2 pcc3` · `0x...004` · `0x...000` · `1000.0` · `123456789012345.0`
@@ -38,6 +38,12 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `test_callable_type_alias_literal_with_cpython_values` · `(SIGSEGV) in` · `libpy_runtime_pcc_py_libpython.a` · `py_capi_shim.o` · `py_libpython.o` · `Python.framework`
 - [D2-D6 closure package README](../investigations/python-data-model-d2-d6-readme.md)
 - [Default backend verdict](../investigations/default-backend-verdict.md)
+- [Direct boxed int returns: field, subscript and typed-string audit (#7)](../investigations/gc0-direct-boxed-int-accessor-owners.md)
+  - `py_instance_get_field` · `py_list_getitem` · `py_str_utf8` · `py_int_from_cstr_or_raise` · `py_obj_as_int_object_args` · `return int(value)`
+- [Exact-source comparison for checkpoint 45020986775](../investigations/checkpoint-validation-45020986775.md)
+  - `MISSING: indexed completion manifest`
+- [Exact-source comparison for checkpoint 45427972345](../investigations/checkpoint-validation-45427972345.md)
+  - `test_canonical_float_callback_movement_gc4[pcc0]` · `_pcc_gc_select_relocation_set` · `_pcc_gc_step` · `test_pcc_perf_linux.py` · `test_actual_disabled_item_with_a_macro_body_is_skipped` · `compile_python_total`
 - [Fallback baseline RED: 12 `py_cpy_*` in `compile_python` GPU dispatch (legacy `ir_scaffold=off`)](../investigations/fallback-baseline-legacy-gpu-dispatch-regression.md) — **OPEN — diagnosed to the construct; regression *timing* not attributed; not yet fixed.****
   - `py_cpy_*` · `compile_python` · `ir_scaffold=off` · `tests/python/test_fallback_baseline.py` · `tests/fallback_baseline.json` · `totals.fallbacks_total = 0`
 - [Final language closure](../investigations/final-language-closure.md)
@@ -49,10 +55,20 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `pcc/py_frontend/codegen/module_global_lowering.py` · `pcc_gc_pin(value)` · `PY_FLAG_GC_PINNED (0x40)` · `pcc.unsafe` · `stack_alloc` · `ptr_add`
 - [GC effectiveness: module roots and stale pcc-Python function slots](../investigations/gc-effectiveness-module-roots-function-slot-regression.md) — **resolved (2026-07-18)**
   - `gc-effectiveness-closure-cell-cycle.md` · `, and` · `py_gc_get_count` · `PY_TYPE_FUNC` · `gc_refs` · `24, 32, 40, 64, 80, 88`
+- [GC0 atomic CPU-share preflight](../investigations/gc0-atomic-attribution-preflight.md)
+  - `PERF_COUNT_SW_CPU_CLOCK` · `pcc_perf top` · `pcc_gateway` · `pcc_perf` · `PCC_GATEWAY_PACKAGE` · `uv run python scripts/pcc_perf.py profile-preflight --cpu-ms 60`
+- [GC1 marker startup and mutator-step baseline](../investigations/gc1-mutator-marking-baseline.md)
+  - `pcc_gc_maybe_start_cms_worker` · `pcc_gc_incremental_maybe_auto_step` · `gc.collect()`
+- [GC2 stock pacing arithmetic](../investigations/gc2-pacing-baseline.md)
+  - `pcc_perf arm --gc2-pacer-percent N` · `run_receipts` · `py_obj_call_sync` · `freestanding_gc_public_collection.py` · `pcc_gc_tracing_step_cycle`
 - [GC3 minor-arena provenance after legal promotion](../investigations/gc-backend3-minor-arena-provenance-after-promotion.md) — **resolved (2026-07-18)**
   - `instead of` · `PY_FLAG_GC_MINOR_ARENA` · `gc-backend3-pcc-py-minor-arena.md` · `generational_oldify_copy`
+- [GC3 remembered barrier: ownerless publication coverage](../investigations/gc3-remembered-writer-coverage.md)
+  - `pcc_gc_store_ptr` · `_store_root_nonmoving_tracing` · `py_gen_frame_set` · `pcc_gc_try_init_ptr_locked` · `_append_existing_capacity_gc0` · `_append_grow_gc0`
 - [GC4 retained zpage free fallback and malloc-origin fast path](../investigations/gc-backend4-retained-zpage-free-fallback.md)
   - `_backend4_zpage_list_owns_addr` · `PY_FLAG_GC_MALLOC_ALLOC` · `pcc_gc_note_object_freeing()` · `pcc_gc_free_object_memory()` · `pcc_gc_alloc()` · `pcc_gc_release()`
+- [Go math/bits: original test-entry and pinned testing frontier](../investigations/go-math-bits-original-closure-frontier.md)
+  - `test_owned_original_test_entry_and_actual_project_build_attempt` · `_testmain.go:4:2` · `test_math_bits_external_tests_with_the_pinned_closure_stop_inside_testing` · `testing/benchmark.go:95:2` · `go.unsupported.embedded-fields` · `testing.B`
 - [goal data-model B1/B2 slice 0394-0402](../investigations/goal-data-model-b1-b2-0394-0402.md)
   - `goal.md` · `py_bytes_new` · `py_bytes_len` · `py_bytes_getitem` · `py_bytes_slice` · `b"..."`
 - [goal data-model B3 class-level variables 0405-0412](../investigations/goal-data-model-b3-classvar-0405-0412.md)
@@ -87,6 +103,7 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `PCC_GC_BACKEND=0` · `PCC_PYTHON_LIBPYTHON=off` · `pcc.py_frontend.mixin_ownership` · `typing.Optional[ir.X]` · `Optional[ir.X]` · `pcc.llvm_capi.ir.Function`
 - [Granule span lookup radix](../investigations/granule-span-lookup-radix.md) — **`DONE_STRONG`. Durable evidence:**
   - `pcc1-stage2-emit-throughput-and-memory.md` · `benchmarks/python/granule_heavy_object.py` · `offset >> ZGranuleSizeShift` · `mheap.arenas` · `address >> 12` · `pcc_allocator_metadata_mapped`
+- [Independent compiler pool admission in one source guard](../investigations/shared-compiler-admission-45619704293.md)
 - [Investigation Report: `nbody_shootout` Was Not "Just Missing Vectorization"](../investigations/nbody-shootout-fp-contract-and-vectorization.md)
   - `nbody_shootout` · `benchmarks/nbody_shootout.c` · `were around` · `was therefore more than` · `improved from roughly` · `slower to about`
 - [Investigation Report: Bootstrap Stage2 Type Inference Runtime Corruption](../investigations/pcc-bootstrap-stage2-type-infer-runtime-corruption.md) — **historical — fixes from this investigation have landed (Function.__init__**
@@ -174,6 +191,8 @@ Titles, snippets and status are historical locators, not current diagnosis.
 - [Investigation: a single carrier exits with sleeping children pending](../investigations/vthread-single-carrier-pending-timer-exit.md) — **active**
 - [Investigation: a tuple-unpack loop variable shadowing the enclosing method name infers as 'callable'](../investigations/type-infer-loop-var-shadowing-method-name.md) — **active**
   - `return value_id` · `pcc/backend/self_backend_kernel.py` · `value_id` · `block_id` · `[DENIED — host-green, pcc1-red]` · `[implemented; stage1 gate running]`
+- [Investigation: AArch64 Darwin emit workers reassemble their own assembly text](../investigations/aarch64-text-worker-structured-pco.md) — **Fixed for AArch64 Darwin (2026-12-05). Emit workers on the text route now**
+  - `select_direct_indexed_route` · `run_emit_worker` · `emit_aarch64_darwin_asm` · `assemble_file` · `emit_packed_object_in_process` · `emit_owned_object`
 - [Investigation: acquired package install loses index provenance](../investigations/package-acquisition-install-provenance.md) — **resolved**
   - `resolved_from: direct` · `test_pcc1_package_install_writes_manifest_without_host_python` · `pip_index_plan["installs"][0]["resolved_from"]` · `2 passed in 0.73s` · `resolved_from: index-url` · `artifact_path`
 - [Investigation: an owned rebind consumes a borrowed local's source reference](../investigations/borrowed-local-owned-rebind-consumes-source.md) — **active**
@@ -1140,6 +1159,8 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `set-and-frozenset-of-dict-lower-to-empty.md` · `pcc1-stage2-emit-throughput-and-memory.md` · `managed_names` · `build_function_stack_map_plan` · `_planned_managed_reloads` · `format_lowering`
 - [libpy_runtime_pcc.a pure-C chain crashes (implicit decls + py_decref stack-free)](../investigations/libpy-runtime-pcc-archive-pure-c-chain-crashes.md) — **Symptom 1 fixed (implicit-declaration prototypes; sensitive C gates green).**
   - `libpy_runtime_pcc.a` · `PCC_RUNTIME_CC=cc` · `py_format_float -> fwrite` · `malloc: pointer being freed was not allocated` · `build_pcc/py_print_fmt.o` · `py_format_obj_to_str`
+- [Linux GC prototype, scheduler and pause measurements](../investigations/gc-nursery-and-scheduler-linux.md)
+  - `PCC_GC_BACKEND=0` · `100 0 100 --samples 1` · `100 0 100 --samples 4` · `PCC_GC_BACKEND` · `100 0 100 --summary 1` · `100 0 100 --summary 4`
 - [Native provider closure scan reparses the export AST](../investigations/native-provider-closure-scan-reparses-export-ast.md)
   - `native-subprocess-provider-omitted-from-shallow-multi-file-closure.md` · `host execution of` · `_expand_required_native_builtin_providers` · `_stdlib_absolute_imports_in(..., include_function_bodies=True)` · `parse_and_lift(..., "<scan>")` · `subprocess.CalledProcessError`
 - [Nested-function default-cache ownership regression](../investigations/valuebox-call-return-ownership-regression.md) — **Resolved in the working tree (2026-07-16). The filename is retained because**
@@ -1172,6 +1193,12 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `, and` · `StopIteration.value` · `__enter__` · `__exit__` · `__format__` · `libpython_mode="off"`
 - [self-backend torture cluster: phi parallel-copy swap + smin/smax-against-zero peephole](../investigations/self-backend-torture-phi-swap-and-minmax-zero-fold.md) — **resolved (2026-06-18)**
   - `tests/c/test_gcc_torture_self.py` · `tests/c/test_self_backend.py` · `## Report` · `--backend self` · `--backend llvm` · `fp-cmp-1..6`
+- [Stage2 worker-budget parity and measured native bootstrap slowdown](../investigations/stage2-worker-budget-parity-45643044565.md) — **Active. The single-chain bootstrap coordinator now inherits Stage1's worker**
+  - `worker-prior-gate/stage1.json` · `platform-qualification/shared/stage1.log` · `platform-bootstrap/gc0/stage2.log` · `pipeline_frontend_parallel.compile_parallel_uncached` · `pipeline._preload_deltas_in_workers` · `preload_delta_worker.run`
+- [TinyXML2 explicit destruction: effect graph and next slice](../investigations/tinyxml2-explicit-virtual-destructor-effects.md)
+  - `tinyxml2.cpp:1199:9` · `cpp.unsupported.placement-constructor-effects` · `_parent->Unlink(this)` · `: it compiles` · `and invokes` · `tests/cpp/test_cpp_destructor_exception_specifications.py`
+- [Tracing clears callback weakrefs before acyclic resurrection](../investigations/gc-tracing-acyclic-weakref-resurrection.md)
+  - `tests/fixtures/native/constructor/generator_root_groups.py:280` · `pcc_gc_tracing_sweep_unreachable` · `_sweep_weak_callbacks` · `_sweep_finalizers` · `py_weakref_queue_tracing_candidates` · `_tracing_target_dies`
 - [uv locked local source build contamination](../investigations/uv-locked-local-source-build-contamination.md)
   - `projects/numpy-2.4.4` · `pcc sync --locked` · `. The installer then reused` · `*.cpython-314-*.so` · `sync_uv_lock` · `_overlay_meson_build_payloads`
 - [Where pcc1 native code beats CPython and where it loses, measured per operation](../investigations/pcc1-native-vs-cpython-per-operation-cost.md) — **Diagnosis [CONFIRMED] and quantified per operation. One component fix landed**

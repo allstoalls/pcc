@@ -1,8 +1,7 @@
-"""Phase 4c.16-prep: pcc-Python port of py_str_accessors.c.
+"""pcc-Python runtime ported from the removed C file py_str_accessors.c.
 
 PyStrObject accessors and small string helpers. Most helpers are byte-level;
 py_str_len and py_str_find preserve Python's codepoint-visible semantics.
-The remaining py_str.c body keeps only py_str_new.
 
 PyStrObject layout (from py_internal.h):
     offset  0   PyObjectHeader   (16 bytes)
@@ -34,8 +33,10 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_MALLOC_ALLOC,
     PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
+    PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_DICT,
     PY_TYPE_INT,
     PY_TYPE_LIST,
     PY_TYPE_STR,
@@ -45,9 +46,10 @@ from pcc.unsafe import (
     cstr,
     define_global_ptr_null,
     define_global_i32,
-    global_addr,
+    define_global_i64_array,
     stack_alloc,
     free,
+    global_addr,
     global_load_ptr,
     global_store_ptr,
     is_tagged_int,
@@ -62,16 +64,17 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     store_i8,
     store_i32,
     store_i64,
     store_ptr,
+    strlen,
 )
 
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 
 
 @c_abi_export("py_str_check")
@@ -88,20 +91,13 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_unicode_encode_error = extern("py_unicode_encode_error", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
-pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
-pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
-pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-define_global_i32("pcc_str_encode_borrowed_frame_map", -3)
-define_global_i32("pcc_str_encode_owned_frame_map", 4)
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -116,19 +112,20 @@ py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
+py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_note_relocation_read = extern(
-    "pcc_gc_note_relocation_read",
-    (c_ptr,),
-    c_ptr,
-)
 pcc_debug_bad_str_concat = extern(
     "pcc_debug_bad_str_concat",
     (c_ptr, c_ptr, c_int64, c_int64),
@@ -169,13 +166,19 @@ def _is_ascii_ws(c: int) -> int:
     return 0
 
 
+# The platform C library's comparison and search, as CPython's own string
+# equality and single-character search use them: a compiled byte loop paid
+# a load, compare and branch per byte. memcmp returns a C int.
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+_memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
+
+
 def _bytes_eq(a, b, n: int) -> int:
-    # Byte-by-byte memcmp equivalent; returns 1 if equal, 0 otherwise.
-    i: int = 0
-    while i < n:
-        if (load_i8(a, i) & 0xFF) != (load_i8(b, i) & 0xFF):
-            return 0
-        i = i + 1
+    # 1 if the n bytes at a and b are equal, 0 otherwise.
+    if n <= 0:
+        return 1
+    if _memcmp(a, b, n) != 0:
+        return 0
     return 1
 
 
@@ -191,18 +194,22 @@ def _utf8_codepoint_count(data, byte_len: int) -> int:
 
 
 def _byte_find(hay, hay_len: int, need, need_len: int) -> int:
+    """The first offset of need in hay, or -1: memchr finds each candidate
+    first byte, memcmp checks the rest."""
     if need_len == 0:
         return 0
     if need_len > hay_len:
         return -1
     last: int = hay_len - need_len
+    first_need: int = load_i8(need, 0) & 0xFF
     i: int = 0
     while i <= last:
-        first_hay: int = load_i8(hay, i) & 0xFF
-        first_need: int = load_i8(need, 0) & 0xFF
-        if first_hay == first_need:
-            if _bytes_eq(ptr_add(hay, i), need, need_len) != 0:
-                return i
+        found = _memchr(ptr_add(hay, i), first_need, last - i + 1)
+        if ptr_is_null(found) != 0:
+            return -1
+        i = ptr_to_int(found) - ptr_to_int(hay)
+        if need_len == 1 or _bytes_eq(ptr_add(found, 1), ptr_add(need, 1), need_len - 1) != 0:
+            return i
         i = i + 1
     return -1
 
@@ -387,7 +394,12 @@ def py_str_utf8(s):
 
 @c_abi_export("pcc_capi_str_utf8_pinned")
 def pcc_capi_str_utf8_pinned(s):
-    pcc_gc_pin(s)
+    # The one collector never moves s, so its UTF-8 bytes stay put while the
+    # caller holds a reference; nothing is pinned (item 2 (d)). A str
+    # subclass instance (PyUnicode_DATA) gives the bytes of the str it holds.
+    payload = py_str_payload(s)
+    if ptr_is_null(payload) == 0:
+        return py_str_utf8(payload)
     return py_str_utf8(s)
 
 
@@ -649,9 +661,42 @@ def _codec_lookup_error(encoding, direction: int) -> None:
     py_raise_owned(py_exc_new(11 if kind == 1 else 13, message))
 
 
+def _codec_common_spelling(encoding) -> int:
+    """The codec id of an exact common spelling, or -1.
+
+    Normalization compares a name against every candidate spelling in turn,
+    about twenty before Latin-1 matches, on each encode and decode. These
+    spellings normalize to utf_8, ascii and latin_1/iso8859_1 themselves,
+    so their bytes decide the codec at once; any other spelling, case or
+    punctuation keeps the normalizing comparison below.
+    """
+    length: int = load_i64(encoding, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if length == 5:
+        if _encode_name_equal(encoding, cstr("utf-8"), 5) != 0:
+            return 0
+        if _encode_name_equal(encoding, cstr("ascii"), 5) != 0:
+            return 1
+    elif length == 4:
+        if _encode_name_equal(encoding, cstr("utf8"), 4) != 0:
+            return 0
+    elif length == 7:
+        if _encode_name_equal(encoding, cstr("latin-1"), 7) != 0:
+            return 2
+    elif length == 6:
+        if _encode_name_equal(encoding, cstr("latin1"), 6) != 0:
+            return 2
+    elif length == 10:
+        if _encode_name_equal(encoding, cstr("iso-8859-1"), 10) != 0:
+            return 2
+    return -1
+
+
 def _encode_codec_id(encoding) -> int:
     if ptr_is_null(encoding):
         return 0
+    common: int = _codec_common_spelling(encoding)
+    if common >= 0:
+        return common
     if (_encode_codec_equal(encoding, cstr("utf_8"), 5)
         or _encode_codec_equal(encoding, cstr("utf8"), 4)
         or _encode_codec_equal(encoding, cstr("csutf8"), 6)
@@ -689,6 +734,16 @@ def _encode_codec_id(encoding) -> int:
         or _encode_codec_equal(encoding, cstr("ibm819"), 6)
         or _encode_codec_equal(encoding, cstr("csisolatin1"), 11)):
         return 2
+    if (_encode_codec_equal(encoding, cstr("utf_16_le"), 9)
+        or _encode_codec_equal(encoding, cstr("utf_16le"), 8)
+        or _encode_codec_equal(encoding, cstr("csutf16le"), 9)
+        or _encode_codec_equal(encoding, cstr("unicodelittleunmarked"), 21)):
+        return 3
+    if (_encode_codec_equal(encoding, cstr("utf_16_be"), 9)
+        or _encode_codec_equal(encoding, cstr("utf_16be"), 8)
+        or _encode_codec_equal(encoding, cstr("csutf16be"), 9)
+        or _encode_codec_equal(encoding, cstr("unicodebigunmarked"), 18)):
+        return 4
     return -1
 
 
@@ -722,6 +777,11 @@ def py_text_codec_id(encoding) -> int:
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
         _codec_lookup_error(encoding, 0)
+    elif codec > 2:
+        # TextIO has a separate packed codec/state/seek contract. Do not
+        # accidentally interpret a new bytes codec as its single-byte profile.
+        py_raise_owned(py_exc_new(11, cstr("native UTF-16 text-file state is not implemented")))
+        return -1
     return codec
 
 
@@ -729,7 +789,7 @@ def py_text_codec_id(encoding) -> int:
 def py_text_decode_codec_id(encoding) -> int:
     """py_text_codec_id for a decode: a binary transform names
     codecs.decode() in its LookupError, as bytes.decode() reports it."""
-    if _encode_validate_name(encoding) == 0:
+    if _encode_validate_named(encoding, cstr("decode() argument 'encoding' must be str, not ")) == 0:
         return -1
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
@@ -744,6 +804,14 @@ def py_text_error_id(errors) -> int:
     # Like CPython, an unknown handler is an error only when first needed.
     return _encode_error_id(errors)
 
+
+@c_abi_export("py_text_decode_error_id")
+def py_text_decode_error_id(errors) -> int:
+    """py_text_error_id for bytes.decode(), with its argument's TypeError."""
+    if _encode_validate_named(errors, cstr("decode() argument 'errors' must be str, not ")) == 0:
+        return -1
+    return _encode_error_id(errors)
+
 def _encode_width(cp: int) -> int:
     if cp < 128:
         return 1
@@ -755,7 +823,7 @@ def _encode_width(cp: int) -> int:
 
 
 def _encode_invalid(cp: int, codec: int) -> int:
-    if codec == 0:
+    if codec == 0 or codec == 3 or codec == 4:
         if cp >= 55296 and cp <= 57343:
             return 1
         return 0
@@ -765,6 +833,11 @@ def _encode_invalid(cp: int, codec: int) -> int:
 
 
 def _encode_raise_unicode(s, codec: int, byte_at: int, start: int) -> None:
+    if codec == 3 or codec == 4:
+        # CPython's UTF-16 encoder invokes the handler for one surrogate at
+        # a time, unlike the contiguous invalid runs of its other codecs.
+        py_unicode_encode_error(s, cstr("utf-16-le") if codec == 3 else cstr("utf-16-be"), start, start + 1, cstr("surrogates not allowed"))
+        return
     end: int = start
     length: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     while byte_at < length:
@@ -781,6 +854,15 @@ def _encode_raise_unicode(s, codec: int, byte_at: int, start: int) -> None:
         py_unicode_encode_error(s, cstr("latin-1"), start, end, cstr("ordinal not in range(256)"))
 
 
+def _encode_validate_named(name, prefix) -> int:
+    """_encode_validate_name raising ``prefix`` + the type's name."""
+    if ptr_is_null(name) == 0 and (
+            is_tagged_int(name) or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR):
+        py_raise_type_named_error(prefix, name, cstr(""))
+        return 0
+    return _encode_validate_name(name)
+
+
 def _encode_validate_name(name) -> int:
     if ptr_is_null(name):
         return 1
@@ -788,9 +870,17 @@ def _encode_validate_name(name) -> int:
         py_raise_owned(py_exc_new(3, cstr("encode() argument must be str")))
         return 0
     length: int = load_i64(name, PYSTROBJECT_BYTE_LEN_OFFSET)
+    data = ptr_add(name, PYSTROBJECT_DATA_OFFSET)
     byte_at: int = 0
     index: int = 0
     while byte_at < length:
+        # A nonzero ASCII byte is one code point that is neither NUL nor a
+        # surrogate; decode only the other bytes.
+        first: int = load_i8(data, byte_at) & 255
+        if first != 0 and first < 128:
+            byte_at = byte_at + 1
+            index = index + 1
+            continue
         cp: int = _utf8_ord_at_byte(name, byte_at)
         if cp == 0:
             py_raise_owned(py_exc_new(2, cstr("embedded null character")))
@@ -803,6 +893,75 @@ def _encode_validate_name(name) -> int:
     return 1
 
 
+def _encode_utf16_word(output, at: int, word: int, codec: int) -> int:
+    if codec == 3:
+        store_i8(output, at, word & 255)
+        store_i8(output, at + 1, (word >> 8) & 255)
+    else:
+        store_i8(output, at, (word >> 8) & 255)
+        store_i8(output, at + 1, word & 255)
+    return at + 2
+
+
+def _str_encode_utf16(s, codec: int, mode: int):
+    length: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    scale: int = 20 if mode == 5 or mode == 6 or mode == 7 else 2
+    if length > (9223372036854775807 - 1) // scale:
+        py_raise_owned(py_exc_new(15, cstr("encoded string is too long")))
+        return null()
+    output = malloc(length * scale + 1)
+    if ptr_is_null(output):
+        py_raise_owned(py_exc_new(19, cstr("cannot allocate encoded string")))
+        return null()
+    at: int = 0
+    index: int = 0
+    used: int = 0
+    while at < length:
+        cp: int = _utf8_ord_at_byte(s, at)
+        width: int = _encode_width(cp)
+        if cp < 55296 or cp > 57343 or mode == 4:
+            if cp >= 65536:
+                scalar: int = cp - 65536
+                used = _encode_utf16_word(output, used, 55296 | (scalar >> 10), codec)
+                used = _encode_utf16_word(output, used, 56320 | (scalar & 1023), codec)
+            else:
+                used = _encode_utf16_word(output, used, cp, codec)
+        elif mode == 1:
+            pass
+        elif mode == 2:
+            used = _encode_utf16_word(output, used, 63, codec)
+        elif mode == 5 or mode == 7:
+            # Surrogates have no Unicode character names, so namereplace
+            # selects the same backslash form as backslashreplace here.
+            used = _encode_utf16_word(output, used, 92, codec)
+            used = _encode_utf16_word(output, used, 117, codec)
+            shift: int = 12
+            while shift >= 0:
+                digit: int = (cp >> shift) & 15
+                used = _encode_utf16_word(output, used, 48 + digit if digit < 10 else 87 + digit, codec)
+                shift = shift - 4
+        elif mode == 6:
+            used = _encode_utf16_word(output, used, 38, codec)
+            used = _encode_utf16_word(output, used, 35, codec)
+            divisor: int = 10000
+            while divisor > 0:
+                used = _encode_utf16_word(output, used, 48 + ((cp // divisor) % 10), codec)
+                divisor = divisor // 10
+            used = _encode_utf16_word(output, used, 59, codec)
+        else:
+            free(output)
+            if mode < 0:
+                py_raise_owned(py_exc_new(13, cstr("unknown error handler name")))
+            else:
+                _encode_raise_unicode(s, codec, at, index)
+            return null()
+        at = at + width
+        index = index + 1
+    result = py_bytes_new(output, used)
+    free(output)
+    return result
+
+
 def _str_encode_codec(s, codec: int, mode: int):
     # The guarded exports hold a counted address lease for s throughout this
     # body, including malloc, character helpers, error construction and the
@@ -810,6 +969,8 @@ def _str_encode_codec(s, codec: int, mode: int):
     if ptr_is_null(s) or is_tagged_int(s) or load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
         py_raise_owned(py_exc_new(3, cstr("encode() requires str")))
         return null()
+    if codec == 3 or codec == 4:
+        return _str_encode_utf16(s, codec, mode)
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     capacity: int = byte_len
     if mode == 5 or mode == 6:
@@ -903,9 +1064,9 @@ def _str_encode_codec(s, codec: int, mode: int):
 
 def _str_encode_names_leased(s, encoding, errors):
     # NULL denotes an omitted argument. Python None remains a TypeError.
-    if _encode_validate_name(encoding) == 0:
+    if _encode_validate_named(encoding, cstr("encode() argument 'encoding' must be str, not ")) == 0:
         return null()
-    if _encode_validate_name(errors) == 0:
+    if _encode_validate_named(errors, cstr("encode() argument 'errors' must be str, not ")) == 0:
         return null()
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
@@ -914,88 +1075,19 @@ def _str_encode_names_leased(s, encoding, errors):
     return _str_encode_codec(s, codec, _encode_error_id(errors))
 
 
-def _encode_guard_error(kind: int, message: c_ptr) -> None:
-    # Infrastructure cleanup must never replace the original codec exception.
-    if py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(kind, message))
-
-
 @c_abi_export("_pcc_str_encode_guarded")
 def _str_encode_guarded(s, encoding, errors, forced_codec: int):
-    # Stage incoming borrowed pointers before retention, then keep separate
-    # owned slots and local counted leases for every raw codec view. Initial
-    # frame publication still consumes the shared runtime-entry contract:
-    # threaded raw ABI callers must keep incoming addresses leased until it
-    # completes, because frame_enter itself may park before linking slots.
-    borrowed = stack_alloc(24)
-    store_ptr(borrowed, 0, s)
-    store_ptr(borrowed, 8, encoding)
-    store_ptr(borrowed, 16, errors)
-    pcc_gc_frame_enter(global_addr("pcc_str_encode_borrowed_frame_map"), borrowed)
-    owned = stack_alloc(32)
-    memset(owned, 0, 32)
-    pcc_gc_frame_enter(global_addr("pcc_str_encode_owned_frame_map"), owned)
-    index: int = 0
-    while index < 3:
-        pcc_py_gc_minor_graph_lock()
-        value = pcc_gc_load_ptr(null(), ptr_add(borrowed, index * 8))
-        pcc_gc_store_root(ptr_add(owned, index * 8), value)
-        pcc_py_gc_minor_graph_unlock()
-        index = index + 1
-    pcc_gc_frame_leave(borrowed)
-    tokens = stack_alloc(24)
-    store_i64(tokens, 0, -1)
-    store_i64(tokens, 8, -1)
-    store_i64(tokens, 16, -1)
-    index = 0
-    while index < 3 and py_err_occurred() == 0:
-        acquired: int = pcc_gc_foreign_lease_acquire(ptr_add(owned, index * 8))
-        store_i64(tokens, index * 8, acquired)
-        if acquired < 0:
-            if acquired == -2:
-                _encode_guard_error(15, cstr("string encoding address lease overflow"))
-            else:
-                _encode_guard_error(7, cstr("string encoding requires a stable managed owner"))
-            break
-        index = index + 1
-    result_slot = ptr_add(owned, 24)
-    if index == 3:
-        if forced_codec < 0:
-            result = _str_encode_names_leased(
-                pcc_gc_load_ptr(null(), owned),
-                pcc_gc_load_ptr(null(), ptr_add(owned, 8)),
-                pcc_gc_load_ptr(null(), ptr_add(owned, 16)),
-            )
-        else:
-            policy: int = forced_codec // 3
-            result = _str_encode_codec(pcc_gc_load_ptr(null(), owned), forced_codec % 3,
-                                       -1 if policy == 8 else policy)
-        # Transfer the newly produced owner directly into the already traced
-        # result slot before lease release or any source-owner finalizer.
-        store_ptr(result_slot, 0, result)
-    index = 2
-    while index >= 0:
-        acquired = load_i64(tokens, index * 8)
-        if acquired >= 0:
-            status: int = pcc_gc_foreign_lease_release(ptr_add(owned, index * 8), acquired)
-            if status < 0:
-                _encode_guard_error(7, cstr("string encoding address lease cleanup failed"))
-        index = index - 1
-    index = 2
-    while index >= 0:
-        pcc_gc_store_root(ptr_add(owned, index * 8), null())
-        index = index - 1
-    # Use the shared final no-park transfer after all allocating/error/finalizer
-    # work. The result stays in its authoritative slot until frame retirement.
-    prior: int = 0
-    pcc_py_gc_minor_graph_lock()
-    result = pcc_gc_load_ptr(null(), result_slot)
-    if not ptr_is_null(result) and not is_tagged_int(result):
-        prior = load_i32(result, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-    pcc_gc_pin(result)
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_frame_leave(owned)
-    result = pcc_gc_take_pinned_slot(result_slot, prior)
+    # The caller keeps its three operands alive for the call, and no
+    # collector moves an object while a mutator runs: the codec reads them
+    # where they are and returns the new bytes object to its caller. No
+    # frame, lease, pin or graph lock stands between them.
+    if py_err_occurred() != 0:
+        return null()
+    if forced_codec < 0:
+        result = _str_encode_names_leased(s, encoding, errors)
+    else:
+        policy: int = forced_codec // 5
+        result = _str_encode_codec(s, forced_codec % 5, -1 if policy == 8 else policy)
     if py_err_occurred() != 0:
         py_decref(result)
         return null()
@@ -1011,10 +1103,10 @@ def py_str_encode_with_encoding(s, encoding, errors):
 def py_text_encode_ids(s, codec: int, mode: int):
     # Mode -1 is an unknown handler name, reported at the first character
     # that needs it; it travels as policy 8 in the packed codec id.
-    if codec < 0 or codec > 2 or mode < -1 or mode > 7:
+    if codec < 0 or codec > 4 or mode < -1 or mode > 7:
         py_raise_owned(py_exc_new(11, cstr("unsupported native text encoding policy")))
         return null()
-    return _str_encode_guarded(s, null(), null(), codec + 3 * (8 if mode < 0 else mode))
+    return _str_encode_guarded(s, null(), null(), codec + 5 * (8 if mode < 0 else mode))
 
 
 @c_abi_export("py_str_utf8_encode")
@@ -1347,14 +1439,17 @@ def py_str_endswith(s, suffix) -> int:
     return _bytes_eq(ds, df, lf)
 
 
+# The ASCII predicates below read str, bytes and bytearray receivers alike:
+# bytes.isdigit() and its siblings are exactly these ASCII tests, and a
+# receiver of unknown type reaches them with either payload layout.
 @c_abi_export("py_str_isdigit")
 def py_str_isdigit(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = _stringlike_len(s)
     if n == 0:
         return 0
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    data = _stringlike_data(s)
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
@@ -1370,10 +1465,10 @@ def py_str_isdigit(s) -> int:
 def py_str_isalpha(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = _stringlike_len(s)
     if n == 0:
         return 0
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    data = _stringlike_data(s)
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
@@ -1395,10 +1490,10 @@ def py_str_isalpha(s) -> int:
 def py_str_isspace(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = _stringlike_len(s)
     if n == 0:
         return 0
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    data = _stringlike_data(s)
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
@@ -1426,10 +1521,10 @@ def py_str_isspace(s) -> int:
 def py_str_isalnum(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = _stringlike_len(s)
     if n == 0:
         return 0
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    data = _stringlike_data(s)
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
@@ -1454,12 +1549,11 @@ def py_str_isalnum(s) -> int:
 @c_abi_export("py_str_isupper")
 def py_str_isupper(s) -> int:
     # True iff there is at least one cased (ASCII letter) char and no lowercase
-    # one (CPython ignores non-cased chars). Mirrors py_str_isupper in
-    # py_str_accessors.c.
+    # one (CPython ignores non-cased chars).
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    n: int = _stringlike_len(s)
+    data = _stringlike_data(s)
     has_upper: int = 0
     i: int = 0
     while i < n:
@@ -1476,8 +1570,8 @@ def py_str_isupper(s) -> int:
 def py_str_islower(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    n: int = _stringlike_len(s)
+    data = _stringlike_data(s)
     has_lower: int = 0
     i: int = 0
     while i < n:
@@ -1493,11 +1587,11 @@ def py_str_islower(s) -> int:
 @c_abi_export("py_str_isascii")
 def py_str_isascii(s) -> int:
     # True iff every byte is < 0x80 (empty string is True). Exact CPython
-    # semantics. Mirrors py_str_isascii in py_str_accessors.c.
+    # semantics.
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    n: int = _stringlike_len(s)
+    data = _stringlike_data(s)
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
@@ -1511,7 +1605,7 @@ def py_str_isascii(s) -> int:
 def py_str_isidentifier(s) -> int:
     # ASCII scope (mirrors py_str_isalpha's ASCII-only rule): empty -> False;
     # first char [A-Za-z_]; remaining chars [A-Za-z0-9_]. Matches CPython for
-    # ASCII-only input. Mirrors py_str_isidentifier in py_str_accessors.c.
+    # ASCII-only input.
     if ptr_is_null(s) != 0:
         return 0
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -1545,8 +1639,7 @@ def py_str_isidentifier(s) -> int:
 def py_str_isprintable(s) -> int:
     # ASCII scope: empty -> True; else every byte must be a printable ASCII
     # char in [0x20, 0x7E]. Non-ASCII bytes count as non-printable. Matches
-    # CPython for ASCII-only input. Mirrors py_str_isprintable in
-    # py_str_accessors.c.
+    # CPython for ASCII-only input.
     if ptr_is_null(s) != 0:
         return 0
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -1580,12 +1673,11 @@ def py_str_isdecimal(s) -> int:
 def py_str_istitle(s) -> int:
     # ASCII scope: True iff there is at least one cased (ASCII letter) char and
     # titlecasing holds: an uppercase char must not follow a cased char, and a
-    # lowercase char must follow a cased char. Mirrors py_str_istitle in
-    # py_str_accessors.c.
+    # lowercase char must follow a cased char.
     if ptr_is_null(s) != 0:
         return 0
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    n: int = _stringlike_len(s)
+    data = _stringlike_data(s)
     cased: int = 0
     prev_cased: int = 0
     i: int = 0
@@ -1752,8 +1844,7 @@ def py_textwrap_dedent(s):
     return result
 
 
-@c_abi_export("py_str_strip")
-def py_str_strip(s):
+def _str_strip_with_receiver(s, receiver):
     if ptr_is_null(s) != 0:
         return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -1774,7 +1865,18 @@ def py_str_strip(s):
             done = 1
         else:
             hi = hi - 1
+    # Exact str.strip() returns the original immutable string when neither
+    # boundary changes. A subclass's payload is not the original receiver;
+    # keep producing a fresh base str in that case.
+    if lo == 0 and hi == n and ptr_eq(s, receiver):
+        py_incref(s)
+        return s
     return py_str_new(ptr_add(data, lo), hi - lo)
+
+
+@c_abi_export("py_str_strip")
+def py_str_strip(s):
+    return _str_strip_with_receiver(s, s)
 
 
 @c_abi_export("py_str_lstrip")
@@ -1890,11 +1992,178 @@ def py_str_rstrip_chars(s, chars):
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
+# BEGIN GENERATED UPPERCASE DATA
+# Generated by scripts/generate_unicode_upper_data.py; do not edit.
+# Unicode 17.0.0 data; https://www.unicode.org/license.txt
+_UPPER_RANGE_COUNT = 302
+define_global_i64_array("pcc_str_upper_ranges",
+    0x000b50000, 0x39c, 0x000df0000, 0xa600053, 0x000e0002c, 0xc0,
+    0x000f8000c, 0xd8, 0x000ff0000, 0x178, 0x00101005d, 0x100,
+    0x001310000, 0x49, 0x001330009, 0x132, 0x0013a001d, 0x139,
+    0x001490000, 0x9c002bc, 0x0014b0059, 0x14a, 0x0017a0009, 0x179,
+    0x0017f0000, 0x53, 0x001800000, 0x243, 0x001830005, 0x182,
+    0x001880000, 0x187, 0x0018c0000, 0x18b, 0x001920000, 0x191,
+    0x001950000, 0x1f6, 0x001990000, 0x198, 0x0019a0000, 0x23d,
+    0x0019b0000, 0xa7dc, 0x0019e0000, 0x220, 0x001a10009, 0x1a0,
+    0x001a80000, 0x1a7, 0x001ad0000, 0x1ac, 0x001b00000, 0x1af,
+    0x001b40005, 0x1b3, 0x001b90000, 0x1b8, 0x001bd0000, 0x1bc,
+    0x001bf0000, 0x1f7, 0x001c50000, 0x1c4, 0x001c60000, 0x1c4,
+    0x001c80000, 0x1c7, 0x001c90000, 0x1c7, 0x001cb0000, 0x1ca,
+    0x001cc0000, 0x1ca, 0x001ce001d, 0x1cd, 0x001dd0000, 0x18e,
+    0x001df0021, 0x1de, 0x001f00000, 0x6180004a, 0x001f20000, 0x1f1,
+    0x001f30000, 0x1f1, 0x001f50000, 0x1f4, 0x001f9004d, 0x1f8,
+    0x002230021, 0x222, 0x0023c0000, 0x23b, 0x0023f0002, 0x2c7e,
+    0x002420000, 0x241, 0x002470011, 0x246, 0x002500000, 0x2c6f,
+    0x002510000, 0x2c6d, 0x002520000, 0x2c70, 0x002530000, 0x181,
+    0x002540000, 0x186, 0x002560002, 0x189, 0x002590000, 0x18f,
+    0x0025b0000, 0x190, 0x0025c0000, 0xa7ab, 0x002600000, 0x193,
+    0x002610000, 0xa7ac, 0x002630000, 0x194, 0x002640000, 0xa7cb,
+    0x002650000, 0xa78d, 0x002660000, 0xa7aa, 0x002680000, 0x197,
+    0x002690000, 0x196, 0x0026a0000, 0xa7ae, 0x0026b0000, 0x2c62,
+    0x0026c0000, 0xa7ad, 0x0026f0000, 0x19c, 0x002710000, 0x2c6e,
+    0x002720000, 0x19d, 0x002750000, 0x19f, 0x0027d0000, 0x2c64,
+    0x002800000, 0x1a6, 0x002820000, 0xa7c5, 0x002830000, 0x1a9,
+    0x002870000, 0xa7b1, 0x002880000, 0x1ae, 0x002890000, 0x244,
+    0x0028a0002, 0x1b1, 0x0028c0000, 0x245, 0x002920000, 0x1b7,
+    0x0029d0000, 0xa7b2, 0x0029e0000, 0xa7b0, 0x003450000, 0x399,
+    0x003710005, 0x370, 0x003770000, 0x376, 0x0037b0004, 0x3fd,
+    0x003900000, 0xc040061000399, 0x003ac0000, 0x386, 0x003ad0004, 0x388,
+    0x003b00000, 0xc0400610003a5, 0x003b10020, 0x391, 0x003c20000, 0x3a3,
+    0x003c30010, 0x3a3, 0x003cc0000, 0x38c, 0x003cd0002, 0x38e,
+    0x003d00000, 0x392, 0x003d10000, 0x398, 0x003d50000, 0x3a6,
+    0x003d60000, 0x3a0, 0x003d70000, 0x3cf, 0x003d9002d, 0x3d8,
+    0x003f00000, 0x39a, 0x003f10000, 0x3a1, 0x003f20000, 0x3f9,
+    0x003f30000, 0x37f, 0x003f50000, 0x395, 0x003f80000, 0x3f7,
+    0x003fb0000, 0x3fa, 0x00430003e, 0x410, 0x00450001e, 0x400,
+    0x004610041, 0x460, 0x0048b0069, 0x48a, 0x004c20019, 0x4c1,
+    0x004cf0000, 0x4c0, 0x004d100bd, 0x4d0, 0x00561004a, 0x531,
+    0x005870000, 0xaa400535, 0x010d00054, 0x1c90, 0x010fd0004, 0x1cbd,
+    0x013f8000a, 0x13f0, 0x01c800000, 0x412, 0x01c810000, 0x414,
+    0x01c820000, 0x41e, 0x01c830002, 0x421, 0x01c850000, 0x422,
+    0x01c860000, 0x42a, 0x01c870000, 0x462, 0x01c880000, 0xa64a,
+    0x01c8a0000, 0x1c89, 0x01d790000, 0xa77d, 0x01d7d0000, 0x2c63,
+    0x01d8e0000, 0xa7c6, 0x01e010129, 0x1e00, 0x01e960000, 0x66200048,
+    0x01e970000, 0x61000054, 0x01e980000, 0x61400057, 0x01e990000, 0x61400059,
+    0x01e9a0000, 0x57c00041, 0x01e9b0000, 0x1e60, 0x01ea100bd, 0x1ea0,
+    0x01f00000e, 0x1f08, 0x01f10000a, 0x1f18, 0x01f20000e, 0x1f28,
+    0x01f30000e, 0x1f38, 0x01f40000a, 0x1f48, 0x01f500000, 0x626003a5,
+    0x01f510000, 0x1f59, 0x01f520000, 0xc0000626003a5, 0x01f530000, 0x1f5b,
+    0x01f540000, 0xc0400626003a5, 0x01f550000, 0x1f5d, 0x01f560000, 0xd0800626003a5,
+    0x01f570000, 0x1f5f, 0x01f60000e, 0x1f68, 0x01f700002, 0x1fba,
+    0x01f720006, 0x1fc8, 0x01f760002, 0x1fda, 0x01f780002, 0x1ff8,
+    0x01f7a0002, 0x1fea, 0x01f7c0002, 0x1ffa, 0x01f800000, 0x73201f08,
+    0x01f810000, 0x73201f09, 0x01f820000, 0x73201f0a, 0x01f830000, 0x73201f0b,
+    0x01f840000, 0x73201f0c, 0x01f850000, 0x73201f0d, 0x01f860000, 0x73201f0e,
+    0x01f870000, 0x73201f0f, 0x01f880000, 0x73201f08, 0x01f890000, 0x73201f09,
+    0x01f8a0000, 0x73201f0a, 0x01f8b0000, 0x73201f0b, 0x01f8c0000, 0x73201f0c,
+    0x01f8d0000, 0x73201f0d, 0x01f8e0000, 0x73201f0e, 0x01f8f0000, 0x73201f0f,
+    0x01f900000, 0x73201f28, 0x01f910000, 0x73201f29, 0x01f920000, 0x73201f2a,
+    0x01f930000, 0x73201f2b, 0x01f940000, 0x73201f2c, 0x01f950000, 0x73201f2d,
+    0x01f960000, 0x73201f2e, 0x01f970000, 0x73201f2f, 0x01f980000, 0x73201f28,
+    0x01f990000, 0x73201f29, 0x01f9a0000, 0x73201f2a, 0x01f9b0000, 0x73201f2b,
+    0x01f9c0000, 0x73201f2c, 0x01f9d0000, 0x73201f2d, 0x01f9e0000, 0x73201f2e,
+    0x01f9f0000, 0x73201f2f, 0x01fa00000, 0x73201f68, 0x01fa10000, 0x73201f69,
+    0x01fa20000, 0x73201f6a, 0x01fa30000, 0x73201f6b, 0x01fa40000, 0x73201f6c,
+    0x01fa50000, 0x73201f6d, 0x01fa60000, 0x73201f6e, 0x01fa70000, 0x73201f6f,
+    0x01fa80000, 0x73201f68, 0x01fa90000, 0x73201f69, 0x01faa0000, 0x73201f6a,
+    0x01fab0000, 0x73201f6b, 0x01fac0000, 0x73201f6c, 0x01fad0000, 0x73201f6d,
+    0x01fae0000, 0x73201f6e, 0x01faf0000, 0x73201f6f, 0x01fb00002, 0x1fb8,
+    0x01fb20000, 0x73201fba, 0x01fb30000, 0x73200391, 0x01fb40000, 0x73200386,
+    0x01fb60000, 0x68400391, 0x01fb70000, 0xe640068400391, 0x01fbc0000, 0x73200391,
+    0x01fbe0000, 0x399, 0x01fc20000, 0x73201fca, 0x01fc30000, 0x73200397,
+    0x01fc40000, 0x73200389, 0x01fc60000, 0x68400397, 0x01fc70000, 0xe640068400397,
+    0x01fcc0000, 0x73200397, 0x01fd00002, 0x1fd8, 0x01fd20000, 0xc000061000399,
+    0x01fd30000, 0xc040061000399, 0x01fd60000, 0x68400399, 0x01fd70000, 0xd080061000399,
+    0x01fe00002, 0x1fe8, 0x01fe20000, 0xc0000610003a5, 0x01fe30000, 0xc0400610003a5,
+    0x01fe40000, 0x626003a1, 0x01fe50000, 0x1fec, 0x01fe60000, 0x684003a5,
+    0x01fe70000, 0xd0800610003a5, 0x01ff20000, 0x73201ffa, 0x01ff30000, 0x732003a9,
+    0x01ff40000, 0x7320038f, 0x01ff60000, 0x684003a9, 0x01ff70000, 0xe6400684003a9,
+    0x01ffc0000, 0x732003a9, 0x0214e0000, 0x2132, 0x02170001e, 0x2160,
+    0x021840000, 0x2183, 0x024d00032, 0x24b6, 0x02c30005e, 0x2c00,
+    0x02c610000, 0x2c60, 0x02c650000, 0x23a, 0x02c660000, 0x23e,
+    0x02c680009, 0x2c67, 0x02c730000, 0x2c72, 0x02c760000, 0x2c75,
+    0x02c8100c5, 0x2c80, 0x02cec0005, 0x2ceb, 0x02cf30000, 0x2cf2,
+    0x02d00004a, 0x10a0, 0x02d270000, 0x10c7, 0x02d2d0000, 0x10cd,
+    0x0a6410059, 0xa640, 0x0a6810035, 0xa680, 0x0a7230019, 0xa722,
+    0x0a7330079, 0xa732, 0x0a77a0005, 0xa779, 0x0a77f0011, 0xa77e,
+    0x0a78c0000, 0xa78b, 0x0a7910005, 0xa790, 0x0a7940000, 0xa7c4,
+    0x0a7970025, 0xa796, 0x0a7b5001d, 0xa7b4, 0x0a7c80005, 0xa7c7,
+    0x0a7cd001d, 0xa7cc, 0x0a7f60000, 0xa7f5, 0x0ab530000, 0xa7b3,
+    0x0ab70009e, 0x13a0, 0x0fb000000, 0x8c00046, 0x0fb010000, 0x9200046,
+    0x0fb020000, 0x9800046, 0x0fb030000, 0x1240008c00046, 0x0fb040000, 0x1300008c00046,
+    0x0fb050000, 0xa800053, 0x0fb060000, 0xa800053, 0x0fb130000, 0xa8c00544,
+    0x0fb140000, 0xa6a00544, 0x0fb150000, 0xa7600544, 0x0fb160000, 0xa8c0054e,
+    0x0fb170000, 0xa7a00544, 0x0ff410032, 0xff21, 0x10428004e, 0x10400,
+    0x104d80046, 0x104b0, 0x105970014, 0x10570, 0x105a3001c, 0x1057c,
+    0x105b3000c, 0x1058c, 0x105bb0002, 0x10594, 0x10cc00064, 0x10c80,
+    0x10d70002a, 0x10d50, 0x118c0003e, 0x118a0, 0x16e60003e, 0x16e40,
+    0x16ebb0030, 0x16ea0, 0x1e9220042, 0x1e900,
+)
+# END GENERATED UPPERCASE DATA
+
+
+def _upper_mapping(cp: int) -> int:
+    # Each key holds first:21, span:15 and stride-minus-one:1. The value
+    # holds up to three 21-bit code points, first in the low bits. Only
+    # singleton ranges can expand. Binary search never probes the heap.
+    if cp < 128:
+        if 97 <= cp <= 122:
+            return cp - 32
+        return cp
+    table = global_addr("pcc_str_upper_ranges")
+    lo: int = 0
+    hi: int = _UPPER_RANGE_COUNT
+    while lo < hi:
+        mid: int = (lo + hi) >> 1
+        key: int = load_i64(table, mid * 16)
+        delta: int = cp - (key >> 16)
+        if delta < 0:
+            hi = mid
+        elif delta > ((key >> 1) & 32767):
+            lo = mid + 1
+        elif (delta & key & 1) != 0:
+            return cp
+        else:
+            return load_i64(table, mid * 16 + 8) + delta
+    return cp
+
+
+def _upper_utf8(s, n: int, dst) -> int:
+    # Measure and emit through the same immutable mapping. Input and output
+    # widths may differ in either direction, even for one-to-one mappings.
+    i: int = 0
+    used: int = 0
+    while i < n:
+        cp: int = _utf8_ord_at_byte(s, i)
+        if cp < 0:
+            return -1
+        i = i + _utf8_codepoint_byte_len(s, i)
+        mapped: int = _upper_mapping(cp)
+        while True:
+            code: int = mapped & 2097151
+            if ptr_is_null(dst) != 0:
+                if used > 9223372036854775807 - 4:
+                    return -1
+                used = used + _utf8_codepoint_width(code)
+            else:
+                used = used + _utf8_store_codepoint(dst, used, code)
+            mapped = mapped >> 21
+            if mapped == 0:
+                break
+    return used
+
+
 @c_abi_export("py_str_upper")
 def py_str_upper(s):
     if ptr_is_null(s) != 0:
         return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if _str_cp_len(s) != n:
+        size: int = _upper_utf8(s, n, null())
+        result = _str_alloc(size)
+        if ptr_is_null(result) == 0:
+            _upper_utf8(s, n, ptr_add(result, PYSTROBJECT_DATA_OFFSET))
+        return result
     out = _str_alloc(n)
     if ptr_is_null(out) != 0:
         return null()
@@ -1966,7 +2235,7 @@ def py_str_capitalize(s):
 
 @c_abi_export("py_str_swapcase")
 def py_str_swapcase(s):
-    # ASCII swapcase, mirrors py_str_accessors.c::py_str_swapcase.
+    # ASCII swapcase.
     if ptr_is_null(s) != 0:
         return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -1994,7 +2263,7 @@ def py_str_swapcase(s):
 
 @c_abi_export("py_str_title")
 def py_str_title(s):
-    # ASCII titlecase, mirrors py_str_accessors.c::py_str_title.
+    # ASCII titlecase.
     if ptr_is_null(s) != 0:
         return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -2033,7 +2302,7 @@ def py_str_title(s):
 
 @c_abi_export("py_str_casefold")
 def py_str_casefold(s):
-    # ASCII casefold == lower (mirrors py_str_accessors.c::py_str_casefold).
+    # ASCII casefold == lower.
     return py_str_lower(s)
 
 
@@ -2043,20 +2312,13 @@ def _str_concat_subclasses(a, b):
     left = py_str_exact_copy(a)
     if ptr_is_null(left) != 0:
         return null()
-    pcc_gc_pin(left)
     right = py_str_exact_copy(b)
     if ptr_is_null(right) != 0:
-        pcc_gc_unpin(left)
         py_decref(left)
         return null()
-    pcc_gc_pin(right)
     result = py_str_concat(left, right)
-    pcc_gc_pin(result)
-    pcc_gc_unpin(right)
     py_decref(right)
-    pcc_gc_unpin(left)
     py_decref(left)
-    pcc_gc_unpin(result)
     return result
 
 
@@ -2066,11 +2328,6 @@ def py_str_concat(a, b):
         return null()
     if ptr_is_null(b) != 0:
         return null()
-    backend: int = pcc_gc_backend()
-    moving_inputs: bool = backend == 3 or backend == 4
-    if moving_inputs:
-        a = pcc_gc_note_relocation_read(a)
-        b = pcc_gc_note_relocation_read(b)
     tag_a: int = _type_of(a)
     tag_b: int = _type_of(b)
     if tag_a != PY_TYPE_STR:
@@ -2094,29 +2351,14 @@ def py_str_concat(a, b):
     cp_len: int = -1
     if cp_a >= 0 and cp_b >= 0:
         cp_len = cp_a + cp_b
-    tmp = null()
-    if moving_inputs and total > 0:
-        tmp = malloc(total)
-        if ptr_is_null(tmp) != 0:
-            return null()
-        if la > 0:
-            memmove(tmp, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
-        if lb > 0:
-            memmove(ptr_add(tmp, la), ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
     out = _str_alloc(total)
     if ptr_is_null(out) != 0:
-        if ptr_is_null(tmp) == 0:
-            free(tmp)
         return null()
     out_data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
-    if moving_inputs and total > 0:
-        memmove(out_data, tmp, total)
-        free(tmp)
-    else:
-        if la > 0:
-            memmove(out_data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
-        if lb > 0:
-            memmove(ptr_add(out_data, la), ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
+    if la > 0:
+        memmove(out_data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
+    if lb > 0:
+        memmove(ptr_add(out_data, la), ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
     if cp_len >= 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
     return out
@@ -2164,7 +2406,13 @@ def _ascii_char_str(c: int):
 def py_str_index(s, idx_obj):
     if ptr_is_null(s) != 0:
         return null()
-    idx: int = _int_or_default(idx_obj, 0)
+    idx: int = 0
+    if is_tagged_int(idx_obj) != 0:
+        idx = py_int_value_i64(idx_obj)
+    else:
+        idx = py_sequence_index_i64(idx_obj, cstr("string indices must be integers, not '"), cstr("'"))
+        if py_err_occurred() != 0:
+            return null()
     cp_len: int = _str_cp_len(s)
     real: int = _normalise_index(idx, cp_len)
     if real < 0:
@@ -2228,7 +2476,10 @@ def py_str_contains_codepoint(t, cp: int) -> int:
     """``c in t`` for a one-character ``c`` with code point ``cp``.
 
     UTF-8 is self-synchronizing, so a byte-sequence match of ``cp``'s encoding
-    always starts on a code point boundary; ASCII is a plain byte scan.
+    always starts on a code point boundary; ASCII is a plain byte scan. That
+    scan is memchr's (eight bytes per test): a compiled byte loop with its
+    back-edge safepoint made ``text[i] in _NAME_CHARS`` in pcc1's text
+    mem2reg the leading cost of the serial pass phase.
     """
     if ptr_is_null(t) != 0 or cp < 0:
         return 0
@@ -2236,11 +2487,9 @@ def py_str_contains_codepoint(t, cp: int) -> int:
     data = ptr_add(t, PYSTROBJECT_DATA_OFFSET)
     i: int = 0
     if cp < 128:
-        while i < n:
-            if (load_i8(data, i) & 255) == cp:
-                return 1
-            i = i + 1
-        return 0
+        if ptr_is_null(_memchr(data, cp, n)) != 0:
+            return 0
+        return 1
     b0: int = 0
     b1: int = 0
     b2: int = 0
@@ -2331,6 +2580,35 @@ def py_str_count_range(s, sub, start, end) -> int:
     return count
 
 
+@c_abi_export("pcc_compiler_ascii_text_bucket")
+def pcc_compiler_ascii_text_bucket(s) -> int:
+    """Exact ASCII projection of the compiler's 40-bit text polynomial.
+
+    This is deliberately not Python's hash() or its cached hash word.
+    Non-ASCII text (and any non-exact str) takes the compiler's original
+    codepoint loop. A held exact str is immutable with the current
+    nonmoving collector. This leaf does not allocate or retain its borrowed
+    bytes; ordinary runtime loop safepoint polls are preserved.
+    """
+    if ptr_is_null(s) != 0 or is_tagged_int(s) != 0:
+        return -1
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return -1
+    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if n < 0:
+        return -1
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    i: int = 0
+    value: int = 0
+    while i < n:
+        ch: int = load_i8(data, i) & 255
+        if ch >= 128:
+            return -1
+        value = (value * 131 + ch) & 1099511627775
+        i = i + 1
+    return value
+
+
 @c_abi_export("py_str_hash")
 def py_str_hash(s) -> int:
     if ptr_is_null(s) != 0:
@@ -2375,14 +2653,28 @@ def _str_splitlines_impl(s, keepends: int):
     i: int = 0
     while i < byte_len:
         c: int = load_i8(data, i) & 0xFF
-        if c == 13 or c == 10:
+        width: int = 0
+        if c == 13:
+            width = 1
+            # CRLF is one line boundary (and one preserved ending).
+            if i + 1 < byte_len:
+                if (load_i8(data, i + 1) & 0xFF) == 10:
+                    width = 2
+        elif c == 10 or c == 11 or c == 12 or (c >= 28 and c <= 30):
+            width = 1
+        elif c == 0xC2 and i + 1 < byte_len:
+            # U+0085 NEXT LINE, not a generic whitespace test.
+            if (load_i8(data, i + 1) & 0xFF) == 0x85:
+                width = 2
+        elif c == 0xE2 and i + 2 < byte_len:
+            # U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR.
+            if (load_i8(data, i + 1) & 0xFF) == 0x80:
+                last: int = load_i8(data, i + 2) & 0xFF
+                if last == 0xA8 or last == 0xA9:
+                    width = 3
+        if width != 0:
             end: int = i
-            after: int = i + 1
-            if c == 13:
-                if i + 1 < byte_len:
-                    nxt: int = load_i8(data, i + 1) & 0xFF
-                    if nxt == 10:
-                        after = i + 2
+            after: int = i + width
             frag_end: int = end
             if keepends != 0:
                 frag_end = after
@@ -2546,20 +2838,66 @@ def py_re_escape(s):
     return out
 
 
+def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
+    # Words separated by whitespace runs, split from the right. The leftmost
+    # remainder keeps its leading whitespace, as in CPython.
+    out = py_list_new(4)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    i: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    splits: int = 0
+    while i > 0:
+        while i > 0 and _is_ascii_ws(load_i8(data, i - 1) & 0xFF) != 0:
+            i = i - 1
+        if i > 0:
+            if splits >= maxsplit:
+                if _list_append_str_range(out, data, 0, i) != 0:
+                    return null()
+                i = 0
+            else:
+                end: int = i
+                while i > 0 and _is_ascii_ws(load_i8(data, i - 1) & 0xFF) == 0:
+                    i = i - 1
+                if _list_append_str_range(out, data, i, end - i) != 0:
+                    return null()
+                splits = splits + 1
+    py_list_reverse(out)
+    return out
+
+
+def _str_split_sep_error(sep) -> int:
+    # CPython's str.split/rsplit separator is None or a non-empty str. The
+    # native split helpers raise its errors themselves, so every caller, a
+    # per-name route or the type's member, gets the same contract.
+    if _is_none_or_null(sep) != 0:
+        return 0
+    text = py_str_payload(sep)
+    if ptr_is_null(text) != 0:
+        py_raise_type_named_error(cstr("must be str or None, not "), sep, cstr(""))
+        return 1
+    if load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
+        py_raise_owned(py_exc_new(2, cstr("empty separator")))  # PY_EXC_VALUEERROR
+        return 1
+    return 0
+
+
 @c_abi_export("py_str_rsplit_maxsplit")
 def py_str_rsplit_maxsplit(s, sep, maxsplit: int):
-    # Right split with a maxsplit limit (sep is a non-empty str; the lowering
-    # only dispatches the sep-given form).  rsplit without a limit == split.
+    # Right split with a maxsplit limit. rsplit without a limit == split.
     if ptr_is_null(s) != 0:
         return null()
     if maxsplit < 0:
         return py_str_split(s, sep)
+    if _str_split_sep_error(sep) != 0:
+        return null()
+    if _is_none_or_null(sep) != 0:
+        return _str_rsplit_whitespace_maxsplit(s, maxsplit)
+    sep = py_str_payload(sep)
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if sep_len == 0:
-        return py_list_new(0)
     if maxsplit == 0:
         out0 = py_list_new(1)
         if ptr_is_null(out0) != 0:
@@ -2669,8 +3007,8 @@ def py_str_zfill(s, width: int):
 @c_abi_export("py_str_expandtabs")
 def py_str_expandtabs(s, tabsize: int):
     # str.expandtabs(tabsize): '\t' -> spaces up to the next tabsize column
-    # boundary; '\n'/'\r' reset the column. Mirrors py_str_expandtabs in
-    # py_str_accessors.c (ASCII/byte-oriented column tracking).
+    # boundary; '\n'/'\r' reset the column (ASCII/byte-oriented column
+    # tracking).
     if ptr_is_null(s) != 0:
         return null()
     s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -2710,98 +3048,257 @@ def py_str_expandtabs(s, tabsize: int):
     return out
 
 
+# PY_EXC_LOOKUPERROR: KeyError and IndexError are its subclasses.
+_EXC_LOOKUP_ERROR = 13
+
+
+def _utf8_codepoint_width(codepoint: int) -> int:
+    if codepoint <= 127:
+        return 1
+    if codepoint <= 2047:
+        return 2
+    if codepoint <= 65535:
+        return 3
+    return 4
+
+
+def _utf8_store_codepoint(buf, pos: int, codepoint: int) -> int:
+    # Generalized UTF-8, as py_chr_from_i64 stores it (lone surrogates too).
+    if codepoint <= 127:
+        store_i8(buf, pos, codepoint)
+        return 1
+    if codepoint <= 2047:
+        store_i8(buf, pos, 192 | (codepoint >> 6))
+        store_i8(buf, pos + 1, 128 | (codepoint & 63))
+        return 2
+    if codepoint <= 65535:
+        store_i8(buf, pos, 224 | (codepoint >> 12))
+        store_i8(buf, pos + 1, 128 | ((codepoint >> 6) & 63))
+        store_i8(buf, pos + 2, 128 | (codepoint & 63))
+        return 3
+    store_i8(buf, pos, 240 | (codepoint >> 18))
+    store_i8(buf, pos + 1, 128 | ((codepoint >> 12) & 63))
+    store_i8(buf, pos + 2, 128 | ((codepoint >> 6) & 63))
+    store_i8(buf, pos + 3, 128 | (codepoint & 63))
+    return 4
+
+
+def _translate_grow(buf, used: int, capacity: int):
+    # A buffer of ``capacity`` bytes holding the first ``used`` bytes of buf.
+    # buf is freed only when the new buffer exists.
+    out = py_mem_alloc(capacity)
+    if ptr_is_null(out) != 0:
+        return null()
+    memmove(out, buf, used)
+    py_mem_free(buf)
+    return out
+
+
 @c_abi_export("py_str_translate")
 def py_str_translate(s, table):
-    # str.translate(table): map each byte through table (dict {ord:ord|str|None}).
-    # Absent->keep, None->delete, int->that byte, str->its bytes. Two-pass (size
-    # then fill). Mirrors py_str_translate in py_str_accessors.c (byte/ASCII).
+    # str.translate(table), as CPython: each code point is looked up once
+    # with table[ord(ch)]. A LookupError keeps the character, None deletes
+    # it, a str or an int in range(0x110000) replaces it, and any other
+    # result is a TypeError. An exact dict is read without raising a
+    # KeyError for each character it does not map.
     if ptr_is_null(s) != 0:
         return null()
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     none = global_load_ptr("py_None")
-    out_len: int = 0
-    i: int = 0
-    while i < byte_len:
-        c: int = load_i8(data, i) & 0xFF
-        key = py_int_from_i64(c)
-        val = py_dict_get(table, key)
-        py_decref(key)
-        if ptr_is_null(val) != 0:
-            out_len = out_len + 1
-        elif ptr_eq(val, none) != 0:
-            py_decref(val)
-        elif _type_of(val) == PY_TYPE_STR:  # PY_TYPE_STR
-            out_len = out_len + load_i64(val, PYSTROBJECT_BYTE_LEN_OFFSET)
-            py_decref(val)
-        else:
-            out_len = out_len + 1
-            py_decref(val)
-        i = i + 1
-    buf = py_mem_alloc(out_len + 1)
+    exact_dict: int = 0
+    if _type_of(table) == PY_TYPE_DICT:
+        exact_dict = 1
+    capacity: int = byte_len + 1
+    buf = py_mem_alloc(capacity)
     if ptr_is_null(buf) != 0:
         return null()
-    pos: int = 0
-    i = 0
-    while i < byte_len:
-        c2: int = load_i8(data, i) & 0xFF
-        key2 = py_int_from_i64(c2)
-        val2 = py_dict_get(table, key2)
-        py_decref(key2)
-        if ptr_is_null(val2) != 0:
-            store_i8(buf, pos, c2)
-            pos = pos + 1
-        elif ptr_eq(val2, none) != 0:
-            py_decref(val2)
-        elif _type_of(val2) == PY_TYPE_STR:  # PY_TYPE_STR
-            vlen: int = load_i64(val2, PYSTROBJECT_BYTE_LEN_OFFSET)
-            vdata = ptr_add(val2, PYSTROBJECT_DATA_OFFSET)
-            j: int = 0
-            while j < vlen:
-                store_i8(buf, pos, load_i8(vdata, j))
-                pos = pos + 1
-                j = j + 1
-            py_decref(val2)
+    used: int = 0
+    offset: int = 0
+    while offset < byte_len:
+        width: int = _utf8_codepoint_byte_len(s, offset)
+        key = py_int_from_i64(_utf8_ord_at_byte(s, offset))
+        value = null()
+        if exact_dict != 0:
+            value = py_dict_get(table, key)
         else:
-            nc: int = py_int_value_i64(val2)
-            store_i8(buf, pos, nc & 0xFF)
-            pos = pos + 1
-            py_decref(val2)
-        i = i + 1
-    store_i8(buf, pos, 0)
-    out = py_str_new(buf, pos)
+            value = py_obj_subscript(table, key)
+        py_decref(key)
+        source = ptr_add(data, offset)
+        need: int = width
+        mapped: int = -1
+        if ptr_is_null(value) != 0:
+            if py_err_occurred() != 0:
+                if py_exc_matches(py_current_exception(),
+                                  py_exc_builtin_class(_EXC_LOOKUP_ERROR)) == 0:
+                    py_mem_free(buf)
+                    return null()
+                py_clear_exception()
+        elif ptr_eq(value, none) != 0:
+            need = 0
+        else:
+            text = py_str_payload(value)
+            if ptr_is_null(text) == 0:
+                source = ptr_add(text, PYSTROBJECT_DATA_OFFSET)
+                need = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+            else:
+                tag: int = _type_of(value)
+                if tag == PY_TYPE_INT:
+                    mapped = py_int_value_i64(value)
+                elif tag == PY_TYPE_BOOL:
+                    mapped = 0
+                    if ptr_eq(value, global_load_ptr("py_True")) != 0:
+                        mapped = 1
+                else:
+                    py_decref(value)
+                    py_mem_free(buf)
+                    py_raise_owned(py_exc_new(3, cstr("character mapping must return integer, None or str")))
+                    return null()
+                if mapped < 0 or mapped > 1114111:
+                    py_decref(value)
+                    py_mem_free(buf)
+                    py_raise_owned(py_exc_new(2, cstr("character mapping must be in range(0x110000)")))
+                    return null()
+                need = _utf8_codepoint_width(mapped)
+        if used + need + 1 > capacity:
+            capacity = (used + need + 1) * 2
+            grown = _translate_grow(buf, used, capacity)
+            if ptr_is_null(grown) != 0:
+                if ptr_is_null(value) == 0:
+                    py_decref(value)
+                py_mem_free(buf)
+                return null()
+            buf = grown
+        if mapped >= 0:
+            used = used + _utf8_store_codepoint(buf, used, mapped)
+        else:
+            memmove(ptr_add(buf, used), source, need)
+            used = used + need
+        if ptr_is_null(value) == 0:
+            py_decref(value)
+        offset = offset + width
+    store_i8(buf, used, 0)
+    out = py_str_new(buf, used)
     py_mem_free(buf)
     return out
 
 
-@c_abi_export("py_str_maketrans")
-def py_str_maketrans(x, y):
-    # str.maketrans(x, y) -> {ord(x[i]): ord(y[i])} for the 2-arg form (equal
-    # length). Mirrors py_str_maketrans in py_str_accessors.c. py_dict_set
-    # increfs key+value, so the fresh ints are decref'd after.
-    xlen: int = load_i64(x, PYSTROBJECT_BYTE_LEN_OFFSET)
-    ylen: int = load_i64(y, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if xlen != ylen:
-        py_raise_owned(
-            py_exc_new(
-                2, cstr("the first two maketrans arguments must have equal length")
-            )
-        )
+def _maketrans_text(value, prefix):
+    # Borrowed str payload of a maketrans argument, or NULL with CPython's
+    # TypeError.
+    text = py_str_payload(value)
+    if ptr_is_null(text) != 0:
+        py_raise_type_named_error(prefix, value, cstr(""))
+    return text
+
+
+def _maketrans_from_dict(x):
+    # str.maketrans(dict): one-character str keys become their ordinals,
+    # int keys stay, and every value is kept.
+    if _type_of(x) != PY_TYPE_DICT:
+        py_raise_owned(py_exc_new(3, cstr("if you give only one argument to maketrans it must be a dict")))
         return null()
-    xdata = ptr_add(x, PYSTROBJECT_DATA_OFFSET)
-    ydata = ptr_add(y, PYSTROBJECT_DATA_OFFSET)
+    items = py_dict_items(x)
+    if ptr_is_null(items) != 0:
+        return null()
+    d = py_dict_new()
+    if ptr_is_null(d) != 0:
+        py_decref(items)
+        return null()
+    count: int = py_list_len(items)
+    i: int = 0
+    while i < count:
+        pair = py_list_get(items, i)
+        key = py_tuple_get(pair, 0)
+        value = py_tuple_get(pair, 1)
+        py_decref(pair)
+        mapped = null()
+        text = py_str_payload(key)
+        if ptr_is_null(text) == 0:
+            if _str_cp_len(text) == 1:
+                mapped = py_int_from_i64(_utf8_ord_at_byte(text, 0))
+            else:
+                py_raise_owned(py_exc_new(2, cstr("string keys in translatetable must be of length 1")))
+        elif _type_of(key) == PY_TYPE_INT or _type_of(key) == PY_TYPE_BOOL:
+            py_incref(key)
+            mapped = key
+        else:
+            # CPython's message, including its missing space.
+            py_raise_owned(py_exc_new(3, cstr("keys in translate table mustbe strings or integers")))
+        if ptr_is_null(mapped) == 0:
+            py_dict_set(d, mapped, value)
+            py_decref(mapped)
+        py_decref(key)
+        py_decref(value)
+        if ptr_is_null(mapped) != 0:
+            py_decref(items)
+            py_decref(d)
+            return null()
+        i = i + 1
+    py_decref(items)
+    return d
+
+
+def _str_maketrans(nargs: int, x, y, z):
+    # str.maketrans(x[, y[, z]]) as CPython: argument 2 and 3 types are
+    # checked first, then x; x and y map code point to code point and every
+    # code point of z maps to None.
+    if nargs == 1:
+        return _maketrans_from_dict(x)
+    to_text = _maketrans_text(y, cstr("maketrans() argument 2 must be str, not "))
+    if ptr_is_null(to_text) != 0:
+        return null()
+    delete_text = null()
+    if nargs == 3:
+        delete_text = _maketrans_text(z, cstr("maketrans() argument 3 must be str, not "))
+        if ptr_is_null(delete_text) != 0:
+            return null()
+    from_text = py_str_payload(x)
+    if ptr_is_null(from_text) != 0:
+        py_raise_owned(py_exc_new(3, cstr("first maketrans argument must be a string if there is a second argument")))
+        return null()
+    if _str_cp_len(from_text) != _str_cp_len(to_text):
+        py_raise_owned(py_exc_new(2, cstr("the first two maketrans arguments must have equal length")))
+        return null()
     d = py_dict_new()
     if ptr_is_null(d) != 0:
         return null()
-    i: int = 0
-    while i < xlen:
-        k = py_int_from_i64(load_i8(xdata, i) & 0xFF)
-        v = py_int_from_i64(load_i8(ydata, i) & 0xFF)
+    from_len: int = load_i64(from_text, PYSTROBJECT_BYTE_LEN_OFFSET)
+    from_offset: int = 0
+    to_offset: int = 0
+    while from_offset < from_len:
+        k = py_int_from_i64(_utf8_ord_at_byte(from_text, from_offset))
+        v = py_int_from_i64(_utf8_ord_at_byte(to_text, to_offset))
         py_dict_set(d, k, v)
         py_decref(k)
         py_decref(v)
-        i = i + 1
+        from_offset = from_offset + _utf8_codepoint_byte_len(from_text, from_offset)
+        to_offset = to_offset + _utf8_codepoint_byte_len(to_text, to_offset)
+    if ptr_is_null(delete_text) == 0:
+        none = global_load_ptr("py_None")
+        delete_len: int = load_i64(delete_text, PYSTROBJECT_BYTE_LEN_OFFSET)
+        delete_offset: int = 0
+        while delete_offset < delete_len:
+            k2 = py_int_from_i64(_utf8_ord_at_byte(delete_text, delete_offset))
+            py_dict_set(d, k2, none)
+            py_decref(k2)
+            delete_offset = delete_offset + _utf8_codepoint_byte_len(delete_text, delete_offset)
     return d
+
+
+@c_abi_export("py_str_maketrans1")
+def py_str_maketrans1(x):
+    return _str_maketrans(1, x, null(), null())
+
+
+@c_abi_export("py_str_maketrans")
+def py_str_maketrans(x, y):
+    return _str_maketrans(2, x, y, null())
+
+
+@c_abi_export("py_str_maketrans3")
+def py_str_maketrans3(x, y, z):
+    return _str_maketrans(3, x, y, z)
 
 
 @c_abi_export("py_str_removeprefix")
@@ -2883,8 +3380,8 @@ def py_str_partition(s, sep):
 @c_abi_export("py_str_rpartition")
 def py_str_rpartition(s, sep):
     # (before, sep, after) on the LAST occurrence; ("", "", s) if not found
-    # (rpartition puts the original at the END, unlike partition). Mirrors
-    # py_str_rpartition in py_str_accessors.c. No break: loop while found < 0.
+    # (rpartition puts the original at the END, unlike partition). No break:
+    # loop while found < 0.
     if ptr_is_null(s) != 0:
         return null()
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
@@ -2949,15 +3446,16 @@ def py_str_split(s, sep):
         py_decref(method)
         py_decref(args)
         return out
+    if _str_split_sep_error(sep) != 0:
+        return null()
     if _is_none_or_null(sep) != 0:
         return _str_split_whitespace(s)
+    sep = py_str_payload(sep)
 
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if sep_len == 0:
-        return py_list_new(0)
 
     out = py_list_new(4)
     if ptr_is_null(out) != 0:
@@ -3043,15 +3541,16 @@ def py_str_split_maxsplit(s, sep, maxsplit: int):
         return out
     if maxsplit < 0:
         return py_str_split(s, sep)
+    if _str_split_sep_error(sep) != 0:
+        return null()
     if _is_none_or_null(sep) != 0:
         return _str_split_whitespace_maxsplit(s, maxsplit)
+    sep = py_str_payload(sep)
 
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if sep_len == 0:
-        return py_list_new(0)
 
     out = py_list_new(4)
     if ptr_is_null(out) != 0:
@@ -3127,8 +3626,44 @@ def _join_item_type_error(index: int, item) -> None:
     py_raise_owned(py_exc_new(3, message))  # 3 == PY_EXC_TYPEERROR
 
 
+def _str_join_payloads(sep, sequence):
+    """sep.join(sequence) when an item is a str subclass instance: CPython
+    joins the value each item holds. The values are collected into a new
+    list of exact strs, which joins by the ordinary path; an item that is
+    not a str raises the usual TypeError."""
+    is_list: int = 1 if _type_of(sequence) == PY_TYPE_LIST else 0
+    values = py_list_new(0)
+    if ptr_is_null(values) != 0:
+        return null()
+    length: int = py_list_len(sequence) if is_list != 0 else py_tuple_len(sequence)
+    i: int = 0
+    while i < length:
+        item = py_list_get(sequence, i) if is_list != 0 else py_tuple_get(sequence, i)
+        if ptr_is_null(item) != 0:
+            if py_err_occurred() != 0:
+                py_decref(values)
+                return null()
+            # A list that shrank meanwhile joins the items it still has.
+            break
+        text = py_str_payload(item)
+        if ptr_is_null(text) != 0:
+            _join_item_type_error(i, item)
+            py_decref(item)
+            py_decref(values)
+            return null()
+        py_list_append(values, text)
+        py_decref(item)
+        if py_err_occurred() != 0:
+            py_decref(values)
+            return null()
+        i = i + 1
+    result = py_str_join(sep, values)
+    py_decref(values)
+    return result
+
+
 def _str_join_list_size_locked(sep_len: int, lst, length_slot) -> int:
-    """Byte length of sep.join(lst) under the graph lock, or -1 if an item
+    """Byte length of sep.join(lst) under the list's lock, or -1 if an item
     is not an exact str. Stores the item count in length_slot.
 
     A list item is a tagged int or a valid object, so its header tag is read
@@ -3160,22 +3695,26 @@ def _str_join_list_size_locked(sep_len: int, lst, length_slot) -> int:
 def _str_join_list(sep, sep_len: int, lst):
     """sep.join(lst) for a list another mutator may change meanwhile.
 
-    The items are read under the graph lock, where a replaced or removed
-    item cannot be released. The result is sized under the lock, allocated
+    The items are read under the list's lock (pcc_list_lock), where a
+    replaced or removed item cannot be released. The result is sized under the lock, allocated
     outside it, then sized again and copied in one transaction: a list that
     changed size in between is joined again, so the copy never outgrows the
     allocation.
     """
     length_slot = stack_alloc(8)
     while True:
-        pcc_py_gc_minor_graph_lock()
+        locked = lst
+        pcc_list_lock(locked)
         total: int = _str_join_list_size_locked(sep_len, lst, length_slot)
-        pcc_py_gc_minor_graph_unlock()
+        pcc_list_unlock(locked)
         if total <= -2:
             # Raise for the item still there; a str in its place joins again.
             bad = py_list_get(lst, -2 - total)
             if ptr_is_null(bad) == 0 and (is_tagged_int(bad) != 0 or
                     load_i32(bad, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR):
+                if ptr_is_null(py_str_payload(bad)) == 0:
+                    py_decref(bad)
+                    return _str_join_payloads(sep, lst)
                 _join_item_type_error(-2 - total, bad)
                 py_decref(bad)
                 return null()
@@ -3192,9 +3731,10 @@ def _str_join_list(sep, sep_len: int, lst):
         if ptr_is_null(out) != 0:
             return null()
         # The allocation may run a relocating collector.
-        sep = pcc_gc_note_relocation_read(sep)
-        lst = pcc_gc_note_relocation_read(lst)
-        pcc_py_gc_minor_graph_lock()
+        sep = sep
+        lst = lst
+        locked = lst
+        pcc_list_lock(locked)
         if (_str_join_list_size_locked(sep_len, lst, length_slot) == total
                 and load_i64(length_slot, 0) == length):
             out_data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
@@ -3212,9 +3752,9 @@ def _str_join_list(sep, sep_len: int, lst):
                     memmove(ptr_add(out_data, off), ptr_add(e, PYSTROBJECT_DATA_OFFSET), elem_len)
                     off = off + elem_len
                 i = i + 1
-            pcc_py_gc_minor_graph_unlock()
+            pcc_list_unlock(locked)
             return out
-        pcc_py_gc_minor_graph_unlock()
+        pcc_list_unlock(locked)
         py_decref(out)
 
 
@@ -3224,8 +3764,8 @@ def py_str_join(sep, lst):
         return null()
     if ptr_is_null(lst) != 0:
         return null()
-    sep = pcc_gc_note_relocation_read(sep)
-    lst = pcc_gc_note_relocation_read(lst)
+    sep = sep
+    lst = lst
     if _type_of(sep) != PY_TYPE_STR:
         return null()
     sequence_tag: int = _type_of(lst)
@@ -3252,6 +3792,8 @@ def py_str_join(sep, lst):
             return null()
         tag: int = _type_of(e)
         if tag != PY_TYPE_STR:
+            if ptr_is_null(py_str_payload(e)) == 0:
+                return _str_join_payloads(sep, lst)
             _join_item_type_error(i, e)
             return null()
         if i > 0:
@@ -3272,8 +3814,8 @@ def py_str_join(sep, lst):
 
     # Result allocation may run a relocating collector.  Do not reuse the
     # pre-allocation object or item pointers while copying the payload.
-    sep = pcc_gc_note_relocation_read(sep)
-    lst = pcc_gc_note_relocation_read(lst)
+    sep = sep
+    lst = lst
     items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
     out_data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
     sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
@@ -3388,3 +3930,743 @@ def py_str_replace(s, old, new_value):
 @c_abi_export("py_str_replace_count")
 def py_str_replace_count(s, old, new_value, maxreplace: int):
     return _py_str_replace_impl(s, old, new_value, maxreplace)
+
+
+# ---- str methods as members of the str type -------------------------------
+# py_class._str_type_fill installs one native function per operation below in
+# the str type object's namespace. The native function binder binds each call
+# to the method's CPython signature (py_str_member_signature), so getattr,
+# bound methods, ``str.upper(s)``, str subclasses and receivers of unknown
+# static type reach the helpers the compiler's own str routes call.
+# Operations 0-4 (count, startswith, endswith, find, __len__) keep their
+# positional descriptors in py_class.
+_STR_MEMBER_UPPER = 5
+_STR_MEMBER_LOWER = 6
+_STR_MEMBER_CAPITALIZE = 7
+_STR_MEMBER_SWAPCASE = 8
+_STR_MEMBER_TITLE = 9
+_STR_MEMBER_CASEFOLD = 10
+_STR_MEMBER_STRIP = 11
+_STR_MEMBER_LSTRIP = 12
+_STR_MEMBER_RSTRIP = 13
+_STR_MEMBER_SPLIT = 14
+_STR_MEMBER_RSPLIT = 15
+_STR_MEMBER_PARTITION = 16
+_STR_MEMBER_RPARTITION = 17
+_STR_MEMBER_TRANSLATE = 18
+_STR_MEMBER_REMOVEPREFIX = 19
+_STR_MEMBER_REMOVESUFFIX = 20
+_STR_MEMBER_RJUST = 21
+_STR_MEMBER_LJUST = 22
+_STR_MEMBER_CENTER = 23
+_STR_MEMBER_ZFILL = 24
+_STR_MEMBER_EXPANDTABS = 25
+_STR_MEMBER_JOIN = 26
+_STR_MEMBER_REPLACE = 27
+_STR_MEMBER_RFIND = 28
+_STR_MEMBER_INDEX = 29
+_STR_MEMBER_RINDEX = 30
+_STR_MEMBER_ENCODE = 31
+_STR_MEMBER_SPLITLINES = 32
+_STR_MEMBER_ISDIGIT = 33
+_STR_MEMBER_ISALPHA = 34
+_STR_MEMBER_ISSPACE = 35
+_STR_MEMBER_ISALNUM = 36
+_STR_MEMBER_ISUPPER = 37
+_STR_MEMBER_ISLOWER = 38
+_STR_MEMBER_ISASCII = 39
+_STR_MEMBER_ISIDENTIFIER = 40
+_STR_MEMBER_ISPRINTABLE = 41
+_STR_MEMBER_ISNUMERIC = 42
+_STR_MEMBER_ISDECIMAL = 43
+_STR_MEMBER_ISTITLE = 44
+_STR_MEMBER_FORMAT = 45
+_STR_MEMBER_FORMAT_MAP = 46
+# The special methods of ``vars(str)`` (Basic customization, Emulating
+# container types: https://docs.python.org/3/reference/datamodel.html).
+# 47-63 are slot wrappers in CPython (str.__add__ "requires a 'str'
+# object"), 64-65 method descriptors (str.__format__ "doesn't apply to").
+# A str subclass reaches them through its MRO; each computes on the exact
+# str its receiver holds and, as unicode's slots do, answers NotImplemented
+# (comparisons, __rmod__) or raises for an operand str does not accept.
+_STR_MEMBER_ADD = 47
+_STR_MEMBER_MUL = 48
+_STR_MEMBER_RMUL = 49
+_STR_MEMBER_MOD = 50
+_STR_MEMBER_RMOD = 51
+_STR_MEMBER_EQ = 52
+_STR_MEMBER_NE = 53
+_STR_MEMBER_LT = 54
+_STR_MEMBER_LE = 55
+_STR_MEMBER_GT = 56
+_STR_MEMBER_GE = 57
+_STR_MEMBER_CONTAINS = 58
+_STR_MEMBER_GETITEM = 59
+_STR_MEMBER_HASH = 60
+_STR_MEMBER_REPR = 61
+_STR_MEMBER_STR = 62
+_STR_MEMBER_ITER = 63
+_STR_MEMBER_DUNDER_FORMAT = 64
+_STR_MEMBER_GETNEWARGS = 65
+
+# Native binder parameter kinds (py_func signature v1).
+_SIG_POSITIONAL = 0
+_SIG_POSITIONAL_ONLY = 1
+_SIG_VAR_POSITIONAL = 3
+_SIG_VAR_KEYWORD = 4
+
+py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_str_format_call = extern("py_str_format_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_str_format_map_call = extern("py_str_format_map_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
+py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
+py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
+py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
+py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
+py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
+
+
+def _special_member_name(operation: int):
+    """The name of str special method ``operation`` (47-65): an entry of
+    one static NUL-separated table."""
+    table = cstr("__add__\x00__mul__\x00__rmul__\x00__mod__\x00__rmod__\x00"
+                 "__eq__\x00__ne__\x00__lt__\x00__le__\x00__gt__\x00__ge__\x00"
+                 "__contains__\x00__getitem__\x00__hash__\x00__repr__\x00__str__\x00"
+                 "__iter__\x00__format__\x00__getnewargs__\x00")
+    skip: int = operation - _STR_MEMBER_ADD
+    at: int = 0
+    while skip > 0:
+        if load_i8(table, at) == 0:
+            skip = skip - 1
+        at = at + 1
+    return ptr_add(table, at)
+
+
+@c_abi_export("py_str_member_is_slot")
+def py_str_member_is_slot(operation: int) -> int:
+    """Whether str member ``operation`` is a slot wrapper in CPython
+    (str.__add__) rather than a method descriptor (str.upper, __format__)."""
+    return 1 if operation >= _STR_MEMBER_ADD and operation <= _STR_MEMBER_ITER else 0
+
+
+@c_abi_export("py_str_concat_error")
+def py_str_concat_error(value):
+    """PyUnicode_Concat's TypeError for a right operand that is not a str;
+    returns NULL."""
+    return py_raise_type_named_error(cstr("can only concatenate str (not \""), value, cstr("\") to str"))
+
+
+@c_abi_export("py_str_contains_item")
+def py_str_contains_item(text, item) -> int:
+    """``item in text`` for exact str ``text``: 1 or 0, or -1 with
+    PyUnicode_Contains's TypeError for an item that is not a str."""
+    needle = py_str_payload(item)
+    if ptr_is_null(needle) != 0:
+        py_raise_type_named_error(cstr("'in <string>' requires string as left operand, not "), item, cstr(""))
+        return -1
+    return 1 if py_str_contains(text, needle) != 0 else 0
+
+
+@c_abi_export("py_str_member_name")
+def py_str_member_name(operation: int):
+    """The method name of str member ``operation`` (a static C string)."""
+    if operation >= _STR_MEMBER_ADD:
+        return _special_member_name(operation)
+    if operation == _STR_MEMBER_UPPER:
+        return cstr("upper")
+    if operation == _STR_MEMBER_LOWER:
+        return cstr("lower")
+    if operation == _STR_MEMBER_CAPITALIZE:
+        return cstr("capitalize")
+    if operation == _STR_MEMBER_SWAPCASE:
+        return cstr("swapcase")
+    if operation == _STR_MEMBER_TITLE:
+        return cstr("title")
+    if operation == _STR_MEMBER_CASEFOLD:
+        return cstr("casefold")
+    if operation == _STR_MEMBER_STRIP:
+        return cstr("strip")
+    if operation == _STR_MEMBER_LSTRIP:
+        return cstr("lstrip")
+    if operation == _STR_MEMBER_RSTRIP:
+        return cstr("rstrip")
+    if operation == _STR_MEMBER_SPLIT:
+        return cstr("split")
+    if operation == _STR_MEMBER_RSPLIT:
+        return cstr("rsplit")
+    if operation == _STR_MEMBER_PARTITION:
+        return cstr("partition")
+    if operation == _STR_MEMBER_RPARTITION:
+        return cstr("rpartition")
+    if operation == _STR_MEMBER_TRANSLATE:
+        return cstr("translate")
+    if operation == _STR_MEMBER_REMOVEPREFIX:
+        return cstr("removeprefix")
+    if operation == _STR_MEMBER_REMOVESUFFIX:
+        return cstr("removesuffix")
+    if operation == _STR_MEMBER_RJUST:
+        return cstr("rjust")
+    if operation == _STR_MEMBER_LJUST:
+        return cstr("ljust")
+    if operation == _STR_MEMBER_CENTER:
+        return cstr("center")
+    if operation == _STR_MEMBER_ZFILL:
+        return cstr("zfill")
+    if operation == _STR_MEMBER_EXPANDTABS:
+        return cstr("expandtabs")
+    if operation == _STR_MEMBER_JOIN:
+        return cstr("join")
+    if operation == _STR_MEMBER_REPLACE:
+        return cstr("replace")
+    if operation == _STR_MEMBER_RFIND:
+        return cstr("rfind")
+    if operation == _STR_MEMBER_INDEX:
+        return cstr("index")
+    if operation == _STR_MEMBER_RINDEX:
+        return cstr("rindex")
+    if operation == _STR_MEMBER_ENCODE:
+        return cstr("encode")
+    if operation == _STR_MEMBER_SPLITLINES:
+        return cstr("splitlines")
+    if operation == _STR_MEMBER_ISDIGIT:
+        return cstr("isdigit")
+    if operation == _STR_MEMBER_ISALPHA:
+        return cstr("isalpha")
+    if operation == _STR_MEMBER_ISSPACE:
+        return cstr("isspace")
+    if operation == _STR_MEMBER_ISALNUM:
+        return cstr("isalnum")
+    if operation == _STR_MEMBER_ISUPPER:
+        return cstr("isupper")
+    if operation == _STR_MEMBER_ISLOWER:
+        return cstr("islower")
+    if operation == _STR_MEMBER_ISASCII:
+        return cstr("isascii")
+    if operation == _STR_MEMBER_ISIDENTIFIER:
+        return cstr("isidentifier")
+    if operation == _STR_MEMBER_ISPRINTABLE:
+        return cstr("isprintable")
+    if operation == _STR_MEMBER_ISNUMERIC:
+        return cstr("isnumeric")
+    if operation == _STR_MEMBER_ISDECIMAL:
+        return cstr("isdecimal")
+    if operation == _STR_MEMBER_FORMAT:
+        return cstr("format")
+    if operation == _STR_MEMBER_FORMAT_MAP:
+        return cstr("format_map")
+    return cstr("istitle")
+
+
+def _member_formal_count(operation: int) -> int:
+    if operation >= _STR_MEMBER_HASH and operation != _STR_MEMBER_DUNDER_FORMAT:
+        return 1
+    if operation <= _STR_MEMBER_CASEFOLD or (
+            operation >= _STR_MEMBER_ISDIGIT and operation <= _STR_MEMBER_ISTITLE):
+        return 1
+    if operation == _STR_MEMBER_FORMAT or operation == _STR_MEMBER_FORMAT_MAP:
+        return 3
+    if (operation == _STR_MEMBER_SPLIT or operation == _STR_MEMBER_RSPLIT
+            or operation == _STR_MEMBER_RJUST or operation == _STR_MEMBER_LJUST
+            or operation == _STR_MEMBER_CENTER or operation == _STR_MEMBER_ENCODE):
+        return 3
+    if (operation == _STR_MEMBER_REPLACE or operation == _STR_MEMBER_RFIND
+            or operation == _STR_MEMBER_INDEX or operation == _STR_MEMBER_RINDEX):
+        return 4
+    return 2
+
+
+@c_abi_export("py_member_signature_new")
+def py_member_signature_new(count: int):
+    """A binder signature (magic, names, kinds, has_defaults, defaults), NEW."""
+    signature = py_tuple_new(5)
+    if ptr_is_null(signature) != 0:
+        return null()
+    magic = py_str_new(cstr("__pcc_func_signature_v1__"), 25)
+    if ptr_is_null(magic) != 0:
+        py_decref(signature)
+        return null()
+    py_tuple_set_item(signature, 0, magic)
+    py_decref(magic)
+    part: int = 1
+    while part <= 4:
+        items = py_tuple_new(count)
+        if ptr_is_null(items) != 0:
+            py_decref(signature)
+            return null()
+        py_tuple_set_item(signature, part, items)
+        py_decref(items)
+        part = part + 1
+    return signature
+
+
+@c_abi_export("py_member_formal")
+def py_member_formal(signature, index: int, name, kind: int, default) -> int:
+    """Formal ``index``: static ``name``, binder ``kind``, borrowed ``default`` or NULL."""
+    name_obj = py_str_new(name, strlen(name))
+    if ptr_is_null(name_obj) != 0:
+        return -1
+    names = py_tuple_get(signature, 1)
+    kinds = py_tuple_get(signature, 2)
+    has_defaults = py_tuple_get(signature, 3)
+    defaults = py_tuple_get(signature, 4)
+    py_tuple_set_item(names, index, name_obj)
+    py_tuple_set_item(kinds, index, py_int_from_i64(kind))
+    if ptr_is_null(default) != 0:
+        py_tuple_set_item(has_defaults, index, py_bool_from_bit(0))
+        py_tuple_set_item(defaults, index, global_load_ptr("py_None"))
+    else:
+        py_tuple_set_item(has_defaults, index, py_bool_from_bit(1))
+        py_tuple_set_item(defaults, index, default)
+    py_decref(defaults)
+    py_decref(has_defaults)
+    py_decref(kinds)
+    py_decref(names)
+    py_decref(name_obj)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _member_int_formal(signature, index: int, name, kind: int, value: int) -> int:
+    default = py_int_from_i64(value)
+    if ptr_is_null(default) != 0:
+        return -1
+    status: int = py_member_formal(signature, index, name, kind, default)
+    py_decref(default)
+    return status
+
+
+def _member_text_formal(signature, index: int, name, kind: int, text) -> int:
+    default = py_str_new(text, strlen(text))
+    if ptr_is_null(default) != 0:
+        return -1
+    status: int = py_member_formal(signature, index, name, kind, default)
+    py_decref(default)
+    return status
+
+
+@c_abi_export("py_str_member_signature")
+def py_str_member_signature(operation: int):
+    """CPython's signature of str member ``operation`` for the native binder, NEW."""
+    signature = py_member_signature_new(_member_formal_count(operation))
+    if ptr_is_null(signature) != 0:
+        return null()
+    none = global_load_ptr("py_None")
+    status: int = py_member_formal(signature, 0, cstr("self"), _SIG_POSITIONAL_ONLY, null())
+    if operation >= _STR_MEMBER_ADD and operation < _STR_MEMBER_CONTAINS:
+        status = status | py_member_formal(signature, 1, cstr("value"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_CONTAINS or operation == _STR_MEMBER_GETITEM:
+        status = status | py_member_formal(signature, 1, cstr("key"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_DUNDER_FORMAT:
+        status = status | py_member_formal(signature, 1, cstr("format_spec"), _SIG_POSITIONAL_ONLY, null())
+    elif operation >= _STR_MEMBER_STRIP and operation <= _STR_MEMBER_RSTRIP:
+        status = status | py_member_formal(signature, 1, cstr("chars"), _SIG_POSITIONAL_ONLY, none)
+    elif operation == _STR_MEMBER_SPLIT or operation == _STR_MEMBER_RSPLIT:
+        status = status | py_member_formal(signature, 1, cstr("sep"), _SIG_POSITIONAL, none)
+        status = status | _member_int_formal(signature, 2, cstr("maxsplit"), _SIG_POSITIONAL, -1)
+    elif operation == _STR_MEMBER_PARTITION or operation == _STR_MEMBER_RPARTITION:
+        status = status | py_member_formal(signature, 1, cstr("sep"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_TRANSLATE:
+        status = status | py_member_formal(signature, 1, cstr("table"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_REMOVEPREFIX:
+        status = status | py_member_formal(signature, 1, cstr("prefix"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_REMOVESUFFIX:
+        status = status | py_member_formal(signature, 1, cstr("suffix"), _SIG_POSITIONAL_ONLY, null())
+    elif operation >= _STR_MEMBER_RJUST and operation <= _STR_MEMBER_CENTER:
+        status = status | py_member_formal(signature, 1, cstr("width"), _SIG_POSITIONAL_ONLY, null())
+        status = status | _member_text_formal(signature, 2, cstr("fillchar"), _SIG_POSITIONAL_ONLY, cstr(" "))
+    elif operation == _STR_MEMBER_ZFILL:
+        status = status | py_member_formal(signature, 1, cstr("width"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_EXPANDTABS:
+        status = status | _member_int_formal(signature, 1, cstr("tabsize"), _SIG_POSITIONAL, 8)
+    elif operation == _STR_MEMBER_JOIN:
+        status = status | py_member_formal(signature, 1, cstr("iterable"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _STR_MEMBER_REPLACE:
+        status = status | py_member_formal(signature, 1, cstr("old"), _SIG_POSITIONAL_ONLY, null())
+        status = status | py_member_formal(signature, 2, cstr("new"), _SIG_POSITIONAL_ONLY, null())
+        status = status | _member_int_formal(signature, 3, cstr("count"), _SIG_POSITIONAL, -1)
+    elif operation >= _STR_MEMBER_RFIND and operation <= _STR_MEMBER_RINDEX:
+        status = status | py_member_formal(signature, 1, cstr("sub"), _SIG_POSITIONAL_ONLY, null())
+        status = status | py_member_formal(signature, 2, cstr("start"), _SIG_POSITIONAL_ONLY, none)
+        status = status | py_member_formal(signature, 3, cstr("end"), _SIG_POSITIONAL_ONLY, none)
+    elif operation == _STR_MEMBER_ENCODE:
+        status = status | _member_text_formal(signature, 1, cstr("encoding"), _SIG_POSITIONAL, cstr("utf-8"))
+        status = status | _member_text_formal(signature, 2, cstr("errors"), _SIG_POSITIONAL, cstr("strict"))
+    elif operation == _STR_MEMBER_SPLITLINES:
+        status = status | py_member_formal(signature, 1, cstr("keepends"), _SIG_POSITIONAL,
+                                         global_load_ptr("py_False"))
+    elif operation == _STR_MEMBER_FORMAT or operation == _STR_MEMBER_FORMAT_MAP:
+        # format_map takes them too, to raise METH_O's messages itself.
+        status = status | py_member_formal(signature, 1, cstr("args"), _SIG_VAR_POSITIONAL, null())
+        status = status | py_member_formal(signature, 2, cstr("kwargs"), _SIG_VAR_KEYWORD, null())
+    if status != 0:
+        py_decref(signature)
+        return null()
+    return signature
+
+
+def _member_arg(args, index: int):
+    """Bound argument ``index``, borrowed from the live argument tuple."""
+    value = py_tuple_get(args, index)
+    if ptr_is_null(value) == 0:
+        py_decref(value)
+    return value
+
+
+def _member_text_arg(value, prefix, suffix):
+    """The str payload of ``value`` (borrowed), or NULL with CPython's TypeError."""
+    text = py_str_payload(value)
+    if ptr_is_null(text) != 0:
+        py_raise_type_named_error(prefix, value, suffix)
+    return text
+
+
+def _member_value_error(message):
+    py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
+    return null()
+
+
+def _member_bool(bit: int):
+    result = py_bool_from_bit(bit)
+    py_incref(result)
+    return result
+
+
+def _member_index(value) -> int:
+    return py_obj_index_i64(value)
+
+
+def _str_member_predicate(operation: int, text) -> int:
+    if operation == _STR_MEMBER_ISDIGIT:
+        return py_str_isdigit(text)
+    if operation == _STR_MEMBER_ISALPHA:
+        return py_str_isalpha(text)
+    if operation == _STR_MEMBER_ISSPACE:
+        return py_str_isspace(text)
+    if operation == _STR_MEMBER_ISALNUM:
+        return py_str_isalnum(text)
+    if operation == _STR_MEMBER_ISUPPER:
+        return py_str_isupper(text)
+    if operation == _STR_MEMBER_ISLOWER:
+        return py_str_islower(text)
+    if operation == _STR_MEMBER_ISASCII:
+        return py_str_isascii(text)
+    if operation == _STR_MEMBER_ISIDENTIFIER:
+        return py_str_isidentifier(text)
+    if operation == _STR_MEMBER_ISPRINTABLE:
+        return py_str_isprintable(text)
+    if operation == _STR_MEMBER_ISNUMERIC:
+        return py_str_isnumeric(text)
+    if operation == _STR_MEMBER_ISDECIMAL:
+        return py_str_isdecimal(text)
+    return py_str_istitle(text)
+
+
+def _str_member_strip(operation: int, text, chars_arg, args):
+    if _is_none_or_null(chars_arg) != 0:
+        if operation == _STR_MEMBER_STRIP:
+            return _str_strip_with_receiver(text, _member_arg(args, 0))
+        if operation == _STR_MEMBER_LSTRIP:
+            return py_str_lstrip(text)
+        return py_str_rstrip(text)
+    chars = py_str_payload(chars_arg)
+    if ptr_is_null(chars) != 0:
+        message = cstr("strip arg must be None or str")
+        if operation == _STR_MEMBER_LSTRIP:
+            message = cstr("lstrip arg must be None or str")
+        elif operation == _STR_MEMBER_RSTRIP:
+            message = cstr("rstrip arg must be None or str")
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    if operation == _STR_MEMBER_STRIP:
+        return py_str_strip_chars(text, chars)
+    if operation == _STR_MEMBER_LSTRIP:
+        return py_str_lstrip_chars(text, chars)
+    return py_str_rstrip_chars(text, chars)
+
+
+def _str_member_split(operation: int, text, args):
+    sep_arg = _member_arg(args, 1)
+    sep = null()
+    if _is_none_or_null(sep_arg) == 0:
+        sep = _member_text_arg(sep_arg, cstr("must be str or None, not "), cstr(""))
+        if ptr_is_null(sep) != 0:
+            return null()
+        if load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
+            return _member_value_error(cstr("empty separator"))
+    maxsplit: int = _member_index(_member_arg(args, 2))
+    if py_err_occurred() != 0:
+        return null()
+    if operation == _STR_MEMBER_SPLIT:
+        return py_str_split_maxsplit(text, sep, maxsplit)
+    return py_str_rsplit_maxsplit(text, sep, maxsplit)
+
+
+def _str_member_justify(operation: int, text, args):
+    width: int = _member_index(_member_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    fill = _member_text_arg(_member_arg(args, 2),
+                            cstr("The fill character must be a unicode character, not "), cstr(""))
+    if ptr_is_null(fill) != 0:
+        return null()
+    if py_str_len(fill) != 1:
+        py_raise_owned(py_exc_new(3, cstr("The fill character must be exactly one character long")))
+        return null()
+    if operation == _STR_MEMBER_RJUST:
+        return py_str_rjust(text, width, fill)
+    if operation == _STR_MEMBER_LJUST:
+        return py_str_ljust(text, width, fill)
+    return py_str_center(text, width, fill)
+
+
+@c_abi_export("py_join_items")
+def py_join_items(iterable):
+    """The items str.join and bytes.join read, NEW: the list or tuple itself,
+    else a list of its items. A value iter() rejects raises CPython's
+    "can only join an iterable" (PySequence_Fast)."""
+    tag: int = _type_of(iterable)
+    if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
+        py_incref(iterable)
+        return iterable
+    iterator = py_obj_iter(iterable)
+    if ptr_is_null(iterator) != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:
+            py_clear_exception()
+            py_raise_owned(py_exc_new(3, cstr("can only join an iterable")))
+        return null()
+    items = py_list_new(0)
+    if ptr_is_null(items) == 0:
+        py_list_extend(items, iterator)
+        if py_err_occurred() != 0:
+            py_decref(items)
+            items = null()
+    py_decref(iterator)
+    return items
+
+
+def _str_member_join(text, iterable):
+    items = py_join_items(iterable)
+    if ptr_is_null(items) != 0:
+        return null()
+    result = py_str_join(text, items)
+    py_decref(items)
+    return result
+
+
+def _str_member_find(operation: int, text, args):
+    prefix = cstr("rfind() argument 1 must be str, not ")
+    if operation == _STR_MEMBER_INDEX:
+        prefix = cstr("index() argument 1 must be str, not ")
+    elif operation == _STR_MEMBER_RINDEX:
+        prefix = cstr("rindex() argument 1 must be str, not ")
+    sub = _member_text_arg(_member_arg(args, 1), prefix, cstr(""))
+    if ptr_is_null(sub) != 0:
+        return null()
+    start: int = py_method_bound_i64(_member_arg(args, 2), 0)
+    if py_err_occurred() != 0:
+        return null()
+    end: int = py_method_bound_i64(_member_arg(args, 3), 9223372036854775807)
+    if py_err_occurred() != 0:
+        return null()
+    found: int = 0
+    if operation == _STR_MEMBER_RFIND:
+        found = py_str_rfind_range(text, sub, start, end)
+    elif operation == _STR_MEMBER_INDEX:
+        found = py_str_index_of_range(text, sub, start, end)
+    else:
+        found = py_str_rindex_of_range(text, sub, start, end)
+    if py_err_occurred() != 0:
+        return null()
+    return py_int_from_i64(found)
+
+
+def _member_not_implemented():
+    result = global_load_ptr("py_NotImplemented")
+    py_incref(result)
+    return result
+
+
+def _str_member_compare(operation: int, text, value):
+    """PyUnicode_RichCompare: a bool, or NotImplemented for a non-str."""
+    other = py_str_payload(value)
+    if ptr_is_null(other) != 0:
+        return _member_not_implemented()
+    bit: int = 0
+    if operation == _STR_MEMBER_EQ or operation == _STR_MEMBER_NE:
+        bit = py_str_eq(text, other)
+        if operation == _STR_MEMBER_NE:
+            bit = 1 if bit == 0 else 0
+    elif operation == _STR_MEMBER_LT:
+        bit = py_obj_lt(text, other)
+    elif operation == _STR_MEMBER_LE:
+        bit = py_obj_le(text, other)
+    elif operation == _STR_MEMBER_GT:
+        bit = py_obj_gt(text, other)
+    else:
+        bit = py_obj_ge(text, other)
+    if py_err_occurred() != 0:
+        return null()
+    return _member_bool(1 if bit != 0 else 0)
+
+
+def _str_member_repeat(text, value):
+    """str * n through wrap_indexargfunc: ``n`` converts by __index__."""
+    count: int = _member_index(value)
+    if py_err_occurred() != 0:
+        return null()
+    if count < 0:
+        count = 0
+    count_obj = py_int_from_i64(count)
+    if ptr_is_null(count_obj) != 0:
+        return null()
+    result = py_str_repeat(text, count_obj)
+    py_decref(count_obj)
+    if ptr_is_null(result) != 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(15, cstr("repeated string is too long")))  # OverflowError
+    return result
+
+
+def _str_member_special(operation: int, text, args):
+    """Str special method ``operation`` (47-65) on exact str ``text``, NEW."""
+    if operation == _STR_MEMBER_HASH:
+        hashed: int = py_obj_hash(text)
+        if py_err_occurred() != 0:
+            return null()
+        return py_int_from_i64(hashed)
+    if operation == _STR_MEMBER_REPR:
+        return py_obj_repr(text)
+    if operation == _STR_MEMBER_STR:
+        # unicode_str: the exact str a subclass instance holds.
+        py_incref(text)
+        return text
+    if operation == _STR_MEMBER_ITER:
+        return py_obj_iter(text)
+    if operation == _STR_MEMBER_GETNEWARGS:
+        result = py_tuple_new(1)
+        if ptr_is_null(result) == 0:
+            py_tuple_set_item(result, 0, text)
+        return result
+    value = _member_arg(args, 1)
+    if operation >= _STR_MEMBER_EQ and operation <= _STR_MEMBER_GE:
+        return _str_member_compare(operation, text, value)
+    if operation == _STR_MEMBER_ADD:
+        other = py_str_payload(value)
+        if ptr_is_null(other) != 0:
+            return py_str_concat_error(value)
+        return py_str_concat(text, other)
+    if operation == _STR_MEMBER_MUL or operation == _STR_MEMBER_RMUL:
+        return _str_member_repeat(text, value)
+    if operation == _STR_MEMBER_MOD:
+        return py_str_mod(text, value)
+    if operation == _STR_MEMBER_RMOD:
+        # wrap_binaryfunc_r: value % self, for a str value only; the
+        # receiver itself is the formatting argument.
+        template = py_str_payload(value)
+        if ptr_is_null(template) != 0:
+            return _member_not_implemented()
+        return py_str_mod(template, _member_arg(args, 0))
+    if operation == _STR_MEMBER_CONTAINS:
+        found: int = py_str_contains_item(text, value)
+        if found < 0:
+            return null()
+        return _member_bool(found)
+    if operation == _STR_MEMBER_GETITEM:
+        return py_obj_subscript(text, value)
+    spec = _member_text_arg(value, cstr("__format__() argument must be str, not "), cstr(""))
+    if ptr_is_null(spec) != 0:
+        return null()
+    return py_obj_format(text, spec)
+
+
+@c_abi_export("py_str_member_call")
+def py_str_member_call(operation: int, text, args):
+    """Str member ``operation`` on exact str ``text`` with its bound ``args``, NEW."""
+    if operation >= _STR_MEMBER_ADD:
+        return _str_member_special(operation, text, args)
+    if operation == _STR_MEMBER_UPPER:
+        return py_str_upper(text)
+    if operation == _STR_MEMBER_LOWER:
+        return py_str_lower(text)
+    if operation == _STR_MEMBER_CAPITALIZE:
+        return py_str_capitalize(text)
+    if operation == _STR_MEMBER_SWAPCASE:
+        return py_str_swapcase(text)
+    if operation == _STR_MEMBER_TITLE:
+        return py_str_title(text)
+    if operation == _STR_MEMBER_CASEFOLD:
+        return py_str_casefold(text)
+    if operation >= _STR_MEMBER_ISDIGIT and operation <= _STR_MEMBER_ISTITLE:
+        return _member_bool(_str_member_predicate(operation, text))
+    if operation == _STR_MEMBER_FORMAT:
+        return py_str_format_call(text, _member_arg(args, 1), _member_arg(args, 2))
+    if operation == _STR_MEMBER_FORMAT_MAP:
+        return py_str_format_map_call(text, _member_arg(args, 1), _member_arg(args, 2))
+    if operation >= _STR_MEMBER_STRIP and operation <= _STR_MEMBER_RSTRIP:
+        return _str_member_strip(operation, text, _member_arg(args, 1), args)
+    if operation == _STR_MEMBER_SPLIT or operation == _STR_MEMBER_RSPLIT:
+        return _str_member_split(operation, text, args)
+    if operation == _STR_MEMBER_PARTITION or operation == _STR_MEMBER_RPARTITION:
+        sep = _member_text_arg(_member_arg(args, 1), cstr("must be str, not "), cstr(""))
+        if ptr_is_null(sep) != 0:
+            return null()
+        if load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
+            return _member_value_error(cstr("empty separator"))
+        if operation == _STR_MEMBER_PARTITION:
+            return py_str_partition(text, sep)
+        return py_str_rpartition(text, sep)
+    if operation == _STR_MEMBER_TRANSLATE:
+        return py_str_translate(text, _member_arg(args, 1))
+    if operation == _STR_MEMBER_REMOVEPREFIX or operation == _STR_MEMBER_REMOVESUFFIX:
+        prefix = cstr("removeprefix() argument must be str, not ")
+        if operation == _STR_MEMBER_REMOVESUFFIX:
+            prefix = cstr("removesuffix() argument must be str, not ")
+        affix = _member_text_arg(_member_arg(args, 1), prefix, cstr(""))
+        if ptr_is_null(affix) != 0:
+            return null()
+        if operation == _STR_MEMBER_REMOVEPREFIX:
+            return py_str_removeprefix(text, affix)
+        return py_str_removesuffix(text, affix)
+    if operation >= _STR_MEMBER_RJUST and operation <= _STR_MEMBER_CENTER:
+        return _str_member_justify(operation, text, args)
+    if operation == _STR_MEMBER_ZFILL or operation == _STR_MEMBER_EXPANDTABS:
+        size: int = _member_index(_member_arg(args, 1))
+        if py_err_occurred() != 0:
+            return null()
+        if operation == _STR_MEMBER_ZFILL:
+            return py_str_zfill(text, size)
+        return py_str_expandtabs(text, size)
+    if operation == _STR_MEMBER_JOIN:
+        return _str_member_join(text, _member_arg(args, 1))
+    if operation == _STR_MEMBER_REPLACE:
+        old = _member_text_arg(_member_arg(args, 1), cstr("replace() argument 1 must be str, not "), cstr(""))
+        if ptr_is_null(old) != 0:
+            return null()
+        new_value = _member_text_arg(_member_arg(args, 2), cstr("replace() argument 2 must be str, not "), cstr(""))
+        if ptr_is_null(new_value) != 0:
+            return null()
+        count: int = _member_index(_member_arg(args, 3))
+        if py_err_occurred() != 0:
+            return null()
+        return py_str_replace_count(text, old, new_value, count)
+    if operation >= _STR_MEMBER_RFIND and operation <= _STR_MEMBER_RINDEX:
+        return _str_member_find(operation, text, args)
+    if operation == _STR_MEMBER_ENCODE:
+        encoding = _member_text_arg(_member_arg(args, 1), cstr("encode() argument 'encoding' must be str, not "), cstr(""))
+        if ptr_is_null(encoding) != 0:
+            return null()
+        errors = _member_text_arg(_member_arg(args, 2), cstr("encode() argument 'errors' must be str, not "), cstr(""))
+        if ptr_is_null(errors) != 0:
+            return null()
+        return py_str_encode_with_encoding(text, encoding, errors)
+    keepends: int = py_obj_truthy(_member_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    return py_str_splitlines_keepends(text, keepends)

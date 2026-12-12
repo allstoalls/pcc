@@ -109,3 +109,55 @@ ordering across batches, early close, allocation exceptions, and admission
 refusal cleanup. These host checks do not establish a Stage1 wall-time gain,
 native execution, or Stage2/3 qualification. The 140.319 s source-view event is
 an owner measurement, not time attributed entirely to row materialization.
+
+## Observed admission timeline (not counterfactual replay)
+
+```sh
+"$PYTHON" scripts/research/replay_worker_handoff_schedule.py \
+  --artifact /path/to/existing-bootstrap-mac.zip --observed-timeline
+```
+
+This mode uses the dedicated admission log bound by the successful Stage1
+receipt's SHA-256, byte count, owner PID, source identity and canonical gate
+metrics. It reports all complete indexed attempt intervals (including
+cancelled attempts), launch and terminal reservations separately, peak samples,
+occupancy and exclusive time. It refuses incomplete, unbound or malformed
+evidence. It cannot reconstruct live growth from two reservation endpoints,
+nor infer per-worker simultaneous RSS from independent peaks.
+
+The result deliberately reports causal replay unavailable. It lists missing
+observations of launch, poll, seal, cleanup, live reservation growth,
+synchronized worker RSS, decision state and contention/retry counterfactuals.
+A later diagnostic must reconcile the recorded baseline before any proposed
+policy replay is eligible; neither this report nor the frozen-work mode
+changes the actual scheduler or its resource guards.
+
+## Host-only causal observation
+
+For a **separate, explicitly instrumented** CPython Stage1 run (CPython 3.12+
+with `sys.monitoring`), wrap the ordinary host compiler invocation, keeping
+all existing build arguments, budgets, watchdogs and environment unchanged:
+
+```sh
+"$PYTHON" -m scripts.research.trace_stage1_admission \
+  --output /fresh/path/stage1-admission.jsonl --phase indexed-backend -- \
+  <ordinary pcc command arguments>
+```
+
+The selected phase matches the combined indexed frontend/backend pool. The
+observer sets line/return events only on the existing scheduler code object;
+it introduces no changes to the compiler or the native pcc1 import closure.
+It writes the actual scheduler source SHA-256, pool/task identities, sequence,
+monotonic time, observed ready decisions, launch and poll edges, handoff
+preparation/retirement, synchronized RSS and evolving reservation snapshots.
+A successful observed pool ends with `pool_return`. Missing selection,
+truncation, callback failure, stale output, or ambiguous source sites fail
+closed; the original scheduler exception takes precedence. No command,
+source text, token, environment or private input path is written. The output
+is exclusive-created, capped approximately at 64 MiB including a small
+terminal truncation record, and must never be used as performance A/B timing.
+
+This captures observational evidence only. The existing offline model does
+not consume this stream yet, and a validated causal replay with synchronized
+CPU competition, memory and retries remains required before any production
+admission change.

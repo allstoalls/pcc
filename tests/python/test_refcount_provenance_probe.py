@@ -56,8 +56,10 @@ def test_both_mirrors_parse_the_same_env_default_and_range() -> None:
         'pcc_platform_getenv(cstr("PCC_GC_REFCOUNT_PROVENANCE_PROBE")), -1, -1, 3'
         in GC_CONFIG_PORT
     )
-    # Unset resolves per backend: the relocating collectors keep the probe.
-    assert "refcount_probe = 1 if (backend == 3 or backend == 4) else 0" in GC_CONFIG_PORT
+    # Unset trusts the caller for every collector: GC1-4 are count-free, so
+    # no refcount can reach a relocated object's pre-move address.
+    assert "if refcount_probe < 0:\n        refcount_probe = 0\n" in GC_CONFIG_PORT
+    assert "refcount_probe = 1 if (backend == 3 or backend == 4)" not in GC_CONFIG_PORT
     assert (
         'store_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0, refcount_probe)'
         in GC_CONFIG_PORT
@@ -67,11 +69,13 @@ def test_both_mirrors_parse_the_same_env_default_and_range() -> None:
 def test_python_mirror_guards_every_refcount_probe_site() -> None:
     guarded = (
         "if _refcount_provenance_probe_enabled() != 0 and not _ptr_can_have_header(o):\n"
-        "        _note_unmanaged_refcount_op()\n"
+        "        _note_unmanaged_refcount_op({operation})\n"
     )
-    # incref/decref prepare (GC1-4) plus the GC0 inline paths of py_incref and
-    # py_decref: four sites, every one behind the mode read.
-    assert PY_OBJ_PORT.count(guarded) == 4
+    # Four existing report paths; fixed labels are emitted only after the
+    # unchanged managed-pointer check fails.
+    for operation in range(1, 5):
+        assert PY_OBJ_PORT.count(guarded.format(operation=operation)) == 1
+    assert PY_OBJ_PORT.count("_note_unmanaged_refcount_op(") == 5
     unguarded = [
         line
         for line in PY_OBJ_PORT.splitlines()
@@ -93,6 +97,49 @@ def test_first_miss_report_is_identical_in_both_mirrors() -> None:
     assert 'global_addr("pcc_gc_refcount_provenance_probe_reported")' in PY_OBJ_PORT
     length = len((FIRST_MISS_MESSAGE + "\n").encode("utf-8"))
     assert f"                {length},\n" in PY_OBJ_PORT
+
+
+@pytest.mark.parametrize("mode", (1, 2, 3))
+@pytest.mark.parametrize("operation,label", enumerate((
+    "incref_prepare", "incref_checked_tail", "decref_prepare", "decref_checked_tail",
+), 1))
+def test_first_report_operation_labels_preserve_counter_and_once_only(mode, operation, label):
+    # Execute the exact report function against a scalar-only host model, not
+    # a fabricated pointer or native memory access. Every literal byte count
+    # and original once-only report/abort order remain observable.
+    import ast
+    tree = ast.parse(PY_OBJ_PORT)
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "_note_unmanaged_refcount_op")
+    counters = {"pcc_gc_unmanaged_refcount_ops": 0,
+                "pcc_gc_refcount_provenance_probe_reported": 0}
+    writes = []
+    def record(fd, message, size):
+        assert fd == 2 and size == len(message.encode("utf-8"))
+        writes.append(message)
+    def abort():
+        writes.append("abort")
+    namespace = {
+        "global_addr": lambda name: name,
+        "load_i64": lambda name, off: counters[name],
+        "load_i32": lambda name, off: counters[name],
+        "store_i64": lambda name, off, value: counters.__setitem__(name, value),
+        "store_i32": lambda name, off, value: counters.__setitem__(name, value),
+        "_refcount_provenance_probe_enabled": lambda: mode,
+        "pcc_platform_write": record, "pcc_platform_abort": abort,
+        "cstr": lambda text: text,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "<report model>", "exec"), namespace)
+    report = namespace["_note_unmanaged_refcount_op"]
+    report(operation)
+    report(1 if operation != 1 else 2)
+    assert counters["pcc_gc_unmanaged_refcount_ops"] == 2
+    assert counters["pcc_gc_refcount_provenance_probe_reported"] == int(mode >= 2)
+    expected = [] if mode == 1 else [FIRST_MISS_MESSAGE + "\n",
+                    "pcc runtime: refcount provenance operation=" + label + "\n"]
+    if mode == 3:
+        expected.append("abort")
+    assert writes == expected
 
 
 def test_mode_is_readable_through_telemetry_in_both_mirrors() -> None:
@@ -155,7 +202,6 @@ def fake_object_binary(tmp_path_factory) -> Path:
         str(src),
         str(exe),
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     return exe
 
@@ -194,28 +240,19 @@ def test_mode_two_reports_the_first_miss_once(fake_object_binary) -> None:
     assert result.stderr.count(FIRST_MISS_MESSAGE) == 1
 
 
-@pytest.mark.parametrize("backend", ["1", "2"])
-def test_non_moving_collectors_default_to_trusting_the_caller(
+@pytest.mark.parametrize("backend", ["1", "2", "3", "4"])
+def test_count_free_collectors_default_to_trusting_the_caller(
     fake_object_binary, backend
 ) -> None:
+    # GC1-4 count no references: a refcount operation, even on a pre-move
+    # address under relocation, returns before any header read.
     result = _run(fake_object_binary, None, backend)
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["0", "0"]
-
-
-@pytest.mark.parametrize("backend", ["3", "4"])
-def test_relocating_collectors_keep_the_probe_by_default(
-    fake_object_binary, backend
-) -> None:
-    # A refcount can reach a pre-move address under relocation; the probe is
-    # what turns that into a counted no-op instead of a header read.
-    result = _run(fake_object_binary, None, backend)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == ["1", "3"]
     # An explicit value still wins on every backend.
-    result = _run(fake_object_binary, "0", backend)
+    result = _run(fake_object_binary, "1", backend)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == ["0", "0"]
+    assert result.stdout.split()[0] == "1"
 
 
 def test_mode_three_aborts_at_the_first_miss(fake_object_binary) -> None:

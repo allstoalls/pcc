@@ -1,4 +1,4 @@
-"""Phase 4c.2: pcc-Python replacement for py_runtime/src/py_obj_stubs.c.
+"""pcc-Python runtime ported from the removed C file py_obj_stubs.c.
 
 Contains:
   py_float_*      : Phase 3 stubs (return NULL / 0.0)
@@ -19,10 +19,12 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEME
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
-    PY_FLAG_GC_PINNED,
-    PYOBJECTHEADER_FLAGS_OFFSET,
+    PY_FLAG_EXC_ARGS_TUPLE,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYMEMORYVIEWOBJECT_BASE_OFFSET,
+    PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PYBYTEARRAYOBJECT_DATA_OFFSET,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -33,6 +35,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
@@ -70,6 +73,8 @@ from pcc.unsafe import (
     load_f64,
     load_ptr,
     memcpy,
+    memmove,
+    unsigned_div_i64,
     memset,
     null,
     ptr_add,
@@ -89,6 +94,9 @@ define_global_i64_array("pcc_guarded_loop_counters", 0, 0, 0, 0, 0, 0)
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -98,22 +106,27 @@ py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
+py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
+py_exc_repr_members = extern("py_exc_repr_members", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_user_str_dispatch = extern("py_user_str_dispatch", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_object_repr = extern("pcc_capi_cext_object_repr", (c_ptr,), c_ptr)
+pcc_capi_type_object_repr = extern("pcc_capi_type_object_repr", (c_ptr,), c_ptr)
+pcc_capi_cext_object_type_name = extern("pcc_capi_cext_object_type_name", (c_ptr,), c_ptr)
 py_user_repr_dispatch = extern("py_user_repr_dispatch", (c_ptr,), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -123,6 +136,9 @@ py_func_display_name = extern("py_func_display_name", (c_ptr,), c_ptr)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
+py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
@@ -133,12 +149,14 @@ py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_complex_repr = extern("py_complex_repr", (c_ptr,), c_ptr)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_mem_alloc = extern("py_mem_alloc", (c_int64,), c_ptr)
 py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_bigint_to_double = extern("py_bigint_to_double", (c_ptr,), c_double)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_float_repr_shortest = extern("py_float_repr_shortest", (c_ptr,), c_ptr)
 pcc_float_round_fixed_f64 = extern(
     "pcc_float_round_fixed_f64", (c_double, c_int64), c_double
@@ -151,10 +169,6 @@ pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
-pcc_gc_note_relocation_read = extern("pcc_gc_note_relocation_read", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 hypot_c = extern("hypot", (c_double, c_double), c_double)
 pow_c = extern("pow", (c_double, c_double), c_double)
@@ -206,13 +220,39 @@ def py_float_to_f64(o) -> float:
         return py_bigint_to_double(o)
     if tag == PY_TYPE_BOOL:  # Header-only immutable singletons have no value payload.
         return 1.0 if ptr_eq(o, global_load_ptr("py_True")) != 0 else 0.0
+    # An int or float subclass instance converts by the value its payload
+    # slot holds, as PyFloat_AsDouble reads a float subclass's ob_fval.
+    payload = py_number_payload(o)
+    if not ptr_is_null(payload):
+        return py_float_to_f64(payload)
+    return 0.0
+
+
+@c_abi_export("py_float_to_f64_checked")
+def py_float_to_f64_checked(o) -> float:
+    """py_float_to_f64 for a value whose type is not proven: an int, float or
+    bool, or a subclass of int or float, converts as py_float_to_f64 reads
+    it; any other object raises PyFloat_AsDouble's TypeError ("must be real
+    number, not str") and answers 0.0, where py_float_to_f64 answered 0.0
+    silently. NULL keeps the error its producer raised.
+    """
+    if ptr_is_null(o):
+        return 0.0
+    if is_tagged_int(o):
+        return py_float_to_f64(o)
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        return py_float_to_f64(o)
+    if not ptr_is_null(py_number_payload(o)):
+        return py_float_to_f64(o)
+    py_raise_type_named_error(cstr("must be real number, not "), o, cstr(""))
     return 0.0
 
 
 @c_abi_export("py_float_is_integer")
 def py_float_is_integer(o) -> int:
-    # float.is_integer(): finite and no fractional part. Mirrors
-    # py_float_is_integer in py_obj_stubs.c (avoids math.h: |v|>=2^53 is always
+    # float.is_integer(): finite and no fractional part
+    # (avoids math.h: |v|>=2^53 is always
     # integral; otherwise fits int64 so the truncate round-trip is exact).
     v: float = py_float_to_f64(o)
     if v != v:  # nan
@@ -688,9 +728,14 @@ def _fromhex_raise(kind: int, message) -> None:
 
 @c_abi_export("py_float_fromhex")
 def py_float_fromhex(text):
-    """Parse CPython-compatible hexadecimal float syntax without libpython."""
+    """Parse CPython-compatible hexadecimal float syntax without libpython.
+
+    A str subclass is read by its value; any other argument raises
+    float_fromhex's PyUnicode_AsUTF8AndSize TypeError."""
+    if ptr_is_null(text) == 0 and is_tagged_int(text) == 0 and _type_of(text) != PY_TYPE_STR:
+        text = py_str_payload(text)
     if ptr_is_null(text) != 0 or is_tagged_int(text) or _type_of(text) != PY_TYPE_STR:
-        _fromhex_raise(3, cstr("float.fromhex() argument must be str"))
+        _fromhex_raise(3, cstr("bad argument type for built-in operation"))
         return null()
     data = py_str_utf8(text)
     if ptr_is_null(data) != 0:
@@ -913,23 +958,35 @@ _BUFFER_RESULT = 4
 _BUFFER_ERROR = 5
 _BUFFER_COUNT = 6
 _BUFFER_BYTES = 8
+_BUFFER_EXPORTER_ATTRIBUTE_MODE = 3
 
 define_global_i32("pcc_buffer_borrowed_map", -1)
+define_global_i32("pcc_bytearray_append_borrowed_map", -2)
+define_global_i32("pcc_bytearray_slice_borrowed_map", -2)
+pcc_gc_frame_enter_local = extern(
+    "pcc_gc_frame_enter_local", (c_ptr, c_ptr), c_void
+)
+pcc_gc_frame_leave_local = extern("pcc_gc_frame_leave_local", (c_ptr,), c_void)
+pcc_gc_resolve_borrowed_root_slot_unlocked = extern(
+    "pcc_gc_resolve_borrowed_root_slot_unlocked", (c_ptr, c_int64), c_ptr
+)
+pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
+pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
+pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
+pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
 define_global_i32("pcc_buffer_owned_map", 6)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
-pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+pcc_memoryview_free_owned_buffer = extern(
+    "pcc_memoryview_free_owned_buffer", (c_ptr,), c_void
+)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_obj_index_slots = extern("py_obj_index_slots", (c_ptr, c_ptr), c_int64)
 
@@ -940,59 +997,46 @@ def _buffer_error(kind: int, message) -> int:
     return -1
 
 
-def _buffer_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * _BUFFER_BYTES)
-    token: int = load_i64(tokens, index * _BUFFER_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
-            return
-    store_i64(tokens, index * _BUFFER_BYTES, -1)
-    pcc_gc_store_root(slot, null())
+def _buffer_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * _BUFFER_BYTES), null())
 
 
-def _buffer_adopt(slots, tokens, index: int) -> int:
+def _buffer_adopt(slots, index: int) -> int:
     slot = ptr_add(slots, index * _BUFFER_BYTES)
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         return _buffer_error(19, cstr("buffer conversion: out of memory"))
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    store_i64(tokens, index * _BUFFER_BYTES, token)
-    if token < 0:
-        return _buffer_error(19, cstr("buffer conversion: cannot lease owner"))
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
     if py_err_occurred() != 0:
         return -1
     return 0
 
 
-def _buffer_copy(slots, tokens, index: int, source, borrowed: int) -> int:
+def _buffer_copy(slots, index: int, source, borrowed: int) -> int:
     destination = ptr_add(slots, index * _BUFFER_BYTES)
-    token: int = -1
+    status: int = -1
     if borrowed != 0:
-        token = pcc_gc_root_copy_borrowed_lease(destination, source)
+        status = pcc_gc_root_copy_borrowed(destination, source)
     else:
-        token = pcc_gc_root_copy_lease(destination, source)
-    store_i64(tokens, index * _BUFFER_BYTES, token)
-    if token < 0:
+        status = pcc_gc_root_copy(destination, source)
+    if status < 0:
         return _buffer_error(19, cstr("buffer conversion: cannot retain owner"))
     return 0
 
 
-def _buffer_new_raw(slots, tokens, data, count: int, mutable: int) -> int:
+def _buffer_new_raw(slots, data, count: int, mutable: int) -> int:
     result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
     if mutable != 0:
         store_ptr(result, 0, _bytearray_new_raw(data, count))
     else:
         store_ptr(result, 0, py_bytes_new(data, count))
-    return _buffer_adopt(slots, tokens, _BUFFER_RESULT)
+    return _buffer_adopt(slots, _BUFFER_RESULT)
 
 
-def _buffer_count_fill(slots, tokens, mutable: int) -> int:
+def _buffer_count_fill(slots, mutable: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     index = ptr_add(slots, _BUFFER_INDEX * _BUFFER_BYTES)
     if py_obj_index_slots(source, index) != 0:
         return -1
-    if _buffer_adopt(slots, tokens, _BUFFER_INDEX) != 0:
+    if _buffer_adopt(slots, _BUFFER_INDEX) != 0:
         return -1
     overflow = stack_alloc(4)
     store_i32(overflow, 0, 0)
@@ -1003,19 +1047,16 @@ def _buffer_count_fill(slots, tokens, mutable: int) -> int:
         return _buffer_error(15, cstr("byte count does not fit in an index-sized integer"))
     if count < 0:
         return _buffer_error(2, cstr("negative count"))
-    if count > 9223372036854775782:
-        kind: int = 15
-        if mutable != 0:
-            kind = 19
-        return _buffer_error(kind, cstr("byte count is too large"))
-    status: int = _buffer_new_raw(slots, tokens, null(), count, mutable)
+    if mutable == 0 and count > 9223372036854775807 - (PYBYTESOBJECT_DATA_OFFSET + 1):
+        return _buffer_error(15, cstr("byte count is too large"))
+    status: int = _buffer_new_raw(slots, null(), count, mutable)
     if status == 0 and count > 0:
         result = load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)
-        memset(ptr_add(result, PYBYTESOBJECT_DATA_OFFSET), 0, count)
+        memset(_bytes_data(result), 0, count)
     return status
 
 
-def _buffer_sequence_fill(slots, tokens, mutable: int) -> int:
+def _buffer_sequence_fill(slots, mutable: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
     index = ptr_add(slots, _BUFFER_INDEX * _BUFFER_BYTES)
@@ -1028,7 +1069,7 @@ def _buffer_sequence_fill(slots, tokens, mutable: int) -> int:
     if py_err_occurred() != 0:
         return -1
     if count <= 0:
-        return _buffer_new_raw(slots, tokens, null(), 0, mutable)
+        return _buffer_new_raw(slots, null(), 0, mutable)
     data = py_mem_alloc(count)
     if ptr_is_null(data) != 0:
         return _buffer_error(19, cstr("byte sequence: out of memory"))
@@ -1040,11 +1081,11 @@ def _buffer_sequence_fill(slots, tokens, mutable: int) -> int:
             store_ptr(item, 0, py_list_get(load_ptr(source, 0), current))
         else:
             store_ptr(item, 0, py_tuple_get(load_ptr(source, 0), current))
-        status = _buffer_adopt(slots, tokens, _BUFFER_ITEM)
+        status = _buffer_adopt(slots, _BUFFER_ITEM)
         if status == 0:
             status = py_obj_index_slots(item, index)
         if status == 0:
-            status = _buffer_adopt(slots, tokens, _BUFFER_INDEX)
+            status = _buffer_adopt(slots, _BUFFER_INDEX)
         if status == 0:
             store_i32(overflow, 0, 0)
             byte: int = py_int_to_i64(load_ptr(index, 0), overflow)
@@ -1055,11 +1096,11 @@ def _buffer_sequence_fill(slots, tokens, mutable: int) -> int:
             else:
                 store_i8(data, current, byte)
         if status == 0:
-            _buffer_drop(slots, tokens, _BUFFER_INDEX)
-            _buffer_drop(slots, tokens, _BUFFER_ITEM)
+            _buffer_drop(slots, _BUFFER_INDEX)
+            _buffer_drop(slots, _BUFFER_ITEM)
         current = current + 1
     if status == 0:
-        status = _buffer_new_raw(slots, tokens, data, count, mutable)
+        status = _buffer_new_raw(slots, data, count, mutable)
     # Result/error remains in an owning root when freeing the unmanaged copy
     # buffer parks or runs diagnostics; a raw result never crosses this call.
     error = ptr_add(slots, _BUFFER_ERROR * _BUFFER_BYTES)
@@ -1070,68 +1111,138 @@ def _buffer_sequence_fill(slots, tokens, mutable: int) -> int:
     return status
 
 
-def _buffer_payload_fill(slots, tokens, mutable: int) -> int:
+def _buffer_unwrap_leaf(slots) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
     item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
-    if _buffer_copy(slots, tokens, _BUFFER_LEAF, source, 0) != 0:
+    if _buffer_copy(slots, _BUFFER_LEAF, source, 0) != 0:
         return -1
     while _type_of(load_ptr(leaf, 0)) == PY_TYPE_MEMORYVIEW:
-        # The current view's address is leased, so its actual managed base
+        # The current view is owned by its slot, so its actual managed base
         # field remains an authoritative source slot throughout the retain.
         base_slot = ptr_add(load_ptr(leaf, 0), PYMEMORYVIEWOBJECT_BASE_OFFSET)
-        if _buffer_copy(slots, tokens, _BUFFER_ITEM, base_slot, 1) != 0:
+        if _buffer_copy(slots, _BUFFER_ITEM, base_slot, 1) != 0:
             return -1
         if ptr_is_null(load_ptr(item, 0)) != 0:
-            return _buffer_error(3, cstr("memoryview has no buffer owner"))
-        _buffer_drop(slots, tokens, _BUFFER_LEAF)
+            return 1  # View has no base; the caller supplies its operation-specific error.
+        _buffer_drop(slots, _BUFFER_LEAF)
         if pcc_gc_root_move(leaf, item) != 0:
             return _buffer_error(7, cstr("cannot transfer memoryview buffer owner"))
-        token: int = load_i64(tokens, _BUFFER_ITEM * _BUFFER_BYTES)
-        store_i64(tokens, _BUFFER_ITEM * _BUFFER_BYTES, -1)
-        store_i64(tokens, _BUFFER_LEAF * _BUFFER_BYTES, token)
-    # This is the payload's actual owner, not just an outer memoryview. Its
-    # independent address lease covers data/length reads and allocating copy.
+    return 0
+
+
+def _buffer_payload_fill(slots, mutable: int) -> int:
+    unwrapped: int = _buffer_unwrap_leaf(slots)
+    if unwrapped < 0:
+        return -1
+    if unwrapped != 0:
+        return _buffer_error(3, cstr("memoryview has no buffer owner"))
+    leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+    # The actual leaf, not just an outer view, has its own owning slot.
     current = load_ptr(leaf, 0)
+    if _type_of(current) == PY_TYPE_BYTEARRAY:
+        # Owning the leaf does not freeze its logical payload.
+        # Size the private destination, then take the pointer and length
+        # together *after* its allocation/adoption. No raw source pointer
+        # crosses the allocation and only one payload copy is needed. The
+        # leaf's owning slot is this function's own: it never changes.
+        _bytearray_lock(current)
+        reserved: int = load_i64(current, 16)
+        _bytearray_unlock(current)
+        while True:
+            if _buffer_new_raw(slots, null(), reserved, mutable) != 0:
+                return -1
+            current = load_ptr(leaf, 0)
+            _bytearray_lock(current)
+            live: int = load_i64(current, 16)
+            if live == reserved:
+                if live > 0:
+                    dst = load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)
+                    memcpy(_bytes_data(dst), _bytes_data(current), live)
+                _bytearray_unlock(current)
+                return 0
+            _bytearray_unlock(current)
+            # Preserve exact destination size without publishing a partial
+            # value. Releasing an owner may park; do it outside the lock.
+            _buffer_drop(slots, _BUFFER_RESULT)
+            if py_err_occurred() != 0:
+                return -1
+            reserved = live
+    # Immutable bytes retain the direct allocating-copy path.
     data = _bytes_data(current)
     count: int = py_bytes_len(load_ptr(leaf, 0))
     if py_err_occurred() != 0:
         return -1
-    return _buffer_new_raw(slots, tokens, data, count, mutable)
+    return _buffer_new_raw(slots, data, count, mutable)
 
 
-def _buffer_fill(slots, tokens, mode: int) -> int:
+def _buffer_fill(slots, mode: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
+    if mode == _BUFFER_EXPORTER_ATTRIBUTE_MODE:
+        # .obj is the original exporter, not an intermediate view or a
+        # payload copy. The existing owner walk retains from each traced slot.
+        unwrapped: int = _buffer_unwrap_leaf(slots)
+        if unwrapped < 0:
+            return -1
+        if unwrapped != 0:
+            return _buffer_error(2, cstr("operation forbidden on released memoryview object"))
+        leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+        leaf_tag: int = _type_of(load_ptr(leaf, 0))
+        if leaf_tag != PY_TYPE_BYTES and leaf_tag != PY_TYPE_BYTEARRAY:
+            return _buffer_error(3, cstr("memoryview base does not support buffer protocol"))
+        return _buffer_copy(slots, _BUFFER_RESULT, leaf, 0)
     if mode == 2:
         store_ptr(result, 0, pcc_gc_alloc(32, PY_TYPE_MEMORYVIEW, 0))
         if ptr_is_null(load_ptr(result, 0)) != 0:
             return _buffer_error(19, cstr("memoryview: out of memory"))
-        # Finish the traceable empty layout before acquiring a parking lease.
+        # Finish the traceable empty layout before the next parking call.
         view = load_ptr(result, 0)
         store_i64(view, 0, 1)
         store_i32(view, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_MEMORYVIEW)
         store_ptr(view, PYMEMORYVIEWOBJECT_BASE_OFFSET, null())
         store_ptr(view, 24, null())
-        if _buffer_adopt(slots, tokens, _BUFFER_RESULT) != 0:
+        if _buffer_adopt(slots, _BUFFER_RESULT) != 0:
             return -1
         view = load_ptr(result, 0)
         pcc_gc_store_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), load_ptr(source, 0))
         if py_err_occurred() != 0:
             return -1
-        pcc_gc_publish_initialized(load_ptr(result, 0))
         return 0
     if ptr_is_null(load_ptr(source, 0)) != 0:
-        return _buffer_new_raw(slots, tokens, null(), 0, mode)
+        return _buffer_new_raw(slots, null(), 0, mode)
     tag: int = _type_of(load_ptr(source, 0))
     if tag == PY_TYPE_BYTES and mode == 0:
         # Exact immutable bytes retain identity with a separate result owner.
-        return _buffer_copy(slots, tokens, _BUFFER_RESULT, source, 0)
+        return _buffer_copy(slots, _BUFFER_RESULT, source, 0)
     if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
-        return _buffer_count_fill(slots, tokens, mode)
+        return _buffer_count_fill(slots, mode)
     if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
-        return _buffer_sequence_fill(slots, tokens, mode)
-    return _buffer_payload_fill(slots, tokens, mode)
+        return _buffer_sequence_fill(slots, mode)
+    return _buffer_payload_fill(slots, mode)
+
+
+def _buffer_open_owned(slots) -> None:
+    memset(slots, 0, _BUFFER_COUNT * _BUFFER_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_buffer_owned_map"), slots)
+
+
+def _buffer_finish_owned(borrowed, borrowed_count: int, slots, status: int):
+    result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
+    error = ptr_add(slots, _BUFFER_ERROR * _BUFFER_BYTES)
+    py_tls_exc_swap_slot(error)
+    memset(borrowed, 0, borrowed_count * _BUFFER_BYTES)
+    if status != 0:
+        _buffer_drop(slots, _BUFFER_RESULT)
+    index: int = _BUFFER_INDEX
+    while index >= 0:
+        _buffer_drop(slots, index)
+        index = index - 1
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(result)
 
 
 def _buffer_convert_owned(obj, mode: int):
@@ -1139,43 +1250,11 @@ def _buffer_convert_owned(obj, mode: int):
     store_ptr(borrowed, 0, obj)
     pcc_gc_frame_enter(global_addr("pcc_buffer_borrowed_map"), borrowed)
     slots = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
-    tokens = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
-    memset(slots, 0, _BUFFER_COUNT * _BUFFER_BYTES)
-    index: int = 0
-    while index < _BUFFER_COUNT:
-        store_i64(tokens, index * _BUFFER_BYTES, -1)
-        index = index + 1
-    pcc_gc_frame_enter(global_addr("pcc_buffer_owned_map"), slots)
-    status: int = _buffer_copy(slots, tokens, _BUFFER_SOURCE, borrowed, 1)
+    _buffer_open_owned(slots)
+    status: int = _buffer_copy(slots, _BUFFER_SOURCE, borrowed, 1)
     if status == 0:
-        status = _buffer_fill(slots, tokens, mode)
-    result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
-    error = ptr_add(slots, _BUFFER_ERROR * _BUFFER_BYTES)
-    py_tls_exc_swap_slot(error)
-    store_ptr(borrowed, 0, null())
-    if status != 0:
-        _buffer_drop(slots, tokens, _BUFFER_RESULT)
-    index = _BUFFER_INDEX
-    while index >= 0:
-        _buffer_drop(slots, tokens, index)
-        index = index - 1
-    py_clear_exception()
-    py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    token = load_i64(tokens, _BUFFER_RESULT * _BUFFER_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(result, token) < 0:
-            pcc_platform_abort()
-            return null()
-    pcc_gc_frame_leave(slots)
-    pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+        status = _buffer_fill(slots, mode)
+    return _buffer_finish_owned(borrowed, 1, slots, status)
 
 
 @c_abi_export("py_bytes_new")
@@ -1199,24 +1278,33 @@ def py_bytes_new(data, byte_len: int):
 def _bytearray_new_raw(data, byte_len: int):
     if byte_len < 0:
         byte_len = 0
-    p = pcc_gc_alloc(24 + byte_len + 1, PY_TYPE_BYTEARRAY, 0)
+    overhead: int = PYBYTEARRAYOBJECT_DATA_OFFSET + 1  # Include the trailing NUL.
+    if byte_len > 9223372036854775807 - overhead:
+        _buffer_error(19, cstr("byte count is too large"))
+        return null()
+    p = pcc_gc_alloc(byte_len + overhead, PY_TYPE_BYTEARRAY, 0)
     if ptr_is_null(p):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("bytearray: out of memory")))
         return null()
     store_i64(p, 0, 1)
     store_i32(p, 8, PY_TYPE_BYTEARRAY)  # PY_TYPE_BYTEARRAY
-    store_i64(p, 16, byte_len)
+    store_i64(p, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, byte_len)
+    payload = _bytes_data(p)
     if not ptr_is_null(data) and byte_len > 0:
-        memcpy(ptr_add(p, 24), data, byte_len)
-    store_i8(p, 24 + byte_len, 0)
+        memcpy(payload, data, byte_len)
+    store_i8(payload, byte_len, 0)
     return p
 
 
 def _bytes_data(obj):
+    # Borrow only: exact leaves need no view walk. Mutable writers resolve
+    # their receiver and consume this pointer within the same graph lock.
     tag: int = _type_of(obj)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        return ptr_add(obj, 24)
+    if tag == PY_TYPE_BYTES:
+        return ptr_add(obj, PYBYTESOBJECT_DATA_OFFSET)
+    if tag == PY_TYPE_BYTEARRAY:
+        return ptr_add(obj, PYBYTEARRAYOBJECT_DATA_OFFSET)
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
         return _bytes_data(base)
@@ -1235,8 +1323,8 @@ def py_bytes_data_ptr(o):
 
 @c_abi_export("py_bytes_hex")
 def py_bytes_hex(o):
-    # bytes.hex(): lowercase two-hex-digits-per-byte string. Mirrors
-    # py_bytes_hex in py_bytes.c. Frontend routes only bytes/bytearray here.
+    # bytes.hex(): lowercase two-hex-digits-per-byte string. The frontend
+    # routes only bytes/bytearray here.
     if ptr_is_null(o) != 0:
         return null()
     n: int = load_i64(o, 16)
@@ -1288,8 +1376,7 @@ def py_bytes_upper(o):
     return out
 
 
-# Mirror of py_bytes_lower / py_bytes_strip in src/py_bytes.c (cc tier). This is
-# the pcc-Python port tier (default no-libpython); both must stay in sync.
+# bytes lower/strip helpers.
 def _is_ascii_space(c: int) -> int:
     if c == 32 or c == 9 or c == 10:
         return 1
@@ -1604,11 +1691,66 @@ def _bytes_new_same_family(src, data, byte_len: int):
     return py_bytes_new(data, byte_len)
 
 
+@c_abi_export("py_bytes_family_new")
+def py_bytes_family_new(src, data, byte_len: int):
+    """A new bytearray when ``src`` is one, else bytes; ``data`` NULL zero-fills."""
+    return _bytes_new_same_family(src, data, byte_len)
+
+
+def _bytearray_length_exact(o) -> int:
+    # The caller supplies a live, exact bytearray and any required exclusion.
+    # Only a scalar leaves this accessor, never a payload address.
+    return load_i64(o, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
+
+
+def _bytearray_lock(o) -> None:
+    """Lock bytearray ``o``'s length and inline payload for one transaction.
+
+    A bytearray keeps its bytes inline behind an exact-fit allocation, so no
+    transaction replaces its storage; only the length shrinks in place. In
+    container mode (GC0 without the provenance probe) every transaction that
+    writes the payload in place or reads a (length, bytes) pair holds ``o``'s
+    container lock, item reads and writes alone; a graph-lock holder takes it
+    through py_bytearray_payload_lock. Otherwise this is the graph lock. The
+    holder takes no other lock, runs no user code and allocates nothing.
+    """
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(o)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _bytearray_unlock(o) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(o)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
+@c_abi_export("py_bytearray_payload_lock")
+def py_bytearray_payload_lock(o) -> None:
+    """For a graph-lock holder about to read a bytes-like leaf's payload: in
+    container mode also lock an exact bytearray (_bytearray_lock). Bytes
+    never change, and without container mode the graph lock is the lock."""
+    if (load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0
+            and _type_of(o) == PY_TYPE_BYTEARRAY):
+        pcc_container_lock(o)
+
+
+@c_abi_export("py_bytearray_payload_unlock")
+def py_bytearray_payload_unlock(o) -> None:
+    if (load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0
+            and _type_of(o) == PY_TYPE_BYTEARRAY):
+        pcc_container_unlock(o)
+
+
 @c_abi_export("py_bytes_len")
 def py_bytes_len(o) -> int:
     tag: int = _type_of(o)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        return load_i64(o, 16)
+    if tag == PY_TYPE_BYTES:
+        return load_i64(o, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if tag == PY_TYPE_BYTEARRAY:
+        return _bytearray_length_exact(o)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_len(load_ptr(o, 16))
     return 0
@@ -1822,7 +1964,8 @@ def py_bytes_find_range(src, needle, begin: int, end: int) -> int:
             py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
             return -1
     elif ptr_is_null(needle_data):
-        py_raise_owned(py_exc_new(3, cstr("argument must be an integer or bytes-like object")))
+        py_raise_type_named_error(
+            cstr("argument should be integer or bytes-like object, not '"), needle, cstr("'"))
         return -1
     data = _bytes_data(src)
     if ptr_is_null(data):
@@ -1873,7 +2016,7 @@ def py_bytes_find_range(src, needle, begin: int, end: int) -> int:
 
 @c_abi_export("py_bytes_rfind")
 def py_bytes_rfind(src, needle) -> int:
-    # Mirror of py_bytes_rfind in src/py_bytes.c: highest match index, backward.
+    # Highest match index, scanning backward.
     data = _bytes_data(src)
     if ptr_is_null(data):
         return -1
@@ -1916,7 +2059,7 @@ def py_bytes_rfind(src, needle) -> int:
 
 @c_abi_export("py_bytes_count")
 def py_bytes_count(src, needle) -> int:
-    # Mirror of py_bytes_count in src/py_bytes.c: number of non-overlapping
+    # Number of non-overlapping
     # occurrences of the sub-bytes (or single byte value). Empty sub-bytes
     # counts len+1 positions; a match advances past the whole needle. Returns
     # 0 on a bad receiver / out-of-range byte, matching find/rfind's
@@ -1970,7 +2113,7 @@ def py_bytes_count(src, needle) -> int:
 
 @c_abi_export("py_bytes_split")
 def py_bytes_split(src, sep):
-    # Mirror of py_bytes_split in src/py_bytes.c: same-family pieces between each
+    # Same-family pieces between each
     # occurrence of the non-empty separator. py_list_append increfs, so each
     # owned part is decref'd after appending.
     data = _bytes_data(src)
@@ -2063,9 +2206,207 @@ def py_bytes_split_max(src, sep, maxsplit):
     return out
 
 
+def _bytes_is_space(byte: int) -> int:
+    # bytes.split()'s whitespace: ASCII space, \t, \n, \v, \f and \r.
+    if byte == 32 or (byte >= 9 and byte <= 13):
+        return 1
+    return 0
+
+
+def _bytes_split_piece(out, src, data, start: int, end: int) -> int:
+    part = _bytes_new_same_family(src, ptr_add(data, start), end - start)
+    if ptr_is_null(part):
+        return -1
+    py_list_append(out, part)
+    py_decref(part)
+    return 0
+
+
+def _bytes_find_at(data, n: int, start: int, sep_data, sep_n: int) -> int:
+    # The first occurrence at or after ``start``, or -1.
+    i: int = start
+    while i + sep_n <= n:
+        j: int = 0
+        while j < sep_n and load_i8(data, i + j) == load_i8(sep_data, j):
+            j = j + 1
+        if j == sep_n:
+            return i
+        i = i + 1
+    return -1
+
+
+def _bytes_rfind_before(data, end: int, sep_data, sep_n: int) -> int:
+    # The last occurrence that ends at or before ``end``, or -1.
+    i: int = end - sep_n
+    while i >= 0:
+        j: int = 0
+        while j < sep_n and load_i8(data, i + j) == load_i8(sep_data, j):
+            j = j + 1
+        if j == sep_n:
+            return i
+        i = i - 1
+    return -1
+
+
+def _bytes_split_whitespace(out, src, data, n: int, count: int) -> int:
+    # CPython's stringlib split_whitespace.
+    i: int = 0
+    done: int = 0
+    while count > 0 and done == 0:
+        count = count - 1
+        while i < n and _bytes_is_space(load_i8(data, i)) != 0:
+            i = i + 1
+        if i == n:
+            done = 1
+        else:
+            start: int = i
+            i = i + 1
+            while i < n and _bytes_is_space(load_i8(data, i)) == 0:
+                i = i + 1
+            if _bytes_split_piece(out, src, data, start, i) != 0:
+                return -1
+    if i < n:
+        # Only when the count ran out: the rest, without its leading space.
+        while i < n and _bytes_is_space(load_i8(data, i)) != 0:
+            i = i + 1
+        if i != n and _bytes_split_piece(out, src, data, i, n) != 0:
+            return -1
+    return 0
+
+
+def _bytes_rsplit_whitespace(out, src, data, n: int, count: int) -> int:
+    # CPython's stringlib rsplit_whitespace; pieces come out last first.
+    i: int = n - 1
+    done: int = 0
+    while count > 0 and done == 0:
+        count = count - 1
+        while i >= 0 and _bytes_is_space(load_i8(data, i)) != 0:
+            i = i - 1
+        if i < 0:
+            done = 1
+        else:
+            end: int = i
+            i = i - 1
+            while i >= 0 and _bytes_is_space(load_i8(data, i)) == 0:
+                i = i - 1
+            if _bytes_split_piece(out, src, data, i + 1, end + 1) != 0:
+                return -1
+    if i >= 0:
+        while i >= 0 and _bytes_is_space(load_i8(data, i)) != 0:
+            i = i - 1
+        if i >= 0 and _bytes_split_piece(out, src, data, 0, i + 1) != 0:
+            return -1
+    return 0
+
+
+def _bytes_split_sep(out, src, data, n: int, sep_data, sep_n: int, count: int) -> int:
+    # CPython's stringlib split.
+    i: int = 0
+    done: int = 0
+    while count > 0 and done == 0:
+        count = count - 1
+        found: int = _bytes_find_at(data, n, i, sep_data, sep_n)
+        if found < 0:
+            done = 1
+        else:
+            if _bytes_split_piece(out, src, data, i, found) != 0:
+                return -1
+            i = found + sep_n
+    return _bytes_split_piece(out, src, data, i, n)
+
+
+def _bytes_rsplit_sep(out, src, data, n: int, sep_data, sep_n: int, count: int) -> int:
+    # CPython's stringlib rsplit; pieces come out last first.
+    i: int = n
+    done: int = 0
+    while count > 0 and done == 0:
+        count = count - 1
+        found: int = _bytes_rfind_before(data, i, sep_data, sep_n)
+        if found < 0:
+            done = 1
+        else:
+            if _bytes_split_piece(out, src, data, found + sep_n, i) != 0:
+                return -1
+            i = found
+    return _bytes_split_piece(out, src, data, 0, i)
+
+
+def _bytes_like_required(o) -> None:
+    # CPython: "a bytes-like object is required, not 'str'".
+    message = stack_alloc(256)
+    prefix = cstr("a bytes-like object is required, not '")
+    size: int = strlen(prefix)
+    memcpy(message, prefix, size)
+    name = py_obj_type_name(o)
+    text = py_str_utf8(name)
+    length: int = strlen(text)
+    if length > 200:
+        length = 200
+    memcpy(ptr_add(message, size), text, length)
+    size = size + length
+    store_i8(message, size, 39)
+    store_i8(message, size + 1, 0)
+    py_decref(name)
+    py_raise_owned(py_exc_new(3, message))
+
+
+@c_abi_export("py_bytes_split_full")
+def py_bytes_split_full(src, sep, maxsplit, from_right: int):
+    """bytes/bytearray ``split(sep=None, maxsplit=-1)`` and ``rsplit``.
+
+    ``sep`` NULL or None splits on runs of ASCII whitespace; the unsplit
+    remainder left by ``maxsplit`` loses only its leading (rsplit: trailing)
+    whitespace. ``maxsplit`` NULL or negative is unlimited. Pieces have the
+    receiver's type. Callers keep ``src`` and ``sep`` leased: allocating a
+    piece may reach a safepoint while their payloads are read.
+    """
+    data = _bytes_data(src)
+    if ptr_is_null(data):
+        return null()
+    n: int = py_bytes_len(src)
+    count: int = 9223372036854775807
+    if ptr_is_null(maxsplit) == 0:
+        limit: int = py_obj_index_i64(maxsplit)
+        if py_err_occurred() != 0:
+            return null()
+        if limit >= 0:
+            count = limit
+    whitespace: int = 1
+    sep_data = data
+    sep_n: int = 0
+    if ptr_is_null(sep) == 0 and ptr_eq(sep, global_load_ptr("py_None")) == 0:
+        whitespace = 0
+        sep_data = _bytes_data(sep)
+        if ptr_is_null(sep_data):
+            _bytes_like_required(sep)
+            return null()
+        sep_n = py_bytes_len(sep)
+        if sep_n == 0:
+            py_raise_owned(py_exc_new(2, cstr("empty separator")))  # PY_EXC_VALUEERROR
+            return null()
+    out = py_list_new(0)
+    if ptr_is_null(out):
+        return null()
+    status: int = 0
+    if whitespace != 0 and from_right == 0:
+        status = _bytes_split_whitespace(out, src, data, n, count)
+    elif whitespace != 0:
+        status = _bytes_rsplit_whitespace(out, src, data, n, count)
+    elif from_right == 0:
+        status = _bytes_split_sep(out, src, data, n, sep_data, sep_n, count)
+    else:
+        status = _bytes_rsplit_sep(out, src, data, n, sep_data, sep_n, count)
+    if status != 0:
+        py_decref(out)
+        return null()
+    if from_right != 0:
+        py_list_reverse(out)
+    return out
+
+
 @c_abi_export("py_bytes_partition")
 def py_bytes_partition(src, sep):
-    # Mirror of py_bytes_partition in src/py_bytes.c: (before, sep, after) on the
+    # (before, sep, after) on the
     # first occurrence, else (copy-of-whole, b'', b''). set_item increfs -> decref.
     data = _bytes_data(src)
     if ptr_is_null(data):
@@ -2217,12 +2558,46 @@ def py_bytearray_append(o, item):
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("bytearray.append target must be bytearray")))
         return null()
-    if ptr_is_null(item) != 0 or _type_of(item) != PY_TYPE_INT:
-        py_raise_owned(
-            py_exc_new(3, cstr("'object' object cannot be interpreted as an integer"))
+    # The normal compact-int path has no Python callback or narrowing.
+    if is_tagged_int(item) != 0:
+        return _bytearray_append_byte(o, py_int_value_i64(item))
+
+    # __index__ can run arbitrary Python, including a collection. Retain
+    # both inputs before conversion; read the receiver's size only after it.
+    borrowed = stack_alloc(2 * _BUFFER_BYTES)
+    store_ptr(borrowed, 0, o)
+    store_ptr(borrowed, _BUFFER_BYTES, item)
+    pcc_gc_frame_enter(global_addr("pcc_bytearray_append_borrowed_map"), borrowed)
+    slots = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
+    _buffer_open_owned(slots)
+    status: int = _buffer_copy(slots, _BUFFER_SOURCE, borrowed, 1)
+    if status == 0:
+        status = _buffer_copy(slots, _BUFFER_ITEM, ptr_add(borrowed, _BUFFER_BYTES), 1)
+    if status == 0:
+        status = py_obj_index_slots(
+            ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES),
+            ptr_add(slots, _BUFFER_INDEX * _BUFFER_BYTES),
         )
-        return null()
-    byte: int = py_int_value_i64(item)
+    if status == 0:
+        status = _buffer_adopt(slots, _BUFFER_INDEX)
+    if status == 0:
+        overflow = stack_alloc(4)
+        store_i32(overflow, 0, 0)
+        byte: int = py_int_to_i64(load_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES), overflow)
+        if py_err_occurred() != 0:
+            status = -1
+        elif load_i32(overflow, 0) != 0:
+            # A narrowing overflow is ValueError; OverflowError raised by
+            # __index__ itself above must be left untouched.
+            status = _buffer_error(2, cstr("byte must be in range(0, 256)"))
+        else:
+            store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES,
+                      _bytearray_append_byte(load_ptr(slots, _BUFFER_SOURCE * _BUFFER_BYTES), byte))
+            status = _buffer_adopt(slots, _BUFFER_RESULT)
+    return _buffer_finish_owned(borrowed, 2, slots, status)
+
+
+def _bytearray_append_byte(o, byte: int):
     if byte < 0 or byte > 255:
         py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
         return null()
@@ -2307,59 +2682,95 @@ def py_bytearray_insert(o, index, item):
     return out
 
 
+_BYTEARRAY_EMPTY = -1
+_BYTEARRAY_INDEX_OUT_OF_RANGE = -2
+_BYTEARRAY_BYTE_OUT_OF_RANGE = -3
+
+
+def _bytearray_shrink(o, at: int, clear: int) -> int:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        # The container lock never parks and container mode never relocates,
+        # so the caller's borrowed receiver needs no root slot.
+        pcc_container_lock(o)
+        shrunk: int = _bytearray_shrink_locked(o, at, clear)
+        pcc_container_unlock(o)
+        return shrunk
+    # A contended graph acquisition may park. Publish the caller-borrowed
+    # receiver first and resolve that slot after acquisition; the returned
+    # byte or error code is all that survives the release.
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    result: int = _bytearray_shrink_locked(
+        pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), at, clear)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+    return result
+
+
+def _bytearray_shrink_locked(current, at: int, clear: int) -> int:
+    # pop(at) or clear() inside a transaction on ``current``'s payload.
+    data = _bytes_data(current)
+    result: int = 0
+    new_length: int = 0
+    if clear == 0:
+        length: int = load_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+        if length <= 0:
+            result = _BYTEARRAY_EMPTY
+        else:
+            if at < 0:
+                at = at + length
+            if at < 0 or at >= length:
+                result = _BYTEARRAY_INDEX_OUT_OF_RANGE
+            else:
+                result = load_i8(data, at) & 255
+                new_length = length - 1
+                if at < new_length:
+                    memmove(ptr_add(data, at), ptr_add(data, at + 1), new_length - at)
+    if result >= 0:
+        store_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET, new_length)
+        store_i8(data, new_length, 0)
+    return result
+
+
 @c_abi_export("py_bytearray_clear")
 def py_bytearray_clear(o) -> None:
-    # bytearray.clear(): zero byte_len (offset 16) in place, keeping the
-    # buffer and its NUL terminator.
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("clear() requires a bytearray")))
         return
-    data = _bytes_data(o)
-    store_i64(o, 16, 0)
-    if ptr_is_null(data) == 0:
-        store_i8(data, 0, 0)
+    _bytearray_shrink(o, 0, 1)
 
 
 @c_abi_export("py_bytearray_pop")
 def py_bytearray_pop(o, index):
-    # bytearray.pop([index]): remove and return the byte at ``index`` (default
-    # last) as an int. Shrinking never needs more room, so mutate in place
-    # (shift the tail down + decrement byte_len at offset 16). None/non-int
-    # index means "last element" (pop() == pop(-1)).
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("pop() requires a bytearray")))
         return null()
-    length: int = py_bytes_len(o)
-    if length <= 0:
-        py_raise_owned(py_exc_new(5, cstr("pop from empty bytearray")))
-        return null()
-
-    at: int = length - 1
+    # Preserve this ABI's existing omitted-index convention. Only native
+    # scalars enter the transaction alongside the receiver's borrowed slot.
+    at: int = -1
     if ptr_is_null(index) == 0 and _type_of(index) == PY_TYPE_INT:
         at = py_int_value_i64(index)
-        if at < 0:
-            at = at + length
-    if at < 0 or at >= length:
+    result: int = _bytearray_shrink(o, at, 0)
+    if result == _BYTEARRAY_EMPTY:
+        py_raise_owned(py_exc_new(5, cstr("pop from empty bytearray")))
+        return null()
+    if result == _BYTEARRAY_INDEX_OUT_OF_RANGE:
         py_raise_owned(py_exc_new(5, cstr("pop index out of range")))
         return null()
-
-    data = _bytes_data(o)
-    if ptr_is_null(data) != 0:
-        py_raise_owned(py_exc_new(3, cstr("pop() requires a bytearray")))
-        return null()
-    byte: int = load_i8(data, at) & 255
-    k: int = at
-    while k < length - 1:
-        store_i8(data, k, load_i8(data, k + 1))
-        k = k + 1
-    store_i64(o, 16, length - 1)
-    store_i8(data, length - 1, 0)
-    return py_int_from_i64(byte)
+    return py_int_from_i64(result)
 
 
 @c_abi_export("py_memoryview_new")
 def py_memoryview_new(o):
     return _buffer_convert_owned(o, 2)
+
+
+@c_abi_export("py_memoryview_exporter")
+def py_memoryview_exporter(o):
+    # Called only by exact-memoryview attribute dispatch.
+    return _buffer_convert_owned(o, _BUFFER_EXPORTER_ATTRIBUTE_MODE)
 
 
 @c_abi_export("py_dealloc_memoryview")
@@ -2370,8 +2781,9 @@ def py_dealloc_memoryview(o) -> None:
     if not ptr_is_null(buffer_view):
         # The embedded Py_buffer.obj is a derived/borrowed alias of base;
         # freeing this raw allocation must not decref it a second time.
+        # Its optional independent exporter root/lease is released separately.
         store_ptr(o, 24, null())
-        py_mem_free(buffer_view)
+        pcc_memoryview_free_owned_buffer(buffer_view)
     base = pcc_gc_load_ptr(o, ptr_add(o, 16))
     if not ptr_is_null(base):
         py_decref(base)
@@ -2397,7 +2809,7 @@ py_unicode_decode_error_from_buffer = extern(
     (c_ptr, c_int64, c_ptr, c_int64, c_int64, c_ptr), c_void,
 )
 py_text_decode_codec_id = extern("py_text_decode_codec_id", (c_ptr,), c_int64)
-py_text_error_id = extern("py_text_error_id", (c_ptr,), c_int64)
+py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 
 
@@ -2413,8 +2825,31 @@ def _text_utf8_expected(first: int) -> int:
     return 0
 
 
+def _text_utf16_word(data, start: int, codec: int) -> int:
+    first: int = load_i8(data, start) & 255
+    second: int = load_i8(data, start + 1) & 255
+    return first | (second << 8) if codec == 3 else (first << 8) | second
+
+
 def _text_decode_step(data, count: int, start: int, codec: int, mode: int, final: int) -> int:
     """Positive width, negative invalid-prefix width, or incomplete zero."""
+    if codec == 3 or codec == 4:
+        remaining: int = count - start
+        if remaining < 2:
+            return 0 if final == 0 else -remaining
+        word: int = _text_utf16_word(data, start, codec)
+        if word >= 55296 and word <= 56319:
+            if remaining < 4:
+                if final == 0:
+                    return 0
+                return 2 if mode == 4 else -remaining
+            tail: int = _text_utf16_word(data, start + 2, codec)
+            if tail >= 56320 and tail <= 57343:
+                return 4
+            return 2 if mode == 4 else -2
+        if word >= 56320 and word <= 57343 and mode != 4:
+            return -2
+        return 2
     first: int = load_i8(data, start) & 255
     if first < 128 or codec == 2:
         return 1
@@ -2459,7 +2894,17 @@ def _text_decode_step(data, count: int, start: int, codec: int, mode: int, final
 def _text_decode_failure(data, count: int, start: int, end: int, codec: int) -> None:
     encoding = cstr("utf-8")
     reason = cstr("invalid continuation byte")
-    if codec == 1:
+    if codec == 3 or codec == 4:
+        encoding = cstr("utf-16-le") if codec == 3 else cstr("utf-16-be")
+        if count - start < 2:
+            reason = cstr("truncated data")
+        else:
+            word: int = _text_utf16_word(data, start, codec)
+            if word >= 55296 and word <= 56319:
+                reason = cstr("unexpected end of data") if count - start < 4 else cstr("illegal UTF-16 surrogate")
+            else:
+                reason = cstr("illegal encoding")
+    elif codec == 1:
         encoding = cstr("ascii")
         reason = cstr("ordinal not in range(128)")
     elif _text_utf8_expected(load_i8(data, start) & 255) == 0:
@@ -2505,7 +2950,7 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
     store_ptr(result, 0, null())
     store_i64(result, 8, 0)
     store_i64(result, 16, 0)
-    if codec < 0 or codec > 2:
+    if codec < 0 or codec > 4:
         py_raise_owned(py_exc_new(13, cstr("unknown or unsupported native encoding")))
         return -1
     if count < 0 or count > 2305843009213693951:
@@ -2523,7 +2968,38 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
             break
         if width > 0:
             first: int = load_i8(data, position) & 255
-            if codec == 2 and first >= 128:
+            if codec == 3 or codec == 4:
+                point: int = _text_utf16_word(data, position, codec)
+                if width == 4:
+                    # The high half is at most 0x3FF. A left shift would make
+                    # point an arbitrary-precision object (boxed, rooted and
+                    # cleaned up on every decode of every codec); the product
+                    # is the same machine value.
+                    point = 65536 + (point - 55296) * 1024 + (_text_utf16_word(data, position + 2, codec) - 56320)
+                before: int = used
+                if point < 128:
+                    store_i8(output, used, point)
+                    used = used + 1
+                elif point < 2048:
+                    store_i8(output, used, 192 | (point >> 6))
+                    store_i8(output, used + 1, 128 | (point & 63))
+                    used = used + 2
+                elif point < 65536:
+                    store_i8(output, used, 224 | (point >> 12))
+                    store_i8(output, used + 1, 128 | ((point >> 6) & 63))
+                    store_i8(output, used + 2, 128 | (point & 63))
+                    used = used + 3
+                else:
+                    store_i8(output, used, 240 | (point >> 18))
+                    store_i8(output, used + 1, 128 | ((point >> 12) & 63))
+                    store_i8(output, used + 2, 128 | ((point >> 6) & 63))
+                    store_i8(output, used + 3, 128 | (point & 63))
+                    used = used + 4
+                if _text_decode_record(spans, before, used - before, position + width) != 0:
+                    py_mem_free(output)
+                    py_raise_owned(py_exc_new(19, cstr("cannot allocate decoder spans")))
+                    return -1
+            elif codec == 2 and first >= 128:
                 store_i8(output, used, 192 | (first >> 6))
                 store_i8(output, used + 1, 128 | (first & 63))
                 used = used + 2
@@ -2549,12 +3025,19 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
                 offset = position
                 while offset < end and recorded == 0:
                     byte: int = load_i8(data, offset) & 255
+                    if byte < 128:
+                        break
                     recorded = _text_decode_record(spans, used, 3, offset + 1)
                     store_i8(output, used, 237)
                     store_i8(output, used + 1, 176 | (byte >> 6))
                     store_i8(output, used + 2, 128 | (byte & 63))
                     used = used + 3
                     offset = offset + 1
+                if offset == position:
+                    py_mem_free(output)
+                    _text_decode_failure(data, count, position, end, codec)
+                    return -1
+                end = offset
             elif mode == 5:
                 offset = position
                 while offset < end and recorded == 0:
@@ -2630,7 +3113,7 @@ def _decode_operand_type_error(value) -> int:
     return _buffer_error(3, message)
 
 
-def _bytes_decode_body(slots, tokens, codec: int, mode: int) -> int:
+def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     value = load_ptr(source, 0)
     if ptr_is_null(value):
@@ -2646,69 +3129,78 @@ def _bytes_decode_body(slots, tokens, codec: int, mode: int) -> int:
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))
         if py_err_occurred() != 0:
             return -1
-        mode = py_text_error_id(load_ptr(slots, _BUFFER_ITEM * _BUFFER_BYTES))
+        mode = py_text_decode_error_id(load_ptr(slots, _BUFFER_ITEM * _BUFFER_BYTES))
         if py_err_occurred() != 0:
             return -1
     # Snapshot a mutable or indirect buffer using its established leaf-owner
     # protocol. A memoryview's outer lease alone cannot protect its base.
     store_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES, _buffer_convert_owned(load_ptr(source, 0), 0))
-    if _buffer_adopt(slots, tokens, _BUFFER_INDEX) != 0:
+    if _buffer_adopt(slots, _BUFFER_INDEX) != 0:
         return -1
     payload = load_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES)
     store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, py_text_decode(_bytes_data(payload), py_bytes_len(payload), codec, mode))
     if ptr_is_null(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)):
         return -1
-    return _buffer_adopt(slots, tokens, _BUFFER_RESULT)
+    return _buffer_adopt(slots, _BUFFER_RESULT)
+
+
+def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
+    """bytes.decode of an exact bytes object, read in place.
+
+    The caller keeps its three operands alive for the call and no collector
+    moves an object while a mutator runs (as _str_encode_guarded relies
+    on). A bytes object is immutable, so the general path's snapshot,
+    operand roots, leases and pinned result handoff guard nothing here.
+    The codec and handler names resolve in the general path's order, and
+    the decoded str is the call's new reference.
+    """
+    if codec < 0:
+        codec = py_text_decode_codec_id(encoding)
+        if py_err_occurred() != 0:
+            return null()
+        mode = py_text_decode_error_id(errors)
+        if py_err_occurred() != 0:
+            return null()
+    return py_text_decode(
+        ptr_add(value, PYBYTESOBJECT_DATA_OFFSET),
+        load_i64(value, PYBYTESOBJECT_BYTE_LEN_OFFSET), codec, mode,
+    )
 
 
 def _bytes_decode_guarded(value, encoding, errors, codec: int, mode: int):
+    if (ptr_is_null(value) == 0 and is_tagged_int(value) == 0
+            and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES):
+        return _bytes_decode_exact(value, encoding, errors, codec, mode)
     borrowed = stack_alloc(3 * _BUFFER_BYTES)
     store_ptr(borrowed, 0, value)
     store_ptr(borrowed, 8, encoding)
     store_ptr(borrowed, 16, errors)
     pcc_gc_frame_enter(global_addr("pcc_text_decode_borrowed_map"), borrowed)
     slots = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
-    tokens = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
     memset(slots, 0, _BUFFER_COUNT * _BUFFER_BYTES)
-    index: int = 0
-    while index < _BUFFER_COUNT:
-        store_i64(tokens, index * _BUFFER_BYTES, -1)
-        index = index + 1
     pcc_gc_frame_enter(global_addr("pcc_buffer_owned_map"), slots)
     status: int = 0
-    index = 0
+    index: int = 0
     while index < 3 and status == 0:
-        status = _buffer_copy(slots, tokens, index, ptr_add(borrowed, index * _BUFFER_BYTES), 1)
+        status = _buffer_copy(slots, index, ptr_add(borrowed, index * _BUFFER_BYTES), 1)
         index = index + 1
     if status == 0:
-        status = _bytes_decode_body(slots, tokens, codec, mode)
+        status = _bytes_decode_body(slots, codec, mode)
     result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
     error = ptr_add(slots, _BUFFER_ERROR * _BUFFER_BYTES)
     py_tls_exc_swap_slot(error)
     memset(borrowed, 0, 3 * _BUFFER_BYTES)
     if status != 0:
-        _buffer_drop(slots, tokens, _BUFFER_RESULT)
+        _buffer_drop(slots, _BUFFER_RESULT)
     index = _BUFFER_INDEX
     while index >= 0:
-        _buffer_drop(slots, tokens, index)
+        _buffer_drop(slots, index)
         index = index - 1
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    current = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if not ptr_is_null(current) and not is_tagged_int(current):
-        prior = load_i32(current, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(current)
-    pcc_py_gc_minor_graph_unlock()
-    token: int = load_i64(tokens, _BUFFER_RESULT * _BUFFER_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(result, token) < 0:
-            pcc_platform_abort()
-            return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
 define_global_i32("pcc_text_decode_borrowed_map", -3)
@@ -2734,9 +3226,56 @@ def py_bytes_decode_with_encoding(o, encoding, errors):
     return _bytes_decode_guarded(o, encoding, errors, -1, 0)
 
 
+def _bytearray_read_item(o, i: int) -> int:
+    # A pop can change both the length and the byte at a normalized index.
+    # Only a native byte or the miss sentinel leaves the transaction.
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        # The container lock never parks and container mode never relocates,
+        # so the caller's borrowed receiver needs no root slot.
+        pcc_container_lock(o)
+        byte: int = _bytearray_item_locked(o, i)
+        pcc_container_unlock(o)
+        return byte
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    value: int = _bytearray_item_locked(pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), i)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+    return value
+
+
+def _bytearray_item_locked(current, i: int) -> int:
+    n: int = _bytearray_length_exact(current)
+    if i < 0:
+        i = i + n
+    value: int = _BYTEARRAY_INDEX_OUT_OF_RANGE
+    if i >= 0 and i < n:
+        data = _bytes_data(current)
+        if ptr_is_null(data) == 0:
+            value = load_i8(data, i) & 255
+    return value
+
+
 @c_abi_export("py_bytes_getitem")
 def py_bytes_getitem(o, k):
-    i: int = py_int_value_i64(k)
+    i: int = 0
+    if is_tagged_int(k) != 0:
+        i = py_int_value_i64(k)
+    else:
+        if _type_of(o) == PY_TYPE_BYTEARRAY:
+            i = py_sequence_index_i64(k, cstr("bytearray indices must be integers or slices, not "), cstr(""))
+        else:
+            i = py_sequence_index_i64(k, cstr("byte indices must be integers or slices, not "), cstr(""))
+        if py_err_occurred() != 0:
+            return null()
+    if _type_of(o) == PY_TYPE_BYTEARRAY:
+        value: int = _bytearray_read_item(o, i)
+        if value >= 0:
+            return py_int_from_i64(value)
+        py_raise_owned(py_exc_new(5, cstr("bytes index out of range")))
+        return null()
     n: int = py_bytes_len(o)
     data = _bytes_data(o)
     if i < 0:
@@ -2827,17 +3366,102 @@ def py_bytes_concat(a, b):
     return out
 
 
+def _bytes_join_list_size_locked(sep_len: int, lst, length_slot) -> int:
+    """Byte length of sep.join(lst) under the list's lock.
+
+    Stores the item count in length_slot. Returns -1 on overflow and
+    -2 - index for an item that is not bytes-like. Items are tagged ints
+    or valid objects, so their headers are read directly.
+    """
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    store_i64(length_slot, 0, length)
+    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+    total: int = 0
+    i: int = 0
+    while i < length:
+        e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
+        if ptr_is_null(e) != 0:
+            return -2 - i
+        tag: int = _type_of(e)
+        if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
+            return -2 - i
+        if i > 0:
+            if total > 9223372036854775807 - sep_len:
+                return -1
+            total = total + sep_len
+        elem_len: int = py_bytes_len(e)
+        if elem_len < 0 or total > 9223372036854775807 - elem_len:
+            return -1
+        total = total + elem_len
+        i = i + 1
+    return total
+
+
+def _bytes_join_list(sep, sep_len: int, lst):
+    """sep.join(lst) for a list another mutator may change meanwhile.
+
+    As _str_join_list: sized under the list's lock, allocated outside it,
+    sized again and copied in one transaction; a list that changed size
+    in between is joined again. A bytearray item resized concurrently by
+    another thread is not excluded (it has no export lock).
+    """
+    length_slot = stack_alloc(8)
+    while True:
+        locked = lst
+        pcc_list_lock(locked)
+        total: int = _bytes_join_list_size_locked(sep_len, lst, length_slot)
+        pcc_list_unlock(locked)
+        if total <= -2:
+            py_raise_owned(py_exc_new(3, cstr("sequence item: expected a bytes-like object")))
+            return null()
+        if total < 0:
+            return null()
+        length: int = load_i64(length_slot, 0)
+        if length == 0:
+            return _bytes_new_same_family(sep, null(), 0)
+        out = _bytes_new_same_family(sep, null(), total)
+        if ptr_is_null(out):
+            return null()
+        # Result allocation may run a relocating collector.
+        sep = sep
+        lst = lst
+        locked = lst
+        pcc_list_lock(locked)
+        if (_bytes_join_list_size_locked(sep_len, lst, length_slot) == total
+                and load_i64(length_slot, 0) == length):
+            dst = _bytes_data(out)
+            sd = _bytes_data(sep)
+            items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+            off: int = 0
+            i: int = 0
+            while i < length:
+                e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
+                if i > 0 and sep_len > 0:
+                    memcpy(ptr_add(dst, off), sd, sep_len)
+                    off = off + sep_len
+                elem_len: int = py_bytes_len(e)
+                if elem_len > 0:
+                    memcpy(ptr_add(dst, off), _bytes_data(e), elem_len)
+                    off = off + elem_len
+                i = i + 1
+            pcc_list_unlock(locked)
+            store_i8(dst, total, 0)
+            return out
+        pcc_list_unlock(locked)
+        py_decref(out)
+
+
 @c_abi_export("py_bytes_join")
 def py_bytes_join(sep, lst):
     # bytes.join / bytearray.join over a list or tuple of bytes-like items.
-    # Mirrors py_bytes_join in py_bytes.c.  Result takes the separator's
+    # The result takes the separator's
     # family.  Items that are not bytes/bytearray raise TypeError.  This is
     # the O(n) bulk-building primitive (chunks + one join) that replaces
     # quadratic bytearray += under pcc1.
     if ptr_is_null(sep) or ptr_is_null(lst):
         return null()
-    sep = pcc_gc_note_relocation_read(sep)
-    lst = pcc_gc_note_relocation_read(lst)
+    sep = sep
+    lst = lst
     st: int = _type_of(sep)
     if not (st == PY_TYPE_BYTES or st == PY_TYPE_BYTEARRAY):
         py_raise_owned(py_exc_new(3, cstr("bytes.join receiver must be bytes-like")))
@@ -2854,11 +3478,9 @@ def py_bytes_join(sep, lst):
     if length == 0:
         return _bytes_new_same_family(sep, null(), 0)
     sep_len: int = py_bytes_len(sep)
-    items = null()
     if sequence_tag == PY_TYPE_LIST:
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    else:
-        items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
+        return _bytes_join_list(sep, sep_len, lst)
+    items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
     total: int = 0
     i: int = 0
     while i < length:
@@ -2883,12 +3505,9 @@ def py_bytes_join(sep, lst):
         return null()
     # Result allocation may run a relocating collector: refresh the rooted
     # inputs and the list items pointer before copying payloads.
-    sep = pcc_gc_note_relocation_read(sep)
-    lst = pcc_gc_note_relocation_read(lst)
-    if sequence_tag == PY_TYPE_LIST:
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    else:
-        items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
+    sep = sep
+    lst = lst
+    items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
     dst = _bytes_data(out)
     sd = _bytes_data(sep)
     off: int = 0
@@ -3137,18 +3756,50 @@ def py_bytes_replace(src, old, new_value):
 def py_bytearray_setitem(o, k, v) -> int:
     if _type_of(o) != PY_TYPE_BYTEARRAY:
         return -1
-    i: int = py_int_value_i64(k)
+    i: int = 0
+    if is_tagged_int(k) != 0:
+        i = py_int_value_i64(k)
+    else:
+        i = py_sequence_index_i64(k, cstr("bytearray indices must be integers or slices, not "), cstr(""))
+        if py_err_occurred() != 0:
+            return -1
     byte: int = py_int_value_i64(v)
-    n: int = load_i64(o, 16)
+    # The writer must validate against the size of the same payload it
+    # updates: clear/pop can shrink it between an unlocked check and store.
+    status: int = 0
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        # The container lock never parks and container mode never relocates,
+        # so the caller's borrowed receiver needs no root slot.
+        pcc_container_lock(o)
+        status = _bytearray_store_item_locked(o, i, byte)
+        pcc_container_unlock(o)
+    else:
+        slot = stack_alloc(_BUFFER_BYTES)
+        store_ptr(slot, 0, o)
+        pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+        pcc_py_gc_minor_graph_lock()
+        status = _bytearray_store_item_locked(
+            pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), i, byte)
+        pcc_py_gc_minor_graph_unlock()
+        pcc_gc_frame_leave_local(slot)
+    if status == _BYTEARRAY_INDEX_OUT_OF_RANGE:
+        py_raise_owned(py_exc_new(5, cstr("bytearray index out of range")))
+        return -1
+    if status == _BYTEARRAY_BYTE_OUT_OF_RANGE:
+        py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
+        return -1
+    return 0
+
+
+def _bytearray_store_item_locked(current, i: int, byte: int) -> int:
+    n: int = _bytearray_length_exact(current)
     if i < 0:
         i = i + n
     if i < 0 or i >= n:
-        py_raise_owned(py_exc_new(5, cstr("bytearray index out of range")))
-        return -1
+        return _BYTEARRAY_INDEX_OUT_OF_RANGE
     if byte < 0 or byte > 255:
-        py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
-        return -1
-    store_i8(o, 24 + i, byte)
+        return _BYTEARRAY_BYTE_OUT_OF_RANGE
+    store_i8(_bytes_data(current), i, byte)
     return 0
 
 
@@ -3173,35 +3824,265 @@ def _bytearray_delete_selected(o, lo: int, hi: int, step: int, length: int) -> i
     return 0
 
 
+def _bytearray_delete_contiguous(o, lo, hi) -> int:
+    # Freeze the existing integer/None convention before acquiring the lock.
+    # For a positive step these defaults clip to zero and the live length.
+    raw_lo: int = 0
+    raw_hi: int = 9223372036854775807
+    if _bytes_is_none_or_null(lo) == 0:
+        raw_lo = py_int_value_i64(lo)
+    if _bytes_is_none_or_null(hi) == 0:
+        raw_hi = py_int_value_i64(hi)
+
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        # The container lock never parks and container mode never relocates,
+        # so the caller's borrowed receiver needs no root slot.
+        pcc_container_lock(o)
+        _bytearray_delete_contiguous_locked(o, raw_lo, raw_hi)
+        pcc_container_unlock(o)
+        return 0
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    _bytearray_delete_contiguous_locked(
+        pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), raw_lo, raw_hi)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+    return 0
+
+
+def _bytearray_delete_contiguous_locked(target, raw_lo: int, raw_hi: int) -> None:
+    length: int = load_i64(target, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
+    start: int = _bytes_normalize_lo(raw_lo, length, 1)
+    stop: int = _bytes_normalize_lo(raw_hi, length, 1)
+    if stop > start:
+        data = _bytes_data(target)
+        if stop < length:
+            memmove(ptr_add(data, start), ptr_add(data, stop), length - stop)
+        new_length: int = length - (stop - start)
+        store_i64(target, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, new_length)
+        store_i8(data, new_length, 0)
+
+
+def _bytearray_delete_extended(o, lo, hi, step: int) -> int:
+    # The bounds are normalized against the length the deletion compacts.
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        # The container lock never parks and container mode never relocates,
+        # so the caller's borrowed receiver needs no root slot.
+        pcc_container_lock(o)
+        _bytearray_delete_extended_locked(o, lo, hi, step)
+        pcc_container_unlock(o)
+        return 0
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    _bytearray_delete_extended_locked(
+        pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), lo, hi, step)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+    return 0
+
+
+def _bytearray_delete_extended_locked(o, lo, hi, step: int) -> None:
+    # The bounds are ints or None (no callback reads them).
+    length: int = load_i64(o, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
+    lo_v: int = _bytes_slice_lo(lo, length, step)
+    hi_v: int = _bytes_slice_hi(hi, length, step)
+    lo_v = _bytes_normalize_lo(lo_v, length, step)
+    hi_v = _bytes_normalize_hi(hi, hi_v, length, step)
+    _bytearray_delete_selected(o, lo_v, hi_v, step, length)
+
+
 @c_abi_export("py_bytearray_del_slice")
 def py_bytearray_del_slice(o, lo, hi, step) -> int:
     if _type_of(o) != PY_TYPE_BYTEARRAY:
         return -1
-    length: int = load_i64(o, 16)
     step_v: int = 1
     if _bytes_is_none_or_null(step) == 0:
         step_v = py_int_value_i64(step)
         if step_v == 0:
             return -1
-
-    lo_v: int = _bytes_slice_lo(lo, length, step_v)
-    hi_v: int = _bytes_slice_hi(hi, length, step_v)
-    lo_v = _bytes_normalize_lo(lo_v, length, step_v)
-    hi_v = _bytes_normalize_hi(hi, hi_v, length, step_v)
-
     if step_v == 1:
-        if hi_v <= lo_v:
-            return 0
-        tail: int = length - hi_v
-        i: int = 0
-        while i < tail:
-            store_i8(o, 24 + lo_v + i, load_i8(o, 24 + hi_v + i))
-            i = i + 1
-        new_len: int = length - (hi_v - lo_v)
-        store_i64(o, 16, new_len)
-        store_i8(o, 24 + new_len, 0)
-        return 0
-    return _bytearray_delete_selected(o, lo_v, hi_v, step_v, length)
+        return _bytearray_delete_contiguous(o, lo, hi)
+    return _bytearray_delete_extended(o, lo, hi, step_v)
+
+
+def _bytearray_extended_commit(receiver, source, scratch, raw_lo: int, raw_hi: int,
+                               step: int, reserved: int) -> int:
+    # These are registered slots, not object or data addresses. The actual
+    # source leaf (or the independent converted bytes) and scratch are owned.
+    # A positive return requests capacity only: no bytes have been changed.
+    # In container mode the receiver's and the leaf's locks (one when they
+    # alias) exclude their item writers and shrinkers.
+    container: int = load_i32(global_addr("pcc_gc_list_container_mode"), 0)
+    target = load_ptr(receiver, 0)
+    leaf = load_ptr(source, 0)
+    if container != 0:
+        pcc_container_lock_pair(target, leaf)
+    else:
+        pcc_py_gc_minor_graph_lock()
+        target = pcc_gc_resolve_borrowed_root_slot_unlocked(receiver, 0)
+    length: int = load_i64(target, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    count: int = load_i64(leaf, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    start: int = _bytes_normalize_lo(raw_lo, length, step)
+    stop: int = _bytes_normalize_lo(raw_hi, length, step)
+    selected: int = 0
+    # Both quotients have a nonnegative numerator and a proven positive
+    # divisor. Use native scalar division; Python // emits raising paths.
+    if step > 0 and start < stop:
+        selected = 1 + unsigned_div_i64(stop - start - 1, step)
+    elif step < 0 and start > stop:
+        selected = 1
+        if step != -9223372036854775807 - 1:
+            selected = selected + unsigned_div_i64(start - stop - 1, 0 - step)
+    result: int = 0
+    if count != selected:
+        result = -1
+    elif count > 0:
+        alias: int = ptr_eq(target, leaf)
+        if alias != 0 and count > reserved:
+            result = count
+        else:
+            data = _bytes_data(leaf)
+            if alias != 0:
+                tmp = _bytes_data(load_ptr(scratch, 0))
+                memcpy(tmp, data, count)
+                data = tmp
+            dst = _bytes_data(target)
+            pos: int = start
+            i: int = 0
+            while i < count:
+                store_i8(dst, pos, load_i8(data, i))
+                i = i + 1
+                if i < count:
+                    pos = pos + step  # Only compute a position in the validated slice.
+    if container != 0:
+        pcc_container_unlock_pair(target, leaf)
+    else:
+        pcc_py_gc_minor_graph_unlock()
+    return result
+
+
+def _bytearray_contiguous_commit(receiver, source, raw_lo: int, raw_hi: int) -> int:
+    # The RHS leaf is already owned or is the independent converted bytes.
+    # Recompute bounds after conversion: __index__ may have changed the target.
+    # In container mode the receiver's and the leaf's locks (one when they
+    # alias) exclude their item writers and shrinkers.
+    container: int = load_i32(global_addr("pcc_gc_list_container_mode"), 0)
+    target = load_ptr(receiver, 0)
+    leaf = load_ptr(source, 0)
+    if container != 0:
+        pcc_container_lock_pair(target, leaf)
+    else:
+        pcc_py_gc_minor_graph_lock()
+        target = pcc_gc_resolve_borrowed_root_slot_unlocked(receiver, 0)
+    length: int = load_i64(target, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    count: int = load_i64(leaf, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    start: int = _bytes_normalize_lo(raw_lo, length, 1)
+    stop: int = _bytes_normalize_lo(raw_hi, length, 1)
+    span: int = stop - start
+    if span < 0:
+        span = 0
+    result: int = 0
+    if count > span:
+        result = -1  # Existing inline representation cannot grow.
+    elif ptr_eq(target, leaf) == 0:
+        data = _bytes_data(target)
+        if count > 0:
+            memcpy(ptr_add(data, start), _bytes_data(leaf), count)
+        if count < span:
+            if stop < length:
+                memmove(ptr_add(data, start + count), ptr_add(data, stop), length - stop)
+            new_length: int = length - (span - count)
+            store_i64(target, PYBYTESOBJECT_BYTE_LEN_OFFSET, new_length)
+            store_i8(data, new_length, 0)
+    # A non-growing contiguous assignment from this very leaf is an identity:
+    # source length == target length, and count <= span <= target length.
+    if container != 0:
+        pcc_container_unlock_pair(target, leaf)
+    else:
+        pcc_py_gc_minor_graph_unlock()
+    return result
+
+
+def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
+    # Freeze the existing integer/omitted bound convention to scalars. The
+    # endpoints below clip exactly like omitted bounds for the step direction.
+    raw_lo: int = -9223372036854775807 - 1
+    raw_hi: int = 9223372036854775807
+    if step < 0:
+        raw_lo = 9223372036854775807
+        raw_hi = -9223372036854775807 - 1
+    if _bytes_is_none_or_null(lo) == 0:
+        raw_lo = py_int_value_i64(lo)
+    if _bytes_is_none_or_null(hi) == 0:
+        raw_hi = py_int_value_i64(hi)
+
+    borrowed = stack_alloc(2 * _BUFFER_BYTES)
+    store_ptr(borrowed, 0, o)
+    store_ptr(borrowed, _BUFFER_BYTES, replacement)
+    pcc_gc_frame_enter_local(global_addr("pcc_bytearray_slice_borrowed_map"), borrowed)
+    slots = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
+    _buffer_open_owned(slots)
+    status: int = _buffer_copy(slots, _BUFFER_SOURCE, ptr_add(borrowed, _BUFFER_BYTES), 1)
+    source = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+    scratch = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
+    if status == 0:
+        tag: int = _type_of(load_ptr(slots, _BUFFER_SOURCE * _BUFFER_BYTES))
+        if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
+            # __index__ can mutate the receiver. Convert once, outside the
+            # writer transaction; the fresh immutable bytes cannot alias it.
+            status = _buffer_sequence_fill(slots, 0)
+            source = scratch
+        elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+            status = _buffer_unwrap_leaf(slots)
+            if status == 0:
+                leaf_tag: int = _type_of(load_ptr(source, 0))
+                if leaf_tag != PY_TYPE_BYTES and leaf_tag != PY_TYPE_BYTEARRAY:
+                    status = 1
+        else:
+            status = 1
+        if status > 0:
+            status = _buffer_error(3, cstr("can assign only bytes-like or an int sequence"))
+    reserved: int = 0
+    while status == 0:
+        if step == 1:
+            if _bytearray_contiguous_commit(borrowed, source, raw_lo, raw_hi) != 0:
+                status = _buffer_error(11, cstr("bytearray slice assignment cannot grow the object in place"))
+            break
+        need: int = _bytearray_extended_commit(borrowed, source, scratch, raw_lo, raw_hi, step, reserved)
+        if need <= 0:
+            if need < 0:
+                status = _buffer_error(2, cstr("attempt to assign bytes of the wrong size to extended slice"))
+            break
+        # Only an aliased source requests a private snapshot. Reserve outside
+        # graph exclusion, then re-read both live lengths before copying or writing.
+        if need > 9223372036854775782:
+            status = _buffer_error(19, cstr("bytearray slice snapshot too large"))
+            break
+        if reserved != 0:
+            _buffer_drop(slots, _BUFFER_RESULT)
+            if py_err_occurred() != 0:
+                status = -1
+                break
+        status = _buffer_new_raw(slots, null(), need, 1)
+        reserved = need
+    # This operation returns a status, not an owned snapshot. Keep the
+    # original exception across all releases, as in _buffer_finish_owned.
+    error = ptr_add(slots, _BUFFER_ERROR * _BUFFER_BYTES)
+    py_tls_exc_swap_slot(error)
+    memset(borrowed, 0, 2 * _BUFFER_BYTES)
+    idx: int = _BUFFER_RESULT
+    while idx >= 0:
+        _buffer_drop(slots, idx)
+        idx = idx - 1
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave_local(borrowed)
+    return status
 
 
 @c_abi_export("py_bytearray_set_slice")
@@ -3213,8 +4094,8 @@ def py_bytearray_set_slice(o, lo, hi, step, replacement) -> int:
     cannot grow.  A step-1 replacement longer than the span it replaces would
     need a reallocation this slot cannot publish -- every other reference
     would keep pointing at the old object -- so it is refused loudly instead
-    of silently truncating.  Equal-length and shrinking step-1 stores, and
-    extended slices (which CPython requires to match exactly), are all exact.
+    of silently truncating. Both paths consume the prepared RHS under the
+    snapshot lock; this does not install an active-export resize policy.
     """
     if _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(
@@ -3223,7 +4104,6 @@ def py_bytearray_set_slice(o, lo, hi, step, replacement) -> int:
             )
         )  # PY_EXC_TYPEERROR
         return -1
-    length: int = load_i64(o, 16)
     step_v: int = 1
     if _bytes_is_none_or_null(step) == 0:
         step_v = py_int_value_i64(step)
@@ -3233,103 +4113,7 @@ def py_bytearray_set_slice(o, lo, hi, step, replacement) -> int:
             )  # PY_EXC_VALUEERROR
             return -1
 
-    src = _bytes_data(replacement)
-    tmp = null()
-    src_n: int = 0
-    if ptr_is_null(src) != 0:
-        tag: int = _type_of(replacement)
-        if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
-            tmp = _bytes_from_int_sequence(replacement, 1)
-            if py_err_occurred() != 0:
-                return -1
-            if ptr_is_null(tmp) == 0:
-                src = _bytes_data(tmp)
-                src_n = py_bytes_len(tmp)
-        if ptr_is_null(src) != 0:
-            if ptr_is_null(tmp) == 0:
-                py_decref(tmp)
-            py_raise_owned(
-                py_exc_new(
-                    3,
-                    cstr("can assign only bytes-like or an int sequence"),
-                )
-            )  # PY_EXC_TYPEERROR
-            return -1
-    else:
-        src_n = py_bytes_len(replacement)
-
-    lo_v: int = _bytes_slice_lo(lo, length, step_v)
-    hi_v: int = _bytes_slice_hi(hi, length, step_v)
-    lo_v = _bytes_normalize_lo(lo_v, length, step_v)
-    hi_v = _bytes_normalize_hi(hi, hi_v, length, step_v)
-
-    if step_v == 1:
-        span: int = hi_v - lo_v
-        if span < 0:
-            span = 0
-        if src_n > span:
-            if ptr_is_null(tmp) == 0:
-                py_decref(tmp)
-            py_raise_owned(
-                py_exc_new(
-                    11,
-                    cstr(
-                        "bytearray slice assignment cannot grow the object "
-                        "in place"
-                    ),
-                )
-            )  # PY_EXC_NOTIMPLEMENTEDERROR
-            return -1
-        i: int = 0
-        while i < src_n:
-            store_i8(o, 24 + lo_v + i, load_i8(src, i))
-            i = i + 1
-        if src_n < span:
-            tail: int = length - hi_v
-            j: int = 0
-            while j < tail:
-                store_i8(o, 24 + lo_v + src_n + j, load_i8(o, 24 + hi_v + j))
-                j = j + 1
-            new_len: int = length - (span - src_n)
-            store_i64(o, 16, new_len)
-            store_i8(o, 24 + new_len, 0)
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
-        return 0
-
-    # Extended slice.  Walk the positions in slice order -- for a negative
-    # step that is descending, and the replacement's first byte belongs at the
-    # first position visited, not at the lowest index.
-    count: int = 0
-    pos: int = lo_v
-    if step_v > 0:
-        while pos < hi_v:
-            count = count + 1
-            pos = pos + step_v
-    else:
-        while pos > hi_v:
-            count = count + 1
-            pos = pos + step_v
-    if src_n != count:
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
-        py_raise_owned(
-            py_exc_new(
-                2,
-                cstr("attempt to assign bytes of the wrong size to extended slice"),
-            )
-        )  # PY_EXC_VALUEERROR
-        return -1
-    pos = lo_v
-    k: int = 0
-    while k < count:
-        if pos >= 0 and pos < length:
-            store_i8(o, 24 + pos, load_i8(src, k))
-        k = k + 1
-        pos = pos + step_v
-    if ptr_is_null(tmp) == 0:
-        py_decref(tmp)
-    return 0
+    return _bytearray_set_slice_owned(o, lo, hi, step_v, replacement)
 
 
 def _hex_digit(v: int) -> int:
@@ -3898,14 +4682,23 @@ def _format_dict_str(o):
 def _format_set_str(o):
     # PySetObject: size @16, capacity @24, entries ptr @40.
     # SetEntry (16 bytes): key @8 (NULL empty, py_set_dummy tombstone).
+    # A frozenset reads frozenset() or frozenset({...}).
+    frozen: int = py_set_is_frozen(o)
     if load_i64(o, 16) == 0:
+        if frozen != 0:
+            return py_str_new(cstr("frozenset()"), 11)
         return py_str_new(cstr("set()"), 5)
     record = stack_alloc(16)
     if _repr_enter(record, o) == 0:
+        if frozen != 0:
+            return py_str_new(cstr("frozenset(...)"), 14)
         return py_str_new(cstr("set(...)"), 8)
     buf = stack_alloc(24)
     _repr_buffer_open(buf)
-    _repr_buffer_add(buf, cstr("{"), 1)
+    if frozen != 0:
+        _repr_buffer_add(buf, cstr("frozenset({"), 11)
+    else:
+        _repr_buffer_add(buf, cstr("{"), 1)
     dummy = global_load_ptr("py_set_dummy")
     emitted: int = 0
     i: int = 0
@@ -3921,7 +4714,10 @@ def _format_set_str(o):
             py_decref(key)
             emitted = emitted + 1
         i = i + 1
-    _repr_buffer_add(buf, cstr("}"), 1)
+    if frozen != 0:
+        _repr_buffer_add(buf, cstr("})"), 2)
+    else:
+        _repr_buffer_add(buf, cstr("}"), 1)
     _repr_leave(record)
     return _repr_buffer_close(buf)
 
@@ -4114,6 +4910,40 @@ def _identity_hex(o):
     return py_str_new(ptr_add(buf, pos), 23 - pos)
 
 
+def _module_attr_or_null(o, name):
+    """A NEW reference to the module attribute ``name``, or NULL (with no
+    exception pending) when it has none."""
+    value = py_instance_getattr(o, name)
+    if ptr_is_null(value) and py_err_occurred() != 0:
+        py_clear_exception()
+    return value
+
+
+def _module_repr(o):
+    """CPython's module repr when there is no __spec__ or __loader__
+    (importlib's _module_repr): ``<module 'name' from 'file'>``, or
+    ``<module 'name'>`` without __file__, the name '?' without __name__."""
+    name = _module_attr_or_null(o, cstr("__name__"))
+    if ptr_is_null(name):
+        name = py_str_new(cstr("?"), 1)
+        if ptr_is_null(name):
+            return null()
+    shown = py_obj_repr(name)
+    py_decref(name)
+    if ptr_is_null(shown):
+        return null()
+    out = _cat_take(py_str_new(cstr("<module "), 8), shown)
+    filename = _module_attr_or_null(o, cstr("__file__"))
+    if not ptr_is_null(filename):
+        shown_file = py_obj_repr(filename)
+        py_decref(filename)
+        if ptr_is_null(shown_file):
+            py_decref(out)
+            return null()
+        out = _cat_take(_cat_take(out, py_str_new(cstr(" from "), 6)), shown_file)
+    return _cat_take(out, _str_lit1(62))  # '>'
+
+
 def _default_object_repr(o, tag: int):
     """CPython's default reprs for objects with no ``__repr__``: classes
     (``<class 'm.C'>``), functions (``<function f at 0x..>``) and
@@ -4164,12 +4994,29 @@ def _default_object_repr(o, tag: int):
         head = _cat_take(head, py_func_display_name(o))
         head = _cat_take(head, py_str_new(cstr(" at "), 4))
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
-    cls = null()
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
-        cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_is_null(cls):
-        return null()
-    shown = _class_display_name(cls)
+    if tag == PY_TYPE_GEN:
+        qualname = py_gen_qualname(o)
+        if ptr_is_null(qualname) == 0:
+            # <generator object outer.<locals>.gen at 0x...>
+            head = py_str_new(cstr("<generator object "), 18)
+            head = _cat_take(head, py_str_new(qualname, strlen(qualname)))
+            head = _cat_take(head, py_str_new(cstr(" at "), 4))
+            return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    shown = null()
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # A C-extension object's type is a PyTypeObject, not a pcc class:
+        # name it by its __module__ and __qualname__, as CPython does.
+        shown = pcc_capi_cext_object_type_name(o)
+    else:
+        cls = null()
+        if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+            cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(cls):
+            # A builtin value (``object.__repr__(3)``): its type's name,
+            # with no module, since a builtin type's module is builtins.
+            shown = py_obj_type_name(o)
+        else:
+            shown = _class_display_name(cls)
     if ptr_is_null(shown):
         return null()
     out = _cat_take(_str_lit1(60), shown)  # '<'
@@ -4194,7 +5041,7 @@ def py_exc_base_str(o, key_error: int):
     """
     if ptr_is_null(o):
         return null()
-    o = pcc_gc_note_relocation_read(o)
+    o = o
     if _type_of(o) == PY_TYPE_EXC:
         args = py_exc_get_args(o)
     else:
@@ -4234,9 +5081,15 @@ def py_exc_base_repr(o):
 
 
 def _exception_instance_repr(o):
-    """BaseException.__repr__ for a user exception subclass instance with no
-    __repr__: the class name, then repr(args[0]) in parentheses for one
-    argument, else repr(args)."""
+    """BaseException.__repr__ (ImportError's, for one) for a user exception
+    subclass instance with no __repr__."""
+    return py_exc_repr_members(o, _exception_instance_base_repr(o))
+
+
+def _exception_instance_base_repr(o):
+    """BaseException.__repr__ for a user exception subclass instance: the
+    class name, then repr(args[0]) in parentheses for one argument, else
+    repr(args)."""
     cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
     if ptr_is_null(cls):
         return null()
@@ -4263,6 +5116,37 @@ def _exception_instance_repr(o):
     return _cat_take(_cat_take(out, body), _str_lit1(41))  # ')'
 
 
+def _slice_repr(o):
+    """``slice(start, stop, step)`` with each part's repr, as in CPython."""
+    out = py_str_new(cstr("slice("), 6)
+    index: int = 0
+    while index < 3 and ptr_is_null(out) == 0:
+        name = cstr("start")
+        if index == 1:
+            name = cstr("stop")
+        elif index == 2:
+            name = cstr("step")
+        part = py_instance_getattr(o, name)
+        if ptr_is_null(part):
+            py_decref(out)
+            return null()
+        text = py_obj_repr(part)
+        py_decref(part)
+        if ptr_is_null(text):
+            py_decref(out)
+            return null()
+        if index > 0:
+            out = _cat_take(out, py_str_new(cstr(", "), 2))
+        if ptr_is_null(out):
+            py_decref(text)
+            return null()
+        out = _cat_take(out, text)
+        index = index + 1
+    if ptr_is_null(out):
+        return null()
+    return _cat_take(out, py_str_new(cstr(")"), 1))
+
+
 @c_abi_export("py_obj_repr")
 def py_obj_repr(o):
     if ptr_is_null(o):
@@ -4276,10 +5160,12 @@ def py_obj_repr(o):
     if not ptr_is_null(built):
         return built
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
-        # repr(exc) == ClassName(repr(arg)); shared C helper (py_format.c).
+        # repr(exc) == ClassName(repr(arg)); see py_format_runtime.py.
         return py_exc_repr(o)
     if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
         return py_complex_repr(o)
+    if py_obj_is_slice(o) != 0:
+        return _slice_repr(o)
     dunder = py_user_repr_dispatch(o)
     if not ptr_is_null(dunder):
         return dunder
@@ -4290,17 +5176,20 @@ def py_obj_repr(o):
         exact = py_str_exact_copy(o)
         if ptr_is_null(exact) != 0:
             return null()
-        pcc_gc_pin(exact)
         result = _obj_repr_str(exact, 0)
-        pcc_gc_pin(result)
-        pcc_gc_unpin(exact)
         py_decref(exact)
-        pcc_gc_unpin(result)
         return result
     exc_base = py_exc_builtin_class(0)  # PY_EXC_BASE
     if not ptr_is_null(exc_base):
         if py_isinstance(o, exc_base) != 0:
             return _exception_instance_repr(o)
+    if (tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START) and ptr_eq(
+        pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
+        global_load_ptr("pcc_runtime_module_class_cache"),
+    ):
+        # The module type's own tp_repr; object.__repr__(module) still
+        # gives the default <module object at 0x..>.
+        return _module_repr(o)
     return _default_object_repr(o, tag)
 
 
@@ -4336,7 +5225,7 @@ def py_obj_ascii(o):
 def py_obj_str(o):
     if ptr_is_null(o):
         return null()
-    o = pcc_gc_note_relocation_read(o)
+    o = o
     tag: int = _type_of(o)
     if tag == PY_TYPE_STR:  # PY_TYPE_STR
         py_incref(o)
@@ -4346,14 +5235,24 @@ def py_obj_str(o):
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             return py_unicode_error_format(o, 0)
+        # ImportError.__str__: its msg member when that is a str (it is the
+        # one argument until set, which reads the same below).
+        import_msg = py_exc_member_value(o, cstr("msg"), 20)
+        if ptr_is_null(import_msg) == 0:
+            if _type_of(import_msg) == PY_TYPE_STR:
+                return import_msg
+            py_decref(import_msg)
         if (load_i32(o, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
             return py_os_error_format(o, 0)
+        if (load_i32(o, 12) & PY_FLAG_EXC_ARGS_TUPLE) != 0:
+            # Two or more arguments read as str(args), KeyError's too.
+            return py_exc_base_str(o, 0)
         msg = py_exc_get_message(o)
         if not ptr_is_null(msg):
             # KeyError.__str__ is repr(key), not the bare key (CPython):
             # str(KeyError('x')) == "'x'".
             key_error: int = py_exc_matches(o, py_exc_builtin_class(4))  # PY_EXC_KEYERROR
-            o = pcc_gc_note_relocation_read(o)
+            o = o
             msg = py_exc_get_message(o)
             if key_error != 0:
                 return py_obj_repr(msg)
@@ -4363,6 +5262,12 @@ def py_obj_str(o):
             py_incref(msg)
             return msg
         return py_str_new(cstr(""), 0)
+    if tag == PY_TYPE_NONE and ptr_eq(o, global_load_ptr("py_None")) == 0:
+        # A C extension type object carries None's tag; it reads as
+        # <class '...'>, as type.__repr__ gives (type has no __str__).
+        type_text = pcc_capi_type_object_repr(o)
+        if not ptr_is_null(type_text) or py_err_occurred() != 0:
+            return type_text
     built = _format_builtin_str(o, tag)
     if not ptr_is_null(built):
         return built

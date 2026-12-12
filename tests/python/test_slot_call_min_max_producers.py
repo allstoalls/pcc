@@ -24,7 +24,6 @@ def test_iterable_extreme_publishes_owned_result_before_cleanup(name, want_max, 
     source = "def probe(lexre):\n    return " + expression + "\n"
     module = infer_module(parse_and_lift(source, "min_max.py", "min_max"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     body = re.search(r"^define [^\n]*@user_min_max_probe\([^\n]*\).*?^}", text, re.M | re.S)
@@ -38,8 +37,9 @@ def test_iterable_extreme_publishes_owned_result_before_cleanup(name, want_max, 
     call = calls[0]
     following = body[call.end():].splitlines()[0].lstrip()
     assert following.startswith("store ptr " + call.group(1) + ", ptr "), following
-    assert "@pcc_gc_foreign_lease_acquire(" in body
-    assert "@pcc_gc_foreign_lease_release(" in body
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "@pcc_gc_foreign_lease_acquire(" not in body
+    assert "@pcc_gc_foreign_lease_release(" not in body
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
 
 

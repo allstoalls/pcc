@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.frontends.c.c_abi_layout import floating_scalar_layout, integer_scalar_layout, pointer_scalar_layout
+from pcc.frontends.c.c_abi_layout import (
+    CAbiScalarLayout, floating_scalar_layout, integer_scalar_layout,
+    natural_record_layout, pointer_scalar_layout,
+)
 from pcc.ir.compat import ir_c as ir
 
 
@@ -20,6 +23,10 @@ class StructFieldLayout:
     bit_offset: int = 0
     bit_width: int = 0
     is_unsigned: bool = False
+    # A packed bit-field's exact byte window: storage_span bytes (when not a
+    # power of two, accessed byte by byte) at alignment storage_align.
+    storage_span: int = 0
+    storage_align: int = 0
 
 
 @dataclass
@@ -39,6 +46,21 @@ class BitFieldRef:
     bit_width: int
     semantic_ir_type: object
     is_unsigned: bool
+    storage_span: int = 0
+    storage_align: int = 0
+
+    @classmethod
+    def for_layout(cls, container_ptr, layout):
+        return cls(
+            container_ptr=container_ptr,
+            storage_ir_type=layout.storage_ir_type,
+            bit_offset=layout.bit_offset,
+            bit_width=layout.bit_width,
+            semantic_ir_type=layout.semantic_ir_type,
+            is_unsigned=layout.is_unsigned,
+            storage_span=layout.storage_span,
+            storage_align=layout.storage_align,
+        )
 
 
 def is_floating_ir_type(ir_type) -> bool:
@@ -106,11 +128,9 @@ def ir_type_size(ir_type):
     if isinstance(ir_type, ir.ArrayType):
         return int(ir_type.count) * ir_type_size(ir_type.element)
     if is_struct_ir_type(ir_type):
-        offset = 0
-        for element in ir_type.elements:
-            alignment = ir_type_align(element)
-            offset = (offset + alignment - 1) & ~(alignment - 1)
-            offset += ir_type_size(element)
-        struct_alignment = ir_type_align(ir_type)
-        return (offset + struct_alignment - 1) & ~(struct_alignment - 1)
+        return natural_record_layout(
+            (CAbiScalarLayout(ir_type_size(element), ir_type_align(element))
+             for element in ir_type.elements),
+            record_alignment=ir_type_align(ir_type),
+        ).size
     return 8

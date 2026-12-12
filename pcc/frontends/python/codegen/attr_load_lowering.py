@@ -12,7 +12,8 @@ from pcc.driver.python_target import (
     PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_VERSION_INFO,
     PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO,
 )
-from pcc.frontends.python.py_ast import BoolLit, IntLit, NoneLit, StrLit
+from pcc.frontends.python.builtin_function_values import SYS_EXIT_VALUE
+from pcc.frontends.python.py_ast import BoolLit, BytesLit, FloatLit, IntLit, NoneLit, StrLit, TupleExpr, UnaryOp
 
 from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrType, Subscript, TupleType, Type
 from pcc.frontends.python.codegen import marshal
@@ -23,6 +24,21 @@ from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.py_ast import RawPointerType
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
+
+def _is_literal_class_value(value_expr) -> bool:
+    """A literal value, which no class attribute can turn into a descriptor."""
+    if isinstance(value_expr, (BoolLit, IntLit, NoneLit, StrLit, FloatLit, BytesLit)):
+        return True
+    if isinstance(value_expr, UnaryOp):
+        return value_expr.op in ("-", "+") and isinstance(value_expr.operand, (IntLit, FloatLit))
+    if isinstance(value_expr, TupleExpr):
+        for elem in value_expr.elems:
+            if not _is_literal_class_value(elem):
+                return False
+        return True
+    return False
+
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -111,6 +127,8 @@ class AttrLoadLoweringMixin:
                 return ("int", access[expr.name])
         if module == "tempfile" and expr.name == "TemporaryDirectory":
             return ("runtime", "py_tempdir_type", ())
+        if module == "re" and expr.name in ("error", "PatternError"):
+            return ("runtime", "py_re_error_type", ())
         if module == "os":
             provider = {"fdopen": "py_file_fdopen_function", "open": "py_os_open_function",
                         "close": "py_os_close_function", "mkdir": "py_os_mkdir_function",
@@ -129,25 +147,33 @@ class AttrLoadLoweringMixin:
         if module == "tempfile" and expr.name == "NamedTemporaryFile":
             return ("runtime", "py_namedtempfile_function", ())
         if module == "sys":
-            if expr.name == "argv":
-                return ("argv",)
-            if expr.name == "version_info":
-                return ("version_info",)
-            if expr.name in ("stdin", "stdout", "stderr"):
-                fd = {"stdin": 0, "stdout": 1, "stderr": 2}[expr.name]
-                return ("runtime", "py_sys_stream_object", (ir.Constant(_I64, fd),))
-            if expr.name in ("prefix", "base_prefix"):
-                return ("runtime", "py_sys_prefix_str", (ir.Constant(_I64, expr.name == "base_prefix"),))
-            calls = {"executable": "py_sys_executable_str", "platform": "py_sys_platform_str",
-                     "path": "py_sys_path_list", "modules": "py_sys_modules"}
-            if expr.name in calls:
-                return ("runtime", calls[expr.name], ())
-            if expr.name == "version":
-                return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host)")
-            if expr.name == "byteorder":
-                return ("str", "little")
-            if expr.name in ("maxunicode", "maxsize"):
-                return ("int", 0x10FFFF if expr.name == "maxunicode" else (1 << 63) - 1)
+            return self._native_sys_attribute_projection(expr.name)
+        return None
+
+    def _native_sys_attribute_projection(self, name):
+        """How the native value of ``sys.<name>`` is produced (the
+        projections _emit_slot_call_namespace_value takes), or None."""
+        if name == "argv":
+            return ("argv",)
+        if name == "version_info":
+            return ("version_info",)
+        if name in ("stdin", "stdout", "stderr"):
+            fd = {"stdin": 0, "stdout": 1, "stderr": 2}[name]
+            return ("runtime", "py_sys_stream_object", (ir.Constant(_I64, fd),))
+        if name in ("prefix", "base_prefix"):
+            return ("runtime", "py_sys_prefix_str", (ir.Constant(_I64, name == "base_prefix"),))
+        calls = {"executable": "py_sys_executable_str", "platform": "py_sys_platform_str",
+                 "path": "py_sys_path_list", "modules": "py_sys_modules"}
+        if name in calls:
+            return ("runtime", calls[name], ())
+        if name == "version":
+            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host)")
+        if name == "byteorder":
+            return ("str", "little")
+        if name in ("maxunicode", "maxsize"):
+            return ("int", 0x10FFFF if name == "maxunicode" else (1 << 63) - 1)
+        if name == "exit" and self.functions.get(SYS_EXIT_VALUE) is not None:
+            return ("sys_exit",)
         return None
 
     def _emit_slot_call_namespace_attribute(self, expr, label):
@@ -160,26 +186,32 @@ class AttrLoadLoweringMixin:
         while isinstance(base, Attr):
             base = base.obj
         check_local_bound(self, base)
+        return self._emit_slot_call_namespace_value(projection, expr.name, expr.span, label)
+
+    def _emit_slot_call_namespace_value(self, projection, name, span, label):
+        """A root holding the value ``projection`` (from
+        _native_namespace_projection) produces for attribute ``name``."""
         kind = projection[0]
         if kind == "module":
-            return self._emit_slot_call_module_value(projection[1], projection[2], expr.span, label)
+            return self._emit_slot_call_module_value(projection[1], projection[2], span, label)
         if kind == "argv":
-            return self._emit_slot_call_program_argv(expr.span, label)
+            return self._emit_slot_call_program_argv(span, label)
         if kind == "version_info":
-            values = tuple(IntLit(span=expr.span, ty=IntType(name="int"), value=value)
+            values = tuple(IntLit(span=span, ty=IntType(name="int"), value=value)
                            for value in PYTHON_TARGET_VERSION_INFO)
             return self._emit_slot_call_sequence(values, label, True)
         if kind == "str":
-            literal = StrLit(span=expr.span, ty=StrType(name="str"), value=projection[1])
+            literal = StrLit(span=span, ty=StrType(name="str"), value=projection[1])
             return self._emit_slot_call_operand(literal, label)
         if kind == "int":
-            literal = IntLit(span=expr.span, ty=IntType(name="int"), value=projection[1])
+            literal = IntLit(span=span, ty=IntType(name="int"), value=projection[1])
             return self._emit_slot_call_operand(literal, label)
         if kind == "none":
-            literal = NoneLit(span=expr.span, ty=NoneType(name="None"))
+            literal = NoneLit(span=span, ty=NoneType(name="None"))
             return self._emit_slot_call_operand(literal, label)
-        if kind == "builtin_function":
-            # ``builtins.len`` is the same object as the builtin ``len``.
+        if kind in ("builtin_function", "sys_exit"):
+            # ``builtins.len`` is the same object as the builtin ``len``;
+            # ``sys.exit`` is one builtin function of module sys.
             output = self._new_slot_call_root(label)
             previous = self._current_try_err_block()
             target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -187,9 +219,12 @@ class AttrLoadLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block((output,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             try:
-                value = self._emit_builtin_function_value(
-                    projection[1], self._builtin_function_wrapper(projection[1]),
-                )
+                if kind == "sys_exit":
+                    value = self._emit_sys_exit_value()
+                else:
+                    value = self._emit_builtin_function_value(
+                        projection[1], self._builtin_function_wrapper(projection[1]),
+                    )
                 self._publish_slot_call_owned(output, value, label="builtin function")
             finally:
                 self._try_err_block = previous
@@ -205,12 +240,12 @@ class AttrLoadLoweringMixin:
             if kind == "source":
                 # These exact module-attribute globals are registered by
                 # module_global_lowering and retained by module lifecycle.
-                self._slot_call_copy_source(output, projection[1], span=expr.span)
+                self._slot_call_copy_source(output, projection[1], span=span)
                 current = self.builder.load(output, name=self._fresh("namespace.attribute.current"))
-                self._emit_attribute_error_if_null(current, expr.name, expr.span)
+                self._emit_attribute_error_if_null(current, name, span)
             elif kind == "runtime":
                 self._slot_call_runtime_call(projection[1], (), result_slot=output,
-                                             suffix_args=projection[2], span=expr.span)
+                                             suffix_args=projection[2], span=span)
             else:
                 raise L1CodegenError("unknown native namespace producer contract")
         finally:
@@ -336,7 +371,7 @@ class AttrLoadLoweringMixin:
         if not isinstance(actual_ir_ty, ir.LiteralStructType) or str(actual_ir_ty) != str(payload_ir_ty):
             raise L1CodegenError("valueclass name requires its actual aggregate payload slot")
         check_local_bound(self, expr)
-        if getattr(self, "_cpy_env_flags", {}).get(expr.ident, False):
+        if self._cpy_env_flags.get(expr.ident, False):
             raise L1CodegenError("CPython valueclass binding requires an explicit output-slot bridge")
         if module_source:
             if getattr(self, "_cpy_module_flags", {}).get(expr.ident, False):
@@ -378,7 +413,7 @@ class AttrLoadLoweringMixin:
             global_entry = self._module_globals.get(base.ident)
             if entry is not None:
                 payload_slot, actual_ir_ty, payload_ty = entry
-                if getattr(self, "_cpy_env_flags", {}).get(base.ident, False):
+                if self._cpy_env_flags.get(base.ident, False):
                     raise L1CodegenError("CPython valueclass binding requires an explicit output-slot bridge")
                 module_source = global_entry is not None and global_entry[0] is payload_slot
             elif global_entry is not None:
@@ -547,117 +582,6 @@ class AttrLoadLoweringMixin:
         )
         self._call_user(deleter, [desc_obj, cls_obj], "")
         return True
-
-    def _emit_bound_self_method_value(
-        self,
-        info,
-        method_name: str,
-        method_fn: ir.Function,
-        self_val: ir.Value,
-    ) -> ir.Value:
-        ast_fd = self.class_lowering._find_method_def(info.name, method_name)
-        runtime_args = tuple(a for a in ast_fd.args if a.name != "") if ast_fd else ()
-        user_args = runtime_args[1:] if runtime_args else ()
-        adapter_name = (
-            f"user_{self._module_symbol_suffix(self.ast_module.name or 'mod')}"
-            f"_{info.name}_{method_name}_bound_adapter"
-        )
-        existing = self.module.globals.get(adapter_name)
-        if isinstance(existing, ir.Function):
-            adapter = existing
-        else:
-            adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-            adapter = ir.Function(self.module, adapter_ty, name=adapter_name)
-            adapter.linkage = "internal"
-            saved_builder = self.builder
-            entry = adapter.append_basic_block(name="entry")
-            self.builder = ir.IRBuilder(entry)
-
-            bound_self = self.builder.call(
-                self.runtime["py_tuple_get"],
-                [adapter.args[0], ir.Constant(_I64, 0)],
-                name="bound.self",
-            )
-            forwarded: list[ir.Value] = [bound_self]
-            for i, ast_arg in enumerate(user_args):
-                arg_obj = self.builder.call(
-                    self.runtime["py_tuple_get"],
-                    [adapter.args[1], ir.Constant(_I64, i)],
-                    name=f"arg.{i}",
-                )
-                param_idx = i + 1
-                param_ir_ty = method_fn.args[param_idx].type
-                target_ty = ast_arg.annotation or DynType(name="dyn")
-                if isinstance(param_ir_ty, ir.PointerType):
-                    forwarded.append(arg_obj)
-                else:
-                    forwarded.append(
-                        marshal.marshal_from_object(
-                            self.builder,
-                            self.module,
-                            self.runtime,
-                            arg_obj,
-                            target_ty,
-                        )
-                    )
-
-            ret_ty = method_fn.function_type.return_type
-            if isinstance(ret_ty, ir.VoidType):
-                self.builder.call(method_fn, forwarded)
-                none_gv = declare_runtime_global(self.module, "py_None")
-                self.builder.ret(self.builder.load(none_gv, name="none"))
-            else:
-                result = self.builder.call(method_fn, forwarded, name="result")
-                if isinstance(ret_ty, ir.PointerType):
-                    self.builder.ret(result)
-                else:
-                    boxed = marshal.marshal_to_object(
-                        self.builder,
-                        self.module,
-                        self.runtime,
-                        result,
-                        ast_fd.return_ty if ast_fd is not None else DynType(name="dyn"),
-                    )
-                    self.builder.ret(boxed)
-            self.builder = saved_builder
-
-        captures = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 1)],
-            name=self._fresh("bound.method.captures"),
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [captures, ir.Constant(_I64, 0), self_val],
-        )
-        signature = self._emit_cached_native_func_signature(
-            user_args,
-            f"{self.ast_module.name or 'mod'}.{info.name}.{method_name}.bound",
-        )
-        wrapped_captures = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 2)],
-            name=self._fresh(f"bound.{method_name}.signature.wrapper"),
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [wrapped_captures, ir.Constant(_I64, 0), captures],
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [wrapped_captures, ir.Constant(_I64, 1), signature],
-        )
-        fn_obj = self.builder.call(
-            self.runtime["py_func_new_bound"],
-            [adapter, wrapped_captures, self._attr_name_ptr(method_name), self_val],
-            name=self._fresh(f"bound.{method_name}.func"),
-        )
-        if ast_fd is not None:
-            emit_function_auto_park_role(self, ast_fd, fn_obj)
-        self._gc_release(captures)
-        self._gc_release(signature)
-        self._gc_release(wrapped_captures)
-        return fn_obj
 
     def _emit_bound_class_method_value(
         self,
@@ -951,7 +875,32 @@ class AttrLoadLoweringMixin:
             return native_result
         return result
 
+    def _compile_time_module_attr_marker(self, expr: Attr) -> str:
+        """``abc.ABC``/``abc.ABCMeta`` or ``typing.Generic``/``Protocol``/
+        ``TypeVar`` read through a module alias of the compile-time-only abc
+        or typing, as its qualified name; "" for any other attribute.
+
+        Those modules never run, so the alias has no module object to look
+        the attribute up on. Every attribute read (_emit_attr and the
+        slot-call operand) asks this first."""
+        if not hasattr(self, "class_lowering"):
+            return ""
+        if expr.name in ("ABC", "ABCMeta"):
+            return self.class_lowering._abc_marker(expr)
+        if expr.name in ("Generic", "Protocol", "TypeVar"):
+            return self.class_lowering._typing_marker(expr)
+        return ""
+
     def _emit_attr(self, expr: Attr) -> ir.Value:
+        marker = self._compile_time_module_attr_marker(expr)
+        if marker.startswith("abc."):
+            # ``abc.ABC`` through ``import abc``: the attribute is the
+            # runtime's class.
+            return self._emit_abc_value(marker, expr)
+        if marker:
+            # ``typing.Generic`` through ``import typing``: the values live in
+            # the owned _typing module.
+            return self._emit_typing_runtime_value(marker, expr)
         if not isinstance(expr.ty, RawPointerType):
             if live_import_expr_binding(self, expr.obj):
                 value = self._take_slot_call_root(
@@ -980,6 +929,7 @@ class AttrLoadLoweringMixin:
             )
         if isinstance(expr.obj, Name) and hasattr(self, "class_lowering"):
             info = self.class_lowering.classes.get(expr.obj.ident)
+            class_receiver = info is not None
             if info is None:
                 hint = self._class_hint_for_expr(expr.obj)
                 if hint is not None:
@@ -990,6 +940,7 @@ class AttrLoadLoweringMixin:
                 info is not None
                 and self.class_lowering.lookup_class_attr(info, runtime_attr_name) is not None
                 and self.class_lowering.uses_live_class_attribute(info, runtime_attr_name)
+                and (class_receiver or not self._instance_field_shadows_class_value(info, expr.name))
             ):
                 return self.class_lowering.emit_live_class_attribute(expr)
         if (
@@ -1265,6 +1216,7 @@ class AttrLoadLoweringMixin:
             and isinstance(expr.obj, Call)
             and isinstance(expr.obj.func, Name)
             and expr.obj.func.ident == "type"
+            and not builtin_call_is_rebound(self, expr.obj)
             and len(expr.obj.args) == 1
             and not self._expr_looks_cpython(expr.obj.args[0])
         ):
@@ -1296,10 +1248,6 @@ class AttrLoadLoweringMixin:
                 expr.name,
                 info,
             )
-        if expr.name == "__annotations__" and isinstance(expr.obj, Name):
-            annotations = self._emit_function_annotations_dict(expr.obj.ident)
-            if annotations is not None:
-                return annotations
         valueclass_attr = self._maybe_emit_valueclass_payload_attr(expr)
         if valueclass_attr is not None:
             return valueclass_attr
@@ -1405,10 +1353,12 @@ class AttrLoadLoweringMixin:
                         f".pcc.compiled.attr.module.{alias_module}",
                     )
                 )
-                dynamic_attr = self.builder.call(
-                    self.runtime["py_module_attr_get"],
-                    [module_name_ptr, self._attr_name_ptr(runtime_attr_name)],
-                    name=self._fresh(f"compiled.module.{alias_module}.{expr.name}"),
+                dynamic_attr = self._emit_module_attr_get(
+                    alias_module,
+                    runtime_attr_name,
+                    module_name_ptr,
+                    self._attr_name_ptr(runtime_attr_name),
+                    self._fresh(f"compiled.module.{alias_module}.{expr.name}"),
                 )
                 self._emit_attribute_error_if_null(
                     dynamic_attr,
@@ -1749,25 +1699,18 @@ class AttrLoadLoweringMixin:
                 return result
         # CPython-backed fast path: if the object evaluates to a
         # CPython ``PyObject*`` (either bound directly via a Name in
-        # _cpy_module_env / _cpy_env_flags, or through a nested
-        # ``a.b.c`` chain where an inner node is CPython), route the
-        # attribute load through py_cpy_getattr. Otherwise fall
-        # through to the pcc native path.
+        # _cpy_env_flags, or through a nested ``a.b.c`` chain where an
+        # inner node is CPython), route the attribute load through
+        # py_cpy_getattr. Otherwise fall through to the pcc native path.
         if isinstance(expr.obj, Name):
-            cpy_gv = getattr(self, "_cpy_module_env", {}).get(expr.obj.ident)
-            if cpy_gv is not None:
-                mod_val = self.builder.load(
-                    cpy_gv, name=self._fresh(f"cpy.{expr.obj.ident}")
-                )
-                return self._emit_cpy_attr(mod_val, expr.name)
-            if getattr(self, "_cpy_env_flags", {}).get(expr.obj.ident, False):
+            if self._cpy_env_flags.get(expr.obj.ident, False):
                 obj_val = self._emit_expr(expr.obj)
                 return self._emit_cpy_attr(obj_val, expr.name)
         if isinstance(expr.obj, (Attr, Subscript, Call)) and self._expr_looks_cpython(
             expr.obj
         ):
             chain_val = self._emit_expr(expr.obj)
-            if chain_val in getattr(self, "_cpy_values", ()):
+            if chain_val in self._cpy_values:
                 return self._emit_cpy_attr(chain_val, expr.name)
             self._gc_release_if_owned(chain_val, expr.obj)
         if isinstance(expr.obj, BinOp) and self._expr_looks_cpython(expr.obj):
@@ -1781,7 +1724,7 @@ class AttrLoadLoweringMixin:
             # (no CPython modules => never looks cpy => bootstrap unaffected).
             # Mirrors the BinOp-receiver method-call branch.
             chain_val = self._emit_expr(expr.obj)
-            if chain_val in getattr(self, "_cpy_values", ()):
+            if chain_val in self._cpy_values:
                 return self._emit_cpy_attr(chain_val, expr.name)
 
         # Dynamically typed properties on ordinary objects use their live
@@ -1844,12 +1787,13 @@ class AttrLoadLoweringMixin:
                     class_info = self.class_lowering.classes.get(hint)
                 if (
                     class_info is not None
-                    and self.class_lowering.lookup_field_index(
+                    and self.class_lowering.declared_field_index(
                         class_info,
                         expr.name,
                     )
                     is not None
                     and not self._class_has_property(class_info.name, expr.name)
+                    and self._declared_instance_field_read_index(expr) is not None
                 ):
                     # Python lookup precedence is data descriptor, then the
                     # instance, then a non-data/class attribute. A PEP 526
@@ -1903,6 +1847,13 @@ class AttrLoadLoweringMixin:
             and isinstance(expr.obj, Name)
             and expr.obj.ident == "self"
         ):
+            self_slot = self.env.get("self")
+            if self_slot is not None and isinstance(self_slot[2], DynType):
+                # A lambda capture/parameter has no proven instance layout.
+                # Its lexical class can be a mixin with different indices
+                # from the actual receiver, or a shadowed unrelated object.
+                self_value = self.builder.load(self_slot[0], name=self._fresh("self"))
+                return self._emit_runtime_attr_read(expr, self_value, runtime_attr_name)
             receiver_class_name = self._self_receiver_class_name()
             receiver_info = None
             if receiver_class_name is not None:
@@ -1930,11 +1881,24 @@ class AttrLoadLoweringMixin:
             self_val = self.builder.load(self.env["self"][0], name=self._fresh("self"))
             method_fn = receiver_info.methods.get(expr.name)
             if method_fn is not None:
-                return self._emit_bound_self_method_value(
-                    receiver_info,
-                    expr.name,
-                    method_fn,
-                    self_val,
+                if not receiver_info.valueclass:
+                    # A first-class method value needs ordinary descriptor
+                    # binding, a recorded NEW owner and the runtime's rooted
+                    # call adapter. The old generated adapter leaked its
+                    # tuple_get owners and bypassed instance/MRO replacement.
+                    lookup = Attr(
+                        span=expr.span, ty=expr.ty, obj=expr.obj,
+                        name=runtime_attr_name,
+                    )
+                    return self._take_slot_call_root(
+                        self._emit_slot_call_attribute(lookup, "self.method.value"),
+                    )
+                # Its operand is a payload, not an object: the slot-call path
+                # projects valueclass fields only, and the generated adapter
+                # captured the payload where an object belongs.
+                raise L1CodegenError(
+                    "a first-class method value of a valueclass receiver "
+                    "(self." + expr.name + ") is not implemented"
                 )
             return self._unbox_scalar_attr_result(
                 self.class_lowering.emit_self_attr_load(
@@ -1977,12 +1941,13 @@ class AttrLoadLoweringMixin:
                 class_info = self.class_lowering.classes.get(hint)
                 if (
                     class_info is not None
-                    and self.class_lowering.lookup_field_index(
+                    and self.class_lowering.declared_field_index(
                         class_info,
                         expr.name,
                     )
                     is not None
                     and not self._class_has_property(class_info.name, expr.name)
+                    and self._declared_instance_field_read_index(expr) is not None
                 ):
                     obj_val = self._emit_expr(expr.obj)
                     field_value = self._unbox_scalar_attr_result(
@@ -2001,7 +1966,50 @@ class AttrLoadLoweringMixin:
                     return field_value
 
         obj = self._emit_expr(expr.obj)
+        if (isinstance(expr.obj.ty, (IntType, FloatType, BoolType))
+                and not isinstance(obj.type, ir.PointerType)):
+            # A receiver lowered as a native scalar (``(0.375).hex``) is read
+            # through its object. The box is this read's own: a fresh float
+            # or int is released after the read, while a literal's static
+            # float and the bool singletons are immortal, so the release is
+            # a no-op for them. A bound method keeps its own reference.
+            boxed = marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, obj, expr.obj.ty,
+            )
+            read_releases_box = self._owned_release_needed(boxed, expr.obj)
+            result = self._emit_runtime_attr_read(expr, boxed, runtime_attr_name)
+            if not read_releases_box:
+                self._gc_release(boxed, self._release_context_label("attr.scalar.receiver"))
+            return result
         return self._emit_runtime_attr_read(expr, obj, runtime_attr_name)
+
+    def _instance_field_shadows_class_value(self, info, attr_name: str) -> bool:
+        """True when an instance's declared field hides a plain class value.
+
+        Lookup order for ``obj.name`` is data descriptor, then the instance,
+        then the class (Language Reference 3.3.2.1). A literal class value
+        such as a dataclass default (``size: int = 0``) cannot be a
+        descriptor, so a declared instance field is read by slot and an
+        unset slot falls back to the class in ``py_instance_get_field``.
+        Any non-literal initializer keeps the live by-name read.
+        """
+        lowering = self.class_lowering
+        if lowering.declared_field_index(info, attr_name) is None:
+            return False
+        if self._class_has_property(info.name, attr_name):
+            return False
+        runtime_attr_name = lowering.mangle_private_attr_name(info, attr_name)
+        owner = self._resolve_class_attr_mro(info.name, runtime_attr_name)
+        if owner is None:
+            return False
+        initializers = 0
+        for name, value_expr in owner.class_attr_initializers:
+            if name != runtime_attr_name:
+                continue
+            initializers += 1
+            if not _is_literal_class_value(value_expr):
+                return False
+        return initializers > 0
 
     def _emit_runtime_attr_read(self, expr: Attr, obj: ir.Value, runtime_attr_name: str) -> ir.Value:
         # Any object goes through py_obj_getattr; if the object is

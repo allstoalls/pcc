@@ -11,11 +11,16 @@ import os
 import sys
 from typing import Optional
 
+from pcc.frontends.python.codegen.class_override_index import (
+    annotate_descendant_class_facts,
+    own_class_descendant_facts,
+)
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.vthread_effect_analysis import annotate_closed_world_vthread_effect_summaries, annotate_closed_world_vthread_effects, build_closed_world_vthread_effect_summary, closed_world_vthread_effect_export_surface, read_closed_world_vthread_effect_summary, write_closed_world_vthread_effect_summary
 from pcc.frontends.python.export_meta import encode_type
+from pcc.frontends.python.method_decorators import implicit_classmethod
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, verified_c_abi_export_symbol
 from pcc.frontends.python.pipeline_freestanding import (
@@ -25,8 +30,14 @@ from pcc.frontends.python.pipeline_freestanding import (
 from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, _PY_AST_FIELD_NAME_OVERRIDES, _py_ast_field_type_override
 from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
-from pcc.frontends.python.pipeline_exports import export_dataclass_factory_default
-from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature
+from pcc.frontends.python.pipeline_exports import (
+    export_dataclass_factory_default,
+    compile_time_typevar_names,
+    module_value_binding_names,
+    protocol_class_names,
+    runtime_base_flags,
+)
+from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.pipeline_closed_world import (
     qualified_class_base_name,
@@ -168,10 +179,20 @@ def build_closed_world_context(
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
         lift_t = _profile_begin(profile)
-        if lift_index_set is None or module_index in lift_index_set:
+        if profile is not None or lift_t:
+            if lift_index_set is None or module_index in lift_index_set:
+                ast_mod = _lift_module(raw_mod, src, mod_name)
+            else:
+                ast_mod = _closed_world_shallow_lift_module(raw_mod, src, mod_name)
+            _profile_end(profile, "build_closed_world_context_lift_raw", lift_t, mod_name)
+            ast_mod = _finish_lifted_module(ast_mod)
+        elif lift_index_set is None or module_index in lift_index_set:
             ast_mod = _finish_lifted_module(_lift_module(raw_mod, src, mod_name))
         else:
             ast_mod = _finish_lifted_module(_closed_world_shallow_lift_module(raw_mod, src, mod_name))
+        # The finished lifted module no longer needs the parser tree.
+        # Release it before export discovery and the next module's parse.
+        raw_mod = None
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
         exports = {}
@@ -262,12 +283,33 @@ def build_closed_world_context(
                         return True
             return False
 
+        compile_time_typevars = compile_time_typevar_names(ast_body)
+
+        def is_runtime_typevar_call(expr, target_name):
+            """``T = TypeVar(...)`` binds a run-time TypeVar (the owned _typing
+            module's) unless its arguments name a typing form."""
+            if not _closed_world_is_node(expr, _Call) or target_name in compile_time_typevars:
+                return False
+            func = _py_ast_field_value(expr, "func", None)
+            if _closed_world_is_node(func, _Name):
+                return typing_metadata_bindings.get(_py_ast_field_value(func, "ident", "")) == "TypeVar"
+            if _closed_world_is_node(func, _Attr):
+                obj = _py_ast_field_value(func, "obj", None)
+                return (
+                    _closed_world_is_node(obj, _Name)
+                    and _py_ast_field_value(obj, "ident", "") in typing_module_aliases
+                    and _py_ast_field_value(func, "name", "") == "TypeVar"
+                )
+            return False
+
         for stmt in ast_body:
             if _closed_world_is_node(stmt, _FuncDef):
                 top_level_func_names.add(_py_ast_field_value(stmt, "name", ""))
             elif _closed_world_is_node(stmt, _ClassDef):
                 top_level_class_names.add(_py_ast_field_value(stmt, "name", ""))
         module_def_counts = _closed_world_module_def_counts(ast_body)
+        module_value_names = module_value_binding_names(ast_body)
+        module_protocol_names = protocol_class_names(ast_mod)
 
         def decorator_root_name(expr):
             if _closed_world_is_node(expr, _Call):
@@ -385,17 +427,20 @@ def build_closed_world_context(
                     "kind": "function",
                     "owning_module": mod_name,
                     "export_name": stmt_name,
-                    "return_ty": _export_return_type(_export_return_ty_or_none(stmt), raw_pointer_names),
+                    "return_ty": _export_return_type(
+                        _export_return_ty_or_none(stmt), raw_pointer_names, exact_machine_int=True,
+                    ),
                     "returns_none": _export_returns_none(
                         _export_return_ty_or_none(stmt)
                     ),
-                    "param_types": _export_param_types(stmt_args, raw_pointer_names),
+                    "param_types": _export_param_types(stmt_args, raw_pointer_names, exact_machine_int=True),
                     "call_sig": _export_call_sig(
                         stmt_args,
                         mod_name,
                         top_level_func_names,
                         raw_pointer_names,
                         str_default_cells,
+                        exact_machine_int=True,
                     ),
                     "is_async": bool(_py_ast_field_value(stmt, "is_async", False)),
                     "has_return_annotation": bool(_py_ast_field_value(stmt, "has_return_annotation", False)),
@@ -449,7 +494,10 @@ def build_closed_world_context(
                 annotation_name = _py_ast_field_value(annotation, "name", "")
                 if typing_metadata_bindings.get(
                     annotation_name
-                ) == "TypeAlias" or is_typing_metadata_expr(value):
+                ) == "TypeAlias" or (
+                    is_typing_metadata_expr(value)
+                    and not is_runtime_typevar_call(value, target_name)
+                ):
                     exports[target_name] = {
                         "kind": "typing_metadata",
                         "owning_module": mod_name,
@@ -867,6 +915,24 @@ def build_closed_world_context(
                             kind = "classmethod"
                         elif dec_ident == "property":
                             kind = "property_getter"
+                if kind == "instance" and implicit_classmethod(body_stmt_name):
+                    kind = "classmethod"
+                # Without a decorator the verified C ABI factory scan is
+                # necessarily empty. Reuse its single exact result for both
+                # the existing ABI metadata and the new source proof.
+                method_c_abi = (
+                    verified_c_abi_export_symbol(ast_mod, body_stmt)
+                    if body_stmt_decorators else ""
+                )
+                method_box_int_abi = (
+                    module_box_int_abi
+                    if class_is_valueclass
+                    else (
+                        (module_box_int_abi or _export_func_has_python_int_signature(body_stmt))
+                        and not freestanding_int_abi
+                        and not method_c_abi
+                    )
+                )
                 methods.append(
                     {
                         "name": body_stmt_name,
@@ -878,33 +944,34 @@ def build_closed_world_context(
                         ),
                         "kind": kind,
                         "return_ty": _export_return_type(
-                            _export_return_ty_or_none(body_stmt), raw_pointer_names
+                            _export_return_ty_or_none(body_stmt), raw_pointer_names,
+                            exact_machine_int=True,
                         ),
                         "returns_none": _export_returns_none(
                             _export_return_ty_or_none(body_stmt)
                         ),
-                        "param_types": _export_param_types(body_stmt_args, raw_pointer_names),
+                        "param_types": _export_param_types(
+                            body_stmt_args, raw_pointer_names, exact_machine_int=True,
+                        ),
                         "call_sig": _export_call_sig(
                             body_stmt_args,
                             mod_name,
                             top_level_func_names,
                             raw_pointer_names,
                             str_default_cells,
+                            exact_machine_int=True,
                         ),
                         "is_async": bool(
                             _py_ast_field_value(body_stmt, "is_async", False)
                         ),
                         "has_return_annotation": bool(_py_ast_field_value(body_stmt, "has_return_annotation", False)),
                         "manual_pointer_abi": manual_pointer_abi,
-                        "manual_pointer_abi_symbol": verified_c_abi_export_symbol(ast_mod, body_stmt) if manual_pointer_abi else "",
-                        "box_int_abi": (
-                            module_box_int_abi
-                            if class_is_valueclass
-                            else (
-                                (module_box_int_abi or _export_func_has_python_int_signature(body_stmt))
-                                and not freestanding_int_abi
-                                and not verified_c_abi_export_symbol(ast_mod, body_stmt)
-                            )
+                        "manual_pointer_abi_symbol": method_c_abi if manual_pointer_abi else "",
+                        "box_int_abi": method_box_int_abi,
+                        "void_managed_pointer_abi": (
+                            kind == "instance" and not class_is_valueclass
+                            and not freestanding_int_abi and not method_c_abi
+                            and _export_void_managed_parameter_abi(body_stmt, method_box_int_abi)
                         ),
                     }
                 )
@@ -1068,6 +1135,20 @@ def build_closed_world_context(
             for key, value in _py_ast_field_value(stmt, "keywords", ()):
                 if key == "metaclass":
                     dynamic_field_layout = True
+            # A run-time base value, or a base built from one, gives the
+            # class an instance layout known only when its statement runs.
+            runtime_layout = False
+            for runtime_base in runtime_base_flags(stmt_bases, module_value_names, top_level_class_names):
+                if runtime_base:
+                    runtime_layout = True
+            for base in stmt_bases:
+                if not _closed_world_is_node(base, _Name):
+                    continue
+                base_export = exports.get(_py_ast_field_value(base, "ident", ""))
+                if isinstance(base_export, dict) and base_export.get("runtime_layout", False):
+                    runtime_layout = True
+            if runtime_layout:
+                dynamic_field_layout = True
             exports[stmt_name] = {
                 "kind": "class",
                 "owning_module": mod_name,
@@ -1078,6 +1159,9 @@ def build_closed_world_context(
                 "field_names": tuple(field_names),
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
+                "runtime_layout": runtime_layout,
+                # Annotations naming a protocol are structural (PEP 544).
+                "protocol": stmt_name in module_protocol_names,
                 "methods": tuple(methods),
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
@@ -1149,6 +1233,8 @@ def build_closed_world_context(
     )
 
     derived_class_map = _closed_world_derived_class_map(native_exports)
+    if merge_exports:
+        annotate_descendant_class_facts(native_exports)
     return parsed_modules, native_exports, derived_class_map
 
 
@@ -1159,9 +1245,11 @@ def _closed_world_derived_class_map(native_exports):
             if not isinstance(info, dict) or info.get("kind") != "class":
                 continue
             for base_name in info.get("base_names", ()):
-                base_to_derived.setdefault(base_name, []).append(
-                    (derived_mod, class_name)
-                )
+                derived_list = base_to_derived.setdefault(base_name, [])
+                # Two occurrences already make the base ambiguous, including
+                # repeated occurrences of the same derived class.
+                if len(derived_list) < 2:
+                    derived_list.append((derived_mod, class_name))
     derived_class_map = {}
     for base_name, derived_list in base_to_derived.items():
         if len(derived_list) == 1:
@@ -1284,9 +1372,13 @@ def _contextual_host_params_for_module(ast_mod, module_name: str):
 
 
 def count_py_cpy_fallback_calls(ir_text: str) -> int:
+    """Count what in ``ir_text`` does not run natively: each call of a
+    ``py_cpy_*`` symbol, and each function that compiled to its fail-closed
+    stub. A function that needs a CPython value becomes the stub rather
+    than a ``py_cpy_*`` call, so counting calls alone would read zero."""
     # Preserve the splitlines per-line predicate without a full line list.
     # Marker-bearing lines are sparse in native IR; inspect each at most once.
-    count = 0
+    count = ir_text.count("\nstrict.nolib.stub")
     size = len(ir_text)
     position = 0
     line_breaks = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
@@ -1328,7 +1420,6 @@ def compile_contextual_per_module_fallback_counts(
     contextual_modules,
     *,
     ir_scaffold_mode: str,
-    strict_no_libpython: bool = False,
     emit_ir_dir: Optional[str] = None,
     entry_module: Optional[str] = None,
 ):
@@ -1342,7 +1433,15 @@ def compile_contextual_per_module_fallback_counts(
     """
     from pcc.frontends.python.type_infer import infer_module as _infer_module
     from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
+    from pcc.frontends.python.pipeline_dependency_closure import _order_module_inits
 
+    # The entry, its sibling module inits and the program's module set are
+    # what compile_python_multi gives each unit; lowering of imports and of
+    # module values reads them, so a unit compiled without them is not the
+    # unit the real build emits.
+    if entry_module is None and module_names:
+        entry_module = module_names[0]
+    sibling_inits = _order_module_inits(src_paths, module_names, entry_module) if module_names else []
     wanted = []
     for mod_name in contextual_modules:
         wanted.append(mod_name)
@@ -1371,20 +1470,21 @@ def compile_contextual_per_module_fallback_counts(
                     ast_mod,
                     mod_name,
                 ),
+                own_exports=native_exports.get(mod_name),
             )
             codegen = _L1CodeGen(
                 typed_mod,
                 emit_cpy_main_exitcode=False,
                 ir_scaffold_mode=ir_scaffold_mode,
             )
-            codegen._strict_no_libpython = strict_no_libpython
-            codegen._prefer_native_callable_values = strict_no_libpython
+            codegen._prefer_native_callable_values = True
             for source_path, source_module_name in zip(src_paths, module_names):
                 if source_module_name == mod_name:
                     codegen._module_source_path = os.path.abspath(source_path)
                     break
-            if entry_module is not None:
-                codegen._skip_program_main = mod_name != entry_module
+            codegen._skip_program_main = mod_name != entry_module
+            codegen._sibling_module_inits = sibling_inits
+            codegen._program_module_names = set(module_names)
             if _module_uses_default_native_exports(mod_name):
                 codegen_exports = _copy_native_module_exports(
                     codegen._native_module_exports
@@ -1395,6 +1495,9 @@ def compile_contextual_per_module_fallback_counts(
                 if k != mod_name:
                     codegen_exports[k] = v
             codegen._native_module_exports = codegen_exports
+            codegen._own_class_descendant_facts = own_class_descendant_facts(
+                native_exports.get(mod_name)
+            )
             codegen._native_function_object_exports = (
                 _closed_world_function_object_exports(native_exports, mod_name)
             )

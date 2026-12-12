@@ -89,7 +89,7 @@ def check_owner():
     assert workers._worker_collector() == int(os.environ["PCC_GC_BACKEND"])
 
 
-def child(root, case, index, growth):
+def child(root, case, index, growth, diagnostics):
     check_owner()
     count = "attempts" + str(index)
     attempt = int(read(root, count)) + 1 if exists(root, count) else 1
@@ -99,31 +99,33 @@ def child(root, case, index, growth):
               + sys.implementation.name + "\t" + str(workers._worker_collector()))
     write(root, "started." + str(index) + "." + str(attempt), record)
     payload = allocate(4 * MIB)
-    policy.publish_worker_resource("started")
+    policy.publish_worker_resource("started", diagnostics)
     if case == "width":
         for peer in range(3):
             wait_file(root, "started." + str(peer) + ".1")
         write(root, "overlap" + str(index), "all-three-started")
         for peer in range(3):
             wait_file(root, "overlap" + str(peer))
+    elif case == "scope":
+        pass  # A real, immediately completing child for split-pool history.
     elif index == 0:
         wait_file(root, "started.1.1")
         wait_file(root, "peer-report-ready")
         payload = allocate(growth)
-        policy.publish_worker_resource("leader-grown")
+        policy.publish_worker_resource("leader-grown", diagnostics)
         wait_event(root, "cancel", 1)
     elif index == 1 and attempt == 1:
         write(root, "peer-report-ready", "ready")
         wait_file(root, "this-cancelled-attempt-must-not-complete")
     elif index == 1:
         payload = allocate(growth)
-        policy.publish_worker_resource("retry-grown")
+        policy.publish_worker_resource("retry-grown", diagnostics)
     else:
         # A dependency is released only after exit, a matching final report,
         # and retirement. Reading this trace does not grant readiness.
         wait_event(root, "retire", 1)
     assert payload[0] == 1 and payload[len(payload) - 1] == 123
-    policy.publish_worker_resource("complete")
+    policy.publish_worker_resource("complete", diagnostics)
     with open(os.environ[policy.RESOURCE_REPORT_ENV], "r", encoding="utf-8") as stream:
         final_report = stream.read()
     write(root, "complete." + str(index) + "." + str(attempt), final_report)
@@ -173,6 +175,109 @@ def verify_model(root):
         pass
     else:
         raise AssertionError("zero observation prior was accepted")
+    verify_input_cost_model()
+
+
+def input_cost_task(size, ready):
+    task = {
+        "class": "prior-input-cost", "estimate_bytes": 0, "inputs": [0],
+        "input_path": "unused.pidx", "input_cost": [320 * MIB, 21 * MIB],
+        "input_ready": False, "startup_prior_model": "input-cost-v1",
+        "report_path": "unused.pco-rss", "restartable": True, "depends_on": -1,
+    }
+    if ready:
+        task["inputs"] = [size]
+        task["input_ready"] = True
+    return task
+
+
+def verify_input_cost_model():
+    # Independent literals: 320 MiB + size * 21 MiB // 10**6 per input.
+    assert policy.task_startup_prior_bytes(input_cost_task(0, False)) == 0
+    large = input_cost_task(100000000, True)
+    small = input_cost_task(5000000, True)
+    assert policy.task_startup_prior_bytes(large) == 2537553920
+    assert policy.task_startup_prior_bytes(small) == 445644800
+    # A large completion within its prior leaves the small forecast unscaled.
+    observed = policy.completed_task_observation(large, 1845000000)
+    assert policy.estimated_task_bytes(small, [observed]) == 445644800
+    # An underestimated 1 MB completion (prior 357564416, padded 658505728)
+    # raises the large forecast to ceil(2537553920 * 658505728 / 357564416).
+    observed = policy.completed_task_observation(input_cost_task(1000000, True), 400 * MIB)
+    assert policy.estimated_task_bytes(large, [observed]) == 4673266457
+    malformed = input_cost_task(1000000, True)
+    malformed["input_cost"] = [320 * MIB]
+    try:
+        policy.task_startup_prior_bytes(malformed)
+    except policy.WorkerMemoryError:
+        pass
+    else:
+        raise AssertionError("a malformed input cost was accepted")
+
+
+def scope_pool(root, index, budget, observations=None):
+    task = make_task(root, index, 1)
+    task["class"] = root + "|scope-export"
+    task["observation_owner"] = root
+    pool.run_resource_worker_processes(
+        [command(root, "scope", index, 0)], [task], 1, budget,
+        observations=observations,
+    )
+    record = read(root, "started." + str(index) + ".1").split("\t")
+    pid, token = int(record[0]), record[1]
+    assert record[2:] == [sys.implementation.name, str(workers._worker_collector())]
+    report = policy.read_worker_resource(task["report_path"], pid, token)
+    assert report is not None and report[0] == "complete" and report[2] > 0
+    if sys.implementation.name == "pcc":
+        assert _raw_poll(pid) == 127
+    return task, report[2]
+
+
+def verify_observation_scope(root, budget):
+    # Real emitted pool calls, not a host-only mock or successful import.
+    # Keep the original process watchdog and hard tree cap unchanged.
+    state = root + "/observation-owner"
+    os.makedirs(state, exist_ok=False)
+    global_history = pool._RESOURCE_OBSERVATIONS
+    global_count = len(global_history)
+    with pool.ResourceObservationScope(state) as scope:
+        task, first_peak = scope_pool(state, 0, budget)
+        history = scope.history
+        assert pool._default_resource_observations([task]) is history
+        assert len(history) == 1 and history[0][2] == first_peak
+        first_estimate = policy.estimated_task_bytes(task, history)
+        with pool.ResourceObservationScope(state + "/nested") as nested:
+            assert pool._default_resource_observations((task,)) is history
+            nested_task = dict(task)
+            nested_task["observation_owner"] = state + "/nested"
+            assert pool._default_resource_observations([nested_task]) is nested.history
+            assert pool._default_resource_observations([task, nested_task]) is global_history
+            second_task, second_peak = scope_pool(state, 1, budget)
+            assert scope.history is history and len(history) == 2
+            assert [row[2] for row in history] == [first_peak, second_peak]
+            assert policy.estimated_task_bytes(second_task, history) >= first_estimate
+            assert nested.history == []
+        assert state + "/nested" not in pool._RESOURCE_OBSERVATION_OWNERS
+        assert pool._RESOURCE_OBSERVATION_OWNERS[state] is scope
+    assert state not in pool._RESOURCE_OBSERVATION_OWNERS
+    assert len(history) == 2 and len(global_history) == global_count
+    assert pool._default_resource_observations([task]) is global_history
+    explicit = []
+    try:
+        with pool.ResourceObservationScope(state) as repeated:
+            assert repeated.history == [] and repeated.history is not history
+            explicit_task, explicit_peak = scope_pool(state, 2, budget, explicit)
+            assert len(explicit) == 1 and explicit[0][2] == explicit_peak
+            assert repeated.history == [] and len(history) == 2
+            raise ValueError("scope unwind witness")
+    except ValueError as error:
+        assert str(error) == "scope unwind witness"
+    else:
+        raise AssertionError("scope exception was swallowed")
+    assert state not in pool._RESOURCE_OBSERVATION_OWNERS
+    assert len(explicit) == 1 and len(history) == 2
+    assert len(global_history) == global_count
+    assert pool._default_resource_observations([explicit_task]) is global_history
 
 
 def _windows_stage1_phase(root, boundary):
@@ -183,7 +288,7 @@ def _windows_stage1_phase(root, boundary):
             stream.write(boundary + "\n")
 
 
-def run_case(root, case):
+def run_case(root, case, diagnostics):
     _windows_stage1_phase(root, "owner")
     check_owner()
     _windows_stage1_phase(root, "model")
@@ -217,7 +322,7 @@ def run_case(root, case):
     observations = []
     pool.run_resource_worker_processes(
         commands, tasks, width, budget, observations=observations,
-        trace_path=root + "/admission.tsv",
+        trace_path=root + "/admission.tsv", diagnostics=diagnostics,
     )
     rows = events(root)
     assert rows and all(len(row) == 7 for row in rows)
@@ -239,11 +344,19 @@ def run_case(root, case):
         leader_end = next(row for row in retires if row[1] == "0")
         peer_end = next(row for row in retires if row[1] == "1")
         assert float(leader_end[6]) < float(retry[6])
-        assert int(retry[3]) == int(retry[4])
+        # A peer cancelled before exceeding its original forecast may
+        # requeue at that forecast; a calibration retry reserves all idle
+        # capacity. Both must fit, and neither may overlap the grown leader
+        # or the dependent task (the ordering checks above and below).
+        assert int(starts[1][3]) <= int(retry[3]) <= int(retry[4])
+        if int(cancels[0][3]) <= int(starts[1][3]):
+            assert int(retry[3]) == int(starts[1][3])
+        else:
+            assert int(retry[3]) == int(retry[4])
         assert float(peer_end[6]) < float(starts[3][6])
         assert int(leader_end[3]) > priors[0]
         assert not exists(root, "complete.1.1")
-        assert tasks[1]["retry_calibration"] is False
+        assert not tasks[1].get("retry_calibration", False)
         assert tasks[1]["incomplete_peak_bytes"] == int(cancels[0][5]) > 0
         assert tasks[1]["estimate_bytes"] == 0
         attempts = [1, 2, 1]
@@ -269,6 +382,8 @@ def run_case(root, case):
                 samples = [sample[2] for sample in observations if sample[0] == tasks[index]["class"]]
                 assert samples == [report[2]]
     assert len(set(pids)) == len(pids) and len(set(tokens)) == len(tokens)
+    if case == "width":
+        verify_observation_scope(root, budget)
     assert pool._HOST_WORKERS == {}
     assert not pool._NATIVE_LIVE_WORKERS and pool._NATIVE_COMPLETED_WORKERS == {}
     write(root, "complete", sys.implementation.name + "\t" + str(workers._worker_collector()))
@@ -277,10 +392,31 @@ def run_case(root, case):
 
 def main():
     if sys.argv[1] == "child":
-        child(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
+        diagnostics = None
+        if sys.argv[3] == "width":
+            diagnostics = policy.worker_resource_diagnostics(
+                sys.argv[2] + "/resource-child-" + sys.argv[4]
+                + "-" + os.environ[policy.RESOURCE_TOKEN_ENV] + ".tsv",
+            )
+        failed = True
+        try:
+            child(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), diagnostics)
+            failed = False
+        finally:
+            if diagnostics is not None:
+                policy.finish_worker_resource_diagnostics(diagnostics, preserve_error=failed)
     else:
         assert sys.argv[1] in ("width", "growth")
-        run_case(sys.argv[2], sys.argv[1])
+        diagnostics = None
+        if sys.argv[1] == "width":
+            diagnostics = policy.worker_resource_diagnostics(sys.argv[2] + "/resource-driver.tsv")
+        failed = True
+        try:
+            run_case(sys.argv[2], sys.argv[1], diagnostics)
+            failed = False
+        finally:
+            if diagnostics is not None:
+                policy.finish_worker_resource_diagnostics(diagnostics, preserve_error=failed)
 
 
 main()

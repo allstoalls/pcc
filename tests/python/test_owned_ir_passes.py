@@ -54,6 +54,8 @@ print("owned-optimizer-ok")
     "%unused = notail call i64 @effect()",
     "%unused = load volatile i64, ptr %p",
     "%unused = load atomic i64, ptr %p acquire, align 8",
+    # Skips one variadic argument (PyArg_Parse's unused destinations).
+    "%unused = va_arg ptr %p, ptr",
 ])
 def test_owned_dce_preserves_effects_without_result_users(instruction):
     from pcc.ir.optimization.dce import dce_module_text
@@ -234,7 +236,7 @@ def test_owned_pass_dispatch_preserves_order_and_needs_no_host(monkeypatch):
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "mem2reg,sroa,instsimplify,dce")
     ir = 'define i64 @value() {\nentry:\n  %p = alloca i64\n  store i64 42, ptr %p\n  %v = load i64, ptr %p\n  %dead = add i64 %v, 1\n  ret i64 %v\n}\n'
     results = pipeline._apply_python_ir_pass_pipeline_many(
-        [("first", ir), ("second", ir)], default_raw="default", strict_no_libpython=True,
+        [("first", ir), ("second", ir)], default_raw="default",
     )
     assert [name for name, _ in results] == ["first", "second"]
     for _, text in results:
@@ -338,7 +340,7 @@ entry:
     input_path.write_text(ir)
     driver = ROOT / "pcc" / "native_ir" / "driver.py"
     binary = tmp_path / "simplify_driver"
-    compile_python(str(driver), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(driver), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
     run = subprocess.run([str(binary), "inline,instsimplify", str(input_path), str(output_path)],
                          capture_output=True, text=True, timeout=15)
@@ -371,7 +373,7 @@ done:
                          capture_output=True, text=True, timeout=15)
     assert run.returncode == 0, run.stderr
     promoted = output_path.read_text()
-    assert promoted == run_owned_passes(memory_ir, ["mem2reg", "sroa"], False)
+    assert promoted == run_owned_passes(memory_ir, ["mem2reg", "sroa"])
     assert "alloca" not in promoted
     assert " = phi i64 " in promoted
 
@@ -453,3 +455,70 @@ def test_linear_merging_reuses_predecessor_counts(monkeypatch):
     assert changed and len(result) == 1
     assert result[0].lines == ["  ret i64 7\n"]
     assert calls == [101]
+
+
+def test_text_passes_share_one_function_splitter():
+    """inline, instcombine and foldselect chunk IR with simplifycfg's splitter.
+
+    Three private copies let one pass see different function boundaries than
+    the next one in the same pipeline; the text passes exchange whole-module
+    text, so they must agree on where a ``define`` body ends.
+    """
+    from pcc.ir.optimization import foldselect, inline, instcombine, simplifycfg
+
+    shared = simplifycfg._split_functions
+    assert inline._split_functions is shared
+    assert instcombine._split_functions is shared
+    assert foldselect._split_functions is shared
+    ir = (
+        "@g = global i64 0\n"
+        "define i64 @a() {\nentry:\n  ret i64 1\n}\n"
+        "declare void @ext()\n"
+        "define i64 @b() {\nentry:\n  ret i64 2\n}\n"
+    )
+    chunks = shared(ir)
+    assert [is_function for is_function, _text in chunks] == [False, True, False, True]
+    assert "".join(text for _is_function, text in chunks) == ir
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        # add: operands built from one base
+        (["%n = xor i64 %x, -1", "%a = add i64 %x, 5", "%r = add i64 %n, %a"], ["ret i64 4"]),
+        # add: an operand cancels the other
+        (["%n = xor i64 %x, -1", "%r = add i64 %x, %n"], ["ret i64 -1"]),
+        (["%d = sub i64 %y, %x", "%r = add i64 %x, %d"], ["ret i64 %y"]),
+        # add: complement plus constant
+        (["%n = xor i64 %x, -1", "%r = add i64 %n, 7"], ["%r = sub i64 6, %x", "ret i64 %r"]),
+        # add: zero and reassociation with a constant
+        (["%r = add i64 %x, 0"], ["ret i64 %x"]),
+        (["%a = add i64 %x, 3", "%r = add i64 %a, 4"], ["%r = add i64 %x, 7", "ret i64 %r"]),
+        # sub
+        (["%r = sub i64 %x, %x"], ["ret i64 0"]),
+        (["%a = add i64 %x, 9", "%b = add i64 %x, 4", "%r = sub i64 %a, %b"], ["ret i64 5"]),
+        # mul
+        (["%r = mul i64 %x, 8"], ["%r = shl i64 %x, 3", "ret i64 %r"]),
+        (["%r = mul i64 %x, -1"], ["%r = sub i64 0, %x", "ret i64 %r"]),
+        # xor / or / and
+        (["%r = xor i64 %x, %x"], ["ret i64 0"]),
+        (["%n = xor i64 %x, -1", "%r = xor i64 %n, -1"], ["ret i64 %x"]),
+        (["%r = or i64 %x, -1"], ["ret i64 -1"]),
+        (["%n = xor i64 %x, -1", "%r = or i64 %x, %n"], ["ret i64 -1"]),
+        (["%r = and i64 %x, 0"], ["ret i64 0"]),
+        (["%n = xor i64 %x, -1", "%r = and i64 %x, %n"], ["ret i64 0"]),
+    ],
+)
+def test_instcombine_binop_peepholes_per_opcode(body, expected):
+    """One executed identity for each per-opcode helper of the binop rewriter."""
+    from pcc.ir.optimization.instcombine import instcombine_text
+
+    ir = (
+        "define i64 @f(i64 %x, i64 %y) {\nentry:\n"
+        + "".join(f"  {line}\n" for line in body)
+        + "  ret i64 %r\n}\n"
+    )
+    out, changed = instcombine_text(ir)
+    assert changed
+    assert [line.strip() for line in out.splitlines()[2:-1]] == expected
+    verify_ir_text(out)

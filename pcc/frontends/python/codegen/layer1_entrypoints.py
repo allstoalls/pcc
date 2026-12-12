@@ -61,11 +61,21 @@ class L1CodeGenEntrypointMixin:
         # A failed attempt is not a fresh instance, including failures during
         # target/trace setup. Public generate() consumes this capability too.
         self._initial_ir_available = False
-        if self._target_triple:
-            self.module.triple = self._target_triple
-        elif sys.platform.startswith("linux") or sys.platform == "win32":
-            from pcc.frontends.python.pipeline_targets import host_target_triple
-            self.module.triple = host_target_triple()
+        if self._target_triple == "unknown-unknown-unknown":
+            raise L1CodegenError("explicit codegen target must be concrete")
+        if (self._target_triple
+                and self.module.triple not in ("", "unknown-unknown-unknown")
+                and self.module.triple != self._target_triple):
+            raise L1CodegenError("codegen owner target conflicts with module target")
+        if not self._target_triple:
+            # Intrinsic lowering and IR emission must observe one target.
+            # Preserve a caller's explicit module target before using the host.
+            target = self.module.triple
+            if target in ("", "unknown-unknown-unknown"):
+                from pcc.frontends.python.pipeline_targets import host_target_triple
+                target = host_target_triple()
+            self._target_triple = target
+        self.module.triple = self._target_triple
         if self._codegen_trace_is_enabled():
             target_module = self.ast_module if module is None else module
             self._codegen_trace_push(
@@ -159,12 +169,10 @@ class L1CodeGenEntrypointMixin:
     ) -> None:
         if not self._codegen_trace_is_enabled():
             return
-        capacity = int(getattr(self, "_codegen_trace_capacity", 0))
+        capacity = int(self._codegen_trace_capacity)
         if capacity <= 0:
             return
-        ring = getattr(self, "_codegen_trace_ring", None)
-        if not isinstance(ring, list):
-            return
+        ring = self._codegen_trace_ring
         trace_next = int(getattr(self, "_codegen_trace_next", 0))
         if trace_next < 0:
             trace_next = 0
@@ -276,12 +284,10 @@ class L1CodeGenEntrypointMixin:
             )
         except Exception:
             pass
-        ring = getattr(self, "_codegen_trace_ring", [])
-        if not isinstance(ring, list):
-            ring = []
+        ring = self._codegen_trace_ring
         if len(ring) == 0:
             return
-        capacity = int(getattr(self, "_codegen_trace_capacity", len(ring)))
+        capacity = int(self._codegen_trace_capacity)
         if capacity <= 0 or len(ring) < capacity:
             ordered = ring
         else:
@@ -381,6 +387,11 @@ class L1CodeGenEntrypointMixin:
             scope_error = scope_function.append_basic_block(self._fresh("value.statement.error"))
             self._try_err_block = scope_error
             self._cpy_operand_cleanup_block = scope_error
+        # A statement lowered without going through _emit_expr for the
+        # failing operation still records its frame at the statement line.
+        previous_error_span = self._error_expr_span
+        if _sp is not None:
+            self._error_expr_span = _sp
         try:
             spill = plan_generator_statement_spills(self, stmt)
             if spill is None:
@@ -394,7 +405,7 @@ class L1CodeGenEntrypointMixin:
                 if lexical_context is not None and lexical_context["next_state"] != lexical_state:
                     raise L1CodegenError("synchronous operand-root statement emitted a suspension")
             else:
-                spills = begin_generator_statement_spills(self, spill[0])
+                spills = begin_generator_statement_spills(self, spill[0], spill[1], spill[2])
                 try:
                     rebuilt = spill[1]
                     if spill[2] is not None:
@@ -407,6 +418,7 @@ class L1CodeGenEntrypointMixin:
             self._codegen_trace_dump(exc)
             raise
         finally:
+            self._error_expr_span = previous_error_span
             if lexical_context is not None:
                 lexical_context["lexical_slot_operands"] = previous_lexical
             self._try_err_block = previous_error
@@ -438,11 +450,20 @@ class L1CodeGenEntrypointMixin:
                 expr_kind,
                 self._codegen_trace_span(expr),
             )
+        # The innermost expression being lowered: a raise emitted for it
+        # without a span of its own (a zero divisor, a failed conversion)
+        # still records its frame at this expression's line.
+        previous_span = self._error_expr_span
+        span = getattr(expr, "span", None)
+        if span is not None:
+            self._error_expr_span = span
         try:
             return ExprDispatchLoweringMixin._emit_expr_impl(self, expr)
         except BaseException as exc:
             self._codegen_trace_dump(exc)
             raise
+        finally:
+            self._error_expr_span = previous_span
 
 
 __all__ = ["L1CodeGenEntrypointMixin"]

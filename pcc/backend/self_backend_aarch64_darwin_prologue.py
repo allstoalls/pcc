@@ -19,14 +19,13 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_fixed_instruction_line,
     emitted_frame_pair_line,
     emitted_move_register_line,
+    emitted_memory_instruction_line,
 )
 from .self_backend_aarch64_darwin_regalloc import (
     allocate_aarch64_block_registers,
-    callee_saved_area_size,
     commit_allocated_scalar_result_indexed,
-    emit_callee_saved_stores,
+    emit_callee_saved_frame,
 )
-from .self_backend_aarch64_darwin_regs import emit_stack_adjust
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_value_slot,
     store_reg_to_slot,
@@ -34,6 +33,7 @@ from .self_backend_aarch64_darwin_slots import (
     store_scalar_reg_to_value_slot_indexed,
     store_value_regs_to_value_slot,
 )
+from .self_backend_aarch64_darwin_regs import emit_add_offset
 from .self_backend_aarch64_darwin_symbols import asm_symbol
 from .self_backend_dynamic_alloca import DYNAMIC_ALLOCA_INTRINSIC
 from .self_backend_ir import (
@@ -79,14 +79,23 @@ def function_uses_darwin_tls(func: ParsedFunction, module_symbols: PreparedModul
     return False
 
 
+# Zeroing stores for frame alignment holes, by width in bytes.
+
+
 def emit_function_prologue(
     func: ParsedFunction,
     module_symbols: PreparedModuleSymbols,
+    *,
+    registers_prepared: bool = False,
+    padding=(),
+    native_events=None,
 ) -> list[str]:
-    # Target-specific preparation belongs immediately before target emission.
-    # The allocator is conservative and leaves every preassigned stack slot in
-    # place, so an unsupported shape remains byte-for-byte on the spill path.
-    allocate_aarch64_block_registers(func)
+    from .definition_linkage import checked_function_definition_linkage
+    linkage = checked_function_definition_linkage(func, module_symbols.target_triple)
+    # Normal emission finalizes registers, physical slots and stackmaps as
+    # one transaction before this prologue. Direct callers retain preparation.
+    if not registers_prepared:
+        allocate_aarch64_block_registers(func)
     # Darwin TLS materialization calls the TLV resolver and temporarily saves
     # LR. Even an otherwise frameless IR leaf therefore needs a protected
     # caller return address in its normal frame. Linux initial-exec TLS does
@@ -101,16 +110,32 @@ def emit_function_prologue(
             and func.name in func.type_context.debug_info.functions):
         func.aarch64_frameless = False
     symbol = asm_symbol(func.name, module_symbols)
-    lines = ["", ".p2align 2"]
-    if func.is_global:
-        lines.append(f".globl {symbol}")
-    lines.append(f"{symbol}:")
+    lines = []
+    if native_events is None:
+        lines.extend(["", ".p2align 2"])
+        if func.is_global:
+            lines.append(f".globl {symbol}")
+        if linkage == "external_odr":
+            lines.append(f".weak_definition {symbol}")
+        lines.append(f"{symbol}:")
+    else:
+        from .self_backend_aarch64_fragments import (
+            EMISSION_DIRECTIVE_P2ALIGN, EMISSION_DIRECTIVE_GLOBAL,
+            EMISSION_DIRECTIVE_WEAK_DEFINITION,
+        )
+        native_events.append_empty()
+        native_events.append_code_directive(EMISSION_DIRECTIVE_P2ALIGN, 2)
+        if func.is_global:
+            native_events.append_code_directive(EMISSION_DIRECTIVE_GLOBAL, symbol=symbol)
+        if linkage == "external_odr":
+            native_events.append_code_directive(EMISSION_DIRECTIVE_WEAK_DEFINITION, symbol=symbol)
+        native_events.append_label(symbol)
     linux = is_aarch64_linux_triple(module_symbols.target_triple)
     func.platform_frame_extra = 192 if linux and func.is_vararg else 0
     if linux and func.name == "_start":
         if len(func.args) != 1 or not func.args[0].type.is_ptr or not func.ret_type.is_void:
             raise ValueError("Linux _start requires void (ptr initial_stack)")
-        lines.append("  mov x0, sp")
+        lines.append(emitted_move_register_line("x0", "sp"))
     if func.platform_frame_extra:
         func.aarch64_frameless = False
     func.aarch64_dynamic_stack = function_uses_dynamic_alloca(func)
@@ -143,16 +168,21 @@ def emit_function_prologue(
                 emitted_move_register_line("x29", "sp"),
             ]
         )
-        total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
-        if total_frame:
-            lines.extend(emit_stack_adjust(-total_frame))
         # Save before any argument is committed into a callee-saved register.
-        lines.extend(emit_callee_saved_stores(func))
+        lines.extend(emit_callee_saved_frame(func, False))
+        # Alignment holes and the odd callee-saved pad stay as they are.
+        # They were cleared for the tracing collectors' conservative stack
+        # scans (a hole could hold an earlier activation's object); the one
+        # collector roots compiled frames by their precise stack maps, and
+        # the conservative stack roots and raw stack capture behind
+        # pcc_thread_conservative_roots_enabled are never enabled
+        # (pcc_thread_enable_conservative_roots has no caller). The clears
+        # ran on every call: about 1000 stores per handler request.
     if func.platform_frame_extra:
         # Preserve incoming variadic registers before normal argument lowering.
         for index in range(8):
-            lines.append(f"  str x{index}, [sp, #{index * 8}]")
-            lines.append(f"  str q{index}, [sp, #{64 + index * 16}]")
+            lines.append(emitted_memory_instruction_line("str", "x" + str(index), "sp", index * 8, explicit_offset=True))
+            lines.append(emitted_memory_instruction_line("str", "q" + str(index), "sp", 64 + index * 16, explicit_offset=True))
     kernel = get_indexed_function_kernel(func)
     if func.indexed_slot_projection and kernel.hidden_sret_slot_id >= 0:
         hidden_slot_id = kernel.hidden_sret_slot_id

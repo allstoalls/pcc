@@ -1,4 +1,4 @@
-"""Host-only negative result; no native program or collector is executed."""
+"""Host-only lowering evidence; no native program or collector is executed."""
 
 import importlib.util
 import os
@@ -94,7 +94,7 @@ def test_text_admission_rejects_unavailable_body(line):
         experiment.function_text(text, "probe")
 
 
-def test_actual_current_lowering_does_not_elide_the_condition_reads():
+def test_exact_type_arm_reads_the_condition_fields_by_slot():
     repo = Path(os.environ.get("PCC_RESEARCH_REPO", ROOT))
     report = experiment.run(repo)
     baseline, proposed, existing = (report["cases"][name] for name in (
@@ -102,15 +102,17 @@ def test_actual_current_lowering_does_not_elide_the_condition_reads():
     ))
     for row in (baseline, proposed, existing):
         assert row["owned_ir_verified"]
-        assert row["flags"]["_strict_no_libpython"]
         assert not row["flags"]["_runtime_port_module"]
         assert not row["flags"]["_freestanding_module"]
     assert baseline["attribute_sites"]["addend"] == baseline["attribute_sites"]["type"] == 1
-    assert proposed["exact_arm_attribute_sites"]["addend"] == 1
-    assert proposed["exact_arm_attribute_sites"]["type"] == 1
-    assert proposed["attribute_sites"]["addend"] == proposed["attribute_sites"]["type"] == 2
+    # The exact-type arm proves a Relocation receiver, so both condition
+    # fields are read by slot; only the fallback arm keeps the by-name read.
+    assert "addend" not in proposed["exact_arm_attribute_sites"]
+    assert "type" not in proposed["exact_arm_attribute_sites"]
+    assert proposed["attribute_sites"]["addend"] == proposed["attribute_sites"]["type"] == 1
+    assert proposed["py_instance_get_field_sites"] == 2
     assert proposed["py_type_builtin_sites"] == 1
-    assert existing["attribute_sites"]["addend"] == existing["attribute_sites"]["type"] == 1
-    # The old helper is not wholly ineffective: its other field projections
-    # still use indexed access. Do not generalize this conditional-read result.
+    # The existing append helper reads every Relocation field by index.
+    assert "addend" not in existing["attribute_sites"]
+    assert "type" not in existing["attribute_sites"]
     assert existing["py_instance_get_field_sites"] > 0

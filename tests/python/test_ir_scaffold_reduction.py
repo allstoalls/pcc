@@ -67,6 +67,19 @@ _LAYER1_SHAPED = textwrap.dedent(
 )
 
 
+# OFF mode: the same class receives its builder from the caller. A program
+# outside the pcc tree cannot import the compiler's pcc.ir.compat, which it
+# does not contain.
+_LAYER1_SHAPED_OFF = _LAYER1_SHAPED.replace(
+    "from pcc.ir.compat import ir\n", "",
+).replace(
+    "def __init__(self):", "def __init__(self, builder):",
+).replace(
+    "self.builder = ir.IRBuilder()", "self.builder = builder",
+)
+assert "ir." not in _LAYER1_SHAPED_OFF
+
+
 def _count_py_cpy_calls(ir_text: str) -> int:
     return len(re.findall(r"\bcall [^\n]*@py_cpy_", ir_text))
 
@@ -81,7 +94,7 @@ def test_layer1_shaped_on_reduces_fallbacks():
     libpython fallback for these specific scaffolded patterns — is
     still useful as a regression guard.
     """
-    ir_off = _compile_to_ll(_LAYER1_SHAPED, "shape_off", mode="off")
+    ir_off = _compile_to_ll(_LAYER1_SHAPED_OFF, "shape_off", mode="off")
     ir_on = _compile_to_ll(_LAYER1_SHAPED, "shape_on", mode="on")
     n_off = _count_py_cpy_calls(ir_off)
     n_on = _count_py_cpy_calls(ir_on)
@@ -121,9 +134,15 @@ def test_layer1_shaped_off_still_uses_py_cpy_for_those_patterns():
     dispatch closed the gap on the OFF side too, which is the desired
     direction. Keep the test (so future regressions that re-introduce
     OFF-side fallback on this exact source still trip a noisy gate)
-    but flip the polarity: OFF must stay at zero now."""
+    but flip the polarity: OFF must stay at zero now. Without the scaffold
+    the pcc.ir.compat import itself is rejected: the compiled program does
+    not contain the compiler's modules."""
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    with pytest.raises(L1CodegenError, match="PCC-PY-IMPORT-COMPILER-MODULE"):
+        _compile_to_ll(_LAYER1_SHAPED, "shape_off_import", mode="off")
     ir_off = _compile_to_ll(
-        _LAYER1_SHAPED, "shape_off_guard", mode="off",
+        _LAYER1_SHAPED_OFF, "shape_off_guard", mode="off",
     )
     n_off = _count_py_cpy_calls(ir_off)
     assert n_off == 0, (

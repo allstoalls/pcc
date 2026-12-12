@@ -10,10 +10,9 @@ from pcc.frontends.python.type_infer import infer_module
 from tests.owned_ir_validation import verify_ir_text
 
 
-def _emit(source, strict=True):
+def _emit(source):
     module = infer_module(parse_and_lift(source, "owned_open.py", "owned_open"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = strict
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     verify_ir_text(text)
@@ -48,13 +47,9 @@ def _owned_open_call(body):
         assert len(loads) == 1, argument
         slot = loads[0].group("slot")
         roots.append(slot)
-        aliases = [slot] + re.findall(
-            r"(?m)^\s*(%[^ ]+) = bitcast ptr " + re.escape(slot) + r" to ptr$", prefix,
-        )
-        assert any(re.search(
-            r"@pcc_gc_foreign_lease_acquire\(ptr " + re.escape(alias) + r"\)", prefix,
-        ) for alias in aliases), slot
     assert len(set(roots)) == 5
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "@pcc_gc_foreign_lease_acquire(" not in prefix
     # The returned owner must be published before any potentially parking
     # operation, including a lease, TLS inspection or operand retirement.
     published = re.match(
@@ -128,8 +123,12 @@ def test_open_publishes_before_leases_tls_or_operand_disposal():
     mode = _assert_producer_feeds_slot(body, "mode_value", roots[1])
     assert path < mode < call.start()
     assert output not in roots
-    assert "@pcc_gc_foreign_lease_acquire(" in body
-    assert "@py_tls_exc_swap_slot(" in body
+    assert "@pcc_gc_foreign_lease_acquire(" not in body
+    # The error edge preserves the pending exception across operand
+    # disposal: inline TLS swaps, or the runtime cleanup helpers that swap
+    # it themselves (one or two roots).
+    assert ("@py_tls_exc_swap_slot(" in body
+            or re.search(r"@py_cleanup_\w+_preserving_exception\(", body))
 
 
 @pytest.mark.parametrize("exit_stmt", ("return source.read()", "raise ValueError('bad')", "source = None\n        return b'ok'"))
@@ -150,10 +149,9 @@ def test_known_builtin_open_mutation_is_explicitly_unsupported():
               "def read_file(path):\n    return builtins.open(path)\n")
 
 
-@pytest.mark.parametrize("strict", (False, True))
-def test_open_encoding_operand_uses_owned_options_dispatch(strict):
+def test_open_encoding_operand_uses_owned_options_dispatch():
     text = _emit("import builtins\ndef read_file(path, encoding):\n"
-        "    return builtins.open(path, 'r', encoding=encoding)\n", strict=strict)
+        "    return builtins.open(path, 'r', encoding=encoding)\n")
     body = _body(text)
     _owned_open_call(body)
 

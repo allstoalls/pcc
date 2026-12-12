@@ -7,6 +7,7 @@ import pytest
 from pcc.backend import BackendUnavailable
 from pcc.backend import self_backend_aarch64_darwin_calls as calls
 from pcc.backend import self_backend_aarch64_darwin_mem as memory
+from pcc.backend.arm64_encode import EMITTED_INSTRUCTION_SCALAR
 from pcc.backend.self_backend_aarch64_darwin_abi import aggregate_returned_indirect
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_prepare import prepare_module_for_target
@@ -166,12 +167,12 @@ def test_indexed_call_target_decision_is_not_retained_between_calls():
 def test_indexed_call_preserves_linux_stack_alignment():
     linux = _emit(_source(_TARGETS[0], "stack-align"), indexed=True)
     darwin = _emit(_source(_TARGETS[2], "stack-align"), indexed=True)
-    # After a single stack i64, the 16-byte-aligned aggregate starts at 16 on
-    # Linux, not at Darwin's compact offset 8; the final i64 follows it.
+    # Both platforms retain an aggregate's natural 16-byte stack alignment.
+    # Darwin's compact scalar slots do not waive alignment of the next value.
     assert "  sub sp, sp, #48" in linux
     assert "  add x14, sp, #32" in linux
-    assert "  sub sp, sp, #32" in darwin
-    assert "  add x14, sp, #24" in darwin
+    assert "  sub sp, sp, #48" in darwin
+    assert "  add x14, sp, #32" in darwin
 
 
 @pytest.mark.parametrize("target", (_TARGETS[0], _TARGETS[2]))
@@ -196,3 +197,102 @@ def test_call_target_reuse_matches_assembly_and_native_sections(target, shape):
     # Complete sections include instruction words, symbols, relocations and
     # stackmaps, not merely the human-readable call spelling.
     assert transport.assemble_sections() == assemble_file(assembly)
+
+
+def _stack_layout_source(target, types, fixed_count=None):
+    values = ["0.000000e+00" if ty in ("float", "double") else
+              "null" if ty == "ptr" else "zeroinitializer" if ty.startswith(("{", "[")) else "1"
+              for ty in types]
+    signature = ", ".join(types if fixed_count is None else types[:fixed_count] + ["..."])
+    actuals = ", ".join(ty + " " + value for ty, value in zip(types, values))
+    callee = "void @sink" if fixed_count is None else "void (" + signature + ") @sink"
+    return ('target triple = "' + target + '"\ndeclare void @sink(' + signature + ')\n'
+            + 'define void @caller() {\nentry:\n  call ' + callee + '(' + actuals + ')\n'
+            + '  ret void\n}\n')
+
+
+def _stack_address_offsets(output, *, capture):
+    if not capture:
+        return [int(line.split("#")[1]) for line in output
+                if line.startswith("  add x14, sp, #")]
+    # Direct mode returns placeholders in the line stream. Inspect its packed
+    # instruction records instead: ADD X14, SP, #imm12 has imm12 in bits 21:10.
+    # Retain the opcode, width, shift and register fields when selecting words.
+    _lines, records, _symbols = output
+    assert len(records) % 4 == 0
+    offsets = []
+    for index in range(0, len(records), 4):
+        word, family, fixup, symbol = records[index:index + 4]
+        if word & 0xFFC003FF == 0x910003EE:
+            assert (family, fixup, symbol) == (EMITTED_INSTRUCTION_SCALAR, 0, -1)
+            offsets.append((word >> 10) & 0xFFF)
+    return offsets
+
+
+def test_stack_address_offsets_read_words_not_placeholder_text():
+    # Fixed ISA words keep the probe independent of the producer being checked.
+    words = [
+        0x910013EE,  # add x14, sp, #4
+        0x910023EE,  # add x14, sp, #8
+        0x910033EE,  # add x14, sp, #12
+        0xD10023EE,  # sub x14, sp, #8
+        0x110023EE,  # add w14, wsp, #8
+        0x914023EE,  # add x14, sp, #8, lsl #12
+        0x910023ED,  # add x13, sp, #8
+        0x910023CE,  # add x14, x30, #8
+    ]
+    records = [field for word in words
+               for field in (word, EMITTED_INSTRUCTION_SCALAR, 0, -1)]
+    lines = [memory.DIRECT_INSTRUCTION_PLACEHOLDER] * len(words)
+    actual = (lines, records, [])
+    assert _stack_address_offsets(actual, capture=True) == [4, 8, 12]
+    # A changed word must change the observed layout even though all text is
+    # unchanged. The fixed-layout test below would reject this scalar sequence.
+    records[0] = 0x910023EE
+    assert _stack_address_offsets(actual, capture=True) == [8, 8, 12]
+
+
+@pytest.mark.parametrize("metadata", [
+    (0, 0, -1),
+    (EMITTED_INSTRUCTION_SCALAR, 1, -1),
+    (EMITTED_INSTRUCTION_SCALAR, 0, 0),
+])
+def test_stack_address_offsets_reject_non_scalar_or_relocated_records(metadata):
+    actual = ([memory.DIRECT_INSTRUCTION_PLACEHOLDER], [0x910013EE, *metadata], [])
+    with pytest.raises(AssertionError):
+        _stack_address_offsets(actual, capture=True)
+
+
+@pytest.mark.parametrize("target", (_TARGETS[0], _TARGETS[2]))
+@pytest.mark.parametrize("capture", (False, True), ids=("assembly", "records"))
+@pytest.mark.parametrize("types,offsets", [
+    (["float"] * 12, ([0, 8, 16, 24], [0, 4, 8, 12])),
+    (["i64"] * 8 + ["float"] * 8 + ["i8", "i16", "float", "double", "i32", "ptr"],
+     ([0, 8, 16, 24, 32, 40], [0, 2, 4, 8, 16, 24])),
+    (["float"] * 9 + ["{float, float, float}", "float"],
+     ([0, 8, 24], [0, 4, 16])),
+    (["i64"] * 8 + ["i8", "{i8, i8, i8}", "i32", "{i64, i64, i64}"],
+     ([0, 8, 16, 24], [0, 8, 16, 24])),
+])
+def test_fixed_stack_layout_matches_both_emitters(target, capture, types, offsets):
+    source = _stack_layout_source(target, types)
+    actual = _emit(source, indexed=True, capture=capture)
+    assert actual == _emit(source, indexed=False, capture=capture)
+    actual_offsets = _stack_address_offsets(actual, capture=capture)
+    expected = offsets[0 if target == _TARGETS[0] else 1]
+    for offset in expected[1:]:
+        assert offset in actual_offsets
+    if all(not ty.startswith(("{", "[")) for ty in types):
+        assert actual_offsets == expected[1:]
+
+
+@pytest.mark.parametrize("fixed_count,vararg_offset", [(9, 8), (10, 8), (11, 16)])
+@pytest.mark.parametrize("indexed", (False, True))
+def test_darwin_call_aligns_varargs_after_compact_fixed_tail(fixed_count, vararg_offset, indexed):
+    # Named i32 values beyond x7 are packed; unnamed values keep 8-byte slots.
+    source = _stack_layout_source(_TARGETS[2], ["i32"] * fixed_count + ["i64", "i64"], fixed_count)
+    lines = _emit(source, indexed=indexed)
+    for offset in (vararg_offset, vararg_offset + 8):
+        assert "  add x14, sp, #" + str(offset) in lines
+    if fixed_count >= 10:
+        assert "  add x14, sp, #4" in lines

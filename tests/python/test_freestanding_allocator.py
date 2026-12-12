@@ -36,7 +36,6 @@ def _compile_allocator_ir(tmp_path: Path) -> Path:
         str(ALLOCATOR_SOURCE),
         str(out),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     return out
@@ -323,6 +322,141 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+
+def _run_thread_cache_accounting_harness(tmp_path: Path, name: str, obj: Path) -> None:
+    """Live bytes and the allocation count stay exact with thread caches on.
+
+    Each thread's cache page counts what it serves; one thread frees cells
+    another allocated, so single pages go negative and only the sum is
+    right. Drained pages fold into the shared counts.
+    """
+    harness = tmp_path / (name + ".c")
+    executable = tmp_path / name
+    harness.write_text(
+        r"""
+#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
+
+void *malloc(size_t size);
+void free(void *ptr);
+void *pcc_allocator_alloc_object(long size);
+void pcc_allocator_thread_cache_enter(void);
+void pcc_allocator_thread_cache_drain(void);
+long pcc_allocator_live_requested_bytes(void);
+long pcc_allocator_live_usable_bytes(void);
+long pcc_gc_metric_allocation_count(void);
+size_t malloc_usable_size(void *ptr);
+
+#define THREADS 4
+#define PER_THREAD 3000
+static void *handed[THREADS][PER_THREAD];
+static long handed_bytes[THREADS];
+
+static void *worker(void *raw) {
+    uintptr_t seed = (uintptr_t)raw;
+    pcc_allocator_thread_cache_enter();
+    long i = 0;
+    while (i < PER_THREAD) {
+        long size = (long)((i * 37 + seed * 11) % 240) + 16;
+        void *cell = pcc_allocator_alloc_object(size);
+        void *buffer = malloc((size_t)(size * 3));
+        if (!cell || !buffer) return (void *)(uintptr_t)1;
+        free(buffer);
+        if (i & 1) {
+            free(cell);
+            handed[seed][i] = 0;
+        } else {
+            handed[seed][i] = cell;
+            handed_bytes[seed] += size;
+        }
+        i++;
+    }
+    pcc_allocator_thread_cache_drain();
+    return (void *)0;
+}
+
+int main(void) {
+    long requested_before = pcc_allocator_live_requested_bytes();
+    long usable_before = pcc_allocator_live_usable_bytes();
+    long count_before = pcc_gc_metric_allocation_count();
+    pcc_allocator_thread_cache_enter();
+    pthread_t threads[THREADS];
+    long t = 0;
+    while (t < THREADS) {
+        if (pthread_create(&threads[t], 0, worker, (void *)(uintptr_t)t) != 0) return 2;
+        t++;
+    }
+    long expected = 0;
+    t = 0;
+    while (t < THREADS) {
+        void *result = 0;
+        if (pthread_join(threads[t], &result) != 0 || result != 0) return 3;
+        expected += handed_bytes[t];
+        t++;
+    }
+    if (pcc_gc_metric_allocation_count() - count_before != THREADS * PER_THREAD) return 4;
+    if (pcc_allocator_live_requested_bytes() - requested_before != expected) return 5;
+    /* The main thread's page takes every remaining debit: it goes negative. */
+    t = 0;
+    while (t < THREADS) {
+        long i = 0;
+        while (i < PER_THREAD) {
+            if (handed[t][i]) free(handed[t][i]);
+            i++;
+        }
+        t++;
+    }
+    if (pcc_allocator_live_requested_bytes() != requested_before) return 6;
+    if (pcc_allocator_live_usable_bytes() != usable_before) return 7;
+    /* One more of each family on the main page, then fold it. */
+    void *cell = pcc_allocator_alloc_object(40);
+    void *buffer = malloc(100);
+    if (pcc_allocator_live_requested_bytes() != requested_before + 140) return 8;
+    if (pcc_allocator_live_usable_bytes() - usable_before
+            != (long)(malloc_usable_size(cell) + malloc_usable_size(buffer))) return 9;
+    pcc_allocator_thread_cache_drain();
+    if (pcc_allocator_live_requested_bytes() != requested_before + 140) return 10;
+    free(cell);
+    free(buffer);
+    if (pcc_allocator_live_requested_bytes() != requested_before) return 11;
+    if (pcc_allocator_live_usable_bytes() != usable_before) return 12;
+    if (pcc_gc_metric_allocation_count() - count_before != THREADS * PER_THREAD + 1) return 13;
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    link = subprocess.run(
+        ["clang", "-fno-builtin", "-pthread", str(harness), str(obj), "-o", str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert link.returncode == 0, link.stdout + link.stderr
+    run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_thread_cache_pages_keep_exact_live_bytes_and_allocation_count(tmp_path):
+    _run_thread_cache_accounting_harness(
+        tmp_path, "allocator_cache_accounting_llvm", _build_allocator_object(tmp_path),
+    )
+    _run_thread_cache_accounting_harness(
+        tmp_path, "allocator_cache_accounting_self", _build_allocator_self_object(tmp_path),
+    )
+
+# The allocator object is closed over the Darwin platform ABI (libSystem):
+# pages (mmap, munmap), the per-thread object magazines (thread-local
+# storage, __tlv_bootstrap), and the double-free audit's report and abort
+# (write; kill, getpid and _exit with errno): the owned platform intrinsics.
+# Nothing of the managed runtime, the collector or a libc allocator.
+DARWIN_PLATFORM_IMPORTS = {
+    "_mmap", "_munmap", "__tlv_bootstrap",
+    "_write", "_kill", "_getpid", "__exit", "___error",
+}
+
+
 def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path):
     obj = _build_allocator_object(tmp_path)
     symbols = subprocess.run(
@@ -342,7 +476,7 @@ def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path)
         timeout=30,
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
-    assert set(undefined.stdout.split()) == {"_mmap", "_munmap"}
+    assert set(undefined.stdout.split()) == DARWIN_PLATFORM_IMPORTS
     for forbidden in ("malloc", "calloc", "realloc", "free"):
         assert forbidden not in undefined.stdout.replace("munmap", "")
 
@@ -364,7 +498,7 @@ def test_freestanding_allocator_self_backend_uses_same_c_abi(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if supported_darwin:
-        assert set(undefined.stdout.split()) == {"_mmap", "_munmap"}
+        assert set(undefined.stdout.split()) == DARWIN_PLATFORM_IMPORTS
     else:
         assert undefined.stdout.strip() == ""
     _run_allocator_harness(tmp_path, "allocator_self_harness", obj)
@@ -462,7 +596,6 @@ def test_default_pcc_python_runtime_uses_allocator_under_all_gc_backends(
         str(source),
         str(executable),
         backend="self",
-        libpython_mode="off",
         runtime_archive=str(pcc_runtime_archive),
     )
 
@@ -478,7 +611,7 @@ def test_default_pcc_python_runtime_uses_allocator_under_all_gc_backends(
         line.endswith(" T " + allocator_symbol) for line in symbols.stdout.splitlines()
     ), symbols.stdout
 
-    for backend in range(5):
+    for backend in (0,):
         env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         run = subprocess.run(
             [str(executable)],

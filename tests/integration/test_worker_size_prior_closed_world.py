@@ -12,6 +12,7 @@ import time
 import pytest
 
 from tests.strict_exception_oracle import require_no_notimplemented_stub
+from tests.x87_static_table_oracle import require_x87_static_tables
 from tests.tar_attribute_strict_oracle import (
     TAR_COMPILER_MODULES, CONSTANT_ONLY_MODULE, require_tar_attribute_module,
 )
@@ -160,6 +161,16 @@ def _record_closed_world_progress(path, receipt, started, phase, state, module="
     _publish_closed_world_receipt(path, receipt)
 
 
+def _record_bundle_progress(path, receipt, started, module, phase, state):
+    # Only the latest section cursor is needed for a killed process. Keep the
+    # receipt bounded even when the closure contains hundreds of modules.
+    assert re.fullmatch(r"[A-Za-z_][\w.]*", module) and len(module) <= 160
+    assert phase in ("parse", "verify") and state in ("started", "complete")
+    receipt["bundle_progress"] = {"module": module, "phase": phase,
+                                  "state": state, "elapsed_s": time.monotonic() - started}
+    _publish_closed_world_receipt(path, receipt)
+
+
 def require_definition(text, symbol, *, bodies=None):
     pattern = (r'^define[^\n]*@"?' + re.escape(symbol)
                + r'"?\([^\n]*\)[^\n]*\{\n(?P<body>.*?)^\}')
@@ -172,7 +183,7 @@ def require_definition(text, symbol, *, bodies=None):
     body = matches[0].group("body")
     assert not re.search(r"^define\b", body, re.M), (symbol, "cross-function match")
     assert "strict.nolib" not in body and "@py_cpy_" not in body and '@"py_cpy_' not in body
-    require_no_notimplemented_stub(body, symbol)
+    require_no_notimplemented_stub(body, symbol, section=text)
     assert re.search(r"\bcall\b", body), (symbol, "empty/return-only replacement")
 
 
@@ -220,7 +231,7 @@ def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch)
     from pcc.frontends.python.pipeline import compile_python_multi
     from pcc.frontends.python.pipeline_targets import host_target_triple
     from pcc.tools.runtime_archive_provenance import codegen_checksum
-    from tests.owned_ir_validation import verify_ir_text
+    from tests.owned_ir_validation import verify_ir_text, verify_ir_bundle
 
     root = Path(__file__).resolve().parents[2]
     sources = [root / (name.replace(".", "/") + ".py") for name in MODULES]
@@ -253,7 +264,7 @@ def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch)
         compile_python_multi(
             [str(path) for path in sources], str(output), module_names=list(MODULES),
             entry_module=MODULES[0], emit_llvm_only=True, target_triple=target,
-            libpython_mode="off", ir_scaffold_mode="on", backend="self",
+            ir_scaffold_mode="on", backend="self",
             recursive_stdlib=False, profile=compile_profile,
         )
         receipt["compile_profile"] = _bounded_compile_profile(compile_profile, complete=True)
@@ -272,16 +283,15 @@ def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch)
         assert "pcc.frontends.python.worker_resource_host_recovery" not in names
         assert "pcc.frontends.python.worker_process_host_pool" not in names
         assert "pcc.frontends.python.worker_resource_host_rss" not in names
-        whole = verify_ir_text(
-            text, progress=lambda phase, state: _record_closed_world_progress(
-                receipt_path, receipt, started,
-                {"parse": "whole-parse", "verify": "whole-verify-parsed"}[phase], state,
-            ),
+        verified_names, definitions = verify_ir_bundle(
+            text, target=target,
+            progress=lambda module, phase, state: _record_bundle_progress(
+                receipt_path, receipt, started, module, phase, state),
         )
-        assert Counter(function.name for function in whole.functions) == Counter(DEFINITION.findall(text))
+        assert verified_names == tuple(names)
+        assert definitions == Counter(DEFINITION.findall(text))
         receipt["closure_modules"] = names
-        receipt["closure_definitions"] = len(whole.functions)
-        del whole
+        receipt["closure_definitions"] = sum(definitions.values())
         sections = {match.group(1): text[match.end():markers[index + 1].start()
                     if index + 1 < len(markers) else len(text)]
                     for index, match in enumerate(markers) if match.group(1) in MODULES}
@@ -342,7 +352,7 @@ def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch)
                                      section, re.M), symbol
                     assert symbol in initialization, symbol
                 assert len(re.findall(r'\bcall\b[^\n]*@"?py_dict_new(?:_presized)?"?\(', initialization)) >= 2
-                assert len(re.findall(r'\bcall\b[^\n]*@"?py_bytes_new"?\(', initialization)) >= 16
+                require_x87_static_tables(source.read_text(), section, initialization)
                 assert re.search(r'\bcall\b[^\n]*@"?py_module_attr_set"?\(', initialization)
                 del matches, initialization
             for symbol in required:

@@ -3,23 +3,22 @@ import re
 
 import pytest
 
-from tests.python.test_foreign_address_leases import Model, _mode_setter
+from tests.python.test_foreign_address_leases import Model
 from tests.python.test_slot_call_operand_roots import _calls, _emit, _probe_function
 from tests.python.test_explicit_machine_arithmetic_boundaries import _run_native_all_gc
 
 
-def test_append_reuses_stable_parameter_roots_and_keeps_address_leases():
+def test_append_reuses_stable_parameter_roots_without_address_leases():
     body = _probe_function(_emit("def probe(value, item):\n    value.append(item)\n"))
-    leases = _calls(body, "pcc_gc_borrowed_lease_acquire")
-    # Type guard and generic getattr still need a receiver address lease.
-    # The exact-list runtime helper consumes authoritative slot addresses,
-    # so it protects/reloads both inputs itself instead of leasing raw args.
-    assert len(leases) == 2
-    assert all("value.addr" in call for call in leases)
-    assert not any("item.addr" in call for call in leases)
+    # One collector: the generic getattr takes no receiver address lease
+    # (item 2 (d)). The exact-list type guard reads the tag at once through
+    # one borrowed load (no gate runs before it finishes), and the exact-list
+    # runtime helper consumes authoritative slot addresses.
+    assert not _calls(body, "pcc_gc_borrowed_lease_acquire")
+    assert _calls(body, "pcc_gc_load_borrowed_ptr") and _calls(body, "py_obj_type_tag")
     assert re.search(r"@py_list_append_from_slots\(ptr %value.addr[^,]*, "
                      r"ptr %item.addr[^,]*, i64 3\)", body)
-    assert _calls(body, "pcc_gc_foreign_lease_release")
+    assert not _calls(body, "pcc_gc_foreign_lease_release")
     assert "list.append.receiver.operand" not in body
     assert "list.append.item.operand" not in body
     for call in _calls(body, "pcc_gc_store_root"):
@@ -35,41 +34,6 @@ def test_rebound_global_and_cell_receivers_keep_independent_owners(source):
     body = _probe_function(_emit(source))
     leases = _calls(body, "pcc_gc_borrowed_lease_acquire")
     assert not any("value.addr" in call or "shared" in call for call in leases)
-
-
-@pytest.mark.parametrize("backend", range(5))
-def test_borrowed_lease_preserves_owner_counts_and_blocks_mode_reset(backend):
-    model = Model(backend)
-    slot = model.object(flags=262144)
-    model.store(1000, 0, 7)
-    token = model.ns["pcc_gc_borrowed_lease_acquire"](slot)
-    assert token == 1 and model.count() == 1 and model.active() == 1
-    assert model.load(1000, 0) == 7
-    assert _mode_setter(model)((backend + 1) % 5) == -1
-    assert model.release(slot, token) == 0
-    assert model.count() == 0 and model.active() == 0 and model.load(1000, 0) == 7
-
-
-@pytest.mark.parametrize("backend", (3, 4))
-def test_borrowed_lease_reloads_after_parking_without_transferring_ownership(backend):
-    model = Model(backend)
-    slot = model.object(1000, flags=262144)
-    model.object(2000, flags=262144)
-    model.store(1000, 0, 5)
-    model.store(2000, 0, 9)
-    model.store(3000, 8, 2000)
-    def parked():
-        model.ns["pcc_gc_forwarding_index_find"] = lambda value: 3000 if value == 1000 else 0
-    model.on_lock = parked
-    # The owning resolver can transfer counts; a borrowed input cannot use it.
-    original = model.ns["pcc_gc_resolve_root_slot_unlocked"]
-    model.ns["pcc_gc_resolve_root_slot_unlocked"] = lambda *args: (_ for _ in ()).throw(AssertionError("owning resolver"))
-    token = model.ns["pcc_gc_borrowed_lease_acquire"](slot)
-    assert token == 1 and model.load(slot, 0) == 2000
-    assert model.count(1000) == 0 and model.count(2000) == 1
-    assert model.load(1000, 0) == 5 and model.load(2000, 0) == 9
-    model.ns["pcc_gc_resolve_root_slot_unlocked"] = original
-    assert model.release(slot, token) == 0 and model.active() == 0
 
 
 PROGRAM = r'''import gc

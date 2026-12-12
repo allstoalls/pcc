@@ -57,9 +57,12 @@ def test_algebra_publishes_into_caller_sink(method, annotation, site):
         assert 'set.call.result.operand' not in function
         assert 'set.call.current' in function
     else:
-        assert '@pcc_gc_take_pinned_slot(' in function
+        assert '@pcc_gc_take_slot(' in function
     if not annotation:
-        assert 'set.call.generic.status' in function
+        # A non-set receiver loads its method (no bound method for one call).
+        assert re.search(r'call ptr[^\n]*@py_obj_load_method\(', function)
+        assert re.search(r'call ptr[^\n]*@py_obj_call_loaded_method\(', function)
+        assert 'set.call.generic.has.self' in function
     if method == 'update' and not annotation:
         assert re.search(r'call i64[^\n]*@py_dict_update_slots\(', function)
         assert not re.search(r'call void[^\n]*@py_dict_update\(', function)
@@ -205,8 +208,9 @@ def test_shared_update_semantics_owned_ir():
     function = _function(text, 'user_binding_call_update')
     assert '@py_dict_update_slots(' in function
     assert '@py_set_call_method_slots(' in function
-    assert '@py_obj_call_slots(' in function
-    assert 'set.call.generic.status' in function
+    assert '@py_obj_load_method(' in function
+    assert '@py_obj_call_loaded_method(' in function
+    assert 'set.call.generic.has.self' in function
     assert 'set.call.current' in function
 
 

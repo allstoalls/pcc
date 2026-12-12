@@ -445,8 +445,10 @@ def _fake_result(result_path, object_path, status="off"):
 
 
 def _mock_emit(tmp_path, texts, *, native=True, split=False, threshold=2_000_000,
-               hits=(), split_dispatch=None, calls=None, pool_options=None, invalid_result=False):
+               hits=(), split_dispatch=None, calls=None, pool_options=None, invalid_result=False,
+               weighted_calls=None):
     calls = [] if calls is None else calls
+    weighted_calls = [] if weighted_calls is None else weighted_calls
 
     def dispatch(commands, max_parallel):
         calls.append((list(commands), max_parallel, [
@@ -457,6 +459,10 @@ def _mock_emit(tmp_path, texts, *, native=True, split=False, threshold=2_000_000
                 for _input_path, result_path, object_path, _cc in _manifest_items(command):
                     _fake_result(result_path, object_path)
 
+    def weighted_dispatch(commands, reservations, max_parallel, undeclared_budget_bytes):
+        weighted_calls.append((list(reservations), max_parallel, undeclared_budget_bytes))
+        dispatch(commands, max_parallel)
+
     def pool(prefix, items, cc, directory, label, jobs, fresh, **kwargs):
         if pool_options is not None:
             pool_options.append((label, dict(kwargs)))
@@ -464,7 +470,8 @@ def _mock_emit(tmp_path, texts, *, native=True, split=False, threshold=2_000_000
             prefix, items, cc, directory, label, jobs,
             batch_max_items=1 if fresh else 2, manifest_version=MANIFEST_VERSION,
             worker_arg="--mock-emit-worker", small_int_decimal=str,
-            shell_quote_arg=shlex.quote, run_worker_commands=dispatch, **kwargs,
+            shell_quote_arg=shlex.quote, run_worker_commands=dispatch,
+            run_weighted_worker_commands=weighted_dispatch, **kwargs,
         )
 
     def cache_plan(items, *_args):
@@ -502,23 +509,26 @@ def test_small_phase_sizes_count_only_misses_without_reordering(tmp_path, monkey
     for flag in ("0", "1"):
         monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", flag)
         calls, options = [], []
-        result = _mock_emit(tmp_path, texts, native=False, hits=(1,), calls=calls, pool_options=options)
+        # Native workers keep the count-packed small lane; host workers use
+        # the one weighted lane (test_host_emit_runs_one_weighted_lane...).
+        result = _mock_emit(tmp_path, texts, native=True, hits=(1,), calls=calls, pool_options=options)
         assert len(result) == 5
         assert options[0][0] == "small" and "item_bytes" not in options[0][1]
         assert options[0][1]["diagnostic_input_size_total"] == (14 if flag == "1" else -1)
         runs.append(calls)
     assert runs[0] == runs[1]
     records = sink.records()
+    # Native workers take one item per process, in input order.
     assert [(r["input_count"], r["command_count"], r["scheduler_input_size_total"],
              r["scheduler_input_size_max"], r["requested_jobs"]) for r in records] == [
-        ("4", "2", "14", "8", "2"), ("4", "2", "14", "8", "2"),
+        ("4", "4", "14", "8", "4"), ("4", "4", "14", "8", "4"),
     ]
     # The non-ASCII source uses the existing len(text) scheduler weight.
     assert sum(len(text.encode("utf-8")) for i, text in enumerate(texts) if i != 1) == 17
     commands = runs[1][0][0]
     assert [[Path(row[0]).name for row in _manifest_items(command)] for command in commands] == [
-        ["self_backend_module_0.ll", "self_backend_module_2.ll"],
-        ["self_backend_module_3.ll", "self_backend_module_4.ll"],
+        ["self_backend_module_0.ll"], ["self_backend_module_2.ll"],
+        ["self_backend_module_3.ll"], ["self_backend_module_4.ll"],
     ]
 
 
@@ -541,15 +551,48 @@ def test_actual_emit_lane_order_and_sizes_are_unchanged(tmp_path, monkeypatch, n
          ("medium", "1", "1", "1000001", "1000001", "1"),
          ("small", "1", "1", "1", "1", "1")]
         if native else
-        [("huge", "1", "1", "4000001", "4000001", "1"),
-         ("medium", "2", "1", "3000002", "2000001", "1"),
-         ("small", "1", "1", "1", "1", "1")]
+        [("host", "4", "2", "7000004", "4000001", "2")]
     )
     assert [tuple(r[key] for key in (
         "lane", "input_count", "command_count", "scheduler_input_size_total",
         "scheduler_input_size_max", "requested_jobs",
     )) for r in sink.records()[::2]] == expected
-    assert [r["event"] for r in sink.records()] == ["START", "END"] * 3
+    assert [r["event"] for r in sink.records()] == ["START", "END"] * len(expected)
+
+
+def test_host_emit_runs_one_weighted_lane_in_descending_bytes(tmp_path, monkeypatch):
+    """Host CPython emit workers no longer run huge, medium and small lanes
+    back to back.  Each lane barrier idled the other cores, and the huge lane
+    ran two workers, a width calibrated for compiled workers at ~1.3 GB per
+    input MB.  A host worker peaks near 64 MiB + 48 bytes per input byte, so
+    one lane admits every batch by that reservation, largest batch first."""
+    monkeypatch.delenv("PCC_SELF_BACKEND_JOBS", raising=False)
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "0")
+    texts = ["m" * 1_000_001, "h" * 4_000_001, "s", "n" * 2_000_001, "t" * 10]
+    calls, weighted, options = [], [], []
+    assert len(_mock_emit(tmp_path, texts, native=False, calls=calls,
+                          weighted_calls=weighted, pool_options=options)) == 5
+    assert [label for label, _kwargs in options] == ["host"]
+    assert options[0][1]["item_bytes"] is not None
+    assert len(calls) == 1 and len(weighted) == 1
+    commands, max_parallel, _manifests = calls[0]
+    # jobs_for_input_sizes is 4 in this model and there are 3 batches.
+    assert max_parallel == 3
+    batches = [[Path(row[0]).name for row in _manifest_items(command)] for command in commands]
+    assert batches == [
+        ["self_backend_module_1.ll"],
+        ["self_backend_module_3.ll", "self_backend_module_2.ll"],
+        ["self_backend_module_0.ll", "self_backend_module_4.ll"],
+    ]
+    reservations, weighted_parallel, undeclared = weighted[0]
+    assert weighted_parallel == 3
+    assert reservations == [
+        emit.HOST_EMIT_WORKER_BASE_BYTES + emit.HOST_EMIT_WORKER_BYTES_PER_INPUT_BYTE * peak
+        for peak in (4_000_001, 2_000_001, 1_000_001)
+    ]
+    assert emit.HOST_EMIT_WORKER_BASE_BYTES == 67108864
+    assert emit.HOST_EMIT_WORKER_BYTES_PER_INPUT_BYTE == 48
+    assert undeclared == emit.HOST_EMIT_UNDECLARED_BUDGET_BYTES == 4294967296
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -637,3 +680,37 @@ def test_pipeline_wrapper_forwards_only_diagnostic_small_sizes(monkeypatch):
     assert kwargs["item_bytes"] is None
     assert kwargs["diagnostic_input_size_total"] == 13
     assert kwargs["diagnostic_input_size_max"] == 8
+    assert kwargs["run_weighted_worker_commands"] is (
+        pipeline._run_python_frontend_weighted_worker_commands
+    )
+    assert pipeline._run_python_frontend_weighted_worker_commands is (
+        pipeline._pipeline_frontend_workers.run_weighted_worker_commands
+    )
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_weighted_worker_commands_take_the_declared_child_budget(monkeypatch, declared):
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+    from pcc.frontends.python import worker_process_pool
+
+    observed = []
+
+    def weighted(commands, reservations, width, budget):
+        observed.append((list(commands), list(reservations), width, budget))
+
+    monkeypatch.setattr(worker_process_pool, "run_weighted_worker_processes", weighted)
+    monkeypatch.setattr(
+        workers, "compiled_native_worker_budget",
+        lambda budget, floor: budget - floor - 5,
+    )
+    if declared:
+        monkeypatch.setenv(workers.WORKER_TREE_BUDGET_ENV, "16000000000")
+    else:
+        monkeypatch.delenv(workers.WORKER_TREE_BUDGET_ENV, raising=False)
+    workers.run_weighted_worker_commands(["a", "b", "c"], [30, 20, 10], 8, 1234)
+    expected_budget = (
+        16000000000 - workers.WORKER_COORDINATOR_RESERVE_BYTES - 5 if declared else 1234
+    )
+    assert observed == [(["a", "b", "c"], [30, 20, 10], 3, expected_budget)]
+    workers.run_weighted_worker_commands([], [], 8, 1234)
+    assert len(observed) == 1

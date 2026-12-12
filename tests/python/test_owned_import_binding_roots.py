@@ -37,7 +37,6 @@ def emit(tmp_path, monkeypatch, source, provider="provider"):
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
     codegen._native_module_exports = external
     codegen._sibling_module_inits = (provider,)
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(typed))
     (tmp_path / "consumer.ll").write_text(text)

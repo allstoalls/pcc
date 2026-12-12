@@ -120,3 +120,19 @@ def test_collections_expanded_subset():
     assert cm["a"] == 1
     assert cm["b"] == 2
     assert cm.new_child({"c": 3})["c"] == 3
+
+
+def test_collections_counter_update_hashes_elements_first():
+    # CPython's Counter counts an iterable through _count_elements, which
+    # hashes each element before looking it up: an unhashable element is
+    # the plain "unhashable type" TypeError, not dict.get's key wording.
+    import sys
+
+    messages = []
+    for counter in (collections.Counter, sys.modules["collections"].Counter):
+        for elements in ([[1]], [{1: 2}]):
+            try:
+                counter(elements)
+            except TypeError as exc:
+                messages.append(str(exc))
+    assert messages == ["unhashable type: 'list'", "unhashable type: 'dict'"] * 2

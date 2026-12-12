@@ -25,12 +25,14 @@ import sys
 from dataclasses import dataclass, field
 
 from pcc.unsafe import (
-    abi_constant, null, ptr_is_null, store_i32, store_i64,
+    abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32, store_i64,
 )
 
 from .precise_stackmap import (
     ARCH_X86_64,
     ARCH_AARCH64,
+    PRECISE_STACKMAP_TABLE_SYMBOL,
+    merge_stack_map_payloads,
     PreciseStackMapError,
     _FUNCTION as _STACK_MAP_FUNCTION,
     function_address_offsets,
@@ -67,6 +69,8 @@ SHT_STRTAB = 3
 SHT_RELA = 4
 SHT_NOTE = 7
 SHT_NOBITS = 8
+# AMD64 ABI processor-specific type used for read-only DWARF .eh_frame.
+SHT_X86_64_UNWIND = 0x70000001
 # LLVM's discardable address-significance metadata.  It informs later
 # dead-stripping; this static slice keeps every selected section and therefore
 # can safely consume-and-drop the table after validating its symtab link.
@@ -89,6 +93,7 @@ STT_NOTYPE = 0
 STT_OBJECT = 1
 STT_FUNC = 2
 STT_SECTION = 3
+STT_FILE = 4
 STT_TLS = 6
 
 STV_DEFAULT = 0
@@ -128,6 +133,7 @@ def _native_patch_words_available() -> bool:
 
 
 _NATIVE_PATCH_WORDS = _native_patch_words_available()
+_NATIVE_RELA_WORDS = _NATIVE_PATCH_WORDS
 
 
 def _align(value: int, alignment: int) -> int:
@@ -239,9 +245,29 @@ def _x86_packed_classification_rows(relocations):
 def _x86_packed_application_rows(relocations):
     """Decode application fields without projecting a public relocation record."""
     for position in range(relocations.offset, relocations.offset + relocations.size, _RELA.size):
-        offset, info, addend = _RELA.unpack_from(relocations.payload, position)
-        yield offset, info >> 32, info & 0xFFFFFFFF, addend
+        payload = relocations.payload
+        # Preserve the generator's decoder ownership and recheck the actual
+        # immutable bytes for each load; a non-admitted row uses struct's
+        # original protocol and error handling.
+        if (_NATIVE_RELA_WORDS and sys.byteorder == "little"
+                and type(relocations) is _PackedElfRelocations
+                and type(payload) is bytes
+                and type(_RELA) is struct.Struct and _RELA.format == "<QQq"
+                and 0 <= position <= len(payload) - _RELA.size):
+            cursor = abi_constant("object.bytes.data_offset") + position
+            offset = load_i64(payload, cursor)
+            if offset < 0:
+                offset = offset + 0x10000000000000000
+            kind = load_i32(payload, cursor + 8) & 0xFFFFFFFF
+            symbol_index = load_i32(payload, cursor + 12) & 0xFFFFFFFF
+            addend = load_i64(payload, cursor + 16)
+            yield offset, symbol_index, kind, addend
+        else:
+            offset, info, addend = _RELA.unpack_from(payload, position)
+            yield offset, info >> 32, info & 0xFFFFFFFF, addend
 
+
+_ORIGINAL_X86_PACKED_APPLICATION_ROWS = _x86_packed_application_rows
 
 @dataclass(frozen=True)
 class ElfSection:
@@ -298,9 +324,12 @@ def _validate_object(obj: ElfObject) -> None:
             raise ElfError(f"invalid or duplicate section name {section.name!r}")
         names.add(section.name)
         if section.type not in (SHT_PROGBITS, SHT_NOBITS, SHT_NOTE):
-            raise ElfError(
-                f"section {section.name!r} has unsupported type {section.type}"
-            )
+            if not (obj.machine == EM_X86_64
+                    and section.type == SHT_X86_64_UNWIND
+                    and section.name == ".eh_frame" and section.flags == SHF_ALLOC):
+                raise ElfError(
+                    f"section {section.name!r} has unsupported type {section.type}"
+                )
         if section.align <= 0 or section.align & (section.align - 1):
             raise ElfError(f"section {section.name!r} has invalid alignment")
         if section.type == SHT_NOBITS:
@@ -336,6 +365,53 @@ def _validate_object(obj: ElfObject) -> None:
                 if cache_widths and type(_RELA) is struct.Struct and _RELA.format == "<QQq":
                     classification_candidate = candidate
                     classification_candidate[0] = True
+                elif (type(obj.machine) is int and obj.machine == EM_X86_64
+                        and type(section.data) is bytes
+                        and type(section.relocations.payload) is bytes
+                        and type(section.relocations.offset) is int
+                        and type(section.relocations.size) is int
+                        and type(_RELA) is struct.Struct and _RELA.format == "<QQq"):
+                    # The exact staged parser already owns immutable validated
+                    # ranges. Validate every row, but do not build a record
+                    # object just to read its fields once. Collect the GOT
+                    # classification proof during the same mandatory walk.
+                    candidate[0] = True
+                    rows = section.relocations
+                    # Validate the immutable span before any scalar load. A
+                    # mutated/non-admitted span keeps the existing decoder.
+                    scalar_rows = (
+                        _NATIVE_RELA_WORDS and sys.byteorder == "little"
+                        and _relocation_width is _ORIGINAL_RELOCATION_WIDTH
+                        and 0 <= rows.offset <= len(rows.payload)
+                        and 0 <= rows.size <= len(rows.payload) - rows.offset
+                        and rows.size % _RELA.size == 0
+                    )
+                    for position in range(rows.offset, rows.offset + rows.size, _RELA.size):
+                        payload = rows.payload
+                        scalar_row = (scalar_rows and type(payload) is bytes
+                                      and 0 <= position <= len(payload) - _RELA.size)
+                        if scalar_row:
+                            # Keep the bytes owner rooted, not an interior
+                            # pointer. The addend is unused by validation.
+                            cursor = abi_constant("object.bytes.data_offset") + position
+                            offset = load_i64(payload, cursor)
+                            kind = load_i32(payload, cursor + 8) & 0xFFFFFFFF
+                            symbol_index = load_i32(payload, cursor + 12) & 0xFFFFFFFF
+                        else:
+                            offset, info, _addend = _RELA.unpack_from(payload, position)
+                            symbol_index, kind = info >> 32, info & 0xFFFFFFFF
+                        if symbol_index < 0 or symbol_index >= len(obj.symbols):
+                            raise ElfError(f"section {section.name!r} relocation has invalid symbol index")
+                        width = _relocation_width(kind, obj.machine)
+                        # In the scalar route a high unsigned offset is
+                        # negative (and never in the bounded section); use a
+                        # subtraction bound to avoid a signed add overflow.
+                        if offset < 0 or (offset > len(section.data) - width if scalar_row else offset + width > len(section.data)):
+                            raise ElfError(f"section {section.name!r} relocation is outside its payload")
+                        if kind in (R_X86_64_GOTPCREL, R_X86_64_GOTTPOFF,
+                                    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX):
+                            candidate[0] = False
+                    continue
         for relocation in section.relocations:
             if relocation.symbol_index < 0 or relocation.symbol_index >= len(obj.symbols):
                 raise ElfError(
@@ -362,15 +438,27 @@ def _validate_object(obj: ElfObject) -> None:
                     classification_candidate[0] = None
                 elif relocation.type in (283, 282, 311, 312, 541, 542):
                     classification_candidate[0] = False
+    file_symbol_indices = None
     for index, symbol in enumerate(obj.symbols):
         if index == 0:
             continue
         if symbol.binding not in (STB_LOCAL, STB_GLOBAL, STB_WEAK):
             raise ElfError(f"symbol {symbol.name!r} has unsupported binding")
-        if symbol.type not in (STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_TLS):
+        if symbol.type not in (STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE, STT_TLS):
             raise ElfError(f"symbol {symbol.name!r} has unsupported type")
         if symbol.visibility not in (STV_DEFAULT, STV_HIDDEN):
             raise ElfError(f"symbol {symbol.name!r} has unsupported visibility")
+        if symbol.type == STT_FILE:
+            # A source-file symbol is local provenance, not an address or
+            # an externally bindable identity. Keep its table index intact.
+            if (symbol.binding != STB_LOCAL or symbol.section_index != SHN_ABS
+                    or symbol.value != 0 or symbol.size != 0
+                    or symbol.visibility != STV_DEFAULT
+                    or not symbol.name or "\0" in symbol.name):
+                raise ElfError(f"invalid local absolute file symbol {symbol.name!r}")
+            if file_symbol_indices is None:
+                file_symbol_indices = set()
+            file_symbol_indices.add(index)
         if symbol.binding == STB_LOCAL:
             if saw_global:
                 raise ElfError("local symbols must precede global symbols")
@@ -391,7 +479,22 @@ def _validate_object(obj: ElfObject) -> None:
             if symbol.type == STT_TLS and not (section.flags & SHF_TLS):
                 raise ElfError(f"TLS symbol {symbol.name!r} is outside a TLS section")
 
+    # The ordinary owned object route emits no FILE symbols; do not add a
+    # second relocation walk there. Reference inputs which do name files
+    # must never resolve them as ordinary local absolute addresses.
+    if file_symbol_indices is not None:
+        for section in obj.sections:
+            for relocation in section.relocations:
+                if relocation.symbol_index in file_symbol_indices:
+                    raise ElfError(f"section {section.name!r} relocation targets file symbol metadata")
+
     for section in obj.sections:
+        if section.name in (".eh_frame", ".debug_frame", ".pcc_stackmaps"):
+            for relocation in section.relocations:
+                target = obj.symbols[relocation.symbol_index]
+                if (target.binding == STB_WEAK
+                        and target.section_index != SHN_UNDEF):
+                    raise ElfError("weak function metadata requires a physical local anchor")
         if section.name != ".pcc_stackmaps":
             continue
         if (
@@ -472,6 +575,9 @@ def _relocation_width(reloc_type: int, machine: int = EM_X86_64) -> int:
     ):
         return 4
     raise ElfError(f"x86_64 relocation type {reloc_type} is not supported")
+
+
+_ORIGINAL_RELOCATION_WIDTH = _relocation_width
 
 
 def emit_relocatable(obj: ElfObject) -> bytes:
@@ -731,9 +837,14 @@ def _parse_relocatable(data: bytes, *, compact_relocations: bool = False,
             continue
         section_type = raw[1]
         if section_type not in (SHT_PROGBITS, SHT_NOBITS, SHT_NOTE):
-            raise ElfError(
-                f"section {raw_names[source_index]!r} has unsupported type {section_type}"
-            )
+            # Preserve the AMD64 unwind type and ordinary payload/relocation
+            # ownership. Do not admit unrelated processor-specific sections.
+            if not (header[2] == EM_X86_64
+                    and section_type == SHT_X86_64_UNWIND
+                    and raw_names[source_index] == ".eh_frame" and raw[2] == SHF_ALLOC):
+                raise ElfError(
+                    f"section {raw_names[source_index]!r} has unsupported type {section_type}"
+                )
         if raw[6] or raw[7] or raw[9]:
             raise ElfError(
                 f"section {raw_names[source_index]!r} has unsupported link/info/entsize"
@@ -796,7 +907,7 @@ def _parse_relocatable(data: bytes, *, compact_relocations: bool = False,
         payload = section_payload(rela_index)
         if compact_relocations:
             candidate = None
-            if (header[2] == EM_AARCH64 and _section_ranges is not None
+            if (header[2] in (EM_AARCH64, EM_X86_64) and _section_ranges is not None
                     and type(_classification_summaries) is list):
                 try:
                     candidate = [None]
@@ -825,7 +936,7 @@ def _parse_relocatable(data: bytes, *, compact_relocations: bool = False,
         _section_ranges.extend(ranges)
     # Only the ordinary constructor's successful return commits a result:
     # symbol and stack-map validation happen after the mandatory RELA walk.
-    if (header[2] == EM_AARCH64 and _section_ranges is not None
+    if (header[2] in (EM_AARCH64, EM_X86_64) and _section_ranges is not None
             and type(_classification_summaries) is list
             and type(obj) is ElfObject and type(obj.sections) is tuple):
         try:
@@ -1003,7 +1114,7 @@ def _symbol_identity(
     symbol_index: int,
 ) -> tuple[str, object]:
     symbol = objects[object_index].symbols[symbol_index]
-    if symbol.binding == STB_LOCAL or symbol.section_index != SHN_UNDEF:
+    if symbol.binding == STB_LOCAL or (symbol.section_index != SHN_UNDEF and symbol.binding != STB_WEAK):
         return ("local", (object_index, symbol_index))
     if symbol.name in definitions:
         return ("global", symbol.name)
@@ -1090,8 +1201,18 @@ def link_static_executable(
     base_address: int = _BASE,
     archive_selections: list[tuple[int, str]] | None = None,
     compact_archive_relocations: bool = False,
+    export_symbols: tuple[str, ...] = (),
 ) -> bytes:
     """Public immutable ELF image; private publication may retain the builder."""
+    if not isinstance(export_symbols, (list, tuple)):
+        raise ElfError("host exports must be an ordered symbol sequence")
+    if export_symbols:
+        return bytes(_link_static_executable_image(
+            objects, archives=archives, entry=entry, base_address=base_address,
+            archive_selections=archive_selections,
+            compact_archive_relocations=compact_archive_relocations,
+            export_symbols=export_symbols,
+        ))
     return bytes(_link_static_executable_image(
         objects, archives=archives, entry=entry, base_address=base_address,
         archive_selections=archive_selections,
@@ -1120,6 +1241,61 @@ def _staged_classification_is_empty(store, objects, object_index, section_index,
     except MemoryError:
         # Failure to acquire optional evidence takes the original scan path.
         return False
+
+
+def _staged_direct_packed_relocations_owned(store, obj, section_index, section, relocations) -> bool:
+    """Only exact checked PCO payloads admit an in-loop raw RELA span.
+
+    Public/custom packed records retain their generator and its callback
+    lifetime. A staged PCO already binds the immutable current payload to
+    its exact source SHA, parser-owned object, section and byte range.
+    """
+    from .owned_elf_inputs import ElfInputStore, _InputObject, _InputSection, _InputSource
+    if (_x86_packed_application_rows is not _ORIGINAL_X86_PACKED_APPLICATION_ROWS
+            or type(store) is not ElfInputStore or type(obj) is not _InputObject
+            or type(obj.symbols) is not tuple or type(obj.sections) is not tuple
+            or type(section_index) is not int or not 1 <= section_index <= len(obj.sections)
+            or obj.sections[section_index - 1] is not section
+            or type(section) is not _InputSection or section.store is not store
+            or type(store.sources) is not list or type(section.source_index) is not int
+            or not 0 <= section.source_index < len(store.sources)
+            or store.current_index != section.source_index
+            or type(relocations) is not _PackedElfRelocations
+            or type(relocations.payload) is not bytes or store.current is not relocations.payload
+            or type(relocations.offset) is not int or type(relocations.size) is not int
+            or type(_RELA) is not struct.Struct or _RELA.format != "<QQq" or _RELA.size != 24):
+        return False
+    source = store.sources[section.source_index]
+    return (type(source) is _InputSource and type(source.kind) is str and source.kind == "PCO"
+            and 0 <= relocations.offset <= len(relocations.payload)
+            and 0 <= relocations.size <= len(relocations.payload) - relocations.offset
+            and relocations.size % 24 == 0)
+
+
+def _staged_symbol_address_cache(store, obj, section_index, section, relocations) -> list[int]:
+    """Only immutable, parser-validated input records may reuse an address.
+
+    A failed cache allocation preserves the original resolution path. The
+    table is lazy: unresolved entries are not inspected before their first
+    relocation, so link errors keep the original ordering.
+    """
+    from .owned_elf_inputs import ElfInputStore, _InputObject, _InputSection
+    if (type(store) is not ElfInputStore or type(obj) is not _InputObject
+            or type(obj.symbols) is not tuple or type(obj.sections) is not tuple
+            or not 1 <= section_index <= len(obj.sections)
+            or obj.sections[section_index - 1] is not section
+            or type(section) is not _InputSection or section.store is not store
+            or store.current_index != section.source_index
+            or store.current is not relocations.payload
+            or store.sources[section.source_index].kind != "PCO"):
+        return []
+    count = len(obj.symbols)
+    if count == 0 or len(relocations) < 2 * count:
+        return []
+    try:
+        return [-1] * count
+    except MemoryError:
+        return []
 
 
 def _report_classification_skips(timing, completed_sections, total_sections,
@@ -1187,6 +1363,44 @@ def _report_relocation_progress(timing, event, completed_sections, total_section
         return False
 
 
+def _plan_published_stackmaps(objects):
+    """Bind the merged wire table to exact source-object function targets.
+
+    Raw per-object stack-map sections are not copied into a publishing
+    executable.  The final address offsets belong only to the merged table.
+    Local function symbols retain their source object identity.
+    """
+    payloads = []
+    bindings = {}
+    for object_index, obj in enumerate(objects):
+        for section in obj.sections:
+            if section.name != ".pcc_stackmaps":
+                continue
+            payload = section.data
+            payloads.append(payload)
+            offsets = set(function_address_offsets(payload))
+            for relocation in section.relocations:
+                if relocation.offset not in offsets:
+                    raise ElfError("unexpected stack-map publication relocation")
+                identity = _STACK_MAP_FUNCTION.unpack_from(payload, relocation.offset - 8)[0]
+                if identity in bindings:
+                    raise ElfError("duplicate published stack-map function id")
+                symbol = obj.symbols[relocation.symbol_index]
+                if identity != function_id(symbol.name):
+                    raise ElfError("published stack-map function identity differs")
+                bindings[identity] = (object_index, relocation.symbol_index)
+    if not payloads or not bindings:
+        raise ElfError("published precise stack-map table has no input maps")
+    try:
+        merged, addresses = merge_stack_map_payloads(tuple(payloads))
+    except PreciseStackMapError as exc:
+        raise ElfError("merged ELF stack-map table is invalid: " + str(exc)) from exc
+    if len(addresses) != len(bindings) or {identity for identity, _ in addresses} != set(bindings):
+        raise ElfError("published stack-map address coverage differs")
+    return merged, tuple((offset, bindings[identity][0], bindings[identity][1])
+                         for identity, offset in addresses)
+
+
 def _link_static_executable_image(
     objects: list[ElfObject],
     *,
@@ -1197,6 +1411,8 @@ def _link_static_executable_image(
     compact_archive_relocations: bool = False,
     _input_store=None,
     coordinator_timing=None,
+    export_symbols: tuple[str, ...] = (),
+    function_ranges: list[tuple] | None = None,
 ) -> bytearray:
     """Build a private mutable image, fully validated before publication."""
     image_phase_started = 0
@@ -1208,6 +1424,16 @@ def _link_static_executable_image(
         raise ElfError("static ELF base address must be page-aligned and >= 0x10000")
     objects = list(objects)
     machine = objects[0].machine
+    if not isinstance(export_symbols, (list, tuple)):
+        raise ElfError("host exports must be an ordered symbol sequence")
+    export_symbols = tuple(export_symbols)
+    host_export_object_index = -1
+    if export_symbols:
+        from .elf_host_exports import host_export_object
+        # Undefined address fields are ordinary archive roots. No separate
+        # symbol scanner or post-link host-tool export pass is involved.
+        host_export_object_index = len(objects)
+        objects.append(host_export_object(export_symbols, machine=machine))
     boundary_names = ("__init_array_start", "__init_array_end", "__fini_array_start", "__fini_array_end")
     boundary_symbols = [ElfSymbol.null()]
     for name in boundary_names:
@@ -1232,8 +1458,53 @@ def _link_static_executable_image(
         definitions, undefined = _global_state(objects)
     if any(obj.machine != machine for obj in objects):
         raise ElfError("cannot mix ELF machines in a link")
+    if "__pcc_elf_host_exports" in definitions:
+        for object_index, obj in enumerate(objects):
+            if object_index == host_export_object_index:
+                continue
+            for symbol in obj.symbols[1:]:
+                if (symbol.name == "__pcc_elf_host_exports"
+                        and symbol.binding != STB_LOCAL
+                        and symbol.section_index != SHN_UNDEF):
+                    raise ElfError("reserved host export table anchor must be linker-owned")
+    if not export_symbols and "__pcc_elf_host_exports" in undefined:
+        from .elf_host_exports import host_export_object
+        # A loader linked without export intent gets an explicit empty table,
+        # not implicit visibility of every main-image definition. Older links
+        # that never reference this reserved anchor remain byte-identical.
+        objects.append(host_export_object((), machine=machine))
+        definitions, undefined = _global_state(objects)
+    if PRECISE_STACKMAP_TABLE_SYMBOL in definitions:
+        raise ElfError("reserved precise stack-map table anchor must be linker-owned")
+    publish_stackmaps = PRECISE_STACKMAP_TABLE_SYMBOL in undefined
+    published_payload = b""
+    published_bindings = ()
+    if publish_stackmaps:
+        published_payload, published_bindings = _plan_published_stackmaps(objects)
+        objects.append(ElfObject((), (
+            ElfSymbol.null(),
+            ElfSymbol(PRECISE_STACKMAP_TABLE_SYMBOL, SHN_ABS, 0, 0, STB_GLOBAL, STT_NOTYPE),
+        ), machine))
+        definitions, undefined = _global_state(objects)
     if undefined:
         raise ElfError("undefined static ELF symbols: " + ", ".join(sorted(undefined)))
+    if export_symbols:
+        selected_exports = set(export_symbols)
+        hidden_exports = set()
+        for obj in objects:
+            for symbol in obj.symbols[1:]:
+                if (symbol.binding != STB_LOCAL and symbol.name in selected_exports
+                        and symbol.visibility != STV_DEFAULT):
+                    hidden_exports.add(symbol.name)
+        for name in export_symbols:
+            object_index, symbol_index = definitions[name]
+            symbol = objects[object_index].symbols[symbol_index]
+            if (symbol.section_index in (SHN_UNDEF, SHN_ABS)
+                    or name in hidden_exports):
+                raise ElfError("host export is not a public section definition: " + name)
+            section = objects[object_index].sections[symbol.section_index - 1]
+            if symbol.type == STT_TLS or section.flags & SHF_TLS:
+                raise ElfError("host TLS exports are not supported: " + name)
     if entry not in definitions:
         raise ElfError(f"entry symbol {entry!r} is not defined")
 
@@ -1243,6 +1514,8 @@ def _link_static_executable_image(
     alloc_sections: list[tuple[int, int, ElfSection]] = []
     for object_index, obj in enumerate(objects):
         for section_index, section in enumerate(obj.sections, start=1):
+            if publish_stackmaps and section.name == ".pcc_stackmaps":
+                continue
             if not section.flags & SHF_ALLOC:
                 if section.relocations:
                     raise ElfError(f"non-alloc section {section.name!r} carries relocations")
@@ -1333,11 +1606,29 @@ def _link_static_executable_image(
                 and type(getattr(relocations, "payload", None)) is bytes
                 and type(relocations.offset) is int and type(relocations.size) is int
                 and type(_RELA) is struct.Struct and _RELA.format == "<QQq"):
-            # Keep a generator as the decoder-error owner, including if a
-            # symbol callback changes a later payload. Body errors release it.
-            relocation_sources = [relocations]
-            del relocations
-            for symbol_index, relocation_type, addend in _x86_packed_classification_rows(relocation_sources.pop()):
+            if (relocation is None and _input_store is not None
+                    and _staged_classification_is_empty(
+                        _input_store, objects, object_index, section_index, section, relocations,
+                    )):
+                if summary_counts is not None:
+                    try:
+                        if relocations.size:
+                            summary_counts[1] += 1
+                            summary_counts[2] += relocations.size // _RELA.size
+                    except BaseException:
+                        summary_counts = None
+                del relocations
+                # Preserve progress accounting below; an empty generator
+                # contributes no symbol identities or GOT reservations.
+                relocation_sources = []
+            else:
+                # Keep the generator as the decoder-error owner, including if
+                # a callback changes a later payload. Body errors release it.
+                relocation_sources = [relocations]
+                del relocations
+            for symbol_index, relocation_type, addend in (
+                    _x86_packed_classification_rows(relocation_sources.pop())
+                    if relocation_sources else ()):
                 # Match assignment of the first projected row before callbacks.
                 relocation = None
                 if relocation_type not in got_reloc_types:
@@ -1430,7 +1721,7 @@ def _link_static_executable_image(
 
     has_rw = bool(rw_file_sections or tdata_sections or tbss_sections or bss_sections or got_identities)
     has_tls = bool(tdata_sections or tbss_sections)
-    phnum = 1 + int(has_rw) + int(has_tls) + int(bool(metadata_sections))
+    phnum = 1 + int(has_rw) + int(has_tls) + int(bool(metadata_sections or publish_stackmaps))
     header_bytes = _ELF_HEADER.size + phnum * _PROGRAM_HEADER.size
     placements: dict[tuple[int, int], _Placement] = {}
 
@@ -1501,11 +1792,11 @@ def _link_static_executable_image(
     metadata_file_start = 0
     metadata_file_end = 0
     metadata_address_start = 0
-    if metadata_sections:
+    if metadata_sections or publish_stackmaps:
         # Metadata is read-only and may be much larger than the signed PC-relative
         # window. Keep code, constants and writable globals together first.
         # File and virtual positions differ when the RW segment ends in BSS.
-        metadata_align = max(_PAGE, max(item[2].align for item in metadata_sections))
+        metadata_align = max(_PAGE, max((item[2].align for item in metadata_sections), default=8))
         metadata_file_start = _align(max(rx_file_end, rw_file_end), metadata_align)
         metadata_address_start = _align(max(rx_file_end, rw_memory_end), metadata_align)
         cursor = metadata_file_start
@@ -1518,6 +1809,8 @@ def _link_static_executable_image(
             )
             cursor += section.size
             address_cursor += section.size
+        if publish_stackmaps:
+            cursor += len(published_payload)
         metadata_file_end = cursor
     image_size = max(rx_file_end, rw_file_end, metadata_file_end, header_bytes)
     if coordinator_timing is not None:
@@ -1531,6 +1824,10 @@ def _link_static_executable_image(
             continue
         placement = placements[(object_index, section_index)]
         image[placement.file_offset:placement.file_offset + section.size] = section.data
+
+    if publish_stackmaps:
+        image[metadata_file_start:metadata_file_end] = published_payload
+        published_payload = b""
 
     if veneer_pools:
         from .elf_aarch64_relocations import initialize_veneer_pool
@@ -1547,6 +1844,8 @@ def _link_static_executable_image(
         coordinator_timing.complete("elf_image_allocate_copy", image_phase_started)
         image_phase_started = coordinator_timing.begin("elf_image_resolve_relocate")
     boundaries = {}
+    if publish_stackmaps:
+        boundaries[PRECISE_STACKMAP_TABLE_SYMBOL] = base_address + metadata_address_start
     for family in ("init", "fini"):
         selected = [item for item in alloc_sections if item[2].name.startswith("." + family + "_array")]
         begin = min((placements[(oi, si)].address for oi, si, sec in selected), default=0)
@@ -1701,40 +2000,93 @@ def _link_static_executable_image(
                 and type(_RELA) is struct.Struct and _RELA.format == "<QQq"):
             # Keep decoding in its generator: a decoder exception retains its
             # source, but an application exception must release the iterator.
-            relocation_sources = [relocations]
-            del relocations
-            for relocation_offset, symbol_index, relocation_type, addend in _x86_packed_application_rows(relocation_sources.pop()):
-                # As in the generic loop, decode before releasing a prior row.
-                relocation = None
-                if relocation_type == R_X86_64_NONE:
-                    continue
-                patch = placement.file_offset + relocation_offset
-                place = placement.address + relocation_offset
-                symbol_address, _symbol = resolve_symbol(object_index, symbol_index)
-                if relocation_type == R_X86_64_64:
-                    _write_int(image, patch, symbol_address + addend, 64, False)
-                elif relocation_type in (R_X86_64_PC32, R_X86_64_PLT32):
-                    _write_int(image, patch, symbol_address + addend - place, 32, True)
-                elif relocation_type == R_X86_64_32:
-                    _write_int(image, patch, symbol_address + addend, 32, False)
-                elif relocation_type == R_X86_64_32S:
-                    _write_int(image, patch, symbol_address + addend, 32, True)
-                elif relocation_type in (
-                    R_X86_64_GOTPCREL,
-                    R_X86_64_GOTPCRELX,
-                    R_X86_64_REX_GOTPCRELX,
-                    R_X86_64_GOTTPOFF,
-                ):
-                    identity = _symbol_identity(objects, definitions, object_index, symbol_index)
-                    kind = "tpoff" if relocation_type == R_X86_64_GOTTPOFF else "address"
-                    slot = got_address + got_offsets[(identity, kind)]
-                    _write_int(image, patch, slot + addend - place, 32, True)
-                elif relocation_type == R_X86_64_TPOFF32:
-                    value = tls_offset(object_index, symbol_index)
-                    _write_int(image, patch, value + addend, 32, True)
-                else:
-                    raise ElfError(f"relocation type {relocation_type} has no link rule")
-            del relocation_sources
+            symbol_address_cache = _staged_symbol_address_cache(
+                _input_store, objects[object_index], section_index, section, relocations,
+            ) if _input_store is not None else []
+            owned_span = _staged_direct_packed_relocations_owned(
+                _input_store, objects[object_index], section_index, section, relocations,
+            ) if _input_store is not None else False
+            packed_payload = None
+            row_iterator = None
+            position = 0
+            end_position = 0
+            if owned_span:
+                packed_payload = relocations.payload
+                position = relocations.offset
+                end_position = position + relocations.size
+                del relocations
+            else:
+                relocation_sources = [relocations]
+                del relocations
+                row_iterator = iter(_x86_packed_application_rows(relocation_sources.pop()))
+                del relocation_sources
+            raw_words = owned_span and _NATIVE_RELA_WORDS and sys.byteorder == "little"
+            try:
+                while True:
+                    if owned_span:
+                        if position >= end_position:
+                            break
+                        # The immutable checked span supplies its exact bytes.
+                        # Decode into scalar locals; avoid yielding a four-item
+                        # managed tuple and resuming a generator for every row.
+                        if raw_words:
+                            cursor = abi_constant("object.bytes.data_offset") + position
+                            relocation_offset = load_i64(packed_payload, cursor)
+                            if relocation_offset < 0:
+                                relocation_offset = relocation_offset + 0x10000000000000000
+                            relocation_type = load_i32(packed_payload, cursor + 8) & 0xFFFFFFFF
+                            symbol_index = load_i32(packed_payload, cursor + 12) & 0xFFFFFFFF
+                            addend = load_i64(packed_payload, cursor + 16)
+                        else:
+                            relocation_offset, info, addend = _RELA.unpack_from(packed_payload, position)
+                            symbol_index, relocation_type = info >> 32, info & 0xFFFFFFFF
+                        position += 24
+                    else:
+                        try:
+                            relocation_offset, symbol_index, relocation_type, addend = next(row_iterator)
+                        except StopIteration:
+                            break
+                    # As in the generic loop, decode before releasing a prior row.
+                    relocation = None
+                    if relocation_type == R_X86_64_NONE:
+                        continue
+                    patch = placement.file_offset + relocation_offset
+                    place = placement.address + relocation_offset
+                    if symbol_address_cache:
+                        symbol_address = symbol_address_cache[symbol_index]
+                        if symbol_address == -1:
+                            symbol_address, _symbol = resolve_symbol(object_index, symbol_index)
+                            symbol_address_cache[symbol_index] = symbol_address
+                    else:
+                        symbol_address, _symbol = resolve_symbol(object_index, symbol_index)
+                    if relocation_type == R_X86_64_64:
+                        _write_int(image, patch, symbol_address + addend, 64, False)
+                    elif relocation_type in (R_X86_64_PC32, R_X86_64_PLT32):
+                        _write_int(image, patch, symbol_address + addend - place, 32, True)
+                    elif relocation_type == R_X86_64_32:
+                        _write_int(image, patch, symbol_address + addend, 32, False)
+                    elif relocation_type == R_X86_64_32S:
+                        _write_int(image, patch, symbol_address + addend, 32, True)
+                    elif relocation_type in (
+                        R_X86_64_GOTPCREL,
+                        R_X86_64_GOTPCRELX,
+                        R_X86_64_REX_GOTPCRELX,
+                        R_X86_64_GOTTPOFF,
+                    ):
+                        identity = _symbol_identity(objects, definitions, object_index, symbol_index)
+                        kind = "tpoff" if relocation_type == R_X86_64_GOTTPOFF else "address"
+                        slot = got_address + got_offsets[(identity, kind)]
+                        _write_int(image, patch, slot + addend - place, 32, True)
+                    elif relocation_type == R_X86_64_TPOFF32:
+                        value = tls_offset(object_index, symbol_index)
+                        _write_int(image, patch, value + addend, 32, True)
+                    else:
+                        raise ElfError(f"relocation type {relocation_type} has no link rule")
+            finally:
+                # A failing application must not retain an iterator or packed
+                # input bytes through the coordinator's traceback.
+                del row_iterator
+                del packed_payload
         else:
             # Transfer ownership to for's original single GET_ITER operation.
             relocation_sources = [relocations]
@@ -1862,6 +2214,19 @@ def _link_static_executable_image(
         image_phase_started = coordinator_timing.begin("elf_image_finalize")
     if _input_store is not None:
         _input_store.clear()
+    if publish_stackmaps:
+        for offset, object_index, symbol_index in published_bindings:
+            address, _symbol = resolve_symbol(object_index, symbol_index)
+            _write_int(image, metadata_file_start + offset, address, 64, False)
+        try:
+            validate_stack_map_payload(
+                bytes(image[metadata_file_start:metadata_file_end]),
+                expected_arch=ARCH_AARCH64 if machine == EM_AARCH64 else ARCH_X86_64,
+                final_image=True,
+            )
+        except PreciseStackMapError as exc:
+            raise ElfError("invalid published ELF stack-map table: " + str(exc)) from exc
+
     # Validate the exact bytes that will become executable metadata after all
     # function-address relocations have been applied.  The final ET_EXEC drops
     # section headers, so this is the last owned publication boundary at which
@@ -1913,7 +2278,7 @@ def _link_static_executable_image(
             base_address + tls_file_start, tls_file_end - tls_file_start,
             tls_memory_end - tls_file_start, tls_align,
         ))
-    if metadata_sections:
+    if metadata_sections or publish_stackmaps:
         program_headers.append(_PROGRAM_HEADER.pack(
             PT_LOAD, PF_R, metadata_file_start,
             base_address + metadata_address_start,
@@ -1935,6 +2300,36 @@ def _link_static_executable_image(
         phoff += _PROGRAM_HEADER.size
     if coordinator_timing is not None:
         coordinator_timing.complete("elf_image_finalize", image_phase_started)
+    if function_ranges is not None:
+        # Only the final link still owns both the physical placement and the
+        # original symbol tables. Never resolve a losing weak definition to
+        # a different object or infer a size from its neighboring symbol.
+        from .owned_elf_inputs import _InputSection
+        for object_index, obj in enumerate(objects):
+            for symbol_index, symbol in enumerate(obj.symbols[1:], start=1):
+                if (symbol.type != STT_FUNC or not symbol.name or symbol.size <= 0
+                        or not 1 <= symbol.section_index <= len(obj.sections)):
+                    continue
+                section_index = symbol.section_index
+                section = obj.sections[section_index - 1]
+                if (not section.flags & SHF_ALLOC or not section.flags & SHF_EXECINSTR
+                        or section.type == SHT_NOBITS):
+                    continue
+                placement = placements[(object_index, section_index)]
+                file_offset = placement.file_offset + symbol.value
+                if (symbol.value < 0 or symbol.value + symbol.size > section.size
+                        or file_offset < 0 or file_offset + symbol.size > rx_file_end):
+                    raise ElfError("function map range outside executable placement")
+                source_index = -1
+                if type(section) is _InputSection:
+                    if section.store is not _input_store:
+                        raise ElfError("function map staged source owner mismatch")
+                    source_index = section.source_index
+                address = placement.address + symbol.value
+                function_ranges.append((address, object_index, symbol_index,
+                                        address + symbol.size, file_offset,
+                                        section_index, symbol.binding, symbol.name,
+                                        section.name, source_index))
     return image
 
 

@@ -16,7 +16,6 @@ from pcc.frontends.python.type_infer import infer_module
 def _emit(source):
     module = infer_module(parse_and_lift(source, "property_owner.py", "property_owner"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     return str(codegen.generate(module))
 
@@ -51,9 +50,9 @@ def _property_bodies(text):
     bodies = re.findall(r"^define [^\n]*\{\n.*?^}", text, re.M | re.S)
     selected = [body for body in bodies if re.search(r"\bcall [^\n]*@py_property_new\(", body)]
     headers = [body.splitlines()[0] for body in selected]
-    assert len(headers) == 2, headers
-    assert any("@_pcc_py_module_init_property_owner(" in line for line in headers), headers
-    assert any("@main(" in line for line in headers), headers
+    # The class statement builds its properties in main, where it runs.
+    assert len(headers) == 1, headers
+    assert "@main(" in headers[0], headers
     return selected
 
 
@@ -75,7 +74,7 @@ def _owners_and_cfg(body, expected):
     # A terminal callable handoff must immediately publish to its preregistered
     # caller root, before another accessor may allocate signature/metadata.
     for stage, role in enumerate(expected):
-        pattern = (r"(%[-\w.]+) = call [^\n]*@pcc_gc_take_pinned_slot\([^\n]*\)\n"
+        pattern = (r"(%[-\w.]+) = call [^\n]*@pcc_gc_take_slot\([^\n]*\)\n"
                    r"  store ptr \1, ptr " + re.escape(roots[role][stage]) + r"(?:,|\n)")
         assert re.search(pattern, body), role
     descriptors = list(re.finditer(r"(%[-\w.]+) = call [^\n]*@py_property_new\([^\n]*\)\n", body))
@@ -133,17 +132,18 @@ def _owners_and_cfg(body, expected):
                 root = original(clear.group(1))
                 if root in bits:
                     state &= ~bits[root]
-            # The singleton helper clears this exact caller root while
-            # preserving the pending exception. It does not retire its frame;
-            # the lease-only helper does not clear ownership at all.
+            # The one- to five-root helpers clear each of these exact caller
+            # roots while preserving the pending exception
+            # (py_cleanup_runtime.py). They do not retire the frames.
             disposed = re.fullmatch(
-                r"call void (?:\(ptr\) )?@py_cleanup_one_root_preserving_exception"
-                r"\(ptr (%[-\w.]+)\)", line,
+                r"call void (?:\([^)]*\) )?@py_cleanup_(?:one_root|two_roots|three_roots"
+                r"|four_roots|five_roots)_preserving_exception\(([^()]*)\)", line,
             )
             if disposed:
-                root = original(disposed.group(1))
-                if root in bits:
-                    state &= ~bits[root]
+                for argument in re.findall(r"ptr (%[-\w.]+)", disposed.group(1)):
+                    root = original(argument)
+                    if root in bits:
+                        state &= ~bits[root]
             if line.startswith("br "):
                 successors.extend(re.findall(r"label %([-\w.$]+)", line))
             if line.startswith("ret "):
@@ -151,11 +151,9 @@ def _owners_and_cfg(body, expected):
                 assert state == 0, (block, state)
         queue.extend((successor, state) for successor in successors)
     assert constructor_states and return_states
-    for stage, role in enumerate(expected):
-        # Resolve lease operands through the same physical alias map.
-        leases = re.findall(r"@pcc_gc_foreign_lease_acquire\(ptr (%[-\w.]+)\)", body)
-        for root in (roots[role][stage], roots["descriptor"][stage]):
-            assert any(original(slot) == root for slot in leases), (role, stage)
+    # One collector: no accessor or descriptor root takes an address lease
+    # (item 2 (d)); the root alone keeps the owner alive.
+    assert "@pcc_gc_foreign_lease_acquire(" not in body, "unexpected address lease"
     # Reporting is now shared by a generated helper. Check each descriptor's
     # actual publication result and its error edge, rather than a former
     # inline-report label or a diagnostic string outside this function body.

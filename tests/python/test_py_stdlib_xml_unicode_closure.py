@@ -1,4 +1,4 @@
-"""Focused source for Meson's Unicode-width and ElementTree closure."""
+"""Focused source for Unicode general categories, width, and markup closure."""
 from __future__ import annotations
 
 import os
@@ -21,6 +21,42 @@ def test_east_asian_width_matches_cpython_for_build_tool_classes(character):
     assert port_unicodedata.east_asian_width(character) == (
         host_unicodedata.east_asian_width(character)
     )
+
+
+def test_unicode_general_category_matches_pinned_reference_for_all_codepoints():
+    assert port_unicodedata.unidata_version == host_unicodedata.unidata_version == "17.0.0"
+    categories = set()
+    # Include unassigned ranges, private use, noncharacters and surrogates.
+    for codepoint in range(0x110000):
+        character = chr(codepoint)
+        actual = port_unicodedata.category(character)
+        expected = host_unicodedata.category(character)
+        if actual != expected:
+            pytest.fail(f"U+{codepoint:04X}: {actual!r} != {expected!r}")
+        categories.add(actual)
+    assert categories == {"Cc", "Cf", "Cn", "Co", "Cs", "Ll", "Lm", "Lo", "Lt", "Lu",
+                          "Mc", "Me", "Mn", "Nd", "Nl", "No", "Pc", "Pd", "Pe", "Pf",
+                          "Pi", "Po", "Ps", "Sc", "Sk", "Sm", "So", "Zl", "Zp", "Zs"}
+
+
+@pytest.mark.parametrize("character", ["", "ab", b"A", 65, None])
+def test_unicode_general_category_rejects_non_character_input(character):
+    with pytest.raises(TypeError):
+        host_unicodedata.category(character)
+    with pytest.raises(TypeError):
+        port_unicodedata.category(character)
+
+
+def test_unicode_general_category_uses_underlying_character_for_str_subclass():
+    class MisleadingLength(str):
+        def __len__(self):
+            return 99
+
+    assert port_unicodedata.category(MisleadingLength("a")) == (
+        host_unicodedata.category(MisleadingLength("a"))
+    )
+    with pytest.raises(TypeError):
+        port_unicodedata.category(MisleadingLength("ab"))
 
 
 def _tree(module):
@@ -123,6 +159,7 @@ case.text = "left < right"
 xml = ET.tostring(root, encoding="unicode")
 parsed = ET.fromstring(xml)
 print("width", [unicodedata.east_asian_width(c) for c in "A\u4e2d\uff21\uff71\U0001f642"])
+print("category", [unicodedata.category(chr(c)) for c in (0, 65, 97, 48, 0x301, 0x4e2d, 0x1f642, 0x10ffff, 0xe000, 0xd800)])
 print("xml", xml)
 print("find", parsed.find(".//testcase[@result]").text)
 '''
@@ -139,7 +176,6 @@ print("find", parsed.find(".//testcase[@result]").text)
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -434,11 +470,11 @@ def test_html_owned_native_subclass_execution(
     monkeypatch.delenv('LC_ALL', raising=False)
     monkeypatch.setenv('PCC_HOST_PYTHON', sys.executable)
     compile_python(str(source), str(executable), backend='self',
-                   libpython_mode='off', ir_scaffold_mode='on',
+                   ir_scaffold_mode='on',
                    runtime_archive=str(pcc_runtime_archive))
     binary_hash = hashlib.sha256(executable.read_bytes()).hexdigest()
     receipts = []
-    for collector in range(5):
+    for collector in (0,):
         log = tmp_path / ('html-gc' + str(collector) + '.jsonl')
         environment = dict(os.environ, PCC_GC_BACKEND=str(collector),
                            PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log),

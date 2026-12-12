@@ -12,9 +12,11 @@ import errno
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import struct
+import tempfile
 import subprocess
 import sys
 import threading
@@ -24,11 +26,97 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.platform_process_watchdog import run
+from scripts import ci_failed_stage_identity
 
 
 def _digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _retain_canary_worker_progress(directory, destination):
+    """Retain bounded worker-owned markers, never a qualification receipt."""
+    entries = []
+    omitted = 0
+    # Failure text and the last function are more useful than extra module
+    # markers if a broken worker creates an unexpectedly large inventory.
+    def priority(path):
+        name = path.name
+        return (0 if name.startswith("progress.fail.") else
+                1 if name.startswith("progress.fn.") else 2, name)
+
+    paths = []
+    inventory_truncated = False
+    for path in directory.iterdir():
+        if len(paths) >= 256:
+            inventory_truncated = True
+            break
+        paths.append(path)
+    unreadable = 0
+    for path in sorted(paths, key=priority):
+        parts = path.name.split(".")
+        if (parts[0] != "progress" or not parts[-1].isascii()
+                or not parts[-1].isdigit()
+                or not (len(parts) == 2 or
+                        (len(parts) == 3 and parts[1] in ("fn", "fail")))):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if len(entries) >= 16:
+            omitted += 1
+            continue
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(4097)
+        except OSError:
+            unreadable += 1
+            continue
+        entries.append({"marker": path.name, "text": data[:4096].decode("utf-8", "replace"),
+                        "truncated": len(data) > 4096})
+    temporary = destination.with_suffix(".tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as stream:
+            json.dump({"schema": "pcc.canary-worker-progress.v1", "diagnostic_only": True,
+                       "qualified": False, "admissible": False, "markers": entries,
+                       "omitted": omitted, "unreadable": unreadable,
+                       "inventory_truncated": inventory_truncated}, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _run_canary_compile_with_progress(guarded, command, *, out_dir, stage, env, **options):
+    """Enable the existing native progress markers in one private canary scope.
+
+    Successful canaries retain nothing new. A failed worker's last module,
+    function and exception marker are independent of stderr/traceback transport.
+    Optional diagnostic I/O must never change the result or original exception.
+    """
+    diagnostic = None
+    try:
+        diagnostic = tempfile.TemporaryDirectory(prefix=f"canary{stage}-worker-progress-", dir=out_dir)
+        directory = Path(diagnostic.name)
+        observed = dict(env, PCC_COMPILE_PROGRESS_FILE=str(directory / "progress"))
+    except Exception:
+        observed = env
+    try:
+        return guarded(command, env=observed, **options)
+    except BaseException:
+        if diagnostic is not None:
+            try:
+                # Existing workflow log/JSON globs collect this separately
+                # from any admitted Stage1 artifact and failure identity.
+                _retain_canary_worker_progress(directory, out_dir / (directory.name + ".json"))
+            except Exception:
+                pass
+        raise
+    finally:
+        if diagnostic is not None:
+            try:
+                diagnostic.cleanup()
+            except Exception:
+                pass
 
 
 def _image_header_receipt(path):
@@ -198,8 +286,29 @@ def normalized_image(data):
 
 
 def dependency_receipt(path):
-    data = Path(path).read_bytes()
-    if data.startswith(b"\x7fELF"):
+    # Preserve a single private byte snapshot while avoiding a full compiler
+    # image in each pytest worker's Python heap. Mapping the original file would
+    # let later writes change bytes between validator reads, unlike read_bytes.
+    # Use the qualification workspace, not a potentially RAM-backed /tmp.
+    # Like other bootstrap outputs this requires a writable checkout and space.
+    # On Windows the temporary file is named and visible. Keep it under the
+    # ignored build tree so concurrent source-identity checks stay clean.
+    snapshot_directory = ROOT / "build" / "native-image-snapshots"
+    snapshot_directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=snapshot_directory) as snapshot:
+        with Path(path).open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                snapshot.write(chunk)
+        size = snapshot.tell()
+        snapshot.flush()
+        if not size:
+            return _dependency_receipt_data(b"")
+        with mmap.mmap(snapshot.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return _dependency_receipt_data(data)
+
+
+def _dependency_receipt_data(data):
+    if data[:4] == b"\x7fELF":
         from pcc.backend.elf_x86_64 import parse_static_executable
         shape = parse_static_executable(data)
         return {"format": "ELF", "no_dynamic_dependencies": True,
@@ -241,11 +350,48 @@ def dependency_receipt(path):
             "proof_scope": "PE import table; does not identify statically linked source ownership"}
 
 
+def _record_stage2_prepare_refusal(out_dir, source, command, error):
+    """Retain bounded optional owner failure in the normal compact receipts."""
+    try:
+        from scripts.ci_stage1_bundle import workflow_lease
+        phase=getattr(error,"phase","prepare-import")
+        known_phases=("stage1-transport","source-identity","compiler-image","runtime-triplet",
+                      "stage2-command","runtime-strict-admission","owner-publication","prepare-import")
+        if phase not in known_phases:
+            phase="prepare-import"
+        kind=getattr(error,"cause_type",type(error).__name__)
+        if kind not in ("ValueError","TypeError","KeyError","RuntimeError","OSError","FileNotFoundError",
+                        "FileExistsError","PermissionError","ImportError","ModuleNotFoundError",
+                        "CalledProcessError","Exception"):
+            kind="Exception"
+        directory=out_dir/"stage2-worker-pc-prepare"
+        directory.mkdir(mode=0o700,exist_ok=False)
+        partial=directory/"receipt.json.partial"
+        receipt={"schema":"pcc.worker-cpu-pc-asm-prepare-refusal.v1","status":"unavailable",
+                 "source":source,"producer":workflow_lease(),"argv":command,
+                 "phase":phase,"error_type":kind}
+        text=json.dumps(receipt,sort_keys=True)+"\n"
+        if len(text.encode("utf-8"))>4096:
+            return
+        with partial.open("x",encoding="utf-8") as stream:
+            stream.write(text)
+        final=directory/"receipt.json"
+        if not os.path.lexists(final):
+            os.replace(partial,final)
+    except Exception:
+        # Optional receipt failure cannot change the normal compile or error.
+        pass
+
+
 def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
     """Qualification always completes compilation in the supervised process."""
     environment = os.environ.copy()
     environment.pop("LC_ALL", None)
     environment.pop("PCC_STAGE2_EXPORT_EVIDENCE_DIR", None)
+    # Stage2 sampling launch identity must never reach another stage/canary.
+    for name in tuple(environment):
+        if name.startswith("PCC_STAGE2_WORKER_CPU_ASM_") or name == "PCC_BOOTSTRAP_STAGE2_WORKER_CPU_PC":
+            environment.pop(name, None)
     environment.update({
         "PCC_GC_BACKEND": str(gc_backend), "PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
         "PCC_IR_TO_OBJ_EMITTER": "pcc", "PCC_RUNTIME_CC": "pcc", "PCC_RUNTIME_HIGH": "py",
@@ -269,8 +415,26 @@ def _runtime_identity_matches(runtime, identity):
     return True
 
 
-def _stage_compiler_environment(environment, out_dir, stage, gc_backend):
+def _stage_compiler_environment(environment, out_dir, stage, gc_backend, *, stage1_worker_traceback=False,
+                                stage1_function_map_output=None, stage1_admission_log=""):
     stage_env = environment.copy()
+    if stage != 2:
+        stage_env.pop("PCC_PROFILE_WORKER_GC_DETAIL", None)
+    # The low-level request names one actual final output. Never inherit a
+    # previous diagnostic's path into a different stage or its canary.
+    stage_env.pop("PCC_OWNED_ELF_FUNCTION_MAP_FOR", None)
+    stage_env.pop("PCC_BOOTSTRAP_STAGE1_FUNCTION_MAP", None)
+    stage_env.pop("PCC_BOOTSTRAP_STAGE1_PCO_INPUTS", None)
+    stage_env.pop("PCC_BOOTSTRAP_STAGE1_ALLOC_CENSUS", None)
+    stage_env.pop("PCC_HOST_STAGE1_PCO_CAPTURE_CONFIG", None)
+    stage_env.pop("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", None)
+    stage_env.pop("PCC_WORKER_ADMISSION_LOG", None)
+    if stage == 1 and stage1_admission_log:
+        stage_env["PCC_WORKER_ADMISSION_LOG"] = stage1_admission_log
+    if stage == 1 and stage1_function_map_output is not None:
+        stage_env["PCC_OWNED_ELF_FUNCTION_MAP_FOR"] = str(stage1_function_map_output)
+    if stage == 1 and stage1_worker_traceback:
+        stage_env["PCC_DEBUG_WORKER_RERAISE"] = "1"
     stage_env.pop("PCC_STAGE2_EXPORT_EVIDENCE_DIR", None)
     if stage > 1:
         stage_env["PCC_HOST_PYTHON"] = str(out_dir / "forbidden-host-python")
@@ -311,9 +475,33 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
     # after this attempt fails before it can publish its own result.
     for name in ("receipt.json", "failure.json", "progress.json"):
         (out_dir / name).unlink(missing_ok=True)
+    failure_identity_available = True
+    try:
+        (out_dir / ci_failed_stage_identity.FILENAME).unlink(missing_ok=True)
+    except Exception:
+        # Optional cleanup cannot change the primary result. Do not retry,
+        # rename, chmod or overwrite a refused sidecar; disable this invocation.
+        failure_identity_available = False
     source = source_identity(allow_dirty)
+    failure_context = (ci_failed_stage_identity.capture(ROOT, source, target)
+                       if failure_identity_available else None)
+    failure_phase = None
+    failure_command = None
+    runtime_identity = None
     configuration = build_configuration(target)
+    stage2_worker_cpu_pc = os.environ.get("PCC_BOOTSTRAP_STAGE2_WORKER_CPU_PC", "")
     environment = _stage_environment(gc_backend, jobs, rss_limit)
+    stage1_worker_traceback = environment.pop("PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK", "") == "1"
+    stage1_admission_log = environment.pop("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", "")
+    environment.pop("PCC_WORKER_ADMISSION_LOG", None)
+    stage1_function_map = (environment.pop("PCC_BOOTSTRAP_STAGE1_FUNCTION_MAP", "") == "1"
+                           and target == "x86_64-unknown-linux-gnu" and shared is None)
+    stage1_pco_inputs = (environment.pop("PCC_BOOTSTRAP_STAGE1_PCO_INPUTS", "") == "1"
+                         and stage1_function_map)
+    stage1_alloc_census = (environment.pop("PCC_BOOTSTRAP_STAGE1_ALLOC_CENSUS", "") == "1"
+                           and stage1_pco_inputs)
+    environment.pop("PCC_HOST_STAGE1_PCO_CAPTURE_CONFIG", None)
+    environment.pop("PCC_OWNED_ELF_FUNCTION_MAP_FOR", None)
     suffix = ".exe" if os.name == "nt" else ""
     records = []
     incomplete_stage = None
@@ -374,8 +562,13 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                     raise RuntimeError("runtime archive changed before stage " + str(stage))
                 compiler_digest = _digest(compiler[0])
                 output = out_dir / ("pcc" + str(stage) + suffix)
-                stage_env = _stage_compiler_environment(environment, out_dir, stage, gc_backend)
-                command = compiler + ["--backend", "self", "--python-libpython", "off",
+                stage_env = _stage_compiler_environment(
+                    environment, out_dir, stage, gc_backend,
+                    stage1_worker_traceback=stage1_worker_traceback,
+                    stage1_function_map_output=output if stage == 1 and stage1_function_map else None,
+                    stage1_admission_log=stage1_admission_log,
+                )
+                command = compiler + ["--backend", "self",
                                       "--ir-scaffold=on", str(ROOT / "pcc" / "__main__.py"), "-o", str(output)]
                 print(f"GC{gc_backend} stage{stage}: {' '.join(command)}", flush=True)
                 if shared is not None and stage == 1:
@@ -408,10 +601,41 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                         )
                         profile_installed = profiled_env is not stage_env
                         stage_env = profiled_env
+                    if stage == 1 and stage1_pco_inputs and profile_directory is None:
+                        # Only the existing normal Stage1 host invocation.
+                        # Diagnostic setup refusal never changes the command,
+                        # guard, output publication or native canary.
+                        try:
+                            from scripts.host_stage1_pco_capture import prepare_environment as prepare_pco_capture
+                            stage_env = prepare_pco_capture(
+                                ROOT, out_dir / "stage1-pco-input-capture", stage_env,
+                                source, runtime_identity, compiler_digest, target, command=command,
+                                retain_relink_inputs=stage1_alloc_census,
+                            )
+                        except Exception:
+                            pass
                     output.unlink(missing_ok=True)
+                    stage2_observation = {}
+                    if (stage2_worker_cpu_pc in ("1", "backend") and stage == 2 and str(gc_backend) == "0"
+                            and target == "x86_64-unknown-linux-gnu" and shared is not None):
+                        try:
+                            from scripts import ci_stage2_worker_cpu_asm
+
+                            if stage2_worker_cpu_pc == "backend":
+                                sample_env, observe = ci_stage2_worker_cpu_asm.prepare(
+                                    command, source, runtime, out_dir / f"stage{stage}.log",
+                                    phase="backend_call")
+                            else:
+                                sample_env, observe = ci_stage2_worker_cpu_asm.prepare(
+                                    command, source, runtime, out_dir / f"stage{stage}.log")
+                            stage_env.update(sample_env)
+                            stage2_observation["observe_stage2_launch"] = observe
+                        except Exception as exc:
+                            # Do not change the ordinary stage's route or result.
+                            _record_stage2_prepare_refusal(out_dir,source,command,exc)
                     record = guarded(command, cwd=ROOT, env=stage_env, log_path=out_dir / f"stage{stage}.log",
                                  timeout=stage1_timeout if stage == 1 and stage1_timeout is not None else timeout,
-                                 rss_limit=rss_limit, native=stage > 1, observe_stage1=stage == 1)
+                                 rss_limit=rss_limit, native=stage > 1, observe_stage1=stage == 1, **stage2_observation)
                     if profile_directory is not None:
                         # A killed worker may have claimed the sole attempt but
                         # left no terminal stats. Never call this baseline data.
@@ -449,15 +673,21 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                 # Re-raising after its report lets the process handler add the
                 # file and line to the canary log; success is unaffected.
                 smoke_env["PCC_DEBUG_WORKER_RERAISE"] = "1"
-                canary_compile = guarded(
-                    compiler + [str(canary), "-o", str(executable), "--backend", "self", "--python-libpython", "off"],
+                failure_phase = "canary_compile"
+                failure_command = compiler + [str(canary), "-o", str(executable), "--backend", "self"]
+                canary_compile = _run_canary_compile_with_progress(
+                    guarded, failure_command, out_dir=out_dir, stage=stage,
                     cwd=ROOT, env=smoke_env, log_path=out_dir / f"canary{stage}-compile.log",
                     timeout=timeout, rss_limit=rss_limit, native=True)
+                failure_phase = None
                 if not executable.is_file() or executable.stat().st_size == 0:
                     raise RuntimeError("canary compile exited successfully without producing an executable")
                 log = out_dir / f"canary{stage}-run.log"
-                canary_run = guarded([str(executable)], cwd=out_dir, env=smoke_env, log_path=log,
+                failure_phase = "canary_run"
+                failure_command = [str(executable)]
+                canary_run = guarded(failure_command, cwd=out_dir, env=smoke_env, log_path=log,
                                  timeout=60, rss_limit=rss_limit, native=True)
+                failure_phase = None
                 expected = f"{gc_backend}\n{2 ** 80 + 42}\n"
                 if log.read_text(encoding="utf-8").replace("\r\n", "\n") != expected:
                     raise RuntimeError("native GC/function/object/integer/exception canary failed")
@@ -472,6 +702,15 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                                     "dependencies": dependency_receipt(executable),
                                     "compile": canary_compile, "run": canary_run,
                                     "output_sha256": _digest(log)}
+                if stage == 1 and stage1_function_map:
+                    # Only the successful actual stage and native canary own
+                    # this optional attestation. Validation failure is not a
+                    # qualification pass, nor does it redefine any gate.
+                    try:
+                        from scripts.ci_stage1_function_map import stage_map_receipt
+                        record["function_map"] = stage_map_receipt(output, record["sha256"])
+                    except Exception as exc:
+                        record["function_map"] = {"status": "UNQUALIFIED", "reason": str(exc)}
                 records.append(record)
                 incomplete_stage = None
                 (out_dir / "progress.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
@@ -500,7 +739,22 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
         except BaseException as exc:
             (out_dir / "failure.json").write_text(json.dumps({"source": source, "stages": records,
                                                               "incomplete_stage": incomplete_stage,
-                                                              "error": str(exc)}, indent=2), encoding="utf-8")
+                                                              "error": str(exc),
+                                                              ci_failed_stage_identity.ASSOCIATION_FIELD: (
+                                                                  failure_context[ci_failed_stage_identity.ASSOCIATION_FIELD]
+                                                                  if failure_context is not None else None),
+                                                              }, indent=2), encoding="utf-8")
+            try:
+                if failure_context is not None:
+                    ci_failed_stage_identity.record(
+                        failure_context, root=ROOT, out_dir=out_dir, source=source,
+                        current_source=lambda: source_identity(allow_dirty), target=target, gc=str(gc_backend),
+                        incomplete=incomplete_stage, runtime_identity=runtime_identity,
+                        phase=failure_phase, command=failure_command, error=exc,
+                    )
+            except BaseException:
+                # Optional diagnostics can never replace the original failure.
+                pass
             raise
 
 
@@ -552,9 +806,16 @@ def run_from_shared(gc_backend, out_dir, *, stage_limit=3, timeout=2400,
                 raise RuntimeError("integration requires its admitted same-source Stage1; automatic rebuild is disabled")
             shared = run_chain("0", common, stage_limit=1, timeout=timeout, rss_limit=rss_limit,
                                allow_dirty=allow_dirty, jobs=shared_stage1_jobs(4, rss_limit), lock_held=True)
+        # The admitted Stage1 receipt records its actual CPU/worker ceiling.
+        # This gate owns a single native chain, so the obsolete two-workers-per-
+        # collector split is not applicable. Both stages keep their existing
+        # phase-specific admission and the same tree/deadline guards.
+        jobs = shared.get("worker_jobs")
+        if type(jobs) is not int or jobs <= 0:
+            raise RuntimeError("invalid shared Stage1 worker budget")
         return run_chain(gc_backend, out_dir, stage_limit=stage_limit, timeout=timeout,
                          rss_limit=rss_limit, allow_dirty=allow_dirty, shared=shared,
-                         jobs=2, lock_held=True)
+                         jobs=jobs, lock_held=True)
 
 
 def run_matrix(backends, out_dir, *, stage_limit=3, timeout=2400, stage1_timeout=None,
@@ -562,8 +823,12 @@ def run_matrix(backends, out_dir, *, stage_limit=3, timeout=2400, stage1_timeout
                runtime_archive=None):
     """One immutable runtime/Stage1, then resource-bounded native chains."""
     out_dir = Path(out_dir).resolve()
-    slots = min(len(backends), 2, max(1, cpu_budget // 2), max(1, rss_limit // (4 * 1024 ** 3)))
-    jobs = max(1, min(2, cpu_budget // max(1, slots)))
+    stage1_jobs = shared_stage1_jobs(cpu_budget, rss_limit)
+    slots = min(len(backends), 2, max(1, stage1_jobs // 2),
+                max(1, rss_limit // (4 * 1024 ** 3)))
+    # Preserve the simultaneous-chain bound for legacy matrix callers, but
+    # a sole chain must retain the same admitted CPU ceiling as Stage1.
+    jobs = stage1_jobs if slots == 1 else max(1, min(2, stage1_jobs // slots))
     chain_rss = rss_limit // max(1, slots)
     with (contextlib.nullcontext() if lock_held else performance_lock()):
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -571,7 +836,7 @@ def run_matrix(backends, out_dir, *, stage_limit=3, timeout=2400, stage1_timeout
         shared = run_chain("0", out_dir / "shared", stage_limit=1, timeout=timeout,
                            stage1_timeout=stage1_timeout,
                            rss_limit=rss_limit, allow_dirty=allow_dirty,
-                           jobs=shared_stage1_jobs(cpu_budget, rss_limit), lock_held=True,
+                           jobs=stage1_jobs, lock_held=True,
                            runtime_archive=runtime_archive)
         cancelled = threading.Event()
         def execute(backend):

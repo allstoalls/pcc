@@ -90,7 +90,6 @@ def test_result_handoff_uses_lexical_root_without_changing_child_or_sink(monkeyp
     monkeypatch.setattr(L1CodeGen, "_emit_generator_yield_value", reject_suspension)
     module = infer_module(parse_and_lift(PROGRAM, "lexical_result.py", "lexical_result"))
     codegen = SinkProbeCodegen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = 'target triple = "x86_64-unknown-linux-gnu"\n' + str(codegen.generate(module))
     assert False in records and True in records, "fixture must execute both output-owner paths"
@@ -126,16 +125,19 @@ def _assert_exact_slot_protocol(text, slot):
             arguments = re.findall(r"ptr (%[\w.]+)", match.group(3))
             if any(argument in aliases for argument in arguments):
                 calls.append((match.group(2), label, match.start(), match.group(1)))
-    def named(name):
-        return [call for call in calls if call[0] == name]
-    enters = named("pcc_gc_frame_enter_lifo")
-    leaves = named("pcc_gc_frame_leave_lifo")
+    def named(pattern):
+        return [call for call in calls if re.fullmatch(pattern, call[0])]
+    # Frame entry and exit include the local and mapped variants. The one
+    # collector takes the slot's value without a pin.
+    enters = named(r"pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?")
+    leaves = named(r"pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?")
     errors = named("py_cleanup_one_root_preserving_exception")
-    takes = named("pcc_gc_take_pinned_slot")
+    takes = named("pcc_gc_take_slot")
     assert len(enters) == 1, (slot, enters)
     assert len(leaves) == 2, (slot, leaves)
     assert len(errors) == len(takes) == 1, (slot, errors, takes)
-    assert not named("pcc_gc_frame_enter") and not named("pcc_gc_frame_leave")
+    assert not named(r"pcc_gc_frame_enter(?:_local)?(?:_mapped)?")
+    assert not named(r"pcc_gc_frame_leave(?:_local)?(?:_mapped)?")
     error, take = errors[0], takes[0]
     error_leaves = [leave for leave in leaves if leave[1] == error[1]]
     success_leaves = [leave for leave in leaves if leave[1] == take[1]]
@@ -161,7 +163,7 @@ def _assert_exact_slot_protocol(text, slot):
         return False
 
     transfer_sites = [call for call in calls if call[0] in (
-        "pcc_gc_root_copy_local",
+        "pcc_gc_root_copy_local", "pcc_gc_root_copy", "pcc_gc_root_copy_borrowed",
         "pcc_gc_root_copy_lease", "pcc_gc_root_copy_borrowed_lease",
         "pcc_gc_foreign_lease_acquire", "pcc_gc_foreign_lease_release")]
     local_copies = [call for call in transfer_sites if call[0] == "pcc_gc_root_copy_local"]
@@ -176,24 +178,8 @@ def _assert_exact_slot_protocol(text, slot):
         assert reaches(branch.group(1), error[1]), (slot, label, branch.group(1))
     error_tail = blocks[error[1]][error_leaves[0][2]:]
     assert re.search(r"br label %", error_tail)
-    # The exact root is loaded and pinned before its success-side leave;
-    # the owned take remains the final handoff after retirement. A tagged
-    # int or empty root has nothing to pin, so the take branches around the
-    # object path that loads and pins it; both paths join at the leave.
-    loads = named("pcc_gc_load_ptr")
-    assert len(loads) == 1
-    loaded = re.search(r"(%[\w.]+) = call", loads[0][3]).group(1)
-    load_label, load_position = loads[0][1], loads[0][2]
-    pin_pattern = r"call[^\n]*@pcc_gc_pin\(ptr " + re.escape(loaded) + r"\)"
-    pins = [(label, match.start()) for label, block in blocks.items()
-            for match in re.finditer(pin_pattern, block)]
-    assert len(pins) == 1, (slot, pins)
-    pin_label, pin_position = pins[0]
-    if pin_label == load_label:
-        assert load_position < pin_position
-    else:
-        assert reaches(load_label, pin_label), (slot, load_label, pin_label)
-    if pin_label == take[1]:
-        assert pin_position < success_leaves[0][2]
-    else:
-        assert reaches(pin_label, take[1]), (slot, pin_label, take[1])
+    # The one collector neither moves nor pins objects: the owned take is
+    # the final handoff after the success-side leave, with no pin or reload
+    # of the root.
+    assert not named(r"pcc_gc_(?:un)?pin\w*"), slot
+    assert not named("pcc_gc_load_ptr"), slot

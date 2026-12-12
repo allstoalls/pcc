@@ -1,4 +1,4 @@
-"""Coallocated private frames retain owners and survive collector switches."""
+"""Coallocated private frames retain owners across collector cycles."""
 
 import os
 import subprocess
@@ -45,9 +45,9 @@ def test_inline_factory_preserves_python_lifetimes(tmp_path, monkeypatch, pcc_ru
     source = tmp_path / "lifetimes.py"
     source.write_text(PROGRAM)
     binary = tmp_path / "lifetimes"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                              env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
         assert (run.returncode, run.stdout, run.stderr) == (0, "BULK_FRAME_DEFAULT_OK\n", ""), backend
@@ -64,7 +64,7 @@ def test_inline_factory_is_default_and_legacy_bulk_control_wins(tmp_path, monkey
             monkeypatch.setenv("PCC_INLINE_GENERATOR_FRAMES", enabled)
         monkeypatch.setenv("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", legacy)
         output = tmp_path / (str(enabled) + legacy + ".ll")
-        compile_python(str(source), str(output), backend="self", libpython_mode="off",
+        compile_python(str(source), str(output), backend="self",
                        ir_scaffold_mode="on", emit_llvm_only=True)
         calls = [line for line in output.read_text().splitlines() if "call " in line]
         assert any("@py_gen_inline_frame_new(" in line for line in calls) == expected
@@ -73,7 +73,7 @@ def test_inline_factory_is_default_and_legacy_bulk_control_wins(tmp_path, monkey
 
 
 @pytest.mark.integration
-def test_inline_storage_ownership_slots_and_backend_switches(tmp_path, pcc_runtime_archive):
+def test_inline_storage_ownership_slots_across_collection(tmp_path, pcc_runtime_archive):
     source = tmp_path / "frame.c"
     source.write_text(r'''#include "py_runtime.h"
 #include <stdio.h>
@@ -88,17 +88,15 @@ static PyObject *resume(PyObject *gen, PyObject *frame) {
     if (py_gen_frame_len(frame) != 33) return NULL;
     return py_gen_frame_get(frame, 32);
 }
-int main(int argc, char **argv) {
-    if (argc != 3 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 1;
+int main(void) {
     PyObject *roots[5] = {NULL, NULL, NULL, NULL, NULL};
     int32_t map[1] = {5};
     pcc_gc_frame_enter(map, roots);
     roots[0] = py_gen_inline_frame_new(33);
     if (!roots[0] || py_gen_frame_len(roots[0]) != 33) return 2;
-    int is_inline = atoi(argv[1]) == 0;
-    if ((((PyObjectHeader *)roots[0])->type_tag == PY_TYPE_GEN) != is_inline) return 3;
+    if (((PyObjectHeader *)roots[0])->type_tag != PY_TYPE_GEN) return 3;
     roots[1] = py_gen_from_inline_frame((void *)resume, roots[0]);
-    if (!roots[1] || (is_inline && roots[1] != roots[0])) return 4;
+    if (!roots[1] || roots[1] != roots[0]) return 4;
     roots[2] = py_gen_completed(roots[1]);
     if (!roots[2] || roots[2] == roots[1]) return 12;
     if (py_gen_take_completed(roots[2]) != roots[1]) return 13;
@@ -113,7 +111,6 @@ int main(int argc, char **argv) {
     for (int item = 0; item < 3000; item++) py_tuple_set_item(roots[4], item, py_None);
     py_gen_frame_set(roots[0], 30, roots[4]);
     int64_t large_refs = ((PyObjectHeader *)roots[4])->refcount;
-    if (pcc_gc_set_backend(atoi(argv[2])) != 0) return 5;
     py_gc_collect();
     py_gen_frame_set(roots[0], 31, NULL);
     if (((PyObjectHeader *)roots[3])->refcount != held_refs - 1) return 14;
@@ -135,16 +132,14 @@ int main(int argc, char **argv) {
     if (!roots[2] || py_str_len(roots[2]) != 7) return 7;
     pcc_gc_store_root(&roots[2], NULL);
     if (py_gen_frame_get(roots[0], 32) != NULL) return 8;
-    if (is_inline) {
-        int64_t count = 0;
-        if (!pcc_gc_visit_object_slots(roots[0], visit, &count) || count != 31) return 9;
-        int64_t cursor = 0, state[2], sliced = 0;
-        do {
-            if (!pcc_gc_visit_object_slots_slice(roots[0], cursor, 3, visit, &sliced, state)) return 10;
-            cursor = state[0];
-        } while (cursor >= 0);
-        if (sliced != count) return 11;
-    }
+    int64_t count = 0;
+    if (!pcc_gc_visit_object_slots(roots[0], visit, &count) || count != 31) return 9;
+    int64_t cursor = 0, state[2], sliced = 0;
+    do {
+        if (!pcc_gc_visit_object_slots_slice(roots[0], cursor, 3, visit, &sliced, state)) return 10;
+        cursor = state[0];
+    } while (cursor >= 0);
+    if (sliced != count) return 11;
     pcc_gc_store_root(&roots[0], NULL);
     pcc_gc_store_root(&roots[1], NULL);
     pcc_gc_frame_leave(roots);
@@ -155,10 +150,10 @@ int main(int argc, char **argv) {
 ''')
     binary = tmp_path / "frame"
     compile_owned_c_with_runtime(source, binary, runtime_archive=pcc_runtime_archive)
-    for initial, final in [(n, n) for n in range(5)] + [(0, n) for n in range(1, 5)]:
-        run = subprocess.run([str(binary), str(initial), str(final)], capture_output=True,
-                             text=True, timeout=20)
-        assert (run.returncode, run.stdout, run.stderr) == (0, "INLINE_FRAME_OK\n", ""), (initial, final)
+    # The sole collector performs real collections between stores. No legacy
+    # collector selection API or alternate non-inline frame layout remains.
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "INLINE_FRAME_OK\n", "")
 
 
 @pytest.mark.integration

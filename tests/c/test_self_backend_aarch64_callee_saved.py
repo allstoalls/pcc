@@ -8,6 +8,11 @@ x19-x28 saves of its own.  A missing save/restore, a value left in a
 caller-saved register across a call, a wrong interval (the loop back edge, a
 recursion) or a lost narrow-int mask shows up as a wrong result.  Every case
 runs with the mode on and off; both must print the same, correct output.
+
+AAPCS64 also makes v8-v15 callee-saved (their low 64 bits). The emitters
+number FP scratch registers like the integer ones, so indices 8-15 name
+v16-v23: a floating-point function must leave d8-d15 alone, which the last
+cases check against a caller whose doubles live there across each call.
 """
 
 import subprocess
@@ -255,6 +260,7 @@ def _build_and_run(tmp_path, asm_text):
     return subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("mode", ["1", "0"])
 def test_callee_saved_allocation_executes_correctly(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", mode)
@@ -358,11 +364,13 @@ def test_name_referenced_operand_reads_its_allocated_register(monkeypatch):
 
 @pytest.mark.parametrize("mode", ("default", "function", "local"))
 def test_scan_reuse_preserves_callee_saved_assembly_and_frames(monkeypatch, mode):
-    from pcc.backend import self_backend_aarch64_darwin_prologue as prologue
     from pcc.backend import self_backend_aarch64_darwin_regalloc as regalloc
     from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
     from tests.aarch64_regalloc_scan_reference import (
-        allocation_state, counted_function_facts, old_scan_allocator, select_mode,
+        AllocatorEmissionCapture,
+        counted_function_facts,
+        old_scan_allocator,
+        select_mode,
     )
 
     from tests.scalar_arena_projection_ci_reference import disable_scalar_projections
@@ -373,28 +381,151 @@ def test_scan_reuse_preserves_callee_saved_assembly_and_frames(monkeypatch, mode
     reference = old_scan_allocator(facts_counts=graph_counts[0])
     counted_facts = counted_function_facts(regalloc._function_level_facts, graph_counts[1])
     for index, allocator in enumerate((reference, regalloc.allocate_aarch64_block_registers)):
-        states = {}
-
-        def allocate(func):
-            allocator(func)
-            states[func.name] = allocation_state(func)
-
         with monkeypatch.context() as patch:
-            patch.setattr(prologue, "allocate_aarch64_block_registers", allocate)
+            capture = AllocatorEmissionCapture(patch, allocator)
             if index == 0:
                 disable_scalar_projections(patch, allocator)
             if index == 1:
                 patch.setattr(regalloc, "_function_level_facts", counted_facts)
             assembly = emit_aarch64_darwin_asm(IR, optimize=False)
-        assert set(states) == {"pressure", "loop_calls", "fib", "narrow", "tagged"}
+        capture.assert_complete({"pressure", "loop_calls", "fib", "narrow", "tagged"})
+        states = capture.allocation_states
         if mode == "default":
             assert states["fib"]["callee_saved"]
         else:
             assert not any(state["callee_saved"] for state in states.values())
-        outputs.append((assembly, states))
+        outputs.append((assembly, states, capture.physical_frame_states))
     assert outputs[0] == outputs[1]
     if mode != "local":
         assert graph_counts[1]["hits"] > 0
         assert graph_counts[1]["pops"] < graph_counts[0]["pops"]
     else:
         assert graph_counts == [dict(pops=0, edges=0, hits=0)] * 2
+
+
+FP_IR = r"""
+target triple = "arm64-apple-darwin25.5.0"
+
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.copysign.f64(double, double)
+declare float @llvm.copysign.f32(float, float)
+declare double @llvm.floor.f64(double)
+declare i64 @llvm.ctpop.i64(i64)
+
+define double @fmix(double %a, double %b) {
+entry:
+  %s = fadd double %a, %b
+  %n = fneg double %s
+  %c = fcmp olt double %a, %b
+  %m = select i1 %c, double %n, double %s
+  %q = fdiv double %m, %b
+  %r = call double @llvm.sqrt.f64(double %a)
+  %k = call double @llvm.copysign.f64(double %r, double %n)
+  %f = call double @llvm.floor.f64(double %q)
+  %t = fadd double %q, %k
+  %u = fadd double %t, %f
+  ret double %u
+}
+
+define float @fmix32(float %a, float %b) {
+entry:
+  %s = fmul float %a, %b
+  %n = fneg float %s
+  %c = fcmp ogt float %a, %b
+  %m = select i1 %c, float %n, float %s
+  %k = call float @llvm.copysign.f32(float %a, float %n)
+  %t = fsub float %m, %k
+  ret float %t
+}
+
+define i64 @popcount(i64 %x) {
+entry:
+  %p = call i64 @llvm.ctpop.i64(i64 %x)
+  ret i64 %p
+}
+
+define void @store_hfa(ptr %out) {
+entry:
+  store [4 x double] [double 1.0, double 2.0, double 3.0, double 4.0], ptr %out
+  ret void
+}
+"""
+
+FP_DRIVER = r"""
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+
+double fmix(double, double);
+float fmix32(float, float);
+int64_t popcount(int64_t);
+void store_hfa(double *);
+
+static double ref_fmix(double a, double b) {
+    double s = a + b, n = -s, m = a < b ? n : s, q = m / b;
+    return q + copysign(sqrt(a), n) + floor(q);
+}
+
+static float ref_fmix32(float a, float b) {
+    float s = a * b, n = -s, m = a > b ? n : s;
+    return m - copysignf(a, n);
+}
+
+int main(void) {
+    int failures = 0;
+    double values[4] = {0};
+    store_hfa(values);
+    for (int i = 0; i < 4; i++) {
+        if (values[i] != i + 1) { printf("hfa %d\n", i); failures++; }
+    }
+    /* Live across every call: -O2 keeps them in d8-d15. */
+    volatile double seed = 1.25;
+    double k1 = seed * 3, k2 = seed + 7, k3 = seed / 3, k4 = seed * seed;
+    double k5 = k1 - k2, k6 = k3 + k4, k7 = k1 * k4, k8 = k2 / k3;
+    double a = 0.75, b = 2.5;
+    for (int i = 0; i < 200; i++) {
+        double got = fmix(a, b), want = ref_fmix(a, b);
+        float got32 = fmix32((float)a, (float)b), want32 = ref_fmix32((float)a, (float)b);
+        if (got != want || got32 != want32) { printf("fmix %d\n", i); failures++; }
+        if (popcount((int64_t)i * 0x10001) != __builtin_popcountll((uint64_t)i * 0x10001)) {
+            printf("popcount %d\n", i); failures++;
+        }
+        a += 0.37 * k1 / k1;
+        b -= 0.11 * k2 / k2;
+    }
+    if (k1 != seed * 3 || k2 != seed + 7 || k3 != seed / 3 || k4 != seed * seed
+        || k5 != k1 - k2 || k6 != k3 + k4 || k7 != k1 * k4 || k8 != k2 / k3) {
+        printf("caller callee-saved doubles lost\n");
+        failures++;
+    }
+    printf(failures ? "FAIL %d\n" : "OK\n", failures);
+    return failures ? 1 : 0;
+}
+"""
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_floating_point_functions_keep_the_callers_d8_to_d15(tmp_path):
+    asm_path = tmp_path / "fp.s"
+    asm_path.write_text(emit_self_asm(FP_IR), encoding="utf-8")
+    driver_path = tmp_path / "fp_driver.c"
+    driver_path.write_text(FP_DRIVER, encoding="utf-8")
+    exe_path = tmp_path / "fp"
+    subprocess.run(
+        ["cc", "-O2", str(driver_path), str(asm_path), "-o", str(exe_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    run = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == "OK\n"
+
+
+def test_floating_point_scratch_registers_are_caller_saved():
+    import re
+
+    asm_text = emit_self_asm(FP_IR)
+    assert re.search(r"\bd1[6-9]\b", asm_text)
+    callee_saved = re.findall(r"\b[bhsdqv](?:8|9|1[0-5])\b", asm_text)
+    assert callee_saved == []

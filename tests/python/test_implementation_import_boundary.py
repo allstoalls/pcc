@@ -134,7 +134,6 @@ def run():
 '''
         module = infer_module(parse_and_lift(source, "boundary_probe.py", "boundary_probe"))
         generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        generator._strict_no_libpython = True
         result = str(generator.generate())
         self.assertNotIn("unavailable_host_adapter", result)
         match = re.search(r"^define[^\n]*@user_boundary_probe_run\([^\n]*\) \{", result, re.MULTILINE)

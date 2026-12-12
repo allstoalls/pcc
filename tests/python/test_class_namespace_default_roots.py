@@ -12,11 +12,14 @@ from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 
 
-def _emit(source):
+def _emit(source, target_triple=""):
     module = infer_module(parse_and_lift(source, "class_namespace.py", "class_namespace"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
+    # As compile_python does for an explicit target.
+    codegen._target_triple = target_triple
+    if target_triple:
+        codegen.module.triple = target_triple
     return str(codegen.generate(module))
 
 
@@ -55,8 +58,8 @@ def _assert_lookup_published_before_cleanup(text):
         following = text[lookup.end():].splitlines()[0].strip()
         assert following.startswith("store ptr " + lookup.group(1) + ", ptr "), following
     assert "class.definition.namespace" in text
-    assert "@pcc_gc_foreign_lease_acquire(" in text
-    assert "@pcc_gc_foreign_lease_release(" in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert not re.search(r"\bcall\b[^\n]*@pcc_gc_foreign_lease_(?:acquire|release)\(", text)
     assert "class.name.fallback" in text
     assert "@py_exc_matches(" in text
 
@@ -107,7 +110,12 @@ class Holder:
     body = re.search(r"^define [^\n]*@user_class_namespace_Holder_target\([^\n]*\).*?^}", text, re.M | re.S)
     assert body is not None
     assert "class.name" not in body.group(0)
-    assert "@pcc_gc_root_copy_borrowed_lease(" in body.group(0)
+    # The keyword argument is copied from the parameter's own frame slot
+    # (a thread-local root copy since c0f47b91), never looked up in the
+    # class namespace.
+    assert re.search(
+        r"@pcc_gc_root_copy(?:_borrowed_lease|_local)\(ptr [^,]+, ptr %fields\.addr\.", body.group(0)
+    )
 
 
 @pytest.mark.parametrize("default", ("sentinel", "(sentinel,)", "identity(sentinel)", "method"))
@@ -139,8 +147,9 @@ class Holder(metaclass=Meta):
         following = text[lookup.end():].splitlines()[0].strip()
         assert following.startswith("store ptr " + lookup.group(1) + ", ptr "), following
     assert "class.name.fallback" in text
-    assert "namespace.body.lease" in text
-    assert "namespace.body.release" in text
+    # One collector: no address lease is taken (item 2 (d)).
+    assert "namespace.body.lease" not in text
+    assert "namespace.body.release" not in text
 
 
 @pytest.mark.parametrize("custom", (False, True), ids=("dict", "custom"))
@@ -172,8 +181,9 @@ except Exception:
     if custom:
         program = program.replace("return {}", "return Namespace()")
         program = program.replace("type(name, bases, namespace)", "type(name, bases, namespace.data)")
-    text = _emit(namespace + program)
+    target = "x86_64-unknown-linux-gnu"
+    text = _emit(namespace + program, target)
     (tmp_path / "prepared_namespace.ll").write_text(text)
-    object_bytes = emit_owned_object(text, "x86_64-unknown-linux-gnu")
+    object_bytes = emit_owned_object(text, target)
     (tmp_path / "prepared_namespace.o").write_bytes(object_bytes)
     assert object_bytes[:4] == b"\x7fELF"

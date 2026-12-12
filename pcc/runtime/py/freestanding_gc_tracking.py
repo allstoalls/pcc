@@ -10,6 +10,10 @@ outermost unlock repartitions the nodes.
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    int_to_ptr,
+    define_thread_local_ptr_null,
+    atomic_cas_i64,
+    define_thread_local_i32,
     atomic_cas_i32,
     atomic_load_i32,
     atomic_load_i64,
@@ -30,6 +34,7 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_diff,
+    ptr_eq,
     ptr_is_null,
     store_i32,
     store_i64,
@@ -41,13 +46,19 @@ __pcc_freestanding__ = True
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
+pcc_current_thread_id = extern("pcc_current_thread_id", (), c_int64)
 pcc_current_native_thread_token = extern(
     "pcc_current_native_thread_token", (), c_ptr
 )
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_gc_index_insert = extern("py_gc_index_insert", (c_ptr, c_ptr), c_int64)
 py_gc_index_remove = extern("py_gc_index_remove", (c_ptr,), c_ptr)
+pcc_allocator_object_cells_enumerate = extern(
+    "pcc_allocator_object_cells_enumerate", (c_ptr, c_int64, c_int64), c_int64
+)
+pcc_gc_managed_pointer_index_enumerate = extern(
+    "pcc_gc_managed_pointer_index_enumerate", (c_ptr, c_int64, c_int64), c_int64
+)
 
 _SHARD_COUNT: i64 = 32
 _SHARD_STRIDE: i64 = 128
@@ -67,6 +78,12 @@ _NODE_NEXT: i64 = 32
 _NODE_BYTES: i64 = 40
 _POOL_LIMIT: i64 = 4096
 _TRACKED: i64 = 2
+# Node bit of a full collection in bounded stops
+# (freestanding_gc_backend0_incremental.py): the node lives in that cycle's
+# block, in no list, and is never recycled.
+_FULL_VIEW: i64 = 64
+
+pcc_gc_backend0_full_abort = extern("pcc_gc_backend0_full_abort", (), c_void)
 
 
 @c_abi_export("pcc_gc_tracked_shard_address")
@@ -108,6 +125,21 @@ def _tracked_table_owned_by_current() -> i64:
     if owner == ptr_diff(pcc_current_native_thread_token(), null()):
         return 1
     return 0
+
+
+@c_abi_export("pcc_gc_flag_only_tracking")
+def _flag_only_tracking() -> i64:
+    """Tracking is the header flag alone: flag mode with no nodes built.
+
+    While pcc_gc_tracked_materialize's nodes exist (a stopped-world
+    collection or gc-module snapshot on this thread), track and untrack keep
+    them exact through the node path instead.
+    """
+    if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") == 0:
+        return 0
+    if atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") != 0:
+        return 0
+    return 1
 
 
 @c_abi_export("pcc_gc_tracked_shard_lock")
@@ -158,8 +190,11 @@ def pcc_gc_default_table_lock() -> None:
                 )
             pcc_thread_no_park_exit()
             pcc_thread_safepoint()
+    # The shards' node lists become one list for the owner. Their free-node
+    # pools stay where they are: the owner holds every shard lock and takes
+    # from and returns to them directly (_tracked_node_pool_take/_recycle),
+    # so lock and unlock no longer walk up to _POOL_LIMIT pooled nodes.
     merged = null()
-    pooled = null()
     index: i64 = 0
     while index < _SHARD_COUNT:
         shard = _tracked_shard_address(index)
@@ -173,18 +208,8 @@ def pcc_gc_default_table_lock() -> None:
             if ptr_is_null(merged) == 0:
                 store_ptr(merged, _NODE_PREV, tail)
             merged = head
-        pool = load_ptr(shard, _SHARD_POOL)
-        store_ptr(shard, _SHARD_POOL, null())
-        store_i32(shard, _SHARD_POOL_COUNT, 0)
-        if ptr_is_null(pool) == 0:
-            tail = pool
-            while ptr_is_null(load_ptr(tail, _NODE_NEXT)) == 0:
-                tail = load_ptr(tail, _NODE_NEXT)
-            store_ptr(tail, _NODE_NEXT, pooled)
-            pooled = pool
         index = index + 1
     global_store_ptr("py_gc_head", merged)
-    global_store_ptr("pcc_gc_tracked_node_pool", pooled)
     store_i64(global_addr("pcc_gc_table_lock_depth"), 0, 1)
     atomic_store_i64(
         global_addr("pcc_gc_table_lock_owner_token"), 0,
@@ -221,18 +246,6 @@ def pcc_gc_default_table_unlock() -> None:
         if ptr_is_null(head) == 0:
             store_ptr(head, _NODE_PREV, node)
         store_ptr(shard, _SHARD_HEAD, node)
-        node = following
-    node = global_load_ptr("pcc_gc_tracked_node_pool")
-    global_store_ptr("pcc_gc_tracked_node_pool", null())
-    while ptr_is_null(node) == 0:
-        following = load_ptr(node, _NODE_NEXT)
-        # A pool node no longer has an object. Use its own stable address.
-        index = logical_shift_right_i64(ptr_diff(node, null()), 4) & (_SHARD_COUNT - 1)
-        shard = _tracked_shard_address(index)
-        store_i32(node, _NODE_SHARD, index)
-        store_ptr(node, _NODE_NEXT, load_ptr(shard, _SHARD_POOL))
-        store_ptr(shard, _SHARD_POOL, node)
-        store_i32(shard, _SHARD_POOL_COUNT, load_i32(shard, _SHARD_POOL_COUNT) + 1)
         node = following
     store_i64(depth, 0, 0)
     atomic_store_i64(global_addr("pcc_gc_table_lock_owner_token"), 0, 0, "release")
@@ -277,21 +290,27 @@ def pcc_gc_default_drain_deferred_nodes() -> None:
 
 @c_abi_export("pcc_gc_tracked_node_pool_take")
 def _tracked_node_pool_take(index: i64, merged: i64) -> c_ptr:
-    shard = _tracked_shard_address(index)
-    if merged != 0:
-        node = global_load_ptr("pcc_gc_tracked_node_pool")
-    else:
+    """A free node from shard ``index``'s pool, or a new one.
+
+    Pools stay in their shards: the table owner (``merged``) holds every
+    shard lock, so it takes from the first non-empty pool from ``index``
+    on instead of lock and unlock moving every pooled node between the
+    shards and one merged list."""
+    probe: i64 = 0
+    while probe < _SHARD_COUNT:
+        shard = _tracked_shard_address((index + probe) & (_SHARD_COUNT - 1))
         node = load_ptr(shard, _SHARD_POOL)
-    if ptr_is_null(node) == 0:
-        if merged != 0:
-            global_store_ptr("pcc_gc_tracked_node_pool", load_ptr(node, _NODE_NEXT))
-        else:
+        if ptr_is_null(node) == 0:
             store_ptr(shard, _SHARD_POOL, load_ptr(node, _NODE_NEXT))
             store_i32(shard, _SHARD_POOL_COUNT, load_i32(shard, _SHARD_POOL_COUNT) - 1)
-        atomic_rmw_i32(
-            "sub", global_addr("pcc_gc_tracked_node_pool_count"), 0, 1, "acq_rel"
-        )
-        return node
+            atomic_rmw_i32(
+                "sub", global_addr("pcc_gc_tracked_node_pool_count"), 0, 1, "acq_rel"
+            )
+            return node
+        if merged == 0:
+            probe = _SHARD_COUNT
+        else:
+            probe = probe + 1
     return malloc(_NODE_BYTES)
 
 
@@ -315,14 +334,16 @@ def _tracked_node_recycle(node: c_ptr) -> None:
             count = observed
     store_ptr(node, _NODE_OBJECT, null())
     store_ptr(node, _NODE_PREV, null())
-    if _tracked_table_owned_by_current() != 0:
-        store_ptr(node, _NODE_NEXT, global_load_ptr("pcc_gc_tracked_node_pool"))
-        global_store_ptr("pcc_gc_tracked_node_pool", node)
-    else:
-        shard = _tracked_shard_address(load_i32(node, _NODE_SHARD))
-        store_ptr(node, _NODE_NEXT, load_ptr(shard, _SHARD_POOL))
-        store_ptr(shard, _SHARD_POOL, node)
-        store_i32(shard, _SHARD_POOL_COUNT, load_i32(shard, _SHARD_POOL_COUNT) + 1)
+    # The caller holds this node's shard lock, or every shard lock as the
+    # table owner: either way the node returns to its own shard's pool.
+    index: i64 = load_i32(node, _NODE_SHARD)
+    if index < 0 or index >= _SHARD_COUNT:
+        pcc_platform_abort()
+        return
+    shard = _tracked_shard_address(index)
+    store_ptr(node, _NODE_NEXT, load_ptr(shard, _SHARD_POOL))
+    store_ptr(shard, _SHARD_POOL, node)
+    store_i32(shard, _SHARD_POOL_COUNT, load_i32(shard, _SHARD_POOL_COUNT) + 1)
 
 
 @c_abi_export("pcc_gc_tracked_node_pool_cached_count")
@@ -338,13 +359,18 @@ def pcc_gc_tracked_node_pool_cached_count() -> i64:
 @c_abi_export("pcc_gc_tracked_node_pool_drain")
 def pcc_gc_tracked_node_pool_drain() -> None:
     pcc_gc_default_table_lock()
-    node = global_load_ptr("pcc_gc_tracked_node_pool")
-    global_store_ptr("pcc_gc_tracked_node_pool", null())
     atomic_store_i32(global_addr("pcc_gc_tracked_node_pool_count"), 0, 0, "release")
-    while ptr_is_null(node) == 0:
-        next_node = load_ptr(node, _NODE_NEXT)
-        free(node)
-        node = next_node
+    index: i64 = 0
+    while index < _SHARD_COUNT:
+        shard = _tracked_shard_address(index)
+        node = load_ptr(shard, _SHARD_POOL)
+        store_ptr(shard, _SHARD_POOL, null())
+        store_i32(shard, _SHARD_POOL_COUNT, 0)
+        while ptr_is_null(node) == 0:
+            next_node = load_ptr(node, _NODE_NEXT)
+            free(node)
+            node = next_node
+        index = index + 1
     pcc_gc_default_table_unlock()
 
 
@@ -354,12 +380,46 @@ def py_gc_track(obj: c_ptr) -> None:
         return
     if is_tagged_int(obj):
         return
-    if pcc_threads_enabled() != 0 and gc_backend_current() == 4:
+    # An immutable image singleton has no edges or tracked heap cell.
+    if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
+        return
+    # The old shard entry admitted raw newcomers before touching the header.
+    # Flag-only tracking needs that boundary too. An admitted caller's ID
+    # lookup is TLS-only; a newcomer may wait for STW, so select the current
+    # representation only AFTER it returns. No safepoint splits flag/count.
+    if pcc_current_thread_id() == 0:
+        pcc_platform_abort()
+        return
+    if _flag_only_tracking() != 0:
+        # One atomic: the previous flags say whether this call tracked it,
+        # so concurrent trackers count the object once.
+        previous: i64 = atomic_rmw_i32(
+            "or", obj, 12,
+            _TRACKED | load_i32(global_addr("pcc_gc_tracking_young_bit"), 0), "acq_rel",
+        )
+        if (previous & _TRACKED) == 0:
+            _tracked_count_note(1)
+            if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+                _young_log_note(obj)
         return
     merged: i64 = _tracked_table_owned_by_current()
     index: i64 = _tracked_shard_index(obj)
     if merged == 0:
         _tracked_shard_lock(index)
+        # First-allocation freeze can take every shard and enable flag mode
+        # while this caller waits. Recheck under the acquired no-park lease:
+        # publishing a permanent node now would outlive flag-only untrack.
+        if _flag_only_tracking() != 0:
+            previous: i64 = atomic_rmw_i32("or", obj, 12, _TRACKED, "acq_rel")
+            tracked: i64 = 0
+            if (previous & _TRACKED) == 0:
+                tracked = atomic_rmw_i32(
+                    "add", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel"
+                ) + 1
+            _tracked_shard_unlock(index)
+            if (previous & _TRACKED) == 0:
+                _tracked_growth(tracked)
+            return
     # This lock owns TRACKED and membership, not color/pin/lifetime bits.
     flags: i64 = load_i32(obj, 12)
     if (flags & _TRACKED) != 0:
@@ -403,13 +463,332 @@ def py_gc_track(obj: c_ptr) -> None:
     tracked: i64 = atomic_rmw_i32(
         "add", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel"
     ) + 1
-    atomic_rmw_i32("or", obj, 12, _TRACKED, "acq_rel")
+    atomic_rmw_i32(
+        "or", obj, 12,
+        _TRACKED | load_i32(global_addr("pcc_gc_tracking_young_bit"), 0), "acq_rel",
+    )
     if merged == 0:
         _tracked_shard_unlock(index)
-    # Phase 1 retains the exact shared count and the existing growth trigger.
-    backend: i64 = gc_backend_current()
-    if backend != 0 and backend != 3:
+    if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+        _young_log_note(obj)
+    _tracked_growth(tracked)
+
+
+# The young log of generational collection (fused collector). Each thread
+# appends the containers it tracks to its own chunk; a young collection
+# reads every chunk instead of walking the heap, so its cost follows the
+# newcomers, not the heap. An entry is only a hint: the reader keeps it when
+# the address is still a live object carrying both the tracked and young
+# flags, and node insertion drops duplicates. Chunks are published once on
+# pcc_gc_young_log_chunks. A thread-local word names the owner's first
+# chunk, and the first chunk names the one being filled. Every reset keeps
+# only each live owner's first chunk: a thread that once logged a long
+# interval must not hold the chunks a thread started later needs, or the
+# log stays incomplete and every young collection walks the whole heap.
+# Exhaustion marks this log incomplete; the next already-requested young
+# collection uses the exact object flags instead. Saturation itself must
+# never request a collection.
+# Packed retired blocks from freestanding_gc_backend0_incremental.
+_HANDOVER_NEXT: i64 = 0
+_HANDOVER_COUNT: i64 = 8
+_HANDOVER_ITEMS: i64 = 16
+_YOUNG_CHUNK_NEXT: i64 = 0
+_YOUNG_CHUNK_USED: i64 = 8
+_YOUNG_CHUNK_OWNER_NEXT: i64 = 16
+_YOUNG_CHUNK_OWNER_FIRST: i64 = 24
+_YOUNG_CHUNK_OWNER_RETIRED: i64 = 32
+_YOUNG_CHUNK_OWNER_CURRENT: i64 = 40
+_YOUNG_CHUNK_ITEMS: i64 = 48
+_YOUNG_CHUNK_BYTES: i64 = 8192
+_YOUNG_CHUNK_CAPACITY: i64 = 1018
+# Process-wide, including exited carriers awaiting the next reset: 1 MiB.
+_YOUNG_LOG_MAX_CHUNKS: i64 = 128
+define_thread_local_ptr_null("pcc_tls_young_log_chunk")
+define_thread_local_i32("pcc_tls_young_log_unbuffered", 0)
+# Whether this thread's collection is an automatic young one:
+# _gc_maybe_auto_collect sets it around its pcc_gc_collect call, and the view
+# built under that thread's stop (pcc_gc_tracked_materialize) reads it. It
+# belongs to the requesting thread. As one process-wide word, a thread that
+# had finished its young collection cleared it while another thread, which
+# had set it too, still waited for its own stop; that collection then built
+# a full view of every tracked object, all in one stop (eight threads
+# allocating spent most of their time in about fifteen such stops, up to
+# 0.4 s each). Other objects use pcc_gc_young_request_set/_requested: a
+# direct reference to another object's thread-local symbol is not portable.
+define_thread_local_i32("pcc_gc_backend0_young_request", 0)
+_pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
+_pcc_gc_managed_pointer_index_contains = extern(
+    "pcc_gc_managed_pointer_index_contains", (c_ptr,), c_int64
+)
+
+
+@c_abi_export("pcc_gc_young_request_set")
+def pcc_gc_young_request_set(value: i64) -> None:
+    store_i32(global_addr("pcc_gc_backend0_young_request"), 0, value)
+
+
+@c_abi_export("pcc_gc_young_requested")
+def pcc_gc_young_requested() -> i64:
+    return load_i32(global_addr("pcc_gc_backend0_young_request"), 0)
+
+
+@c_abi_export("pcc_gc_young_log_pace_full")
+def _young_log_pace_full() -> None:
+    if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+        atomic_store_i32(global_addr("pcc_gc_full_slice_pending"), 0, 1, "release")
+        atomic_store_i32(
+            global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
+        )
+
+
+@c_abi_export("pcc_gc_young_log_allocate")
+def _young_log_allocate() -> c_ptr:
+    count = global_addr("pcc_gc_young_log_chunk_count")
+    used: i64 = atomic_load_i32(count, 0, "acquire")
+    while used < _YOUNG_LOG_MAX_CHUNKS:
+        prior: i64 = atomic_cas_i32(count, 0, used, used + 1, "acq_rel", "acquire")
+        if prior == used:
+            chunk = malloc(_YOUNG_CHUNK_BYTES)
+            if ptr_is_null(chunk):
+                atomic_rmw_i32("sub", count, 0, 1, "acq_rel")
+            return chunk
+        used = prior
+    return null()
+
+
+@c_abi_export("pcc_gc_young_log_note")
+def _young_log_note(obj: c_ptr) -> None:
+    first = global_load_ptr("pcc_tls_young_log_chunk")
+    chunk = first
+    if ptr_is_null(first) == 0:
+        # A reset points the first chunk back at itself, empty.
+        chunk = load_ptr(first, _YOUNG_CHUNK_OWNER_CURRENT)
+        used: i64 = load_i64(chunk, _YOUNG_CHUNK_USED)
+        if used < _YOUNG_CHUNK_CAPACITY:
+            store_ptr(chunk, _YOUNG_CHUNK_ITEMS + used * 8, obj)
+            store_i64(chunk, _YOUNG_CHUNK_USED, used + 1)
+            return
+        _young_log_pace_full()
+        following = load_ptr(chunk, _YOUNG_CHUNK_OWNER_NEXT)
+        if ptr_is_null(following) == 0:
+            # The thread fills its chain in order: the next chunk is empty.
+            store_ptr(first, _YOUNG_CHUNK_OWNER_CURRENT, following)
+            store_ptr(following, _YOUNG_CHUNK_ITEMS, obj)
+            store_i64(following, _YOUNG_CHUNK_USED, 1)
+            return
+    fresh = _young_log_allocate()
+    if ptr_is_null(fresh):
+        atomic_store_i32(global_addr("pcc_gc_young_log_lost"), 0, 1, "release")
+        if ptr_is_null(chunk) == 0:
+            # The incomplete log will not be consulted. Reuse this chunk so
+            # an already-active full cycle still gets paced once per batch.
+            store_ptr(chunk, _YOUNG_CHUNK_ITEMS, obj)
+            store_i64(chunk, _YOUNG_CHUNK_USED, 1)
+        else:
+            ticks = global_addr("pcc_tls_young_log_unbuffered")
+            used = load_i32(ticks, 0) + 1
+            if used >= _YOUNG_CHUNK_CAPACITY:
+                _young_log_pace_full()
+                used = 0
+            store_i32(ticks, 0, used)
         return
+    store_ptr(fresh, _YOUNG_CHUNK_ITEMS, obj)
+    store_i64(fresh, _YOUNG_CHUNK_USED, 1)
+    store_ptr(fresh, _YOUNG_CHUNK_OWNER_NEXT, null())
+    store_i32(fresh, _YOUNG_CHUNK_OWNER_RETIRED, 0)
+    if ptr_is_null(first) == 0:
+        store_ptr(fresh, _YOUNG_CHUNK_OWNER_FIRST, first)
+        store_ptr(chunk, _YOUNG_CHUNK_OWNER_NEXT, fresh)
+        store_ptr(first, _YOUNG_CHUNK_OWNER_CURRENT, fresh)
+    else:
+        store_ptr(fresh, _YOUNG_CHUNK_OWNER_FIRST, fresh)
+        store_ptr(fresh, _YOUNG_CHUNK_OWNER_CURRENT, fresh)
+    head_slot = global_addr("pcc_gc_young_log_chunks")
+    head: i64 = atomic_load_i64(head_slot, 0, "acquire")
+    published: i64 = 0
+    while published == 0:
+        store_i64(fresh, _YOUNG_CHUNK_NEXT, head)
+        observed: i64 = atomic_cas_i64(
+            head_slot, 0, head, ptr_diff(fresh, null()), "acq_rel", "acquire"
+        )
+        if observed == head:
+            published = 1
+        else:
+            head = observed
+    if ptr_is_null(first) != 0:
+        global_store_ptr("pcc_tls_young_log_chunk", fresh)
+
+
+# An untracked object's hint is dead weight: a young collection would test
+# its liveness and skip it. Short-lived temporaries (a fresh default, an
+# iterator, a bound method) are untracked soon after they were logged while
+# net tracked growth stays flat and requests no collection, so their hints
+# filled the log to its cap. The untracking thread drops the object's hint
+# when it is among the last entries of its own current chunk. Order carries
+# no meaning in the log, so the last entry takes the hint's place.
+_YOUNG_LOG_FORGET_WINDOW: i64 = 4
+
+
+@c_abi_export("pcc_gc_young_log_forget")
+def _young_log_forget(obj: c_ptr) -> None:
+    first = global_load_ptr("pcc_tls_young_log_chunk")
+    if ptr_is_null(first) != 0:
+        return
+    chunk = load_ptr(first, _YOUNG_CHUNK_OWNER_CURRENT)
+    used: i64 = load_i64(chunk, _YOUNG_CHUNK_USED)
+    index: i64 = used - 1
+    stop: i64 = used - _YOUNG_LOG_FORGET_WINDOW
+    while index >= 0 and index >= stop:
+        if ptr_eq(load_ptr(chunk, _YOUNG_CHUNK_ITEMS + index * 8), obj) != 0:
+            last = load_ptr(chunk, _YOUNG_CHUNK_ITEMS + (used - 1) * 8)
+            store_ptr(chunk, _YOUNG_CHUNK_ITEMS + index * 8, last)
+            store_i64(chunk, _YOUNG_CHUNK_USED, used - 1)
+            return
+        index = index - 1
+
+
+@c_abi_export("pcc_gc_young_log_thread_exit")
+def _young_log_thread_exit() -> None:
+    chunk = global_load_ptr("pcc_tls_young_log_chunk")
+    global_store_ptr("pcc_tls_young_log_chunk", null())
+    store_i32(global_addr("pcc_tls_young_log_unbuffered"), 0, 0)
+    if ptr_is_null(chunk) == 0:
+        first = load_ptr(chunk, _YOUNG_CHUNK_OWNER_FIRST)
+        # Keep all entries discoverable until the stopped-world reset.
+        # This is the retiring owner's last access to its chain.
+        atomic_store_i32(first, _YOUNG_CHUNK_OWNER_RETIRED, 1, "release")
+
+
+@c_abi_export("pcc_gc_young_log_collect")
+def _young_log_collect(out: c_ptr, capacity: i64, required: i64) -> i64:
+    """Stopped world: the logged objects that are still live with every bit
+    of ``required``. Counts with a zero capacity, as the enumerations do."""
+    return _visit_young_log(out, capacity, required, 0)
+
+
+@c_abi_export("pcc_gc_visit_young_log")
+def _visit_young_log(out, capacity: i64, required: i64, build_view: i64) -> i64:
+    total: i64 = 0
+    chunk = int_to_ptr(atomic_load_i64(global_addr("pcc_gc_young_log_chunks"), 0, "acquire"))
+    while ptr_is_null(chunk) == 0:
+        total = _collect_logged_items(
+            ptr_add(chunk, _YOUNG_CHUNK_ITEMS), load_i64(chunk, _YOUNG_CHUNK_USED),
+            out, total, capacity, required, build_view,
+        )
+        if total < 0:
+            return -1
+        chunk = load_ptr(chunk, _YOUNG_CHUNK_NEXT)
+    block = global_load_ptr("pcc_gc_young_handover_blocks")
+    while ptr_is_null(block) == 0:
+        total = _collect_logged_items(
+            ptr_add(block, _HANDOVER_ITEMS), load_i64(block, _HANDOVER_COUNT),
+            out, total, capacity, required, build_view,
+        )
+        if total < 0:
+            return -1
+        block = load_ptr(block, _HANDOVER_NEXT)
+    return total
+
+
+@c_abi_export("pcc_gc_collect_logged_items")
+def _collect_logged_items(
+    items, used: i64, out, total: i64, capacity: i64, required: i64, build_view: i64,
+) -> i64:
+    index: i64 = 0
+    while index < used:
+        obj = load_ptr(items, index * 8)
+        live: i64 = 0
+        if _pcc_gc_granule_is_object_start(obj) == 1:
+            live = 1
+        elif _pcc_gc_managed_pointer_index_contains(obj) != 0:
+            live = 1
+        if live != 0 and (load_i32(obj, 12) & required) == required:
+            if build_view != 0:
+                inserted: i64 = _materialize_one(obj)
+                if inserted < 0:
+                    return -1
+                total = total + inserted
+            else:
+                if total < capacity:
+                    store_ptr(out, total * 8, obj)
+                total = total + 1
+        index = index + 1
+    return total
+
+
+@c_abi_export("pcc_gc_young_log_reset")
+def _young_log_reset() -> None:
+    """Stopped world: clear active chains and free retired carrier chains."""
+    block = global_load_ptr("pcc_gc_young_handover_blocks")
+    global_store_ptr("pcc_gc_young_handover_blocks", null())
+    while ptr_is_null(block) == 0:
+        following = load_ptr(block, _HANDOVER_NEXT)
+        free(block)
+        block = following
+    link = global_addr("pcc_gc_young_log_chunks")
+    chunk = load_ptr(link, 0)
+    while ptr_is_null(chunk) == 0:
+        following = load_ptr(chunk, _YOUNG_CHUNK_NEXT)
+        first = load_ptr(chunk, _YOUNG_CHUNK_OWNER_FIRST)
+        # New chunks were pushed at the head. Every later chunk of a chain
+        # is visited before its first chunk, which owns the retirement word.
+        # A retired carrier's chain goes, and of a live owner's chain every
+        # chunk after the first: the owner names only its first chunk, and
+        # takes fresh ones when that fills again.
+        if (atomic_load_i32(first, _YOUNG_CHUNK_OWNER_RETIRED, "acquire") != 0
+                or ptr_eq(chunk, first) == 0):
+            store_ptr(link, 0, following)
+            free(chunk)
+            atomic_rmw_i32("sub", global_addr("pcc_gc_young_log_chunk_count"), 0, 1, "acq_rel")
+        else:
+            store_i64(chunk, _YOUNG_CHUNK_USED, 0)
+            store_ptr(chunk, _YOUNG_CHUNK_OWNER_NEXT, null())
+            store_ptr(chunk, _YOUNG_CHUNK_OWNER_CURRENT, chunk)
+            link = ptr_add(chunk, _YOUNG_CHUNK_NEXT)
+        chunk = following
+    atomic_store_i32(global_addr("pcc_gc_young_log_lost"), 0, 0, "release")
+
+
+# Flag-only tracking counted every track and untrack on the one shared
+# word py_gc_tracked_count: with four carriers that line moved between cores
+# about 76 times a request (py_gc_track/py_gc_untrack cost ten times their
+# one-carrier time). Each thread now keeps its changes in this word and
+# publishes them 64 at a time; pcc_gc_tracked_count_flush publishes the
+# caller's remainder before an exact read and at thread exit.
+define_thread_local_i32("pcc_tls_tracked_delta", 0)
+
+@c_abi_export("pcc_gc_tracked_count_note")
+def _tracked_count_note(change: i64) -> None:
+    slot = global_addr("pcc_tls_tracked_delta")
+    pending: i64 = load_i32(slot, 0) + change
+    if pending < 64 and pending > -64:
+        store_i32(slot, 0, pending)
+        return
+    store_i32(slot, 0, 0)
+    total: i64 = atomic_rmw_i32(
+        "add", global_addr("py_gc_tracked_count"), 0, pending, "acq_rel"
+    ) + pending
+    if pending > 0:
+        _tracked_growth(total)
+
+
+@c_abi_export("pcc_gc_tracked_count_flush")
+def pcc_gc_tracked_count_flush() -> None:
+    """Publish this thread's pending tracked-count changes."""
+    slot = global_addr("pcc_tls_tracked_delta")
+    pending: i64 = load_i32(slot, 0)
+    if pending != 0:
+        store_i32(slot, 0, 0)
+        atomic_rmw_i32("add", global_addr("py_gc_tracked_count"), 0, pending, "acq_rel")
+
+
+@c_abi_export("pcc_gc_tracked_growth")
+def _tracked_growth(tracked: i64) -> None:
+    # Phase 1 retains the exact shared count and the existing growth trigger.
+    # Only GC0's cycle collector is scheduled by tracked-object growth. The
+    # tracing collectors (GC3 included) run whole-heap marks paced by
+    # allocation debt on the shared mark worker; a full stopped-world mark
+    # every threshold0 tracked objects dominated GC3's run time.
     threshold: i64 = load_i32(global_addr("py_gc_threshold0"), 0)
     if threshold <= 0 or load_i32(global_addr("py_gc_enabled"), 0) == 0:
         return
@@ -417,7 +796,9 @@ def py_gc_track(obj: c_ptr) -> None:
         global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
     )
     growth: i64 = threshold
-    if live > growth:
+    if live > growth and load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
+        # Without generations every collection walks the heap: wait for it
+        # to double. A young collection examines only the newcomers.
         growth = live
     if tracked - live >= growth:
         atomic_store_i32(
@@ -431,19 +812,60 @@ def py_gc_untrack(obj: c_ptr) -> None:
         return
     if is_tagged_int(obj):
         return
-    if pcc_threads_enabled() != 0 and gc_backend_current() == 4:
+    # An immutable image singleton has no edges or tracked heap cell.
+    if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
+        return
+    # Admission can wait across materialization/dematerialization. Never
+    # retain a representation decision made before that wait.
+    if pcc_current_thread_id() == 0:
+        pcc_platform_abort()
+        return
+    # While a full collection in bounded stops has its nodes in the index,
+    # the object may own one: take the node path, with the world running.
+    if (_flag_only_tracking() != 0
+            and atomic_load_i32(global_addr("pcc_gc_full_view_active"), 0, "acquire") == 0):
+        previous: i64 = atomic_rmw_i32("and", obj, 12, ~_TRACKED, "acq_rel")
+        if (previous & _TRACKED) != 0:
+            _tracked_count_note(-1)
+            young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+            if young != 0 and (previous & young) != 0:
+                _young_log_forget(obj)
         return
     merged: i64 = _tracked_table_owned_by_current()
     index: i64 = _tracked_shard_index(obj)
     if merged == 0:
         _tracked_shard_lock(index)
+        # A first freeze may have removed this object's node while we waited.
+        # The flag/count transition still belongs to this call exactly once.
+        if (_flag_only_tracking() != 0
+                and atomic_load_i32(global_addr("pcc_gc_full_view_active"), 0, "acquire") == 0):
+            previous: i64 = atomic_rmw_i32("and", obj, 12, ~_TRACKED, "acq_rel")
+            if (previous & _TRACKED) != 0:
+                atomic_rmw_i32("sub", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel")
+            _tracked_shard_unlock(index)
+            return
     flags: i64 = load_i32(obj, 12)
     if (flags & _TRACKED) == 0:
         if merged == 0:
             _tracked_shard_unlock(index)
         return
     node = py_gc_index_remove(obj)
-    if ptr_is_null(node) == 0:
+    if ptr_is_null(node) != 0:
+        # A young view holds nodes for young objects only, and the view of
+        # a full collection in bounded stops none for the objects tracked
+        # since its build: this tracked object is outside, and unlinking a
+        # node is what counts.
+        outside: i64 = load_i32(global_addr("pcc_gc_tracking_young_view"), 0)
+        if _flag_only_tracking() != 0:
+            outside = 1
+        if outside != 0:
+            atomic_rmw_i32("sub", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel")
+    elif (load_i32(node, _NODE_REACHABLE) & _FULL_VIEW) != 0:
+        # The node stays in its cycle's block; without an object every pass
+        # of the cycle skips it.
+        store_ptr(node, _NODE_OBJECT, null())
+        atomic_rmw_i32("sub", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel")
+    else:
         pcc_gc_default_unlink_tracked_node(node)
         if merged != 0:
             store_ptr(node, _NODE_OBJECT, null())
@@ -456,3 +878,194 @@ def py_gc_untrack(obj: c_ptr) -> None:
     atomic_rmw_i32("and", obj, 12, ~_TRACKED, "acq_rel")
     if merged == 0:
         _tracked_shard_unlock(index)
+
+
+@c_abi_export("pcc_gc_tracked_materialize")
+def pcc_gc_tracked_materialize() -> i64:
+    """Acquire a complete stopped-world tracked view, or borrow an outer one.
+
+    The caller owns the stopped world and whole table. Return the actual
+    node count, or -1 on failure (0 is also returned for ordinary tracking).
+    A pre-existing view is borrowed without rebuilding its nodes. Callers
+    record the pre-call flag/materialized state to distinguish an acquired
+    empty view from a borrow; only an acquired view may be dematerialized.
+    Neither construction nor rollback changes object flags or tracked count.
+    """
+    if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") == 0:
+        return 0
+    required: i64 = _TRACKED
+    borrowed_young: i64 = 0
+    outer_head = null()
+    if atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") != 0:
+        if load_i32(global_addr("pcc_gc_tracking_young_view"), 0) == 0:
+            count: i64 = 0
+            node = global_load_ptr("py_gc_head")
+            while ptr_is_null(node) == 0:
+                count = count + 1
+                node = load_ptr(node, _NODE_NEXT)
+            return count
+        # A borrower needs every tracked object (a gc-module snapshot from a
+        # finalizer of a young collection): complete the young view in
+        # place. Objects that already have a node are skipped below.
+        borrowed_young = 1
+        outer_head = global_load_ptr("py_gc_head")
+    elif (load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 0
+          and atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") == 0):
+        # Admission outside the stop can race the beginning of handover.
+        # In the race retain the full-view path below, which can decide
+        # exactly and aborts the approximate cycle, rather than use a prefix.
+        young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+        if young != 0:
+            required = _TRACKED | young
+            store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 1)
+    if required == _TRACKED and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+        # A complete view needs every tracked object as a node of its own:
+        # a full collection in bounded stops gives up its nodes first.
+        pcc_gc_backend0_full_abort()
+    if (required != _TRACKED
+            and atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire") == 0):
+        # The logged inputs are stable under this stop. Validate and index
+        # once, without a count pass or an intermediate array of addresses.
+        atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
+        added: i64 = _visit_young_log(null(), 0, required, 1)
+        if added < 0:
+            _release_tracked_view(0, null(), 0)
+        return added
+    small_cap: i64 = pcc_allocator_object_cells_enumerate(null(), 0, required)
+    large_cap: i64 = pcc_gc_managed_pointer_index_enumerate(null(), 0, required)
+    # Count/fill runs under STW. Reject invalid sizes or changed enumeration
+    # rather than clamp away tracked objects and publish a partial snapshot.
+    if small_cap < 0 or large_cap < 0:
+        return -1
+    if small_cap > 1152921504606846975 - large_cap:
+        return -1
+    capacity: i64 = small_cap + large_cap
+    if capacity == 0:
+        if borrowed_young != 0:
+            store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 0)
+        atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
+        count_existing: i64 = 0
+        node = global_load_ptr("py_gc_head")
+        while ptr_is_null(node) == 0:
+            count_existing = count_existing + 1
+            node = load_ptr(node, _NODE_NEXT)
+        return count_existing
+    objects = malloc(capacity * 8)
+    if ptr_is_null(objects):
+        return -1
+    small: i64 = pcc_allocator_object_cells_enumerate(objects, small_cap, required)
+    if small != small_cap:
+        free(objects)
+        return -1
+    large: i64 = pcc_gc_managed_pointer_index_enumerate(
+        ptr_add(objects, small * 8), large_cap, required
+    )
+    if large != large_cap:
+        free(objects)
+        return -1
+    atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
+    added: i64 = 0
+    index: i64 = 0
+    while index < small + large:
+        obj = load_ptr(objects, index * 8)
+        inserted: i64 = _materialize_one(obj)
+        if inserted < 0:
+            free(objects)
+            _release_tracked_view(0, outer_head, borrowed_young)
+            return -1
+        added = added + inserted
+        index = index + 1
+    free(objects)
+    if borrowed_young != 0:
+        store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 0)
+    return added
+
+
+@c_abi_export("pcc_gc_materialize_one")
+def _materialize_one(obj: c_ptr) -> i64:
+    shard: i64 = _tracked_shard_index(obj)
+    node = _tracked_node_pool_take(shard, 1)
+    if ptr_is_null(node):
+        return -1
+    store_i32(node, _NODE_SHARD, shard)
+    inserted: i64 = py_gc_index_insert(obj, node)
+    if inserted < 0:
+        _tracked_node_recycle(node)
+        return -1
+    if inserted == 0:
+        # The enumeration sources may overlap; the existing node already
+        # represents this object, so a duplicate is not an allocation error.
+        _tracked_node_recycle(node)
+    else:
+        store_ptr(node, _NODE_OBJECT, obj)
+        store_i64(node, _NODE_GC_REFS, 0)
+        store_i32(node, _NODE_REACHABLE, 0)
+        store_ptr(node, _NODE_PREV, null())
+        head = global_load_ptr("py_gc_head")
+        store_ptr(node, _NODE_NEXT, head)
+        if ptr_is_null(head) == 0:
+            store_ptr(head, _NODE_PREV, node)
+        global_store_ptr("py_gc_head", node)
+        return 1
+    return 0
+
+
+@c_abi_export("pcc_gc_tracked_dematerialize")
+def pcc_gc_tracked_dematerialize(acquired: i64) -> None:
+    """Release only a successfully acquired view, preserving flags/count.
+
+    Nodes of objects that died meanwhile were already unlinked by untrack.
+    Their deferred storage remains owned by the outermost table unlock, not
+    by this view: a collector can still hold those dead-node pointers.
+    """
+    if acquired > 0:
+        _release_tracked_view(1, null(), 0)
+
+
+@c_abi_export("pcc_gc_release_tracked_view")
+def _release_tracked_view(commit_ages: i64, outer_head, borrowed_young: i64) -> None:
+    """On failed widening, unlink only the prepended nodes and preserve the outer view."""
+    if atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0:
+        return
+    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    node = global_load_ptr("py_gc_head")
+    global_store_ptr("py_gc_head", outer_head)
+    if ptr_is_null(outer_head) == 0:
+        store_ptr(outer_head, _NODE_PREV, null())
+    while ptr_eq(node, outer_head) == 0:
+        next_node = load_ptr(node, _NODE_NEXT)
+        obj = load_ptr(node, _NODE_OBJECT)
+        if ptr_is_null(obj) == 0:
+            py_gc_index_remove(obj)
+            if commit_ages != 0 and young != 0:
+                # Examined by this collection: no longer young.
+                atomic_rmw_i32("and", obj, 12, ~young, "acq_rel")
+        _tracked_node_recycle(node)
+        node = next_node
+    if borrowed_young != 0:
+        return
+    store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 0)
+    if commit_ages != 0:
+        _young_log_reset()
+    atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 0, "release")
+
+
+@c_abi_export("pcc_gc_tracking_enter_flag_mode")
+def pcc_gc_tracking_enter_flag_mode() -> None:
+    """Switch once, when GC0 or a count-free nonmoving tracer is fixed.
+
+    Objects tracked earlier (process images register before the collector
+    is fixed) keep their flag but lose their nodes now, so no node outlives
+    an object whose later death only clears the flag.
+    """
+    if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") != 0:
+        return
+    pcc_gc_default_table_lock()
+    atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
+    pcc_gc_tracked_dematerialize(1)
+    # The fused collector collects by generation (131072: its young bit).
+    store_i32(global_addr("pcc_gc_tracking_young_bit"), 0, 131072)
+    # Publish only after old nodes/index entries are gone and materialized is
+    # clear. A fast reader's acquire must never see flag mode before teardown.
+    atomic_store_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, 1, "release")
+    pcc_gc_default_table_unlock()

@@ -1,0 +1,140 @@
+"""Classes deriving from the builtin list and set, compiled natively.
+
+Python Language Reference 3.3 (special method names) and 8.8 (class
+definitions), Library Reference "Sequence Types" and "Set Types": a class
+derived from list or set is a list or set; its instances hold their own
+items, inherit every method and operator, are unhashable, and their
+inherited operations return plain list and set objects. User methods
+override inherited ones and reach them through super(). The builtin's type
+object sits in the native MRO and answers from list's or set's native
+namespace (pcc/runtime/py/py_class.py); an instance keeps its container in
+the reserved hidden slot. Program output is compared with CPython.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+
+PROGRAM = r'''class S(set):
+    pass
+
+
+class L(list):
+    def total(self):
+        return sum(self)
+
+
+class Tagged(list):
+    def __init__(self, tag, items=()):
+        super().__init__(items)
+        self.tag = tag
+
+    def append(self, item):
+        super().append(item * 10)
+
+
+class Ordered(set):
+    def __repr__(self):
+        return "Ordered" + str(sorted(self))
+
+
+def show(label, thunk):
+    try:
+        print(label, thunk())
+    except Exception as error:
+        print(label, type(error).__name__, error)
+
+
+s = S({3, 1, 2})
+print(len(s), 2 in s, 5 in s, sorted(s), isinstance(s, set), issubclass(S, set), type(s).__name__)
+s.add(4)
+s.discard(1)
+s.update([7, 8])
+s.remove(8)
+print(sorted(s), repr(S()), repr(S({1})), str(S({1})))
+print(sorted(s | {9}), type(s | {9}).__name__, sorted(s & {2, 3, 10}), sorted(s - {2}),
+      sorted(s ^ {2, 11}), sorted({9} | s), type({9} | s).__name__)
+s |= {20}
+print(type(s).__name__, sorted(s))
+s &= {2, 3, 20, 99}
+s -= {99}
+s ^= {5}
+print(type(s).__name__, sorted(s))
+print(s == {2, 3, 20, 5}, s != {2}, s <= {2, 3, 20, 5, 1}, s < {2, 3, 20, 5}, S({1}) == S({1}),
+      {1} == S({1}), s >= {2}, s > s)
+print(sorted(s.union([1])), type(s.copy()).__name__, s.issubset({2, 3, 20, 5, 4}),
+      s.isdisjoint({6}), sorted(s.difference({2})), sorted(s.intersection([3, 30])))
+show("hash", lambda: hash(s))
+show("remove", lambda: s.remove(404))
+print(bool(S()), bool(s), sorted(S("aab")), S.add is not None)
+show("pop", lambda: S().pop())
+
+l = L([3, 1, 2])
+l.append(5)
+l.extend([0])
+l.insert(0, 9)
+l.sort()
+l.reverse()
+print(l, len(l), l[0], l[-1], l[1:3], type(l[1:3]).__name__, l.total(), isinstance(l, list), 3 in l)
+l[0] = 100
+del l[1]
+print(l, l.index(3), l.count(3), l.pop(), l)
+l.sort(key=lambda value: -value)
+print(l, l + [7], type(l + [7]).__name__, [7] + l, l * 2, 2 * l, type(l * 2).__name__)
+l += [8]
+print(type(l).__name__, l)
+l *= 2
+print(type(l).__name__, l)
+print(l == list(l), l != [1], [1] < L([2]), L([1]) == L([1]), list(reversed(L([1, 2, 3]))),
+      sorted(L([3, 1])), list(L("ab")), str(L([1])), type(l.copy()).__name__)
+show("hash", lambda: hash(L()))
+show("arity", lambda: L([1], [2]))
+show("index", lambda: L([1]).index(2))
+show("concat", lambda: L([1]) + 1)
+t = Tagged("x", [1, 2])
+t.append(3)
+print(t, t.tag, len(t), list(t))
+o = Ordered({3, 1})
+print(o, repr(o), len(o))
+for item in L([4, 5]):
+    print("item", item)
+nested = L()
+nested.append(nested)
+print(nested)
+'''
+
+
+def _strict_ir(source):
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    module = infer_module(parse_and_lift(source, "container_subclasses.py", "container_subclasses"))
+    codegen = L1CodeGen(module, ir_scaffold_mode="on", emit_cpy_main_exitcode=False)
+    return str(codegen.generate(module))
+
+
+def test_container_subclasses_lower_natively_and_mark_their_classes():
+    text = _strict_ir(PROGRAM)
+    assert "strict.nolib.stub" not in text
+    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 4
+
+
+def test_list_and_set_subclass_program_matches_cpython(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "container_subclasses.py"
+    source.write_text(PROGRAM, encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True,
+                               text=True, timeout=60)
+    assert reference.returncode == 0, reference.stderr
+    executable = tmp_path / "container_subclasses"
+    compile_python(str(source), str(executable), ir_scaffold_mode="on", backend="self")
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(executable)], capture_output=True, text=True,
+                            timeout=60, env=environment)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == reference.stdout.splitlines()

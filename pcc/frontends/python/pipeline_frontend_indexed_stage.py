@@ -10,17 +10,19 @@ import sys
 
 
 HOST_SPLIT_ENV = "PCC_HOST_INDEXED_PROCESS_SPLIT"
+# Opt in only for matched Darwin CPython A/B. Default remains the qualified
+# prior until a real guarded campaign validates the changed scheduling.
+HOST_PRIOR_V4_ENV = "PCC_HOST_INDEXED_PRIOR_V4"
 _TRUE = ("1", "true", "yes", "on")
 _FALSE = ("0", "false", "no", "off")
 
 
-def require_host_indexed_split(env, *, checkpoint_root, action_cache_plan,
-                               libpython_mode, artifact_dir):
+def require_host_indexed_split(env, *, checkpoint_root, action_cache_plan, artifact_dir):
     """Fail before building exports when an explicit split cannot be owned."""
     if checkpoint_root or action_cache_plan is not None:
         raise ValueError("host indexed process split cannot share a checkpoint or action cache")
-    if libpython_mode != "off" or not artifact_dir:
-        raise ValueError("host indexed process split requires no-libpython and an artifact root")
+    if not artifact_dir:
+        raise ValueError("host indexed process split requires an artifact root")
     for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
                  "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"):
         if str(env.get(name, "") or "").strip().lower() not in _TRUE:
@@ -39,9 +41,23 @@ def require_host_indexed_split(env, *, checkpoint_root, action_cache_plan,
         raise ValueError("host indexed process split requires measured tree admission")
 
 
+def _host_indexed_prior_models(target, worker_prefix, env):
+    host_owner = (sys.implementation.name == "cpython"
+                  and list(worker_prefix) == [sys.executable, "-m", "pcc"])
+    darwin = host_owner and target == "arm64-apple-darwin"
+    mode = str(env.get(HOST_PRIOR_V4_ENV, "") or "").strip().lower()
+    experimental = darwin and mode in _TRUE
+    backend_experimental = darwin and (experimental or mode in ("backend-only", "adaptive"))
+    frontend = "host-indexed-frontend-v2" if experimental else "host-indexed-frontend-v1"
+    backend = "host-indexed-backend-v4" if backend_experimental else (
+        "host-indexed-backend-v3" if darwin else "host-indexed-backend-v2")
+    return frontend, backend, host_owner
+
+
 def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
                            module_names, ir_dir, worker_prefix, jobs,
-                           worker_environment, shell_quote_arg):
+                           worker_environment, shell_quote_arg, *,
+                           failure_result_bindings=None):
     """Keep at most ``jobs`` not-yet-consumed modules in dynamic slots.
 
     Each FE acquires a slot until its own dependent BE is reaped, its final
@@ -71,12 +87,15 @@ def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
     frontend_tasks = resource_tasks_for_commands(commands)
     if frontend_tasks is None or len(frontend_tasks) != count:
         raise ValueError("host indexed process split requires complete worker resource identities")
+    frontend_model, backend_model, backend_host_prior = _host_indexed_prior_models(
+        target, worker_prefix, os.environ,
+    )
+    adaptive_prior = (backend_host_prior and target == "arm64-apple-darwin"
+                      and str(os.environ.get(HOST_PRIOR_V4_ENV, "") or "").strip().lower() == "adaptive")
     frontend_tasks = [dict(task) for task in frontend_tasks]
     for task in frontend_tasks:
-        if task.get("startup_prior_model", "") == "host-codegen-v1":
-            task["startup_prior_model"] = "host-indexed-frontend-v1"
-    backend_host_prior = (sys.implementation.name == "cpython"
-                          and list(worker_prefix) == [sys.executable, "-m", "pcc"])
+        if task.get("startup_prior_model", "") in ("host-codegen-v1", "host-codegen-module-v1"):
+            task["startup_prior_model"] = frontend_model
     order, _bands = resource_task_order(frontend_tasks)
     width = min(jobs, count)
     all_commands = []
@@ -108,12 +127,19 @@ def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
             "receipt_path": output + ".receipt.json",
         }
         write_request(request_path, request)
-        task["class"] += "|host-indexed-frontend-v1"
+        task["class"] += "|" + frontend_model
         task["diagnostic_phase"] = "indexed-frontend"
         task["calibrate_before_peers"] = True
         task["depends_on"] = -1
         task["handoff_slot"] = 2 * position
-        all_commands.append(ENV_REQUEST + "=" + shell_quote_arg(request_path) + " " + commands[source_position])
+        if adaptive_prior:
+            task["adaptive_indexed_prior"] = True
+        frontend_command = ENV_REQUEST + "=" + shell_quote_arg(request_path) + " " + commands[source_position]
+        all_commands.append(frontend_command)
+        if failure_result_bindings is not None:
+            # Only this owner knows the actual prefixed frontend command.
+            # Backend commands have no frontend ERR result of their own.
+            failure_result_bindings.append((frontend_command, result_paths[source_position]))
         all_tasks.append(task)
         backend_command = worker_environment + " " + ENV_REQUEST + "=" + shell_quote_arg(request_path)
         backend_command += " " + " ".join(shell_quote_arg(str(part)) for part in worker_prefix)
@@ -121,7 +147,7 @@ def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
         backend_command += " ".join(shell_quote_arg(part) for part in (sidecar, output, "PCO"))
         all_commands.append(backend_command)
         all_tasks.append({
-            "class": task["class"] + "|host-indexed-backend-v2|PCO|optimize=1",
+            "class": task["class"] + "|" + backend_model + "|PCO|optimize=1",
             "inputs": [0] * 47,
             "estimate_bytes": 0,
             "report_path": output + ".rss",
@@ -137,7 +163,9 @@ def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
             "input_ready": False,
         })
         if backend_host_prior:
-            all_tasks[-1]["startup_prior_model"] = "host-indexed-backend-v2"
+            all_tasks[-1]["startup_prior_model"] = backend_model
+        if adaptive_prior:
+            all_tasks[-1]["adaptive_indexed_prior"] = True
         outputs[index] = (sidecar, output)
     budget = worker_tree_budget_bytes(os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", ""))
     run_resource_worker_processes(

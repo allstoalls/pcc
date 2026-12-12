@@ -110,10 +110,10 @@ def test_generic_augassign_owns_results_and_parameter_branches(
     source.write_text(PROGRAM + MEMORY_PROBE, encoding='utf-8')
     binary = tmp_path / 'augassign_owners'
     python_program_compiler(
-        str(source), str(binary), backend='self', libpython_mode='off',
+        str(source), str(binary), backend='self',
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=45,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='/nonexistent',

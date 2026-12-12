@@ -34,7 +34,7 @@ import uuid
 BUILD_SCHEMA = "pcc.stage1-checkpoint.build.v1"
 TARGET = "x86_64-unknown-linux-gnu"
 PREFIX = "PCC_STAGE1_CHECKPOINT_"
-BYTECODE_POLICY = "fresh-empty-pycache-prefix-with-writes-disabled.v1"
+BYTECODE_POLICY = "fresh-private-checked-hash-pycache-with-import-writes-disabled.v2"
 # Only settings with a bounded, non-secret purpose are recorded in clear text.
 # Unknown PCC variables still invalidate identity, without persisting values.
 SAFE_SETTINGS = frozenset({
@@ -59,6 +59,7 @@ OUTPUT_PATH_SETTINGS = frozenset({
     "PCC_STMT_PROGRESS_FILE",  # user_function_lowering._prologue_mark (PID suffix)
     "PCC_PYTHON_IR_PASS_TELEMETRY_PATH",  # ir_pass_pipeline.run_python_ir_pass_pipeline
     "PCC_PASSES_EXPLAIN_PATH",  # diagnostics.wiring._write_optional_report
+    "PCC_OWNED_ELF_FUNCTION_MAP_FOR",  # exact output image selected for diagnostic map
 })
 PYTHON_SETTINGS = (
     "PYTHONHASHSEED", "PYTHONPATH", "PYTHONHOME", "PYTHONUTF8",
@@ -225,6 +226,74 @@ def fresh_bytecode_environment(environment: dict[str, str], prefix: Path) -> dic
     return result
 
 
+def _verify_checked_bytecode(prefix: Path, manifest: dict) -> None:
+    if not prefix.is_dir() or prefix.is_symlink():
+        raise CheckpointError("checked-bytecode prefix is missing or symlinked")
+    if manifest.get("schema") != "pcc.stage1.checked-bytecode.v1" or not isinstance(manifest.get("files"), list):
+        raise CheckpointError("invalid checked-bytecode manifest")
+    entries = {}
+    for row in manifest["files"]:
+        relative = Path(row["path"])
+        if relative.is_absolute() or ".." in relative.parts or relative.suffix != ".pyc" or row["path"] in entries:
+            raise CheckpointError("invalid checked-bytecode path")
+        entries[row["path"]] = row
+    observed = set()
+    for directory, dirs, files in os.walk(prefix):
+        parent = Path(directory)
+        if any((parent / d).is_symlink() for d in dirs):
+            raise CheckpointError("symlinked checked-bytecode directory")
+        for name in files:
+            path = parent / name
+            relative = str(path.relative_to(prefix))
+            if path.is_symlink() or relative not in entries:
+                raise CheckpointError("checkpoint compiler populated an unsealed bytecode file")
+            row = entries[relative]
+            with path.open("rb") as stream:
+                header = stream.read(16)
+            if (len(header) != 16 or struct.unpack("<I", header[4:8])[0] != 3
+                    or header[8:16].hex() != row["source_hash"]):
+                raise CheckpointError("checked-bytecode header drift")
+            identity = file_identity(path)
+            if identity["sha256"] != row["sha256"] or identity["size"] != row["size"]:
+                raise CheckpointError("checked-bytecode contents changed during attempt")
+            observed.add(relative)
+    if observed != set(entries):
+        raise CheckpointError("checked-bytecode file disappeared during attempt")
+
+
+def _prepare_checked_bytecode(root: Path, prefix: Path, inventory: list[dict], host_command: list[str], environment: dict, directory: Path) -> dict:
+    # Only exact authenticated compiler source files are eligible. Missing
+    # cache entries (e.g. dependencies or symlinked sources) are compiled from
+    # source by the interpreter, with import-time writes still disabled.
+    if not prefix.is_dir() or any(prefix.iterdir()):
+        raise CheckpointError("checked-bytecode preparation requires an empty prefix")
+    eligible = [row for row in inventory if row.get("path", "").endswith(".py")
+                and Path(row["path"]).parts[0] in ("pcc", "scripts") and row.get("kind") == "file"]
+    if not eligible:
+        return {"schema": "pcc.stage1.checked-bytecode.v1", "files": []}
+    source_manifest = directory / "checked-bytecode-sources.json"
+    write_immutable_json(source_manifest, inventory)
+    helper = root / "scripts/stage1_checked_pyc.py"
+    started = time.monotonic()
+    child = subprocess.run([*host_command, str(helper), str(root), str(source_manifest), str(prefix)],
+                           cwd=root, env=environment, capture_output=True, text=True, timeout=120, check=False)
+    if child.returncode:
+        raise CheckpointError("checked-bytecode preparation failed (exit " + str(child.returncode) + ")")
+    try:
+        manifest = json.loads(child.stdout, object_pairs_hook=_json_pairs)
+    except (ValueError, TypeError) as exc:
+        raise CheckpointError("invalid checked-bytecode preparation receipt") from exc
+    if (len(manifest.get("files", [])) != len(eligible)
+            or {row["source"]: row["source_sha256"] for row in manifest["files"]}
+               != {row["path"]: row["sha256"] for row in eligible}):
+        raise CheckpointError("checked-bytecode preparation did not bind every eligible source")
+    _verify_checked_bytecode(prefix, manifest)
+    write_immutable_json(directory / "checked-bytecode.json", manifest)
+    print("PCC_STAGE1_CHECKED_BYTECODE files=" + str(len(eligible)) + " preparation_ms="
+          + str(int((time.monotonic()-started)*1000)))
+    return manifest
+
+
 def _require_supported_host() -> None:
     if (sys.implementation.name != "cpython" or sys.platform != "linux"
             or platform.machine().lower() not in ("x86_64", "amd64")):
@@ -234,10 +303,12 @@ def _require_supported_host() -> None:
 def validate_route(options, command: list[str], environment: dict[str, str]) -> None:
     resolve_hash_seed(environment)
     _require_supported_host()
-    if options.backend != "self" or options.python_libpython != "off":
-        raise CheckpointError("Stage1 checkpoint requires self backend and --python-libpython off")
+    if options.backend != "self":
+        raise CheckpointError("Stage1 checkpoint requires the self backend")
     if options.runtime_cc != "pcc" or options.runtime_high != "py":
         raise CheckpointError("Stage1 checkpoint requires the pcc-Python runtime")
+    if options.env.get("PCC_BOOTSTRAP_PYTHON_LIBPYTHON", "off").strip().lower() not in ("0", "off", "false"):
+        raise CheckpointError("Stage1 checkpoint requires libpython off")
     if options.reuse_stage1 or options.start_stage != 1 or options.clean:
         raise CheckpointError("Stage1 checkpoint cannot combine with --reuse-stage1, --clean or --from-stage > 1")
     if (options.external_memory_guard != "0" or options.stage_timeout > 2400
@@ -433,11 +504,11 @@ def build_identity(options, command: list[str], environment: dict[str, str]) -> 
                                         "sha256": info["sha256"],
                                         "realpath_sha256": hashlib.sha256(info["realpath"].encode()).hexdigest()})
     return {
-        "checkpoint_protocol_version": 1, "stage": 1, "producer_role": "host-pcc0",
+        "checkpoint_protocol_version": 3, "stage": 1, "producer_role": "host-pcc0",
         "owner": "cpython", "backend": "self", "target": probe["target"],
         "bytecode_policy": BYTECODE_POLICY,
         "source_root": str(root), "working_directory": str(root),
-        "command": [*command, "--backend", "self", "--python-libpython", "off",
+        "command": [*command, "--backend", "self",
                     str(root / "pcc/__main__.py"), "-o", str(options.stage_output(1))],
         "entry_path": str(root / "pcc/__main__.py"), "output_role": "pcc1",
         "compiler_sources": source_inventory(root),
@@ -450,9 +521,9 @@ def build_identity(options, command: list[str], environment: dict[str, str]) -> 
             "cpu_affinity": sorted(os.sched_getaffinity(0)),
             "stage_timeout_s": options.stage_timeout, "tree_rss_cap_bytes": options.max_tree_rss_bytes,
             "chunk_assignments": "bound by graph identity after full frontend pre-pass"},
-        "wire_contracts": {"worker": "pcc.frontends.python.codegen_worker.v5", "ast": "pcc.frontends.python.py_ast.v1",
+        "wire_contracts": {"worker": "pcc.frontends.python.codegen_worker.v5", "ast": "pcc.frontends.python.py_ast.v3",
             "exports": "pcc.frontends.python.native_exports.v1",
-            "indexed_exports": "pcc.frontends.python.native_exports.indexed.v1",
+            "indexed_exports": "pcc.frontends.python.native_exports.indexed.v2",
             "effect_summary": "pcc.vthread.effect-summary.v1",
             "artifact": "ELF64-LE-ET_REL", "machine": 62},
     }
@@ -593,6 +664,7 @@ class Attempt:
         self.root, self.identity = root, identity
         self.options, self.command, self.environment, self.payload = options, command, environment, payload
         self.guard_launch_requested = False
+        self.bytecode_cache_manifest = None
         self.id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-") + uuid.uuid4().hex[:12]
         self.directory = root / "attempts" / self.id
         self.directory.mkdir(parents=True)
@@ -604,7 +676,7 @@ class Attempt:
             "build_identity_sha256": identity, "started_at_utc": started_at or dt.datetime.now(dt.timezone.utc).isoformat(),
             "monotonic_anchor_s": self.started, "launcher_pid": os.getpid(),
             "command": [*command, "--profile-json", str(self.directory / "profile/stage1.json"),
-                        "--backend", options.backend, "--python-libpython", options.python_libpython,
+                        "--backend", options.backend,
                         str(Path(options.repo_root) / "pcc/__main__.py"), "-o", str(options.stage_output(1))],
             "guard_result": str(self.guard_dir / "result.json"),
             "stage_timeout_s": options.stage_timeout, "tree_rss_cap_bytes": options.max_tree_rss_bytes,
@@ -613,7 +685,9 @@ class Attempt:
 
     def verify_inputs(self) -> None:
         pycache = self.directory / "pycache"
-        if pycache.exists() and any(pycache.iterdir()):
+        if self.bytecode_cache_manifest is not None:
+            _verify_checked_bytecode(pycache, self.bytecode_cache_manifest)
+        elif pycache.exists() and any(pycache.iterdir()):
             raise CheckpointError("checkpoint compiler populated its forbidden bytecode cache")
         current = build_identity(self.options, self.command, self.environment)
         if current != self.payload:
@@ -730,6 +804,10 @@ def run_checkpointed_stage(stage, output, command, options, run_stage_impl) -> N
         selected.checkpoint_attempt = attempt
         selected.checkpoint_guard_dir = attempt.guard_dir
         try:
+            attempt.bytecode_cache_manifest = _prepare_checked_bytecode(
+                Path(options.repo_root).resolve(), pycache, payload.get("compiler_sources", []),
+                command[:-2], selected.env, attempt.directory,
+            )
             run_stage_impl(stage, output, command, selected)
             modules = _module_summary(root, identity, attempt.id)
             if (modules.get("module_count", 0) < 1 or modules.get("missing_modules")

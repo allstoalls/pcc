@@ -22,11 +22,21 @@ lives in exactly one of the two places. Primary find/insert/remove callers
 must hold the address's tracking shard or all tracking locks, or establish
 quiescence; a returned node may not outlive that protection without a
 separate lifetime guarantee. These functions do not acquire another lock.
+
+The tracing collectors' object index is split the same way. An exact
+object-family cell's object node is that cell's record in its slab's record
+array (``pcc_allocator_object_node_record_find``), and the record's index-key word
+holds the cell's address while the node is indexed, NULL otherwise: finding,
+inserting and removing it is one word, and no node is allocated for it. Only
+other keys use the object hash table. Writers hold the graph lock; the key
+word is release-stored after the node's fields, so an unlocked reader that
+acquires the key sees the node it indexes, and a NULL key is an exact miss.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int64, c_ptr, extern
+from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_fence,
     atomic_load_i64,
     atomic_store_i64,
     calloc,
@@ -38,6 +48,7 @@ from pcc.unsafe import (
     global_store_ptr,
     int_to_ptr,
     is_tagged_int,
+    load_i32,
     load_i64,
     load_ptr,
     logical_shift_right_i64,
@@ -60,6 +71,9 @@ pcc_allocator_object_side_slot = extern(
 pcc_allocator_granule_object_slot = extern(
     "pcc_allocator_granule_object_slot", (c_ptr,), c_ptr
 )
+pcc_allocator_object_node_record_find = extern(
+    "pcc_allocator_object_node_record_find", (c_ptr,), c_ptr
+)
 pcc_gc_tracked_primary_index_cells = extern(
     "pcc_gc_tracked_primary_index_cells", (c_ptr,), c_ptr
 )
@@ -74,6 +88,59 @@ define_global_ptr_null("pcc_py_gc_object_slots")
 define_global_i64("pcc_py_gc_object_cap", 0)
 define_global_i64("pcc_py_gc_object_count", 0)
 define_global_i64("pcc_py_gc_object_used", 0)
+# Sequence for exact negative membership reads; graph-serialized writers
+# publish odd before any key/topology change and even after all changes.
+define_global_i64("pcc_gc_object_index_generation", 0)
+
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+
+# The index-key word of an object-node record, just past the node itself
+# (allocator OBJECT_NODE_RECORD_BYTES; node layout in freestanding_gc_object_nodes).
+RECORD_INDEX_KEY = 88
+
+
+@c_abi_export("pcc_gc_object_index_record_find")
+def _object_index_record_find(record: c_ptr, obj: c_ptr) -> c_ptr:
+    """``record`` when its key word holds ``obj``, else NULL (an exact miss)."""
+    if atomic_load_i64(record, RECORD_INDEX_KEY, "acquire") == ptr_diff(obj, null()):
+        return record
+    return null()
+
+
+@c_abi_export("pcc_gc_object_index_write_begin")
+def _object_index_write_begin() -> i64:
+    slot = global_addr("pcc_gc_object_index_generation")
+    generation: i64 = atomic_load_i64(slot, 0, "relaxed")
+    # A nested raw rehash/publication belongs to the existing graph owner.
+    # These raw index operations never poll or invoke managed callbacks.
+    if generation < 0:
+        pcc_platform_abort()
+        return -1
+    if (generation & 1) != 0:
+        return 0
+    if generation > 9223372036854775804:
+        pcc_platform_abort()
+        return -1
+    atomic_store_i64(slot, 0, generation + 1, "relaxed")
+    # The odd publication must precede following key writes, not just prior
+    # operations. A release store alone would not provide that ordering.
+    atomic_fence("release")
+    return generation + 1
+
+
+@c_abi_export("pcc_gc_object_index_write_end")
+def _object_index_write_end(generation: i64) -> None:
+    if generation <= 0:
+        return
+    if (generation & 1) == 0:
+        pcc_platform_abort()
+        return
+    slot = global_addr("pcc_gc_object_index_generation")
+    if atomic_load_i64(slot, 0, "relaxed") != generation:
+        pcc_platform_abort()
+        return
+    atomic_store_i64(slot, 0, generation + 1, "release")
+
 
 # Key-only provenance set for managed objects that deliberately have no GC
 # object node (backend 0, graph leaves, and explicitly registered runtime
@@ -187,8 +254,7 @@ define_global_i64("pcc_py_gc_store_buffer_index_incomplete", 0)
 def pcc_gc_index_py_hash_ptr(key: c_ptr) -> i64:
     # Fibonacci multiply: consecutive (bump-allocated) addresses previously
     # landed in consecutive slots and linear probing degenerated into giant
-    # primary clusters (find_slot dominated GC3/GC4 profiles). Keep bit-exact
-    # with py_gc_index_hash_ptr in src/py_gc_index_table.c.
+    # primary clusters (find_slot dominated GC3/GC4 profiles).
     # -7046029254386353131 == 0x9E3779B97F4A7C15 as a two's-complement i64.
     value: i64 = logical_shift_right_i64(ptr_diff(key, null()), 3)
     value = wrapping_mul_i64(value, -7046029254386353131)
@@ -226,6 +292,16 @@ def _index_retire(block) -> None:
         # A block that cannot be retired leaks: freeing it could free memory
         # a reader is probing.
         return
+    _index_retire_prepared(block, node)
+
+
+@c_abi_export("pcc_gc_index_retire_prepared")
+def _index_retire_prepared(block: c_ptr, node: c_ptr) -> None:
+    """Link an owned block and retirement node without allocating or freeing.
+
+    The caller holds the graph lock and supplies two non-NULL allocations.
+    Both remain owned by the retired list until stopped-world reclamation.
+    """
     store_ptr(node, 0, global_load_ptr("pcc_py_gc_index_retired_tables"))
     store_ptr(node, 8, block)
     global_store_ptr("pcc_py_gc_index_retired_tables", node)
@@ -239,12 +315,22 @@ def _index_table_publish(slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64) ->
     reader loads the record once, so it never pairs a table with another
     table's capacity (which would probe the wrong slots or past the end).
     The record it replaces is retired with the replaced table. Without a
-    record (no memory) readers see no table and take the locked lookup.
+    record (no memory) positive-only probes report unknown. The object-node
+    lookup validates the authoritative table through its write generation;
+    forwarding growth uses _forwarding_table_publish_prepared instead, since
+    its node readers cannot treat an absent record as an exact miss.
     """
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return
     store_ptr(slots_cell, 0, slots)
     store_i64(cap_cell, 0, cap)
     published_cell = _index_published_cell(slots_cell)
     if ptr_is_null(published_cell) != 0:
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return
     record = null()
     if ptr_is_null(slots) == 0 and cap > 0:
@@ -255,6 +341,43 @@ def _index_table_publish(slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64) ->
     old_record = load_ptr(published_cell, 0)
     atomic_store_i64(published_cell, 0, ptr_diff(record, null()), "release")
     _index_retire(old_record)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
+
+
+@c_abi_export("pcc_gc_forwarding_table_publish_prepared")
+def _forwarding_table_publish_prepared(
+    slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64, record
+) -> None:
+    """Ordinary rehash owns a reader record; retirement may allocate or leak.
+
+    Strict preallocated commits call the same publication core, but supply
+    their retirement nodes rather than entering this allocating wrapper.
+    """
+    old_record = _forwarding_table_publish_record(
+        slots_cell, cap_cell, slots, cap, record
+    )
+    _index_retire(old_record)
+
+
+@c_abi_export("pcc_gc_forwarding_table_publish_record")
+def _forwarding_table_publish_record(
+    slots_cell: c_ptr, cap_cell: c_ptr, slots: c_ptr, cap: i64, record: c_ptr
+) -> c_ptr:
+    """Publish an owned reader record and return the still-live old record.
+
+    The graph owner prepared a non-NULL record before copying any slots.
+    Its immutable {slots, cap} pair becomes visible in one release store.
+    The caller must retire, never immediately free, the returned record.
+    """
+    store_ptr(record, 0, slots)
+    store_i64(record, 8, cap)
+    store_ptr(slots_cell, 0, slots)
+    store_i64(cap_cell, 0, cap)
+    published_cell = _index_published_cell(slots_cell)
+    old_record = load_ptr(published_cell, 0)
+    atomic_store_i64(published_cell, 0, ptr_diff(record, null()), "release")
+    return old_record
 
 
 @c_abi_export("pcc_gc_index_table_release")
@@ -319,12 +442,15 @@ def pcc_gc_index_py_find_published(published_cell: c_ptr, key: c_ptr) -> c_ptr:
     The table and capacity come from one published record (see
     pcc_gc_index_py_seen). An unlocked caller can still pair a key with a
     node word that a concurrent backward-shift removal is moving; under the
-    lock the answer is exact.
+    lock the answer is exact. The object index also has a generation-checked
+    authoritative fallback when its optional publication record was OOM.
     """
     if ptr_is_null(key) or is_tagged_int(key):
         return null()
     record_bits: i64 = atomic_load_i64(published_cell, 0, "acquire")
     if record_bits == 0:
+        if ptr_eq(published_cell, global_addr("pcc_py_gc_object_published")) != 0:
+            return pcc_gc_object_index_find_unpublished(key)
         return null()
     record = int_to_ptr(record_bits)
     slots = load_ptr(record, 0)
@@ -332,6 +458,68 @@ def pcc_gc_index_py_find_published(published_cell: c_ptr, key: c_ptr) -> c_ptr:
     if result < 0:
         return null()
     return load_ptr(slots, result * 16 + 8)
+
+
+@c_abi_export("pcc_gc_object_index_find_unpublished")
+def pcc_gc_object_index_find_unpublished(obj: c_ptr) -> c_ptr:
+    """Read an authoritative object node with generation validation.
+
+    Validate slots/capacity before dereferencing either, then validate the
+    key/value pair after probing. The generation and retired-table protocol
+    are the same as seen_stable. Do not dereference the returned node here:
+    its lifetime still belongs to the caller's graph ownership/quiescence or
+    separate guarantee. Unlocked probes remain no-park until they finish.
+    Raw index writers do not poll or invoke managed callbacks, so this lookup
+    must not be reentered inside the same thread's odd write generation.
+    """
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return null()
+    record = pcc_allocator_object_node_record_find(obj)
+    if ptr_is_null(record) == 0:
+        return _object_index_record_find(record, obj)
+    sequence = global_addr("pcc_gc_object_index_generation")
+    key_bits: i64 = ptr_diff(obj, null())
+    while True:
+        before: i64 = atomic_load_i64(sequence, 0, "acquire")
+        if before < 0:
+            pcc_platform_abort()
+            return null()
+        if (before & 1) != 0:
+            continue
+        slots = int_to_ptr(atomic_load_i64(global_addr("pcc_py_gc_object_slots"), 0, "relaxed"))
+        cap: i64 = atomic_load_i64(global_addr("pcc_py_gc_object_cap"), 0, "relaxed")
+        atomic_fence("acquire")
+        if atomic_load_i64(sequence, 0, "relaxed") != before:
+            continue
+        found = null()
+        if ptr_is_null(slots) == 0 and cap > 0:
+            mask: i64 = cap - 1
+            index: i64 = pcc_gc_index_py_hash_ptr(obj) & mask
+            probes: i64 = 0
+            while probes < cap:
+                candidate: i64 = atomic_load_i64(slots, index * 16, "relaxed")
+                if candidate == key_bits:
+                    found = int_to_ptr(atomic_load_i64(slots, index * 16 + 8, "relaxed"))
+                    break
+                if candidate == 0:
+                    break
+                index = (index + 1) & mask
+                probes = probes + 1
+        atomic_fence("acquire")
+        if atomic_load_i64(sequence, 0, "relaxed") == before:
+            return found
+
+
+@c_abi_export("pcc_gc_object_index_find_stable")
+def pcc_gc_object_index_find_stable(obj: c_ptr) -> c_ptr:
+    """Match key and node across concurrent shifts, without acquiring a lock.
+
+    A non-NULL publication record does not stabilize its mutable key/node
+    slots. Use the same versioned protocol as the no-record fallback. The
+    caller must separately keep this object's node alive after the lookup
+    and remain no-park through its use; this is not a node lifetime lease.
+    """
+    return pcc_gc_object_index_find_unpublished(obj)
 
 
 @c_abi_export("pcc_gc_index_reclaim_retired")
@@ -420,10 +608,27 @@ def pcc_gc_index_py_rehash_slots(
     used_cell: c_ptr,
     requested_cap: i64,
 ) -> i64:
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return -1
     new_cap: i64 = pcc_gc_index_py_next_pow2(requested_cap)
     new_slots = calloc(new_cap, 16)
     if ptr_is_null(new_slots):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return -1
+
+    record = null()
+    if (
+        ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_slots")) != 0
+        or ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_target_slots")) != 0
+    ):
+        record = calloc(1, 16)
+        if ptr_is_null(record) != 0:
+            free(new_slots)
+            return -1
 
     old_slots = load_ptr(slots_cell, 0)
     old_cap: i64 = load_i64(cap_cell, 0)
@@ -448,9 +653,16 @@ def pcc_gc_index_py_rehash_slots(
                 new_used = new_used + 1
             index = index + 1
 
-    _index_table_publish(slots_cell, cap_cell, new_slots, new_cap)
+    if ptr_is_null(record) == 0:
+        _forwarding_table_publish_prepared(
+            slots_cell, cap_cell, new_slots, new_cap, record
+        )
+    else:
+        _index_table_publish(slots_cell, cap_cell, new_slots, new_cap)
     store_i64(used_cell, 0, new_used)
     _index_table_release(slots_cell, old_slots)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
     return 0
 
 
@@ -484,11 +696,22 @@ def pcc_gc_index_py_insert(
     require_node: i64,
     initial_cap: i64,
 ) -> i64:
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return -1
     if ptr_is_null(key):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return -1
     if reject_tagged != 0 and is_tagged_int(key):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return -1
     if require_node != 0 and ptr_is_null(node):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return -1
 
     slots = load_ptr(slots_cell, 0)
@@ -499,12 +722,16 @@ def pcc_gc_index_py_insert(
             )
             != 0
         ):
+            if write_generation > 0:
+                _object_index_write_end(write_generation)
             return -1
         slots = load_ptr(slots_cell, 0)
 
     cap: i64 = load_i64(cap_cell, 0)
     result: i64 = pcc_gc_index_py_find_slot(slots, cap, key)
     if result >= 0:
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return 0
 
     used: i64 = load_i64(used_cell, 0)
@@ -517,6 +744,8 @@ def pcc_gc_index_py_insert(
             )
             != 0
         ):
+            if write_generation > 0:
+                _object_index_write_end(write_generation)
             return -1
         slots = load_ptr(slots_cell, 0)
         cap = load_i64(cap_cell, 0)
@@ -530,69 +759,8 @@ def pcc_gc_index_py_insert(
     store_ptr(slots, offset, key)
     store_ptr(slots, offset + 8, node)
     store_i64(count_cell, 0, count + 1)
-    return 1
-
-
-@c_abi_export("pcc_gc_index_py_upsert")
-def pcc_gc_index_py_upsert(
-    slots_cell: c_ptr,
-    cap_cell: c_ptr,
-    count_cell: c_ptr,
-    used_cell: c_ptr,
-    key: c_ptr,
-    node: c_ptr,
-    reject_tagged: i64,
-    initial_cap: i64,
-) -> i64:
-    if ptr_is_null(key) or ptr_is_null(node):
-        return -1
-    if reject_tagged != 0 and is_tagged_int(key):
-        return -1
-
-    slots = load_ptr(slots_cell, 0)
-    if ptr_is_null(slots):
-        if (
-            pcc_gc_index_py_rehash_slots(
-                slots_cell, cap_cell, used_cell, initial_cap
-            )
-            != 0
-        ):
-            return -1
-        slots = load_ptr(slots_cell, 0)
-
-    cap: i64 = load_i64(cap_cell, 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, key)
-    if result >= 0:
-        store_ptr(
-            slots,
-            result * 16 + 8,
-            node,
-        )
-        return 0
-
-    used: i64 = load_i64(used_cell, 0)
-    count: i64 = load_i64(count_cell, 0)
-    if used + 1 > logical_shift_right_i64(cap, 1):
-        new_cap: i64 = pcc_gc_index_py_rehash_capacity(cap, count, initial_cap)
-        if (
-            pcc_gc_index_py_rehash_slots(
-                slots_cell, cap_cell, used_cell, new_cap
-            )
-            != 0
-        ):
-            return -1
-        slots = load_ptr(slots_cell, 0)
-        cap = load_i64(cap_cell, 0)
-        used = load_i64(used_cell, 0)
-        result = pcc_gc_index_py_find_slot(slots, cap, key)
-
-    index: i64 = -result - 1
-    offset: i64 = index * 16
-    if ptr_is_null(load_ptr(slots, offset)) != 0:
-        store_i64(used_cell, 0, used + 1)
-    store_ptr(slots, offset, key)
-    store_ptr(slots, offset + 8, node)
-    store_i64(count_cell, 0, count + 1)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
     return 1
 
 
@@ -606,7 +774,14 @@ def pcc_gc_index_py_replace_raw(
     node: c_ptr,
     initial_cap: i64,
 ) -> c_ptr:
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return null()
     if ptr_is_null(key) or ptr_is_null(node):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return node
 
     slots = load_ptr(slots_cell, 0)
@@ -617,6 +792,8 @@ def pcc_gc_index_py_replace_raw(
             )
             != 0
         ):
+            if write_generation > 0:
+                _object_index_write_end(write_generation)
             return node
         slots = load_ptr(slots_cell, 0)
 
@@ -626,6 +803,8 @@ def pcc_gc_index_py_replace_raw(
         offset: i64 = result * 16
         old = load_ptr(slots, offset + 8)
         store_ptr(slots, offset + 8, node)
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return old
 
     used: i64 = load_i64(used_cell, 0)
@@ -638,6 +817,8 @@ def pcc_gc_index_py_replace_raw(
             )
             != 0
         ):
+            if write_generation > 0:
+                _object_index_write_end(write_generation)
             return node
         slots = load_ptr(slots_cell, 0)
         cap = load_i64(cap_cell, 0)
@@ -651,6 +832,8 @@ def pcc_gc_index_py_replace_raw(
     store_ptr(slots, offset, key)
     store_ptr(slots, offset + 8, node)
     store_i64(count_cell, 0, count + 1)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
     return null()
 
 
@@ -663,18 +846,31 @@ def pcc_gc_index_py_remove(
     key: c_ptr,
     reject_tagged: i64,
 ) -> c_ptr:
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return null()
     slots = load_ptr(slots_cell, 0)
     if ptr_is_null(slots) or ptr_is_null(key):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return null()
     if reject_tagged != 0 and is_tagged_int(key):
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return null()
     # An empty index cannot hold the key; every object free probes the
     # identity index this way, and almost no program registers identities.
     if load_i64(count_cell, 0) <= 0:
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return null()
     cap: i64 = load_i64(cap_cell, 0)
     result: i64 = pcc_gc_index_py_find_slot(slots, cap, key)
     if result < 0:
+        if write_generation > 0:
+            _object_index_write_end(write_generation)
         return null()
     node = load_ptr(slots, result * 16 + 8)
     # Backward-shift deletion: close the probe-chain gap instead of writing
@@ -710,6 +906,8 @@ def pcc_gc_index_py_remove(
     store_ptr(slots, clear_off + 8, null())
     store_i64(count_cell, 0, load_i64(count_cell, 0) - 1)
     store_i64(used_cell, 0, load_i64(used_cell, 0) - 1)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
     return node
 
 
@@ -720,11 +918,18 @@ def pcc_gc_index_py_clear(
     count_cell: c_ptr,
     used_cell: c_ptr,
 ) -> None:
+    write_generation: i64 = 0
+    if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
+        write_generation = _object_index_write_begin()
+    if write_generation < 0:
+        return
     old_slots = load_ptr(slots_cell, 0)
     _index_table_publish(slots_cell, cap_cell, null(), 0)
     store_i64(count_cell, 0, 0)
     store_i64(used_cell, 0, 0)
     _index_table_release(slots_cell, old_slots)
+    if write_generation > 0:
+        _object_index_write_end(write_generation)
 
 
 @c_abi_export("pcc_gc_managed_pointer_find_slot")
@@ -781,6 +986,13 @@ def pcc_gc_object_index_seen(obj) -> i64:
 
     0 = unknown; see pcc_gc_index_py_seen.
     """
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return 0
+    record = pcc_allocator_object_node_record_find(obj)
+    if ptr_is_null(record) == 0:
+        if ptr_is_null(_object_index_record_find(record, obj)) == 0:
+            return 1
+        return 0
     return pcc_gc_index_py_seen(
         global_addr("pcc_py_gc_object_published"), obj, 16
     )
@@ -858,6 +1070,71 @@ def pcc_gc_managed_pointer_index_remove(obj) -> i64:
     return 1
 
 
+@c_abi_export("pcc_gc_managed_pointer_index_enumerate")
+def pcc_gc_managed_pointer_index_enumerate(out, capacity: i64, required_flags: i64) -> i64:
+    """Collect the registered objects outside object slabs (large objects and
+    other per-object registrations) whose header flags hold every bit of
+    ``required_flags``. GC0 registers its large objects here; the tracing
+    collectors index every object in their own object index instead.
+
+    Same contract as pcc_allocator_object_cells_enumerate: at most
+    ``capacity`` pointers go to ``out``, the return value counts every match,
+    and the caller has stopped the world. Removal back-shifts entries rather
+    than leaving tombstones, so every non-null slot is a registered object.
+    """
+    slots = global_load_ptr("pcc_py_gc_managed_pointer_slots")
+    if ptr_is_null(slots) != 0:
+        return 0
+    cap: i64 = load_i64(global_addr("pcc_py_gc_managed_pointer_cap"), 0)
+    total: i64 = 0
+    index: i64 = 0
+    while index < cap:
+        obj = load_ptr(slots, index * 8)
+        if ptr_is_null(obj) == 0:
+            if (load_i32(obj, 12) & required_flags) == required_flags:
+                if total < capacity:
+                    store_ptr(out, total * 8, obj)
+                total = total + 1
+        index = index + 1
+    return total
+
+
+@c_abi_export("pcc_gc_managed_pointer_index_enumerate_slice")
+def pcc_gc_managed_pointer_index_enumerate_slice(
+    out, capacity: i64, required_flags: i64, excluded_flags: i64, cursor, budget: i64
+) -> i64:
+    """A bounded part of pcc_gc_managed_pointer_index_enumerate, with the
+    contract of pcc_allocator_object_cells_enumerate_slice. ``cursor`` is
+    three words: the slot array the position belongs to, the next slot, and
+    1 once the array has been walked to the end. A removal between two
+    calls back-shifts entries, which can hide one from this walk.
+    """
+    slots = global_load_ptr("pcc_py_gc_managed_pointer_slots")
+    if ptr_is_null(slots) != 0:
+        store_i64(cursor, 16, 1)
+        return 0
+    if ptr_diff(slots, null()) != load_i64(cursor, 0):
+        store_i64(cursor, 0, ptr_diff(slots, null()))
+        store_i64(cursor, 8, 0)
+    cap: i64 = load_i64(global_addr("pcc_py_gc_managed_pointer_cap"), 0)
+    index: i64 = load_i64(cursor, 8)
+    total: i64 = 0
+    examined: i64 = 0
+    while index < cap and total < capacity and examined < budget:
+        obj = load_ptr(slots, index * 8)
+        if ptr_is_null(obj) == 0:
+            flags: i64 = load_i32(obj, 12)
+            if (flags & required_flags) == required_flags and (flags & excluded_flags) == 0:
+                store_ptr(out, total * 8, obj)
+                total = total + 1
+        index = index + 1
+        examined = examined + 1
+    store_i64(cursor, 8, index)
+    if index >= cap:
+        store_i64(cursor, 16, 1)
+    return total
+
+
 @c_abi_export("py_gc_index_find")
 def py_gc_index_find(obj: c_ptr) -> c_ptr:
     side = pcc_allocator_object_side_slot(obj, 0)
@@ -924,130 +1201,44 @@ def py_gc_index_remove(obj: c_ptr) -> c_ptr:
     )
 
 
-@c_abi_export("pcc_gc_object_index_find")
-def pcc_gc_object_index_find(obj: c_ptr) -> c_ptr:
+@c_abi_export("pcc_gc_object_index_find_once")
+def _object_index_find_once(obj: c_ptr) -> c_ptr:
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return null()
+    record = pcc_allocator_object_node_record_find(obj)
+    if ptr_is_null(record) == 0:
+        return _object_index_record_find(record, obj)
     return pcc_gc_index_py_find_published(
         global_addr("pcc_py_gc_object_published"), obj
     )
 
 
-@c_abi_export("pcc_gc_object_index_insert")
-def pcc_gc_object_index_insert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_object_slots"),
-        global_addr("pcc_py_gc_object_cap"),
-        global_addr("pcc_py_gc_object_count"),
-        global_addr("pcc_py_gc_object_used"),
-        obj,
-        node,
-        1,
-        1,
-        16384,
-    )
-
-
-@c_abi_export("pcc_gc_object_index_plan_capacity")
-def pcc_gc_object_index_plan_capacity(extra: i64) -> i64:
-    if extra <= 0:
-        return -1
-    cap: i64 = load_i64(global_addr("pcc_py_gc_object_cap"), 0)
-    count: i64 = load_i64(global_addr("pcc_py_gc_object_count"), 0)
-    used: i64 = load_i64(global_addr("pcc_py_gc_object_used"), 0)
-    if cap > 0 and used + extra <= logical_shift_right_i64(cap, 1):
-        return 0
-    wanted: i64 = count + extra
-    desired: i64 = wanted * 4
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        desired = wanted * 2
-    if desired < 16384:
-        desired = 16384
-    capacity: i64 = pcc_gc_index_py_next_pow2(desired)
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        grown: i64 = cap * 2
-        if grown > capacity:
-            capacity = grown
-    return capacity
-
-
-@c_abi_export("pcc_gc_object_index_plan_commit")
-def pcc_gc_object_index_plan_commit(
-    prepared_slots_io: c_ptr, prepared_cap: i64, extra: i64
-) -> i64:
-    if ptr_is_null(prepared_slots_io) != 0:
-        return -1
-    required: i64 = pcc_gc_object_index_plan_capacity(extra)
-    if required < 0:
-        return -1
-    if required == 0:
-        return 0
-    new_slots = load_ptr(prepared_slots_io, 0)
-    if ptr_is_null(new_slots) != 0 or prepared_cap < required:
-        return -1
-
-    old_slots = global_load_ptr("pcc_py_gc_object_slots")
-    old_cap: i64 = load_i64(global_addr("pcc_py_gc_object_cap"), 0)
-    new_used: i64 = 0
-    index: i64 = 0
-    while index < old_cap:
-        old_offset: i64 = index * 16
-        if ptr_is_null(load_ptr(old_slots, old_offset)) == 0:
-            key = load_ptr(old_slots, old_offset)
-            result: i64 = pcc_gc_index_py_find_slot(
-                new_slots, prepared_cap, key
-            )
-            new_offset: i64 = (-result - 1) * 16
-            store_ptr(new_slots, new_offset, key)
-            store_ptr(
-                new_slots,
-                new_offset + 8,
-                load_ptr(old_slots, old_offset + 8),
-            )
-            new_used = new_used + 1
-        index = index + 1
-    slots_cell = global_addr("pcc_py_gc_object_slots")
-    _index_table_publish(
-        slots_cell, global_addr("pcc_py_gc_object_cap"), new_slots, prepared_cap
-    )
-    store_i64(global_addr("pcc_py_gc_object_used"), 0, new_used)
-    # Unlocked readers may still probe the old table: it is retired here and
-    # the caller, which frees what it gets back, gets nothing.
-    _index_table_release(slots_cell, old_slots)
-    store_ptr(prepared_slots_io, 0, null())
-    return 1
-
-
-@c_abi_export("pcc_gc_object_index_insert_preallocated")
-def pcc_gc_object_index_insert_preallocated(obj: c_ptr, node: c_ptr) -> i64:
-    if (
-        ptr_is_null(obj) != 0
-        or is_tagged_int(obj) != 0
-        or ptr_is_null(node) != 0
-    ):
-        return -1
-    slots = global_load_ptr("pcc_py_gc_object_slots")
-    if ptr_is_null(slots) != 0:
-        return -1
-    cap: i64 = load_i64(global_addr("pcc_py_gc_object_cap"), 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if result >= 0:
-        return 0
-    used: i64 = load_i64(global_addr("pcc_py_gc_object_used"), 0)
-    if used + 1 > logical_shift_right_i64(cap, 1):
-        return -1
-    offset: i64 = (-result - 1) * 16
-    store_ptr(slots, offset, obj)
-    store_ptr(slots, offset + 8, node)
-    store_i64(
-        global_addr("pcc_py_gc_object_count"),
-        0,
-        load_i64(global_addr("pcc_py_gc_object_count"), 0) + 1,
-    )
-    store_i64(global_addr("pcc_py_gc_object_used"), 0, used + 1)
-    return 1
+@c_abi_export("pcc_gc_object_index_find")
+def pcc_gc_object_index_find(obj: c_ptr) -> c_ptr:
+    # NULL and tagged integers are never registered: answer without reading
+    # any table, record or the staging word.
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return null()
+    node = _object_index_find_once(obj)
+    if ptr_is_null(node) == 0:
+        return node
+    # A count-free GC1/GC2 allocation may still be staged in its thread's
+    # ring. The lock holder registers the staged objects and looks again;
+    # any other miss stands (freestanding_gc_alloc_stage). A collector that
+    # does not stage reads the one enable word and keeps its miss: a
+    # stopped mark or sweep misses once for every immortal referent.
+    return node
 
 
 @c_abi_export("pcc_gc_object_index_remove")
 def pcc_gc_object_index_remove(obj: c_ptr) -> c_ptr:
+    if ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0:
+        record = pcc_allocator_object_node_record_find(obj)
+        if ptr_is_null(record) == 0:
+            if ptr_is_null(_object_index_record_find(record, obj)) != 0:
+                return null()
+            atomic_store_i64(record, RECORD_INDEX_KEY, 0, "release")
+            return record
     return pcc_gc_index_py_remove(
         global_addr("pcc_py_gc_object_slots"),
         global_addr("pcc_py_gc_object_cap"),
@@ -1058,166 +1249,11 @@ def pcc_gc_object_index_remove(obj: c_ptr) -> c_ptr:
     )
 
 
-@c_abi_export("pcc_gc_object_index_clear")
-def pcc_gc_object_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_object_slots"),
-        global_addr("pcc_py_gc_object_cap"),
-        global_addr("pcc_py_gc_object_count"),
-        global_addr("pcc_py_gc_object_used"),
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_plan_index_capacity")
-def pcc_gc_forwarding_plan_index_capacity(kind: i64, extra: i64) -> i64:
-    if extra <= 0:
-        return -1
-    cap: i64 = 0
-    count: i64 = 0
-    used: i64 = 0
-    if kind == 0:
-        cap = load_i64(global_addr("pcc_py_gc_forwarding_cap"), 0)
-        count = load_i64(global_addr("pcc_py_gc_forwarding_count"), 0)
-        used = load_i64(global_addr("pcc_py_gc_forwarding_used"), 0)
-    elif kind == 1:
-        cap = load_i64(global_addr("pcc_py_gc_forwarding_target_cap"), 0)
-        count = load_i64(global_addr("pcc_py_gc_forwarding_target_count"), 0)
-        used = load_i64(global_addr("pcc_py_gc_forwarding_target_used"), 0)
-    elif kind == 2:
-        cap = load_i64(global_addr("pcc_py_gc_identity_cap"), 0)
-        count = load_i64(global_addr("pcc_py_gc_identity_count"), 0)
-        used = load_i64(global_addr("pcc_py_gc_identity_used"), 0)
-    else:
-        return -1
-    if cap > 0 and used + extra <= logical_shift_right_i64(cap, 1):
-        return 0
-    wanted: i64 = count + extra
-    desired: i64 = wanted * 4
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        desired = wanted * 2
-    if desired < 256:
-        desired = 256
-    capacity: i64 = pcc_gc_index_py_next_pow2(desired)
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        grown: i64 = cap * 2
-        if grown > capacity:
-            capacity = grown
-    return capacity
-
-
-@c_abi_export("pcc_gc_forwarding_plan_index_commit")
-def pcc_gc_forwarding_plan_index_commit(
-    kind: i64,
-    prepared_slots_io: c_ptr,
-    prepared_cap: i64,
-    extra: i64,
-) -> i64:
-    if ptr_is_null(prepared_slots_io) != 0:
-        return -1
-    slots_cell = null()
-    cap_cell = null()
-    used_cell = null()
-    if kind == 0:
-        slots_cell = global_addr("pcc_py_gc_forwarding_slots")
-        cap_cell = global_addr("pcc_py_gc_forwarding_cap")
-        used_cell = global_addr("pcc_py_gc_forwarding_used")
-    elif kind == 1:
-        slots_cell = global_addr("pcc_py_gc_forwarding_target_slots")
-        cap_cell = global_addr("pcc_py_gc_forwarding_target_cap")
-        used_cell = global_addr("pcc_py_gc_forwarding_target_used")
-    elif kind == 2:
-        slots_cell = global_addr("pcc_py_gc_identity_slots")
-        cap_cell = global_addr("pcc_py_gc_identity_cap")
-        used_cell = global_addr("pcc_py_gc_identity_used")
-    else:
-        return -1
-    required: i64 = pcc_gc_forwarding_plan_index_capacity(kind, extra)
-    if required < 0:
-        return -1
-    if required == 0:
-        return 0
-    new_slots = load_ptr(prepared_slots_io, 0)
-    if ptr_is_null(new_slots) != 0 or prepared_cap < required:
-        return -1
-
-    old_slots = load_ptr(slots_cell, 0)
-    old_cap: i64 = load_i64(cap_cell, 0)
-    new_used: i64 = 0
-    index: i64 = 0
-    while index < old_cap:
-        old_offset: i64 = index * 16
-        if ptr_is_null(load_ptr(old_slots, old_offset)) == 0:
-            key = load_ptr(old_slots, old_offset)
-            result: i64 = pcc_gc_index_py_find_slot(
-                new_slots, prepared_cap, key
-            )
-            new_offset: i64 = (-result - 1) * 16
-            store_ptr(new_slots, new_offset, key)
-            store_ptr(
-                new_slots,
-                new_offset + 8,
-                load_ptr(old_slots, old_offset + 8),
-            )
-            new_used = new_used + 1
-        index = index + 1
-    _index_table_publish(slots_cell, cap_cell, new_slots, prepared_cap)
-    store_i64(used_cell, 0, new_used)
-    if ptr_is_null(_index_published_cell(slots_cell)) == 0:
-        # Retired for unlocked readers; the caller frees what it gets back.
-        _index_table_release(slots_cell, old_slots)
-        store_ptr(prepared_slots_io, 0, null())
-    else:
-        store_ptr(prepared_slots_io, 0, old_slots)
-    return 1
-
-
-@c_abi_export("pcc_gc_forwarding_plan_index_insert")
-def pcc_gc_forwarding_plan_index_insert(
-    kind: i64, obj: c_ptr, node: c_ptr
-) -> i64:
-    if (
-        ptr_is_null(obj) != 0
-        or is_tagged_int(obj) != 0
-        or ptr_is_null(node) != 0
-    ):
-        return -1
-    slots_cell = null()
-    cap_cell = null()
-    count_cell = null()
-    used_cell = null()
-    if kind == 0:
-        slots_cell = global_addr("pcc_py_gc_forwarding_slots")
-        cap_cell = global_addr("pcc_py_gc_forwarding_cap")
-        count_cell = global_addr("pcc_py_gc_forwarding_count")
-        used_cell = global_addr("pcc_py_gc_forwarding_used")
-    elif kind == 1:
-        slots_cell = global_addr("pcc_py_gc_forwarding_target_slots")
-        cap_cell = global_addr("pcc_py_gc_forwarding_target_cap")
-        count_cell = global_addr("pcc_py_gc_forwarding_target_count")
-        used_cell = global_addr("pcc_py_gc_forwarding_target_used")
-    elif kind == 2:
-        slots_cell = global_addr("pcc_py_gc_identity_slots")
-        cap_cell = global_addr("pcc_py_gc_identity_cap")
-        count_cell = global_addr("pcc_py_gc_identity_count")
-        used_cell = global_addr("pcc_py_gc_identity_used")
-    else:
-        return -1
-    slots = load_ptr(slots_cell, 0)
-    if ptr_is_null(slots) != 0:
-        return -1
-    cap: i64 = load_i64(cap_cell, 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if result >= 0:
-        return 0
-    used: i64 = load_i64(used_cell, 0)
-    if used + 1 > logical_shift_right_i64(cap, 1):
-        return -1
-    offset: i64 = (-result - 1) * 16
-    store_ptr(slots, offset, obj)
-    store_ptr(slots, offset + 8, node)
-    store_i64(count_cell, 0, load_i64(count_cell, 0) + 1)
-    store_i64(used_cell, 0, used + 1)
-    return 1
+# Three pointer cells shared with forwarding_install_plan's source/target
+# metadata: a reader record, an old-record retire node, an old-slots retire node.
+_FORWARDING_META_RECORD: i64 = 0
+_FORWARDING_META_RETIRE_RECORD: i64 = 8
+_FORWARDING_META_RETIRE_SLOTS: i64 = 16
 
 
 @c_abi_export("pcc_gc_forwarding_index_find")
@@ -1227,98 +1263,10 @@ def pcc_gc_forwarding_index_find(obj: c_ptr) -> c_ptr:
     )
 
 
-@c_abi_export("pcc_gc_forwarding_index_insert")
-def pcc_gc_forwarding_index_insert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_forwarding_slots"),
-        global_addr("pcc_py_gc_forwarding_cap"),
-        global_addr("pcc_py_gc_forwarding_count"),
-        global_addr("pcc_py_gc_forwarding_used"),
-        obj,
-        node,
-        1,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_index_remove")
-def pcc_gc_forwarding_index_remove(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_forwarding_slots"),
-        global_addr("pcc_py_gc_forwarding_cap"),
-        global_addr("pcc_py_gc_forwarding_count"),
-        global_addr("pcc_py_gc_forwarding_used"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_index_clear")
-def pcc_gc_forwarding_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_forwarding_slots"),
-        global_addr("pcc_py_gc_forwarding_cap"),
-        global_addr("pcc_py_gc_forwarding_count"),
-        global_addr("pcc_py_gc_forwarding_used"),
-    )
-
-
 @c_abi_export("pcc_gc_forwarding_target_index_find")
 def pcc_gc_forwarding_target_index_find(obj: c_ptr) -> c_ptr:
     return pcc_gc_index_py_find_published(
         global_addr("pcc_py_gc_forwarding_target_published"), obj
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_target_index_insert")
-def pcc_gc_forwarding_target_index_insert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_forwarding_target_slots"),
-        global_addr("pcc_py_gc_forwarding_target_cap"),
-        global_addr("pcc_py_gc_forwarding_target_count"),
-        global_addr("pcc_py_gc_forwarding_target_used"),
-        obj,
-        node,
-        1,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_target_index_upsert")
-def pcc_gc_forwarding_target_index_upsert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_upsert(
-        global_addr("pcc_py_gc_forwarding_target_slots"),
-        global_addr("pcc_py_gc_forwarding_target_cap"),
-        global_addr("pcc_py_gc_forwarding_target_count"),
-        global_addr("pcc_py_gc_forwarding_target_used"),
-        obj,
-        node,
-        1,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_target_index_remove")
-def pcc_gc_forwarding_target_index_remove(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_forwarding_target_slots"),
-        global_addr("pcc_py_gc_forwarding_target_cap"),
-        global_addr("pcc_py_gc_forwarding_target_count"),
-        global_addr("pcc_py_gc_forwarding_target_used"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_target_index_clear")
-def pcc_gc_forwarding_target_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_forwarding_target_slots"),
-        global_addr("pcc_py_gc_forwarding_target_cap"),
-        global_addr("pcc_py_gc_forwarding_target_count"),
-        global_addr("pcc_py_gc_forwarding_target_used"),
     )
 
 
@@ -1534,776 +1482,6 @@ def pcc_gc_zpage_owner_index_find(obj: c_ptr) -> c_ptr:
         obj,
         1,
     )
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_insert")
-def pcc_gc_zpage_owner_index_insert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_zpage_owner_slots"),
-        global_addr("pcc_py_gc_zpage_owner_cap"),
-        global_addr("pcc_py_gc_zpage_owner_count"),
-        global_addr("pcc_py_gc_zpage_owner_used"),
-        obj,
-        node,
-        1,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_upsert")
-def pcc_gc_zpage_owner_index_upsert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_upsert(
-        global_addr("pcc_py_gc_zpage_owner_slots"),
-        global_addr("pcc_py_gc_zpage_owner_cap"),
-        global_addr("pcc_py_gc_zpage_owner_count"),
-        global_addr("pcc_py_gc_zpage_owner_used"),
-        obj,
-        node,
-        1,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_plan_capacity")
-def pcc_gc_zpage_owner_index_plan_capacity(extra: i64) -> i64:
-    if extra <= 0:
-        return -1
-    cap: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_cap"), 0)
-    count: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_count"), 0)
-    used: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_used"), 0)
-    if cap > 0 and used + extra <= logical_shift_right_i64(cap, 1):
-        return 0
-    wanted: i64 = count + extra
-    desired: i64 = wanted * 4
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        desired = wanted * 2
-    if desired < 256:
-        desired = 256
-    capacity: i64 = pcc_gc_index_py_next_pow2(desired)
-    if cap > 0 and wanted > logical_shift_right_i64(cap, 1):
-        grown: i64 = cap * 2
-        if grown > capacity:
-            capacity = grown
-    return capacity
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_plan_commit")
-def pcc_gc_zpage_owner_index_plan_commit(
-    prepared_slots_io: c_ptr, prepared_cap: i64, extra: i64
-) -> i64:
-    if ptr_is_null(prepared_slots_io) != 0:
-        return -1
-    required: i64 = pcc_gc_zpage_owner_index_plan_capacity(extra)
-    if required < 0:
-        return -1
-    if required == 0:
-        return 0
-    new_slots = load_ptr(prepared_slots_io, 0)
-    if ptr_is_null(new_slots) != 0 or prepared_cap < required:
-        return -1
-    old_slots = global_load_ptr("pcc_py_gc_zpage_owner_slots")
-    old_cap: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_cap"), 0)
-    new_used: i64 = 0
-    index: i64 = 0
-    while index < old_cap:
-        old_offset: i64 = index * 16
-        if ptr_is_null(load_ptr(old_slots, old_offset)) == 0:
-            key = load_ptr(old_slots, old_offset)
-            result: i64 = pcc_gc_index_py_find_slot(
-                new_slots, prepared_cap, key
-            )
-            new_offset: i64 = (-result - 1) * 16
-            store_ptr(new_slots, new_offset, key)
-            store_ptr(
-                new_slots,
-                new_offset + 8,
-                load_ptr(old_slots, old_offset + 8),
-            )
-            new_used = new_used + 1
-        index = index + 1
-    global_store_ptr("pcc_py_gc_zpage_owner_slots", new_slots)
-    store_i64(global_addr("pcc_py_gc_zpage_owner_cap"), 0, prepared_cap)
-    store_i64(global_addr("pcc_py_gc_zpage_owner_used"), 0, new_used)
-    store_ptr(prepared_slots_io, 0, old_slots)
-    return 1
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_upsert_preallocated")
-def pcc_gc_zpage_owner_index_upsert_preallocated(
-    obj: c_ptr, node: c_ptr
-) -> i64:
-    if (
-        ptr_is_null(obj) != 0
-        or is_tagged_int(obj) != 0
-        or ptr_is_null(node) != 0
-    ):
-        return -1
-    slots = global_load_ptr("pcc_py_gc_zpage_owner_slots")
-    if ptr_is_null(slots) != 0:
-        return -1
-    cap: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_cap"), 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    offset: i64 = 0
-    if result >= 0:
-        offset = result * 16
-        store_ptr(slots, offset + 8, node)
-        return 0
-    used: i64 = load_i64(global_addr("pcc_py_gc_zpage_owner_used"), 0)
-    if used + 1 > logical_shift_right_i64(cap, 1):
-        return -1
-    offset = (-result - 1) * 16
-    store_ptr(slots, offset, obj)
-    store_ptr(slots, offset + 8, node)
-    store_i64(
-        global_addr("pcc_py_gc_zpage_owner_count"),
-        0,
-        load_i64(global_addr("pcc_py_gc_zpage_owner_count"), 0) + 1,
-    )
-    store_i64(global_addr("pcc_py_gc_zpage_owner_used"), 0, used + 1)
-    return 1
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_remove")
-def pcc_gc_zpage_owner_index_remove(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_zpage_owner_slots"),
-        global_addr("pcc_py_gc_zpage_owner_cap"),
-        global_addr("pcc_py_gc_zpage_owner_count"),
-        global_addr("pcc_py_gc_zpage_owner_used"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_clear")
-def pcc_gc_zpage_owner_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_zpage_owner_slots"),
-        global_addr("pcc_py_gc_zpage_owner_cap"),
-        global_addr("pcc_py_gc_zpage_owner_count"),
-        global_addr("pcc_py_gc_zpage_owner_used"),
-    )
-
-
-@c_abi_export("pcc_gc_zpage_page_index_find")
-def pcc_gc_zpage_page_index_find(page: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_find(
-        global_addr("pcc_py_gc_zpage_page_slots"),
-        global_addr("pcc_py_gc_zpage_page_cap"),
-        page,
-        0,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_page_index_insert")
-def pcc_gc_zpage_page_index_insert(page: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_zpage_page_slots"),
-        global_addr("pcc_py_gc_zpage_page_cap"),
-        global_addr("pcc_py_gc_zpage_page_count"),
-        global_addr("pcc_py_gc_zpage_page_used"),
-        page,
-        node,
-        0,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_page_index_upsert")
-def pcc_gc_zpage_page_index_upsert(page: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_upsert(
-        global_addr("pcc_py_gc_zpage_page_slots"),
-        global_addr("pcc_py_gc_zpage_page_cap"),
-        global_addr("pcc_py_gc_zpage_page_count"),
-        global_addr("pcc_py_gc_zpage_page_used"),
-        page,
-        node,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_page_index_remove")
-def pcc_gc_zpage_page_index_remove(page: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_zpage_page_slots"),
-        global_addr("pcc_py_gc_zpage_page_cap"),
-        global_addr("pcc_py_gc_zpage_page_count"),
-        global_addr("pcc_py_gc_zpage_page_used"),
-        page,
-        0,
-    )
-
-
-@c_abi_export("pcc_gc_zpage_page_index_clear")
-def pcc_gc_zpage_page_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_zpage_page_slots"),
-        global_addr("pcc_py_gc_zpage_page_cap"),
-        global_addr("pcc_py_gc_zpage_page_count"),
-        global_addr("pcc_py_gc_zpage_page_used"),
-    )
-
-
-@c_abi_export("pcc_gc_relocation_member_count")
-def pcc_gc_relocation_member_count(obj: c_ptr) -> i64:
-    """Exact linked multiplicity under the graph lock, or -1 if unknown."""
-    if load_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0) != 0:
-        return -1
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return 0
-    slots = global_load_ptr("pcc_py_gc_relocation_member_slots")
-    cap: i64 = load_i64(global_addr("pcc_py_gc_relocation_member_cap"), 0)
-    count: i64 = load_i64(global_addr("pcc_py_gc_relocation_member_count"), 0)
-    used: i64 = load_i64(global_addr("pcc_py_gc_relocation_member_used"), 0)
-    if ptr_is_null(slots) != 0:
-        if cap == 0 and count == 0 and used == 0:
-            return 0
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return -1
-    if (
-        cap < 8
-        or (cap & (cap - 1)) != 0
-        or count < 0
-        or used != count
-        or used > logical_shift_right_i64(cap, 1)
-    ):
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return -1
-    if count == 0:
-        return 0
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if result < 0:
-        return 0
-    multiplicity: i64 = load_i64(slots, result * 16 + 8)
-    if multiplicity <= 0:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return -1
-    return multiplicity
-
-
-@c_abi_export("pcc_gc_relocation_member_note")
-def pcc_gc_relocation_member_note(obj: c_ptr) -> None:
-    # Exactly one committed list insertion, including a duplicate occurrence.
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return
-    multiplicity: i64 = pcc_gc_relocation_member_count(obj)
-    if multiplicity < 0:
-        return
-    if multiplicity == 9223372036854775807:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return
-    if multiplicity > 0:
-        slots = global_load_ptr("pcc_py_gc_relocation_member_slots")
-        cap: i64 = load_i64(global_addr("pcc_py_gc_relocation_member_cap"), 0)
-        result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-        if result < 0:
-            store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-            return
-        store_i64(slots, result * 16 + 8, multiplicity + 1)
-        return
-
-    # The generic insertion leaves an existing value unchanged and may
-    # rehash on a new key. Only a newly inserted key can start at one, and
-    # its final slot must be found in the reloaded table after any rehash.
-    inserted: i64 = pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_relocation_member_slots"),
-        global_addr("pcc_py_gc_relocation_member_cap"),
-        global_addr("pcc_py_gc_relocation_member_count"),
-        global_addr("pcc_py_gc_relocation_member_used"),
-        obj,
-        obj,
-        1,
-        0,
-        256,
-    )
-    if inserted != 1:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return
-    slots = global_load_ptr("pcc_py_gc_relocation_member_slots")
-    cap = load_i64(global_addr("pcc_py_gc_relocation_member_cap"), 0)
-    result = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if result < 0:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return
-    store_i64(slots, result * 16 + 8, 1)
-
-
-@c_abi_export("pcc_gc_relocation_member_maybe")
-def pcc_gc_relocation_member_maybe(obj: c_ptr) -> i64:
-    """0 only when obj is certainly outside the relocation set."""
-    return 0 if pcc_gc_relocation_member_count(obj) == 0 else 1
-
-
-@c_abi_export("pcc_gc_relocation_member_forget")
-def pcc_gc_relocation_member_forget(obj: c_ptr) -> None:
-    # Exactly one committed unlink. This path never allocates or frees the
-    # table, including the last key, so a copy commit can safely call it.
-    multiplicity: i64 = pcc_gc_relocation_member_count(obj)
-    if multiplicity < 0:
-        return
-    if multiplicity == 0:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-        return
-    if multiplicity > 1:
-        slots = global_load_ptr("pcc_py_gc_relocation_member_slots")
-        cap: i64 = load_i64(global_addr("pcc_py_gc_relocation_member_cap"), 0)
-        result: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-        if result < 0:
-            store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-            return
-        store_i64(slots, result * 16 + 8, multiplicity - 1)
-        return
-    removed = pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_relocation_member_slots"),
-        global_addr("pcc_py_gc_relocation_member_cap"),
-        global_addr("pcc_py_gc_relocation_member_count"),
-        global_addr("pcc_py_gc_relocation_member_used"),
-        obj,
-        1,
-    )
-    if ptr_is_null(removed) != 0:
-        store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_relocation_member_clear")
-def pcc_gc_relocation_member_clear() -> None:
-    # Caller holds the graph lock and has proved the relocation list empty.
-    # Preserve explicit clear's original table-release policy, including
-    # when reset switches away from GC4. This may free memory: never call
-    # from the preallocated copy commit, whose physical frees are deferred.
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_relocation_member_slots"),
-        global_addr("pcc_py_gc_relocation_member_cap"),
-        global_addr("pcc_py_gc_relocation_member_count"),
-        global_addr("pcc_py_gc_relocation_member_used"),
-    )
-    store_i64(global_addr("pcc_py_gc_relocation_member_incomplete"), 0, 0)
-
-
-@c_abi_export("pcc_gc_remembered_member_maybe")
-def pcc_gc_remembered_member_maybe(obj: c_ptr) -> i64:
-    """0 only when obj is certainly outside the remembered owner superset."""
-    if (
-        load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0
-        or load_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0) != 0
-    ):
-        return 1
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return 0
-    slots = global_load_ptr("pcc_py_gc_remembered_member_slots")
-    cap: i64 = load_i64(global_addr("pcc_py_gc_remembered_member_cap"), 0)
-    count: i64 = load_i64(global_addr("pcc_py_gc_remembered_member_count"), 0)
-    used: i64 = load_i64(global_addr("pcc_py_gc_remembered_member_used"), 0)
-    if ptr_is_null(slots) != 0:
-        if cap == 0 and count == 0 and used == 0:
-            return 0
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return 1
-    if (
-        cap < 8
-        or (cap & (cap - 1)) != 0
-        or count < 0
-        or used != count
-        or used > logical_shift_right_i64(cap, 1)
-    ):
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return 1
-    if count == 0:
-        return 0
-    return 1 if pcc_gc_index_py_find_slot(slots, cap, obj) >= 0 else 0
-
-
-@c_abi_export("pcc_gc_remembered_member_note")
-def pcc_gc_remembered_member_note(obj: c_ptr) -> None:
-    # Call before publishing a new owner, without holding a list-node cursor
-    # across this potentially allocating operation. Nested mutations cannot
-    # touch the in-flight table or be mistaken for an unmodified exact epoch.
-    if load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0:
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return
-    present: i64 = pcc_gc_remembered_member_maybe(obj)
-    if load_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0) != 0:
-        return
-    if present != 0:
-        return
-    store_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0, 1)
-    # The value is the head of obj's remembered-entry chain, empty until the
-    # caller links its first entry (pcc_gc_remembered_member_set_head).
-    inserted: i64 = pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_remembered_member_slots"),
-        global_addr("pcc_py_gc_remembered_member_cap"),
-        global_addr("pcc_py_gc_remembered_member_count"),
-        global_addr("pcc_py_gc_remembered_member_used"),
-        obj,
-        null(),
-        1,
-        0,
-        256,
-    )
-    if inserted != 1:
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-    store_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0, 0)
-
-
-@c_abi_export("pcc_gc_remembered_member_exact")
-def pcc_gc_remembered_member_exact() -> i64:
-    """1 when every remembered owner is in the index and none is being
-    inserted: membership answers are exact and each owner's chain head
-    reaches all of its entries."""
-    if (
-        load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0
-        or load_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0) != 0
-    ):
-        return 0
-    return 1
-
-
-@c_abi_export("pcc_gc_remembered_member_taint")
-def pcc_gc_remembered_member_taint() -> None:
-    """The remembered set changed while the index could not follow it (it
-    was being written, or already incomplete): membership stays a superset
-    and no owner chain is trusted until the next clear."""
-    store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_remembered_member_head")
-def pcc_gc_remembered_member_head(obj: c_ptr) -> c_ptr:
-    """The first entry of obj's remembered chain; NULL when obj holds none."""
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return null()
-    slots = global_load_ptr("pcc_py_gc_remembered_member_slots")
-    if ptr_is_null(slots) != 0:
-        return null()
-    cap: i64 = load_i64(global_addr("pcc_py_gc_remembered_member_cap"), 0)
-    index: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if index < 0:
-        return null()
-    return load_ptr(slots, index * 16 + 8)
-
-
-@c_abi_export("pcc_gc_remembered_member_set_head")
-def pcc_gc_remembered_member_set_head(obj: c_ptr, head: c_ptr) -> i64:
-    """Record head as obj's chain head; -1 when obj is not in the index."""
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return -1
-    slots = global_load_ptr("pcc_py_gc_remembered_member_slots")
-    if ptr_is_null(slots) != 0:
-        return -1
-    cap: i64 = load_i64(global_addr("pcc_py_gc_remembered_member_cap"), 0)
-    index: i64 = pcc_gc_index_py_find_slot(slots, cap, obj)
-    if index < 0:
-        return -1
-    store_ptr(slots, index * 16 + 8, head)
-    return 0
-
-
-@c_abi_export("pcc_gc_remembered_member_require")
-def pcc_gc_remembered_member_require(obj: c_ptr) -> None:
-    # A callback may have removed a pre-noted target before retarget commits.
-    # Never allocate while holding the cursor: a missing key makes all
-    # negative membership unknown until the authoritative list is cleared.
-    if (
-        load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0
-        or pcc_gc_remembered_member_maybe(obj) == 0
-    ):
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_remembered_member_forget")
-def pcc_gc_remembered_member_forget(obj: c_ptr) -> None:
-    # The caller has just proved no linked slot belongs to obj. This raw
-    # backward-shift deletion cannot allocate, free, or invoke a callback.
-    if load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0:
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return
-    if pcc_gc_remembered_member_maybe(obj) == 0:
-        return
-    if load_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0) != 0:
-        return
-    pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_remembered_member_slots"),
-        global_addr("pcc_py_gc_remembered_member_cap"),
-        global_addr("pcc_py_gc_remembered_member_count"),
-        global_addr("pcc_py_gc_remembered_member_used"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_remembered_member_clear")
-def pcc_gc_remembered_member_clear() -> None:
-    # Call immediately after detaching the authoritative list. Publish the
-    # empty index before free: a callback may build the next epoch. Do not
-    # write any membership state after free, including the incomplete flag.
-    if load_i64(global_addr("pcc_py_gc_remembered_member_busy"), 0) != 0:
-        store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 1)
-        return
-    slots = global_load_ptr("pcc_py_gc_remembered_member_slots")
-    global_store_ptr("pcc_py_gc_remembered_member_slots", null())
-    store_i64(global_addr("pcc_py_gc_remembered_member_cap"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_remembered_member_count"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_remembered_member_used"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_remembered_member_incomplete"), 0, 0)
-    free(slots)
-
-
-@c_abi_export("pcc_gc_store_buffer_member_note")
-def pcc_gc_store_buffer_member_note(owner: c_ptr) -> None:
-    if load_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0) != 0:
-        return
-    inserted: i64 = pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_store_buffer_member_slots"),
-        global_addr("pcc_py_gc_store_buffer_member_cap"),
-        global_addr("pcc_py_gc_store_buffer_member_count"),
-        global_addr("pcc_py_gc_store_buffer_member_used"),
-        owner,
-        owner,
-        1,
-        0,
-        256,
-    )
-    if inserted < 0:
-        store_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_store_buffer_member_taint")
-def pcc_gc_store_buffer_member_taint() -> None:
-    store_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_store_buffer_member_maybe")
-def pcc_gc_store_buffer_member_maybe(owner: c_ptr) -> i64:
-    """0 only when owner certainly has no store-buffer entry."""
-    if load_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0) != 0:
-        return 1
-    if ptr_is_null(owner) != 0 or is_tagged_int(owner) != 0:
-        return 0
-    slots = global_load_ptr("pcc_py_gc_store_buffer_member_slots")
-    if ptr_is_null(slots) != 0:
-        return 0
-    cap: i64 = load_i64(global_addr("pcc_py_gc_store_buffer_member_cap"), 0)
-    return 1 if pcc_gc_index_py_find_slot(slots, cap, owner) >= 0 else 0
-
-
-@c_abi_export("pcc_gc_store_buffer_member_forget")
-def pcc_gc_store_buffer_member_forget(owner: c_ptr) -> None:
-    if load_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0) != 0:
-        return
-    pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_store_buffer_member_slots"),
-        global_addr("pcc_py_gc_store_buffer_member_cap"),
-        global_addr("pcc_py_gc_store_buffer_member_count"),
-        global_addr("pcc_py_gc_store_buffer_member_used"),
-        owner,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_store_buffer_member_owner_count")
-def pcc_gc_store_buffer_member_owner_count() -> i64:
-    """Distinct store-buffer owners, or -1 while the epoch is incomplete."""
-    if load_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0) != 0:
-        return -1
-    return load_i64(global_addr("pcc_py_gc_store_buffer_member_count"), 0)
-
-
-@c_abi_export("pcc_gc_store_buffer_member_clear")
-def pcc_gc_store_buffer_member_clear() -> None:
-    # Call after both queues are empty; this also ends an incomplete epoch.
-    slots = global_load_ptr("pcc_py_gc_store_buffer_member_slots")
-    global_store_ptr("pcc_py_gc_store_buffer_member_slots", null())
-    store_i64(global_addr("pcc_py_gc_store_buffer_member_cap"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_member_count"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_member_used"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_member_incomplete"), 0, 0)
-    free(slots)
-
-
-@c_abi_export("pcc_gc_store_buffer_index_taint")
-def pcc_gc_store_buffer_index_taint() -> None:
-    store_i64(global_addr("pcc_py_gc_store_buffer_index_incomplete"), 0, 1)
-
-
-@c_abi_export("pcc_gc_store_buffer_owner_entries")
-def pcc_gc_store_buffer_owner_entries(owner: c_ptr) -> i64:
-    """Buffered entries recorded for owner, or -1 while the index is incomplete."""
-    if load_i64(global_addr("pcc_py_gc_store_buffer_index_incomplete"), 0) != 0:
-        return -1
-    if ptr_is_null(owner) != 0 or is_tagged_int(owner) != 0:
-        return 0
-    slots = global_load_ptr("pcc_py_gc_store_buffer_owner_slots")
-    if ptr_is_null(slots) != 0:
-        return 0
-    cap: i64 = load_i64(global_addr("pcc_py_gc_store_buffer_owner_cap"), 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, owner)
-    if result < 0:
-        return 0
-    return load_i64(slots, result * 16 + 8)
-
-
-@c_abi_export("pcc_gc_store_buffer_slot_pending")
-def pcc_gc_store_buffer_slot_pending(slot: c_ptr) -> i64:
-    """1 when an entry records slot, 0 when none does, -1 when unknown."""
-    if load_i64(global_addr("pcc_py_gc_store_buffer_index_incomplete"), 0) != 0:
-        return -1
-    if ptr_is_null(slot) != 0:
-        return 0
-    slots = global_load_ptr("pcc_py_gc_store_buffer_slot_slots")
-    if ptr_is_null(slots) != 0:
-        return 0
-    cap: i64 = load_i64(global_addr("pcc_py_gc_store_buffer_slot_cap"), 0)
-    return 1 if pcc_gc_index_py_find_slot(slots, cap, slot) >= 0 else 0
-
-
-@c_abi_export("pcc_gc_store_buffer_entry_note")
-def pcc_gc_store_buffer_entry_note(owner: c_ptr, slot: c_ptr) -> None:
-    """One entry for (owner, slot) joined the buffer; slot may be NULL."""
-    entries: i64 = pcc_gc_store_buffer_owner_entries(owner)
-    if entries < 0:
-        return
-    if ptr_is_null(owner) != 0 or is_tagged_int(owner) != 0:
-        pcc_gc_store_buffer_index_taint()
-        return
-    if entries == 0:
-        if pcc_gc_index_py_insert(
-            global_addr("pcc_py_gc_store_buffer_owner_slots"),
-            global_addr("pcc_py_gc_store_buffer_owner_cap"),
-            global_addr("pcc_py_gc_store_buffer_owner_count"),
-            global_addr("pcc_py_gc_store_buffer_owner_used"),
-            owner,
-            owner,
-            1,
-            0,
-            256,
-        ) != 1:
-            pcc_gc_store_buffer_index_taint()
-            return
-    # Insertion may rehash: find the owner's slot in the current table.
-    slots = global_load_ptr("pcc_py_gc_store_buffer_owner_slots")
-    cap: i64 = load_i64(global_addr("pcc_py_gc_store_buffer_owner_cap"), 0)
-    result: i64 = pcc_gc_index_py_find_slot(slots, cap, owner)
-    if result < 0:
-        pcc_gc_store_buffer_index_taint()
-        return
-    store_i64(slots, result * 16 + 8, entries + 1)
-    if ptr_is_null(slot) != 0:
-        return
-    # Callers skip a slot that already has an entry; a second one means the
-    # queues and this index disagree.
-    if pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_store_buffer_slot_slots"),
-        global_addr("pcc_py_gc_store_buffer_slot_cap"),
-        global_addr("pcc_py_gc_store_buffer_slot_count"),
-        global_addr("pcc_py_gc_store_buffer_slot_used"),
-        slot,
-        slot,
-        1,
-        0,
-        256,
-    ) != 1:
-        pcc_gc_store_buffer_index_taint()
-
-
-@c_abi_export("pcc_gc_store_buffer_entry_forget")
-def pcc_gc_store_buffer_entry_forget(owner: c_ptr, slot: c_ptr) -> None:
-    """One entry for (owner, slot) left the buffer."""
-    entries: i64 = pcc_gc_store_buffer_owner_entries(owner)
-    if entries < 0:
-        return
-    if entries == 0:
-        pcc_gc_store_buffer_index_taint()
-        return
-    if entries > 1:
-        slots = global_load_ptr("pcc_py_gc_store_buffer_owner_slots")
-        cap: i64 = load_i64(global_addr("pcc_py_gc_store_buffer_owner_cap"), 0)
-        result: i64 = pcc_gc_index_py_find_slot(slots, cap, owner)
-        if result < 0:
-            pcc_gc_store_buffer_index_taint()
-            return
-        store_i64(slots, result * 16 + 8, entries - 1)
-    else:
-        pcc_gc_index_py_remove(
-            global_addr("pcc_py_gc_store_buffer_owner_slots"),
-            global_addr("pcc_py_gc_store_buffer_owner_cap"),
-            global_addr("pcc_py_gc_store_buffer_owner_count"),
-            global_addr("pcc_py_gc_store_buffer_owner_used"),
-            owner,
-            1,
-        )
-    if ptr_is_null(slot) != 0:
-        return
-    if ptr_is_null(
-        pcc_gc_index_py_remove(
-            global_addr("pcc_py_gc_store_buffer_slot_slots"),
-            global_addr("pcc_py_gc_store_buffer_slot_cap"),
-            global_addr("pcc_py_gc_store_buffer_slot_count"),
-            global_addr("pcc_py_gc_store_buffer_slot_used"),
-            slot,
-            1,
-        )
-    ) != 0:
-        pcc_gc_store_buffer_index_taint()
-
-
-@c_abi_export("pcc_gc_store_buffer_slot_move")
-def pcc_gc_store_buffer_slot_move(old_slot: c_ptr, new_slot: c_ptr) -> None:
-    """A relocation rewrote a buffered entry's slot."""
-    if load_i64(global_addr("pcc_py_gc_store_buffer_index_incomplete"), 0) != 0:
-        return
-    if ptr_eq(old_slot, new_slot) != 0:
-        return
-    if ptr_is_null(old_slot) != 0 or ptr_is_null(new_slot) != 0:
-        pcc_gc_store_buffer_index_taint()
-        return
-    if ptr_is_null(
-        pcc_gc_index_py_remove(
-            global_addr("pcc_py_gc_store_buffer_slot_slots"),
-            global_addr("pcc_py_gc_store_buffer_slot_cap"),
-            global_addr("pcc_py_gc_store_buffer_slot_count"),
-            global_addr("pcc_py_gc_store_buffer_slot_used"),
-            old_slot,
-            1,
-        )
-    ) != 0:
-        pcc_gc_store_buffer_index_taint()
-        return
-    if pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_store_buffer_slot_slots"),
-        global_addr("pcc_py_gc_store_buffer_slot_cap"),
-        global_addr("pcc_py_gc_store_buffer_slot_count"),
-        global_addr("pcc_py_gc_store_buffer_slot_used"),
-        new_slot,
-        new_slot,
-        1,
-        0,
-        256,
-    ) != 1:
-        pcc_gc_store_buffer_index_taint()
-
-
-@c_abi_export("pcc_gc_store_buffer_index_clear")
-def pcc_gc_store_buffer_index_clear() -> None:
-    # Call after both queues are empty; this also ends an incomplete epoch.
-    owner_slots = global_load_ptr("pcc_py_gc_store_buffer_owner_slots")
-    global_store_ptr("pcc_py_gc_store_buffer_owner_slots", null())
-    store_i64(global_addr("pcc_py_gc_store_buffer_owner_cap"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_owner_count"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_owner_used"), 0, 0)
-    slot_slots = global_load_ptr("pcc_py_gc_store_buffer_slot_slots")
-    global_store_ptr("pcc_py_gc_store_buffer_slot_slots", null())
-    store_i64(global_addr("pcc_py_gc_store_buffer_slot_cap"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_slot_count"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_slot_used"), 0, 0)
-    store_i64(global_addr("pcc_py_gc_store_buffer_index_incomplete"), 0, 0)
-    free(owner_slots)
-    free(slot_slots)
 
 
 @c_abi_export("pcc_gc_ptr_index_tls_pool_drain")

@@ -7,6 +7,13 @@ import sys
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.ir.optimization.inline import SAFEPOINT_POLL_LOAD_ORDERING
+from pcc.frontends.python.symbol_names import identifier_symbol
+from pcc.frontends.python.codegen.runtime_call_effects import (
+    ENTRY_POLL_RUNTIME_FUNCTIONS as _ENTRY_POLL_RUNTIME_FUNCTIONS,
+    NO_SAFEPOINT_RUNTIME_FUNCTIONS,
+    verify_no_safepoint_runtime_function,
+)
 
 from pcc.frontends.python import low_ir as pcc_low_ir
 from pcc.frontends.python.py_ast import (
@@ -61,6 +68,7 @@ from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floord
 from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -83,6 +91,50 @@ _PCC_FUNC_KIND = {
     "*args": 3,
     "**kwargs": 4,
 }
+
+# Vector-call root frame, the layout `_VECTOR_FRAME_*` names in
+# pcc/runtime/py/py_func.py: the inner captures tuple, then the positional
+# arguments.
+NATIVE_VECTOR_CAPTURES_SLOT = 0
+NATIVE_VECTOR_ARGS_SLOT = 1
+NATIVE_VECTOR_MAX_ARGS = 8
+
+
+def native_vector_arity(original_args) -> Optional[int]:
+    """Arity of a vector entry for these formals, or None when there is none.
+
+    Only plain positional formals qualify: at exact arity the signature
+    binder returns the positional tuple unchanged, so the vector entry sees
+    exactly what the tuple adapter would.
+    """
+    if len(original_args) > NATIVE_VECTOR_MAX_ARGS:
+        return None
+    if any(arg.kind not in ("pos", "pos_only") for arg in original_args):
+        return None
+    return len(original_args)
+
+
+def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -> bool:
+    """Prove the vector frame outlives every native argument borrow.
+
+    The runtime keeps the input owners and the registered frame live until
+    this adapter returns. Ordinary managed bodies borrow on entry, promote
+    rebound parameters and own escaping stores and returns. Match the actual
+    ABI, not annotations: with only pointer loads up to the call there's no
+    conversion, capture lookup or application gate between load and use.
+    Foreign and resumable bodies have different lifetime contracts.
+    """
+    if (fd is None or not original_args or free_names or fd.manual_pointer_abi
+            or host._freestanding_module or host._runtime_port_module or host._python_library
+            or host._module_has_c_abi_export or full_fn.name in host._manual_pointer_abi_functions
+            or len(full_fn.args) != len(original_args) or len(fd.args) != len(original_args)):
+        return False
+    for index, arg in enumerate(original_args):
+        if (arg.name != fd.args[index].name or arg.kind not in ("pos", "pos_only")
+                or not isinstance(full_fn.args[index].type, ir.PointerType)
+                or isinstance(arg.annotation, (RawPointerType, ValueArrayType))):
+            return False
+    return not host._funcdef_has_yield_sentinel(fd) and function_auto_park_role(host, fd) == 0
 
 
 def _func_codegen_log(parent, enabled: bool, func_name: str, label: str) -> None:
@@ -414,12 +466,14 @@ def _low_builder_thread_safepoint(builder: pcc_low_ir.LowBuilder) -> None:
 
 def _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime) -> None:
     block = getattr(builder, "_block", None)
-    if block is not None and getattr(block, "terminator", None) is not None:
+    if block is not None and getattr(block, "is_terminated", False):
         return
     flag_gv = declare_runtime_global(llvm_module, "pcc_thread_stop_requested")
+    # The stop request is the only one: no collector requests a gray-batch
+    # publication any more (see CoreHelperMixin._emit_thread_safepoint).
     flag = builder.load_atomic(
         flag_gv,
-        "acquire",
+        SAFEPOINT_POLL_LOAD_ORDERING,
         4,
         name="low.safepoint.flag",
     )
@@ -435,7 +489,7 @@ def _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime) -> None:
     builder.position_at_end(slow_block)
     builder.call(runtime["pcc_thread_safepoint"], [])
     block = getattr(builder, "_block", None)
-    if block is None or getattr(block, "terminator", None) is None:
+    if block is None or not getattr(block, "is_terminated", False):
         builder.branch(cont_block)
     builder.position_at_end(cont_block)
 
@@ -1044,13 +1098,15 @@ class UserFunctionLoweringMixin:
                     self,
                     "_thread_safepoints_enabled",
                     False,
-                ),
+                ) and fn.name not in NO_SAFEPOINT_RUNTIME_FUNCTIONS,
             )
         finally:
             self.builder = old_builder
             self.current_function = old_current_function
             self.current_func_def = old_current_func_def
             self._current_global_names = old_global_names
+
+        verify_no_safepoint_runtime_function(fn)
 
         if os.environ.get("PCC_DEBUG_LOW_IR", "").strip():
             sys.stderr.write(
@@ -1063,9 +1119,7 @@ class UserFunctionLoweringMixin:
         return True
 
     def _strict_first_cpy_call(self, fn: ir.Function):
-        """Under strict no-libpython, the first CPython call ``fn`` makes."""
-        if not getattr(self, "_strict_no_libpython", False):
-            return None
+        """The first CPython bridge call ``fn`` makes, if any."""
         direct_callee = fn._direct_first_libpython_callee
         if direct_callee:
             return "call @" + direct_callee
@@ -1081,14 +1135,23 @@ class UserFunctionLoweringMixin:
         fn: ir.Function,
         fd: FuncDef,
     ) -> bool:
+        """Stub the body of ``fd`` if it needs CPython; see below."""
+        return self._strict_stub_function_with_cpy_fallback(fn, fd.name)
+
+    def _strict_stub_function_with_cpy_fallback(
+        self,
+        fn: ir.Function,
+        function_name: str,
+    ) -> bool:
         """Replace a deferred libpython-only body with an honest native stub.
 
         Strict no-libpython compilation must not reject a whole import merely
         because an otherwise-unreached public function still needs CPython.
         Keep the exported function and ABI, but make an attempted call raise a
         stable native NotImplementedError instead of linking libpython or
-        returning a fabricated result. Module top-level code is emitted by a
-        separate path and is deliberately outside this projection.
+        returning a fabricated result. A lambda adapter is a function body
+        too. Module top-level code is emitted by a separate path and is
+        deliberately outside this projection.
         """
         first_cpy_call = self._strict_first_cpy_call(fn)
         if first_cpy_call is None:
@@ -1096,7 +1159,7 @@ class UserFunctionLoweringMixin:
 
         module_name = self.ast_module.name or "<module>"
         debug_filter = os.environ.get("PCC_DEBUG_STRICT_NOLIB_STUB", "").strip()
-        qualified_name = module_name + "." + fd.name
+        qualified_name = module_name + "." + function_name
         if debug_filter and (debug_filter == "1" or debug_filter in qualified_name):
             sys.stderr.write(
                 "[pcc.strict-nolib-stub] "
@@ -1119,7 +1182,7 @@ class UserFunctionLoweringMixin:
         self.builder = ir.IRBuilder(entry)
         self._current_entry_block = entry
         msg = self._pooled_cstr_ptr(
-            "no-libpython function unavailable: " + module_name + "." + fd.name,
+            "no-libpython function unavailable: " + qualified_name,
             ".strict.nolib.msg",
         )
         exc = self.builder.call(
@@ -1212,18 +1275,14 @@ class UserFunctionLoweringMixin:
         saved_ir_builder_flags = self._ir_builder_env_flags
         saved_threading_list_elem_flags = self._threading_list_elem_flags
         saved_weak_dict_flags = self._weak_dict_env_flags
-        saved_cpy_env_flags = dict(getattr(self, "_cpy_env_flags", {}))
-        saved_cpy_values = set(getattr(self, "_cpy_values", set()))
+        saved_cpy_env_flags = dict(self._cpy_env_flags)
+        saved_cpy_values = set(self._cpy_values)
         saved_owned_cpy_values = set(getattr(self, "_owned_cpy_values", set()))
         saved_async_body_depth = getattr(self, "_async_body_depth", 0)
         saved_owned_local_names = self._owned_local_names
         saved_owned_local_has_value = self._owned_local_has_value
         saved_owned_local_flag_slots = self._owned_local_flag_slots
-        saved_owned_local_flag_allocas = getattr(
-            self,
-            "_owned_local_flag_allocas",
-            {},
-        )
+        saved_owned_local_flag_allocas = self._owned_local_flag_allocas
         saved_for_target_owned_names = getattr(
             self,
             "_for_target_owned_names",
@@ -1231,13 +1290,9 @@ class UserFunctionLoweringMixin:
         )
         saved_gc_rooted_local_names = self._gc_rooted_local_names
         saved_gc_rooted_local_order = getattr(self, "_gc_rooted_local_order", [])
-        saved_borrowed_gc_rooted_local_names = getattr(
-            self,
-            "_borrowed_gc_rooted_local_names",
-            set(),
-        )
+        saved_borrowed_gc_rooted_local_names = self._borrowed_gc_rooted_local_names
         saved_pinned_gc_rooted_local_names = self._pinned_gc_rooted_local_names
-        saved_except_binding_names = getattr(self, "_except_binding_names", set())
+        saved_except_binding_names = self._except_binding_names
         saved_active_handler_excs = self._active_handler_excs
         saved_container_temp_root_slot_names = getattr(
             self,
@@ -1306,17 +1361,11 @@ class UserFunctionLoweringMixin:
                 and not is_factory
                 and fd.name not in self._duplicate_module_function_names
             ):
-                is_generator = fd.name in getattr(
-                    self,
-                    "_generator_func_names",
-                    set(),
-                )
+                is_generator = fd.name in self._generator_func_names
             if is_generator:
                 _func_codegen_log(
                     self, debug_codegen, fd.name, "generator wrapper begin"
                 )
-                if not hasattr(self, "_generator_func_names"):
-                    self._generator_func_names = set()
                 self._generator_func_names.add(fd.name)
                 # Mirror the normal-function reset (~line 1053): the generator
                 # path returns early and skips that reset, so each new
@@ -1586,7 +1635,14 @@ class UserFunctionLoweringMixin:
                 self._current_global_names,
             )
             prepare_local_boundness(self, fd)
-            self._emit_application_safepoint()
+            # A runtime port's function polls at its loop back-edges and its
+            # explicit pcc_thread_safepoint calls, not at every entry: the
+            # entry poll was a fixed cost on each of the thousands of runtime
+            # calls a request makes. The root readers keep theirs
+            # (test_freestanding_root_reads). Program code always polls.
+            if (not getattr(self, "_runtime_port_module", False)
+                    or self.current_function.name in _ENTRY_POLL_RUNTIME_FUNCTIONS):
+                self._emit_application_safepoint()
 
             # Emit body.
             # A leading string expression is function metadata, not an
@@ -1805,6 +1861,8 @@ class UserFunctionLoweringMixin:
                 self._codegen_current_stmt_kind = saved_trace_stmt_kind
                 self._codegen_current_expr_kind = saved_trace_expr_kind
 
+        verify_no_safepoint_runtime_function(fn)
+
     def _emit_hoist_adapter(
         self,
         orig_name: str,
@@ -1948,11 +2006,8 @@ class UserFunctionLoweringMixin:
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
-        token = self.builder.call(
-            self.runtime["pcc_gc_foreign_lease_acquire"],
-            [self._as_gc_ptr(source_root)],
-            name=self._fresh("native.adapter.scalar.lease"),
-        )
+        # One collector: an address lease is token 0 and its release answers 0.
+        token = ir.Constant(_I64, 0)
         self._slot_call_check_status(token, "adapter scalar lease")
         self._try_err_block = self._slot_call_cleanup_block(
             (), target, ((source_root, token),),
@@ -1968,11 +2023,8 @@ class UserFunctionLoweringMixin:
             # A conversion can invoke Python. Select the error edge while
             # its exception is still in TLS, before retiring the lease.
             self._emit_post_call_err_check()
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"],
-                [self._as_gc_ptr(source_root), token],
-                name=self._fresh("native.adapter.scalar.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._try_err_block = target
             self._cpy_operand_cleanup_block = target
             self._slot_call_check_status(released, "adapter scalar lease release")
@@ -2096,11 +2148,8 @@ class UserFunctionLoweringMixin:
                     (), unwind, tuple(leases),
                 )
                 self._cpy_operand_cleanup_block = self._try_err_block
-                token = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_acquire"],
-                    [self._as_gc_ptr(root)],
-                    name=self._fresh("native.adapter.argument.lease"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                token = ir.Constant(_I64, 0)
                 self._slot_call_check_status(token, "adapter argument lease")
                 leases.append((root, token))
             self._try_err_block = self._slot_call_cleanup_block(
@@ -2126,11 +2175,8 @@ class UserFunctionLoweringMixin:
             # selected its exception edge before an input lease is retired.
             while leases:
                 root, token = leases.pop()
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"],
-                    [self._as_gc_ptr(root), token],
-                    name=self._fresh("native.adapter.argument.release"),
-                )
+                # One collector: an address lease is token 0 and its release answers 0.
+                released = ir.Constant(_I64, 0)
                 self._try_err_block = self._slot_call_cleanup_block(
                     (), unwind, tuple(leases),
                 )
@@ -2204,7 +2250,7 @@ class UserFunctionLoweringMixin:
         """
         adapter_name = (
             f"user_{self._module_symbol_suffix(self.ast_module.name or 'mod')}"
-            f"_{orig_name}_native_adapter"
+            f"_{identifier_symbol(orig_name)}_native_adapter"
         )
         # The Python name is a live binding and may be reused by a later
         # ``def``.  The native symbol is the stable identity of this exact
@@ -2304,6 +2350,112 @@ class UserFunctionLoweringMixin:
                 self._try_err_block = saved_try_err_block
             return adapter_ir
 
+        if native_vector_arity(original_args) is not None:
+            # Lazily created attributes, not ``self.__dict__``: reading the
+            # instance dict moves a native instance's fields into it.
+            specs = getattr(self, "_native_vector_specs", None)
+            if specs is None:
+                specs = {}
+                self._native_vector_specs = specs
+            specs[adapter_name] = (
+                full_fn, original_args, free_names, return_ty, adapter_fd,
+            )
+        try:
+            self._emit_native_adapter_forward(
+                full_fn, original_args, free_names, return_ty, adapter_fd,
+                lambda i, label: self.builder.call(
+                    self.runtime["py_tuple_get_known"],
+                    [adapter_ir.args[1], ir.Constant(_I64, i)],
+                    name=label,
+                ),
+                lambda: adapter_ir.args[0],
+            )
+        finally:
+            self.builder = saved_builder
+            self.current_function = saved_current_function
+            self._current_entry_block = saved_entry_block
+            self._try_err_block = saved_try_err_block
+        return adapter_ir
+
+    def _native_vector_descriptor(self, adapter, fd) -> Optional[ir.GlobalVariable]:
+        """The `{vector entry, arity}` descriptor of a generic adapter.
+
+        The vector entry takes one registered root frame: slot 0 is the
+        callable's inner captures tuple, slots 1..arity the positional
+        arguments. A synchronous managed body can borrow directly; otherwise
+        retain each input like the tuple adapter's `py_tuple_get_known`.
+        Only adapters whose formals are plain
+        positional parameters have one; the runtime calls it only at that
+        exact arity, where signature binding is the identity.
+        """
+        name = getattr(adapter, "name", None)
+        descriptors = getattr(self, "_native_vector_descriptors", None)
+        if descriptors is None:
+            descriptors = {}
+            self._native_vector_descriptors = descriptors
+        if name in descriptors:
+            return descriptors[name]
+        spec = (getattr(self, "_native_vector_specs", None) or {}).get(name)
+        if spec is None:
+            return None
+        full_fn, original_args, free_names, return_ty, adapter_fd = spec
+        borrow = _vector_can_forward_borrowed(self, fd, full_fn, original_args, free_names)
+        vector_ir = ir.Function(
+            self.module, ir.FunctionType(_CSTR, [_CSTR]), name=name + "_vector",
+        )
+        entry = vector_ir.append_basic_block(name="entry")
+        saved_builder = self.builder
+        saved_current_function = self.current_function
+        saved_entry_block = getattr(self, "_current_entry_block", None)
+        saved_try_err_block = self._try_err_block
+        self.builder = ir.IRBuilder(entry)
+        self.current_function = vector_ir
+        self._current_entry_block = entry
+        self._try_err_block = None
+        try:
+            frame = self.builder.bitcast(vector_ir.args[0], _CSTR.as_pointer(), name="vector.frame")
+
+            def load_slot(index: int, label: str) -> ir.Value:
+                # The caller's frame stays registered for the whole call, so
+                # each read observes any relocation since the previous one.
+                slot = self.builder.gep(frame, [ir.Constant(_I64, index)], name=label + ".slot")
+                return self.builder.load(slot, name=label)
+
+            def load_arg(index: int, label: str) -> ir.Value:
+                value = load_slot(NATIVE_VECTOR_ARGS_SLOT + index, label)
+                return value if borrow else self._gc_retain(value, name=label + ".owned")
+
+            self._emit_native_adapter_forward(
+                full_fn, original_args, free_names, return_ty, adapter_fd,
+                load_arg,
+                lambda: load_slot(NATIVE_VECTOR_CAPTURES_SLOT, "vector.captures"),
+                borrowed_inputs=borrow,
+            )
+        finally:
+            self.builder = saved_builder
+            self.current_function = saved_current_function
+            self._current_entry_block = saved_entry_block
+            self._try_err_block = saved_try_err_block
+        descriptor_ty = ir.LiteralStructType([_CSTR, _I64])
+        descriptor = ir.GlobalVariable(self.module, descriptor_ty, name=name + ".vector.desc")
+        descriptor.linkage = "internal"
+        descriptor.global_constant = True
+        descriptor.initializer = ir.Constant(
+            descriptor_ty,
+            [vector_ir.bitcast(_CSTR), ir.Constant(_I64, len(original_args))],
+        )
+        descriptors[name] = descriptor
+        return descriptor
+
+    def _emit_native_adapter_forward(
+        self, full_fn, original_args, free_names, return_ty, adapter_fd,
+        load_arg, load_captures, borrowed_inputs=False,
+    ) -> None:
+        """Unpack, marshal and forward an adapter's inputs; box the result.
+
+        ``load_arg`` supplies an owner unless the vector entry proved its
+        frame can lend every input. Captures always use the owning path.
+        """
         forwarded: list[ir.Value] = []
         owned_inputs: list[ir.Value] = []
         full_fn_arg_types = tuple(getattr(full_fn.function_type, "args", ()))
@@ -2318,11 +2470,7 @@ class UserFunctionLoweringMixin:
             if param_ir_ty is None and native_index < len(full_fn_arg_types):
                 param_ir_ty = full_fn_arg_types[native_index]
             if ast_arg.kind == "*args":
-                arg_obj = self.builder.call(
-                    self.runtime["py_tuple_get_known"],
-                    [adapter_ir.args[1], ir.Constant(_I64, i)],
-                    name=f"arg.varargs.{i}",
-                )
+                arg_obj = load_arg(i, f"arg.varargs.{i}")
                 owned_inputs.append(arg_obj)
                 if isinstance(param_ir_ty, ir.PointerType):
                     forwarded.append(arg_obj)
@@ -2338,12 +2486,9 @@ class UserFunctionLoweringMixin:
                         )
                     )
                 continue
-            arg_obj = self.builder.call(
-                self.runtime["py_tuple_get_known"],
-                [adapter_ir.args[1], ir.Constant(_I64, i)],
-                name=f"arg.{i}",
-            )
-            owned_inputs.append(arg_obj)
+            arg_obj = load_arg(i, f"arg.{i}")
+            if not borrowed_inputs:
+                owned_inputs.append(arg_obj)
             target_ty = ast_arg.annotation or DynType(name="dyn")
             if isinstance(param_ir_ty, ir.PointerType):
                 forwarded.append(arg_obj)
@@ -2369,7 +2514,7 @@ class UserFunctionLoweringMixin:
         for i, _fv in enumerate(free_names):
             cap_obj = self.builder.call(
                 self.runtime["py_tuple_get"],
-                [adapter_ir.args[0], ir.Constant(_I64, i)],
+                [load_captures(), ir.Constant(_I64, i)],
                 name=f"cap.{i}",
             )
             owned_inputs.append(cap_obj)
@@ -2426,12 +2571,6 @@ class UserFunctionLoweringMixin:
                         return_ty or DynType(name="dyn"),
                     )
                 self.builder.ret(boxed)
-
-        self.builder = saved_builder
-        self.current_function = saved_current_function
-        self._current_entry_block = saved_entry_block
-        self._try_err_block = saved_try_err_block
-        return adapter_ir
 
     def _emit_async_native_func_value_adapter(
         self,
@@ -2583,7 +2722,6 @@ class UserFunctionLoweringMixin:
                     or expr.ident in getattr(self.class_lowering, "classes", {})
                     or expr.ident in getattr(self, "_native_module_aliases", {})
                     or expr.ident in getattr(self, "_native_module_constant_bindings", {})
-                    or expr.ident in getattr(self, "_cpy_module_env", {})
                     or self._name_returns_native_builtin_callable_value(expr.ident)
                     or expr.ident in ("__name__", "__file__", "__package__")
                 )
@@ -2600,12 +2738,12 @@ class UserFunctionLoweringMixin:
                 else:
                     # Unknown module names still perform the ordinary dynamic
                     # global lookup, but publish its NEW owner before checking.
-                    value = self.builder.call(
-                        self.runtime["py_module_attr_get"],
-                        [
-                            self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".class.name.module"),
-                            self._attr_name_ptr(expr.ident),
-                        ],
+                    class_name_module = self.ast_module.name or "__main__"
+                    value = self._emit_module_attr_get(
+                        class_name_module,
+                        expr.ident,
+                        self._pooled_cstr_ptr(class_name_module, ".class.name.module"),
+                        self._attr_name_ptr(expr.ident),
                     )
                     self._publish_slot_call_owned(output, value, label="class name global lookup")
                     absent = self.builder.icmp_unsigned(
@@ -2730,7 +2868,7 @@ class UserFunctionLoweringMixin:
             raw = self._emit_expr(expr)
         finally:
             self._prefer_native_callable_values = old_prefer_native
-        if raw in getattr(self, "_cpy_values", ()):
+        if raw in self._cpy_values:
             return self._emit_value_as_pcc_object_or_bridge(
                 raw,
                 expr.ty,
@@ -2769,26 +2907,22 @@ class UserFunctionLoweringMixin:
             [ir.Constant(_I64, n)],
             name=self._fresh("func.sig.names"),
         )
-        self._gc_pin(names)
         kinds = self.builder.call(
             self.runtime["py_tuple_new"],
             [ir.Constant(_I64, n)],
             name=self._fresh("func.sig.kinds"),
         )
-        self._gc_pin(kinds)
         has_defaults = self.builder.call(
             self.runtime["py_tuple_new"],
             [ir.Constant(_I64, n)],
             name=self._fresh("func.sig.has_defaults"),
         )
-        self._gc_pin(has_defaults)
         defaults = self.builder.call(
             self.runtime["py_tuple_new"],
             [ir.Constant(_I64, n)],
             name=self._fresh("func.sig.defaults"),
         )
 
-        self._gc_pin(defaults)
         signature_error_target = self._current_try_err_block()
         signature_cleanup_target = signature_error_target
         if signature_cleanup_target is None:
@@ -2901,11 +3035,8 @@ class UserFunctionLoweringMixin:
             self._publish_slot_call_owned(result_root, sig, label="native signature")
             self._emit_post_call_err_check()
             self._guard_cpy_value_not_null(self.builder.load(result_root))
-            token = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"],
-                [self._as_gc_ptr(result_root)],
-                name=self._fresh("func.signature.fill.lease"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            token = ir.Constant(_I64, 0)
             self._slot_call_check_status(token, "signature fill lease")
             self._try_err_block = self._slot_call_cleanup_block(
                 (), tuple_cleanup, ((result_root, token),),
@@ -2936,21 +3067,14 @@ class UserFunctionLoweringMixin:
                 self.runtime["py_tuple_set_item"],
                 [sig, ir.Constant(_I64, 4), defaults],
             )
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"],
-                [self._as_gc_ptr(result_root), token],
-                name=self._fresh("func.signature.fill.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._try_err_block = tuple_cleanup
             self._cpy_operand_cleanup_block = tuple_cleanup
             self._slot_call_check_status(released, "signature fill lease release")
-            self._gc_unpin(defaults)
             self._gc_release(defaults)
-            self._gc_unpin(has_defaults)
             self._gc_release(has_defaults)
-            self._gc_unpin(kinds)
             self._gc_release(kinds)
-            self._gc_unpin(names)
             self._gc_release(names)
             self._try_err_block = result_cleanup
             self._cpy_operand_cleanup_block = result_cleanup
@@ -3071,7 +3195,6 @@ class UserFunctionLoweringMixin:
 
         self.builder.position_at_end(create_bb)
         created = self._emit_native_func_signature(original_args)
-        self._gc_pin(created)
         self.builder.store(created, cache_gv)
         create_exit = self.builder.block
         self.builder.branch(done_bb)
@@ -3100,6 +3223,20 @@ class UserFunctionLoweringMixin:
         self._emit_post_call_err_check(span)
 
 
+    def _attach_native_vector_entry(self, adapter, output, fd) -> None:
+        """Record the new callable's vector descriptor, when it has one.
+
+        Both construction paths store captures as (inner, signature), the
+        shape the runtime's vector call reads.
+        """
+        descriptor = self._native_vector_descriptor(adapter, fd)
+        if descriptor is None:
+            return
+        self.builder.call(
+            self.runtime["py_func_set_vector_entry"],
+            [self.builder.load(output), self.builder.bitcast(descriptor, _CSTR)],
+        )
+
     def _emit_rooted_native_callable(
         self, adapter, original_args, capture_exprs, display_name_ptr,
         qualname, fd, label, cache_gv=None, enclosing_capture_names=(),
@@ -3116,6 +3253,23 @@ class UserFunctionLoweringMixin:
         static_words = None
         if not capture_exprs:
             static_words = self._static_native_func_signature_words(original_args)
+            if static_words is not None and label == "method" and len(original_args) > 0:
+                # Static method descriptors own immutable signature vectors.
+                # Embed the receiver-elided projection once, with the same
+                # already-evaluated values, rather than copying at every bind.
+                n = len(original_args)
+                bound_words = [
+                    ir.Constant(_I64, 4).inttoptr(_CSTR),
+                    ir.Constant(_I64, 11).inttoptr(_CSTR),
+                    static_words[2],
+                ]
+                for part in range(4):
+                    start = 3 + part * (n + 2)
+                    bound_words.append(static_words[start])
+                    bound_words.append(ir.Constant(_I64, ((n - 1) << 1) | 1).inttoptr(_CSTR))
+                    bound_words.extend(static_words[start + 3:start + 2 + n])
+                static_words[1] = ir.Constant(_I64, 13).inttoptr(_CSTR)
+                static_words.extend(bound_words)
         doc = None
         if (static_words is not None and fd.body and isinstance(fd.body[0], ExprStmt)
                 and isinstance(fd.body[0].expr, StrLit)):
@@ -3154,6 +3308,7 @@ class UserFunctionLoweringMixin:
                 self._slot_call_check_status(status, "callable construction", fd.span)
                 self._emit_post_call_err_check(fd.span)
                 self._guard_cpy_value_not_null(self.builder.load(output))
+                self._attach_native_vector_entry(adapter, output, fd)
                 return self._take_slot_call_root(output)
             finally:
                 self._try_err_block = previous
@@ -3210,6 +3365,7 @@ class UserFunctionLoweringMixin:
             self._slot_call_check_status(status, "callable construction", fd.span)
             self._emit_post_call_err_check(fd.span)
             self._guard_cpy_value_not_null(self.builder.load(output))
+            self._attach_native_vector_entry(adapter, output, fd)
             self._release_slot_call_roots(tuple(roots[1:]))
             output_cleanup = self._slot_call_cleanup_block((output,), target)
             self._try_err_block = output_cleanup
@@ -3227,10 +3383,8 @@ class UserFunctionLoweringMixin:
                 self._release_slot_call_roots((doc,))
                 self._try_err_block = output_cleanup
                 self._cpy_operand_cleanup_block = output_cleanup
-            token = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(output)],
-                name=self._fresh(label + ".publication.lease"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            token = ir.Constant(_I64, 0)
             self._slot_call_check_status(token, "callable publication lease", fd.span)
             self._try_err_block = self._slot_call_cleanup_block(
                 (), output_cleanup, ((output, token),),
@@ -3240,12 +3394,9 @@ class UserFunctionLoweringMixin:
             emit_function_auto_park_role(self, fd, current)
             if cache_gv is not None:
                 self.builder.call(self.runtime["py_incref"], [current])
-                self._gc_pin(current)
                 self.builder.store(current, cache_gv)
-            released = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(output), token],
-                name=self._fresh(label + ".publication.release"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            released = ir.Constant(_I64, 0)
             self._try_err_block = output_cleanup
             self._cpy_operand_cleanup_block = output_cleanup
             self._slot_call_check_status(released, "callable publication release", fd.span)
@@ -3260,7 +3411,12 @@ class UserFunctionLoweringMixin:
         resolved_name: str,
         full_fn: ir.Function,
         free_names: tuple[str, ...],
+        adapter_key: str = "",
     ) -> ir.Value:
+        # ``orig_name`` is the name the value shows. ``adapter_key`` names
+        # the adapter when that name is not the definition's own: a
+        # builtin's value helper shows the builtin's name, and a module def
+        # of that name has an adapter of its own.
         # Metadata (arity/defaults/docstring/async) belongs to the exact
         # FuncDef behind ``full_fn``.  A name lookup returns the first or last
         # rebinding and can silently give another definition's contract.
@@ -3284,7 +3440,7 @@ class UserFunctionLoweringMixin:
                     break
         if is_module_top_level:
             safe_mod = self._module_symbol_suffix(self.ast_module.name or "mod")
-            safe_name = resolved_name.replace(".", "_").replace("-", "_")
+            safe_name = identifier_symbol(resolved_name.replace(".", "_").replace("-", "_"))
             cache_name = "__pcc_native_func_value_cache_" + safe_mod + "_" + safe_name
             if fd.name in self._duplicate_module_function_names:
                 cache_name = cache_name + "." + full_fn.name
@@ -3306,8 +3462,10 @@ class UserFunctionLoweringMixin:
             cached_exit = self.builder.block
             self.builder.branch(value_done)
             self.builder.position_at_end(created_bb)
+        if adapter_key == "":
+            adapter_key = orig_name
         body_adapter = self._emit_native_func_adapter(
-            orig_name,
+            adapter_key,
             full_fn,
             original_args,
             free_names,
@@ -3363,7 +3521,9 @@ class UserFunctionLoweringMixin:
         while i < len(decorators):
             dec = decorators[i]
             if (self._decorator_is_runtime_partial_factory(dec)
-                    or self._decorator_is_user_factory_call(dec)):
+                    or self._decorator_is_user_factory_call(dec)
+                    or self._decorator_is_functools_applied(dec)
+                    or self._decorator_reads_decorated_binding(dec)):
                 saw_native_decorator = True
                 i += 1
                 continue
@@ -3378,178 +3538,72 @@ class UserFunctionLoweringMixin:
             i += 1
         return saw_native_decorator
 
-    def _decorator_is_lru_cache_family(self, dec: Expr) -> bool:
-        qn = self._decorator_qualname(dec)
-        return qn in (
+    def _module_def_binds_decorated_value(self, name: str) -> bool:
+        """Whether this module's top-level ``def name`` binds its decorators'
+        result rather than the function itself.
+
+        Its definition publishes that result as the module binding
+        (stmt_dispatch_lowering), and calls already use it; the value of
+        ``name`` is that binding too, never the undecorated native function.
+        """
+        for stmt in getattr(self.ast_module, "body", ()):
+            is_funcdef = isinstance(stmt, FuncDef)
+            if not is_funcdef:
+                is_funcdef = type(stmt).__name__ == "FuncDef"
+            if is_funcdef and stmt.name == name:
+                return self._decorators_are_native_functions(stmt)
+        return False
+
+    def _decorator_is_functools_applied(self, dec: Expr) -> bool:
+        """``functools.lru_cache``, ``functools.cache`` or ``functools.wraps``,
+        bare or called.
+
+        The definition applies it and binds the result: a cache wrapper
+        whose cache, cache_info and cache_clear functools.py owns, or the
+        wrapper carrying the wrapped function's metadata and __wrapped__;
+        every call goes through that binding. A bare name the
+        program compiles (a user decorator, or functools' own lru_cache when
+        functools is compiled in) is applied as that function instead.
+        """
+        target = dec.func if isinstance(dec, Call) else dec
+        if isinstance(target, Name) and target.ident in self.functions:
+            return False
+        return self._decorator_qualname(dec) in (
             "lru_cache",
             "functools.lru_cache",
             "cache",
             "functools.cache",
+            "wraps",
+            "functools.wraps",
         )
 
-    def _func_has_lru_cache_family_decorator(self, fd: FuncDef) -> bool:
-        for dec in self._func_decorators(fd):
-            if self._decorator_is_lru_cache_family(dec):
-                return True
-        return False
+    def _set_decorated_function_annotate(self, fn_obj, ast_func_def) -> None:
+        """Give the function its ``__annotate__`` before a decorator sees it.
 
-    def _lru_cache_arg_expr_is_safe_to_reemit(self, expr: Expr) -> bool:
-        if isinstance(
-            expr,
-            (Name, Attr, IntLit, BoolLit, FloatLit, StrLit, BytesLit, NoneLit),
-        ):
-            if isinstance(expr, Attr):
-                return self._lru_cache_arg_expr_is_safe_to_reemit(expr.obj)
-            return True
-        if isinstance(expr, Call) and isinstance(expr.func, Name):
-            return (
-                expr.func.ident == "len"
-                and len(expr.args) == 1
-                and not expr.kwargs
-                and self._lru_cache_arg_expr_is_safe_to_reemit(expr.args[0])
-            )
-        return False
-
-    def _lru_cache_args_are_safe_to_reemit(
-        self,
-        args: tuple[Expr, ...],
-        kwargs: tuple[tuple[str, Expr], ...],
-    ) -> bool:
-        if kwargs:
-            return False
-        for arg in args:
-            if not self._lru_cache_arg_expr_is_safe_to_reemit(arg):
-                return False
-        return True
-
-    def _lru_cache_global_name(self, func_name: str) -> str:
-        mod_name = self.ast_module.name or "mod"
-        safe_mod = self._module_symbol_suffix(mod_name)
-        safe_func = func_name.replace(".", "_").replace("-", "_")
-        return "__pcc_lru_cache_" + safe_mod + "_" + safe_func
-
-    def _emit_lru_cache_dict_for_function(self, func_name: str) -> ir.Value:
-        cache_name = self._lru_cache_global_name(func_name)
-        gv, declared_ty = self._ensure_module_global_name(
-            cache_name,
-            DynType(name="dyn"),
+        The lifter made the accessor (function_annotations.py); a decorator
+        such as ``@show.register`` reads ``__annotations__`` through it.
+        """
+        from pcc.frontends.python.function_annotations import (
+            ACCESSOR_PREFIX,
+            decorated_accessor_key,
         )
-        loaded = self.builder.load(gv, name=self._fresh(func_name + ".cache"))
-        is_null = self.builder.icmp_unsigned(
-            "==",
-            loaded,
-            ir.Constant(loaded.type, None),
-            name=self._fresh(func_name + ".cache.isnull"),
-        )
-        fn = self.current_function
-        init_bb = fn.append_basic_block(self._fresh(func_name + ".cache.init"))
-        ready_bb = fn.append_basic_block(self._fresh(func_name + ".cache.ready"))
-        current_bb = self.builder.block
-        self.builder.cbranch(is_null, init_bb, ready_bb)
 
-        self.builder.position_at_end(init_bb)
-        new_cache = self.builder.call(
-            self.runtime["py_dict_new"],
-            [],
-            name=self._fresh(func_name + ".cache.new"),
+        accessor = ACCESSOR_PREFIX + decorated_accessor_key(
+            ast_func_def.name, ast_func_def.span.line,
         )
-        self._store_module_global_root_value(
-            gv,
-            new_cache,
-            declared_ty=declared_ty,
-            value_is_owned=True,
+        accessor_fn = self.functions.get(accessor)
+        if accessor_fn is None:
+            return
+        annotate = self._emit_native_func_value(accessor, accessor, accessor_fn, ())
+        status = self.builder.call(
+            self.runtime["py_obj_setattr"],
+            [fn_obj, self._attr_name_ptr("__annotate__"), annotate],
+            name=self._fresh("decorated.annotate.rc"),
         )
-        self.builder.branch(ready_bb)
-        init_end_bb = self.builder.block
-
-        self.builder.position_at_end(ready_bb)
-        phi = self.builder.phi(loaded.type, name=self._fresh(func_name + ".cache.phi"))
-        phi.add_incoming(loaded, current_bb)
-        phi.add_incoming(new_cache, init_end_bb)
-        return phi
-
-    def _emit_lru_cache_key_for_args(self, args: tuple[Expr, ...]) -> ir.Value:
-        if not args:
-            return self._emit_empty_tuple(self._fresh("lru.key.empty"))
-        return self._emit_call_args_tuple(args)
-
-    def _maybe_emit_lru_cached_user_function_call(
-        self,
-        *,
-        name: str,
-        fn: ir.Function,
-        ast_func_def: FuncDef,
-        args: tuple[Expr, ...],
-        kwargs: tuple[tuple[str, Expr], ...],
-    ) -> Optional[ir.Value]:
-        if not self._func_has_lru_cache_family_decorator(ast_func_def):
-            return None
-        if not self._lru_cache_args_are_safe_to_reemit(args, kwargs):
-            return None
-        ret_ty = ast_func_def.return_ty
-        if ret_ty is None or isinstance(ret_ty, NoneType):
-            return None
-        if isinstance(fn.function_type.return_type, ir.VoidType):
-            return None
-
-        cache = self._emit_lru_cache_dict_for_function(name)
-        key = self._emit_lru_cache_key_for_args(args)
-        cached = self.builder.call(
-            self.runtime["py_dict_get"],
-            [cache, key],
-            name=self._fresh(name + ".cache.get"),
+        self._gc_release(annotate)
+        self._emit_attribute_error_if_status_failed(
+            status, "__annotate__", ast_func_def.span,
         )
-        hit = self.builder.icmp_unsigned(
-            "!=",
-            cached,
-            ir.Constant(cached.type, None),
-            name=self._fresh(name + ".cache.hit"),
-        )
-        fn_cur = self.current_function
-        hit_bb = fn_cur.append_basic_block(self._fresh(name + ".cache.hit.bb"))
-        miss_bb = fn_cur.append_basic_block(self._fresh(name + ".cache.miss.bb"))
-        done_bb = fn_cur.append_basic_block(self._fresh(name + ".cache.done.bb"))
-        self.builder.cbranch(hit, hit_bb, miss_bb)
-
-        self.builder.position_at_end(hit_bb)
-        hit_value = self._coerce_from_object(cached, ret_ty)
-        if not (self._is_object(ret_ty) or isinstance(ret_ty, DynType)):
-            self._gc_release(cached, self._release_context_label("lru_cache_hit"))
-        self._gc_release(key, self._release_context_label("lru_cache_key_hit"))
-        self.builder.branch(done_bb)
-        hit_end_bb = self.builder.block
-
-        self.builder.position_at_end(miss_bb)
-        miss_value = self._emit_direct_user_function_call(
-            display_name=name,
-            fn=fn,
-            ast_func_def=ast_func_def,
-            args=args,
-            kwargs=kwargs,
-        )
-        value_obj = self._emit_value_as_pcc_object_or_bridge(
-            miss_value,
-            ret_ty,
-            self._fresh(name + ".cache.value"),
-        )
-        self.builder.call(self.runtime["py_dict_set"], [cache, key, value_obj])
-        if value_obj is not miss_value:
-            self._gc_release(
-                value_obj,
-                self._release_context_label("lru_cache_store_tmp"),
-            )
-        self._gc_release(key, self._release_context_label("lru_cache_key_miss"))
-        self.builder.branch(done_bb)
-        miss_end_bb = self.builder.block
-
-        self.builder.position_at_end(done_bb)
-        phi = self.builder.phi(
-            fn.function_type.return_type,
-            name=self._fresh(name + ".cache.result"),
-        )
-        phi.add_incoming(hit_value, hit_end_bb)
-        phi.add_incoming(miss_value, miss_end_bb)
-        return phi
 
     def _emit_decorated_user_function_value(
         self,
@@ -3564,9 +3618,12 @@ class UserFunctionLoweringMixin:
         factories = {}
         for index, dec in enumerate(decorators):
             if (self._decorator_is_runtime_partial_factory(dec)
-                    or self._decorator_is_user_factory_call(dec)):
+                    or self._decorator_is_user_factory_call(dec)
+                    or self._decorator_is_functools_applied(dec)
+                    or self._decorator_reads_decorated_binding(dec)):
                 factories[index] = self._emit_expr(dec)
         fn_obj = self._emit_native_func_value(name, name, fn, ())
+        self._set_decorated_function_annotate(fn_obj, ast_func_def)
         for index in reversed(range(len(decorators))):
             dec = decorators[index]
             if index in factories:
@@ -3626,6 +3683,7 @@ class UserFunctionLoweringMixin:
         ast_func_def: FuncDef,
         args: tuple[Expr, ...],
         kwargs: tuple[tuple[str, Expr], ...],
+        call_expr=None,
     ) -> ir.Value:
         # The definition applied the decorators once and published the result
         # as the module binding; a call uses that binding. Decorating again at
@@ -3648,11 +3706,19 @@ class UserFunctionLoweringMixin:
             [fn_obj, args_tuple, kwargs_obj],
             name=self._fresh(f"{name}.decorated.call"),
         )
+        # An operand root waiting for this result (an argument of a slot
+        # call) takes it before the releases and the error check below can
+        # park or collect.
+        sink = None if call_expr is None else self._slot_call_result_sink(call_expr)
+        if sink is not None:
+            self._publish_slot_call_owned(sink, result, label="decorated call")
         self._gc_release(args_tuple)
         if kwargs:
             self._gc_release(kwargs_obj)
         self._gc_release(fn_obj)
         self._emit_post_call_err_check(ast_func_def.span)
+        if sink is not None:
+            return self.builder.load(sink, name=self._fresh(f"{name}.decorated.current"))
         return result
 
     def _emit_published_function_binding(self, name: str, span) -> ir.Value:
@@ -3664,10 +3730,12 @@ class UserFunctionLoweringMixin:
         module_name_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.def.binding.module.{module_name}")
         )
-        value = self.builder.call(
-            self.runtime["py_module_attr_get"],
-            [module_name_ptr, self._attr_name_ptr(name)],
-            name=self._fresh(f"{name}.binding"),
+        value = self._emit_module_attr_get(
+            module_name,
+            name,
+            module_name_ptr,
+            self._attr_name_ptr(name),
+            self._fresh(f"{name}.binding"),
         )
         missing = self.builder.icmp_signed(
             "==", value, ir.Constant(_CSTR, None), name=self._fresh(f"{name}.binding.missing"),
@@ -3676,50 +3744,12 @@ class UserFunctionLoweringMixin:
         ok_bb = self.current_function.append_basic_block(name=self._fresh(f"{name}.binding.ok"))
         self.builder.cbranch(missing, err_bb, ok_bb)
         self.builder.position_at_end(err_bb)
-        msg = self._pooled_cstr_ptr("name '" + name + "' is not defined", ".name_error")
-        exc = self.builder.call(
-            self.runtime["py_exc_new"], [ir.Constant(_I64, 10), msg], name=self._fresh("name_error"),
+        # The shared raise releases the exception after py_raise retains it.
+        self._emit_builtin_exception_and_branch(
+            "NameError", "name '" + name + "' is not defined", span,
         )
-        self.builder.call(self.runtime["py_raise"], [exc])
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"], [], name=self._fresh("name.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, span)
-        err_target = self._current_try_err_block()
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
         self.builder.position_at_end(ok_bb)
         return value
-
-    def _emit_function_annotations_dict(
-        self,
-        name: str,
-    ) -> Optional[ir.Value]:
-        fd = None
-        for stmt in self.ast_module.body:
-            if isinstance(stmt, FuncDef) and stmt.name == name:
-                fd = stmt
-                break
-        if fd is None:
-            return None
-        out = self.builder.call(
-            self.runtime["py_dict_new"],
-            [],
-            name=self._fresh(f"{name}.annotations"),
-        )
-        for arg in fd.args:
-            ann = arg.annotation
-            if ann is None:
-                continue
-            key = self._emit_str_literal(arg.name)
-            val = self._emit_str_literal(self._annotation_runtime_name(ann))
-            self.builder.call(self.runtime["py_dict_set"], [out, key, val])
-        if fd.return_ty is not None:
-            key = self._emit_str_literal("return")
-            val = self._emit_str_literal(self._annotation_runtime_name(fd.return_ty))
-            self.builder.call(self.runtime["py_dict_set"], [out, key, val])
-        return out
 
     def _emit_direct_user_function_call(
         self,
@@ -3818,7 +3848,6 @@ class UserFunctionLoweringMixin:
                         and direct_call_argument_reads_stable_root(self, ast_arg, target_ty)):
                     rooted_arg_values.append(v)
                 else:
-                    self._gc_pin(v)
                     pinned_arg_temps.append((v, owned))
             args_ir.append(v)
         call_name = (
@@ -3833,18 +3862,11 @@ class UserFunctionLoweringMixin:
             pinned_arg_temps=tuple(pinned_arg_temps),
         )
         for arg_value, owned in pinned_arg_temps:
-            self._gc_unpin(arg_value)
             if owned:
                 self._gc_release(
                     arg_value,
                     self._release_context_label("direct_call_arg"),
                 )
-        if self._user_func_returns_cpython(
-            ast_func_def,
-            runtime_formals,
-            resolved_args,
-        ):
-            self._mark_owned_cpy_value(result)
         return result
 
     def _call_would_use_callee_defaults(

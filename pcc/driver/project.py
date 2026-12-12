@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import warnings
 from dataclasses import dataclass
 
@@ -86,7 +87,8 @@ def collect_project(path, sources_from_make=None, cpp_args=None):
     raise FileNotFoundError(f"Not found: {path}")
 
 
-def collect_translation_units(path, sources_from_make=None, dependencies=None, cpp_args=None):
+def collect_translation_units(path, sources_from_make=None, dependencies=None, cpp_args=None,
+                              target_triple=None):
     """Collect translation units from a file or directory.
 
     When dependencies are provided, the primary input must contribute the single
@@ -97,6 +99,7 @@ def collect_translation_units(path, sources_from_make=None, dependencies=None, c
     """
     return _collect_translation_units_with_dependencies(
         path,
+        target_triple=target_triple,
         sources_from_make=sources_from_make,
         dependencies=dependencies,
         cpp_args=_main_detection_cpp_args(
@@ -238,7 +241,7 @@ def translation_unit_include_dirs(units):
 
 
 def _collect_translation_units_with_dependencies(
-    path, sources_from_make=None, dependencies=None, cpp_args=None
+    path, sources_from_make=None, dependencies=None, cpp_args=None, target_triple=None
 ):
     path = os.path.abspath(path)
     dependency_specs = parse_dependency_specs(dependencies)
@@ -252,6 +255,7 @@ def _collect_translation_units_with_dependencies(
         return (
             _collect_directory_units(
                 path,
+                target_triple=target_triple,
                 sources_from_make=sources_from_make,
                 cpp_args=cpp_args,
             ),
@@ -263,7 +267,12 @@ def _collect_translation_units_with_dependencies(
         dep_units, _ = _collect_input_units(
             dep.path, sources_from_make=dep.sources_from_make
         )
-        dep_main_units, dep_other_units = _split_main_units(dep_units, cpp_args=cpp_args)
+        from pcc.frontends.cpp.driver import is_cpp_path
+        primary_cpp = any(is_cpp_path(unit.path) for unit in primary_units)
+        dependency_cpp = any(is_cpp_path(unit.path) for unit in dep_units)
+        if primary_cpp != dependency_cpp:
+            raise ValueError("mixed C/C++ project dependency discovery is not implemented")
+        dep_main_units, dep_other_units = _split_main_units(dep_units, cpp_args=cpp_args, target_triple=target_triple)
         if dep_main_units:
             names = ", ".join(unit.name for unit in dep_main_units)
             raise ValueError(
@@ -274,6 +283,7 @@ def _collect_translation_units_with_dependencies(
     primary_main_units, primary_other_units = _split_main_units(
         primary_units,
         cpp_args=cpp_args,
+        target_triple=target_triple,
     )
     if os.path.isfile(path):
         if len(primary_main_units) != 1:
@@ -282,7 +292,7 @@ def _collect_translation_units_with_dependencies(
             )
     else:
         if not primary_main_units:
-            raise ValueError(f"No main() function found in {path}/*.c")
+            raise ValueError(f"No main() function found in project {path}")
         if len(primary_main_units) > 1:
             names = ", ".join(unit.name for unit in primary_main_units)
             raise ValueError(f"Multiple main() definitions found in {path}: {names}")
@@ -292,6 +302,8 @@ def _collect_translation_units_with_dependencies(
 
 def _collect_directory(dirpath, sources_from_make=None, cpp_args=None):
     """Merge all .c files in a directory into one source string."""
+    if _directory_cpp_files(dirpath):
+        raise ValueError("C++ directory projects require --separate-tus; source merging is not permitted")
     c_files = _project_c_files(dirpath, sources_from_make=sources_from_make)
 
     if not c_files:
@@ -325,13 +337,13 @@ def _collect_directory(dirpath, sources_from_make=None, cpp_args=None):
     return '\n'.join(parts)
 
 
-def _collect_directory_units(dirpath, sources_from_make=None, cpp_args=None):
+def _collect_directory_units(dirpath, sources_from_make=None, cpp_args=None, target_triple=None):
     """Collect a directory as independent translation units."""
     units, _ = _collect_input_units(dirpath, sources_from_make=sources_from_make)
-    main_files, other_units = _split_main_units(units, cpp_args=cpp_args)
+    main_files, other_units = _split_main_units(units, cpp_args=cpp_args, target_triple=target_triple)
 
     if not main_files:
-        raise ValueError(f"No main() function found in {dirpath}/*.c")
+        raise ValueError(f"No main() function found in project {dirpath}")
     if len(main_files) > 1:
         names = ", ".join(unit.name for unit in main_files)
         raise ValueError(f"Multiple main() definitions found in {dirpath}: {names}")
@@ -348,7 +360,7 @@ def _collect_input_units(path, sources_from_make=None):
             return [TranslationUnit(os.path.basename(path), path, f.read())], base_dir
 
     if os.path.isdir(path):
-        c_files = _project_c_files(path, sources_from_make=sources_from_make)
+        c_files = _project_translation_unit_files(path, sources_from_make=sources_from_make)
         if not c_files:
             raise FileNotFoundError(f"No .c files found in {path}")
 
@@ -376,7 +388,7 @@ def _collect_input_cpp_arg_groups(path, sources_from_make=None):
     raise FileNotFoundError(f"Not found: {path}")
 
 
-def _split_main_units(units, cpp_args=None):
+def _split_main_units(units, cpp_args=None, target_triple=None):
     main_units = []
     other_units = []
     include_dirs = translation_unit_include_dirs(units)
@@ -384,6 +396,7 @@ def _split_main_units(units, cpp_args=None):
         if _has_main(
             unit.source,
             unit.path,
+            target_triple=target_triple,
             include_dirs=include_dirs,
             cpp_args=cpp_args,
         ):
@@ -391,6 +404,24 @@ def _split_main_units(units, cpp_args=None):
         else:
             other_units.append(unit)
     return main_units, other_units
+
+
+def _directory_cpp_files(dirpath):
+    from pcc.frontends.cpp.driver import is_cpp_path
+    return sorted(name for name in os.listdir(dirpath)
+                  if is_cpp_path(name) and os.path.isfile(os.path.join(dirpath, name)))
+
+
+def _project_translation_unit_files(dirpath, sources_from_make=None):
+    """Keep homogeneous C++ source identities; never merge or relabel them C."""
+    cpp_files = _directory_cpp_files(dirpath)
+    if not cpp_files:
+        return _project_c_files(dirpath, sources_from_make=sources_from_make)
+    if sources_from_make:
+        raise ValueError("make-derived C++ translation-unit discovery is not implemented")
+    if any(os.path.isfile(os.path.join(dirpath, name)) for name in _directory_c_files(dirpath)):
+        raise ValueError("mixed C/C++ directory discovery is not implemented")
+    return cpp_files
 
 
 def _project_c_files(dirpath, sources_from_make=None):
@@ -1026,8 +1057,26 @@ def _resolve_source_path(dirpath, source_path):
     return os.path.join(dirpath, source_path)
 
 
-def _has_main(source, path=None, include_dirs=None, cpp_args=None):
+def _has_main(source, path=None, include_dirs=None, cpp_args=None, target_triple=None):
     """Check if source contains a main() function definition."""
+    from pcc.frontends.cpp.driver import is_cpp_path, preprocess_cpp
+    if path is not None and is_cpp_path(path):
+        from pcc.frontends.cpp import CppParser
+
+        # C++ dependency discovery must share the owned preprocessing/Sema
+        # boundary. Never invoke C's system-preprocessor/regex fallback here.
+        processed = preprocess_cpp(source, base_dir=os.path.dirname(path),
+                                   include_dirs=include_dirs, cpp_args=cpp_args,
+                                   target_triple=target_triple, source_name=path)
+        parser = CppParser(target_triple=target_triple)
+        parser.parse(processed, path)
+        # Visibility through using-declarations/directives does not make a
+        # namespace member the program's global entry point.
+        symbol = parser.scope.names.get("main")
+        if symbol is None:
+            return False
+        return any(item.defined and item.owner is parser.scope
+                   for item in getattr(symbol, "overloads", (symbol,)))
     main_pattern = re.compile(
         r"\b(?:int|void)\s+main\s*\([^;{}]*\)\s*\{",
         re.MULTILINE | re.DOTALL,
@@ -1055,3 +1104,15 @@ def _has_main(source, path=None, include_dirs=None, cpp_args=None):
         return True
 
     return bool(main_pattern.search(processed))
+
+
+# Register only this fully defined owner before from-imports capture its hooks.
+# Optional diagnostics must not make an otherwise valid owner import fail.
+try:
+    from pcc.diagnostics.wiring import (
+        _install_project_cache_explain as _pcc_install_diagnostics,
+    )
+
+    _pcc_install_diagnostics(sys.modules[__name__])
+except Exception:
+    pass

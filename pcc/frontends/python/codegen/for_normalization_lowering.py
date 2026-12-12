@@ -5,6 +5,7 @@ from pcc.frontends.python.py_ast import (
     Assign, AugAssign, Call, DictType, DynType, Expr, For, IntLit, IntType,
     ListType, Name, Subscript, TupleExpr, TupleType, Type,
 )
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
 
 
@@ -58,7 +59,7 @@ def _for_is_call_name(obj, name: str) -> bool:
 class ForNormalizationLoweringMixin:
     def _for_iter_is_enumerate(self, stmt: For) -> bool:
         it = stmt.iter
-        if not _for_is_call_name(it, "enumerate"):
+        if not _for_is_call_name(it, "enumerate") or builtin_call_is_rebound(self, it):
             return False
         if len(it.args) == 1 and not it.kwargs:
             return True
@@ -84,7 +85,7 @@ class ForNormalizationLoweringMixin:
         if not (
             _for_is_call_name(it, "zip")
             and len(it.args) >= 2
-        ):
+        ) or builtin_call_is_rebound(self, it):
             return False
         if it.kwargs:
             return False
@@ -130,6 +131,7 @@ class ForNormalizationLoweringMixin:
                 func=Name(span=span, ty=DynType(name="dyn"), ident="len"),
                 args=(e,),
                 kwargs=(),
+                builtin_callee=True,
             )
 
         if len(xs_list) == 1:
@@ -145,6 +147,7 @@ class ForNormalizationLoweringMixin:
                     func=Name(span=span, ty=DynType(name="dyn"), ident="min"),
                     args=(stop_expr, _len_call(rest)),
                     kwargs=(),
+                    builtin_callee=True,
                 )
         # ``range(stop_expr)`` drives the indexed walk.
         new_iter = Call(
@@ -153,6 +156,7 @@ class ForNormalizationLoweringMixin:
             func=Name(span=span, ty=DynType(name="dyn"), ident="range"),
             args=(stop_expr,),
             kwargs=(),
+            builtin_callee=True,
         )
         # Build ``(a, b, ...) = (xs0[i], xs1[i], ...)`` prelude.
         # Derive each subscript's type from its list/tuple elem type so

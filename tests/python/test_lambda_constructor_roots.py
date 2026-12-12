@@ -61,7 +61,6 @@ def probe(kept):
 def emit(source):
     module = infer_module(parse_and_lift(source, 'lambda_owned.py', 'lambda_owned'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     return str(codegen.generate(module))
 

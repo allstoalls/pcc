@@ -170,10 +170,37 @@ def _init_once() -> None:
             atomic_store_i32(
                 global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, 1, "release"
             )
+        _publish_store_root_plain()
         atomic_store_i32(state, 0, 2, "release")
         return
     while atomic_load_i32(state, 0, "acquire") != 2:
         thread_safepoint()
+
+
+def _publish_store_root_plain() -> None:
+    """Publish whether ``pcc_gc_store_root`` needs no debug or log work
+    (the same function as freestanding_runtime_debug's).
+
+    1 exactly when the debug cache and the runtime-log fast state are both
+    known off (0): then a store whose old and new values need no count is a
+    plain slot write, which marked program code inlines (the AArch64 GC short
+    path). Both writers call this after publishing their flag; it repeats
+    until it reads what it stored, so a writer that saw the other flag's old
+    value does not leave a stale 1.
+    """
+    stable = 0
+    while stable == 0:
+        plain = 0
+        if (atomic_load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0, "seq_cst") == 0
+                and atomic_load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "seq_cst") == 0):
+            plain = 1
+        atomic_store_i32(global_addr("pcc_gc_store_root_plain"), 0, plain, "seq_cst")
+        again = 0
+        if (atomic_load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0, "seq_cst") == 0
+                and atomic_load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "seq_cst") == 0):
+            again = 1
+        if again == plain:
+            stable = 1
 
 
 def _category_mask(category: c_ptr) -> int:
@@ -826,10 +853,29 @@ def pcc_diagnostics_runtime_log_event_code(
     value1: int,
     pointer: c_ptr,
 ) -> None:
+    """One relaxed load answers the common case, logging off.
+
+    Small enough for the runtime archive's cross-module import, so the call
+    sites that do not test the fast state themselves (py_obj_getitem_i64,
+    the virtual-thread joins and queue) test it inline instead of paying a
+    call and a frame: 17 calls per handler request did nothing.
+    """
     if atomic_load_i32(
         global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "relaxed"
     ) == 0:
         return
+    pcc_diagnostics_runtime_log_event_code_enabled(category, event, value0, value1, pointer)
+
+
+@c_abi_export("pcc_diagnostics_runtime_log_event_code_enabled")
+def pcc_diagnostics_runtime_log_event_code_enabled(
+    category: int,
+    event: int,
+    value0: int,
+    value1: int,
+    pointer: c_ptr,
+) -> None:
+    """pcc_diagnostics_runtime_log_event_code once the fast state is on."""
     if (
         atomic_load_i32(global_addr("pcc_log_init_state"), 0, "relaxed") == 2
         and load_i32(global_addr("pcc_log_mask"), 0) == 0

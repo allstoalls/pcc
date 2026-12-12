@@ -13,11 +13,9 @@ from pcc.frontends.python.py_ast import (
     BytesType,
     Call,
     ClassType,
-    ComplexType,
     DynType,
     FloatType,
     IntType,
-    Lambda,
     ListType,
     MemoryViewType,
     Name,
@@ -34,6 +32,11 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 _DOUBLE = ir.DoubleType()
+
+
+def _min_max_i64_element(ty) -> bool:
+    """A declared machine int, whose values the i64 min/max fold holds."""
+    return isinstance(ty, IntType) and ty.name == "pcc.i64"
 
 
 def _is_class_type_for_numeric_builtin(ty) -> bool:
@@ -79,10 +82,8 @@ class NumericBuiltinLoweringMixin:
                         value, self._owned_release_needed(value, operand), "int.argument.root",
                     ))
                 for root in roots:
-                    acquired = self.builder.call(
-                        self.runtime["pcc_gc_foreign_lease_acquire"],
-                        [self._as_gc_ptr(root[0])], name=self._fresh("int.lease.acquire"),
-                    )
+                    # One collector: an address lease is token 0 and its release answers 0.
+                    acquired = ir.Constant(_I64, 0)
                     failed = self.builder.icmp_signed("<", acquired, ir.Constant(_I64, 0))
                     error = self.current_function.append_basic_block(self._fresh("int.lease.error"))
                     ready = self.current_function.append_basic_block(self._fresh("int.lease.ready"))
@@ -108,11 +109,6 @@ class NumericBuiltinLoweringMixin:
                 )
                 self._emit_post_call_err_check(getattr(expr, "span", None))
                 result_root = self._extern_enter_root(result, True, "int.result.root")
-                prior = result_root[2]
-                for root in reversed(roots):
-                    alias = self.builder.icmp_unsigned("==", result, self._extern_load_root(root))
-                    prior = self.builder.select(alias, root[2], prior)
-                result_root = (result_root[0], True, prior)
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = previous_cpy
@@ -430,7 +426,7 @@ class NumericBuiltinLoweringMixin:
                     obj,
                     arg_ty,
                 )
-            elif obj in getattr(self, "_cpy_values", ()):
+            elif obj in self._cpy_values:
                 return self.builder.call(
                     self.runtime["py_cpy_to_i64"],
                     [obj],
@@ -563,11 +559,6 @@ class NumericBuiltinLoweringMixin:
         with CPython's short circuit, so generators, sets, strings, map
         objects and user iterables stop exactly where CPython stops.
         """
-        # ``any(map(lambda x: ..., xs))`` keeps its inlined walk until native
-        # map objects exist; a bare map(...) value is not lowered yet.
-        mapped = self._maybe_emit_any_all_map_lambda(expr.args[0], name)
-        if mapped is not None:
-            return mapped
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -589,161 +580,24 @@ class NumericBuiltinLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _maybe_emit_any_all_map_lambda(
-        self,
-        arg: object,
-        name: str,
-    ) -> Optional[ir.Value]:
-        if (
-            not isinstance(arg, Call)
-            or not isinstance(arg.func, Name)
-            or arg.func.ident != "map"
-            or arg.kwargs
-            or len(arg.args) != 2
-            or not isinstance(arg.args[0], Lambda)
-            or len(arg.args[0].params) != 1
-        ):
-            return None
-        lam = arg.args[0]
-        param = lam.params[0]
-        if param.kind != "pos":
-            return None
-
-        src_expr = arg.args[1]
-        src_val = self._emit_expr(src_expr)
-        src_obj = marshal.marshal_to_object(
-            self.builder,
-            self.module,
-            self.runtime,
-            src_val,
-            src_expr.ty,
-        )
-        fn_ = self.current_function
-        n_val = self.builder.call(
-            self.runtime["py_obj_len"],
-            [src_obj],
-            name=self._fresh(f"{name}.map.src.len"),
-        )
-        idx_slot = self._alloca_in_entry(_I64, name=f"{name}.map.idx.addr")
-        item_slot = self._alloca_in_entry(_CSTR, name=f"{name}.map.item.addr")
-        result_slot = self._alloca_in_entry(
-            _I1,
-            name=f"{name}.map.result.addr",
-        )
-        init = 0 if name == "any" else 1
-        self.builder.store(ir.Constant(_I1, init), result_slot)
-        self.builder.store(ir.Constant(_I64, 0), idx_slot)
-
-        cond_bb = fn_.append_basic_block(name=self._fresh(f"{name}.map.cond"))
-        body_bb = fn_.append_basic_block(name=self._fresh(f"{name}.map.body"))
-        step_bb = fn_.append_basic_block(name=self._fresh(f"{name}.map.step"))
-        end_bb = fn_.append_basic_block(name=self._fresh(f"{name}.map.end"))
-        self.builder.branch(cond_bb)
-
-        self.builder.position_at_end(cond_bb)
-        cur = self.builder.load(idx_slot, name=self._fresh(f"{name}.map.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh(f"{name}.map.cond.i1"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-
-        self.builder.position_at_end(body_bb)
-        idx_box = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [cur],
-            name=self._fresh(f"{name}.map.idx.box"),
-        )
-        elem = self.builder.call(
-            self.runtime["py_obj_getitem"],
-            [src_obj, idx_box],
-            name=self._fresh(f"{name}.map.elem"),
-        )
-        self.builder.store(elem, item_slot)
-
-        param_name = param.name
-        old_env = self.env.get(param_name)
-        old_cpy_flag = getattr(self, "_cpy_env_flags", {}).get(param_name)
-        old_class_hint = self.env_class_hint.get(param_name)
-        old_class_obj_hint = self.env_class_object_hint.get(param_name)
-        old_elem_hint = self.env_list_elem_class_hint.get(param_name)
-        old_exact_int_flag = getattr(self, "_exact_int_env_flags", {}).get(
-            param_name
-        )
-        self.env[param_name] = (item_slot, _CSTR, DynType(name="dyn"))
-        self._cpy_env_flags.pop(param_name, None)
-        self.env_class_hint.pop(param_name, None)
-        self.env_class_object_hint.pop(param_name, None)
-        self.env_list_elem_class_hint.pop(param_name, None)
-        self._exact_int_env_flags.pop(param_name, None)
-        try:
-            mapped = self._emit_expr(lam.body)
-        finally:
-            if old_env is None:
-                self.env.pop(param_name, None)
-            else:
-                self.env[param_name] = old_env
-            if old_cpy_flag is None:
-                self._cpy_env_flags.pop(param_name, None)
-            else:
-                self._cpy_env_flags[param_name] = old_cpy_flag
-            if old_class_hint is None:
-                self.env_class_hint.pop(param_name, None)
-            else:
-                self.env_class_hint[param_name] = old_class_hint
-            if old_class_obj_hint is None:
-                self.env_class_object_hint.pop(param_name, None)
-            else:
-                self.env_class_object_hint[param_name] = old_class_obj_hint
-            if old_elem_hint is None:
-                self.env_list_elem_class_hint.pop(param_name, None)
-            else:
-                self.env_list_elem_class_hint[param_name] = old_elem_hint
-            if old_exact_int_flag is None:
-                self._exact_int_env_flags.pop(param_name, None)
-            else:
-                self._exact_int_env_flags[param_name] = old_exact_int_flag
-        truthy = self._truthy(mapped, lam.body.ty)
-        if name == "any":
-            hit_bb = fn_.append_basic_block(name=self._fresh("any.map.hit"))
-            self.builder.cbranch(truthy, hit_bb, step_bb)
-            self.builder.position_at_end(hit_bb)
-            self.builder.store(ir.Constant(_I1, 1), result_slot)
-            self.builder.branch(end_bb)
-        else:
-            miss_bb = fn_.append_basic_block(name=self._fresh("all.map.miss"))
-            self.builder.cbranch(truthy, step_bb, miss_bb)
-            self.builder.position_at_end(miss_bb)
-            self.builder.store(ir.Constant(_I1, 0), result_slot)
-            self.builder.branch(end_bb)
-
-        self.builder.position_at_end(step_bb)
-        nxt = self.builder.add(
-            cur,
-            ir.Constant(_I64, 1),
-            name=self._fresh(f"{name}.map.idx.next"),
-        )
-        self.builder.store(nxt, idx_slot)
-        self.builder.branch(cond_bb)
-        self.builder.position_at_end(end_bb)
-        return self.builder.load(
-            result_slot,
-            name=self._fresh(f"{name}.map.result"),
-        )
-
     def _min_max_needs_object_compare(self, ty) -> bool:
         """True if min()/max() over ``ty`` must compare elements as objects
         rather than assuming that every element can use an integer lane.
         Unknown elements must retain their runtime type and selected identity.
-        Static custom-__lt__ and key folds are resolved before this route."""
-        if isinstance(ty, (StrType, DynType)):
+        Static custom-__lt__ and key folds are resolved before this route.
+
+        A managed list or tuple stores Python int objects: an ordinary ``int``
+        element annotation bounds nothing (a big element overflowed the i64
+        lane), so only declared ``pcc.i64`` elements take the integer fold.
+        A user iterator's elements are unknown, like a dyn iterable's."""
+        if isinstance(ty, (StrType, DynType, ClassType)):
             return True
         if isinstance(ty, ListType):
-            return not isinstance(getattr(ty, "elem", None), IntType)
+            return not _min_max_i64_element(getattr(ty, "elem", None))
         if isinstance(ty, TupleType):
-            return not ty.elems or any(not isinstance(elem, IntType) for elem in ty.elems)
+            return not ty.elems or any(
+                not _min_max_i64_element(elem) for elem in ty.elems
+            )
         return False
 
     def _min_max_obj_lt_class(self, arg):
@@ -951,161 +805,93 @@ class NumericBuiltinLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cleanup
-        is_class_iter = isinstance(arg_ty, ClassType)
-        if not is_class_iter and not isinstance(
-            arg_ty, (ListType, TupleType, DynType)
-        ):
+        # Only a list or tuple of declared pcc.i64 elements remains here: a
+        # user iterator, a dyn iterable and ordinary int elements took the
+        # object route above.
+        if not isinstance(arg_ty, (ListType, TupleType)):
             return None
-        # Optional ``default=`` kwarg.
-        default_val = None
-        for k, v in expr.kwargs or ():
-            if k == "default":
-                default_val = self._emit_expr_as_i64(v)
-            else:
-                return None  # unknown kwarg
-        if is_class_iter:
-            # A user-class instance (custom __iter__/__next__, no __len__ /
-            # __getitem__): materialise to a list via the iterator protocol,
-            # then run the index-based min/max over the list. Without this,
-            # min/max(<custom iterator>) bailed to a name lookup (runtime
-            # "NameError: name 'min'/'max'"). Matches CPython min/max via iter.
-            raw = self._emit_expr(arg)
-            raw_obj = marshal.marshal_to_object(
-                self.builder, self.module, self.runtime, raw, arg_ty,
-            )
-            src_obj = self.builder.call(
-                self.runtime["py_list_new"],
-                [ir.Constant(_I64, 0)],
-                name=self._fresh(f"{name}.iter.list"),
-            )
-            self._emit_list_append_via_iter(
-                src_obj, raw_obj, getattr(arg, "span", None),
-            )
-        else:
-            src_val = self._emit_expr(arg)
-            src_obj = marshal.marshal_to_object(
-                self.builder,
-                self.module,
-                self.runtime,
-                src_val,
-                arg_ty,
-            )
-        n_val = self.builder.call(
-            self.runtime["py_obj_len"],
-            [src_obj],
-            name=self._fresh(f"{name}.src.len"),
-        )
-        fn = self.current_function
-        idx_slot = self._alloca_in_entry(_I64, name=f"{name}.idx.addr")
-        acc_slot = self._alloca_in_entry(_I64, name=f"{name}.acc.addr")
-        # Initial fill: if empty and no default → runtime error (we'd
-        # have to emit a trap). With default, seed. With non-empty,
-        # seed from elem[0] below.
-        is_empty = self.builder.icmp_signed(
-            "==",
-            n_val,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"{name}.empty"),
-        )
-        empty_bb = fn.append_basic_block(name=self._fresh(f"{name}.empty"))
-        seed_bb = fn.append_basic_block(name=self._fresh(f"{name}.seed"))
-        self.builder.cbranch(is_empty, empty_bb, seed_bb)
-        self.builder.position_at_end(empty_bb)
-        if default_val is not None:
-            self.builder.store(default_val, acc_slot)
-        else:
-            # No default: store 0 as a fallback (Python would raise
-            # ValueError; we don't have exception wiring here).
-            self.builder.store(ir.Constant(_I64, 0), acc_slot)
-        self.builder.store(ir.Constant(_I64, 1), idx_slot)
-        end_bb = fn.append_basic_block(name=self._fresh(f"{name}.end"))
-        self.builder.branch(end_bb)
+        return self._emit_min_max_i64_fold(expr, name)
 
-        self.builder.position_at_end(seed_bb)
-        # Seed accumulator from index 0.
-        zero_box = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh(f"{name}.seed.box"),
-        )
-        first = self.builder.call(
-            self.runtime["py_obj_getitem"],
-            [src_obj, zero_box],
-            name=self._fresh(f"{name}.first"),
-        )
-        first_i64 = marshal.marshal_from_object(
-            self.builder,
-            self.module,
-            self.runtime,
-            first,
-            IntType(name="int"),
-        )
-        self.builder.store(first_i64, acc_slot)
-        self.builder.store(ir.Constant(_I64, 1), idx_slot)
+    def _emit_min_max_i64_item(self, source, index, name, span):
+        """Unbox one NEW indexed item, retiring its owner on every edge."""
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cleanup = self._cpy_operand_cleanup_block
+        item = self._new_slot_call_root(name + ".item")
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((item,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                "py_obj_getitem_i64", (source,), result_slot=item,
+                suffix_args=(index,), span=span,
+            )
+            value = self._slot_call_runtime_call(
+                "py_int_to_i64_lane", (item,),
+                suffix_args=(ir.Constant(_I32.as_pointer(), None),), span=span,
+            )
+            self._release_slot_call_roots((item,))
+            return value
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cleanup
 
-        cond_bb = fn.append_basic_block(name=self._fresh(f"{name}.cond"))
-        body_bb = fn.append_basic_block(name=self._fresh(f"{name}.body"))
-        step_bb = fn.append_basic_block(name=self._fresh(f"{name}.step"))
-        self.builder.branch(cond_bb)
-        self.builder.position_at_end(cond_bb)
-        cur = self.builder.load(idx_slot, name=self._fresh(f"{name}.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh(f"{name}.cond.i1"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-        self.builder.position_at_end(body_bb)
-        idx_box = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [cur],
-            name=self._fresh(f"{name}.idx.box"),
-        )
-        elem_obj = self.builder.call(
-            self.runtime["py_obj_getitem"],
-            [src_obj, idx_box],
-            name=self._fresh(f"{name}.elem"),
-        )
-        elem_i64 = marshal.marshal_from_object(
-            self.builder,
-            self.module,
-            self.runtime,
-            elem_obj,
-            IntType(name="int"),
-        )
-        acc_cur = self.builder.load(
-            acc_slot,
-            name=self._fresh(f"{name}.acc"),
-        )
-        cmp_op = "<" if name == "min" else ">"
-        is_better = self.builder.icmp_signed(
-            cmp_op,
-            elem_i64,
-            acc_cur,
-            name=self._fresh(f"{name}.cmp"),
-        )
-        new_acc = self.builder.select(
-            is_better,
-            elem_i64,
-            acc_cur,
-            name=self._fresh(f"{name}.pick"),
-        )
-        self.builder.store(new_acc, acc_slot)
-        self.builder.branch(step_bb)
-        self.builder.position_at_end(step_bb)
-        nxt = self.builder.add(
-            cur,
-            ir.Constant(_I64, 1),
-            name=self._fresh(f"{name}.idx.next"),
-        )
-        self.builder.store(nxt, idx_slot)
-        self.builder.branch(cond_bb)
-        self.builder.position_at_end(end_bb)
-        return self.builder.load(
-            acc_slot,
-            name=self._fresh(f"{name}.result"),
-        )
+    def _emit_min_max_i64_fold(self, expr, name):
+        """Fold declared machine integers while retaining the managed source.
+
+        Keywords already use the Python wrapper. An empty keyword-free fold
+        must raise, and both seed and loop items own NEW references even when
+        the integer is heap-boxed. Only scalar values cross item cleanup.
+        """
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cleanup = self._cpy_operand_cleanup_block
+        try:
+            source = self._emit_slot_call_operand(expr.args[0], name + ".iterable")
+            self._try_err_block = self._slot_call_cleanup_block((source,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            count = self._slot_call_runtime_call("py_obj_len", (source,), span=expr.span)
+            fn = self.current_function
+            idx_slot = self._alloca_in_entry(_I64, name=name + ".idx.addr")
+            acc_slot = self._alloca_in_entry(_I64, name=name + ".acc.addr")
+            empty = fn.append_basic_block(name=self._fresh(name + ".empty"))
+            seed = fn.append_basic_block(name=self._fresh(name + ".seed"))
+            cond = fn.append_basic_block(name=self._fresh(name + ".cond"))
+            body = fn.append_basic_block(name=self._fresh(name + ".body"))
+            end = fn.append_basic_block(name=self._fresh(name + ".end"))
+            self.builder.cbranch(
+                self.builder.icmp_signed("==", count, ir.Constant(_I64, 0)), empty, seed,
+            )
+            self.builder.position_at_end(empty)
+            self._emit_builtin_exception_and_branch(
+                # CPython's text, as py_obj_min_max raises for every other
+                # iterable: one empty min()/max() reads the same either route.
+                "ValueError", name + "() iterable argument is empty", expr.span,
+            )
+            self.builder.position_at_end(seed)
+            first = self._emit_min_max_i64_item(
+                source, ir.Constant(_I64, 0), name, expr.span,
+            )
+            self.builder.store(first, acc_slot)
+            self.builder.store(ir.Constant(_I64, 1), idx_slot)
+            self.builder.branch(cond)
+            self.builder.position_at_end(cond)
+            index = self.builder.load(idx_slot, name=self._fresh(name + ".idx"))
+            self.builder.cbranch(self.builder.icmp_signed("<", index, count), body, end)
+            self.builder.position_at_end(body)
+            value = self._emit_min_max_i64_item(source, index, name, expr.span)
+            acc = self.builder.load(acc_slot, name=self._fresh(name + ".acc"))
+            better = self.builder.icmp_signed("<" if name == "min" else ">", value, acc)
+            self.builder.store(self.builder.select(better, value, acc), acc_slot)
+            self.builder.store(self.builder.add(index, ir.Constant(_I64, 1)), idx_slot)
+            self.builder.branch(cond)
+            self.builder.position_at_end(end)
+            result = self.builder.load(acc_slot, name=self._fresh(name + ".result"))
+            self._release_slot_call_roots((source,))
+            return result
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cleanup
+
     def _min_max_argument_lane(self, args) -> Optional[str]:
         """``"int"`` or ``"float"`` when every argument has that one scalar
         type (bool is its own type, folded as int); None otherwise."""
@@ -1219,14 +1005,8 @@ class NumericBuiltinLoweringMixin:
             return self.builder.call(
                 self._get_fabs_intrinsic(), [v], name=self._fresh("abs")
             )
-        if isinstance(a_ty, ComplexType):
-            # abs(complex) is the magnitude sqrt(re**2 + im**2) -> float.
-            arg_obj = self._emit_as_object(a_expr)
-            return self.builder.call(
-                self.runtime["py_complex_abs"],
-                [arg_obj],
-                name=self._fresh("complex.abs"),
-            )
+        # abs(complex) takes the runtime protocol below: py_obj_abs returns
+        # the magnitude as a new float or raises OverflowError.
         if isinstance(a_ty, ClassType):
             # abs(obj) dispatches to the user __abs__ method, mirroring unary
             # -obj -> __neg__ (unary_call_lowering). The helper emits the

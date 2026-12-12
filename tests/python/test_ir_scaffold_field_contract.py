@@ -81,10 +81,12 @@ def test_field_owner_uses_real_mro_name_and_source_module():
 def test_l1_and_c_codegen_builder_writes_stay_within_verified_facts():
     # The slot-based and legacy lambda adapters each restore the caller's
     # saved builder on rejection, in addition to the shared successful exit.
-    # The aggregate adapter also restores the saved builder in its finally block.
     # The outlined slot-call status reporter builds its own function and then
     # restores the caller's builder (02b9bc2d3; 9007dbd1d moved one restore).
-    expected_count = {"L1CodeGen": 37, "CCodeGenerator": 4}
+    # 35 writes since 0df9b0b6a (the bound self-method value adapter's two
+    # went with a1572a61d, the vector descriptor added two in 66b12b025);
+    # the pin said 37 and every write passed the source checks above.
+    expected_count = {"L1CodeGen": 35, "CCodeGenerator": 4}
     for root in (L1CodeGen, CCodeGenerator):
         writes = []
         for path, cls in _class_sources(root):
@@ -198,6 +200,7 @@ def test_classgen_helper_parameters_have_only_proven_callers():
     expected_helper_calls = {
         "_classgen_annotation_is_object_param": 2,
         "_classgen_attr_name_ptr": 2,
+        "_classgen_bind_method_arg": 3,
         "_classgen_current_name_load": 7,
         "_classgen_current_param_ref_text": 1,
         "_classgen_dataclass_factory_default": 1,
@@ -371,14 +374,39 @@ def test_classgen_nested_builder_and_method_function_provenance():
     ]
     assert len(parent_writes) == 1 and ast.unparse(parent_writes[0]) == "self.parent"
     nested = [node for node in ast.walk(body) if isinstance(node, ast.FunctionDef) and node.name == "bind_method_arg"]
-    assert len(nested) == 1
+    assert not nested
+    helper = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_classgen_bind_method_arg"
+    )
+    assert tuple(arg.arg for arg in helper.args.args) == (
+        "parent", "boxed_param_names", "auto_root_borrowed_params",
+        "ir_arg", "ast_arg", "ir_ty", "bind_ty",
+    )
+    captured = {"parent", "boxed_param_names", "auto_root_borrowed_params"}
     assert not any(
-        isinstance(node, (ast.Assign, ast.AnnAssign, ast.Delete))
-        and any(
-            isinstance(target, ast.Name) and target.id == "parent"
-            for target in (node.targets if isinstance(node, (ast.Assign, ast.Delete)) else (node.target,))
-        )
-        for node in ast.walk(nested[0])
+        isinstance(node, ast.Name) and node.id in captured
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+        for node in ast.walk(helper)
+    )
+    for name in captured:
+        writes = [
+            node for node in ast.walk(body)
+            if isinstance(node, ast.Name) and node.id == name
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ]
+        assert len(writes) == 1 and isinstance(writes[0].ctx, ast.Store)
+    helper_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == helper.name
+    ]
+    assert len(helper_calls) == 3 and all(node in ast.walk(body) for node in helper_calls)
+    assert all(
+        len(node.args) == 7 and not node.keywords
+        and tuple(ast.unparse(arg) for arg in node.args[:3])
+        == ("parent", "boxed_param_names", "auto_root_borrowed_params")
+        for node in helper_calls
     )
     assert not any(
         isinstance(node, (ast.Assign, ast.AnnAssign))
@@ -408,14 +436,107 @@ def test_classgen_nested_builder_and_method_function_provenance():
     assert all(declared[name] == "dict[str, ir.Function]" for name in ("methods", "property_setters", "property_deleters"))
 
 
+
+def test_classgen_explicit_binder_keeps_custom_host_order_and_errors(monkeypatch):
+    from pcc.frontends.python.codegen import class_gen
+
+    events = []
+    cell = object()
+    initial = object()
+    slot = object()
+    ir_arg = object()
+    bind_ty = object()
+    ast_arg = SimpleNamespace(name="arg")
+
+    class Builder:
+        def call(self, fn, args, **kwargs):
+            events.append(("call", fn, list(args), kwargs))
+            return cell if fn == "new" else None
+
+        def alloca(self, ty, *, name):
+            events.append(("alloca", ty, name))
+            return slot
+
+        def store(self, value, destination):
+            events.append(("store", value, destination))
+
+    def marshal(builder, module, runtime, value, ty):
+        events.append(("marshal", builder, module, runtime, value, ty))
+        return initial
+
+    def fresh(name):
+        events.append(("fresh", name))
+        return "fresh"
+
+    def root(name, destination, ty):
+        events.append(("root", name, destination, ty))
+
+    class RecordingEnv(dict):
+        def __setitem__(self, key, value):
+            events.append(("env", key, value))
+            return super().__setitem__(key, value)
+
+    parent = SimpleNamespace(
+        builder=Builder(), module=object(),
+        runtime={"py_list_new": "new", "py_list_append": "append"},
+        env=RecordingEnv(), _fresh=fresh, _ensure_borrowed_local_gc_root=root,
+    )
+    monkeypatch.setattr(class_gen.marshal, "marshal_to_object", marshal)
+    helper = class_gen._classgen_bind_method_arg
+    assert helper(parent, set(), True, ir_arg, ast_arg, None, bind_ty) is False
+    assert events == [] and parent.env == {}
+    for rooted in (False, True):
+        events.clear()
+        assert helper(parent, {"arg"}, rooted, ir_arg, ast_arg, None, bind_ty) is True
+        assert [item[0] for item in events] == [
+            "fresh", "call", "marshal", "call", "alloca", "store", "env",
+        ] + (["root"] if rooted else [])
+        assert events[1][1] == "new" and events[1][3] == {"name": "fresh"}
+        assert events[2][1:] == (parent.builder, parent.module, parent.runtime, ir_arg, bind_ty)
+        assert events[3][1:] == ("append", [cell, initial], {})
+        assert events[5][1:] == (cell, slot)
+        assert parent.env["arg"][0] is slot
+        if rooted:
+            assert events[-1][1:] == ("arg", slot, class_gen._CSTR)
+
+    def failing(*args):
+        events.append(("marshal",))
+        raise RuntimeError("custom host failure")
+
+    monkeypatch.setattr(class_gen.marshal, "marshal_to_object", failing)
+    events.clear()
+    import pytest
+    with pytest.raises(RuntimeError, match="custom host failure"):
+        helper(parent, {"arg"}, True, ir_arg, ast_arg, None, bind_ty)
+    assert [item[0] for item in events] == ["fresh", "call", "marshal"]
+
 def test_classgen_proven_ir_receivers_keep_direct_calls():
-    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.codegen.class_gen import ClassLowering
 
+    # Compile class_gen as the compiler build does: its pcc imports are
+    # native exports and libpython is unavailable. Compiled alone, every
+    # imported helper (module_symbol_suffix, ...) was a CPython value, and a
+    # dynamic call with one as an argument has no slot-call bridge.
     source = Path(inspect.getsourcefile(ClassLowering))
-    module = infer_module(parse_and_lift(source.read_text(encoding="utf-8"), str(source), "pcc.frontends.python.codegen.class_gen"))
-    text = str(L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="off").generate(module))
+    root = source.parents[4]
+    names, paths = [], []
+    for node in ast.parse(source.read_text(encoding="utf-8")).body:
+        if not (isinstance(node, ast.ImportFrom) and not node.level and node.module.startswith("pcc.")):
+            continue
+        stem = root / node.module.replace(".", "/")
+        for path in (stem.with_suffix(".py"), stem / "__init__.py"):
+            if node.module not in names and path.is_file():
+                names.append(node.module)
+                paths.append(str(path))
+    names.append("pcc.frontends.python.codegen.class_gen")
+    paths.append(str(source))
+    modules, exports, derived = build_closed_world_context(paths, names)
+    module = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
+    codegen = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="off")
+    codegen._native_module_exports = exports
+    text = str(codegen.generate(module))
 
     def body(symbol):
         match = re.search(r"(?ms)^define [^\n]*@" + re.escape(symbol) + r"\([^\n]*\) \{\n(.*?)^\}", text)
@@ -423,7 +544,12 @@ def test_classgen_proven_ir_receivers_keep_direct_calls():
         return match.group(1)
 
     method = body("user_pcc_frontends_python_codegen_class_gen_ClassLowering__emit_method_body")
-    nested = body("user_pcc_frontends_python_codegen_class_gen___nested_bind_method_arg")
+    helper = body("user_pcc_frontends_python_codegen_class_gen__classgen_bind_method_arg")
+    assert "__nested_bind_method_arg" not in method
+    assert not re.search(
+        r"@pcc_gc_root_copy_local\(ptr %cell\.source\.operand\.[^,]+, ptr %(?:parent|boxed_param_names|auto_root_borrowed_params)\.addr\.",
+        method,
+    )
     if "@user_pcc_ir_ir_scaffold_Function_append_basic_block" not in method:
         raise AssertionError("proven ir.Function receiver lost direct append_basic_block")
     if "%cpy.fn.append_basic_block" in method:
@@ -433,7 +559,84 @@ def test_classgen_proven_ir_receivers_keep_direct_calls():
         "@user_pcc_ir_ir_IRBuilder_alloca",
         "@user_pcc_ir_ir_IRBuilder_store",
     ):
-        if symbol not in nested:
-            raise AssertionError("proven nested IRBuilder receiver lost " + symbol)
-    if "@py_cpy_" in nested:
-        raise AssertionError("proven nested IRBuilder receiver entered CPython dispatch")
+        if symbol not in helper:
+            raise AssertionError("proven explicit IRBuilder receiver lost " + symbol)
+    if "@py_cpy_" in helper:
+        raise AssertionError("proven explicit IRBuilder receiver entered CPython dispatch")
+
+
+def test_classgen_explicit_base_root_helper_provenance():
+    from pcc.frontends.python.codegen.class_gen import ClassLowering
+
+    tree = ast.parse(Path(inspect.getsourcefile(ClassLowering)).read_text(encoding="utf-8"))
+    owner = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "ClassLowering")
+    method = next(node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == "_emit_class_init")
+    helper = next(node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == "_root_produced_bases")
+    args = ("self", "base_lifetimes", "base_values", "base_owned", "base_error_target")
+    assert tuple(arg.arg for arg in helper.args.args) == args
+    assert not any(isinstance(node, ast.FunctionDef) and node.name == "root_produced_bases" for node in ast.walk(method))
+    calls = [
+        node for node in ast.walk(method)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and node.func.attr == helper.name
+    ]
+    assert len(calls) == 2
+    assert all(ast.unparse(node.func.value) == "ClassLowering" and not node.keywords
+               and tuple(ast.unparse(arg) for arg in node.args) == args for node in calls)
+    writes = [node.lineno for node in ast.walk(method) if isinstance(node, ast.Name)
+              and node.id == "base_values" and isinstance(node.ctx, ast.Store)]
+    assert len(writes) == 2 and min(writes) < min(node.lineno for node in calls)
+    assert max(writes) > max(node.lineno for node in calls)
+    assert not any(isinstance(node, ast.Name) and node.id in args
+                   and isinstance(node.ctx, (ast.Store, ast.Del)) for node in ast.walk(helper))
+
+
+def test_classgen_explicit_base_root_helper_custom_owner_order_and_errors():
+    import pytest
+    from pcc.frontends.python.codegen.class_gen import ClassLowering
+
+    events = []
+    class Parent:
+        def _enter_container_temp_root(self, value, name):
+            events.append(("root", value, name))
+            return "root:" + value
+        def _make_cpy_operand_cleanup_block(self, left, right, target, label, *, rooted_pcc_lifetimes):
+            events.append(("cleanup", left, right, target, label, rooted_pcc_lifetimes))
+            if target == "fail":
+                raise ValueError("cleanup failed")
+            return "cleanup"
+        def __setattr__(self, name, value):
+            events.append(("set", name, value))
+
+    parent = Parent()
+    class Owner:
+        @property
+        def parent(self):
+            events.append("parent")
+            return parent
+        def _fresh(self, name):
+            events.append(("fresh", name))
+            return "fresh:" + name
+
+    owner = Owner()
+    lifetimes = []
+    values = ["a", "b"]
+    owned = [False, True]
+    ClassLowering._root_produced_bases(owner, lifetimes, values, owned, "target")
+    assert lifetimes == [("root:a", False), ("root:b", True)]
+    expected = []
+    for i, value in enumerate(values):
+        expected.extend(["parent", ("fresh", ".base.root"), ("root", value, "fresh:.base.root"),
+                         "parent", ("cleanup", (), (), "target", "class.bases.unwind", tuple(lifetimes[:i+1])),
+                         "parent", ("set", "_try_err_block", "cleanup"),
+                         "parent", ("set", "_cpy_operand_cleanup_block", "cleanup")])
+    assert events == expected
+    ClassLowering._root_produced_bases(owner, lifetimes, values, owned, "target")
+    assert events == expected
+    values.append("c")
+    owned.append(False)
+    with pytest.raises(ValueError, match="cleanup failed"):
+        ClassLowering._root_produced_bases(owner, lifetimes, values, owned, "fail")
+    assert lifetimes[-1] == ("root:c", False)
+    assert events[len(expected):] == ["parent", ("fresh", ".base.root"), ("root", "c", "fresh:.base.root"),
+        "parent", ("cleanup", (), (), "fail", "class.bases.unwind", tuple(lifetimes))]

@@ -6,12 +6,14 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
+from pcc.frontends.python.pipeline_targets import host_target_triple
 
 
 def _compile_object(tmp_path: Path, emitter: str) -> Path:
     source = tmp_path / "atomic_global_store.py"
     llvm_ir = tmp_path / "atomic_global_store.ll"
     source.write_text(
+        "from pcc import i64\n"
         "from pcc.extern import c_abi_export\n"
         "from pcc.unsafe import (\n"
         "    atomic_load_i32, atomic_store_i32, define_global_i32, global_addr,\n"
@@ -19,7 +21,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
         "__pcc_freestanding__ = True\n"
         "define_global_i32(\"atomic_global_store_slot\", 1)\n"
         "@c_abi_export(\"atomic_global_store_clear\")\n"
-        "def atomic_global_store_clear() -> int:\n"
+        "def atomic_global_store_clear() -> i64:\n"
         "    atomic_store_i32(\n"
         "        global_addr(\"atomic_global_store_slot\"), 0, 0, \"release\"\n"
         "    )\n"
@@ -32,7 +34,6 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     object_source = llvm_ir
@@ -87,6 +88,7 @@ def test_thread_local_global_intrinsics_emit_tls_and_isolate_threads(
     llvm_ir = tmp_path / "thread_local_globals.ll"
     obj = tmp_path / "thread_local_globals.o"
     source.write_text(
+        "from pcc import i64\n"
         "from pcc.extern import c_abi_export\n"
         "from pcc.unsafe import (\n"
         "    define_thread_local_i32, define_thread_local_ptr_null,\n"
@@ -96,13 +98,13 @@ def test_thread_local_global_intrinsics_emit_tls_and_isolate_threads(
         "define_thread_local_i32(\"unsafe_tls_i32\", 7)\n"
         "define_thread_local_ptr_null(\"unsafe_tls_ptr\")\n"
         "@c_abi_export(\"unsafe_tls_get\")\n"
-        "def unsafe_tls_get() -> int:\n"
+        "def unsafe_tls_get() -> i64:\n"
         "    return load_i32(global_addr(\"unsafe_tls_i32\"), 0)\n"
         "@c_abi_export(\"unsafe_tls_set\")\n"
-        "def unsafe_tls_set(value: int) -> None:\n"
+        "def unsafe_tls_set(value: i64) -> None:\n"
         "    store_i32(global_addr(\"unsafe_tls_i32\"), 0, value)\n"
         "@c_abi_export(\"unsafe_tls_ptr_is_null\")\n"
-        "def unsafe_tls_ptr_is_null() -> int:\n"
+        "def unsafe_tls_ptr_is_null() -> i64:\n"
         "    return ptr_is_null(global_load_ptr(\"unsafe_tls_ptr\"))\n",
         encoding="utf-8",
     )
@@ -110,12 +112,13 @@ def test_thread_local_global_intrinsics_emit_tls_and_isolate_threads(
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
-    assert 'thread_local global i32 7' in ir_text
-    assert 'thread_local global ptr null' in ir_text
+    target = host_target_triple()
+    storage = "thread_local(initialexec)" if target == "x86_64-unknown-linux-gnu" else "thread_local"
+    assert storage + ' global i32 7' in ir_text
+    assert storage + ' global ptr null' in ir_text
 
     build = subprocess.run(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
@@ -192,7 +195,6 @@ def test_unsigned_greater_i64_compares_raw_u64_bit_patterns(tmp_path: Path) -> N
         str(source),
         str(llvm_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     build = subprocess.run(

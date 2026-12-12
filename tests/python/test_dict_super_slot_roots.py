@@ -50,6 +50,7 @@ class DictMemory(Memory):
         super().__init__(phase, **kwargs)
         self.env_reentry = None
         self.global_cells = {}
+        self.exception_state = Exception()
         self.ns.update({name: getattr(abi, name) for name in dir(abi) if name.isupper()})
         self.ns.update({
             "i64": int,
@@ -65,6 +66,9 @@ class DictMemory(Memory):
             "py_tls_exc_swap_slot": self.swap_error,
             "py_runtime_error_if_unset": self.runtime_error,
             "py_dict_new": self.new_dict,
+            "atomic_load_i64": lambda pointer, offset, order: self.read(pointer, offset) or 0,
+            # A str hash runs no callback and needs no lease (_dict_fast0_hash).
+            "py_str_hash": lambda obj: hash(obj.value) if obj.alive else pytest.fail("stale str"),
             "py_dict_len": lambda obj: self.read(obj, abi.PYDICTOBJECT_ITEM_COUNT_OFFSET),
             "py_tuple_new": self.new_tuple, "py_tuple_len": lambda obj: self.read(obj, abi.PYTUPLEOBJECT_LEN_OFFSET),
             "py_tuple_set_item": self.set_tuple,
@@ -75,6 +79,9 @@ class DictMemory(Memory):
             "store_i8": self.write,
             "unsigned_div_i64": lambda value, divisor: (value & ((1 << 64) - 1)) // divisor,
             "py_exc_new": self.exception,
+            "py_exc_bind_keywords": self.bind_exception_keywords,
+            "py_exc_state_setattr": self.set_exception_state,
+            "py_hash_key_error": self.hash_key_error,
             "py_obj_issubclass": lambda cls, base: int(cls is base),
             "py_obj_getattr": self.getattr, "py_obj_getitem": self.getitem,
             "py_obj_call_slots": self.call_slots,
@@ -82,7 +89,7 @@ class DictMemory(Memory):
             "pcc_platform_abort": lambda: (_ for _ in ()).throw(AssertionError("lease invariant")),
         })
         for filename, prefix, additional in (
-            ("py_dict.py", "_dict_slot_", {"_ptr_is_dict", "_ptr_can_have_header", "_dict_insert_rooted_slot", "_dict_read_reload_root", "_perturb_shift5", "_dict_raise_sequence_element", "_dict_decimal_append", "_dict_text_append", "py_dict_set_slots", "py_dict_setdefault_slots", "py_dict_update_slots"}),
+            ("py_dict.py", "_dict_slot_", {"_ptr_is_dict", "_ptr_can_have_header", "_dict_insert_rooted_slot", "_dict_table_lock", "_dict_table_unlock", "_dict_graph_table_lock", "_dict_graph_table_unlock", "_dict_read_lock", "_dict_read_unlock", "_perturb_shift5", "_dict_raise_sequence_element", "_dict_decimal_append", "_dict_text_append", "py_dict_set_slots", "py_dict_setdefault_slots", "py_dict_update_slots", "py_dict_merge_mapping_slots"}),
             ("py_protocol_runtime.py", "_builtin_init_", {"_type_of", "_is_user_instance", "_dict_items_key", "_cstr_equal", "py_dict_subclass_init_slots", "py_exception_subclass_init_slots", "py_builtin_super_validate_slots"}),
         ):
             path = ROOT / filename
@@ -101,10 +108,35 @@ class DictMemory(Memory):
                 node.decorator_list = []
             exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), self.ns)
 
+    def bind_exception_keywords(self, receiver, cls, kwargs):
+        self.collect("callback")
+        assert all(obj.alive and obj.leases > 0 for obj in (receiver, cls, kwargs))
+        assert self.read(receiver, abi.PYINSTANCEOBJECT_CLS_OFFSET) is cls
+        try:
+            Exception.__init__(self.exception_state, **self.unwrap(kwargs))
+        except TypeError as exc:
+            self.error = (3, str(exc))
+            return -1
+        return 0
+
+    def set_exception_state(self, receiver, name, value):
+        self.collect("callback")
+        assert receiver.alive and receiver.leases > 0 and value.alive and value.leases > 0
+        assert name == "args" and value.tag == abi.PY_TYPE_TUPLE
+        self.exception_state.args = self.unwrap(value)
+        return 0
+
     def read_byte(self, value, offset):
         if isinstance(value, str):
             return ord(value[offset]) if 0 <= offset < len(value) else 0
         return self.read(value, offset) or 0
+
+    def hash_key_error(self, _key, dict_key):
+        # A pending exact TypeError names the container (CPython 3.15's
+        # dict_unhashable_type); any other error passes through.
+        if isinstance(self.error, tuple) and self.error[0] == 3:
+            where = "dict key" if dict_key else "set element"
+            self.error = (3, "cannot use key as a " + where + " (" + str(self.error[1]) + ")")
 
     def exception(self, kind, message):
         if not isinstance(message, str):
@@ -351,10 +383,11 @@ def test_dict_initializer_partial_pair_failure_and_keyword_omission():
 def test_exception_initializer_expands_only_exception_args():
     memory = DictMemory("release")
     status, env, _ = memory.init((1, "two"), {}, exception=True, flags=0)
-    assert status == 0 and env == {"args": (1, "two")}
+    assert status == 0 and env == {} and memory.exception_state.args == (1, "two")
     memory = DictMemory("release")
     status, env, _ = memory.init((1,), {"bad": 2}, exception=True, flags=0)
     assert status == -1 and memory.error[0] == 3 and env == {}
+    assert memory.exception_state.args == ()
 
 
 @pytest.mark.parametrize("phase", ("register", "callback", "release"))
@@ -395,14 +428,17 @@ def test_initializer_restores_preexisting_exception_on_success():
     assert status == 0 and memory.error == (7, "outer")
 
 
+@pytest.mark.parametrize("display", (False, True))
 @pytest.mark.parametrize("fail", (False, True))
-def test_mapping_keys_lookup_and_materialization_order(fail):
+def test_mapping_keys_lookup_and_materialization_order(fail, display):
     events = []
+
     class Mapping:
         @property
         def keys(self):
             events.append("lookup")
             return self.produce
+
         def produce(self):
             events.append("first")
             yield "a"
@@ -410,28 +446,65 @@ def test_mapping_keys_lookup_and_materialization_order(fail):
             if fail:
                 raise ValueError("keys failed")
             yield "b"
+
         def __getitem__(self, key):
             events.append("get:" + key)
             return 7
+
     memory = DictMemory("release")
     # Model a generator distinctly from an exact list, as the runtime does.
     original_wrap = memory.wrap
+
     def wrap(value):
         import types
         if isinstance(value, types.GeneratorType):
             return memory.make(value, abi.PY_TYPE_ITER)
         return original_wrap(value)
+
     memory.wrap = wrap
-    status, env, _ = memory.init((Mapping(),))
+    if display:
+        caller = memory.input_roots((memory.wrap({}), memory.wrap(Mapping())))
+        status = memory.ns["py_dict_merge_mapping_slots"](caller, memory.add(caller, 8))
+        assert len(memory.roots) == 2 and memory.depth == 0
+        assert all(obj.leases == 0 for obj in memory.objects if obj.alive and obj is not memory.none)
+        result = memory.unwrap(memory.read(caller, 0))
+    else:
+        status, env, _ = memory.init((Mapping(),))
+        result = env["\x00pcc.dict.items"]
+    expected = ["lookup"] * (1 if display else 2) + ["first", "second"]
     if fail:
         assert status == -1 and memory.error[1] == "keys failed"
-        assert env["\x00pcc.dict.items"] == {}
-        assert events == ["lookup", "lookup", "first", "second"]
+        assert result == {}
+        assert events == expected
     else:
         assert status == 0 and memory.error is None
-        assert env["\x00pcc.dict.items"] == {"a": 7, "b": 7}
-        assert events == ["lookup", "lookup", "first", "second", "get:a", "get:b"]
+        assert result == {"a": 7, "b": 7}
+        assert events == expected + ["get:a", "get:b"]
 
+
+@pytest.mark.parametrize("entry", ("py_dict_merge_mapping_slots", "py_dict_update_slots"))
+def test_invalid_keys_result_stays_rooted_during_error_reporting(entry):
+    memory = DictMemory("callback")
+
+    class BadKeys:
+        def keys(self):
+            return memory.make(object(), abi.PY_TYPE_USER_CLASS_START)
+
+    def report(source, message, result):
+        assert memory.error is None
+        memory.collect("callback")
+        assert source.alive and source.leases > 0
+        assert result.alive and result.leases > 0
+        assert isinstance(source.value, BadKeys) and type(result.value) is object
+        memory.error = (3, "BadKeys" + message + "object")
+
+    memory.ns["py_raise_conversion_result_error"] = report
+    caller = memory.input_roots((memory.wrap({"a": 7}), memory.wrap(BadKeys())))
+    assert memory.ns[entry](caller, memory.add(caller, 8)) == -1
+    assert memory.error == (3, "BadKeys.keys() must return an iterable, not object")
+    assert memory.unwrap(memory.read(caller, 0)) == {"a": 7}
+    assert len(memory.roots) == 2 and memory.depth == 0
+    assert all(obj.leases == 0 for obj in memory.objects if obj.alive and obj is not memory.none)
 
 
 def test_pair_conversion_retains_extra_owner_until_iterator_finishes():

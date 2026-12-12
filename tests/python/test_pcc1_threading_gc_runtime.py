@@ -218,8 +218,6 @@ def test_pcc1_c_runtime_threads_lock_backend0(
         str(PCC1),
         "--backend",
         "self",
-        "--python-libpython",
-        "off",
         "--ir-scaffold",
         "on",
         str(src),
@@ -262,7 +260,7 @@ def test_pcc1_c_runtime_threads_lock_backend0(
         _verify_isolated_runtime_archive(threaded_pcc_runtime_archive)
 
 
-@pytest.mark.parametrize("gc_backend", ("0", "1", "2", "3", "4"))
+@pytest.mark.parametrize("gc_backend", ("0",))
 def test_pcc1_c_runtime_threads_and_explicit_gc_collect_all_backends(
     tmp_path: Path,
     gc_backend: str,
@@ -297,8 +295,6 @@ def test_pcc1_c_runtime_threads_and_explicit_gc_collect_all_backends(
         str(PCC1),
         "--backend",
         "self",
-        "--python-libpython",
-        "off",
         "--ir-scaffold",
         "on",
         str(src),
@@ -323,7 +319,7 @@ def test_pcc1_c_runtime_threads_and_explicit_gc_collect_all_backends(
         )
         assert exe.exists()
 
-        run_count = 5 if gc_backend == "2" else 2
+        run_count = 2
         for _ in range(run_count):
             run_proc = subprocess.run(
                 [str(exe)],
@@ -367,14 +363,14 @@ def test_pcc1_c_runtime_threaded_explicit_gc_repeated_runs_stress(
 
     backends_raw = os.environ.get(
         "PCC_PCC1_THREADED_GC_STRESS_BACKENDS",
-        "0,1,2,3,4",
+        "0",
     )
     backends = []
     for item in backends_raw.split(","):
         backend = item.strip()
         if backend:
             backends.append(backend)
-    invalid = [backend for backend in backends if backend not in {"0", "1", "2", "3", "4"}]
+    invalid = [backend for backend in backends if backend != "0"]
     assert not invalid, "invalid GC backend(s): " + ", ".join(invalid)
     assert backends, "no GC backends selected"
 
@@ -399,8 +395,6 @@ def test_pcc1_c_runtime_threaded_explicit_gc_repeated_runs_stress(
             str(PCC1),
             "--backend",
             "self",
-            "--python-libpython",
-            "off",
             "--ir-scaffold",
             "on",
             str(src),
@@ -454,7 +448,7 @@ def test_pcc1_c_runtime_threaded_explicit_gc_repeated_runs_stress(
     assert not failures, "pcc1 threaded explicit-GC stress failures:\n" + "\n".join(failures)
 
 
-@pytest.mark.parametrize("gc_backend", ("0", "4"))
+@pytest.mark.parametrize("gc_backend", ("0",))
 def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
     tmp_path: Path,
     gc_backend: str,
@@ -487,8 +481,6 @@ def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
         str(PCC1),
         "--backend",
         "self",
-        "--python-libpython",
-        "off",
         "--ir-scaffold",
         "on",
         str(src),
@@ -527,189 +519,5 @@ def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
             f"stderr:\n{run_proc.stderr}"
         )
         assert run_proc.stdout.strip() == "True"
-    finally:
-        _verify_isolated_runtime_archive(threaded_pcc_runtime_archive)
-
-
-def test_pcc1_c_runtime_threaded_backend4_exercises_zpage_allocator(
-    tmp_path: Path,
-    threaded_pcc_runtime_archive: Path,
-) -> None:
-    """pcc1-built real-pthread code under backend #4 must exercise ZPage
-    allocation, not merely run generic Thread/GC paths.
-
-    This keeps the pcc1 threaded gate tied to the backend4 page allocator
-    introduced for GenZGC-style relocation work.
-    """
-    _verify_isolated_runtime_archive(threaded_pcc_runtime_archive)
-    src = tmp_path / "thread_backend4_zpage.py"
-    exe = tmp_path / "thread_backend4_zpage.out"
-    src.write_text(_EXPLICIT_THREADED_GC_SOURCE, encoding="utf-8")
-    env = dict(os.environ)
-    env.pop("LC_ALL", None)
-    env.update(
-        {
-            "PCC_RUNTIME_CC": "cc",
-            "PCC_RUNTIME_HIGH": "c",
-            "PCC_WITH_THREADS": "1",
-            "PCC_GC_BACKEND": "4",
-            "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
-        }
-    )
-    compile_cmd = [
-        str(PCC1),
-        "--backend",
-        "self",
-        "--python-libpython",
-        "off",
-        "--ir-scaffold",
-        "on",
-        str(src),
-        "-o",
-        str(exe),
-    ]
-    try:
-        compile_proc = subprocess.run(
-            compile_cmd,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            cwd=str(REPO),
-            env=env,
-        )
-        assert compile_proc.returncode == 0, (
-            "pcc1 backend4 threaded ZPage compile failed "
-            f"(exit {compile_proc.returncode}):\n"
-            f"cmd: {' '.join(compile_cmd)}\n"
-            f"stdout:\n{compile_proc.stdout}\n"
-            f"stderr:\n{compile_proc.stderr}"
-        )
-        assert exe.exists()
-
-        run_proc = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert run_proc.returncode == 0, (
-            "pcc1-built backend4 threaded ZPage binary failed "
-            f"(exit {run_proc.returncode}):\n"
-            f"stdout:\n{run_proc.stdout}\n"
-            f"stderr:\n{run_proc.stderr}"
-        )
-        assert run_proc.stdout.strip() == "800"
-
-        probe_src = tmp_path / "backend4_zpage_probe.py"
-        probe_exe = tmp_path / "backend4_zpage_probe.out"
-        probe_src.write_text(
-            textwrap.dedent(
-                """
-                import gc
-                from pcc.extern import extern, c_int32, c_int64, c_ptr, c_void, c_obj
-
-                pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-                pcc_gc_alloc = extern(
-                    "pcc_gc_alloc", (c_int64, c_int32, c_int32), c_obj
-                )
-                pcc_gc_step = extern("pcc_gc_step", (c_int64,), c_int64)
-                pcc_gc_telemetry_reset = extern(
-                    "pcc_gc_telemetry_reset", (), c_void
-                )
-                pcc_gc_relocation_set_size = extern(
-                    "pcc_gc_relocation_set_size", (), c_int64
-                )
-                pcc_gc_backend4_evacuated_bytes = extern(
-                    "pcc_gc_backend4_evacuated_bytes", (), c_int64
-                )
-                pcc_gc_backend4_zpage_count = extern(
-                    "pcc_gc_backend4_zpage_count", (), c_int64
-                )
-                pcc_gc_backend4_zpage_used_bytes = extern(
-                    "pcc_gc_backend4_zpage_used_bytes", (), c_int64
-                )
-                pcc_gc_backend4_zpage_allocated_bytes = extern(
-                    "pcc_gc_backend4_zpage_allocated_bytes", (), c_int64
-                )
-
-                def main() -> None:
-                    xs = []
-                    i = 0
-                    while i < 64:
-                        xs.append([i, i + 1])
-                        i = i + 1
-                    gc.collect()
-                    print(pcc_gc_backend())
-                    print(pcc_gc_backend4_zpage_count() > 0)
-                    print(pcc_gc_backend4_zpage_used_bytes() > 0)
-                    print(pcc_gc_backend4_zpage_allocated_bytes() > 0)
-
-                    a = pcc_gc_alloc(128, 2, 256)
-                    b = pcc_gc_alloc(128, 2, 256)
-                    pcc_gc_telemetry_reset()
-                    j = 0
-                    while j < 8 and pcc_gc_backend4_evacuated_bytes() < 256:
-                        pcc_gc_step(1024)
-                        j = j + 1
-                    print(pcc_gc_backend4_evacuated_bytes() >= 256)
-                    print(pcc_gc_relocation_set_size() == 0)
-                    print(pcc_gc_backend4_zpage_count() > 0)
-
-                if __name__ == "__main__":
-                    main()
-                """
-            ).lstrip(),
-            encoding="utf-8",
-        )
-        probe_compile_cmd = [
-            str(PCC1),
-            "--backend",
-            "self",
-            "--python-libpython",
-            "off",
-            "--ir-scaffold",
-            "on",
-            str(probe_src),
-            "-o",
-            str(probe_exe),
-        ]
-        probe_compile_proc = subprocess.run(
-            probe_compile_cmd,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            cwd=str(REPO),
-            env=env,
-        )
-        assert probe_compile_proc.returncode == 0, (
-            "pcc1 backend4 ZPage telemetry compile failed "
-            f"(exit {probe_compile_proc.returncode}):\n"
-            f"cmd: {' '.join(probe_compile_cmd)}\n"
-            f"stdout:\n{probe_compile_proc.stdout}\n"
-            f"stderr:\n{probe_compile_proc.stderr}"
-        )
-        probe_run_proc = subprocess.run(
-            [str(probe_exe)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert probe_run_proc.returncode == 0, (
-            "pcc1-built backend4 ZPage telemetry binary failed "
-            f"(exit {probe_run_proc.returncode}):\n"
-            f"stdout:\n{probe_run_proc.stdout}\n"
-            f"stderr:\n{probe_run_proc.stderr}"
-        )
-        assert probe_run_proc.stdout.strip().splitlines() == [
-            "4",
-            "True",
-            "True",
-            "True",
-            "True",
-            "True",
-            "True",
-        ]
     finally:
         _verify_isolated_runtime_archive(threaded_pcc_runtime_archive)

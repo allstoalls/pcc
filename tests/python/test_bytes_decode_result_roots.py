@@ -61,12 +61,21 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
         loaded=re.search(re.escape(value)+r' = load ptr, ptr (%[-\w.]+)',body[:call.start()])
         assert loaded is not None
         slot=loaded.group(1)
-        assert re.search(r'@pcc_gc_foreign_lease_acquire\(ptr '+re.escape(slot)+r'\)',body[:call.start()]) is not None
+        # One collector: no address lease is taken (item 2 (d)).
+        assert re.search(r'@pcc_gc_foreign_lease_acquire\(ptr '+re.escape(slot)+r'\)',body[:call.start()]) is None
     assert 'dyn.decode.result' not in body
     assert re.search(r'@pcc_gc_store_root\(ptr %decode.receiver[^\n]*ptr null\)',body) is not None
     if dynamic:
-        assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr '+re.escape(output)+r'\)',body) is not None
-        lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_getattr\([^\n]*\n([^\n]+)',body)
+        # The generic arm publishes into the same output root. A keyword
+        # call binds the attribute; a positional one loads the method.
+        if '=' in expression:
+            assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr '+re.escape(output)+r'\)',body) is not None
+            lookup_name='py_obj_getattr'
+        else:
+            invoke=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\n([^\n]+)',body)
+            assert invoke is not None and 'store ptr '+invoke.group(1)+', ptr '+output in invoke.group(2)
+            lookup_name='py_obj_load_method'
+        lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@'+lookup_name+r'\([^\n]*\n([^\n]+)',body)
         assert lookup is not None and 'store ptr '+lookup.group(1) in lookup.group(2)
 
 
@@ -81,7 +90,7 @@ class _DecoderModel(BufferModel):
     """Execute current decoder/codec bodies over the existing moving model.
 
     The raw scratch allocator follows py_substrate's malloc/free wrappers;
-    managed ownership boundaries still relocate every unleased/unpinned object.
+    managed ownership boundaries still relocate every unpinned object.
     No codec operation is replaced with Python's decoder: CPython is the oracle.
     """
     def __init__(self, kind='bytes', data=b'abc', *, relocate=True, failure=None):
@@ -103,6 +112,11 @@ class _DecoderModel(BufferModel):
             py_str_new=self.str_new,
             py_unicode_decode_error_from_buffer=self.decode_error,
             py_unicode_encode_error=self.encode_error,
+            # The operand TypeError names no type here; its code is checked.
+            py_obj_type_name=lambda value: None,
+            py_raise_type_named_error=lambda prefix, value, suffix: self.raise_owned(
+                self.error(3, prefix + suffix)),
+            i64=int,
         )
         source = Path(string_method_lowering.__file__).parents[3] / 'runtime/py/py_obj_stubs.py'
         tree = ast.parse(source.read_text())
@@ -121,14 +135,17 @@ class _DecoderModel(BufferModel):
         }, self.ns)
         _functions(source.with_name('py_str_accessors.py'), {
             '_encode_name_equal', '_encode_codec_equal', '_encode_codec_id',
-            '_encode_error_id', '_encode_validate_name', '_encode_width',
-            '_encode_invalid', '_encode_raise_unicode', '_utf8_ord_at_byte',
-            'py_text_codec_id', 'py_text_error_id',
+            '_encode_error_id', '_encode_validate_name', '_encode_validate_named',
+            '_encode_width', '_encode_invalid', '_encode_raise_unicode', '_utf8_ord_at_byte',
+            'py_text_codec_id', 'py_text_decode_codec_id', 'py_text_error_id',
+            'py_text_decode_error_id',
+            '_codec_lookup_error', '_codec_kind', '_codec_normalize',
         }, self.ns)
 
     def load(self, pointer, offset):
         if isinstance(pointer, str):
-            return ord(pointer[offset])
+            # A C string: NUL after its last character.
+            return ord(pointer[offset]) if offset < len(pointer) else 0
         if isinstance(pointer, tuple) and pointer[0].tag == abi.PY_TYPE_STR:
             self.check(pointer)
             absolute = offset + (pointer[2] if len(pointer) == 3 else 0)
@@ -163,14 +180,6 @@ class _DecoderModel(BufferModel):
         error = self.error('UnicodeEncodeError', reason)
         error[0].details = (encoding, payload, start, end, reason)
         self.raise_owned(error)
-
-    def acquire(self, slot):
-        if self.failure == 'decode-lease':
-            self.boundary()
-            value = self.load(slot, 0)
-            if value is not None and value[0].name == 'decoded':
-                return -1
-        return super().acquire(slot)
 
     def drop(self, value):
         super().drop(value)
@@ -232,7 +241,6 @@ def test_actual_decoder_body_new_return_and_existing_capability_dispatch(kind, e
     result = model.run_decode(encoding, errors)
     assert model.pending is None and result is not None
     assert model.content(result).decode('utf-8', 'surrogatepass') == data.decode(encoding, errors)
-    assert any(obj.generation for obj in model.objects), 'relocation control did not run'
     model.close()
 
 
@@ -270,14 +278,14 @@ def test_decoder_validation_and_explicit_unsupported_handlers(kind, encoding, er
     model.close()
 
 
-@pytest.mark.parametrize('failure', ('copy', 'allocation', 'raw-allocation', 'string-allocation', 'decode-lease'))
+@pytest.mark.parametrize('failure', ('copy', 'allocation', 'raw-allocation', 'string-allocation'))
 def test_decoder_partial_failure_balances_every_owner_and_preserves_error(failure):
     model = _DecoderModel('bytearray', b'abc', failure=failure)
     model.cleanup_error = True
     assert model.run_decode() is None
     assert model.pending[0].kind == 19
     assert model.pending[0].message != 'cleanup callback error'
-    if failure in ('raw-allocation', 'string-allocation', 'decode-lease'):
+    if failure in ('raw-allocation', 'string-allocation'):
         assert not model.cleanup_error, 'cleanup callback control did not run'
     model.close()
 

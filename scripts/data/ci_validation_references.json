@@ -1,0 +1,3162 @@
+{
+  "functions": {
+    "tests/rust/test_rust_authenticated_test_cfg.py": {
+      "test_actual_library_build_identity_reaches_parser_and_owned_object": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify on the exact source/edition before authenticated non-test configuration, real parsing and owned object emission."
+        ]
+      },
+      "test_actual_standalone_or_active_unknown_authenticated_predicate_stays_closed": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before asserting standalone/active unknown authenticated predicates and every all/any child remain explicit boundaries."
+        ]
+      },
+      "test_actual_disabled_item_retains_existing_attribute_order_boundary": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before preserving the existing disabled-item token recovery and unknown-first attribute boundary without expanding authentication."
+        ]
+      },
+      "test_actual_disabled_nested_module_preserves_one_whole_token_boundary": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before full original-coordinate token retention and owned object emission after an inactive nested module."
+        ]
+      },
+      "test_actual_enabled_module_still_rejects_unsupported_contents": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before asserting an enabled module still rejects unsupported use-glob resolution before owned IR."
+        ]
+      },
+      "test_actual_test_predicate_preserves_nested_crate_cfg_attr_semantics": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before applying or retaining nested crate cfg_attr metadata under the authenticated test-mode predicate."
+        ]
+      },
+      "test_actual_test_mode_does_not_authorize_unknown_active_cfg_attr_payloads": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before asserting active unknown crate cfg_attr predicates and attributes remain explicit boundaries."
+        ]
+      },
+      "test_actual_test_build_identity_rejects_command_and_source_substitution": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls certify before rejecting modified source, edition, target, cfg, finite argv and conflicting owned configuration."
+        ]
+      },
+      "test_unchanged_test_cfg_program_has_owned_native_and_separate_reference_results": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls test_rust_certified_lints.test_unchanged_lint_program_has_owned_native_and_actual_rustc_reference_results with the unchanged certified_cfg_test.rs fixture: actual check_rust_source, owned compile/link/run and separate actual rustc reference processes."
+        ]
+      }
+    },
+    "tests/python/test_native_min_max_i64_ownership.py": {
+      "test_i64_min_max_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls assert_reference_program to execute the explicit i64 min/max semantic corpus in actual CPython. Checks empty ValueError messages, defaults, singleton and signed i64 boundary values. This reference does not establish native compilation, collector ownership or Stage2 acceptance."
+        ]
+      },
+      "test_i64_min_max_five_gc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls assert_owned_program, which first executes the same corpus in actual CPython and then compares self-backed native results using the existing pcc0/pcc1 compiler fixtures and five collector selectors. This mixed reference/native test belongs to the reference lane; requested fixture labels do not alone establish actual compiler routing. The separate boxed-item allocation test is native-only and remains integration."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_protected_base_constructors.py": {
+      "test_reference_compiler_returns_the_same_value": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.run_reference_cpp, which builds the unchanged protected-base-constructor units and observer with the selected development C++17 compiler and executes the result. Owned native execution remains a separate test."
+        ]
+      },
+      "test_reference_compiler_rejects_the_same_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.reference_rejects for each unchanged inaccessible-constructor source using the selected development C++17 compiler with -pedantic-errors and -fsyntax-only."
+        ]
+      },
+      "test_programs_execute_against_real_cpp17_reference_on_linux": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair on unchanged protected-base-constructor units, retaining owned artifacts and executing an actual C++17 reference compiled by compile_reference_cpp with PCC_CPP_ORACLE."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_static_data_members.py": {
+      "test_reference_compiler_returns_the_same_value": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.run_reference_cpp, which compiles the unchanged translation units and observer with the selected development C++17 compiler. Owned Darwin execution remains a separate test."
+        ]
+      },
+      "test_reference_compiler_rejects_the_same_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.reference_rejects for each unchanged invalid static-data-member source using the selected development C++17 compiler with -pedantic-errors and -fsyntax-only."
+        ]
+      },
+      "test_programs_execute_against_real_cpp17_reference_on_linux": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair on unchanged static-data-member translation units, retaining owned artifacts and actual C++17 reference process observations."
+        ]
+      }
+    },
+    "tests/python/test_weakref_reflexive_equality_native.py": {
+      "test_weakref_nonreflexive_equality_cpython_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Executes the identical strongly-live-target weakref equality program in actual CPython 3.15.0. Checks direct same-handle and boxed equality, genuinely distinct callback-bearing references, referent __eq__ side effects, and independent list/tuple/set identity-or-equality controls. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test on all five collectors; this does not certify inequality, non-bool comparison results, collection timing, bootstrap or performance."
+        ]
+      }
+    },
+    "tests/python/test_weakref_hash_reentrant_failure_native.py": {
+      "test_weakref_failed_outer_hash_cpython_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Executes the identical strongly-live-target reentrant weakref hash program in actual CPython 3.15.0: nested success caches 73, the outer ValueError invalidates that cache, and retry calls the target again to cache 99. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test using the existing compiler/runtime fixtures on all five collectors; this reference does not establish bootstrap, moving-GC lifetime safety or performance."
+        ]
+      }
+    },
+    "tests/test_ci_ab_import_scan_corpus.py": {
+      "test_corpus_matches_cpython_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Executes the frozen warmup and six standalone import-scan corpus entries in actual CPython using its stdlib urllib.parse; requires exact stdout, zero exit status and empty stderr. The same sources are shared by baseline and candidate. This reference does not establish native compilation, emitted execution, collector qualification, allocation reuse or performance."
+        ]
+      }
+    },
+    "tests/python/test_attribute_error_import_filter_native.py": {
+      "test_attribute_error_filter_cpython_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Executes the extracted production import filter and common exact-string content, all-splitlines-separator, string-subclass, duck-typed callback and exception scenarios in actual CPython. Native execution remains a separately marked integration test through the existing pcc0/pcc1 fixtures with observed GC0 through GC4 identity. These common semantics checks do not establish candidate allocation reuse or performance."
+        ]
+      }
+    },
+    "tests/rust/test_rust_empty_call_arguments.py": {
+      "test_actual_rustc_accepts_exact_empty_call_originals": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on unchanged empty-turbofish originals. Reference-bearing owned compilation requires the actual source/options-bound CheckedRustSource; narrower owner/constructor/reference-substitution capabilities remain explicit."
+        ]
+      },
+      "test_actual_rustc_rejects_exact_invalid_empty_calls": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_supertraits.test_genuine_rustc_rejects_the_same_invalid_obligations on unchanged invalid empty-call originals; requires actual source-attributed rustc rejection."
+        ]
+      },
+      "test_empty_call_originals_match_actual_rustc": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution for four unchanged complete empty-call programs. The reference-bearing input retains actual certification before owned compilation; full-width raw process comparison does not establish native pcc1 or whole-project acceptance."
+        ]
+      }
+    },
+    "tests/java/test_source_static_type_imports.py": {
+      "test_same_static_type_originals_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles unchanged complete source maps with the selected development JDK through prepare_reference, then compares exact raw process streams with owned PCC native execution. No source rewriting or whole-project acceptance."
+        ]
+      },
+      "test_same_invalid_static_type_originals_have_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls prepare_reference on the same complete invalid single-static member-type import originals and requires an actual source-attributed JDK compiler rejection."
+        ]
+      }
+    },
+    "tests/java/test_source_static_constructors.py": {
+      "test_identical_complete_utility_maps_match_selected_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete private-constructor utility source maps and selected JDK tools with independent observers, raw native/reference process comparisons, or source-attributed compiler acceptance/rejection. Reference execution is not native construction support. All original source/observer/tool identities are retained. Complete RegularizedGamma is a separate unresolved original input; no complete Commons Numbers or runtime acceptance."
+        ]
+      },
+      "test_identical_constructor_capability_originals_are_valid_selected_jdk_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete private-constructor utility source maps and selected JDK tools with independent observers, raw native/reference process comparisons, or source-attributed compiler acceptance/rejection. Reference execution is not native construction support. All original source/observer/tool identities are retained. Complete RegularizedGamma is a separate unresolved original input; no complete Commons Numbers or runtime acceptance."
+        ]
+      },
+      "test_identical_invalid_constructor_originals_have_selected_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete private-constructor utility source maps and selected JDK tools with independent observers, raw native/reference process comparisons, or source-attributed compiler acceptance/rejection. Reference execution is not native construction support. All original source/observer/tool identities are retained. Complete RegularizedGamma is a separate unresolved original input; no complete Commons Numbers or runtime acceptance."
+        ]
+      }
+    },
+    "tests/java/test_source_static_member_classes.py": {
+      "test_identical_complete_member_projects_match_selected_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete supplied static member-class source maps and selected JDK tools with independent observers, exact raw native/reference stdout/stderr/exit comparison, or source-attributed compiler rejection. Original source/observer/tool identities are retained. No host compiler is a production owner. Complete Commons Numbers RegularizedGamma is a separate unresolved original boundary; no Commons Numbers project, managed runtime or QPS acceptance is established."
+        ]
+      },
+      "test_identical_invalid_member_projects_have_selected_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete supplied static member-class source maps and selected JDK tools with independent observers, exact raw native/reference stdout/stderr/exit comparison, or source-attributed compiler rejection. Original source/observer/tool identities are retained. No host compiler is a production owner. Complete Commons Numbers RegularizedGamma is a separate unresolved original boundary; no Commons Numbers project, managed runtime or QPS acceptance is established."
+        ]
+      }
+    },
+    "tests/java/test_source_blank_final_locals.py": {
+      "test_identical_blank_final_originals_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete blank-final local originals and selected JDK tools with independent observers, raw native/reference process comparisons where applicable, and source-attributed compiler rejections. Original inputs and tool identities remain pinned. No JDK is a production owner, and no complete Commons Numbers or managed-runtime execution is established."
+        ]
+      },
+      "test_identical_invalid_blank_final_originals_are_rejected_by_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete blank-final local originals and selected JDK tools with independent observers, raw native/reference process comparisons where applicable, and source-attributed compiler rejections. Original inputs and tool identities remain pinned. No JDK is a production owner, and no complete Commons Numbers or managed-runtime execution is established."
+        ]
+      },
+      "test_identical_blank_final_projects_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete blank-final local originals and selected JDK tools with independent observers, raw native/reference process comparisons where applicable, and source-attributed compiler rejections. Original inputs and tool identities remain pinned. No JDK is a production owner, and no complete Commons Numbers or managed-runtime execution is established."
+        ]
+      },
+      "test_identical_invalid_blank_final_projects_are_rejected_by_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete blank-final local originals and selected JDK tools with independent observers, raw native/reference process comparisons where applicable, and source-attributed compiler rejections. Original inputs and tool identities remain pinned. No JDK is a production owner, and no complete Commons Numbers or managed-runtime execution is established."
+        ]
+      },
+      "test_retained_model_boundary_originals_are_valid_jdk_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete blank-final local originals and selected JDK tools with independent observers, raw native/reference process comparisons where applicable, and source-attributed compiler rejections. Original inputs and tool identities remain pinned. No JDK is a production owner, and no complete Commons Numbers or managed-runtime execution is established."
+        ]
+      }
+    },
+    "tests/java/test_source_local_inference.py": {
+      "test_identical_inference_originals_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete Java local-inference originals and selected JDK tools, with separate observers and raw stdout/stderr/exit comparisons against owned native scalar programs where applicable. Invalid source must have a source-attributed compiler diagnostic. Tool/source identity is retained. No host compiler is a production owner and no Commons Numbers or managed-runtime acceptance is established."
+        ]
+      },
+      "test_identical_invalid_inference_originals_are_rejected_by_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete Java local-inference originals and selected JDK tools, with separate observers and raw stdout/stderr/exit comparisons against owned native scalar programs where applicable. Invalid source must have a source-attributed compiler diagnostic. Tool/source identity is retained. No host compiler is a production owner and no Commons Numbers or managed-runtime acceptance is established."
+        ]
+      },
+      "test_identical_inference_projects_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete Java local-inference originals and selected JDK tools, with separate observers and raw stdout/stderr/exit comparisons against owned native scalar programs where applicable. Invalid source must have a source-attributed compiler diagnostic. Tool/source identity is retained. No host compiler is a production owner and no Commons Numbers or managed-runtime acceptance is established."
+        ]
+      }
+    },
+    "tests/java/test_source_integral_arithmetic_model.py": {
+      "test_exact_integral_originals_and_source_errors_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_receiver_integral_originals_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_zero_divisors_raise_real_jdk_arithmetic_exception": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_effects_precede_jdk_zero_check_without_failed_store": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_array_rhs_mutation_is_not_rolled_back_by_jdk_failed_remainder": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_array_reference_index_checks_and_rhs_have_jdk_order": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_abrupt_operands_keep_original_jdk_exception_identity": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_receiver_rhs_mutation_survives_jdk_failed_compound_store": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      },
+      "test_exact_abrupt_array_reference_or_index_skips_later_jdk_effects": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete integral arithmetic originals and the selected JDK with separate observers for values, exception identity, operand side effects and failed stores. Source/tool identity and source-attributed compiler rejection remain required. No PCC dynamic arithmetic exception or managed runtime execution is established."
+        ]
+      }
+    },
+    "tests/java/test_source_throw_model.py": {
+      "test_exact_throw_originals_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete throw originals with the selected JDK and separate observers; records source/tool identity, source-attributed compile rejection, normal values, caught NPE or propagated operand exception as applicable. Only the JDK executes exceptions; PCC managed runtime remains unavailable."
+        ]
+      },
+      "test_exact_null_throw_runtime_is_observed_only_by_selected_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete throw originals with the selected JDK and separate observers; records source/tool identity, source-attributed compile rejection, normal values, caught NPE or propagated operand exception as applicable. Only the JDK executes exceptions; PCC managed runtime remains unavailable."
+        ]
+      },
+      "test_exact_operand_effects_precede_jdk_null_throw_or_abrupt_operand": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete throw originals with the selected JDK and separate observers; records source/tool identity, source-attributed compile rejection, normal values, caught NPE or propagated operand exception as applicable. Only the JDK executes exceptions; PCC managed runtime remains unavailable."
+        ]
+      },
+      "test_exact_abrupt_operand_exception_is_not_replaced_by_jdk_null_conversion": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses unchanged complete throw originals with the selected JDK and separate observers; records source/tool identity, source-attributed compile rejection, normal values, caught NPE or propagated operand exception as applicable. Only the JDK executes exceptions; PCC managed runtime remains unavailable."
+        ]
+      }
+    },
+    "tests/java/test_source_enhanced_for_model.py": {
+      "test_exact_enhanced_for_originals_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls check_originals_reference on complete unchanged enhanced-for source originals and a separate observer; only the selected JDK executes managed loops, with runtime values, source/tool identity and source-attributed compiler rejection evidence. PCC native managed iteration remains unavailable."
+        ]
+      }
+    },
+    "tests/java/test_source_static_demand_imports.py": {
+      "test_same_static_demand_originals_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses prepare_reference to compile the identical complete source maps with the selected actual JDK, then compares owned native stdout, stderr and exit status with the actual Java observer."
+        ]
+      },
+      "test_same_invalid_static_demand_originals_have_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses prepare_reference on unchanged invalid static-demand source maps and requires actual source-attributed JDK compilation rejection."
+        ]
+      },
+      "test_static_demand_type_frontier_originals_are_jdk_valid": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses prepare_reference to establish actual JDK acceptance of unchanged member-type frontier originals, separately from explicit owned capability rejection."
+        ]
+      },
+      "test_mixed_static_demand_originals_retain_jdk_conformance_obligation": {
+        "activity": "external-reference",
+        "reason": [
+          "Runs the same complete mixed-import overload originals with the actual selected JDK compiler and runtime. Normative compile acceptance and raw result 42 remain strict, preserving the observed tool/specification disagreement as a failure rather than waiving or adapting the oracle. The independent owned-native checks do not satisfy this external-reference obligation."
+        ]
+      }
+    },
+    "tests/java/test_source_static_imports.py": {
+      "test_exact_static_import_originals_match_jdk_raw_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected existing JDK compiler/runtime receives the exact unchanged multi-unit static-import originals; compares stdout/stderr/exit with owned native output and records tool/source/object/executable identities"
+        ]
+      },
+      "test_exact_invalid_static_imports_match_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected existing JDK compiler receives complete unchanged invalid static-import originals and must return source-attributed exit1 plus the expected diagnostic"
+        ]
+      },
+      "test_inherited_name_import_originals_have_independent_jdk_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected existing JDK compiler rejects exact imported-overload originals shadowed by inherited Object method names; PCC retains an explicit inherited-method capability boundary"
+        ]
+      }
+    },
+    "tests/go/test_managed_contracts.py": {
+      "test_identical_static_backing_original_matches_official_go": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference on the exact unchanged static-string program via compile_reference, compared with owned native stdout/stderr/exit; no managed runtime qualification"
+        ]
+      }
+    },
+    "tests/go/test_go_enry_tokenizer_project.py": {
+      "test_original_tokenizer_packages_build_with_the_official_go_toolchain": {
+        "activity": "external-reference",
+        "reason": [
+          "Explicit official Go 1.27.3 go list/build through raw subprocesses on the unchanged originals in GOPATH mode without module downloads; it never supplies or qualifies PCC output, and testify-based test execution stays UNRUN"
+        ]
+      }
+    },
+    "tests/java/test_source_managed_contracts.py": {
+      "test_exact_managed_field_array_and_utf16_original_against_independent_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls check_originals_reference on the exact object/primitive-array/UTF-16 original and a separate observer; only the selected JDK executes managed objects, with no PCC managed runtime claim"
+        ]
+      }
+    },
+    "tests/c/test_c_natural_record_layout.py": {
+      "test_c_natural_record_original_owned_and_reference_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C11 reference compiler subprocess and execution, compared with the same original owned C source"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_aggregate_initialization.py": {
+      "test_cpp_aggregate_owned_execution_matches_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_previously_gated_nonempty_aggregate_executes_through_separate_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_arithmetic_casts.py": {
+      "test_arithmetic_casts_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_c_object_linkage.py": {
+      "test_internal_prior_linkage_original_is_rejected_by_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference on the complete original and requires an actual C++17 compiler rejection."
+        ]
+      },
+      "test_c_object_external_names_and_storage_have_an_independent_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_c_objects_cross_translation_units_and_namespaces": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_c_objects_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_c_pointer_linkage.py": {
+      "test_c_object_pointers_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_const_record_c_pointer_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_const_record_c_pointer_has_independent_owned_layout_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_c_scalar_float_linkage.py": {
+      "test_c_float_double_native_registers_match_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_c_floating_originals_execute_against_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_c_variadics.py": {
+      "test_original_variadic_declaration_links_with_same_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_preserved_variadic_originals_execute_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_variadic_caller_abi_matches_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cctype_header.py": {
+      "test_public_header_inclusion_executes_but_does_not_claim_ctype_runtime": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_enums.py": {
+      "test_class_enum_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_member_enum_class_prefix_substitutions_match_independent_symbols": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_member_enum_value_abi_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_execution.py": {
+      "test_cpp_class_layout_observed_by_independent_owned_assembly": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_cpp_class_mangled_exports_match_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_cpp_class_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_cpp_class_pointer_abi_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_size_query_execution.py": {
+      "test_class_size_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair, which calls tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_invalid_class_size_originals_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 negative reference compiler subprocess with -pedantic-errors and -fsyntax-only"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_climits_header.py": {
+      "test_climits_public_objects_execute_against_explicit_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_compound_assignment.py": {
+      "test_compound_assignment_executes_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_constructor_execution.py": {
+      "test_constructor_complete_object_matches_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_constructor_out_of_line_complete_object_links_across_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_control_execution.py": {
+      "test_cpp_control_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cstdarg.py": {
+      "test_cstdarg_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_variadic_independent_translation_units_match_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cstddef_header.py": {
+      "test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_exact_namespace_nullptr_initializer_executes_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_nullptr_no_fetch_originals_match_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_nullptr_parameter_and_result_cross_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_real_cstddef_original_executes_with_separate_system_header_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_stdio_header.py": {
+      "test_stdio_originals_execute_against_system_header_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles and executes unchanged repeated/mixed stdio.h/cstdio and cross-object sources with the owned host-pcc0/self route and an explicit C++17 reference via compile_reference_cpp using real system headers. Exact return code, four-byte stdout and empty stderr are required. No-call programs prove header acquisition/type identity only, not I/O runtime semantics, native pcc1, NumPy, five-GC or full C++17 acceptance."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cstdio_header.py": {
+      "test_preserved_va_list_storage_original_executes_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cstdlib_header.py": {
+      "test_full_owned_header_public_no_call_program_against_actual_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cstring_header.py": {
+      "test_original_conditional_header_program_is_accepted_by_explicit_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_public_cstring_declarations_execute_against_explicit_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cerrno_ctime_headers.py": {
+      "test_header_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_linux_error_numbers_equal_the_actual_cpp17_library_header": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess printing every [cerrno.syn] value from the actual Linux C library headers"
+        ]
+      },
+      "test_darwin_error_numbers_equal_the_actual_sdk_header": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct clang C subprocess printing every [cerrno.syn] value from the actual Darwin SDK errno.h"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_single_inheritance.py": {
+      "test_inheritance_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler -fsyntax-only subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_template_enums.py": {
+      "test_class_template_enum_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler -fsyntax-only subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_compile_time_class_partials.py": {
+      "test_compile_time_class_partial_same_original_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess on the identical source; the same test also executes the owned PCC image before invoking the selected oracle."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_concrete_template_id_bases.py": {
+      "test_concrete_template_id_base_same_original_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess on the identical source; the same test executes the owned PCC image before invoking the selected oracle."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_template_virtuals.py": {
+      "test_virtual_class_template_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler -fsyntax-only subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_class_template_bases.py": {
+      "test_class_template_base_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler -fsyntax-only subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_polymorphic_inheritance.py": {
+      "test_polymorphic_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler -fsyntax-only subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_declarators.py": {
+      "test_declarator_binding_matches_explicit_cpp17_type_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_default_member_initializer_execution.py": {
+      "test_default_member_initializer_originals_match_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_default_member_initializer_out_of_line_constructor_two_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_defaulted_destructors_execution.py": {
+      "test_defaulted_d1_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Same-original owned/native C++17 differential via tests.cpp.sizeof_execution.execute_row_pair"
+        ]
+      },
+      "test_defaulted_d1_placement_matches_real_new_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Same-original owned/native C++17 differential with real external <new> force-included via compile_reference_with_new"
+        ]
+      },
+      "test_deferred_defaulted_d1_originals_are_reference_valid": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 expected acceptance of unchanged deferred originals via syntax_reference"
+        ]
+      },
+      "test_invalid_defaulted_d1_originals_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 expected rejection of unchanged invalid originals via syntax_reference"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_destructor_execution.py": {
+      "test_complete_object_destructor_links_across_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_destructor_original_programs_match_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_original_unused_destructor_declarations_execute_with_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_do_while.py": {
+      "test_do_while_executes_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_enum_execution.py": {
+      "test_enum_exports_preserve_nominal_substitutions_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_enum_field_storage_alignment_observed_independently": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_enum_execution.compare_observer"
+        ]
+      },
+      "test_enum_small_and_wide_argument_abi_observed_by_owned_assembly": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_enum_execution.compare_observer"
+        ]
+      },
+      "test_nominal_enum_parameters_and_returns_across_independent_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_enum_semantics.py": {
+      "test_namespace_enum_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_extended_float_declarations.py": {
+      "test_extended_type_only_originals_match_real_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_original_extended_declaration_matches_real_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_fixed_arrays.py": {
+      "test_array_parameter_abi_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_array_pointer_mangle_and_row_stride_have_an_independent_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_fixed_arrays_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_preserved_trivial_record_array_original_executes_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_for_statements.py": {
+      "test_for_and_increment_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_function_declaration_contracts.py": {
+      "test_declaration_contract_originals_match_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_function_type_declarations.py": {
+      "test_callback_declaration_originals_link_against_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_grouped_names.py": {
+      "test_grouped_cpp_names_owned_execution_matches_explicit_cpp17_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_instantiation_registry.py": {
+      "test_shared_registry_cpp_execution_matches_explicit_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_integral_constant_initialization.py": {
+      "test_integral_constant_admission_executes_original_ast_against_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_language_linkage.py": {
+      "test_c_eight_argument_entry_is_observed_by_independent_amd64_assembly": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_c_linkage_executes_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_c_linkage_identity_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_member_functions.py": {
+      "test_method_exports_match_independent_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_pointer_member_calls_between_independent_cpp_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_pointer_method_this_and_stack_slots_observed_by_independent_assembly": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_pointer_receiver_original_source_executes_with_foreign_object_fixture": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_multilevel_pointers.py": {
+      "test_deep_pointer_rule_originals_match_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_original_formerly_rejected_source_matches_real_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_namespace_objects.py": {
+      "test_internal_objects_with_same_spelling_are_distinct_across_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_namespace_data_names_and_full_width_storage_have_an_independent_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_namespace_object_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_namespace_object_external_symbols_across_two_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_public_namespace_object_artifact_executes_without_external_build_tools": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_namespaces.py": {
+      "test_namespace_owned_execution_and_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_numpy_scalar_execution.py": {
+      "test_cpp_stream_observer_preserves_signed_and_full_width_bytes": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_numpy_scalar_all_half_patterns_owned_execution_and_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_object_enumerators.py": {
+      "test_object_enumerator_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_overload_execution.py": {
+      "test_cpp_overload_host_owned_matches_explicit_cpp17_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_owned_execution.py": {
+      "test_cpp_host_owned_matches_explicit_cpp17_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_placement_new.py": {
+      "test_placement_originals_execute_against_genuine_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.test_cpp_placement_new.compile_reference_with_new"
+        ]
+      },
+      "test_preserved_variadic_placement_original_is_ambiguous_in_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_real_new_header_original_is_valid_for_explicit_external_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.test_cpp_placement_new.compile_reference_with_new"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_platform_execution.py": {
+      "test_cpp_platform_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_pointer_execution.py": {
+      "test_cpp_pointer_mangled_exports_match_explicit_gpp17_assembly": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_cpp_pointer_owned_execution_matches_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_pointer_execution.execute_and_compare"
+        ]
+      },
+      "test_cpp_pointer_separate_translation_units_execute_with_const_signature_identity": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_pointer_execution.execute_and_compare"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_postfix_projection.py": {
+      "test_postfix_originals_match_same_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_projects.py": {
+      "test_cpp_tinyxml2_explicit_cpp17_reference_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected C++ compiler passed to compile_project_oracle on unchanged project closure"
+        ]
+      },
+      "test_cpp_tinyxml2_upstream_tests_explicit_cpp17_reference_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected C++ compiler passed to compile_project_oracle on unchanged project closure"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_public_driver_execution.py": {
+      "test_cpp_dependency_public_route_never_uses_system_cpp": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_public_cli_emits_stable_owned_cpp_object_and_executes": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_record_declarations.py": {
+      "test_original_record_declaration_matches_real_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_sizeof.py": {
+      "test_sizeof_invalid_original_reference_rejection": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_sizeof_public_full_width_raw_observer": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_sizeof_public_native_same_original_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_public_row_pair"
+        ]
+      },
+      "test_sizeof_same_original_native_and_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair"
+        ]
+      },
+      "test_sizeof_valid_member_gaps_original_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_static_member_execution.py": {
+      "test_nonstatic_body_can_call_static_without_forwarding_this": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_static_member_execution._execute_foreign_fixture"
+        ]
+      },
+      "test_static_abi_registers_and_stack_have_no_hidden_object": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_static_member_execution._execute_foreign_fixture"
+        ]
+      },
+      "test_static_mangled_exports_match_independent_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      },
+      "test_static_methods_link_across_independent_translation_units": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      },
+      "test_static_object_postfix_evaluates_once_before_arguments": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_static_member_execution._execute_foreign_fixture"
+        ]
+      },
+      "test_static_original_program_matches_explicit_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_stdint_header.py": {
+      "test_stdint_originals_execute_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 reference compiler subprocess"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_switch.py": {
+      "test_switch_executes_against_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_destructor_execution.py": {
+      "test_invalid_template_d1_original_is_rejected_by_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 negative reference compiler subprocess with -pedantic-errors and -fsyntax-only"
+        ]
+      },
+      "test_template_d1_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair, which calls tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_execution.py": {
+      "test_cpp_template_host_owned_matches_explicit_cpp17_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      },
+      "test_cpp_template_multi_tu_explicit_cpp17_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_global_allocation_expression_routing.py": {
+      "test_global_expression_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair for unused global-delete originals and qualified-type declaration control"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_copy_declaration_execution.py": {
+      "test_copy_declaration_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair for the exact original declaration and retained failure programs"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_scalar_array_member_execution.py": {
+      "test_invalid_scalar_array_member_originals_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the explicit C++17 syntax_reference subprocess for the unchanged invalid source"
+        ]
+      },
+      "test_remaining_scalar_array_member_gaps_are_cpp17_valid": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the explicit C++17 syntax_reference subprocess to distinguish valid unowned gaps"
+        ]
+      },
+      "test_scalar_array_member_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair, which calls compile_reference_cpp on unchanged translation units"
+        ]
+      },
+      "test_scalar_array_placement_originals_match_real_new_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls compile_reference_with_new using real external <new>; original translation-unit bytes match but include closures differ"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_array_bound_execution.py": {
+      "test_invalid_template_array_bound_reference_rejection": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 negative reference compiler subprocess with -pedantic-errors and -fsyntax-only; unused universally invalid primary is labeled IFNDR"
+        ]
+      },
+      "test_template_array_bound_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair, which calls tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_dependent_array_new_execution.py": {
+      "test_invalid_array_new_originals_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls explicit C++17 syntax_reference on concretely instantiated invalid array-new originals"
+        ]
+      },
+      "test_unowned_array_new_originals_remain_cpp17_valid": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls explicit C++17 syntax_reference on valid used allocations and unowned syntax forms; no allocation execution claim"
+        ]
+      },
+      "test_unused_array_new_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair on unchanged programs executing only unrelated supported members, never new[]"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_local_pointer_execution.py": {
+      "test_invalid_template_local_pointer_originals_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls explicit C++17 syntax_reference on unchanged concretely-instantiated invalid source"
+        ]
+      },
+      "test_remaining_template_local_pointer_gaps_are_cpp17_valid": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls explicit C++17 syntax_reference to retain valid unowned local/lifetime/allocation boundaries"
+        ]
+      },
+      "test_template_local_pointer_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair on unchanged original translation units"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_subscript_result_execution.py": {
+      "test_invalid_reference_subscript_original_is_rejected_by_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct C++17 negative reference compiler subprocess with -pedantic-errors and -fsyntax-only"
+        ]
+      },
+      "test_reference_subscript_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.sizeof_execution.execute_row_pair, which calls tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_void_execution.py": {
+      "test_cpp_void_effects_match_explicit_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "C++17 external reference via tests.cpp.owned_execution.compile_reference_cpp"
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_wchar_type.py": {
+      "test_wchar_originals_match_actual_cpp17_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.test_cpp_class_execution.execute_and_record"
+        ]
+      }
+    },
+    "tests/go/test_array_range.py": {
+      "test_official_go_receives_identical_original_array_range_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_array_range_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_arrays.py": {
+      "test_official_go_receives_identical_original_array_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_runtime_error_panics.py": {
+      "test_official_go_reports_the_same_status_and_panic_prefix": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_builtin_io.py": {
+      "test_complete_original_and_output_programs_match_full_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_builds_unsupported_builtin_originals_without_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_builtin_inputs": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_official_terminal_panic_keeps_full_implementation_specific_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_real_broken_stderr_matches_official_terminal_status": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_identical_retained_rune_fixture_matches_official_complete_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "The identical retained builtin_io_rune_frontier.go now has owned and official compilation/execution with full raw stdout/stderr/exit and binary/source identities; no reference execution is yet available."
+        ]
+      }
+    },
+    "tests/go/test_declarations.py": {
+      "test_official_go_receives_identical_complete_declarations_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_constant_inputs": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_official_go_rejects_same_nonterminating_empty_declaration_group": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_diagnostics.py": {
+      "test_same_complete_control_program_matches_official_raw_process_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_dot_imports.py": {
+      "test_official_go_rejects_identical_invalid_dot_import_graphs": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the explicit official Go compile_reference_packages_rejection helper with identical supplied source graphs"
+        ]
+      },
+      "test_same_dot_import_graphs_match_official_go": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the explicit official Go compile_reference_packages helper and compares original graph process streams"
+        ]
+      }
+    },
+    "tests/go/test_execution.py": {
+      "test_go_explicit_official_compiler_oracle_receives_identical_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_function_literal_syntax.py": {
+      "test_reference_accepts_the_same_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.go.darwin_execution.reference_rejection for each unchanged valid function-type or function-literal source; the selected development Go toolchain builds each package and must return zero. Owned parsing and explicit checker-gap tests remain separate."
+        ]
+      }
+    },
+    "tests/go/test_integer_range.py": {
+      "test_identical_integer_range_program_matches_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_integer_ranges": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_local_builtin_shadows.py": {
+      "test_identical_complete_shadow_program_has_owned_and_official_native_self_checks": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.go.owned_execution.compile_reference on the identical complete authored program; native owned and official-Go self-checks retain all original source bytes"
+        ]
+      },
+      "test_official_go_rejects_each_identical_invalid_shadow_use": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.go.owned_execution.compile_reference_rejection on exact malformed/invalid originals, requiring normal source-attributed exit1 rejection; tool/resource/unknown failures are not agreements"
+        ]
+      }
+    },
+    "tests/go/test_methods.py": {
+      "test_official_go_receives_identical_imported_method_project": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      },
+      "test_official_go_receives_identical_original_methods": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_method_declarations": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_nullable_pointers.py": {
+      "test_identical_graduated_frontiers_match_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_identical_imported_pointer_project_matches_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      },
+      "test_identical_invalid_pointer_parameter_sources_are_rejected_by_official_go": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_identical_nullable_pointer_program_matches_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_typechecks_identical_valid_unsupported_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_packages.py": {
+      "test_official_go_rejects_same_sibling_file_import_conflict": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages_rejection"
+        ]
+      },
+      "test_original_package_sources_match_the_official_go_oracle": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      }
+    },
+    "tests/go/test_pointer_array_range.py": {
+      "test_identical_pointer_array_originals_match_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_builds_identical_unsupported_range_frontiers_without_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_pointer_array_ranges": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_pointer_methods.py": {
+      "test_identical_imported_pointer_method_project_matches_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      },
+      "test_identical_pointer_method_originals_match_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_builds_identical_unsupported_receiver_frontiers_without_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_pointer_methods": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_pointers.py": {
+      "test_official_reference_executes_retained_nil_method_panic_frontier": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_reference_rejects_identical_invalid_pointer_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_original_review_invalid_sources_match_official_rejection": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_original_review_programs_match_official_raw_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_retained_original_pointer_order_diagnostic": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct official Go reference subprocess"
+        ]
+      },
+      "test_same_deterministic_pointer_program_matches_official_raw_process_streams": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_records.py": {
+      "test_official_go_receives_identical_imported_record_project": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      },
+      "test_official_go_receives_the_identical_original_record_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_the_same_nominal_type_or_literal_error": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_results.py": {
+      "test_official_go_receives_identical_complete_results_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_the_same_bare_return_shadow": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/go/test_string_tables.py": {
+      "test_official_go_checks_the_same_complete_table_file_and_authored_component_main": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_packages"
+        ]
+      }
+    },
+    "tests/go/test_strings.py": {
+      "test_official_go_checks_the_identical_complete_string_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_string_semantics": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_official_go_rejects_the_same_retained_invalid_separator_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_raw_and_interpreted_source_carriage_returns_keep_original_bytes": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      }
+    },
+    "tests/go/test_switches.py": {
+      "test_official_go_receives_identical_original_switch_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference"
+        ]
+      },
+      "test_official_go_rejects_identical_invalid_switch_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      },
+      "test_official_go_rejects_same_complete_retained_original_switch": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go external reference via tests.go.owned_execution.compile_reference_rejection"
+        ]
+      }
+    },
+    "tests/java/test_source_instance_blank_finals.py": {
+      "test_exact_blank_instance_final_originals_against_selected_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected actual JDK compiler/runtime through unchanged original constructor DA/DU sources and raw subprocess receipts; PCC managed object execution is not qualified"
+        ]
+      }
+    },
+    "tests/java/test_source_array_model.py": {
+      "test_exact_array_model_originals_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK compiler/runtime through recorded raw subprocesses"
+        ]
+      }
+    },
+    "tests/java/test_source_native_arrays.py": {
+      "test_native_array_originals_against_selected_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK compiler/runtime through recorded raw subprocesses; PCC native execution of managed arrays is UNRUN"
+        ]
+      }
+    },
+    "tests/java/test_source_zxing_reedsolomon_project.py": {
+      "test_original_reedsolomon_package_compiles_with_the_selected_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK javac --release 8 through a recorded raw subprocess on the unchanged originals; it never supplies or qualifies PCC output, and JUnit test execution stays UNRUN"
+        ]
+      }
+    },
+    "tests/java/test_source_labels.py": {
+      "test_exact_labeled_originals_jdk_raw_and_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK compiler/runtime through recorded raw subprocesses"
+        ]
+      }
+    },
+    "tests/java/test_source_construction_model.py": {
+      "test_same_creation_originals_have_independent_jdk_only_obligations": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls check_originals_reference on exact complete originals; only the selected JDK executes objects, and invalid inputs additionally require source-attributed compiler exit1 and case diagnostics"
+        ]
+      },
+      "test_exact_project_creation_inputs_match_independent_jdk_access_checks": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the selected actual JDK compiler module on unchanged supplied project units, verifies tool/source identities and source-attributed exit0/exit1 access results; no PCC allocation or external compiler fallback"
+        ]
+      }
+    },
+    "tests/java/test_source_named_reference_model.py": {
+      "test_same_named_reference_originals_have_independent_jdk_semantic_obligations": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the existing exact-original JDK semantic-model helper on complete nominal-reference positives and invalid originals; no PCC managed native execution is claimed"
+        ]
+      }
+    },
+    "tests/java/test_source_narrow_primitives.py": {
+      "test_exact_narrow_originals_match_jdk_raw_processes_and_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK compiler/runtime through recorded raw subprocesses"
+        ]
+      }
+    },
+    "tests/java/test_source_raw_reference.py": {
+      "test_original_sources_match_actual_native_and_jdk_stdout_stderr_exit": {
+        "activity": "external-reference",
+        "reason": [
+          "Selected JDK compiler/runtime through recorded raw subprocesses"
+        ]
+      }
+    },
+    "tests/java/test_source_string_model.py": {
+      "test_exact_string_content_originals_match_independent_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls the existing exact-original JDK model reference helper with a separate String-content observer; PCC checks partial source facts and never executes managed String objects"
+        ]
+      }
+    },
+    "tests/java/test_source_string_literals.py": {
+      "test_same_invalid_original_literals_are_rejected_by_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.java.test_source_unicode_escapes.compile_reference_batch with unchanged invalid literal originals; actual JDK rejection only"
+        ]
+      },
+      "test_same_valid_original_literals_match_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.java.test_source_unicode_escapes.compile_reference_batch with unchanged valid literal originals and executes their separate JDK observer; no PCC String runtime acceptance"
+        ]
+      }
+    },
+    "tests/rust/test_fallible_streaming_iterator_project.py": {
+      "test_actual_same_original_certification_then_pcc_object": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Actual check_rust_source on the complete unchanged upstream library is a prerequisite for strict PCC object emission."
+        ]
+      },
+      "test_original_package_self_checks_and_real_api_native_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Audited rustc compiles the complete unchanged upstream library and original cfg(test) checks, then links and runs the separately identified API consumer."
+        ]
+      }
+    },
+    "tests/rust/test_rust_aggregates.py": {
+      "test_development_only_rustc_aggregate_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_aggregate_program_cross_emits_arm64_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_upstream_meson_adder_is_unchanged_and_lowers_declared_foreign_calls": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      }
+    },
+    "tests/rust/test_rust_array_for.py": {
+      "test_actual_check_does_not_replace_owned_capability_and_panic_checks": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      },
+      "test_original_for_programs_have_actual_checked_full_width_native_pairs": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify",
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      },
+      "test_original_iterator_ownership_rejections_belong_to_actual_checker": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      }
+    },
+    "tests/rust/test_rust_arrays.py": {
+      "test_array_index_alias_invalidity_is_owned_by_actual_external_checker": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      },
+      "test_original_array_programs_have_actual_checked_full_width_native_pairs": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify",
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_call_inference.py": {
+      "test_original_inferred_call_program_arm64_macho_cross_only": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_original_inferred_call_program_full_width_owned_execution": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_original_inferred_call_program_rustc_typechecks": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_inferred_call_programs_match_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_local_let_lints.py": {
+      "test_reference_rustc_keeps_the_unannotated_sibling_warning": {
+        "activity": "external-reference",
+        "reason": [
+          "Compares the audited rustc diagnostics for the local suppression and unannotated control; ordinary parsing, semantic and native execution tests run without rustc."
+        ]
+      }
+    },
+    "tests/rust/test_rust_block_statement_cfg.py": {
+      "test_actual_rustc_statement_cfg_tail_removal_and_inactive_macro_frontiers": {
+        "activity": "external-reference",
+        "reason": [
+          "Runs an actual development rustc on unchanged cfg-statement inputs to check acceptance and E0308 tail boundaries; the independent owned cfg/compiler tests never use rustc."
+        ]
+      }
+    },
+    "tests/rust/test_rust_certified_lints.py": {
+      "test_actual_check_cannot_admit_other_lints_or_semantic_attributes": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify and pcc.frontends.rust.check_rust_source before asserting owned rejection of unsupported attributes"
+        ]
+      },
+      "test_actual_lint_errors_never_mint_a_token_or_reach_owned_lowering": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls pcc.frontends.rust.compile_rust_checked and its actual check_rust_source prerequisite; asserts rejected original lint semantics never reach owned lowering"
+        ]
+      },
+      "test_actual_lint_levels_preserve_order_metadata_and_exact_diagnostic_bytes": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify and pcc.frontends.rust.check_rust_source before owned parsing, object emission and exact diagnostic-byte retention"
+        ]
+      },
+      "test_lint_capability_rejects_changed_source_edition_options_and_diagnostic_bytes": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify and pcc.frontends.rust.check_rust_source before enforcing owned source/options/diagnostic identity guards"
+        ]
+      },
+      "test_unchanged_lint_program_has_owned_native_and_actual_rustc_reference_results": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls pcc.frontends.rust.check_rust_source, then owned compile/link/run and separate actual rustc reference processes via tests.rust.test_fallible_streaming_iterator_project.reference_process"
+        ]
+      },
+      "test_unchanged_project_retains_lint_before_the_next_source_boundary": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_fallible_streaming_iterator_project.certify_original and its actual check_rust_source prerequisite before owned syntax retention at the next unsupported boundary"
+        ]
+      }
+    },
+    "tests/rust/test_rust_cfg_attributes.py": {
+      "test_actual_closed_configuration_applies_or_omits_no_std_without_rewriting": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before owned cfg policy, original AST retention and object emission"
+        ]
+      },
+      "test_actual_nested_and_inactive_payloads_retain_the_original_metadata": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before owned nested/inactive cfg_attr policy"
+        ]
+      },
+      "test_actual_check_never_waives_unknown_active_attributes_or_target_configuration": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before asserting unsupported cfg contexts never reach owned lowering"
+        ]
+      },
+      "test_configuration_cannot_change_authenticated_source_edition_target_or_cfg": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before source/edition/target/cfg identity rejection controls"
+        ]
+      },
+      "test_unchanged_cfg_attr_program_executes_owned_and_actual_rustc_reference": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.test_unchanged_lint_program_has_owned_native_and_actual_rustc_reference_results with the unchanged cfg_attr program"
+        ]
+      }
+    },
+    "tests/rust/test_rust_cfg_items.py": {
+      "test_actual_conditional_extern_items_preserve_tokens_spans_and_name_effects": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before owned conditional-item parsing, registration and object emission"
+        ]
+      },
+      "test_actual_cfg_never_guesses_target_custom_or_short_circuited_context": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before asserting unowned configuration cannot enter lowering"
+        ]
+      },
+      "test_actual_conditional_items_keep_active_dependency_and_other_item_boundaries": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before asserting active dependencies and unsupported item families remain explicit boundaries"
+        ]
+      },
+      "test_actual_inline_module_retains_inactive_item_in_original_coordinate_space": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before unchanged-source inline-module conditional declaration retention"
+        ]
+      },
+      "test_actual_item_context_rejects_source_edition_target_and_cfg_changes": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.certify before source/edition/target/explicit-cfg mismatch controls"
+        ]
+      },
+      "test_unchanged_conditional_item_program_executes_owned_and_actual_reference": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_certified_lints.test_unchanged_lint_program_has_owned_native_and_actual_rustc_reference_results with the unchanged conditional-item program"
+        ]
+      }
+    },
+    "tests/rust/test_rust_certified_references.py": {
+      "test_actual_external_check_removes_partial_owned_loan_barrier": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      },
+      "test_borrow_invalid_original_is_rejected_in_external_phase": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      },
+      "test_certified_originals_have_full_width_owned_and_external_native_results": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify",
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      },
+      "test_successful_record_is_bound_to_exact_source_options_and_tool_metadata": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      },
+      "test_supported_transition_entry_checks_then_compiles_and_rejects_stale_evidence": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.check_rust_source",
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      }
+    },
+    "tests/rust/test_rust_data_outlives_bounds.py": {
+      "test_checked_program_runs_with_owned_compile_assemble_and_link": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls actual tests.rust.certification_support.certify_source for the unchanged PROGRAM and aarch64-apple-darwin target before run_owned_u64_function compiles, assembles, links and executes it through PCC. Conditional records preserve the original ordinary/integration lane, not optional certification; the actual check and Darwin prerequisites remain mandatory."
+        ]
+      },
+      "test_rustc_gives_the_same_verdicts_and_value": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls run_rustc_str_function, which builds the unchanged PROGRAM and observer with actual development rustc and executes the result, then directly invokes rustc --emit=metadata on six outlives-bound sources: four accepted and two rejected with E0261/E0637. This oracle does not certify the owned execution sibling."
+        ]
+      }
+    },
+    "tests/rust/test_rust_derives.py": {
+      "test_rustc_rejects_the_same_sources_with_the_recorded_codes": {
+        "activity": "external-reference",
+        "reason": [
+          "Invokes actual development rustc on every unchanged REJECTED derive source and requires a nonzero status with the recorded Rust diagnostic code. This reference verdict does not certify owned compilation or execution."
+        ]
+      },
+      "test_rustc_build_of_the_fixture_agrees": {
+        "activity": "external-reference",
+        "reason": [
+          "Builds the unchanged derives.rs fixture with actual development rustc through run_rustc_str_function and executes its observer, requiring exact derives agree output. The separate owned compile/assemble/link/run test stays in its original lane; this reference does not establish native pcc1 or whole-project acceptance."
+        ]
+      }
+    },
+    "tests/rust/test_rust_enum_rematch.py": {
+      "test_development_only_rustc_rejects_same_retained_enum_rematch": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      }
+    },
+    "tests/rust/test_rust_ffi.py": {
+      "test_development_only_rustc_checks_unchanged_ffi_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      },
+      "test_ffi_valid_source_shapes": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      },
+      "test_original_meson_rust_and_c_objects_link_and_execute_full_width": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      },
+      "test_original_meson_sources_cross_emit_macho_with_true_external_relocations": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      },
+      "test_shared_reference_program_cross_emits_arm64_macho": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      },
+      "test_shared_repr_c_reference_layout_copy_and_rebinding_execute_full_width": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      }
+    },
+    "tests/rust/test_rust_frontend.py": {
+      "test_development_only_rustc_checks_the_same_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      }
+    },
+    "tests/rust/test_rust_generic_data.py": {
+      "test_development_only_rustc_checks_identical_generic_data_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_generic_data_program_cross_emits_arm64_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_original_generic_data_program_runs_full_width_owned_native": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_generic_functions.py": {
+      "test_development_only_rustc_checks_identical_generic_function_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_generic_function_program_cross_emits_arm64_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_original_generic_function_program_runs_full_width_owned_native": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_method_generics.py": {
+      "test_actual_checker_rejects_original_generic_method_move_before_ir": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      },
+      "test_original_u16_result_context_is_valid_rust_but_owned_capability_gap": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      },
+      "test_reference_method_cross_object_requires_matching_target_check": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_unchanged_method_generic_originals_match_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_method_reference.py": {
+      "test_unchanged_inherent_programs_match_actual_rustc_native_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      }
+    },
+    "tests/rust/test_rust_methods.py": {
+      "test_development_only_rustc_checks_original_inherent_source": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_inherent_program_cross_emits_arm64_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_original_inherent_program_has_full_width_owned_native_result": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_patterns.py": {
+      "test_development_only_rustc_checks_match_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_match_original_source_cross_emits_darwin": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_original_match_fixture_full_width_owned_execution": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      }
+    },
+    "tests/rust/test_rust_payload_control.py": {
+      "test_constructor_return_original_program_cross_emits_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_constructor_return_skips_later_operands_in_complete_original_program": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution"
+        ]
+      },
+      "test_development_only_rustc_checks_original_constructor_return_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      }
+    },
+    "tests/rust/test_rust_payloads.py": {
+      "test_development_only_rustc_checks_original_payload_program": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_payload_program_cross_macho": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite"
+        ]
+      },
+      "test_original_payload_program_full_width_native": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_reference_admission.py": {
+      "test_actual_checker_rejects_unchanged_noncopy_move_before_reference_lowering": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      },
+      "test_actual_minted_token_cannot_change_target_or_overflow_options": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      },
+      "test_checked_legacy_readonly_originals_bypass_partial_move_admission": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      }
+    },
+    "tests/rust/test_rust_result_context.py": {
+      "test_reference_context_cross_object_requires_matching_target_check": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_unchanged_result_context_originals_match_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_shared_loans.py": {
+      "test_exact_original_parameter_rebinding_is_rejected_by_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      },
+      "test_original_conflicting_loans_are_rejected_by_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Direct actual rustc subprocess"
+        ]
+      },
+      "test_original_shared_loan_program_arm64_macho_cross_only": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_original_shared_loan_program_full_width_owned_execution": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_patterns.test_original_match_fixture_full_width_owned_execution",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_original_shared_loan_program_rustc_typechecks": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_frontend.test_development_only_rustc_checks_the_same_source"
+        ]
+      },
+      "test_original_shared_loan_programs_match_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_statement_boundary.py": {
+      "test_value_forms_have_actual_same_input_external_check_and_owned_object": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_certified_references.certify"
+        ]
+      }
+    },
+    "tests/rust/test_rust_target_sized_integers.py": {
+      "test_original_target_sized_program_has_actual_full_width_native_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/rust/test_rust_trait_bound_arguments.py": {
+      "test_rustc_gives_the_same_verdicts": {
+        "activity": "external-reference",
+        "reason": [
+          "Invokes actual development rustc with --emit=metadata on five unchanged trait-bound argument sources. Requires successful compilation for three accepted forms and nonzero status with the expected diagnostic for two rejected argument orders. This oracle does not certify owned compilation or native execution."
+        ]
+      }
+    },
+    "tests/rust/test_rust_targets.py": {
+      "test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite": {
+        "activity": "mandatory-same-input-when-required",
+        "conditional": true,
+        "reason": [
+          "Mandatory same-input Rust certifier via tests.rust.certification_support.certify_source"
+        ]
+      }
+    },
+    "tests/rust/test_rust_use_resolution.py": {
+      "test_actual_same_input_check_precedes_owned_import_lowering": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on each unchanged import original before owned compilation/object emission; reference input never uses a caller flag as certification"
+        ]
+      },
+      "test_original_project_keeps_both_use_items_before_the_next_parser_gap": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls actual check_rust_source with edition2015 on the complete unchanged original project before retaining both use ASTs and asserting the next unsupported parser boundary; never a project acceptance waiver"
+        ]
+      },
+      "test_unchanged_use_originals_match_actual_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution for the unchanged import fixtures; referenced input retains actual whole-source checking"
+        ]
+      },
+      "test_actual_rustc_rejects_the_exact_invalid_use_originals": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Calls actual compile_rust_checked on each exact invalid import original; only real rustc rejection is accepted before owned lowering"
+        ]
+      },
+      "test_actual_same_input_edition_check_is_not_replaced_by_a_resolution_guess": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls actual check_rust_source separately in each explicit2015/2018/2021/2024 source/options context before owned import lowering; namespace unit expectations are not a substitute for certification"
+        ]
+      },
+      "test_actual_valid_primitive_type_shadows_retain_the_owned_scope_gap": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls real certify_source on each well-typed primitive-shadowing record/module/crate/enum/dual-namespace/chain and language-prelude target original; owned lowering must retain the explicit scoped-primitive capability gap"
+        ]
+      },
+      "test_actual_value_alias_keeps_the_canonical_marker_type_namespace": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "conditional": true,
+        "reason": [
+          "Calls actual certify_source before owned object emission for value-only Copy/Sized/core aliases alongside canonical type-namespace marker bounds; no imported type is relabeled as a canonical marker"
+        ]
+      }
+    },
+    "tests/rust/test_rust_traits.py": {
+      "test_actual_rustc_rejects_exact_invalid_trait_originals_before_owned_ir": {
+        "activity": "mandatory-same-input-certification",
+        "reason": [
+          "Mandatory same-input Rust certifier via pcc.frontends.rust.compile_rust_checked"
+        ]
+      },
+      "test_reference_trait_cross_object_requires_actual_target_check": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_targets.test_original_scalar_programs_cross_emit_arm64_macho_without_source_rewrite",
+          "Reviewed reference-bearing or mixed parameter originals; actual target-bound certification remains mandatory"
+        ]
+      },
+      "test_unchanged_static_trait_originals_match_actual_native_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_method_reference.test_unchanged_inherent_programs_match_actual_rustc_native_execution"
+        ]
+      }
+    },
+    "tests/go/test_interface_methods.py": {
+      "test_exact_dynamic_contract_has_official_reference_only_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go executes the exact complete dynamic-interface original; PCC retains its explicit capability boundary and receives no runtime qualification."
+        ]
+      }
+    },
+    "tests/go/test_interface_source.py": {
+      "test_identical_declaration_original_has_real_reference_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go compiles and executes exact complete declaration/nil-only and named-signature-anchor originals, compared with owned native raw process results."
+        ]
+      },
+      "test_original_package_declarations_have_reference_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go executes the exact import-path-owned declaration graph, compared with its owned native program."
+        ]
+      },
+      "test_qualified_generic_embedding_has_reference_only_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go executes unchanged qualified generic-interface originals that PCC explicitly leaves unimplemented."
+        ]
+      },
+      "test_preserved_valid_frontiers_have_reference_only_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go executes the preserved valid generic-signature original that PCC leaves explicitly unimplemented. The exact formerly misclassified anonymous-interface original is separately required to have a normal source rejection."
+        ]
+      },
+      "test_invalid_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go observes exact invalid originals through the source-attributed rc1/no-binary rejection protocol, retaining raw diagnostics."
+        ]
+      },
+      "test_corrected_empty_declaration_runtime_original_is_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Official Go builds the exact corrected complete any-variable source; owned interface storage stays explicitly unsupported. No external compiler is a production fallback."
+        ]
+      },
+      "test_identical_anonymous_cycle_originals_have_official_source_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Checks the exact previously misclassified recursive-anonymous fixture and unchanged authored cycle forms against actual official Go normal source-attributed rc1/no-binary rejection. Original source bytes are preserved; canonical named-signature controls remain separate complete native/reference programs."
+        ]
+      }
+    },
+    "tests/go/test_labels.py": {
+      "test_identical_complete_and_scope_originals_match_official_raw_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses the complete unchanged pinned official Go label.go and identical authored originals with the selected official Go toolchain. Retains raw stdout/stderr/exit and binary/source identities, normal attributed compiler rejections and reference-only storage boundaries. No external compiler is a production owner; execution is UNRUN."
+        ]
+      },
+      "test_identical_invalid_label_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses the complete unchanged pinned official Go label.go and identical authored originals with the selected official Go toolchain. Retains raw stdout/stderr/exit and binary/source identities, normal attributed compiler rejections and reference-only storage boundaries. No external compiler is a production owner; execution is UNRUN."
+        ]
+      },
+      "test_reentered_address_original_is_reference_only_not_pcc_admission": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses the complete unchanged pinned official Go label.go and identical authored originals with the selected official Go toolchain. Retains raw stdout/stderr/exit and binary/source identities, normal attributed compiler rejections and reference-only storage boundaries. No external compiler is a production owner; execution is UNRUN."
+        ]
+      }
+    },
+    "tests/go/test_struct_tags.py": {
+      "test_identical_complete_and_former_originals_match_official_raw_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses original complete Go sources with the selected official Go toolchain; compares exact raw process results where PCC is admitted, records source-attributed invalid-source rejections, and labels valid storage/pointer frontiers reference-only. No external compiler is a production owner and all execution is CI-only UNRUN."
+        ]
+      },
+      "test_identical_package_graph_matches_official_raw_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses original complete Go sources with the selected official Go toolchain; compares exact raw process results where PCC is admitted, records source-attributed invalid-source rejections, and labels valid storage/pointer frontiers reference-only. No external compiler is a production owner and all execution is CI-only UNRUN."
+        ]
+      },
+      "test_identical_distinct_tag_spellings_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses original complete Go sources with the selected official Go toolchain; compares exact raw process results where PCC is admitted, records source-attributed invalid-source rejections, and labels valid storage/pointer frontiers reference-only. No external compiler is a production owner and all execution is CI-only UNRUN."
+        ]
+      },
+      "test_identical_invalid_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses original complete Go sources with the selected official Go toolchain; compares exact raw process results where PCC is admitted, records source-attributed invalid-source rejections, and labels valid storage/pointer frontiers reference-only. No external compiler is a production owner and all execution is CI-only UNRUN."
+        ]
+      },
+      "test_valid_storage_frontiers_have_official_reference_only_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses original complete Go sources with the selected official Go toolchain; compares exact raw process results where PCC is admitted, records source-attributed invalid-source rejections, and labels valid storage/pointer frontiers reference-only. No external compiler is a production owner and all execution is CI-only UNRUN."
+        ]
+      }
+    },
+    "tests/go/test_rune_literals.py": {
+      "test_identical_complete_rune_originals_match_official_raw_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses complete unchanged Go character-literal originals and identical authored sources with the selected official Go toolchain. Raw stdout/stderr/exit, source/binary identities and source-attributed rejections are retained. Missing original os sources remain a PCC boundary rather than a stub. No external compiler is a production owner."
+        ]
+      },
+      "test_identical_invalid_rune_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses complete unchanged Go character-literal originals and identical authored sources with the selected official Go toolchain. Raw stdout/stderr/exit, source/binary identities and source-attributed rejections are retained. Missing original os sources remain a PCC boundary rather than a stub. No external compiler is a production owner."
+        ]
+      },
+      "test_complete_official_character_literals_remain_reference_only_without_os_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses complete unchanged Go character-literal originals and identical authored sources with the selected official Go toolchain. Raw stdout/stderr/exit, source/binary identities and source-attributed rejections are retained. Missing original os sources remain a PCC boundary rather than a stub. No external compiler is a production owner."
+        ]
+      },
+      "test_complete_official_invalid_unicode_has_same_input_rejection": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses complete unchanged Go character-literal originals and identical authored sources with the selected official Go toolchain. Raw stdout/stderr/exit, source/binary identities and source-attributed rejections are retained. Missing original os sources remain a PCC boundary rather than a stub. No external compiler is a production owner."
+        ]
+      }
+    },
+    "tests/go/test_minmax.py": {
+      "test_identical_complete_and_graduated_originals_match_official_raw_execution": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged official Go min/shift inputs and identical authored programs retain source identities, raw process streams/status and compiler/binary receipts. The original package-p blank function stays uncallable; its extra main is an explicit authored package companion. The fmt-dependent original remains reference-only, with no production external compiler or stub. All execution is UNRUN."
+        ]
+      },
+      "test_identical_upstream_package_graph_has_official_source_and_raw_process_evidence": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged official Go min/shift inputs and identical authored programs retain source identities, raw process streams/status and compiler/binary receipts. The original package-p blank function stays uncallable; its extra main is an explicit authored package companion. The fmt-dependent original remains reference-only, with no production external compiler or stub. All execution is UNRUN."
+        ]
+      },
+      "test_identical_invalid_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged official Go min/shift inputs and identical authored programs retain source identities, raw process streams/status and compiler/binary receipts. The original package-p blank function stays uncallable; its extra main is an explicit authored package companion. The fmt-dependent original remains reference-only, with no production external compiler or stub. All execution is UNRUN."
+        ]
+      },
+      "test_complete_fmt_original_has_reference_only_execution_without_pcc_stub": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged official Go min/shift inputs and identical authored programs retain source identities, raw process streams/status and compiler/binary receipts. The original package-p blank function stays uncallable; its extra main is an explicit authored package companion. The fmt-dependent original remains reference-only, with no production external compiler or stub. All execution is UNRUN."
+        ]
+      }
+    },
+    "tests/go/test_blank_types.py": {
+      "test_identical_complete_and_graduated_originals_match_official_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged issue8079 with an explicit authored package companion, identical authored blank-type programs, and original invalid-source/package graphs retain source/compiler/binary identities and raw process streams/status. Existing storage frontiers remain reference-only. No compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_import_graphs_and_official_package_keep_raw_process_evidence": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged issue8079 with an explicit authored package companion, identical authored blank-type programs, and original invalid-source/package graphs retain source/compiler/binary identities and raw process streams/status. Existing storage frontiers remain reference-only. No compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_invalid_type_originals_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged issue8079 with an explicit authored package companion, identical authored blank-type programs, and original invalid-source/package graphs retain source/compiler/binary identities and raw process streams/status. Existing storage frontiers remain reference-only. No compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_invalid_import_graphs_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged issue8079 with an explicit authored package companion, identical authored blank-type programs, and original invalid-source/package graphs retain source/compiler/binary identities and raw process streams/status. Existing storage frontiers remain reference-only. No compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_valid_storage_frontiers_remain_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Complete unchanged issue8079 with an explicit authored package companion, identical authored blank-type programs, and original invalid-source/package graphs retain source/compiler/binary identities and raw process streams/status. Existing storage frontiers remain reference-only. No compiler is a production fallback. All execution is UNRUN."
+        ]
+      }
+    },
+    "tests/go/test_blank_imports.py": {
+      "test_identical_complete_blank_import_graphs_match_official_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_invalid_blank_dependencies_have_attributed_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_actual_initialization_frontiers_remain_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_inert_and_one_name_directives_match_official_processes": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_malformed_linkname_arity_has_official_source_rejection": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_misplaced_directives_have_official_source_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      },
+      "test_identical_noninitial_bom_originals_have_official_source_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Identical complete authored source graphs, exact former blank-import inputs, ordinary invalid source, initial/noninitial BOM and inert/malformed/misplaced directive originals retain source/compiler/binary identities and raw process streams/status. Graduated static initialization and valid one-name linkname programs compare owned and official executions; remaining dynamic initialization stays reference-only. No external compiler is a production fallback. All execution is UNRUN."
+        ]
+      }
+    },
+    "tests/go/test_record_arrays.py": {
+      "test_identical_record_array_programs_match_official": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles unchanged complete record-array programs using the explicitly selected official Go toolchain, comparing raw owned/reference processes or requiring source-attributed compiler rejection. Full math/bits and native pcc1 are not established."
+        ]
+      },
+      "test_identical_invalid_record_arrays_have_official_rejections": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles unchanged complete record-array programs using the explicitly selected official Go toolchain, comparing raw owned/reference processes or requiring source-attributed compiler rejection. Full math/bits and native pcc1 are not established."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_explicit_inline_members_execution.py": {
+      "test_explicit_inline_member_originals_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses execute_row_pair on unchanged full translation units, preserving owned artifacts and actual C++17 reference (PCC_CPP_ORACLE) process observations."
+        ]
+      },
+      "test_invalid_explicit_inline_members_are_rejected_by_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
+        ]
+      },
+      "test_deferred_explicit_inline_members_are_valid_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference for unchanged valid sources outside this bounded inline-member definition slice."
+        ]
+      },
+      "test_public_explicit_inline_preserves_receiver_order": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses execute_public_row_pair for actual owned public O0/O2 and separate C++17 reference (PCC_CPP_ORACLE) receiver-before-argument observations."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_dependent_call_adl_execution.py": {
+      "test_dependent_calls_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses execute_row_pair on unchanged full translation units, preserving owned artifacts and actual C++17 reference (PCC_CPP_ORACLE) process observations."
+        ]
+      },
+      "test_invalid_dependent_calls_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
+        ]
+      },
+      "test_deferred_dependent_calls_remain_valid_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference for unchanged valid sources outside this bounded dependent-call slice."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_virtual_functions_execution.py": {
+      "test_virtual_functions_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses execute_row_pair on unchanged full translation units, preserving owned artifacts and actual C++17 reference (PCC_CPP_ORACLE) process observations."
+        ]
+      },
+      "test_invalid_virtual_functions_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
+        ]
+      },
+      "test_deferred_virtual_functions_remain_valid_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference for unchanged valid sources outside this bounded virtual-function slice."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_template_id_static_calls_execution.py": {
+      "test_template_id_static_calls_match_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses execute_row_pair on unchanged full translation units, preserving owned artifacts and actual C++17 reference (PCC_CPP_ORACLE) process observations."
+        ]
+      },
+      "test_invalid_template_id_members_fail_reference": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
+        ]
+      },
+      "test_deferred_template_id_members_remain_valid_cpp17": {
+        "activity": "external-reference",
+        "reason": [
+          "Uses syntax_reference for unchanged valid sources outside this bounded template-id call slice."
+        ]
+      }
+    },
+    "tests/rust/test_rust_try_operator.py": {
+      "test_actual_rustc_accepts_question_mark_originals_with_explicit_owned_gap": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on unchanged question-mark originals; the owned compilation of each certified source keeps an explicit core Try/Result/Option gap."
+        ]
+      },
+      "test_actual_rustc_rejects_non_try_question_mark_operands": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_supertraits.test_genuine_rustc_rejects_the_same_invalid_obligations on unchanged non-Try operand originals; requires actual source-attributed rustc rejection."
+        ]
+      }
+    },
+    "tests/rust/test_rust_closure_syntax.py": {
+      "test_actual_rustc_accepts_closure_family_originals_with_explicit_owned_gap": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on unchanged Fn-family bound, closure and prelude-pattern originals; the owned compilation of each certified source keeps an explicit closure-trait, closure or core Option/Result gap."
+        ]
+      },
+      "test_actual_rustc_rejects_invalid_closure_family_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_supertraits.test_genuine_rustc_rejects_the_same_invalid_obligations on unchanged invalid parenthesized-bound and unqualified-pattern originals; requires actual source-attributed rustc rejection (E0658, E0531)."
+        ]
+      }
+    },
+    "tests/rust/test_rust_range_iteration.py": {
+      "test_actual_native_range_originals_match_rustc": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.test_rust_standard_markers.test_actual_native_marker_originals_match_rustc for the five unchanged integer range programs; each is certified before owned compilation and compared with the actual rustc native result"
+        ]
+      },
+      "test_actual_rustc_rejects_exact_invalid_range_originals": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_supertraits.test_genuine_rustc_rejects_the_same_invalid_obligations on unchanged invalid range originals; requires actual source-attributed rustc rejection (E0308, E0277, E0425, E0382)"
+        ]
+      }
+    },
+    "tests/rust/test_rust_self_sized_predicates.py": {
+      "test_actual_same_input_check_precedes_owned_object": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on each unchanged Self: Sized program before its owned object compilation."
+        ]
+      },
+      "test_valid_self_predicate_gaps_remain_certified_gaps": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Calls tests.rust.certification_support.certify_source on valid unsupported Self predicate originals; the owned compilation of each certified source keeps its explicit gap."
+        ]
+      },
+      "test_actual_native_self_sized_originals_match_rustc": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_standard_markers.test_actual_native_marker_originals_match_rustc on the unchanged Self: Sized programs; requires actual rustc and system-linker native execution."
+        ]
+      },
+      "test_actual_rustc_rejects_unproven_self_sized_calls": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.rust.test_rust_supertraits.test_genuine_rustc_rejects_the_same_invalid_obligations on an unproven Self: Sized call; requires actual source-attributed rustc rejection."
+        ]
+      }
+    },
+    "tests/python/test_pcc_json_whole_string_paths.py": {
+      "test_native_json_whole_string_paths_match_cpython": {
+        "activity": "mandatory-same-input-certification-and-owned-contract",
+        "reason": [
+          "Runs the identical JSON string corpus in actual CPython and self-backed native code on five collectors. Compares exact UTF-8 hex output and decoded codepoints, including host-generated canonical backspace/form-feed JSON inputs. This mixed comparison does not establish Stage2 or fixed-point execution."
+        ]
+      }
+    },
+    "tests/java/test_source_static_initializers.py": {
+      "test_static_initializer_originals_against_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls check_originals_reference on unchanged static-initializer originals. The selected development JDK compiles and executes positive sources and rejects invalid sources through ArrayModelReference. This optional oracle does not certify owned compilation or execute the PCC runtime."
+        ]
+      }
+    },
+    "tests/go/test_defer_statements.py": {
+      "test_reference_accepts_and_rejects_the_same_sources": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls reference_rejection on unchanged valid and invalid defer originals, invoking the selected development Go toolchain build command and checking compiler outcomes and diagnostics. This optional oracle does not execute binaries or provide an owned production fallback."
+        ]
+      }
+    },
+    "tests/java/test_source_grouped_current_receiver.py": {
+      "test_complete_grouped_receiver_program_executes_on_selected_jdk_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls check_originals_reference on unchanged grouped-this source and a separate observer. Only the selected JDK executes the class and reports language rejections; this is not PCC native object execution."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_cmath_header.py": {
+      "test_cmath_unmodified_program_against_actual_cpp17_system_headers": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles the unchanged twelve-function input with the C++17 system headers and explicit reference compiler. The separate owned-archive test does not call this oracle."
+        ]
+      }
+    },
+    "tests/java/test_source_managed_reference_runtime.py": {
+      "test_unchanged_managed_reference_originals_in_selected_jdk": {
+        "activity": "external-reference",
+        "reason": [
+          "Runs the explicitly selected JDK compiler and runtime on the unchanged managed-call sources with separate observers. Native ABI and root restoration are independent PCC-only checks."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_complex_header.py": {
+      "test_scalar_complex_originals_match_separate_system_cxx17": {
+        "activity": "external-reference",
+        "reason": [
+          "Compiles the identical pair of source files with the selected C++17 system compiler/headers. The independent PCC object/link test forbids external processes during compilation."
+        ]
+      }
+    }
+  },
+  "method": "AST/source-reviewed direct reference calls and helper edges; no test bodies or imports executed. Function registry is classification only, never a prerequisite waiver or certification token. Unknown functions remain selected in ordinary/integration.",
+  "schema": 1
+}

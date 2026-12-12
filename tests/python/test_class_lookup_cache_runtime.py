@@ -7,7 +7,6 @@ import textwrap
 from pathlib import Path
 
 
-from tests.runtime_build_cache import cached_threaded_pcc_python_runtime
 
 
 REPO = Path(__file__).absolute().parents[2]
@@ -50,7 +49,7 @@ def _compile_and_run(
     )
 
 
-def test_class_lookup_uses_relocation_safe_linear_walk() -> None:
+def test_class_lookup_matches_method_name_on_mro_walk() -> None:
     internal_header = (RUNTIME / "src" / "py_internal.h").read_text(
         encoding="utf-8"
     )
@@ -58,9 +57,6 @@ def test_class_lookup_uses_relocation_safe_linear_walk() -> None:
     substrate_source = (RUNTIME / "py" / "py_substrate.py").read_text(
         encoding="utf-8"
     )
-    py_gc_source = (
-        RUNTIME / "py" / "freestanding_gc_relocation_copy.py"
-    ).read_text(encoding="utf-8")
     normalized_header = " ".join(internal_header.replace("*", " ").split())
 
     assert "_class_lookup_cache_block" not in py_source
@@ -71,9 +67,7 @@ def test_class_lookup_uses_relocation_safe_linear_walk() -> None:
     assert "stored_hash == name_hash" in py_source
     assert "_strs_eq(m_name, name) != 0" in py_source
     assert "pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))" in py_source
-    assert "pcc_gc_note_relocation_read(load_ptr(method_slot, 0))" in py_source
-    assert "if tag == PY_TYPE_CLASS:" in py_gc_source
-    assert 'global_addr("py_class_attr_cache_epoch")' in py_gc_source
+    assert "func = load_ptr(method_slot, 0)" in py_source
     assert "must remain immutable" in normalized_header
     assert "must not race with lookup" in normalized_header
 
@@ -91,7 +85,7 @@ def test_class_lookup_preserves_shadowing_and_delete_epoch(
         static const char run_name[] = "run";
 
         int main(void) {
-            if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
             PyClassObject *base = py_class_new("Base", NULL, 0, NULL, 0);
             if (base == NULL) return 2;
             PyClassObject *bases[1] = {base};
@@ -139,7 +133,7 @@ def test_class_lookup_preserves_shadowing_and_delete_epoch(
             return 0;
         }
         '''
-    for backend in range(5):
+    for backend in (0,):
         backend_source = source.replace("CACHE_BACKEND", str(backend))
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),
@@ -167,7 +161,7 @@ def test_exposing_mutable_class_attrs_invalidates_field_cache_epoch(
         extern int32_t py_class_attr_cache_epoch;
 
         int main(void) {
-            if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
             PyClassObject *cls = py_class_new("Mutable", NULL, 0, NULL, 0);
             if (cls == NULL) return 2;
             int32_t before = __atomic_load_n(
@@ -190,7 +184,7 @@ def test_exposing_mutable_class_attrs_invalidates_field_cache_epoch(
             return 0;
         }
     '''
-    for backend in range(5):
+    for backend in (0,):
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),
         ):
@@ -215,7 +209,7 @@ def test_instance_field_cache_reloads_values_after_class_dict_exposure(
         extern int32_t py_class_attr_cache_epoch;
 
         int main(void) {
-            if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
             const char *fields[] = {"value"};
             PyClassObject *cls = py_class_new("Item", NULL, 0, fields, 1);
             if (cls == NULL) return 2;
@@ -245,7 +239,7 @@ def test_instance_field_cache_reloads_values_after_class_dict_exposure(
             return 0;
         }
     '''
-    for backend in range(5):
+    for backend in (0,):
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),
         ):
@@ -267,7 +261,7 @@ def test_user_instance_getattr_keeps_field_and_class_attrs(
         #include "py_internal.h"
 
         int main(void) {
-            if (pcc_gc_set_backend(CACHE_BACKEND) != 0) return 1;
+
             const char *fields[] = {"value"};
             PyClassObject *cls = py_class_new("Item", NULL, 0, fields, 1);
             if (cls == NULL) return 2;
@@ -294,7 +288,7 @@ def test_user_instance_getattr_keeps_field_and_class_attrs(
             return 0;
         }
     '''
-    for backend in range(5):
+    for backend in (0,):
         for runtime_name, archive in (
             ("pcc_py", pcc_runtime_archive),
         ):
@@ -309,137 +303,10 @@ def test_user_instance_getattr_keeps_field_and_class_attrs(
             )
 
 
-def test_class_lookup_reloads_relocated_method_and_class(
-    tmp_path: Path,
-    pcc_runtime_archive: Path,
-) -> None:
-    source = r'''
-        #include "py_internal.h"
-        #include <stdint.h>
-        #include <stdlib.h>
-
-        extern int32_t py_class_attr_cache_epoch;
-
-        static int force_minor_refill(void) {
-            int64_t before = pcc_gc_telemetry(PCC_GC_COUNTER_MINOR_COLLECTIONS);
-            for (int i = 0; i < 64; i++) {
-                PyObject *filler = py_str_new("filler", 6);
-                if (filler == NULL) return 0;
-                pcc_gc_release(filler);
-            }
-            return pcc_gc_telemetry(PCC_GC_COUNTER_MINOR_COLLECTIONS) > before;
-        }
-
-        int main(void) {
-            if (pcc_gc_set_backend(RELOC_BACKEND) != 0) return 1;
-            PyObject *class_root = NULL;
-            pcc_gc_scheduler_root_register(&class_root);
-
-            PyClassObject *cls = py_class_new("Reloc", NULL, 0, NULL, 0);
-            if (cls == NULL) return 2;
-            pcc_gc_store_root(&class_root, (PyObject *)cls);
-
-            if (RELOC_BACKEND == PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) {
-                if (!force_minor_refill()) return 3;
-            }
-            cls = (PyClassObject *)pcc_gc_load_ptr(NULL, &class_root);
-            if (cls == NULL) return 5;
-            if (RELOC_BACKEND == PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) {
-                if ((cls->h.flags & PY_FLAG_GC_OLD) == 0 ||
-                    (cls->h.flags & PY_FLAG_GC_YOUNG) != 0 ||
-                    (cls->h.flags & PY_FLAG_GC_MINOR_ARENA) == 0) return 17;
-                pcc_gc_pin((PyObject *)cls);
-            }
-
-            PyObject *method = NULL;
-            static const char run_name[] = "run";
-            if (RELOC_BACKEND == PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) {
-                method = py_str_new("method", 6);
-            } else {
-                method = py_list_new(0);
-            }
-            if (method == NULL) return 6;
-            py_class_add_method(cls, run_name, method);
-            if (py_class_lookup(cls, run_name) != method) return 7;
-            PyObject *old_method = method;
-
-            if (RELOC_BACKEND == PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) {
-                if (!force_minor_refill()) return 8;
-            } else {
-                pcc_gc_reset_relocation_set();
-                if (pcc_gc_select_relocation_set(65536) <= 0) return 9;
-                if (pcc_gc_relocation_set_contains(old_method) != 1) return 9;
-                if (pcc_gc_relocation_set_contains((PyObject *)cls) != 1) {
-                    return 9;
-                }
-                PyObject *moved_method = pcc_gc_relocate_copy(
-                    old_method, (int64_t)sizeof(PyListObject)
-                );
-                if (moved_method == NULL) return 9;
-                pcc_gc_release(moved_method);
-            }
-            PyObject *forwarded = pcc_gc_note_relocation_read(old_method);
-            if (forwarded == NULL || forwarded == old_method) return 10;
-            if (py_class_lookup(cls, run_name) != forwarded) return 11;
-            if (cls->methods[0].func != forwarded) return 12;
-
-            if (RELOC_BACKEND == PCC_GC_KIND_COLORED_RELOCATING) {
-                int32_t before_class_move = __atomic_load_n(
-                    &py_class_attr_cache_epoch, __ATOMIC_ACQUIRE
-                );
-                PyClassObject *old_cls = cls;
-                PyObject *moved_cls = pcc_gc_relocate_copy(
-                    (PyObject *)old_cls, (int64_t)sizeof(PyClassObject)
-                );
-                if (moved_cls == NULL) return 13;
-                pcc_gc_release(moved_cls);
-                cls = (PyClassObject *)pcc_gc_load_ptr(NULL, &class_root);
-                if (cls == NULL || cls == old_cls) return 14;
-                int32_t after_class_move = __atomic_load_n(
-                    &py_class_attr_cache_epoch, __ATOMIC_ACQUIRE
-                );
-                if (after_class_move == before_class_move) return 15;
-                if (py_class_lookup(cls, run_name) != forwarded) return 16;
-            }
-
-            if (RELOC_BACKEND == PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR) {
-                pcc_gc_unpin((PyObject *)cls);
-            }
-            pcc_gc_store_root(&class_root, NULL);
-            pcc_gc_scheduler_root_unregister(&class_root);
-            pcc_gc_release(forwarded);
-            pcc_gc_release((PyObject *)cls);
-            return 0;
-        }
-        '''
-    env = os.environ.copy()
-    env.update(
-        {
-            "PCC_GC_MINOR_HEAP_SIZE": "256",
-            "PCC_GC_MINOR_ALLOC_MAX": "128",
-        }
-    )
-    for backend in (3, 4):
-        backend_source = source.replace("RELOC_BACKEND", str(backend))
-        for runtime_name, archive in (
-            ("pcc_py", pcc_runtime_archive),
-        ):
-            result = _compile_and_run(
-                tmp_path,
-                f"class_lookup_relocation_backend{backend}_{runtime_name}",
-                backend_source,
-                archive,
-                env=env,
-            )
-            assert result.returncode == 0, (
-                f"backend={backend} runtime={runtime_name}: "
-                + result.stdout
-                + result.stderr
-            )
 
 
 def test_class_lookup_concurrent_reads_are_stable_for_immutable_classes(
-    tmp_path: Path,
+    tmp_path: Path, threaded_pcc_runtime_archive: Path,
 ) -> None:
     source = r'''
         #include "py_internal.h"
@@ -508,7 +375,7 @@ def test_class_lookup_concurrent_reads_are_stable_for_immutable_classes(
         }
         '''
     threaded_pcc_py_archive = (
-        cached_threaded_pcc_python_runtime() / "libpy_runtime_pcc_py.a"
+        threaded_pcc_runtime_archive
     )
     for runtime_name, archive in (
         ("pcc_py", threaded_pcc_py_archive),
@@ -561,7 +428,7 @@ def test_instance_field_cache_concurrent_reads_keep_name_and_index_together(
 
         int main(void) {
             const char *fields[2] = {names[0], names[1]};
-            if (pcc_gc_set_backend(0) != 0) return 12;
+
             PyClassObject *cls = py_class_new("Fields", NULL, 0, fields, 2);
             if (!cls) return 2;
             PyObject *instance = py_instance_new(cls);

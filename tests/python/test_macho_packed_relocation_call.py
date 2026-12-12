@@ -162,3 +162,170 @@ def test_packed_decode_rejects_pcrel_before_symbol_index_and_construction(monkey
     monkeypatch.setattr(link, "new_relocation", unexpected_record)
     with pytest.raises(NativeObjectError, match="relocation pcrel byte is not boolean"):
         decode_packed_native_object(bytes(malformed))
+
+
+def _spy_packed_records(monkeypatch):
+    kernel = link._packed_relocation_records
+    seen = []
+
+    def spy(*args):
+        result = kernel(*args)
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(link, "_packed_relocation_records", spy)
+    return seen
+
+
+@pytest.mark.parametrize("order,indices", _ORDERS, ids=["ascending", "descending", "mixed"])
+def test_packed_record_kernel_matches_the_reference_loop(monkeypatch, order, indices):
+    # The kernel reads each wire record in place; its records equal the
+    # reference loop's, in the same descending-offset link order.
+    _text, _data, packed = _packed_input(indices)
+    section = packed.sections[1]
+    assert section.relocation_order == order
+    rename = {"_base": "_base_copy"}
+    seen = _spy_packed_records(monkeypatch)
+    actual = link._read_relocations(packed, section, packed.symbols, rename, offset_bias=24)
+    assert len(seen) == 1 and seen[0] is actual
+    monkeypatch.setattr(link, "_packed_relocation_records", lambda *args: None)
+    reference = link._read_relocations(packed, section, packed.symbols, rename, offset_bias=24)
+    assert actual == reference
+    assert [row.offset for row in actual] == [64, 56, 48, 40, 36, 32, 24]
+    assert [row.section for row in actual].count(("__TEXT", "__text")) == 2
+
+
+@pytest.mark.parametrize("field,value,error,match", [
+    (8, 99, link.LinkError, "names symbol index 99"),
+    (8, 0xFFFFFFFF, AssertionError, None),
+    (28, 9, IndexError, None),
+    (32, 77, link.LinkError, "minuend relocation names symbol index 77"),
+], ids=["symbol-range", "symbol-missing", "section-range", "minuend-range"])
+def test_packed_record_kernel_defers_unproven_rows_to_the_reference(
+    monkeypatch, field, value, error, match,
+):
+    # Rows outside the kernel's proven shape replay through the reference
+    # loop, which keeps its own diagnostics for them.
+    _text, _data, packed = _packed_input()
+    section = packed.sections[1]
+    malformed = bytearray(packed.encoded)
+    struct.pack_into("<I", malformed, section.relocation_offset + field, value)
+    unchecked = link.PackedNativeObject(bytes(malformed), packed.sections, packed.symbols)
+    seen = _spy_packed_records(monkeypatch)
+    with pytest.raises(error, match=match):
+        link._read_relocations(unchecked, section, packed.symbols, {})
+    assert seen == [None]
+
+
+def test_packed_record_kernel_leaves_non_list_names_to_the_reference(monkeypatch):
+    _text, _data, packed = _packed_input()
+    seen = _spy_packed_records(monkeypatch)
+    names = tuple(symbol.name for symbol in packed.symbols)
+    rows = link._read_relocations(
+        packed, packed.sections[1], packed.symbols, {}, symbol_names=names,
+    )
+    assert seen == [] and len(rows) == 7
+
+
+def test_packed_record_kernel_lowers_to_integer_loads():
+    # Host lowering of the actual module: the per-row loop reads fields with
+    # integer cursors and constructs only the record, with no attribute
+    # lookups, generic arithmetic or field tuple per row.
+    from pathlib import Path
+
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.ir.optimization.ir_mutator import MutableModule
+
+    path = Path(link.__file__)
+    typed = infer_module(parse_and_lift(path.read_text(), str(path), "pcc.backend.macho_link"))
+    codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="off")
+    module = MutableModule.parse(str(codegen.generate(typed)))
+    function = module.function("user_pcc_backend_macho_link__packed_relocation_records")
+    assert function is not None and function.blocks
+    calls = [
+        instruction.text for block in function.blocks
+        for instruction in block.instructions if instruction.opcode == "call"
+    ]
+    forbidden = (
+        "@py_obj_add(", "@py_obj_sub(", "@py_obj_mul_slots(", "@py_obj_and(",
+        "@py_obj_lt(", "@py_obj_gt(", "@py_obj_compare_builtin_rooted(",
+        "@py_obj_inplace_op(", "@py_obj_getattr", "@py_obj_call_method",
+        "@py_obj_load_method", "@py_obj_call_loaded_method", "@py_tuple_new(",
+    )
+    assert not [call for call in calls if any(op in call for op in forbidden)]
+
+
+def test_packed_record_kernel_executes_natively(
+    tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
+):
+    import inspect
+    import os
+    import subprocess
+
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    kernel = inspect.getsource(link._packed_relocation_records)
+    source = tmp_path / "packed_relocation_records.py"
+    source.write_text('''import struct
+from pcc.unsafe import abi_constant, load_i8, load_i32, load_i64
+
+_NATIVE_PAYLOAD_READS = True
+
+
+def _relocation_fields_at(data, start):
+    raise AssertionError("native rows read through the host unpacker")
+
+
+def new_relocation(offset, symbol, relocation_type, pcrel, length, addend, section, minuend, target_offset):
+    return (offset, symbol, relocation_type, pcrel, length, addend, section, minuend, target_offset)
+
+
+''' + kernel + '''
+
+
+def main():
+    names = ["_a", "_b", "_c"]
+    keys = (("__TEXT", "__text"), ("__DATA", "__data"))
+    rows = [
+        ((1 << 64) - 8, 0, 1, 1, 2, -5, 0xFFFFFFFF, 0xFFFFFFFF, -1),
+        (16, 0xFFFFFFFF, 0, 0, 3, 0, 2, 0xFFFFFFFF, 12),
+        (8, 1, 1, 0, 3, 0, 0xFFFFFFFF, 2, -1),
+        (24, 0xFFFFFFFF, 0, 0, 3, 1 << 40, 1, 0xFFFFFFFF, -1),
+    ]
+    index = 0
+    while index < 2000:
+        rows.append((index * 4, index % 3, index % 11, index % 2, 2, index - 1000, 0xFFFFFFFF, 0xFFFFFFFF, -1))
+        index += 1
+    data = b"pad" + b"".join(struct.pack("<QIIBB2xqIIq", *row) for row in rows)
+    count = len(rows)
+    for order in (-1, 1, 0):
+        storage = list(range(count))
+        if order > 0:
+            storage.reverse()
+        elif order == 0:
+            storage = sorted(range(count), key=lambda item: (item * 7919) % count)
+        indices = storage if order == 0 else []
+        actual = _packed_relocation_records(data, 3, count, order, indices, names, keys, 100)
+        expected = []
+        for item in storage:
+            row = rows[item]
+            section = None if row[6] == 0xFFFFFFFF else keys[row[6] - 1]
+            symbol = "" if section is not None else names[row[1]]
+            minuend = None if row[7] == 0xFFFFFFFF else names[row[7]]
+            target_offset = None if row[8] == -1 else row[8]
+            expected.append((row[0] + 100, symbol, row[2], row[3] != 0, row[4], row[5], section, minuend, target_offset))
+        assert actual == expected, order
+    rejected = _packed_relocation_records(data, 3, count, -1, [], ["_a"], keys, 0)
+    assert rejected is None
+    print("ok", count, actual[0][0], actual[-1][0])
+
+
+main()
+''')
+    binary = tmp_path / "packed_relocation_records"
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.split()[:2] == ["ok", "2004"]

@@ -9,7 +9,7 @@ from tests.python.owned_regression_support import (
     assert_reference_program,
     explicit_owned_runtime,
 )
-from tests.python.test_shared_call_binding import _emit
+from tests.python.test_shared_call_binding import _emit, _function
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 
@@ -38,9 +38,24 @@ def test_native_text_immediate_publication(expression, runtime, site):
         body = "    def target(value=" + expression + "):\n        return value\n    return target()\n"
     else:
         body = "    return take(value=" + expression + (", later=fail()" if site == "later-error" else "") + ")\n"
-    text = _emit(prefix + "def probe(text: str, raw: bytes, width):\n" + body)
+    # The padding routes serve only a width their contract proves to be an
+    # int (text_method_contract); an untyped width binds the bytes member,
+    # which test_unproven_padding_width_binds_the_bytes_member pins.
+    width_annotation = ": int" if runtime in ("py_bytes_ljust", "py_bytes_rjust") else ""
+    text = _emit(prefix + "def probe(text: str, raw: bytes, width" + width_annotation + "):\n" + body)
     _assert_immediate_publication(text, runtime)
     assert "strict.nolib.stub" not in text
+
+
+@pytest.mark.parametrize("expression", ("raw.ljust(width)", "raw.rjust(width, b' ')"))
+def test_unproven_padding_width_binds_the_bytes_member(expression):
+    # py_bytes_ljust/rjust trust their width. An untyped one binds the bytes
+    # type's own member, which converts it with __index__ and raises
+    # CPython's TypeError. The slot call writes its result into its output
+    # root itself and returns a status.
+    body = _function(_emit("def probe(raw: bytes, width):\n    return " + expression + "\n"))
+    assert "@py_bytes_ljust(" not in body and "@py_bytes_rjust(" not in body
+    assert "@py_obj_getattr(" in body and "@py_obj_call_slots(" in body
 
 
 @pytest.mark.parametrize("source,runtime", (
@@ -69,7 +84,6 @@ def test_preserved_bootstrap_text_shapes(source, runtime, tmp_path):
         )
         module = infer_module(modules[1], external_exports={"struct": exports["struct"]})
         codegen = L1CodeGen(module, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         text = str(codegen.generate(module))

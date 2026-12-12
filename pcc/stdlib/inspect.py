@@ -1,5 +1,15 @@
-"""pcc.stdlib.inspect — narrow runtime-friendly subset."""
+"""pcc.stdlib.inspect — narrow runtime-friendly subset.
+
+Module lookup, file and source queries follow CPython for modules,
+functions, methods, classes, frames and code objects, without linecache,
+import loaders or tokenize: getsourcelines/findsource read whole module
+files only (a function or class source block raises NotImplementedError),
+and files are read as UTF-8. Frames come from ``sys._getframe``.
+"""
 from __future__ import annotations
+
+import os as _native_os
+import sys as _native_sys
 
 _empty = object()
 
@@ -76,8 +86,13 @@ def signature(obj, *, follow_wrapped=True):
     return Signature(params, getattr(obj, "__annotations__", {}).get("return", _empty))
 
 
+# types.FunctionType: a def or lambda, not a builtin, as CPython's
+# isfunction checks.
+_FunctionType = type(lambda: None)
+
+
 def isfunction(obj):
-    return callable(obj) and hasattr(obj, "__code__")
+    return isinstance(obj, _FunctionType)
 
 
 def ismethod(obj):
@@ -89,7 +104,19 @@ def isclass(obj):
 
 
 def ismodule(obj):
-    return hasattr(obj, "__name__") and hasattr(obj, "__dict__") and not callable(obj)
+    return type(obj).__name__ == "module"
+
+
+def isframe(obj):
+    return type(obj).__name__ == "frame"
+
+
+def iscode(obj):
+    return type(obj).__name__ == "code"
+
+
+def istraceback(obj):
+    return type(obj).__name__ == "traceback"
 
 
 def isroutine(obj):
@@ -108,8 +135,117 @@ def isawaitable(obj):
     return hasattr(obj, "__await__")
 
 
-def getmodule(obj):
+def getmodule(obj, _filename=None):
+    """The module ``obj`` was defined in: a module is its own, anything
+    else names its module in ``__module__``. CPython's search of loaded
+    modules by file name is not done; such objects give None."""
+    if ismodule(obj):
+        return obj
+    module_name = getattr(obj, "__module__", None)
+    if module_name is not None:
+        return _native_sys.modules.get(module_name)
     return None
+
+
+def getfile(obj):
+    """The file ``obj`` was defined in."""
+    if ismodule(obj):
+        filename = getattr(obj, "__file__", None)
+        if filename:
+            return filename
+        raise TypeError(repr(obj) + " is a built-in module")
+    if isclass(obj):
+        if hasattr(obj, "__module__"):
+            module = _native_sys.modules.get(obj.__module__)
+            filename = getattr(module, "__file__", None)
+            if filename:
+                return filename
+            if obj.__module__ == "__main__":
+                raise OSError("source code not available")
+        raise TypeError(repr(obj) + " is a built-in class")
+    if hasattr(obj, "__func__"):
+        obj = obj.__func__
+    if hasattr(obj, "__code__"):
+        obj = obj.__code__
+    if istraceback(obj):
+        obj = obj.tb_frame
+    if isframe(obj):
+        obj = obj.f_code
+    if iscode(obj) or hasattr(obj, "co_filename"):
+        return obj.co_filename
+    raise TypeError(
+        "module, class, method, function, traceback, frame, or code object "
+        "was expected, got " + type(obj).__name__
+    )
+
+
+_BYTECODE_SUFFIXES = (".pyc",)
+_EXTENSION_SUFFIXES = (".so", ".pyd", ".dylib")
+
+
+def getsourcefile(obj):
+    """The source file of ``obj`` if it exists, else None."""
+    filename = getfile(obj)
+    for suffix in _BYTECODE_SUFFIXES:
+        if filename.endswith(suffix):
+            filename = filename[:len(filename) - len(suffix)] + ".py"
+            break
+    else:
+        for suffix in _EXTENSION_SUFFIXES:
+            if filename.endswith(suffix):
+                return None
+    if _native_os.path.exists(filename):
+        return filename
+    return None
+
+
+def _source_lines(filename):
+    """The lines of ``filename`` with their ends, the last one ended, as
+    linecache gives them; [] when it cannot be read."""
+    try:
+        with open(filename, "r", encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] = lines[-1] + "\n"
+    return lines
+
+
+def _is_module_source(obj):
+    if istraceback(obj):
+        obj = obj.tb_frame
+    return ismodule(obj) or (isframe(obj) and obj.f_code.co_name == "<module>")
+
+
+def findsource(obj):
+    """The lines of the file ``obj`` was defined in and the index of its
+    first line, for a module (or a module body's frame)."""
+    filename = getsourcefile(obj)
+    if not filename:
+        filename = getfile(obj)
+        if not (filename.startswith("<") and filename.endswith(">")):
+            raise OSError("source code not available")
+    lines = _source_lines(filename)
+    if not lines:
+        raise OSError("could not get source code")
+    if _is_module_source(obj):
+        return lines, 0
+    raise NotImplementedError(
+        "pcc inspect reads whole module sources only; the source block of "
+        + type(obj).__name__ + " objects needs tokenize"
+    )
+
+
+def getsourcelines(obj):
+    obj = unwrap(obj)
+    lines, lnum = findsource(obj)
+    return lines, lnum
+
+
+def getsource(obj):
+    lines, _lnum = getsourcelines(obj)
+    return "".join(lines)
 
 
 def getmembers(obj, predicate=None):
@@ -162,7 +298,8 @@ def unwrap(func, *, stop=None):
 
 
 def currentframe():
-    return None
+    """The caller's frame."""
+    return _native_sys._getframe(1)
 
 
 def stack(context=1):

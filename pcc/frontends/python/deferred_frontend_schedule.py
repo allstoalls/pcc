@@ -22,21 +22,36 @@ from pcc.frontends.python.worker_process_pool import (
 _GIB = 1073741824
 _DRIVER_RESERVE = _GIB
 _FRONTEND_BASE = 3 * _GIB // 4
-_FRONTEND_GC0_PER_AST_MB = _GIB // 10
+# GC0 without the export closure: 896 MiB plus 0.26 GiB per AST MB. The
+# 0.1 GiB rate fit an older compiler's 392 workers; native Stage2 at
+# 002aeff9d ran 50 of its 766 frontend workers above it (worst 1.56x,
+# tests/data/frontend_native_stage2_002aeff9d_peaks.json), as did the v48
+# boundary samples.
+_FRONTEND_GC0_BASE = 7 * _GIB // 8
+_FRONTEND_GC0_PER_AST_MB = 26 * _GIB // 100
 _FRONTEND_LEGACY_PER_AST_MB = 19 * _GIB // 100
 # GC0 with the module's export-dependency closure known.  A worker loads the
-# exports of that closure, so small modules with deep imports carry the high
-# peaks that forced the AST-only base up to 768 MiB for every module.
+# exports of that closure, so small modules with deep imports carry high
+# peaks the AST alone does not predict.  Fit over both measured corpora (the
+# 392 frozen workers and the 766 native Stage2 workers at 002aeff9d) for the
+# least total reservation of the current workers: 744 MiB + 344 MiB per AST
+# MB + 3 MiB per closure MB.  The older 482/125/17 fit left 28 current
+# workers uncovered (worst 1.61x); a 13 KB AST peaking at 508 MB sets the
+# base.
 _MIB = 1048576
-_FRONTEND_GC0_CLOSURE_BASE = 482 * _MIB
-_FRONTEND_GC0_CLOSURE_PER_AST_MB = 125 * _MIB
-_FRONTEND_GC0_PER_CLOSURE_MB = 17 * _MIB
+_FRONTEND_GC0_CLOSURE_BASE = 744 * _MIB
+_FRONTEND_GC0_CLOSURE_PER_AST_MB = 344 * _MIB
+_FRONTEND_GC0_PER_CLOSURE_MB = 3 * _MIB
 _PCO_BASE = 320 * 1048576
 _PCO_PER_SIDECAR_MB = 21 * 1048576
 _PCO_LEGACY_BASE = _GIB // 4
 _PCO_LEGACY_PER_SIDECAR_MB = 13 * _GIB // 100
 _PCO_CAP = 6 * _GIB
 _MAX_WIDTH = 12
+# pcc has one collector (number 0, docs/status.md "One collector"): its
+# floors apply and recorded class keys keep the number. The legacy
+# constants remain for callers that still pass another collector.
+_ONE_COLLECTOR = 0
 
 
 def _call_node_score(payload: bytes) -> int:
@@ -50,22 +65,22 @@ def _call_node_score(payload: bytes) -> int:
 
 
 def indexed_frontend_floor_bytes(ast_bytes, gc_backend=0, closure_bytes=-1):
-    # GC0: all 392 frozen compiler workers, measured with system-reported RSS
-    # and footprint high watermarks. Reserve 25% plus 128 MiB over the larger
-    # observed peak. Other collectors retain the uncalibrated legacy floor.
-    # With the export-dependency closure size the same envelope holds at a
-    # 482 MiB base (tests/data/frontend_gc0_worker_closures.json).
+    # GC0: reserve 25% plus 128 MiB over the larger of the system-reported
+    # RSS and footprint high watermarks of every measured worker: the 392
+    # frozen compiler workers, the v48 boundary samples and the 766 native
+    # Stage2 workers at 002aeff9d. Other collectors retain the uncalibrated
+    # legacy floor. With the export-dependency closure size the same two
+    # corpora hold at a 744 MiB base
+    # (tests/data/frontend_gc0_worker_closures.json and the 002aeff9d rows).
     if gc_backend == 0 and int(closure_bytes) >= 0:
         return (
             _FRONTEND_GC0_CLOSURE_BASE
             + max(0, int(ast_bytes)) * _FRONTEND_GC0_CLOSURE_PER_AST_MB // 1000000
             + int(closure_bytes) * _FRONTEND_GC0_PER_CLOSURE_MB // 1000000
         )
-    per_mb = (
-        _FRONTEND_GC0_PER_AST_MB if gc_backend == 0
-        else _FRONTEND_LEGACY_PER_AST_MB
-    )
-    return _FRONTEND_BASE + max(0, int(ast_bytes)) * per_mb // 1000000
+    if gc_backend == 0:
+        return _FRONTEND_GC0_BASE + max(0, int(ast_bytes)) * _FRONTEND_GC0_PER_AST_MB // 1000000
+    return _FRONTEND_BASE + max(0, int(ast_bytes)) * _FRONTEND_LEGACY_PER_AST_MB // 1000000
 
 
 def export_closure_bytes(exports_path, module_names):
@@ -185,9 +200,7 @@ def run_pco_commands(commands, sidecars, oversized, safe_jobs):
             run_worker_processes(safe_commands, safe_jobs)
         return
     sizes = [os.path.getsize(path) for path in sidecars]
-    raw_gc = str(os.environ.get("PCC_GC_BACKEND", "0"))
-    gc_backend = 0 if raw_gc == "0" else -1
-    floors = [indexed_pco_floor_bytes(size, gc_backend) for size in sizes]
+    floors = [indexed_pco_floor_bytes(size, _ONE_COLLECTOR) for size in sizes]
     order = sorted(range(len(commands)), key=lambda index: (-sizes[index], index))
     run_weighted_worker_processes(
         [commands[index] for index in order],
@@ -224,15 +237,15 @@ def _resource_width_and_budget(fallback_width):
 
 
 def _pco_resource_tasks(sidecars, primary_count=0):
-    raw_gc = str(os.environ.get("PCC_GC_BACKEND", "0") or "0")
-    cost = ([_PCO_BASE, _PCO_PER_SIDECAR_MB] if raw_gc == "0"
-            else [_PCO_LEGACY_BASE, _PCO_LEGACY_PER_SIDECAR_MB])
+    raw_gc = str(_ONE_COLLECTOR)
+    cost = [_PCO_BASE, _PCO_PER_SIDECAR_MB]
     tasks = []
     for index, path in enumerate(sidecars):
         tasks.append({
             "class": os.path.dirname(path) + "|native-pco|" + raw_gc,
             "inputs": [0], "estimate_bytes": 0,
             "input_path": path, "input_cost": cost, "input_ready": False,
+            "startup_prior_model": "input-cost-v1",
             "report_path": path + ".pco-rss", "restartable": True,
             "depends_on": index if primary_count else -1,
         })
@@ -321,11 +334,7 @@ def run_frontend_pco_commands(
         return
     floors, order = _frontend_floors_and_order(frontend_commands, manifests)
     pool = _budgeted_width_and_budget()
-    raw_gc = str(os.environ.get("PCC_GC_BACKEND", "0"))
-    if raw_gc == "0":
-        pco_floor = (_PCO_BASE, _PCO_PER_SIDECAR_MB, _PCO_CAP)
-    else:
-        pco_floor = (_PCO_LEGACY_BASE, _PCO_LEGACY_PER_SIDECAR_MB, _PCO_CAP)
+    pco_floor = (_PCO_BASE, _PCO_PER_SIDECAR_MB, _PCO_CAP)
     run_chained_worker_processes(
         [frontend_commands[index] for index in order],
         [floors[index] for index in order],
@@ -361,18 +370,16 @@ def _frontend_floors_and_order(commands, manifests):
         scores.append(_call_node_score(payload))
         module_names.append(_manifest_module_name(lines, index))
         exports_paths.append(lines[3])
-    raw_gc = str(os.environ.get("PCC_GC_BACKEND", "0"))
-    gc_backend = 0 if raw_gc == "0" else -1
     closures = None
-    if gc_backend == 0 and exports_paths and all(
+    if exports_paths and all(
         path == exports_paths[0] for path in exports_paths
     ) and all(module_names):
         closures = export_closure_bytes(exports_paths[0], module_names)
     if closures is None:
-        floors = [indexed_frontend_floor_bytes(size, gc_backend) for size in sizes]
+        floors = [indexed_frontend_floor_bytes(size, _ONE_COLLECTOR) for size in sizes]
     else:
         floors = [
-            indexed_frontend_floor_bytes(sizes[position], gc_backend, closures[position])
+            indexed_frontend_floor_bytes(sizes[position], _ONE_COLLECTOR, closures[position])
             for position in range(len(sizes))
         ]
     order = sorted(

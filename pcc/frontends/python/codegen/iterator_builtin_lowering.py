@@ -6,6 +6,7 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Call, Name, NoneLit, NoneType
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_is_rebound
 
 
 _I64 = ir.IntType(64)
@@ -18,6 +19,7 @@ class IteratorBuiltinLoweringMixin:
         return (
             name in self.env or name in self._module_globals or name in self.functions
             or name in getattr(getattr(self, "class_lowering", None), "classes", {})
+            or builtin_name_is_rebound(self, name)
         )
 
     def _emit_iterator_callable_operand(self, expr, label):
@@ -172,6 +174,12 @@ class IteratorBuiltinLoweringMixin:
         self.builder.call(
             self.module.globals["py_tls_exc_swap_slot"], [self._as_gc_ptr(pending)],
         )
+        # The parked exception left the runtime call without this frame;
+        # record it at the call's line before it propagates.
+        frame_exc = self.builder.call(
+            self.runtime["py_current_exception"], [], name=self._fresh("next.frame.exc"),
+        )
+        self._emit_exception_frame(frame_exc, span)
         self.builder.branch(self._current_try_err_block())
 
     def _emit_next_filter_truth(self, output, predicate, call_args, pred_result, none_obj, span):

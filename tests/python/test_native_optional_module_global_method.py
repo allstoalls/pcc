@@ -64,7 +64,6 @@ def test_guarded_optional_imported_class_global_method_runs_natively(tmp_path):
             "pcc.backend.optional_arena",
             "pcc.backend.optional_state",
         ],
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
@@ -104,7 +103,6 @@ def test_none_typed_module_global_method_uses_native_dispatch(tmp_path):
     object.__setattr__(receiver, "ty", NoneType("None"))
 
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = exports
     ir_text = str(codegen.generate(typed))
@@ -117,4 +115,4 @@ def test_none_typed_module_global_method_uses_native_dispatch(tmp_path):
     assert "strict.nolib.stub" not in body
     assert "@py_cpy_" not in body
     assert "@py_obj_load_method" in body
-    assert "@py_obj_call_method" in body
+    assert "@py_obj_call_loaded_method" in body

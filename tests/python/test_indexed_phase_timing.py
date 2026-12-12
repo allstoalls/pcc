@@ -12,6 +12,8 @@ from pcc.backend import BackendUnavailable
 from pcc.backend import indexed_phase_timing as timing_module
 from pcc.backend import target_objects
 from pcc.backend.indexed_phase_timing import CoarsePhaseTiming, ModulePhaseTiming
+from pcc.frontends.python.pipeline_modes import PyPipelineError
+from tests.python.runtime_body_model import load_functions
 
 
 TARGETS = (
@@ -740,12 +742,14 @@ def _elf_image_timing_skeleton():
     # unchanged return. Every complete linker region is replaced by one fake.
     function = _source_function("pcc/backend/elf_x86_64.py", "_link_static_executable_image")
     args = function.args
-    assert args.kwonlyargs[-1].arg == "coordinator_timing"
-    assert isinstance(args.kw_defaults[-1], ast.Constant) and args.kw_defaults[-1].value is None
     assert [arg.arg for arg in args.kwonlyargs] == [
         "archives", "entry", "base_address", "archive_selections",
-        "compact_archive_relocations", "_input_store", "coordinator_timing",
+        "compact_archive_relocations", "_input_store", "coordinator_timing", "export_symbols",
+        "function_ranges",
     ]
+    assert isinstance(args.kw_defaults[-3], ast.Constant) and args.kw_defaults[-3].value is None
+    assert isinstance(args.kw_defaults[-2], ast.Tuple) and args.kw_defaults[-2].elts == []
+    assert isinstance(args.kw_defaults[-1], ast.Constant) and args.kw_defaults[-1].value is None
     assert isinstance(function.body[0], ast.Expr) and isinstance(function.body[0].value, ast.Constant)
     assert ast.unparse(function.body[1]) == "image_phase_started = 0"
     assert ast.unparse(function.body[-1]) == "return image"
@@ -759,7 +763,15 @@ def _elf_image_timing_skeleton():
                 for child in ast.walk(node)):
             guards.append((index, node))
     assert len(guards) == 6 and guards[0][0] == 2
-    assert guards[-1][0] == len(function.body) - 2
+    assert guards[-1][0] == len(function.body) - 3
+    # The optional auxiliary work follows the final timing completion and
+    # is absent on the ordinary route. It is not an image timing region.
+    auxiliary = function.body[-2]
+    assert isinstance(auxiliary, ast.If)
+    assert ast.unparse(auxiliary.test) == "function_ranges is not None"
+    assert auxiliary.body and not auxiliary.orelse
+    assert not any(isinstance(node, ast.Name) and node.id == "coordinator_timing"
+                   for node in ast.walk(auxiliary))
     expected_bodies = []
     for index in range(6):
         lines = ["if coordinator_timing is not None:"]
@@ -787,7 +799,7 @@ def _elf_image_timing_skeleton():
     assert isinstance(regions[3][-1], ast.For) and ast.unparse(regions[3][-1].iter) == "alloc_sections"
     assert ast.unparse(regions[4][0]) == "if _input_store is not None:\n    _input_store.clear()"
     assert isinstance(regions[4][-1], ast.For) and ast.unparse(regions[4][-1].iter) == "program_headers"
-    assert sum(map(len, regions)) + len(guards) + 3 == len(function.body)
+    assert sum(map(len, regions)) + len(guards) + 4 == len(function.body)
     assert not any(isinstance(node, ast.Name) and node.id in ("CoarsePhaseTiming", "time", "sys")
                    for node in ast.walk(function))
     public = _source_function("pcc/backend/elf_x86_64.py", "link_static_executable")
@@ -1020,7 +1032,8 @@ def test_mock_elf_tail_keeps_operation_and_cleanup_error_precedence(
 
 @pytest.mark.parametrize("enabled", (False, True))
 @pytest.mark.parametrize("failure,secondary", (
-    (None, None), ("runtime", None), ("link", None), ("cleanup", None), ("link", "cleanup"),
+    (None, None), ("runtime", None), ("link", None), ("cleanup", None),
+    ("runtime", "cleanup"), ("link", "cleanup"),
 ))
 @pytest.mark.parametrize("error_type", (ValueError, DiagnosticAbort))
 @pytest.mark.parametrize("sink_failure", (False, True))
@@ -1058,26 +1071,34 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
 
     def link(*args, **kwargs):
         assert args == (artifacts, "out", runtime, False)
-        expected = dict(needs_libpython=False, needs_native_extension_exports=False,
-                        extra_link_inputs=object_inputs, extra_link_args=("flag",), profile=None)
+        expected = dict(needs_native_extension_exports=False,
+                        extra_link_inputs=object_inputs, extra_link_args=("flag",), profile=None,
+                        target_triple=None)
         if enabled:
             expected["coordinator_timing"] = timer
         assert kwargs == expected
         operation("link")
 
     namespace = dict(
-        emit_llvm_only=False, native_backend="self", libpython_mode="off", any_needs_libpython=False,
+        emit_llvm_only=False, native_backend="self", any_needs_libpython=False,
+        libpython_modules=[],
         any_needs_native_extension_exports=False, runtime_archive="runtime", target_triple=None,
         module_direct_artifacts=artifacts, module_ir_texts=[("sample", "")],
         object_inputs=object_inputs,
         total_ir_bytes_before_passes=7, out_path="out", verbose=False, link_args=["flag"],
         profile=None, total_start=0, direct_native_object_dir="work", coordinator_timing=timer,
-        PyPipelineError=RuntimeError, _reject_mixed_extension_object_models=lambda **kwargs: None,
+        PyPipelineError=PyPipelineError,
         _explicit_runtime_archive=verify, _validate_stage1_checkpoint_link=lambda *args: None,
         _profile_counter=lambda *args: None, _profile_end=lambda *args: None,
         _link_with_self_backend_direct_artifacts=link,
         _remove_direct_native_object_dir=lambda path: operation("cleanup"),
         os=types.SimpleNamespace(environ={}, path=types.SimpleNamespace(getsize=lambda path: 5)),
+    )
+    # Keep the existing branch-only timing model, but run admission through
+    # the real production guard and its local helpers, never a no-op double.
+    load_functions(
+        Path(__file__).resolve().parents[2] / "pcc/frontends/python/pipeline.py",
+        {"_reject_cpython_bridge_modules"}, namespace,
     )
     invoke = _mocked_source_body(branch.body, namespace)
     if failure is None:
@@ -1086,7 +1107,7 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
         with pytest.raises(error_type) as caught:
             invoke()
         assert caught.value is (secondary_error if secondary else error)
-    expected_operations = ["runtime"] if failure == "runtime" else ["runtime", "link", "cleanup"]
+    expected_operations = ["runtime", "cleanup"] if failure == "runtime" else ["runtime", "link", "cleanup"]
     assert operations == expected_operations
     expected_events = []
     if enabled:
@@ -1095,11 +1116,49 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
             expected_events += [("runtime_verify", "complete"), ("artifact_link", "begin")]
             if failure != "link":
                 expected_events.append(("artifact_link", "complete"))
-            expected_events.append(("artifact_cleanup", "begin"))
-            if failure != "cleanup" and secondary != "cleanup":
-                expected_events.append(("artifact_cleanup", "complete"))
+        expected_events.append(("artifact_cleanup", "begin"))
+        if failure != "cleanup" and secondary != "cleanup":
+            expected_events.append(("artifact_cleanup", "complete"))
     assert [(row["phase"], row["event"]) for row in _events(sink)] == expected_events
     assert len(ticks) == len(expected_events)
+
+    # A worker's bridge verdict must reject before runtime/link work, with or
+    # without module names. Exercise this in every existing timing/error case
+    # so admission cannot be stubbed out to repair the model's dependencies.
+    for modules in ([], ["sample", "dependency"]):
+        operations.clear()
+        ticks.clear()
+        sink.lines.clear()
+        sink.flushes = 0
+        namespace.update(
+            any_needs_libpython=True, libpython_modules=modules,
+            coordinator_timing=CoarsePhaseTiming() if enabled else None,
+        )
+        cleanup_error = secondary_error if secondary == "cleanup" else (
+            error if failure == "cleanup" else None
+        )
+        with pytest.raises(type(cleanup_error) if cleanup_error is not None else PyPipelineError) as caught:
+            invoke()
+        rejection = caught.value
+        if cleanup_error is not None:
+            assert caught.value is cleanup_error
+            rejection = caught.value.__context__
+        assert type(rejection) is PyPipelineError
+        expected_message = (
+            "Python pipeline cannot compile the program (direct indexed artifact mode)"
+            " natively: generated IR still calls py_cpy_* CPython bridge helpers"
+        )
+        if modules:
+            expected_message += " (modules: sample, dependency)"
+        assert str(rejection) == rejection.pcc_message == expected_message
+        assert operations == ["cleanup"]
+        expected_events = []
+        if enabled:
+            expected_events = [("artifact_cleanup", "begin")]
+            if cleanup_error is None:
+                expected_events.append(("artifact_cleanup", "complete"))
+        assert [(row["phase"], row["event"]) for row in _events(sink)] == expected_events
+        assert len(ticks) == len(expected_events)
 
 
 @pytest.mark.parametrize("platform", ("linux", "darwin", "win32"))
@@ -1200,7 +1259,7 @@ def test_mock_result_reader_completes_only_after_valid_ordered_result(monkeypatc
     namespace = dict(
         coordinator_timing=timer, profile=None, profile_begin=lambda value: 1,
         profile_end=lambda *args: None, profile_counter=lambda *args: None,
-        result_paths=["result"], host_batch_limit=0, checkpoint_root="", module_names=["sample"],
+        result_paths=["result"], host_batch_limit=0, checkpoint_root="", stage2_context=None, module_names=["sample"],
         module_ir_by_index=[None], module_meta_by_index=[None], module_asm_by_index=[None],
         module_native_object_by_index=[None], action_state=None, action_root="",
         open=open_result, pipeline_error=ValueError,
@@ -1226,7 +1285,8 @@ def test_mock_result_reader_completes_only_after_valid_ordered_result(monkeypatc
 @pytest.mark.parametrize("enabled", (False, True))
 @pytest.mark.parametrize("failure", (None, "link", "publish"))
 @pytest.mark.parametrize("error_type", (ValueError, DiagnosticAbort))
-def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch, enabled, failure, error_type):
+@pytest.mark.parametrize("target", (None, "x86_64-unknown-linux-gnu"))
+def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch, enabled, failure, error_type, target):
     function = _source_function("pcc/frontends/python/pipeline.py", "_link_with_self_backend_direct_artifacts")
     timer = Probe() if enabled else None
     error = error_type("operation failed")
@@ -1245,9 +1305,10 @@ def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch
 
     def link(*args, **kwargs):
         assert args == (["cc", "object", "extra.o", "-o", "out.tmp"], None, "out.tmp", "runtime", ("extra.o",), False)
-        expected = dict(extra_link_args=("flag",), needs_libpython=False,
+        expected = dict(extra_link_args=("flag",),
                         needs_native_extension_exports=False,
-                        pcc_internal_input_manifest="temporary/internal-inputs.txt", link_profile_path=None)
+                        pcc_internal_input_manifest="temporary/internal-inputs.txt", link_profile_path=None,
+                        target_triple=target)
         if enabled:
             expected["coordinator_timing"] = timer
         assert kwargs == expected
@@ -1265,8 +1326,9 @@ def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch
 
     namespace = dict(
         artifacts=[("sample", "PCO", "object")], out_path="out", runtime_archive="runtime",
-        verbose=False, needs_libpython=False, needs_native_extension_exports=False,
+        verbose=False, needs_native_extension_exports=False,
         extra_link_inputs=("extra.o",), extra_link_args=("flag",), profile=None, coordinator_timing=timer,
+        target_triple=target,
         _macho_semantic_layout_enabled=lambda: False, _validate_pcc_self_link_surface=lambda **kwargs: None,
         _resolve_self_link_mode=lambda: "pcc", PyPipelineError=ValueError,
         _write_direct_input_manifest=lambda *args: operations.append("manifest"),
@@ -1316,7 +1378,7 @@ def test_parallel_direct_forwarding_preserves_untimed_exact_kwargs(direct, enabl
 
     namespace = {"os": types.SimpleNamespace(environ={"PCC_DIRECT_INDEXED_KERNEL_EMIT": "1" if direct else "0"})}
     invoke = _mocked_source_function("pcc/frontends/python/pipeline_frontend_parallel.py", "compile_parallel", namespace)
-    kwargs = dict(jobs=0, entry_module="sample", sibling_inits=[], libpython_mode="off",
+    kwargs = dict(jobs=0, entry_module="sample", sibling_inits=[],
                   ir_scaffold_mode="off", verbose=False, profile=None, artifact_dir="artifacts",
                   coordinator_timing=timer, compile_uncached=uncached)
     for name in ("can_spawn_worker", "worker_command_prefix", "plan_cache", "load_cache", "acquire_cache",
@@ -1324,7 +1386,7 @@ def test_parallel_direct_forwarding_preserves_untimed_exact_kwargs(direct, enabl
                  "profile_begin", "profile_end", "profile_counter"):
         kwargs[name] = forbidden
     assert invoke(paths, modules, **kwargs) is output
-    expected = dict(jobs=0, entry_module="sample", sibling_inits=[], libpython_mode="off",
+    expected = dict(jobs=0, entry_module="sample", sibling_inits=[],
                     ir_scaffold_mode="off", verbose=False, profile=None, artifact_dir="artifacts")
     if direct:
         expected["action_cache_plan"] = None
@@ -1340,7 +1402,11 @@ def test_linux_link_bridge_only_forwards_optional_timer_to_elf(monkeypatch, targ
     _stub(monkeypatch, "pcc.backend.owned_elf_link", link_inputs=lambda **kwargs: calls.append(("elf", kwargs)))
     _stub(monkeypatch, "pcc.backend.owned_pe_link", link_inputs=lambda **kwargs: calls.append(("pe", kwargs)))
     _stub(monkeypatch, "pcc.frontends.python.pipeline_targets", host_target_triple=lambda: target)
-    namespace = {"SelfBackendLinkError": ValueError}
+    # Model the ordinary route explicitly: no auxiliary output requested,
+    # and no path/filesystem surface available to this mocked function.
+    namespace = {"SelfBackendLinkError": ValueError,
+                 "os": types.SimpleNamespace(environ={}),
+                 "_FUNCTION_MAP_FOR": "PCC_OWNED_ELF_FUNCTION_MAP_FOR"}
     invoke = _mocked_source_function("pcc/frontends/python/pipeline_self_backend_link.py", "run_link_command", namespace)
     invoke([], "assembly", "out", "runtime.a", ("extra.o", "extra.a"), False,
            target_triple=target, coordinator_timing=timer, pcc_asm_inputs=("other.s",),
@@ -1356,3 +1422,239 @@ def test_linux_link_bridge_only_forwards_optional_timer_to_elf(monkeypatch, targ
         if enabled:
             expected["coordinator_timing"] = timer
     assert calls == [("pe" if target == TARGETS[3] else "elf", expected)]
+
+
+def test_backend_finalize_receipts_keep_all_sixteen_aggregates(monkeypatch):
+    phases = ("prepare", "layout", "stackmaps", "unwind", "dwarf", "sections")
+    assert timing_module._BACKEND_FINALIZE_PHASES == phases
+    sink = RecordingSink()
+    ticks = iter(range(100, 112))
+    monkeypatch.setattr(timing_module.sys, "stderr", sink)
+    monkeypatch.setattr(timing_module.time, "perf_counter_ns", lambda: next(ticks))
+    timer = ModulePhaseTiming("pkg.module\n/secret path:=" + "z" * 200)
+    before = list(range(16))
+    timer.totals_ns[:] = before
+    for phase in phases:
+        timer.complete_backend_finalize(phase, timer.begin_backend_finalize(phase))
+    assert timer.totals_ns == before
+    assert set(vars(timer)) == {
+        "module_name", "target", "route", "totals_ns", "failed", "reported",
+    }
+    assert len(sink.lines) == sink.flushes == 12
+    assert all(line.count("\n") == 1 and len(line) < 340 for line in sink.lines)
+    rows = _events(sink)
+    assert [(row["phase"], row["event"]) for row in rows] == [
+        (phase, event) for phase in phases for event in ("begin", "complete")
+    ]
+    assert all(row["scope"] == row["parent"] == "backend_finalize" for row in rows)
+    assert all(row["module"] == "pkg.module__secret_path__" + "z" * (160 - 25)
+               and row["clock_ok"] == "1" for row in rows)
+    assert all("duration_ns" not in row for row in rows[::2])
+    assert [row["duration_ns"] for row in rows[1::2]] == ["1"] * 6
+    stream = io.StringIO()
+    timer.report(stream, True)
+    assert stream.getvalue().count("_ns=") == 16
+    for index, name in enumerate(timing_module._PHASE_NAMES):
+        assert name + "=" + str(index) in stream.getvalue().split()
+
+
+@pytest.mark.parametrize("failure", ("start", "end", "zero", "backwards"))
+@pytest.mark.parametrize("error_type", (RuntimeError, DiagnosticAbort))
+def test_backend_finalize_clock_failure_disables_later_reads(monkeypatch, failure, error_type):
+    reads = []
+    sink = RecordingSink()
+
+    def clock():
+        reads.append(None)
+        if failure == "start" or (failure == "end" and len(reads) == 2):
+            raise error_type("clock unavailable")
+        if failure == "zero":
+            return 0
+        return 100 if len(reads) == 1 else 99
+
+    monkeypatch.setattr(timing_module.time, "perf_counter_ns", clock)
+    monkeypatch.setattr(timing_module.sys, "stderr", sink)
+    timer = ModulePhaseTiming("sample")
+    timer.complete_backend_finalize("prepare", timer.begin_backend_finalize("prepare"))
+    assert timer.failed
+    before = len(reads)
+    timer.complete_backend_finalize("layout", timer.begin_backend_finalize("layout"))
+    assert len(reads) == before
+    assert timer.totals_ns == [0] * 16 and sink.flushes == 4
+    assert all(row["clock_ok"] == "0" and "duration_ns" not in row
+               for row in _events(sink)[1:])
+
+
+@pytest.mark.parametrize("failure", ("write", "flush"))
+@pytest.mark.parametrize("error_type", (OSError, DiagnosticAbort))
+def test_backend_finalize_sink_failure_cannot_replace_active_error(monkeypatch, failure, error_type):
+    ticks = iter((10, 14))
+    sink = RecordingSink(failure, error_type("diagnostic failure"))
+    monkeypatch.setattr(timing_module.time, "perf_counter_ns", lambda: next(ticks))
+    monkeypatch.setattr(timing_module.sys, "stderr", sink)
+    timer = ModulePhaseTiming("sample")
+    original = DiagnosticAbort("compiler failure")
+    with pytest.raises(DiagnosticAbort) as caught:
+        try:
+            raise original
+        finally:
+            timer.complete_backend_finalize("layout", timer.begin_backend_finalize("layout"))
+    assert caught.value is original and not timer.failed
+    assert timer.totals_ns == [0] * 16 and len(sink.lines) == 2
+    assert sink.flushes == (0 if failure == "write" else 2)
+
+
+def test_backend_finalize_unknown_labels_and_missing_start_do_not_read_clock(monkeypatch):
+    reads = []
+    sink = RecordingSink()
+
+    def forbidden():
+        reads.append(None)
+        raise AssertionError("unstarted boundary read a clock")
+
+    monkeypatch.setattr(timing_module.time, "perf_counter_ns", forbidden)
+    monkeypatch.setattr(timing_module.sys, "stderr", sink)
+    timer = ModulePhaseTiming("sample")
+    for phase in ("", "backend_finalize", "unknown/path\nlabel", "prepare_ns"):
+        assert timer.begin_backend_finalize(phase) == 0
+        timer.complete_backend_finalize(phase, 10)
+    assert sink.lines == [] and reads == [] and not timer.failed
+    timer.complete_backend_finalize("prepare", 0)
+    assert reads == [] and not timer.failed
+    assert _events(sink) == [{
+        "scope": "backend_finalize", "phase": "prepare", "parent": "backend_finalize",
+        "event": "complete", "clock_ok": "0", "module": "sample",
+    }]
+
+
+def test_x86_backend_progress_receipts_are_bounded_without_aggregate_changes(monkeypatch):
+    sink = RecordingSink()
+    ticks = iter((100, 107, 200, 211, 300, 313, 400, 417, 500, 519, 600, 623))
+    monkeypatch.setattr(timing_module.sys, 'stderr', sink)
+    monkeypatch.setattr(timing_module.time, 'perf_counter_ns', lambda: next(ticks))
+    timer = ModulePhaseTiming('sample')
+    phases = ('prepare_verify', 'prepare_layout', 'target_memory_passes',
+              'module_setup', 'function_loop', 'finalize')
+    for phase in phases:
+        started = timing_module.begin_x86_backend_progress(timer, phase)
+        timing_module.complete_x86_backend_progress(timer, phase, started)
+    rows = _events(sink)
+    assert len(rows) == sink.flushes == 12
+    assert [(row['phase'], row['event']) for row in rows] == [
+        (phase, event) for phase in phases for event in ('begin', 'complete')]
+    assert all(row['scope'] == 'x86_backend' and row['parent'] == 'backend_call' for row in rows)
+    assert all('duration_ns' not in row for row in rows[::2])
+    assert [row['duration_ns'] for row in rows[1::2]] == ['7', '11', '13', '17', '19', '23']
+    assert timer.totals_ns == [0] * 16
+    assert timing_module.begin_x86_backend_progress(timer, 'unknown') == 0
+    timing_module.complete_x86_backend_progress(timer, 'unknown', 1)
+    assert timing_module.begin_x86_backend_progress(Probe(), 'prepare_verify') == 0
+    assert len(sink.lines) == 12
+
+
+@pytest.mark.parametrize('triple', TARGETS[2:])
+def test_x86_backend_progress_preserves_assembly_and_real_phase_order(capsys, triple):
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    source = 'target triple = "' + triple + '"\n' + '''
+        define i64 @add(i64 %a, i64 %b) {
+        entry:
+            %sum = add i64 %a, %b
+            ret i64 %sum
+        }
+    '''
+    plain = target_objects.emit_indexed_assembly(parse_self_backend_module(source))
+    assert 'scope=x86_backend' not in capsys.readouterr().err
+    timer = ModulePhaseTiming('actual')
+    timed = target_objects.emit_indexed_assembly(parse_self_backend_module(source), phase_timing=timer)
+    assert plain == timed and plain
+    rows = [dict(part.split('=', 1) for part in line.split()[3:])
+            for line in capsys.readouterr().err.splitlines()
+            if line.startswith('pcc coarse phase scope=x86_backend ')]
+    assert [(row['phase'], row['event']) for row in rows] == [
+        (phase, event) for phase in (
+            'prepare_verify', 'prepare_layout', 'target_memory_passes',
+            'module_setup', 'function_loop', 'finalize',
+        ) for event in ('begin', 'complete')]
+    assert all(row['clock_ok'] == '1' for row in rows)
+    assert all('duration_ns' not in row for row in rows[::2])
+    assert all(int(row['duration_ns']) >= 0 for row in rows[1::2])
+
+
+def test_x86_backend_progress_failure_leaves_open_phase_and_original_exception(monkeypatch, capsys):
+    from pcc.backend import self_backend_prepare
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    original = RuntimeError('original verifier failure')
+    def fail(_module):
+        raise original
+    monkeypatch.setattr(self_backend_prepare, 'verify_parsed_module', fail)
+    module = parse_self_backend_module('target triple = "x86_64-unknown-linux-gnu"\n')
+    with pytest.raises(RuntimeError) as caught:
+        target_objects.emit_indexed_assembly(module, phase_timing=ModulePhaseTiming('actual'))
+    assert caught.value is original
+    lines = [line for line in capsys.readouterr().err.splitlines()
+             if line.startswith('pcc coarse phase scope=x86_backend ')]
+    assert len(lines) == 1
+    assert 'phase=prepare_verify' in lines[0] and 'event=begin' in lines[0]
+    assert 'duration_ns' not in lines[0]
+
+
+@pytest.mark.parametrize('failure', ('start', 'end', 'backwards'))
+def test_x86_backend_progress_clock_failure_is_best_effort(monkeypatch, failure):
+    sink = RecordingSink()
+    calls = []
+    def clock():
+        calls.append(None)
+        if failure == 'start' or (failure == 'end' and len(calls) == 2):
+            raise DiagnosticAbort('clock unavailable')
+        return 100 if len(calls) == 1 else 99
+    monkeypatch.setattr(timing_module.sys, 'stderr', sink)
+    monkeypatch.setattr(timing_module.time, 'perf_counter_ns', clock)
+    timer = ModulePhaseTiming('sample')
+    started = timing_module.begin_x86_backend_progress(timer, 'prepare_verify')
+    timing_module.complete_x86_backend_progress(timer, 'prepare_verify', started)
+    before = len(calls)
+    started = timing_module.begin_x86_backend_progress(timer, 'prepare_layout')
+    timing_module.complete_x86_backend_progress(timer, 'prepare_layout', started)
+    assert len(calls) == before and timer.failed
+    assert all('duration_ns' not in row for row in _events(sink))
+    assert len(sink.lines) == 4 and timer.totals_ns == [0] * 16
+
+
+@pytest.mark.parametrize("triple", TARGETS)
+def test_deferred_pco_phase_receipt_keeps_the_real_artifact(tmp_path, monkeypatch, capsys, triple):
+    from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.frontends.python import pipeline
+
+    module = parse_self_backend_module(
+        'target triple = "' + triple + '"\n'
+        'define i64 @answer() {\nentry:\n  ret i64 42\n}\n'
+    )
+    for function in module.functions:
+        get_indexed_function_kernel(function)
+    sidecar = tmp_path / "module_17.direct.pidx"
+    encode_indexed_module_file(str(sidecar), module)
+    monkeypatch.delenv("PCC_INDEXED_HANDOFF_REQUEST", raising=False)
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "1")
+    monkeypatch.delenv("PCC_STAGE2_BACKEND_PHASE_TIMING", raising=False)
+    control = tmp_path / "control.pco"
+    assert pipeline.run_self_backend_indexed_emit_worker(str(sidecar), str(control), "PCO") == 0
+    assert "indexed-deferred-sidecar" not in capsys.readouterr().err
+    monkeypatch.setenv("PCC_STAGE2_BACKEND_PHASE_TIMING", "1")
+    observed = tmp_path / "observed.pco"
+    assert pipeline.run_self_backend_indexed_emit_worker(str(sidecar), str(observed), "PCO") == 0
+    assert observed.read_bytes() == control.read_bytes()
+    lines = capsys.readouterr().err.splitlines()
+    decode, summary = (
+        next(line for line in lines if line.startswith(prefix))
+        for prefix in ("pcc indexed deferred decode", "pcc indexed phase totals")
+    )
+    assert "artifact=module_17.direct.pidx" in decode
+    assert "target=" + triple in decode and "clock_ok=1" in decode
+    assert "module=module_17.direct.pidx" in summary
+    assert "target=" + triple in summary and "route=indexed-deferred-sidecar" in summary
+    assert "codegen_complete=1" in summary and "clock_ok=1" in summary
+    parts = dict(part.split("=", 1) for part in summary.split() if "=" in part)
+    assert int(parts["backend_call_inclusive_ns"]) > 0
+    assert int(parts["object_write_ns"]) > 0

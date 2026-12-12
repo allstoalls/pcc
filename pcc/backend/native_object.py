@@ -34,6 +34,7 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_is_null,
+    ptr_to_int,
     store_i8,
     store_i32,
     store_i64,
@@ -61,6 +62,7 @@ from .macho_obj import (
     _append_final_link_relocation_fields,
     emit_object,
 )
+from .macho_parallel import ParallelLinkError, cpu_bound_link_jobs, ordered_parallel_map
 from .self_backend_value_arena import CompilerIntArena
 
 
@@ -86,6 +88,7 @@ _DATA_IN_CODE = struct.Struct("<QII")
 _SYMBOL_EXTERNAL = 1
 _SYMBOL_PRIVATE_EXTERNAL = 2
 _SYMBOL_WEAK_REFERENCE = 4
+_SYMBOL_WEAK_DEFINITION = 8
 _UINT64_MAX = (1 << 64) - 1
 _RELOCATION_SCALAR_COUNT = 9
 _FINAL_LINK_RELOCATION_SCALAR_COUNT = 6
@@ -180,6 +183,7 @@ class NativeSymbol:
     external: bool
     private_external: bool = False
     weak_reference: bool = False
+    weak_definition: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +273,7 @@ class NativeObject:
                         offset=symbol.offset,
                         external=symbol.external,
                         private_external=symbol.private_external,
+                        weak_definition=symbol.weak_definition,
                     ))
             if external:
                 break
@@ -379,6 +384,7 @@ class NativeObject:
                 offset=symbol.offset,
                 external=symbol.external,
                 private_external=symbol.private_external,
+                weak_definition=symbol.weak_definition,
             ))
 
         sections: list[Section] = []
@@ -433,6 +439,10 @@ class PackedNativeSymbol:
     @property
     def weak_reference(self) -> bool:
         return bool(self.flags & _SYMBOL_WEAK_REFERENCE)
+
+    @property
+    def weak_definition(self) -> bool:
+        return bool(self.flags & _SYMBOL_WEAK_DEFINITION)
 
 
 @dataclass(frozen=True, slots=True)
@@ -660,23 +670,66 @@ def _validate_source_sections(
             for section in sections
         }
         known = {name: index for index, name in enumerate(seen)}
+        if relocation_source is None:
+            # Each section's records are checked against shared, read-only
+            # source metadata only, so sections are independent work.
+            items = []
+            for section_index, section in enumerate(sections):
+                count = (
+                    len(section.relocations) if relocation_counts is None
+                    else relocation_counts[section_index]
+                )
+                proven = 0
+                if proven_relocations is not None:
+                    proven = proven_relocations[section_index]
+                items.append((
+                    section, known, section_by_name, section.relocations,
+                    count, proven,
+                ))
+            _ordered_section_map(
+                items, _validate_source_section_item, _section_bytes(sections),
+            )
+            return
         for section_index, section in enumerate(sections):
             count = (
                 len(section.relocations) if relocation_counts is None
                 else relocation_counts[section_index]
             )
-            relocations = (
-                section.relocations if relocation_source is None
-                else relocation_source(section_index)
-            )
-            proven = 0
-            if proven_relocations is not None and relocation_source is None:
-                proven = proven_relocations[section_index]
             _validate_source_section_relocations(
-                section, known, section_by_name, relocations, count, proven,
+                section, known, section_by_name,
+                relocation_source(section_index), count, 0,
             )
     except MachOEmitError as exc:
         raise NativeObjectError(str(exc)) from exc
+
+
+def _section_bytes(sections) -> int:
+    total = 0
+    for section in sections:
+        total += len(section.data)
+    return total
+
+
+def _ordered_section_map(items, function, total_bytes: int) -> list:
+    """Run one independent step per section on the link's ordered pool.
+
+    Results keep section order and the lowest failing section's error is
+    raised after every worker joins, so the outcome and the diagnostic match a
+    serial walk.  A GIL-bound host runs the steps inline.
+    """
+    try:
+        return ordered_parallel_map(
+            items, function, total_bytes=total_bytes, jobs=cpu_bound_link_jobs(),
+        )
+    except ParallelLinkError as exc:
+        raise NativeObjectError(str(exc)) from exc
+
+
+def _validate_source_section_item(item) -> None:
+    section, known, section_by_name, relocations, count, proven = item
+    _validate_source_section_relocations(
+        section, known, section_by_name, relocations, count, proven,
+    )
 
 
 def _validate_native_object(obj: NativeObject) -> None:
@@ -724,6 +777,10 @@ def _validate_native_object(obj: NativeObject) -> None:
             raise NativeObjectError("weak reference flag must be boolean")
         if symbol.weak_reference and symbol.section_index:
             raise NativeObjectError("weak reference must be undefined")
+        if not isinstance(symbol.weak_definition, bool):
+            raise NativeObjectError("weak definition flag must be boolean")
+        if symbol.weak_definition and (not symbol.external or not symbol.section_index):
+            raise NativeObjectError("weak definition must be externally defined")
         if symbol.section_index == 0:
             saw_undefined = True
             if not symbol.external or symbol.private_external or symbol.offset != 0:
@@ -1004,7 +1061,8 @@ class NativeObjectView:
                 "name": symbol.name,
                 "n_type": n_type,
                 "n_sect": symbol.section_index,
-                "n_desc": spec.N_WEAK_REF if symbol.weak_reference else 0,
+                "n_desc": ((spec.N_WEAK_REF if symbol.weak_reference else 0)
+                           | (spec.N_WEAK_DEF if symbol.weak_definition else 0)),
                 "n_value": n_value,
             })
 
@@ -1274,25 +1332,78 @@ def _pack_final_link_relocation_rows(records: CompilerIntArena) -> bytes:
             )
         return bytes(buffer)
 
-    allocation = malloc(total)
-    if ptr_is_null(allocation):
+    return _pack_final_link_relocation_rows_native(records.native_address(), int(count))
+
+
+def _pack_final_link_relocation_rows_native(address: int, count: int) -> bytes:
+    """Copy ``count`` six-scalar arena rows at raw ``address`` into 12-byte rows.
+
+    ``address`` is a native ``CompilerIntArena`` storage address, which the
+    caller keeps open and unchanged.  Reading its words directly replaces one
+    out-of-line ``get_unchecked`` method call per scalar, which was most of a
+    pcc-compiled final link's row packing.  Widths are literals (the
+    ``_FINAL_LINK_RELOCATION`` row and eight-byte arena words) so every cursor
+    stays an integer.  Both addresses stay integers and are converted inside
+    each intrinsic argument, as in the stack-map record kernels: a raw pointer
+    held in a local is not passed to ``py_bytes_new`` correctly in every
+    compilation context.
+    """
+    total = count * 12
+    output = ptr_to_int(malloc(total))
+    if output == 0:
         raise MemoryError("final-link relocation allocation failed")
     try:
-        for index in range(count):
-            source = index * _FINAL_LINK_RELOCATION_SCALAR_COUNT
-            target = index * _FINAL_LINK_RELOCATION.size
-            store_i32(allocation, target, records.get_unchecked(source))
-            store_i32(allocation, target + 4, records.get_unchecked(source + 1))
-            store_i8(allocation, target + 8, records.get_unchecked(source + 2))
-            store_i8(allocation, target + 9, records.get_unchecked(source + 3))
-            store_i8(allocation, target + 10, records.get_unchecked(source + 4))
-            store_i8(allocation, target + 11, records.get_unchecked(source + 5))
-        result = _py_bytes_new(allocation, total)
+        index = 0
+        while index < count:
+            source = index * 48
+            target = index * 12
+            address_word = load_i64(int_to_ptr(address), source)
+            symbol_word = load_i64(int_to_ptr(address), source + 8)
+            pcrel_word = load_i64(int_to_ptr(address), source + 16)
+            length_word = load_i64(int_to_ptr(address), source + 24)
+            extern_word = load_i64(int_to_ptr(address), source + 32)
+            type_word = load_i64(int_to_ptr(address), source + 40)
+            store_i32(int_to_ptr(output), target, address_word)
+            store_i32(int_to_ptr(output), target + 4, symbol_word)
+            store_i8(int_to_ptr(output), target + 8, pcrel_word)
+            store_i8(int_to_ptr(output), target + 9, length_word)
+            store_i8(int_to_ptr(output), target + 10, extern_word)
+            store_i8(int_to_ptr(output), target + 11, type_word)
+            index += 1
+        result = _py_bytes_new(int_to_ptr(output), total)
         if ptr_is_null(result):
             raise MemoryError("final-link relocation bytes allocation failed")
         return result
     finally:
-        free(allocation)
+        free(int_to_ptr(output))
+
+
+def _final_link_order_keys_native(rows: bytes, count: int, index_base: int, address: int) -> None:
+    """Write each 12-byte row's radix key (descending address, then row index).
+
+    ``rows`` is a bytes object read through its native payload; ``address`` is
+    native arena storage for ``count`` zeroed words.
+    """
+    data_offset = abi_constant("object.bytes.data_offset")
+    index = 0
+    while index < count:
+        offset = load_i32(rows, data_offset + index * 12) & 0xFFFFFFFF
+        if offset > 0x7FFFFFFF:
+            raise NativeObjectError(
+                "relocation offset exceeds signed r_address range"
+            )
+        key = (0x7FFFFFFF - offset) * index_base + index
+        store_i64(int_to_ptr(address), index * 8, key)
+        index += 1
+
+
+def _final_link_order_indices_native(address: int, count: int, index_mask: int, indices: list[int]) -> None:
+    """Append the row index of each sorted radix key at raw ``address``."""
+    index = 0
+    while index < count:
+        key = load_i64(int_to_ptr(address), index * 8)
+        indices.append(key & index_mask)
+        index += 1
 
 
 def encode_native_object(obj: NativeObject) -> bytes:
@@ -1311,6 +1422,7 @@ def encode_native_object(obj: NativeObject) -> bytes:
                 if symbol.private_external else 0
             )
             | (_SYMBOL_WEAK_REFERENCE if symbol.weak_reference else 0)
+            | (_SYMBOL_WEAK_DEFINITION if symbol.weak_definition else 0)
         )
         out.append(_SYMBOL.pack(symbol.section_index, symbol.offset, flags))
     for section in obj.sections:
@@ -1415,7 +1527,7 @@ def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> l
                     "name": symbol.name,
                     "n_type": n_type,
                     "n_sect": index,
-                    "n_desc": 0,
+                    "n_desc": spec.N_WEAK_DEF if symbol.weak_definition else 0,
                     "n_value": addrs[index - 1] + symbol.offset,
                 })
     for name in sorted(undefined_names):
@@ -1427,6 +1539,63 @@ def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> l
             "n_value": 0,
         })
     return result
+
+
+def _normalized_section_target_payload(item):
+    """One merged section's payload with its section-target fields resolved.
+
+    Only this section's payload is read or written; the layout tables are
+    shared and read-only.  The payload becomes a bytearray on its first write.
+    """
+    payload, relocations, addrs, section_index, source_sections = item
+    for relocation in relocations:
+        if relocation.section is None:
+            continue
+        target_index = section_index[relocation.section] - 1
+        width = 1 << relocation.length
+        start = relocation.offset
+        stored = int.from_bytes(payload[start:start + width], "little")
+        target_addr = addrs[target_index]
+        target_size = source_sections[target_index].vm_size
+        if relocation.target_offset is not None:
+            if stored:
+                raise NativeObjectError(
+                    "section-target relocation with target_offset "
+                    "must have a zero-filled field"
+                )
+            target_value = target_addr + relocation.target_offset
+        elif target_addr <= stored < target_addr + target_size:
+            target_value = stored
+        elif 0 <= stored < target_size:
+            target_value = target_addr + stored
+        else:
+            raise NativeObjectError(
+                f"section-target value {stored} is outside section "
+                f"{target_index + 1}"
+            )
+        if target_value >= 1 << (width * 8):
+            raise NativeObjectError(
+                "section-target value does not fit relocation width"
+            )
+        if not isinstance(payload, bytearray):
+            payload = bytearray(payload)
+        payload[start:start + width] = target_value.to_bytes(width, "little")
+    return payload
+
+
+def _packed_final_link_section_rows(item) -> bytes:
+    """One merged section's validated records as final-link 12-byte rows."""
+    relocations, nreloc, symbol_index, section_index = item
+    records = CompilerIntArena(nreloc * _FINAL_LINK_RELOCATION_SCALAR_COUNT)
+    try:
+        _append_final_link_relocation_fields(
+            records, relocations, symbol_index, section_index,
+        )
+        if len(records) // _FINAL_LINK_RELOCATION_SCALAR_COUNT != nreloc:
+            raise NativeObjectError("merged relocation count changed")
+        return _pack_final_link_relocation_rows(records)
+    finally:
+        records.close()
 
 
 class OwnedMergedSourceView:
@@ -1488,45 +1657,18 @@ class OwnedMergedSourceView:
         self._section_index = section_index
 
         # Match NativeObjectView's normalization of section-target payloads.
+        # A section rewrites only its own payload from the shared layout.
+        section_bytes = _section_bytes(source_sections)
+        normalize_items = []
         for source_index, section in enumerate(source_sections):
-            for relocation in section.relocations:
-                if relocation.section is None:
-                    continue
-                target_index = section_index[relocation.section] - 1
-                width = 1 << relocation.length
-                start = relocation.offset
-                stored = int.from_bytes(
-                    self._payloads[source_index][start:start + width], "little"
-                )
-                target_addr = addrs[target_index]
-                target_size = source_sections[target_index].vm_size
-                if relocation.target_offset is not None:
-                    if stored:
-                        raise NativeObjectError(
-                            "section-target relocation with target_offset "
-                            "must have a zero-filled field"
-                        )
-                    target_value = target_addr + relocation.target_offset
-                elif target_addr <= stored < target_addr + target_size:
-                    target_value = stored
-                elif 0 <= stored < target_size:
-                    target_value = target_addr + stored
-                else:
-                    raise NativeObjectError(
-                        f"section-target value {stored} is outside section "
-                        f"{target_index + 1}"
-                    )
-                if target_value >= 1 << (width * 8):
-                    raise NativeObjectError(
-                        "section-target value does not fit relocation width"
-                    )
-                if not isinstance(self._payloads[source_index], bytearray):
-                    self._payloads[source_index] = bytearray(
-                        self._payloads[source_index]
-                    )
-                self._payloads[source_index][start:start + width] = (
-                    target_value.to_bytes(width, "little")
-                )
+            normalize_items.append((
+                self._payloads[source_index], section.relocations, addrs,
+                section_index, source_sections,
+            ))
+        self._payloads = _ordered_section_map(
+            normalize_items, _normalized_section_target_payload, section_bytes,
+        )
+        normalize_items = None
 
         self._sections = _final_section_rows(source_sections, self._payloads, addrs)
         self._symbols = _final_symbol_rows(source_sections, undefined_names, weak_names, addrs)
@@ -1554,27 +1696,16 @@ class OwnedMergedSourceView:
                 )
                 self._source_sections = ()
                 return
-        self._raw_relocations = []
+        pack_items = []
         for section_index, section in enumerate(source_sections):
-            records = CompilerIntArena(
-                self._sections[section_index]["nreloc"]
-                * _FINAL_LINK_RELOCATION_SCALAR_COUNT
-            )
-            try:
-                _append_final_link_relocation_fields(
-                    records, section.relocations,
-                    self._symbol_index, self._section_index,
-                )
-                if (
-                    len(records) // _FINAL_LINK_RELOCATION_SCALAR_COUNT
-                    != self._sections[section_index]["nreloc"]
-                ):
-                    raise NativeObjectError("merged relocation count changed")
-                self._raw_relocations.append(
-                    _pack_final_link_relocation_rows(records)
-                )
-            finally:
-                records.close()
+            pack_items.append((
+                section.relocations, self._sections[section_index]["nreloc"],
+                self._symbol_index, self._section_index,
+            ))
+        self._raw_relocations = _ordered_section_map(
+            pack_items, _packed_final_link_section_rows, section_bytes,
+        )
+        pack_items = None
         self._source_sections = ()
 
     def link_view(self):
@@ -1662,8 +1793,9 @@ class OwnedMergedSourceView:
     def _section_relocation_index_list(self, rows: bytes, ordered: bool) -> list[int]:
         # A list, not a generator: the final link walks every index, and under
         # pcc1 each generator resume went through py_obj_next (a fifth of a
-        # prior-gate link).
-        row_size = _FINAL_LINK_RELOCATION.size
+        # prior-gate link).  The row width is the ``_FINAL_LINK_RELOCATION``
+        # size as a literal so the row arithmetic stays on integers.
+        row_size = 12
         if len(rows) % row_size:
             raise NativeObjectError("final-link relocation rows are truncated")
         count = len(rows) // row_size
@@ -1673,17 +1805,21 @@ class OwnedMergedSourceView:
             for index in range(count):
                 indices.append(index)
             return indices
-        index_base = _final_link_order_index_base(count)
+        index_base = int(_final_link_order_index_base(count))
         index_mask = index_base - 1
         order = CompilerIntArena(count)
         try:
-            data_offset = abi_constant("object.bytes.data_offset") if _NATIVE_PAYLOAD_READS else 0
+            if _NATIVE_PAYLOAD_READS and type(rows) is bytes and order.uses_native_storage:
+                # Keys and indices move through raw arena words, not one
+                # arena method call per row.
+                order.append_zeros(count)
+                _final_link_order_keys_native(rows, count, index_base, order.native_address())
+                order.sort_nonnegative_radix()
+                _final_link_order_indices_native(order.native_address(), count, index_mask, indices)
+                return indices
             for index in range(count):
                 start = index * row_size
-                if _NATIVE_PAYLOAD_READS:
-                    offset = load_i32(rows, data_offset + start) & 0xFFFFFFFF
-                else:
-                    offset = _U32.unpack_from(rows, start)[0]
+                offset = int(_U32.unpack_from(rows, start)[0])
                 if offset < 0 or offset > 0x7FFFFFFF:
                     raise NativeObjectError(
                         "relocation offset exceeds signed r_address range"
@@ -1691,7 +1827,7 @@ class OwnedMergedSourceView:
                 order.append((0x7FFFFFFF - offset) * index_base + index)
             order.sort_nonnegative_radix()
             for index in range(count):
-                indices.append(order.get_unchecked(index) & index_mask)
+                indices.append(int(order.get_unchecked(index)) & index_mask)
         finally:
             order.close()
         return indices
@@ -1789,6 +1925,7 @@ def encode_native_object_from_sections(
                         _SYMBOL_PRIVATE_EXTERNAL
                         if symbol.private_external else 0
                     )
+                    | (_SYMBOL_WEAK_DEFINITION if symbol.weak_definition else 0)
                 )
                 out.append(_SYMBOL.pack(section_index, symbol.offset, flags))
                 symbol_index[symbol.name] = next_symbol_index
@@ -1904,7 +2041,7 @@ def decode_native_object(data: bytes) -> NativeObject:
     for _index in range(symbol_count):
         name = reader.name("symbol")
         section_index, offset, flags = reader.unpack(_SYMBOL)
-        if flags & ~(_SYMBOL_EXTERNAL | _SYMBOL_PRIVATE_EXTERNAL | _SYMBOL_WEAK_REFERENCE):
+        if flags & ~(_SYMBOL_EXTERNAL | _SYMBOL_PRIVATE_EXTERNAL | _SYMBOL_WEAK_REFERENCE | _SYMBOL_WEAK_DEFINITION):
             raise NativeObjectError("native symbol has unknown flag bits")
         symbols.append(NativeSymbol(
             name=name,
@@ -1913,6 +2050,7 @@ def decode_native_object(data: bytes) -> NativeObject:
             external=bool(flags & _SYMBOL_EXTERNAL),
             private_external=bool(flags & _SYMBOL_PRIVATE_EXTERNAL),
             weak_reference=bool(flags & _SYMBOL_WEAK_REFERENCE),
+            weak_definition=bool(flags & _SYMBOL_WEAK_DEFINITION),
         ))
 
     sections: list[NativeSection] = []
@@ -1991,7 +2129,7 @@ def decode_packed_native_object(data: bytes) -> PackedNativeObject:
     for _index in range(symbol_count):
         name = reader.name("symbol")
         section_index, offset, flags = reader.unpack(_SYMBOL)
-        if flags & ~(_SYMBOL_EXTERNAL | _SYMBOL_PRIVATE_EXTERNAL | _SYMBOL_WEAK_REFERENCE):
+        if flags & ~(_SYMBOL_EXTERNAL | _SYMBOL_PRIVATE_EXTERNAL | _SYMBOL_WEAK_REFERENCE | _SYMBOL_WEAK_DEFINITION):
             raise NativeObjectError("native symbol has unknown flag bits")
         symbols.append(PackedNativeSymbol(name, section_index, offset, flags))
 
@@ -2197,6 +2335,10 @@ def _validate_packed_native_object(
             raise NativeObjectError("weak reference flag must be boolean")
         if symbol.weak_reference and symbol.section_index:
             raise NativeObjectError("weak reference must be undefined")
+        if not isinstance(symbol.weak_definition, bool):
+            raise NativeObjectError("weak definition flag must be boolean")
+        if symbol.weak_definition and (not symbol.external or not symbol.section_index):
+            raise NativeObjectError("weak definition must be externally defined")
         if symbol.section_index == 0:
             saw_undefined = True
             if (
@@ -2309,6 +2451,8 @@ def _validate_packed_native_object(
                 )
         _validate_packed_data_in_code(section)
         for symbol in section_symbols:
+            if symbol.weak_definition and not (section.flags & spec.S_ATTR_PURE_INSTRUCTIONS):
+                raise NativeObjectError("weak definition requires an external code symbol")
             if not 0 <= symbol.offset < section.vm_size:
                 raise NativeObjectError(
                     f"symbol {symbol.name!r} offset {symbol.offset} outside "

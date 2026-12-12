@@ -30,6 +30,11 @@ from pcc.frontends.python.py_ast import (
     UnaryOp,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.call_object_lowering import (
+    frame_operand_sources,
+    restore_frame_operand_modes,
+    set_frame_operand_modes,
+)
 from pcc.frontends.python.codegen.errors import L1CodegenError
 
 
@@ -287,10 +292,33 @@ class BinaryOpLoweringMixin:
         global_entry = self._module_globals.get(operand.ident)
         if global_entry is not None and global_entry[0] is slot:
             return False
-        if getattr(self, "_cpy_env_flags", {}).get(operand.ident, False):
+        if self._cpy_env_flags.get(operand.ident, False):
             return False
         registry = getattr(self, "_fn_gc_root_slot_registry", {}).get(self.current_function.name, ())
         return any(item[1] is slot for item in registry)
+
+    def _emit_object_binop_call(self, runtime_fn, lhs_obj, rhs_obj, label):
+        """``runtime_fn(lhs_obj, rhs_obj)``, or py_obj_inplace_op for the
+        operation of an augmented assignment (_binop_inplace_code), whose
+        operand TypeError names ``<op>=``. Both return NULL without an
+        error for an int zero divisor."""
+        if self._binop_inplace_code is not None:
+            return self.builder.call(
+                self.runtime["py_obj_inplace_op"],
+                [lhs_obj, rhs_obj, ir.Constant(_I64, self._binop_inplace_code)],
+                name=self._fresh(label),
+            )
+        return self.builder.call(
+            self.runtime[runtime_fn], [lhs_obj, rhs_obj], name=self._fresh(label),
+        )
+
+    def _inplace_binop_code(self, expr):
+        """py_obj_inplace_op's operator code when ``expr`` is the operation
+        of the augmented assignment being lowered as ``x = x <op> y``."""
+        marked = self._inplace_binop
+        if marked is not None and marked[0] is expr:
+            return marked[1]
+        return None
 
     def _emit_slot_call_binary_in_place(self, expr, label, runtime_name):
         """``local <op> literal`` and friends without staging their operands.
@@ -337,7 +365,13 @@ class BinaryOpLoweringMixin:
             self._slot_call_note_published(output)
             self.builder.branch(join)
             self.builder.position_at_end(slow)
-            if runtime_name == "py_obj_mul_slots":
+            inplace_code = self._inplace_binop_code(expr)
+            if inplace_code is not None:
+                self._slot_call_runtime_call(
+                    "py_obj_inplace_op", (left, right), result_slot=output,
+                    suffix_args=(ir.Constant(_I64, inplace_code),), span=expr.span,
+                )
+            elif runtime_name == "py_obj_mul_slots":
                 status = self.builder.call(
                     self.runtime[runtime_name],
                     [self._as_gc_ptr(left), self._as_gc_ptr(right), self._as_gc_ptr(output)],
@@ -382,23 +416,33 @@ class BinaryOpLoweringMixin:
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
         roots = [output]
+        staged_operands = []
+        previous_modes = []
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            left = (
-                self._emit_dict_keys_view_set_operand(expr.lhs, label + ".left")
-                if views is not None and views[0] is not None
-                else self._emit_slot_call_operand(expr.lhs, label + ".left")
-            )
-            roots.append(left)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            right = (
-                self._emit_dict_keys_view_set_operand(expr.rhs, label + ".right")
-                if views is not None and views[1] is not None
-                else self._emit_slot_call_operand(expr.rhs, label + ".right")
-            )
-            roots.append(right)
+            sources = (frame_operand_sources(self, (expr.lhs, expr.rhs))
+                       if views is None else None)
+            if sources is not None:
+                left, right = sources[0][0], sources[1][0]
+                previous_modes = set_frame_operand_modes(self, sources)
+            else:
+                left = (
+                    self._emit_dict_keys_view_set_operand(expr.lhs, label + ".left")
+                    if views is not None and views[0] is not None
+                    else self._emit_slot_call_operand(expr.lhs, label + ".left")
+                )
+                roots.append(left)
+                staged_operands.append(left)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                right = (
+                    self._emit_dict_keys_view_set_operand(expr.rhs, label + ".right")
+                    if views is not None and views[1] is not None
+                    else self._emit_slot_call_operand(expr.rhs, label + ".right")
+                )
+                roots.append(right)
+                staged_operands.append(right)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             join = None
@@ -425,7 +469,13 @@ class BinaryOpLoweringMixin:
                 self._slot_call_note_published(output)
                 self.builder.branch(join)
                 self.builder.position_at_end(slow)
-            if runtime_name == "py_obj_mul_slots":
+            inplace_code = self._inplace_binop_code(expr)
+            if inplace_code is not None:
+                self._slot_call_runtime_call(
+                    "py_obj_inplace_op", (left, right), result_slot=output,
+                    suffix_args=(ir.Constant(_I64, inplace_code),), span=expr.span,
+                )
+            elif runtime_name == "py_obj_mul_slots":
                 status = self.builder.call(
                     self.runtime[runtime_name],
                     [self._as_gc_ptr(left), self._as_gc_ptr(right), self._as_gc_ptr(output)],
@@ -449,8 +499,11 @@ class BinaryOpLoweringMixin:
                 self._emit_zero_division_if_null(current, "division by zero")
             else:
                 self._guard_cpy_value_not_null(current)
-            self._release_slot_call_roots((left, right))
+            # The output and any captured expressions belong to this
+            # operation. Reused frame inputs still belong to their caller.
+            self._release_slot_call_roots(tuple(staged_operands))
         finally:
+            restore_frame_operand_modes(self, previous_modes)
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         return output
@@ -513,14 +566,10 @@ class BinaryOpLoweringMixin:
                 pinned_pcc_on_error=pinned_pcc_on_error,
                 slow_pins=slow_pins,
             )
-        for pinned in slow_pins:
-            self._gc_pin(pinned)
         result = self._emit_binop_value_routed(
             op, lhs, lhs_ty, rhs, rhs_ty, result_ty,
             pinned_pcc_on_error=pinned_pcc_on_error,
         )
-        for pinned in reversed(slow_pins):
-            self._gc_unpin(pinned)
         return result
 
     def _emit_binop_value_routed(
@@ -541,7 +590,7 @@ class BinaryOpLoweringMixin:
         # raise ``TypeError: unsupported operand``. The other operand is
         # marshalled to CPython (a cpy value stays borrowed; a native int/float
         # is boxed). Inert in no-libpython mode (``_cpy_values`` is empty).
-        _cpy_vals = getattr(self, "_cpy_values", ())
+        _cpy_vals = self._cpy_values
         if _cpy_vals and (lhs in _cpy_vals or rhs in _cpy_vals):
             _cpy_op = {
                 "+": 0, "-": 1, "*": 2, "/": 3, "//": 4, "%": 5, "**": 6,
@@ -632,11 +681,7 @@ class BinaryOpLoweringMixin:
                     rhs,
                     rhs_ty,
                 )
-                mod_res = self.builder.call(
-                    self.runtime["py_obj_mod"],
-                    [lhs_obj, rhs_obj],
-                    name=self._fresh("obj.mod"),
-                )
+                mod_res = self._emit_object_binop_call("py_obj_mod", lhs_obj, rhs_obj, "obj.mod")
                 # py_obj_mod sets TypeError on bad operands (err-check branches
                 # those away); on an int zero divisor it returns NULL *without*
                 # raising, so a surviving NULL → ZeroDivisionError.
@@ -936,11 +981,7 @@ class BinaryOpLoweringMixin:
                 rhs,
                 rhs_ty,
             )
-            td_res = self.builder.call(
-                self.runtime["py_obj_truediv"],
-                [lhs_obj, rhs_obj],
-                name=self._fresh("obj.truediv"),
-            )
+            td_res = self._emit_object_binop_call("py_obj_truediv", lhs_obj, rhs_obj, "obj.truediv")
             # py_obj_truediv returns NULL + sets ZeroDivisionError on a zero
             # divisor; branch so ``try/except ZeroDivisionError`` can catch it.
             self._emit_post_call_err_check(None)
@@ -1015,11 +1056,7 @@ class BinaryOpLoweringMixin:
             rhs_obj = marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, rhs, rhs_ty
             )
-            fdiv_res = self.builder.call(
-                self.runtime["py_obj_floordiv"],
-                [lhs_obj, rhs_obj],
-                name=self._fresh("obj.floordiv"),
-            )
+            fdiv_res = self._emit_object_binop_call("py_obj_floordiv", lhs_obj, rhs_obj, "obj.floordiv")
             # py_obj_floordiv raises (TypeError / user dunder errors) for most
             # error cases, but INT // INT delegates to py_int_floordiv, which
             # returns NULL *without* raising on a zero divisor (the raise is
@@ -1500,8 +1537,6 @@ class BinaryOpLoweringMixin:
         )
         if inline is not None:
             return inline
-        for pinned in slow_pins:
-            self._gc_pin(pinned)
         result = self.builder.call(
             self.runtime[fn_name],
             [lhs_obj, rhs_obj],
@@ -1524,8 +1559,6 @@ class BinaryOpLoweringMixin:
                 result,
                 pinned_pcc_on_error=pinned_pcc_on_error,
             )
-        for pinned in reversed(slow_pins):
-            self._gc_unpin(pinned)
         return result
     def _emit_negative_shift_count_check(
         self,
@@ -1563,7 +1596,6 @@ class BinaryOpLoweringMixin:
         self.builder.cbranch(is_negative, err_bb, ok_bb)
         self.builder.position_at_end(err_bb)
         for value, release_owned in pinned_release_on_error:
-            self._gc_unpin(value)
             if release_owned:
                 self._gc_release(value)
         self._emit_builtin_exception_and_branch(
@@ -1595,7 +1627,6 @@ class BinaryOpLoweringMixin:
         self.builder.cbranch(is_zero, err_bb, ok_bb)
         self.builder.position_at_end(err_bb)
         for value, release_owned in pinned_release_on_error:
-            self._gc_unpin(value)
             if release_owned:
                 self._gc_release(value)
         self._emit_builtin_exception_and_branch(
@@ -1670,6 +1701,9 @@ class BinaryOpLoweringMixin:
         # The py_obj_* slow paths can raise through user dunders or unsupported
         # operands; the inline tagged fast path cannot, so the check lives in
         # the slow block (an enclosing try/except still observes it).
+        # The operation of an augmented assignment: its operand TypeError
+        # names the in-place operator (``+=``), as CPython's does.
+        inplace_code = self._binop_inplace_code
         result = self._emit_inline_tagged_int_binop_or_call(
             op,
             lhs_obj,
@@ -1678,10 +1712,19 @@ class BinaryOpLoweringMixin:
             slow_pins=slow_pins,
             slow_err_check=True,
             slow_err_cleanup=pinned_pcc_on_error,
+            inplace_code=inplace_code,
         )
-        if result is None:
-            for pinned in slow_pins:
-                self._gc_pin(pinned)
+        if result is None and inplace_code is not None:
+            result = self.builder.call(
+                self.runtime["py_obj_inplace_op"],
+                [lhs_obj, rhs_obj, ir.Constant(_I64, inplace_code)],
+                name=self._fresh("obj.binop"),
+            )
+            self._emit_post_call_err_check(
+                None,
+                pinned_release_on_error=pinned_pcc_on_error,
+            )
+        elif result is None:
             result = self.builder.call(
                 self.runtime[runtime_fn],
                 [lhs_obj, rhs_obj],
@@ -1691,8 +1734,6 @@ class BinaryOpLoweringMixin:
                 None,
                 pinned_release_on_error=pinned_pcc_on_error,
             )
-            for pinned in reversed(slow_pins):
-                self._gc_unpin(pinned)
         return result
 
     def _emit_inline_tagged_int_binop_or_call(
@@ -1705,8 +1746,12 @@ class BinaryOpLoweringMixin:
         slow_pins: tuple[ir.Value, ...] = (),
         slow_err_check: bool = False,
         slow_err_cleanup: tuple[tuple[ir.Value, bool], ...] = (),
+        inplace_code: int | None = None,
     ) -> ir.Value | None:
         """Inline tagged fast path with the runtime call as the slow path.
+
+        With ``inplace_code`` the slow path is py_obj_inplace_op with that
+        operator code: the operation of an augmented assignment.
 
         ``slow_pins`` are pinned only around the slow call (the fast path
         never leaves this function, so nothing can relocate its operands),
@@ -1732,13 +1777,18 @@ class BinaryOpLoweringMixin:
         self.builder.branch(join_bb)
 
         self.builder.position_at_end(slow_bb)
-        for pinned in slow_pins:
-            self._gc_pin(pinned)
-        slow_result = self.builder.call(
-            self.runtime[fn_name],
-            [lhs_obj, rhs_obj],
-            name=self._fresh("int.obj"),
-        )
+        if inplace_code is not None:
+            slow_result = self.builder.call(
+                self.runtime["py_obj_inplace_op"],
+                [lhs_obj, rhs_obj, ir.Constant(_I64, inplace_code)],
+                name=self._fresh("int.obj"),
+            )
+        else:
+            slow_result = self.builder.call(
+                self.runtime[fn_name],
+                [lhs_obj, rhs_obj],
+                name=self._fresh("int.obj"),
+            )
         if slow_err_check:
             self._emit_post_call_err_check(
                 None,
@@ -1748,8 +1798,6 @@ class BinaryOpLoweringMixin:
                 slow_result,
                 pinned_pcc_on_error=slow_err_cleanup,
             )
-        for pinned in reversed(slow_pins):
-            self._gc_unpin(pinned)
         slow_exit = self.builder._block
         self.builder.branch(join_bb)
 
@@ -1984,8 +2032,22 @@ class BinaryOpLoweringMixin:
             )
             need_fix = self.builder.and_(r_nz, sign_diff, name=self._fresh("fmod_fix"))
             corrected = self.builder.fadd(r, rv, name=self._fresh("fmod_corr"))
+            # A zero remainder takes the divisor's sign, not fmod's dividend
+            # sign. Ordered equality leaves a NaN remainder unchanged.
+            r_zero = self.builder.fcmp_ordered(
+                "==", r, zero_f, name=self._fresh("fmod_zero")
+            )
+            signed_zero = self.builder.select(
+                b_neg,
+                ir.Constant(_DOUBLE, -0.0),
+                zero_f,
+                name=self._fresh("fmod_signed_zero"),
+            )
+            zero_adjusted = self.builder.select(
+                r_zero, signed_zero, r, name=self._fresh("fmod_zero_adjusted")
+            )
             return self.builder.select(
-                need_fix, corrected, r, name=self._fresh("fmod_res")
+                need_fix, corrected, zero_adjusted, name=self._fresh("fmod_res")
             )
         if op == "**":
             pow_fn = self._get_pow_function()

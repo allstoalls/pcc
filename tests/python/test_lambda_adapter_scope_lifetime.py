@@ -97,37 +97,55 @@ def check_frames(body):
             blocks[current] = []
         elif current is not None:
             blocks[current].append(line.strip())
-    pending = deque([(next(iter(blocks)), ())])
+    # A slot of a function-scope frame array: element k of `alloca [n x ptr]`.
+    members = {element: base for element, base in re.findall(
+        r'(%[-\w.]+) = getelementptr \[\d+ x ptr\], ptr (%[-\w.]+), i32 0, i32 \d+', body)}
+    pending = deque([(next(iter(blocks)), (), frozenset())])
     seen = set()
     returns = 0
     while pending:
-        block, stack = pending.popleft()
-        state = (block, stack)
+        block, stack, scoped = pending.popleft()
+        state = (block, stack, scoped)
         if state in seen:
             continue
         seen.add(state)
-        stack = list(stack)
+        stack, scoped = list(stack), set(scoped)
         successors = []
         for line in blocks[block]:
-            entered = re.search(r'@pcc_gc_frame_enter_lifo(?:_mapped)?\(ptr [^,]+, ptr (%[-\w.]+)\)', line)
+            # A stack frame may register through the local entry points.
+            entered = re.search(r'@pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?\(ptr [^,]+, ptr (%[-\w.]+)\)', line)
             if entered:
                 slot = physical(entered.group(1))
                 assert slot not in stack, (block, slot, stack)
                 stack.append(slot)
-            copied = re.search(r'@pcc_gc_root_(?:copy_lease|move)\(ptr (%[-\w.]+), ptr (%[-\w.]+)\)', line)
+            # A function-scope frame (a borrowed parameter's slot) is
+            # registered for the whole activation and left out of LIFO order.
+            scope_entered = re.search(r'@pcc_gc_frame_enter_local(?:_mapped)?\(ptr [^,]+, ptr (%[-\w.]+)\)', line)
+            if scope_entered:
+                slot = physical(scope_entered.group(1))
+                assert slot not in scoped and slot not in stack, (block, slot, scoped)
+                scoped.add(slot)
+            copied = re.search(r'@pcc_gc_root_(?:copy_lease|copy_local|move)\(ptr (%[-\w.]+), ptr (%[-\w.]+)', line)
             if copied:
-                assert all(physical(slot) in stack for slot in copied.groups()), (block, line, stack)
-            left = re.search(r'@pcc_gc_frame_leave_lifo(?:_mapped)?\(ptr (%[-\w.]+)\)', line)
+                assert all(physical(slot) in stack or physical(slot) in scoped
+                           or members.get(physical(slot)) in scoped
+                           for slot in copied.groups()), (block, line, stack, scoped)
+            left = re.search(r'@pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?\(ptr (%[-\w.]+)\)', line)
             if left:
                 slot = physical(left.group(1))
                 assert stack and stack[-1] == slot, (block, slot, stack)
                 stack.pop()
+            scope_left = re.search(r'@pcc_gc_frame_leave_local(?:_mapped)?\(ptr (%[-\w.]+)\)', line)
+            if scope_left:
+                slot = physical(scope_left.group(1))
+                assert slot in scoped, (block, slot, scoped)
+                scoped.remove(slot)
             if line.startswith('ret '):
-                assert not stack, (block, stack)
+                assert not stack and not scoped, (block, stack, scoped)
                 returns += 1
             if line.startswith('br '):
                 successors.extend(re.findall(r'label %([-\w.$]+)', line))
-        pending.extend((label, tuple(stack)) for label in successors)
+        pending.extend((label, tuple(stack), frozenset(scoped)) for label in successors)
     assert returns >= 2, 'normal and error returns must both be inspected'
     return returns
 

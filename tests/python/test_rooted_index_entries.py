@@ -57,7 +57,7 @@ class IndexModel(SpecialCallModel):
             py_raise_type_named_error=self.type_named_error,
             py_raise_conversion_result_error=self.conversion_result_error,
         )
-        names = {"_type_of", "_is_user_instance", "_instance_class", "_lookup_dunder", "py_obj_index"}
+        names = {"_type_of", "_is_user_instance", "_instance_class", "_special_call", "py_obj_index"}
         if not legacy:
             names |= {node.name for node in ast.parse(PORT.read_text()).body
                       if isinstance(node, ast.FunctionDef) and node.name.startswith("_index_slot_")}
@@ -344,7 +344,7 @@ def test_index_rejects_bad_destination_and_copy_failure_without_losing_owner(inv
     assert not model.registered and model.active() == 0
 
 
-def _emit_index_probe(source, *, cpython=False):
+def _emit_index_probe(source):
     from pcc.frontends.python import type_infer
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.py_ast import Name
@@ -354,14 +354,11 @@ def _emit_index_probe(source, *, cpython=False):
     class IndexProbeCodegen(L1CodeGen):
         def _emit_call(self, expr):
             if isinstance(expr.func, Name) and expr.func.ident == "index_probe":
-                if cpython:
-                    self._cpy_env_flags[expr.args[0].ident] = True
                 return self._emit_index_expr_as_i64(expr.args[0])
             return super()._emit_call(expr)
 
     module = type_infer.infer_module(parse_and_lift(source, "index_probe.py", "index_probe"))
     codegen = IndexProbeCodegen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = not cpython
     text = str(codegen.generate(module))
     verify_ir_text(text)
     return text
@@ -381,13 +378,10 @@ def test_compiler_dynamic_index_copies_borrowed_parameter_slot_before_entry():
     assert _calls(text, "pcc_gc_store_root")
 
 
-def test_compiler_index_retains_machine_and_cpython_lanes():
+def test_compiler_index_retains_the_machine_lane():
     from test_slot_call_operand_roots import _calls
     machine = _emit_index_probe("from pcc import i64\ndef run(index: i64):\n    index_probe(index)\n")
     assert not _calls(machine, "py_obj_index_i64_slots")
-    cpython = _emit_index_probe("def run(index):\n    return index_probe(index)\n", cpython=True)
-    assert _calls(cpython, "py_cpy_to_i64")
-    assert not _calls(cpython, "py_obj_index_i64_slots")
 
 
 def test_index_scratch_layout_preserves_slot_numbers():

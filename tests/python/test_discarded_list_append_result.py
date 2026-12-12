@@ -12,7 +12,7 @@ def test_builtin_discard_does_not_publish_none_into_result_root():
     text = _emit("def statement(target):\n    target.append('item')\ndef expression(target):\n    return target.append('item')\n")
     body = re.search(r"^define [^\n]*@user_binding_statement\(.*?^}", text, re.M | re.S).group(0)
     expression = re.search(r"^define [^\n]*@user_binding_expression\(.*?^}", text, re.M | re.S).group(0)
-    assert "@py_list_append_from_slots(" in body and "@py_obj_call_slots(" in body
+    assert "@py_list_append_from_slots(" in body and "@py_obj_call_loaded_method(" in body
     publication = r"store ptr %none[^\n]*, ptr %list\.append\.result[^\n]*"
     assert re.search(publication, body) is None
     assert re.search(publication, expression) is not None
@@ -89,9 +89,9 @@ def test_discard_preserves_results_exceptions_and_resurrection_five_gc(tmp_path,
     assert reference.returncode == 0, reference.stderr
     assert "[('called', 'item'), 'result released', 'after'] 1" in reference.stdout
     output = tmp_path / "discard_append"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc)))
         assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), gc

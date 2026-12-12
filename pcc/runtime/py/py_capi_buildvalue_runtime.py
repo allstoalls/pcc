@@ -1,11 +1,15 @@
 """pcc-Python owner for the no-libpython Py_BuildValue surface.
 
 Replaces the Py_BuildValue + pcc_capi_build_many/build_one/build_none/
-build_skip block of py_capi_shim.c.  The format engine consumes a va_list via
+build_skip block of the removed py_capi_shim.c.  The format engine consumes a va_list via
 the pcc.unsafe va_* intrinsics.
 
-Supported format codes (mirroring the C shim): ( ) [ ] { } b h i l ll L n
-k K f d s s# y y# O S Y U N u z z# u#.
+Format codes, as CPython's do_mkvalue reads them: ( ) [ ] { } b B h H i
+I l k L K n c C p f d s s# z z# U U# y y# u u# O S N O& S& N&, and pcc's
+Y (an object, like O). Spaces, tabs, newlines, commas and colons separate
+items. Integer codes read the C type CPython reads (int for b B h H i c C
+p, unsigned int for I), whatever the rest of the vararg slot holds. Each
+code is one item: "ll" is two longs, "L" is a long long.
 
 Owned surface (stable C ABI names):
 
@@ -18,12 +22,14 @@ from pcc.extern import (
     c_abi_typed_export,
     c_abi_variadic_export,
     c_double,
+    c_int32,
     c_int64,
     c_ptr,
     c_void,
     extern,
 )
 from pcc.unsafe import (
+    call_ptr1,
     cstr,
     global_load_ptr,
     load_i8,
@@ -32,6 +38,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     stack_alloc,
+    store_i8,
     store_ptr,
     strlen,
     va_arg_f64,
@@ -61,10 +68,59 @@ PyDict_SetItem = extern("PyDict_SetItem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 PyList_Append = extern("PyList_Append", (c_ptr, c_ptr), c_int64)
+PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
+PyUnicode_FromOrdinal = extern("PyUnicode_FromOrdinal", (c_int32,), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+PyTuple_Check = extern("PyTuple_Check", (c_ptr,), c_int32)
 
 
 def _value_error(message) -> None:
     py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
+
+
+def _system_error(message) -> None:
+    py_raise_owned(py_exc_new(64, message))  # PY_EXC_SYSTEMERROR
+
+
+def _va_int(cursor) -> int:
+    """A C int vararg: the low 32 bits of its slot, sign-extended."""
+    v: int = va_arg_i64(cursor) & 0xFFFFFFFF
+    if v >= 0x80000000:
+        v = v - 0x100000000
+    return v
+
+
+def _is_separator(c: int) -> int:
+    # space tab newline comma colon
+    if c == 32 or c == 9 or c == 10 or c == 44 or c == 58:
+        return 1
+    return 0
+
+
+def _count_items(p, terminator: int) -> int:
+    """The items before ``terminator`` at this level (CPython's
+    countformat): a bracketed group is one item, '#' and '&' finish the
+    code before them, separators count nothing. -1 when a bracket is left
+    open."""
+    count: int = 0
+    level: int = 0
+    while True:
+        c: int = load_i8(p, 0)
+        if level == 0 and c == terminator:
+            return count
+        if c == 0:
+            return -1
+        if c == 40 or c == 91 or c == 123:  # ( [ {
+            if level == 0:
+                count += 1
+            level += 1
+        elif c == 41 or c == 93 or c == 125:  # ) ] }
+            level -= 1
+        elif c == 35 or c == 38 or _is_separator(c) != 0:  # # &
+            pass
+        elif level == 0:
+            count += 1
+        p = ptr_add(p, 1)
 
 
 def _build_none() -> c_ptr:
@@ -80,47 +136,48 @@ def _build_skip(p_ptr) -> None:
         c: int = load_i8(p, 0)
         if c == 0:
             return
-        if c == 32 or c == 9 or c == 10 or c == 44:  # space tab nl comma
+        if _is_separator(c) != 0:
             store_ptr(p_ptr, 0, ptr_add(p, 1))
         else:
             return
 
 
 def _build_many(p_ptr, cursor, terminator: int, force_tuple: int) -> c_ptr:
-    items = stack_alloc(512)
-    count: int = 0
-    while True:
-        _build_skip(p_ptr)
-        p = load_ptr(p_ptr, 0)
-        if ptr_is_null(p):
-            break
-        c: int = load_i8(p, 0)
-        if c == 0:
-            break
-        if terminator != 0 and c == terminator:
-            break
-        item = _build_one(p_ptr, cursor)
-        if ptr_is_null(item):
-            return null()
-        store_ptr(items, count * 8, item)
-        count += 1
-        if count >= 64:
-            break
-    if terminator != 0:
-        p = load_ptr(p_ptr, 0)
-        if ptr_is_null(p) or load_i8(p, 0) != terminator:
-            _value_error(cstr("unterminated Py_BuildValue tuple"))
-            return null()
-        store_ptr(p_ptr, 0, ptr_add(p, 1))
-    if count == 1 and force_tuple == 0:
-        return load_ptr(items, 0)
+    """The items up to ``terminator`` (NUL for the whole format): a tuple,
+    or with ``force_tuple`` 0 the one item alone and None for no item, as
+    CPython's Py_BuildValue. The items are counted first, so a tuple holds
+    any number of them."""
+    count: int = _count_items(load_ptr(p_ptr, 0), terminator)
+    if count < 0:
+        _system_error(cstr("unmatched paren in format"))
+        return null()
+    if force_tuple == 0 and count == 0:
+        return _build_none()
+    if force_tuple == 0 and count == 1:
+        return _build_one(p_ptr, cursor)
     out = py_tuple_new(count)
     if ptr_is_null(out):
         return null()
     i: int = 0
     while i < count:
-        py_tuple_set_item(out, i, load_ptr(items, i * 8))
+        item = _build_one(p_ptr, cursor)
+        if ptr_is_null(item):
+            # Release what was built: the unfilled slots hold None.
+            while i < count:
+                py_tuple_set_item(out, i, _build_none())
+                i += 1
+            py_decref(out)
+            return null()
+        py_tuple_set_item(out, i, item)
         i += 1
+    if terminator != 0:
+        _build_skip(p_ptr)
+        p = load_ptr(p_ptr, 0)
+        if ptr_is_null(p) or load_i8(p, 0) != terminator:
+            py_decref(out)
+            _system_error(cstr("unmatched paren in format"))
+            return null()
+        store_ptr(p_ptr, 0, ptr_add(p, 1))
     return out
 
 
@@ -157,21 +214,17 @@ def _build_one(p_ptr, cursor) -> c_ptr:
                 return dict_obj
             if c2 == 0:
                 py_decref(dict_obj)
-                _value_error(cstr("unterminated Py_BuildValue dict"))
+                _system_error(cstr("unmatched paren in format"))
                 return null()
             key = _build_one(p_ptr, cursor)
             if ptr_is_null(key):
                 py_decref(dict_obj)
                 return null()
-            _build_skip(p_ptr)
-            p3 = load_ptr(p_ptr, 0)
-            if not ptr_is_null(p3) and load_i8(p3, 0) == 58:  # ':'
-                store_ptr(p_ptr, 0, ptr_add(p3, 1))
-            _build_skip(p_ptr)
+            _build_skip(p_ptr)  # the ':' between key and value too
             p4 = load_ptr(p_ptr, 0)
             if ptr_is_null(p4) or load_i8(p4, 0) == 125 or load_i8(p4, 0) == 0:
                 # A key with no following value ('}' or NUL) is the error case.
-                _value_error(cstr("Py_BuildValue dict requires key/value pairs"))
+                _system_error(cstr("Bad dict format"))
                 py_decref(key)
                 py_decref(dict_obj)
                 return null()
@@ -188,13 +241,19 @@ def _build_one(p_ptr, cursor) -> c_ptr:
                 return null()
         py_decref(dict_obj)
         return null()
-    if code == 98 or code == 104 or code == 105:  # b h i
-        return PyLong_FromLong(va_arg_i64(cursor))
+    if code == 98 or code == 66 or code == 104 or code == 72 or code == 105:  # b B h H i
+        return PyLong_FromLong(_va_int(cursor))
+    if code == 73:  # 'I'
+        return PyLong_FromUnsignedLong(va_arg_i64(cursor) & 0xFFFFFFFF)
+    if code == 99:  # 'c': an int, as a bytes object of length 1
+        buf = stack_alloc(8)
+        store_i8(buf, 0, _va_int(cursor) & 255)
+        return PyBytes_FromStringAndSize(buf, 1)
+    if code == 67:  # 'C': an int, as a one-character str
+        return PyUnicode_FromOrdinal(_va_int(cursor))
+    if code == 112:  # 'p': an int, as a bool
+        return PyBool_FromLong(_va_int(cursor))
     if code == 108:  # 'l'
-        p = load_ptr(p_ptr, 0)
-        if not ptr_is_null(p) and load_i8(p, 0) == 108:  # 'll'
-            store_ptr(p_ptr, 0, ptr_add(p, 1))
-            return PyLong_FromLongLong(va_arg_i64(cursor))
         return PyLong_FromLong(va_arg_i64(cursor))
     if code == 76:  # 'L'
         return PyLong_FromLongLong(va_arg_i64(cursor))
@@ -206,7 +265,7 @@ def _build_one(p_ptr, cursor) -> c_ptr:
         return PyLong_FromUnsignedLongLong(va_arg_i64(cursor))
     if code == 102 or code == 100:  # f d
         return PyFloat_FromDouble(va_arg_f64(cursor))
-    if code == 115:  # 's'
+    if code == 115 or code == 85:  # 's' 'U'
         value = va_arg_ptr(cursor)
         p = load_ptr(p_ptr, 0)
         if not ptr_is_null(p) and load_i8(p, 0) == 35:  # '#'
@@ -230,14 +289,21 @@ def _build_one(p_ptr, cursor) -> c_ptr:
         if ptr_is_null(value):
             return _build_none()
         return PyBytes_FromStringAndSize(value, strlen(value))
-    if code == 79 or code == 83 or code == 89 or code == 85:  # O S Y U
+    if code == 79 or code == 83 or code == 78 or code == 89:  # O S N Y
+        p = load_ptr(p_ptr, 0)
+        if code != 89 and not ptr_is_null(p) and load_i8(p, 0) == 38:  # O& S& N&
+            store_ptr(p_ptr, 0, ptr_add(p, 1))
+            converter = va_arg_ptr(cursor)
+            return call_ptr1(converter, va_arg_ptr(cursor))
         obj = va_arg_ptr(cursor)
         if ptr_is_null(obj):
-            return _build_none()
-        py_incref(obj)
+            # A failed call that built this item keeps its own error.
+            if py_err_occurred() == 0:
+                _system_error(cstr("NULL object passed to Py_BuildValue"))
+            return null()
+        if code != 78:  # 'N' steals the reference
+            py_incref(obj)
         return obj
-    if code == 78:  # 'N'
-        return va_arg_ptr(cursor)
     if code == 117 or code == 122:  # u z (wchar-ish; treat as utf8)
         value = va_arg_ptr(cursor)
         p = load_ptr(p_ptr, 0)
@@ -250,7 +316,7 @@ def _build_one(p_ptr, cursor) -> c_ptr:
         if ptr_is_null(value):
             return _build_none()
         return PyUnicode_FromString(value)
-    _value_error(cstr("unsupported Py_BuildValue format code"))
+    _system_error(cstr("bad format char passed to Py_BuildValue"))
     return null()
 
 
@@ -270,11 +336,26 @@ def Py_BuildValue(format) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_build_call_args", "ptr", ("ptr", "ptr"))
 def pcc_capi_build_call_args(format, cursor) -> c_ptr:
-    # Full-format args builder for PyObject_CallFunction/CallMethod: same
-    # engine as Py_BuildValue but force_tuple=1 (mirrors the C shim helper of
-    # the same name). The cursor is the caller's va_start() cursor.
+    """The argument tuple of PyObject_CallFunction and PyObject_CallMethod,
+    from the caller's va_start() cursor: the format's items, as CPython's
+    _PyObject_CallFunctionVa passes them. One item that is a tuple is the
+    argument tuple itself (CPython keeps this for compatibility): "(ii)"
+    calls f(1, 2), and "O" with a tuple calls f(*tuple). No format, or an
+    empty one, calls with no arguments."""
     if ptr_is_null(format):
         return py_tuple_new(0)
     p_ptr = stack_alloc(8)
     store_ptr(p_ptr, 0, format)
+    if _count_items(format, 0) == 1:
+        item = _build_one(p_ptr, cursor)
+        if ptr_is_null(item):
+            return null()
+        if PyTuple_Check(item) != 0:
+            return item
+        out = py_tuple_new(1)
+        if ptr_is_null(out):
+            py_decref(item)
+            return null()
+        py_tuple_set_item(out, 0, item)
+        return out
     return _build_many(p_ptr, cursor, 0, 1)

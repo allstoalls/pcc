@@ -10,6 +10,53 @@ the needed boundary. Reusable probes belong in `scripts/` with focused tests;
 keep one-run scratch out of the repository root and source collection paths.
 Performance/build runs follow [validation-workflow.md](validation-workflow.md).
 
+## Cross-platform runtime optimization parity
+
+Run `python scripts/pcc_runtime_report.py --format json` (or `--format text`)
+to inspect the current source-policy matrix for Linux x64, Linux ARM64,
+macOS ARM64 and Windows x64. The source report intentionally records artifact
+emission as unknown, native correctness and benchmarks as not run. It reports
+one current collector; retired labels are not selectors.
+
+For an existing pinned ordinary atomic threaded archive, opt in with
+`python scripts/pcc_runtime_report.py --format json --archive-evidence PATH`.
+PATH is a JSON object with schema `pcc.diagnostics.runtime_archive_evidence.v1`,
+`target`, `archive`, `source_root`, `source_codegen_identity`,
+`archive_sha256`, `manifest_sha256`, and `capi_sha256`. File paths may
+be absolute or relative to PATH's parent. Use independently obtained pins
+from the artifact's official receipt, not a manually asserted success.
+The existing verifier streams the exact archive bytes and checks its adjacent
+provenance/C-API inventory, per-member source, codegen, configuration and
+ordered module inventory. Historical source is never current emission.
+Even verified current archive presence leaves all per-optimization emission,
+native correctness and benchmark statuses unknown/not-run. The report never
+builds, executes, or qualifies binaries.
+
+For every optimization, maintain an evidence chain before calling a target
+qualified:
+
+1. Identify the actual target selector, default and source owner (including
+   `pcc/frontends/python/owned_runtime_build.py` and the relevant backend or
+   runtime implementation). Record target and source codegen checksum; a
+   common source owner is not proof of identical machine code.
+2. Build with the normal owned target path and record compiler identity,
+   archive provenance, exact candidate/baseline inputs, artifact hash and
+   emitted instruction/ABI proof. Refusal or missing receipt remains unknown,
+   not a successful emission. Never substitute a foreign-host execution.
+3. Run native semantics and negative controls on that target using the admitted
+   artifacts and no-libpython/ownership gates. Preserve failures and unrun
+   coverage; cross-target object emission is not native execution.
+4. Measure same-input, same-target, same-machine alternating baseline/candidate
+   pairs (at least five, with duplicate-baseline controls). Record CPU, wall,
+   RSS, and workload-specific throughput/tail latency; compare only matched
+   configurations. A diagnostic sampler or foreign compiler is separate from
+   production benchmark evidence. Follow [validation-workflow.md](validation-workflow.md).
+5. Record missed/disabled reason explicitly. A platform ABI difference
+   (register names, kernel event layout, clock API) need not be eliminated;
+   an unsupported optimization or missing evidence is a separate parity gap.
+   Update the existing report's source selectors when they change, and retain
+   actual receipts separately. Do not infer a speedup from source presence.
+
 | Tool | Use it for |
 |---|---|
 | `scripts/bootstrap.py` | The three-stage self-host build (`pcc0 -> pcc1 -> pcc2 -> pcc3`): pure Python, no shell. Owned `self` backend only: the LLVM oracle route was removed with the llvmlite dependency, so `--backend llvm` fails closed. Runs each stage under the process-tree guard (Job-object supervisor on Windows), executes the freshly built compiler natively (gate + refcount-provenance smoke), and requires `pcc2`/`pcc3` byte identity on every format -- there is no metadata-normalized acceptance path. |
@@ -18,8 +65,10 @@ Performance/build runs follow [validation-workflow.md](validation-workflow.md).
 | `scripts/file_lock.py` | Advisory lock that works on POSIX and Windows (the bootstrap, pytest provisioning and qualification drivers share it). |
 | `scripts/install_pcc1_toolchain.py` | Bootstrap the initial stable `~/.local/bin/pcc1` from a matching successful Stage1/Stage2 receipt, copied source/runtime and an isolated host-helper environment. Runs an installed native canary before creating the entry; refuses to replace an existing command. This is baseline installation, not release qualification. |
 | `scripts/ci_native_wheel_gate.py WHEEL_DIRECTORY` | CI gate for one already built platform wheel: verify bundled `pcc1` and runtime, install with the local platform's wheel-tag check, then compile and execute a function-bearing program through the installed `pcc1`. It does not turn a Stage1 artifact into a fixed-point or five-GC claim. |
+| `scripts/ci_validation_cpp_reference.py --compiler DRIVER --identity JSON --out DIR -- COMMAND` | Strictly qualify one explicit external C++17 platform comparator (CWG2394 positive and negative controls, tool identity, raw receipts) before executing the unchanged reference suite within its process-tree guard. The optional `--diagnostic-driver` records an independent compiler observation, never a fallback or PCC acceptance. |
 | `scripts/pytest_live_report.py` | Opt-in pytest plugin (`-p scripts.pytest_live_report --pcc-live-report PATH`) that writes incremental JSONL node reports and failure tracebacks, including xdist controller reports, before the final summary. Refuses to overwrite prior evidence. |
 | `scripts/run_test_gates.py --gate async-gateway` | Mandatory async/gateway execution gate. Requires immutable source inventories and an explicit matching runtime/configuration. Executes every original async-await node and all collected gateway test files with durable per-node reports, preserving skips, failures and unrun nodes. Collection is never execution evidence; automatic compiler/runtime provisioning stays disabled. |
+| `benchmarks/webserver.py --output DIR ...` | Web Frameworks Benchmark entry for a prebuilt native gateway versus upstream aiohttp. Delegates HTTP contracts and load generation to the adjacent `pcc-gateway` runner under the core performance lock, process-tree watchdog and RSS cap. Defaults to same-Mac execution on Darwin; `--platform linux-docker` selects the separate guest lane. No compiler/runtime provisioning or framework implementation lives in this entry. |
 | `scripts/pcc_profile.py <pid> [secs]` | Sample a live pcc/pcc1 and rank **self** time by function. Reads the symbol table from the sampled process's own executable, derives the slide from the image `sample` reports, and counts only frames in that image. `--binary` is a *check*: a mismatch is an error, not an override. Follows the pid down to the busiest leaf, so passing a `gtimeout`/`sh` wrapper's pid still profiles the compiler. |
 | `scripts/pcc_inprocess_sampler.c`, `scripts/pcc_inprocess_profile.py` | macOS ARM64 fallback when `sample(1)` cannot inspect a process. Build the C file as a **diagnostic-only** host-clang dylib, inject it with `DYLD_INSERT_LIBRARIES` into one native worker, set `PCC_THREAD_SAMPLE_FILE` to a fresh path, then symbolize with the Python reporter and the exact sampled binary hash. A separate sampler thread reads the main thread's Mach PC/LR and CPU totals; it does not use biased timer-signal return PCs. Keep the worker under the normal performance lock, timeout and RSS guard. This external profiler does not qualify pcc1 ownership or supply throughput timings. |
 | `scripts/profile_compile_phases.py --compiler PCC --out DIR -- ARGS` | Profile one native compile by phase under the gate's guard: samples the busiest frontend/emit worker once workers run, then the compiler process itself once none remain (the link). Finds the compiler by its executable path, never by command-line text, which the guard's own argv also contains. Writes folded stacks, inclusive-by-function summaries and `/usr/bin/time` CPU totals. |
@@ -38,13 +87,14 @@ Performance/build runs follow [validation-workflow.md](validation-workflow.md).
 | `scripts/pcc_emit_rank.py` | Rank frozen LLVM-text or `--input-format indexed-pco` inputs by native worker wall/CPU/instructions and system RSS/footprint maxima. Supports collector selection and reference output hashes; emits incremental per-item receipts. Use `--no-performance-lock` only inside an existing locked tree watchdog. |
 | `scripts/pcc_structured_instruction_inventory.py` | Decode frozen indexed-module sidecars and count every AArch64 instruction still using the text assembler. Holds the performance lock and persists source-hashed per-module progress, so packed-instruction migrations can require zero normal-path fallback without a Stage2 run. |
 | `scripts/pcc_preload_compare.py` | Compare the current complete class-preload index against two AST-extracted baseline functions on a retained native-exports wire. Requires semantic equality and insertion-order JSON byte equality, rejects input drift or an existing output, and writes source/wire/index hashes plus counts. Host correctness evidence only; not a speed or pcc1 claim. |
-| `scripts/replay_pcc_codegen_worker.py` | Replay one retained `codegen_worker.v4` Stage2 manifest with a chosen pcc1. It rewrites only result/artifact paths, reconstructs the native child worker's effective pass/direct-indexed environment from the outer Stage2 receipt, records those values and identities in `replay.json`, and `exec`s through `/usr/bin/time -lp`; wrap it in `run_process_tree_sample.py` for the performance lock, timeout and tree-RSS guard. Compare the emitted PIDX hash with the original before accepting a timing. |
+| `scripts/replay_pcc_codegen_worker.py` | `--capture-context --host-source-root ROOT --module NAME --output-dir DIR` (repeat `--module`; optional `--entry`, `--jobs`) captures genuine source-closure shared exports, selected ASTs and singleton manifests under host CPython, stopping before codegen/link/runtime build. The `capture.json` records identities and the worker environment and can be supplied as the replay stage receipt; this is context only, not Stage1 or native qualification. Replay one retained `codegen_worker.v4` Stage2 manifest with a chosen pcc1. It rewrites only result/artifact paths, reconstructs the native child worker's effective pass/direct-indexed environment from the outer Stage2 receipt, records those values and identities in `replay.json`, and records the exact worker argv and timing owner. Darwin retains `/usr/bin/time -lp`; Linux uses a fresh host wait4 wrapper and writes `timing.json` with wall, user/system CPU (child and waited descendants), exit status and byte-normalized maximum RSS (not aggregate tree RSS). No instruction/cycle metrics are inferred. Wrap capture or replay in `run_process_tree_sample.py` for the performance lock, timeout and independent aggregate tree-RSS guard; only a successful guard and worker qualify the timing. Compare the emitted PIDX hash with the original before accepting a timing. |
 | `scripts/pcc_scaffold_decisions.py` | `signatures --output NEW.json` checks real provider definitions against scaffold call adapters. `worker --manifest FILE --stage-receipt PROCESS.json --output-dir NEW_DIR` observes retained host codegen replays under the shared lock/watchdog; repeat `--manifest` for a closure census. Records actual calls, caller/callee ABI types, class-object loads and unproved receiver facts. `--baseline AUDIT.json` fails on unexplained differences or unknown proofs. Run from frozen sources; this is host observation, not native performance evidence. The initial observer deliberately does not treat old type/name hints as validated contracts. |
 | `scripts/run_pcc_deferred_link.py` | Consume a frontend/codegen plan after the native coordinator exits. `--codegen-plan PLAN --native-linker BINARY PLAN` selects a separately qualified native owned linker and records its hash; the default linker runs under host Python. The script remains host orchestration, so its success alone does not qualify a host-free public compiler command. |
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
+| `scripts/pcc_ir_metamorph.py` | Seeded meaning-preserving IR mutations (`pcc/diagnostics/ir_metamorph.py`). `mutate` writes a variant to compile and run against the original (an optimizer or backend bug that depends on spelling, order or constant shape changes the result); `recover` lists what an owned pass list does not fold back after a mutation; `idempotence` lists functions a pass list still changes on its own output. Names, phi order and literal spelling are normalized before comparing. |
 | `scripts/pcc_passes_explain.py --telemetry PATH` | Read observed IR-pass JSONL in recorded order, preserving run/cache/skip/error status. Without a receipt reports UNKNOWN. Does not infer native ownership or useful IR changes from configuration or byte counts. |
 | `scripts/pcc_gc_viewer.py`, `scripts/pcc_trace_viewer.py` | GC state / runtime trace inspection. |
 | `scripts/probe_stage1_closure.py` | Is a module inside the no-libpython stage1 closure. |
@@ -54,6 +104,10 @@ Performance/build runs follow [validation-workflow.md](validation-workflow.md).
 | `scripts/clean_build_artifacts.py [--scope root\|runtime\|build]` | List ignored compiler outputs. `--apply` removes only the listed files under the shared build lock; source, environments, frozen inputs and marked run evidence are preserved. |
 | `scripts/regen_investigations_index.py` | Mandatory after editing `docs/investigations/*.md`. |
 | `scripts/pcc_per_op_cost_table.py --out-dir DIR` | Per-operation cost table, pcc-compiled runtime vs CPython: one operation per counted loop, `/usr/bin/time -lp` instructions and wall at N and 2N, `(2N-N)/N` cancels startup, outputs must match. The compass for the per-op runtime gap behind Stage2/Stage1; add a benchmark to `BENCHMARKS` rather than writing a one-off probe. |
+| `scripts/datasketches_bench.py --out DIR [--n N] [--rounds R] [--arms A,B]` | Cross-language comparison on the pinned Apache DataSketches (C++, Rust, Go, Java, Python package): one workload (`benchmarks/datasketches/workload.*`: HLL_8 and Theta lg_k 12, KLL<double> k 200 over keys 0..N-1, update loop timed in-process) per reference arm (each language's own toolchain) and PCC arm (owned frontends). Holds the performance lock, rotates arm order for R rounds (five or more for a result), reports medians and pair wins against the first arm, checks maximum RSS, and lists arms that cannot build as UNRUN with the reason. |
+| `scripts/datasketches_reference_toolchains.py [--home DIR]` | Installs the reference baselines for `scripts/datasketches_bench.py` outside the repository (default `~/.cache/pcc/reference-toolchains`): the official Go and Temurin JDK archives checked against their publisher-listed SHA-256, and a Python environment with exact CMake, nanobind, numpy, setuptools and wheel versions; writes `receipt.json`. Reference tools only: PCC arms never use them. |
+| `scripts/llama2c_models.py [--home DIR]` in `pcc-llm` | The separate model project fetches pinned `stories15M.bin` and `tokenizer.bin` into `$PCC_LLAMA2C_MODELS` and checks their sizes and SHA-256 digests for the E6 tests. |
+| `scripts/release_stats/run.py STAGES --out DIR` | Per-release statistics behind the README section "Compatibility and speed, measured": CPython `Lib/test` (through `scripts/cpython_conformance`), pyperformance (pinned release, unchanged programs, `pyperf_shim.py` on both sides), pcc's benchmark programs, the top 100 PyPI projects (wheels-only install, `import` compiled and run natively, native languages of each source distribution), the official C suites by pcc alone and the C++/Go/Java/Rust test suites; `report --update-readme` renders the section and its SVG charts. Method and pass rules: `scripts/release_stats/README.md`. |
 | `scripts/cpython_conformance/run.py --cpython-src DIR --out DIR` | CPython `Lib/test` conformance rate. Each top-level `test_*.py` runs under CPython (the baseline, with the minimal `test.support` of `scripts/cpython_conformance/support/`) and compiled natively by pcc from a driver that replays the baseline's case plan; rate = cases succeeding natively / cases succeeding under CPython. Per-module results are written as they finish, outside the repository, keyed by a source/compiler/runtime/harness identity (`--resume` continues, `--baseline-only` checks the shim); `summary.md` groups compile and case failures by cause. Test packages count as their `__init__` plus each `test_*` module inside (`test.test_json.test_decode`); doctest-only modules (`load_tests`) are not run. |
 | `scripts/distill_investigations.py` | Regenerate `docs/knowledge/` from `docs/investigations/`; `--check` fails when stale. |
 | `scripts/gen_codec_names.py [--check]` | Regenerate the runtime's table of CPython codec names (`py_str_accessors.py`) from the host interpreter's `encodings` package. It decides between "unknown encoding", "not a text encoding" and a CPython text codec the runtime does not implement; `--check` fails when the table is stale (`tests/python/test_native_codec_lookup_errors.py`). |
@@ -65,6 +119,34 @@ local link paths. Its semantic-review boundary is recorded in
 [`agents-migration-audit.md`](agents-migration-audit.md).
 
 ## Profiling checks
+
+### Matched Stage1/Stage2 compile windows
+
+`run_pcc_stage_ab.py --measure-compile-window` opts into separate compile-only
+wall and sampled process-tree RSS evidence. It reuses the existing process-tree
+sampler around each actual compile command, including compile wrappers and
+native deferred work, after source/runtime preparation and before publication
+or functional smoke checks. The unchanged outer guards still cover the whole
+stage. The nested sampler retains the outer worker-admission observations and
+original recovery deadline rather than narrowing the scheduler's budget view.
+The standalone Stage1 measurement flag requires a matching enclosing sampler;
+the Stage A/B harness supplies it. It never replaces an absent outer guard.
+
+New compile-window evidence is separate from legacy outer elapsed/RSS and
+compiler diagnostic metrics. Raw sample and result artifacts, command/root
+identity, cap, sample interval/count, cleanup status and producer hashes must
+validate before a same-source Stage2/Stage1 ratio is available. Sampled RSS is
+not an exact peak, and observed-exit timing includes sampling/liveness detection
+latency. Missing observations, unsuccessful stages, mismatched resources or
+tools, and historical snapshots lacking the measurement contract cannot become
+valid comparisons. Existing source/runtime leases, native auto-worker policy,
+fixed-point and five-GC requirements remain independent and mandatory.
+
+Fewer than five adjacent alternating pairs are screening only. Even a complete
+measurement does not automatically accept a source change, certify correctness
+or establish fixed-point/five-GC qualification. Adding measurement support is
+not a performance result; execution and performance claims require recorded
+runs.
 
 ### Optional process RSS history
 

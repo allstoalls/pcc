@@ -26,7 +26,6 @@ def test_dynamic_container_guard_has_native_host_calls(module, method, callee):
         external_exports=_PCC_FRONTEND_STATIC_NATIVE_EXPORTS,
     )
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = dict(_PCC_FRONTEND_STATIC_NATIVE_EXPORTS)
     text = str(codegen.generate(typed))

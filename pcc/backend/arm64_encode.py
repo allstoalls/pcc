@@ -28,6 +28,7 @@ from . import macho_spec as spec
 from .aarch64_fp_immediates import direct_fp_immediate_encoding
 from .macho_obj import DataInCodeRegion, Relocation
 from .self_backend_value_arena import CompilerIntArena
+from pcc.unsafe import int_to_ptr, load_i64
 
 
 class EncodeError(Exception):
@@ -45,6 +46,8 @@ STRUCTURED_RELOCATION_GOT_LOAD_PAGEOFF12 = 5
 STRUCTURED_FIXUP_CALL = -1
 STRUCTURED_FIXUP_BRANCH26 = -26
 STRUCTURED_FIXUP_BRANCH19 = -19
+# tbz/tbnz: a 14-bit word displacement (+/-32 KiB) at bits 18:5.
+STRUCTURED_FIXUP_BRANCH14 = -14
 
 EMITTED_INSTRUCTION_FALLBACK = 0
 EMITTED_INSTRUCTION_UNSCALED = 1
@@ -216,6 +219,74 @@ def _mem(tok: str) -> tuple[int, int, str]:
     return base, imm, "pre" if pre else ""
 
 
+# --- ARMv8.1 LSE atomics -----------------------------------------------------
+
+_LSE_ORDERING_SUFFIXES = ("", "a", "l", "al")
+# (o3, opc) of the atomic memory operation class: LDADD/LDCLR/LDEOR/LDSET and SWP.
+_LSE_RMW_OPCODES = {
+    "ldadd": (0, 0), "ldclr": (0, 1), "ldeor": (0, 2), "ldset": (0, 3), "swp": (1, 0),
+}
+
+
+def lse_atomic_mnemonic_parts(mnemonic: str):
+    """Split an LSE mnemonic into (base, ordering, size), or return None.
+
+    ``base`` is ldadd/ldclr/ldeor/ldset/swp/cas; ``ordering`` is "", "a", "l"
+    or "al" (acquire/release bits); ``size`` is "b", "h" or "" (W or X by the
+    registers).  The ordering suffix precedes the size suffix: ``ldaddalb``.
+    """
+    name = mnemonic.lower()
+    for base in ("ldadd", "ldclr", "ldeor", "ldset", "swp", "cas"):
+        if not name.startswith(base):
+            continue
+        rest = name[len(base):]
+        size = ""
+        if rest.endswith("b") or rest.endswith("h"):
+            size = rest[-1]
+            rest = rest[:-1]
+        if rest in _LSE_ORDERING_SUFFIXES:
+            return base, rest, size
+        return None
+    return None
+
+
+def lse_atomic_kind(mnemonic: str) -> int:
+    """0: not LSE. 1: LD<op>/SWP read Rs and write Rt. 2: CAS reads Rs and Rt and writes Rs."""
+    parts = lse_atomic_mnemonic_parts(mnemonic)
+    if parts is None:
+        return 0
+    return 2 if parts[0] == "cas" else 1
+
+
+def _encode_lse_atomic(mn: str, ops: list, line: str) -> int:
+    """LD<op>/SWP: size 111000 A R 1 Rs o3 opc 00 Rn Rt; CAS: size 0010001 L 1 Rs o0 11111 Rn Rt."""
+    parts = lse_atomic_mnemonic_parts(mn)
+    if parts is None or len(ops) != 3:
+        raise EncodeError(f"bad LSE atomic: {line!r}")
+    base, ordering, size_suffix = parts
+    rs, s64 = _reg(ops[0])
+    rt, t64 = _reg(ops[1])
+    rn, imm, mode = _mem(ops[2])
+    if imm or mode:
+        raise EncodeError(f"{mn} takes a bare [Xn|SP] address: {line!r}")
+    if s64 != t64:
+        raise EncodeError(f"{mn} register widths differ: {line!r}")
+    if size_suffix:
+        if s64:
+            raise EncodeError(f"{mn} takes W registers: {line!r}")
+        size = 0 if size_suffix == "b" else 1
+    else:
+        size = 3 if s64 else 2
+    acquire = 1 if ordering in ("a", "al") else 0
+    release = 1 if ordering in ("l", "al") else 0
+    if base == "cas":
+        return ((size << 30) | 0x08A07C00 | (acquire << 22) | (rs << 16)
+                | (release << 15) | (rn << 5) | rt)
+    o3, opc = _LSE_RMW_OPCODES[base]
+    return ((size << 30) | 0x38200000 | (acquire << 23) | (release << 22) | (rs << 16)
+            | (o3 << 15) | (opc << 12) | (rn << 5) | rt)
+
+
 # --- bitmask (logical) immediates -------------------------------------------
 
 
@@ -376,8 +447,11 @@ def _enc_logical_reg(
     )
 
 
+_MOVEWIDE_OPC = {"movn": 0, "movz": 2, "movk": 3}
+
+
 def _enc_movewide(opc: int, rd, imm16: int, shift: int, is64: bool) -> int:
-    # opc: 2 movz, 3 movk
+    # opc: 0 movn, 2 movz, 3 movk
     if not 0 <= imm16 <= 0xFFFF:
         raise EncodeError(f"move-wide immediate {imm16} out of 16-bit range")
     if shift % 16 != 0 or shift // 16 > (3 if is64 else 1):
@@ -545,7 +619,7 @@ def encode_emitted_move(line: str) -> int | None:
     if mnemonic_end < 0:
         return None
     mnemonic = line[2:mnemonic_end]
-    if mnemonic not in ("mov", "movz", "movk"):
+    if mnemonic not in ("mov", "movz", "movk", "movn"):
         return None
     destination_start = mnemonic_end + 1
     destination_end = line.find(", ", destination_start)
@@ -620,7 +694,7 @@ def encode_emitted_move(line: str) -> int | None:
     if shift < 0 or shift > max_shift or shift % 16:
         return None
     return _enc_movewide(
-        2 if mnemonic == "movz" else 3,
+        _MOVEWIDE_OPC[mnemonic],
         destination_number,
         immediate,
         shift,
@@ -668,7 +742,7 @@ def encode_emitted_movewide_parts(
     immediate: int,
     shift: int = 0,
 ) -> int:
-    if mnemonic not in ("movz", "movk"):
+    if mnemonic not in ("movz", "movk", "movn"):
         raise EncodeError("unsupported emitted move-wide mnemonic " + mnemonic)
     if shift < 0:
         raise EncodeError("negative emitted move-wide shift")
@@ -679,7 +753,7 @@ def encode_emitted_movewide_parts(
     if destination_kind not in (_EMITTED_REG_X, _EMITTED_REG_W):
         raise EncodeError("emitted move-wide requires an integer register")
     return _enc_movewide(
-        2 if mnemonic == "movz" else 3,
+        _MOVEWIDE_OPC[mnemonic],
         destination_code & 63,
         immediate,
         shift,
@@ -865,7 +939,8 @@ def encode_emitted_branch_base_parts(
         return 0x54000000 | _cond(mnemonic[2:])
     if mnemonic == "cbz" or mnemonic == "cbnz":
         register_code = _emitted_register_code(register)
-        if register_code < 0 or register_code >> 6 not in (
+        # In CBZ/CBNZ, register 31 is ZR, never SP (unlike ADD immediate).
+        if register in ("sp", "wsp") or register_code < 0 or register_code >> 6 not in (
             _EMITTED_REG_X,
             _EMITTED_REG_W,
         ):
@@ -877,6 +952,23 @@ def encode_emitted_branch_base_parts(
             word |= 0x80000000
         return word
     raise EncodeError("unsupported emitted branch mnemonic " + mnemonic)
+
+
+def encode_emitted_test_branch_base_parts(mnemonic: str, register: str, bit: int) -> int:
+    """tbz/tbnz with a zero displacement: the BRANCH14 fixup fills bits 18:5."""
+    if mnemonic not in ("tbz", "tbnz"):
+        raise EncodeError("unsupported emitted test-branch mnemonic " + mnemonic)
+    register_code = _emitted_register_code(register)
+    if register in ("sp", "wsp") or register_code < 0 or register_code >> 6 not in (
+        _EMITTED_REG_X,
+        _EMITTED_REG_W,
+    ):
+        raise EncodeError("bad emitted test-branch register")
+    width = 64 if register_code >> 6 == _EMITTED_REG_X else 32
+    if not 0 <= bit < width:
+        raise EncodeError("emitted test-branch bit out of range")
+    return ((0x37000000 if mnemonic == "tbnz" else 0x36000000)
+            | ((bit >> 5) << 31) | ((bit & 31) << 19) | (register_code & 63))
 
 
 def emitted_direct_call_target(line: str) -> str | None:
@@ -912,6 +1004,78 @@ def _enc_ldst_unsigned(size: int, opc: int, rt, rn, imm: int) -> int:
     )
 
 
+def _enc_ldst_register(size: int, opc: int, rt: int, rn: int, rm: int, shifted: bool) -> int:
+    """LDR/STR (register) with option LSL/UXTX: ``[Xn, Xm{, lsl #size}]``."""
+    return (
+        (size << 30) | 0x38200800 | (opc << 22) | (rm << 16)
+        | (0b011 << 13) | ((1 if shifted else 0) << 12) | (rn << 5) | rt
+    )
+
+
+_REGISTER_OFFSET_MNEMONICS = ("ldr", "str", "ldrb", "strb", "ldrh", "strh")
+
+
+def encode_emitted_load_store_register_parts(
+    mnemonic: str,
+    register: str,
+    base: str,
+    index: str,
+    shift: int,
+) -> int:
+    """Encode ``ldr/str{b,h} Rt, [Xbase, Xindex{, lsl #shift}]``.
+
+    Only integer data registers and an X index are proven. ``shift`` is 0 or
+    log2 of the access size, the two amounts the form encodes; a byte access
+    has no shifted form here.
+    """
+
+    if mnemonic not in _REGISTER_OFFSET_MNEMONICS:
+        raise EncodeError("unsupported register-offset mnemonic " + mnemonic)
+    register_code = _emitted_register_code(register)
+    base_code = _emitted_register_code(base)
+    index_code = _emitted_register_code(index)
+    if register_code < 0 or register_code >> 6 not in (_EMITTED_REG_X, _EMITTED_REG_W) or register in ("sp", "wsp"):
+        raise EncodeError("bad register-offset data register " + register)
+    if base_code < 0 or base_code >> 6 != _EMITTED_REG_X or base == "xzr":
+        raise EncodeError("bad register-offset base " + base)
+    if index_code < 0 or index_code >> 6 != _EMITTED_REG_X or index == "sp":
+        raise EncodeError("bad register-offset index " + index)
+    if mnemonic.endswith("b") or mnemonic.endswith("h"):
+        if register_code >> 6 != _EMITTED_REG_W:
+            raise EncodeError("narrow register-offset access requires a w register")
+        size = 0 if mnemonic.endswith("b") else 1
+    else:
+        size = 3 if register_code >> 6 == _EMITTED_REG_X else 2
+    if shift != 0 and (size == 0 or shift != size):
+        raise EncodeError("register-offset shift must be 0 or the access size")
+    return _enc_ldst_register(
+        size, 1 if mnemonic.startswith("ld") else 0,
+        register_code & 63, base_code & 63, index_code & 63, shift != 0,
+    )
+
+
+def _register_offset_operand(tok: str) -> tuple[str, str, int] | None:
+    """``[Xn, Xm{, lsl #s}]`` -> (base, index, s); None for an immediate form."""
+    t = tok.strip()
+    if not t.startswith("["):
+        return None
+    inner = t[1:-2] if t.endswith("]!") else t[1:-1]
+    parts = [p.strip() for p in inner.split(",")]
+    if len(parts) < 2 or parts[1].startswith("#") or "@" in parts[1]:
+        return None
+    if t.endswith("]!") or not t.endswith("]"):
+        raise EncodeError(f"register-offset address cannot write back: {tok!r}")
+    shift = 0
+    if len(parts) == 3:
+        words = parts[2].split()
+        if len(words) != 2 or words[0].lower() != "lsl":
+            raise EncodeError(f"unsupported register-offset extend {tok!r}")
+        shift = _imm(words[1])
+    elif len(parts) != 2:
+        raise EncodeError(f"unsupported memory operand {tok!r}")
+    return parts[0].lower(), parts[1].lower(), shift
+
+
 def encode_emitted_load_store_parts(
     mnemonic: str,
     register: str,
@@ -936,7 +1100,8 @@ def encode_emitted_load_store_parts(
         "ldrh",
         "strh",
     )
-    if not unscaled and not scaled:
+    signed_word = mnemonic in ("ldrsw", "ldursw")
+    if not unscaled and not scaled and not signed_word:
         raise EncodeError("unsupported emitted load/store mnemonic " + mnemonic)
     register_code = _emitted_register_code(register)
     base_code = _emitted_register_code(base)
@@ -944,6 +1109,13 @@ def encode_emitted_load_store_parts(
         raise EncodeError("bad emitted load/store register " + register)
     if base_code < 0 or base_code >> 6 != _EMITTED_REG_X:
         raise EncodeError("bad emitted load/store base " + base)
+    if signed_word:
+        # A 32-bit load sign-extended into an X register: size 2, opc 2.
+        if register_code >> 6 != _EMITTED_REG_X:
+            raise EncodeError(mnemonic + " requires an x register")
+        if mnemonic == "ldursw":
+            return _enc_ldst_unscaled(2, 2, register_code & 63, base_code & 63, immediate)
+        return _enc_ldst_unsigned(2, 2, register_code & 63, base_code & 63, immediate)
 
     register_kind = register_code >> 6
     if register_kind == _EMITTED_REG_Q:
@@ -1013,10 +1185,12 @@ def _enc_ldstp(load: int, mode: str, rt, rt2, rn, imm: int, is64: bool) -> int:
     return word
 
 
-def encode_emitted_frame_pair_parts(load: bool) -> int:
+def encode_emitted_frame_pair_parts(
+    load: bool, first: int = 29, second: int = 30, frame_bytes: int = 16,
+) -> int:
     if load:
-        return _enc_ldstp(1, "post", 29, 30, 31, 16, True)
-    return _enc_ldstp(0, "pre", 29, 30, 31, -16, True)
+        return _enc_ldstp(1, "post", first, second, 31, frame_bytes, True)
+    return _enc_ldstp(0, "pre", first, second, 31, -frame_bytes, True)
 
 
 def _emitted_register_code_span(text: str, start: int, end: int) -> int:
@@ -1585,7 +1759,7 @@ def append_emitted_instruction_record(
         if register_end < 0:
             return EMITTED_INSTRUCTION_FALLBACK
         register = _emitted_register_code_span(line, register_start, register_end)
-        if register < 0 or register >> 6 not in (_EMITTED_REG_X, _EMITTED_REG_W):
+        if line[register_start:register_end] in ("sp", "wsp") or register < 0 or register >> 6 not in (_EMITTED_REG_X, _EMITTED_REG_W):
             return EMITTED_INSTRUCTION_FALLBACK
         target = line[target_start:]
         if label_offsets is None:
@@ -2373,6 +2547,8 @@ def _validate_text_fixup_word(word: int, kind: int) -> None:
         valid = (word & 0xFFFFFFF0) == 0x54000000 or (
             (word & 0x7FFFFFE0) in (0x34000000, 0x35000000)
         )
+    elif kind == STRUCTURED_FIXUP_BRANCH14:
+        valid = (word & 0x7E07FFE0) == 0x36000000
     else:
         raise EncodeError("structured fixup kind is not proven")
     if not valid:
@@ -2404,6 +2580,7 @@ class PackedAArch64TextBuilder:
         self.active_data_start: int = -1
         self.active_data_kind: int = -1
         self.layout_finalized: bool = False
+        self.layout_weak_definitions: tuple[str, ...] = ()
         self.closed: bool = False
 
     def append_encoded(self, word: int, relocation_kind: int, symbol_id: int) -> None:
@@ -2425,6 +2602,7 @@ class PackedAArch64TextBuilder:
             STRUCTURED_FIXUP_CALL,
             STRUCTURED_FIXUP_BRANCH26,
             STRUCTURED_FIXUP_BRANCH19,
+            STRUCTURED_FIXUP_BRANCH14,
         ):
             if symbol_id < 0 or symbol_id >= len(self.structured_symbol_names):
                 raise EncodeError("structured instruction symbol id is out of range")
@@ -2542,14 +2720,22 @@ class PackedAArch64TextBuilder:
         self.instruction_lines.append(line)
         self.pc += 4
 
-    def finalize_layout(self) -> None:
+    def finalize_layout(self, *, weak_definitions=()) -> None:
         """Freeze the relaxed layout before any PC-based metadata is written."""
         if self.closed:
             raise EncodeError("text builder is closed")
+        weak_names = tuple(sorted(weak_definitions)) if weak_definitions else ()
         if self.layout_finalized:
+            if weak_names != self.layout_weak_definitions:
+                raise EncodeError("weak definitions changed after text layout was finalized")
             return
         if self.active_data_start >= 0:
             raise EncodeError("unterminated .data_region")
+        _reject_weak_conditional_targets(
+            self.instruction_lines, self.structured_relocations,
+            self.structured_symbol_names, weak_definitions,
+        )
+        self.layout_weak_definitions = weak_names
         relaxed = _relax_conditional_branches(
             self.entries, self.instruction_lines, self.data_chunks,
             self.structured_relocations, self.structured_symbol_names,
@@ -2567,14 +2753,14 @@ class PackedAArch64TextBuilder:
             self.pc += 4 * added_words
         self.layout_finalized = True
 
-    def finish(self) -> AssembledText:
+    def finish(self, *, weak_definitions=()) -> AssembledText:
         try:
-            self.finalize_layout()
+            self.finalize_layout(weak_definitions=weak_definitions)
             return _finalize_text_entries(
                 self.entries, self.instruction_lines, self.data_chunks,
                 self.structured_relocations, self.structured_symbol_names,
                 self.labels, self.data_in_code,
-                layout_finalized=True,
+                layout_finalized=True, weak_definitions=weak_definitions,
             )
         finally:
             self.close()
@@ -2666,6 +2852,7 @@ def _finalize_text_entries(
     data_in_code: list[DataInCodeRegion],
     *,
     layout_finalized: bool = False,
+    weak_definitions=(),
 ) -> AssembledText:
     word_run = CompilerIntArena()
     try:
@@ -2677,6 +2864,10 @@ def _finalize_text_entries(
                 entries, data_chunks, structured_relocations,
                 structured_symbol_names,
             )
+            _reject_weak_conditional_targets(
+                instruction_lines, structured_relocations,
+                structured_symbol_names, weak_definitions,
+            )
             relaxed = _relax_conditional_branches(
                 entries, instruction_lines, data_chunks, structured_relocations,
                 structured_symbol_names, labels, data_in_code,
@@ -2687,7 +2878,7 @@ def _finalize_text_entries(
                 entries, structured_relocations, labels, data_in_code = relaxed
         return _encode_text_entries_active(
             entries, instruction_lines, data_chunks, structured_relocations,
-            structured_symbol_names, labels, data_in_code, word_run,
+            structured_symbol_names, labels, data_in_code, word_run, weak_definitions,
         )
     finally:
         word_run.close()
@@ -2749,6 +2940,8 @@ def _validate_native_text_entries(
 
 # b.cond, cbz and cbnz carry a 19-bit word displacement: +/-1 MiB.
 _CONDITIONAL_BRANCH_LIMIT = 1 << 18
+# tbz and tbnz carry a 14-bit one: +/-32 KiB.
+_TEST_BRANCH_LIMIT = 1 << 13
 
 
 def _conditional_branch_target(line: str) -> str:
@@ -2757,12 +2950,44 @@ def _conditional_branch_target(line: str) -> str:
         if line.find(" ") != 4:
             return ""
         return line[5:].strip()
-    if line.startswith("cbz ") or line.startswith("cbnz "):
+    if (line.startswith("cbz ") or line.startswith("cbnz ")
+            or line.startswith("tbz ") or line.startswith("tbnz ")):
         comma = line.rfind(",")
         if comma < 0:
             return ""
         return line[comma + 1:].strip()
     return ""
+
+
+def _conditional_branch_limit(line: str) -> int:
+    """Reach in words of a textual conditional branch."""
+    if line.startswith("tbz ") or line.startswith("tbnz "):
+        return _TEST_BRANCH_LIMIT
+    return _CONDITIONAL_BRANCH_LIMIT
+
+
+def _reject_weak_conditional_targets(
+    instruction_lines, structured_relocations, structured_symbol_names,
+    weak_definitions,
+) -> None:
+    # Inspect original inputs before relaxation can hide a branch19 as a
+    # local inverted skip plus an otherwise-supported external branch26.
+    if not weak_definitions:
+        return
+    for line in instruction_lines:
+        if _conditional_branch_target(line) in weak_definitions:
+            raise EncodeError("weak definition branch requires a linker relocation")
+    index = 0
+    while index < len(structured_relocations):
+        if structured_relocations.get_unchecked(index + 1) in (
+            STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH14,
+        ):
+            symbol_id = structured_relocations.get_unchecked(index + 2)
+            if not 0 <= symbol_id < len(structured_symbol_names):
+                raise EncodeError("text relocation symbol is outside its owner")
+            if structured_symbol_names[symbol_id] in weak_definitions:
+                raise EncodeError("weak definition branch requires a linker relocation")
+        index += 3
 
 
 def _inverted_skip_word(line: str) -> int:
@@ -2772,7 +2997,14 @@ def _inverted_skip_word(line: str) -> int:
     if mnemonic.startswith("b."):
         return 0x54000000 | (2 << 5) | (_cond(mnemonic[2:]) ^ 1)
     operands = _split_operands(parts[1] if len(parts) > 1 else "")
+    if mnemonic in ("tbz", "tbnz"):
+        register, _wide = _reg(operands[0])
+        bit = _imm(operands[1])
+        return ((0x36000000 if mnemonic == "tbnz" else 0x37000000)
+                | ((bit >> 5) << 31) | ((bit & 31) << 19) | (2 << 5) | register)
     register, wide = _reg(operands[0])
+    if operands[0].strip().lower().rstrip(",") in ("sp", "wsp"):
+        raise EncodeError("bad emitted zero-branch register")
     word = (0x34000000 if mnemonic == "cbnz" else 0x35000000) | (2 << 5) | register
     if wide:
         word |= 0x80000000
@@ -2780,7 +3012,8 @@ def _inverted_skip_word(line: str) -> int:
 
 
 def _inverted_skip_fixup_word(word: int) -> int:
-    """Invert a BRANCH19 fixup's base word and aim it over the next word."""
+    """Invert a BRANCH19 or BRANCH14 fixup's base word (b.cond condition,
+    cbz/cbnz or tbz/tbnz bit 24) and aim it over the next word."""
     if (word & 0xFF000010) == 0x54000000:
         return (word & 0xFFFFFFF0) | ((word & 0xF) ^ 1) | (2 << 5)
     return (word ^ 0x01000000) | (2 << 5)
@@ -2796,6 +3029,114 @@ def _count_below(sorted_offsets: list[int], offset: int) -> int:
         else:
             high = middle
     return low
+
+
+def _branch_scan(
+    entries, structured_relocations, entry_count: int, relocation_count: int,
+    instruction_lines, data_chunks, structured_symbol_names, labels,
+) -> tuple:
+    """Every conditional branch with a local target: entry, offset, target, reach."""
+    branch_entries: list[int] = []
+    branch_offsets: list[int] = []
+    target_offsets: list[int] = []
+    branch_limits: list[int] = []
+    offset = 0
+    relocation_index = 0
+    entry_index = 0
+    while entry_index < entry_count:
+        kind = entries.get_unchecked(entry_index * 2)
+        payload = entries.get_unchecked(entry_index * 2 + 1)
+        if kind == 1:
+            offset += len(data_chunks[payload])
+            entry_index += 1
+            continue
+        target = ""
+        limit = _CONDITIONAL_BRANCH_LIMIT
+        if kind == 0:
+            target = _conditional_branch_target(instruction_lines[payload])
+            limit = _conditional_branch_limit(instruction_lines[payload])
+        else:
+            while (
+                relocation_index < relocation_count
+                and structured_relocations.get_unchecked(relocation_index * 3)
+                < entry_index
+            ):
+                relocation_index += 1
+            if (
+                relocation_index < relocation_count
+                and structured_relocations.get_unchecked(relocation_index * 3)
+                == entry_index
+                and structured_relocations.get_unchecked(relocation_index * 3 + 1)
+                in (STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH14)
+                and not (
+                    (payload & 0xFF000010) == 0x54000000 and (payload & 0xF) >= 14
+                )
+            ):
+                target = structured_symbol_names[
+                    structured_relocations.get_unchecked(relocation_index * 3 + 2)
+                ]
+                if structured_relocations.get_unchecked(relocation_index * 3 + 1) == STRUCTURED_FIXUP_BRANCH14:
+                    limit = _TEST_BRANCH_LIMIT
+        if target and target in labels:
+            if (labels[target] - offset) % 4:
+                raise EncodeError("misaligned branch target")
+            branch_entries.append(entry_index)
+            branch_offsets.append(offset)
+            target_offsets.append(labels[target])
+            branch_limits.append(limit)
+        offset += 4
+        entry_index += 1
+    return branch_entries, branch_offsets, target_offsets, branch_limits
+
+
+def _native_branch_scan(
+    entry_words, relocation_words, entry_count: int, relocation_count: int,
+    instruction_lines, data_chunks, structured_symbol_names, labels,
+) -> tuple:
+    """``_branch_scan`` over native arena storage: entries are (kind, payload)
+    word pairs and relocations (entry, fixup kind, symbol) triples. The
+    caller's counts bound every read and nothing appends during the scan."""
+    branch_entries: list[int] = []
+    branch_offsets: list[int] = []
+    target_offsets: list[int] = []
+    branch_limits: list[int] = []
+    offset: int = 0
+    relocation_index: int = 0
+    entry_index: int = 0
+    while entry_index < entry_count:
+        kind: int = load_i64(entry_words, entry_index * 16)
+        payload: int = load_i64(entry_words, entry_index * 16 + 8)
+        if kind == 1:
+            offset += len(data_chunks[payload])
+            entry_index += 1
+            continue
+        target = ""
+        limit: int = _CONDITIONAL_BRANCH_LIMIT
+        if kind == 0:
+            target = _conditional_branch_target(instruction_lines[payload])
+            limit = _conditional_branch_limit(instruction_lines[payload])
+        else:
+            while (relocation_index < relocation_count
+                    and load_i64(relocation_words, relocation_index * 24) < entry_index):
+                relocation_index += 1
+            if (relocation_index < relocation_count
+                    and load_i64(relocation_words, relocation_index * 24) == entry_index):
+                fixup: int = load_i64(relocation_words, relocation_index * 24 + 8)
+                if ((fixup == STRUCTURED_FIXUP_BRANCH19 or fixup == STRUCTURED_FIXUP_BRANCH14)
+                        and not ((payload & 0xFF000010) == 0x54000000 and (payload & 0xF) >= 14)):
+                    target = structured_symbol_names[load_i64(relocation_words, relocation_index * 24 + 16)]
+                    if fixup == STRUCTURED_FIXUP_BRANCH14:
+                        limit = _TEST_BRANCH_LIMIT
+        if target and target in labels:
+            if (labels[target] - offset) % 4:
+                raise EncodeError("misaligned branch target")
+            branch_entries.append(entry_index)
+            branch_offsets.append(offset)
+            target_offsets.append(labels[target])
+            branch_limits.append(limit)
+        offset += 4
+        entry_index += 1
+    return branch_entries, branch_offsets, target_offsets, branch_limits
 
 
 def _relax_conditional_branches(
@@ -2822,53 +3163,29 @@ def _relax_conditional_branches(
     size_bound = 4 * entry_count
     for chunk in data_chunks:
         size_bound += len(chunk)
-    if size_bound < 4 * _CONDITIONAL_BRANCH_LIMIT:
+    # The shortest reach any conditional branch kind has (tbz/tbnz).
+    if size_bound < 4 * min(_CONDITIONAL_BRANCH_LIMIT, _TEST_BRANCH_LIMIT):
         return None
     relocation_count = len(structured_relocations) // 3
-    branch_entries: list[int] = []
-    branch_offsets: list[int] = []
-    target_offsets: list[int] = []
-    offset = 0
-    relocation_index = 0
-    entry_index = 0
-    while entry_index < entry_count:
-        kind = entries.get_unchecked(entry_index * 2)
-        payload = entries.get_unchecked(entry_index * 2 + 1)
-        if kind == 1:
-            offset += len(data_chunks[payload])
-            entry_index += 1
-            continue
-        target = ""
-        if kind == 0:
-            target = _conditional_branch_target(instruction_lines[payload])
-        else:
-            while (
-                relocation_index < relocation_count
-                and structured_relocations.get_unchecked(relocation_index * 3)
-                < entry_index
-            ):
-                relocation_index += 1
-            if (
-                relocation_index < relocation_count
-                and structured_relocations.get_unchecked(relocation_index * 3)
-                == entry_index
-                and structured_relocations.get_unchecked(relocation_index * 3 + 1)
-                == STRUCTURED_FIXUP_BRANCH19
-                and not (
-                    (payload & 0xFF000010) == 0x54000000 and (payload & 0xF) >= 14
-                )
-            ):
-                target = structured_symbol_names[
-                    structured_relocations.get_unchecked(relocation_index * 3 + 2)
-                ]
-        if target and target in labels:
-            if (labels[target] - offset) % 4:
-                raise EncodeError("misaligned branch target")
-            branch_entries.append(entry_index)
-            branch_offsets.append(offset)
-            target_offsets.append(labels[target])
-        offset += 4
-        entry_index += 1
+    entry_address = entries.native_address()
+    relocation_address = structured_relocations.native_address()
+    if entry_address != 0 and relocation_address != 0:
+        # The compiled compiler's arenas: read the words in place instead of
+        # two or three method calls per entry.
+        scan = _native_branch_scan(
+            int_to_ptr(entry_address), int_to_ptr(relocation_address),
+            entry_count, relocation_count, instruction_lines, data_chunks,
+            structured_symbol_names, labels,
+        )
+    else:
+        scan = _branch_scan(
+            entries, structured_relocations, entry_count, relocation_count,
+            instruction_lines, data_chunks, structured_symbol_names, labels,
+        )
+    branch_entries: list[int] = scan[0]
+    branch_offsets: list[int] = scan[1]
+    target_offsets: list[int] = scan[2]
+    branch_limits: list[int] = scan[3]
 
     branch_count = len(branch_entries)
     relaxed = [0] * branch_count
@@ -2884,7 +3201,7 @@ def _relax_conditional_branches(
                 target_at = target_offsets[index]
                 target_at += 4 * _count_below(relaxed_offsets, target_at)
                 words = (target_at - at) >> 2
-                if words < -_CONDITIONAL_BRANCH_LIMIT or words >= _CONDITIONAL_BRANCH_LIMIT:
+                if words < -branch_limits[index] or words >= branch_limits[index]:
                     relaxed[index] = 1
                     changed = True
             index += 1
@@ -2977,6 +3294,7 @@ def _encode_text_entries_active(
     labels: dict[str, int],
     data_in_code: list[DataInCodeRegion],
     word_run: CompilerIntArena,
+    weak_definitions=(),
 ) -> AssembledText:
     entry_instruction = 0
     entry_data = 1
@@ -2991,6 +3309,8 @@ def _encode_text_entries_active(
     undefined: set[str] = set()
 
     def resolve_branch(target: str, width_bits: int, at: int) -> int:
+        if target in weak_definitions:
+            raise EncodeError("weak definition branch requires a linker relocation")
         if target not in labels:
             raise EncodeError(f"branch to unknown label {target!r}")
         delta = labels[target] - at
@@ -3012,7 +3332,7 @@ def _encode_text_entries_active(
     )
 
     def same_atom(target: str, at: int) -> bool:
-        if target not in labels or target.startswith("L"):
+        if target not in labels or target.startswith("L") or target in weak_definitions:
             return False
         # A native call now reaches this canonical rule for every call site.
         # Locate its atom without a per-call scan of all preceding functions.
@@ -3073,6 +3393,7 @@ def _encode_text_entries_active(
                         _validate_text_fixup_word(payload_index, relocation_kind)
                     if relocation_kind in (
                         STRUCTURED_FIXUP_BRANCH26, STRUCTURED_FIXUP_BRANCH19,
+                        STRUCTURED_FIXUP_BRANCH14,
                     ):
                         width = -relocation_kind
                         if width == 26 and not symbol.startswith("L") and not same_atom(symbol, code_len):
@@ -3259,8 +3580,8 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             return _enc_addsub_imm(0, rd, rm, 0, d64)
         return _enc_logical_reg(1, rd, 31, rm, d64)
 
-    if mn in ("movz", "movk"):
-        opc = 2 if mn == "movz" else 3
+    if mn in ("movz", "movk", "movn"):
+        opc = _MOVEWIDE_OPC[mn]
         rd, d64 = _reg(ops[0])
         imm16 = _imm(ops[1])
         shift = 0
@@ -3314,6 +3635,17 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         # SIMD/FP unscaled load/store is the integer encoding with V=1.
         return _enc_ldst_unscaled(size, load, rt, base, imm) | (1 << 26)
 
+    if mn in ("ldrsw", "ldursw"):
+        rt, t64 = _reg(ops[0])
+        if not t64:
+            raise EncodeError(f"{mn} requires an x register: {line!r}")
+        base, imm, mode = _mem(ops[1])
+        if mode:
+            raise EncodeError(f"{mn} with writeback not in the proven subset")
+        if mn == "ldursw":
+            return _enc_ldst_unscaled(2, 2, rt, base, imm)
+        return _enc_ldst_unsigned(2, 2, rt, base, imm)
+
     if mn in ("ldur", "stur", "ldurb", "sturb", "ldurh", "sturh"):
         rt, t64 = _reg(ops[0])
         base, imm, mode = _mem(ops[1])
@@ -3331,7 +3663,7 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if mn in (
         "ldar", "ldaxr", "ldxr", "stlr", "ldarb", "ldarh", "ldaxrb", "ldaxrh",
-        "ldxrb", "ldxrh", "stlrb", "stlrh",
+        "ldxrb", "ldxrh", "stlrb", "stlrh", "ldapr", "ldaprb", "ldaprh",
     ):
         rt, t64 = _reg(ops[0])
         base, imm, mode = _mem(ops[1])
@@ -3346,11 +3678,16 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
                 "ldaxrb": 0x085FFC00, "ldaxrh": 0x485FFC00,
                 "ldxrb": 0x085F7C00, "ldxrh": 0x485F7C00,
                 "stlrb": 0x089FFC00, "stlrh": 0x489FFC00,
+                # FEAT_LRCPC load-acquire (RCpc), Arm ARM C6.2.123/124.
+                "ldaprb": 0x38BFC000, "ldaprh": 0x78BFC000,
             }[mn]
             return base_op | (base << 5) | rt
         sf_bit = 0x40000000 if t64 else 0
         if mn == "ldar":
             return 0x88DFFC00 | sf_bit | (base << 5) | rt
+        if mn == "ldapr":
+            # FEAT_LRCPC load-acquire (RCpc), Arm ARM C6.2.122.
+            return 0xB8BFC000 | sf_bit | (base << 5) | rt
         if mn == "ldaxr":
             return 0x885FFC00 | sf_bit | (base << 5) | rt
         if mn == "ldxr":
@@ -3381,6 +3718,9 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             raise EncodeError(f"clrex operands not proven: {line!r}")
         return 0xD5033F5F
 
+    if lse_atomic_kind(mn):
+        return _encode_lse_atomic(mn, ops, line)
+
     if mn == "dmb":
         if len(ops) != 1 or ops[0].strip().lower() != "ish":
             raise EncodeError(f"dmb domain not in the proven subset: {line!r}")
@@ -3410,6 +3750,25 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             if mn != "ldr" or not t64:
                 raise EncodeError("@GOTPAGEOFF only proven for 64-bit ldr")
             return _enc_ldst_unsigned(3, 1, rt, base, 0)
+        if "@PAGEOFF" in memop:
+            # LDR/STR (unsigned offset) whose imm12 the linker fills with the
+            # symbol's page offset scaled by the access size.
+            inner = memop.strip()[1:-1]
+            base_tok, sym_tok = [p.strip() for p in inner.split(",")]
+            base_name = base_tok.lower()
+            symbol = sym_tok.split("@")[0]
+            if not sym_tok.endswith("@PAGEOFF") or "+" in symbol or "-" in symbol:
+                raise EncodeError(f"unsupported @PAGEOFF operand {memop!r}")
+            word = encode_emitted_load_store_parts(mn, ops[0].strip().lower(), base_name, 0)
+            undefined_or_local(symbol, labels, undefined)
+            relocations.append(Relocation(
+                at, symbol, spec.ARM64_RELOC_PAGEOFF12, pcrel=False))
+            return word
+        register_form = _register_offset_operand(memop)
+        if register_form is not None:
+            return encode_emitted_load_store_register_parts(
+                mn, ops[0].strip().lower(), register_form[0], register_form[1], register_form[2],
+            )
         base, imm, mode = _mem(memop)
         if mode:
             raise EncodeError(f"{mn} with writeback not in the proven subset")
@@ -3461,11 +3820,24 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if mn in ("cbz", "cbnz"):
         rt, t64 = _reg(ops[0])
+        if ops[0].strip().lower().rstrip(",") in ("sp", "wsp"):
+            raise EncodeError("bad emitted zero-branch register")
         base = 0x35000000 if mn == "cbnz" else 0x34000000
         word = base | (resolve_branch(ops[1], 19, at) << 5) | rt
         if t64:
             word |= 0x80000000
         return word
+
+    if mn in ("tbz", "tbnz"):
+        rt, t64 = _reg(ops[0])
+        if _is_sp_token(ops[0]):
+            raise EncodeError("bad emitted test-branch register")
+        bit = _imm(ops[1])
+        if not 0 <= bit < (64 if t64 else 32):
+            raise EncodeError(f"test-branch bit out of range: {line!r}")
+        return ((0x37000000 if mn == "tbnz" else 0x36000000)
+                | ((bit >> 5) << 31) | ((bit & 31) << 19)
+                | (resolve_branch(ops[2], 14, at) << 5) | rt)
 
     if mn == "csel":
         rd, d64 = _reg(ops[0])
@@ -3536,6 +3908,15 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         rm, _ = _reg(ops[1])
         return _enc_addsub_reg(1, rd, 31, rm, d64)
 
+    if mn == "mvn":  # alias of orn rd, zr, rm (shifted register, no shift)
+        if len(ops) != 2:
+            raise EncodeError(f"mvn takes two registers: {line!r}")
+        rd, d64 = _reg(ops[0])
+        rm, m64 = _reg(ops[1])
+        if d64 != m64:
+            raise EncodeError(f"mvn register widths differ: {line!r}")
+        return (0xAA2003E0 if d64 else 0x2A2003E0) | (rm << 16) | rd
+
     if mn in ("asr", "lsr", "lsl") and ops[2].startswith("#"):
         rd, d64 = _reg(ops[0])
         rn, _ = _reg(ops[1])
@@ -3553,8 +3934,14 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         imms = width - 1 - sh
         return _sf(d64) | 0x53000000 | n_bit | (immr << 16) | (imms << 10) | (rn << 5) | rd
 
-    if mn == "tst":  # alias of ands zr, rn, rm
+    if mn == "tst":  # alias of ands zr, rn, rm / ands zr, rn, #imm
         rn, n64 = _reg(ops[0])
+        if ops[1].strip().startswith("#"):
+            n_bit, immr, imms = _logical_imm(_imm_exact(ops[1]), n64)
+            return (
+                _sf(n64) | 0x72000000 | (n_bit << 22)
+                | (immr << 16) | (imms << 10) | (rn << 5) | 31
+            )
         rm, _ = _reg(ops[1])
         return _enc_logical_reg(3, 31, rn, rm, n64)
 

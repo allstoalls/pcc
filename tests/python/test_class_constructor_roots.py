@@ -20,6 +20,7 @@ class _C3Memory(_Memory):
         self.raw, self.spans, self.handles = [], [], {}
         self.reads, self.force, self.fail_kind = 0, force, fail
         self.doc_writes = []
+        self.tracked = []
         self.publish_move=publish_move
         super().__init__("unused")
         self.maps.update({"pcc_class_construct_owned_frame_map":5,
@@ -37,7 +38,6 @@ class _C3Memory(_Memory):
             "pcc_gc_note_relocation_read":self.resolve,
             "pcc_gc_scheduler_root_register_handle":self.register,
             "pcc_gc_scheduler_root_unregister_handle":self.unregister,
-            "pcc_gc_backend4_zpage_register_owner_payload_span":lambda owner,buffer,size:self.spans.append((owner,buffer,size)),
             "py_tuple_new":self.tuple_new, "py_tuple_set_item":self.tuple_set,
             "py_tuple_len":lambda value:self.read(value,16),
             "py_err_occurred":lambda:0,
@@ -49,14 +49,21 @@ class _C3Memory(_Memory):
             "pcc_gc_pointer_is_managed":lambda value:isinstance(value, _Object) and value.alive,
             "global_load_ptr":lambda name:self.builtin_classes.get(name, self.none),
             "py_class_write_namespace_slots":self.write_namespace,
+            # No builtin exception class exists in the model, so no class
+            # takes an exception-state payload owner.
+            "py_exc_builtin_class_if_made":lambda _tag:None,
+            # A program's class is a collectable container (py_class_new).
+            "py_gc_track":self.tracked.append,
         })
         parsed=ast.parse(PORT.read_text(),filename=str(PORT))
         functions=[node for node in parsed.body if isinstance(node,ast.FunctionDef)
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
-                                      "_ptr_is_class", "_ptr_can_have_header", "_class_is_structseq"}
+                                      "_class_payload_bases", "_class_has_exception_base",
+                                      "_ptr_is_class", "_ptr_can_have_header",
+                                      "_class_is_structseq"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
-                         and any(isinstance(target, ast.Name) and target.id == "_STRUCTSEQ_CLASS_FLAG"
+                         and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG")
                                  for target in node.targets)]
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(PORT),"exec"),self.namespace)
         dispatch = PORT.with_name("py_obj_ops_dispatch.py")
@@ -196,6 +203,20 @@ def test_class_constructor_reloads_mro_after_payload_relocation():
     assert not memory.frames and not memory.handles and memory.pin_metric==0
 
 
+def test_managed_bases_give_the_class_one_metaclass_owner():
+    memory = _C3Memory()
+    meta = memory.klass("Meta", [memory.root])
+    meta.flags = 0
+    parents = [memory.klass(name, [memory.root]) for name in ("A", "B")]
+    for parent in parents:
+        parent.flags |= memory.namespace["_ABC_MANAGED_CLASS_FLAG"]
+        parent.fields[abi.PYCLASSOBJECT_METACLASS_OFFSET] = meta
+    result = memory.construct(parents)
+    assert result.fields[abi.PYCLASSOBJECT_METACLASS_OFFSET] is meta
+    assert meta.references == 2
+    assert not memory.frames and not memory.handles and memory.pin_metric == 0
+
+
 def test_class_constructor_c3_diamond_order_and_identity():
     memory=_C3Memory()
     a=memory.klass("A",[memory.root])
@@ -277,7 +298,10 @@ def test_class_constructor_temporary_snapshots_balance_nonimmortal_base_referenc
     parent=memory.klass("parent",[memory.root])
     parent.flags=0
     result=memory.construct([parent])
-    assert result.alive and parent.alive and parent.references==1
+    # Every temporary snapshot reference was released. The two left are the
+    # creator's and the new class's: a class owns its bases (py_class_dealloc
+    # releases them), as CPython's tp_bases does.
+    assert result.alive and parent.alive and parent.references==2
     assert result.fields[48].fields[8] is parent
     assert not memory.frames and not memory.handles and memory.pin_metric==0
 
@@ -337,7 +361,6 @@ main()
         str(output),
         emit_llvm_only=True,
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
         target_triple=target_triple,
     )
@@ -360,7 +383,7 @@ def test_class_constructor_roots_reach_owned_emitter(tmp_path,monkeypatch,triple
     monkeypatch.setenv("PCC_WITH_THREADS","1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES",runtime_ir_passes(str(PORT.parent.parent)))
     compile_python(str(source),str(output),emit_llvm_only=True,python_library=True,
-                   backend="self",libpython_mode="off",ir_scaffold_mode="on",target_triple=triple)
+                   backend="self",ir_scaffold_mode="on",target_triple=triple)
     text=output.read_text()
     assert "@pcc_class_construct_owned_frame_map" in text
     assert "@pcc_class_construct_borrowed_frame_map" in text

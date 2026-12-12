@@ -89,10 +89,10 @@ def main():
 main()
 ''')
     binary = tmp_path / "strings"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     expected = str(len(_build_string_table(["_symbol_" + str(i) for i in range(40000)])[1]))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)
@@ -603,19 +603,24 @@ class Graph:
     def __del__(self):
         global released
         released += 1
+class LinkError(Exception):
+    pass
 def _validate_minos(value):
     return value
 def prepare_executable_object(objects, *, archives, semantic_manifest, _consume_inputs,
-                              _source_view=False, archive_selections=None):
+                              _source_view=False, archive_selections=None,
+                              required_symbols=(), runtime_main=False):
     return Graph()
-def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None):
+def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None,
+                              export_symbols=(), host_import_symbols=()):
     return (b"prepared", identifier)
 def _finish_executable_image(plan, identifier, phase_callback):
     gc.collect()
     assert released == 1
     assert plan[1] == identifier
     return b"image"
-''' + inspect.getsource(macho_exec.link_executable) + "\n" +
+''' + inspect.getsource(macho_exec._validated_symbol_inventory) + "\n" +
+                      inspect.getsource(macho_exec.link_executable) + "\n" +
                       inspect.getsource(macho_exec._prepare_executable_inputs) + '''
 def main():
     assert link_executable([], identifier=b"custom") == b"image"
@@ -623,9 +628,9 @@ def main():
 main()
 ''')
     binary = tmp_path / "link_lifetime"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)
@@ -764,9 +769,9 @@ def main():
 main()
 ''')
     binary = tmp_path / "fixed_pco_reads"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=30,
             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
@@ -775,19 +780,69 @@ main()
         assert result.stdout.strip() == "fixed-pco-reads-ok"
 
 
+_PACKED_RELOCATION_TARGET = "arm64-apple-darwin"
+
+
+def _packed_relocation_target_execution(host):
+    """Every supported host links Mach-O; only its real target host runs it."""
+    if host == _PACKED_RELOCATION_TARGET:
+        return True
+    if host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+                "x86_64-pc-windows-msvc"):
+        return False
+    raise ValueError("unsupported host for packed relocation native linker")
+
+
+@pytest.mark.parametrize(("host", "executes"), [
+    ("arm64-apple-darwin", True),
+    ("x86_64-unknown-linux-gnu", False),
+    ("aarch64-unknown-linux-gnu", False),
+    ("x86_64-pc-windows-msvc", False),
+])
+def test_packed_relocation_target_execution_requires_exact_host(host, executes):
+    assert _packed_relocation_target_execution(host) is executes
+    with pytest.raises(ValueError, match="unsupported host"):
+        _packed_relocation_target_execution("x86_64-apple-darwin")
+
+
 @pytest.mark.integration
 def test_packed_relocation_native_link_executes_under_all_collectors(
-    tmp_path, monkeypatch, python_program_compiler, pcc_runtime_archive,
+    tmp_path, monkeypatch, python_program_compiler, pcc_runtime_archive, request,
 ):
     import os
     from pcc.backend import owned_link_driver
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
+    host = host_target_triple()
+    executes_target = _packed_relocation_target_execution(host)
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    linker = tmp_path / "native-linker"
-    python_program_compiler(
-        str(Path(owned_link_driver.__file__)), str(linker), backend="self",
-        libpython_mode="off", runtime_archive=str(pcc_runtime_archive),
-    )
+    linker = tmp_path / ("native-linker.exe" if sys.platform == "win32" else "native-linker")
+    from contextlib import nullcontext
+    compile_observer = nullcontext()
+    trace_path = os.environ.get("PCC_CI_PACKED_LINK_ADMISSION_TRACE", "")
+    if trace_path:
+        from scripts.ci_validation_run import (
+            PACKED_LINK_TRACE_CAP, PACKED_LINK_TRACE_NAME, PACKED_LINK_TRACE_NODE,
+        )
+        from scripts.research.trace_stage1_admission import Stage1AdmissionObserver
+
+        selection = Path(os.environ["PCC_VALIDATION_SELECTION"])
+        trace = Path(trace_path)
+        if (request.node.callspec.params["python_program_compiler"] != "pcc0"
+                or request.node.nodeid.split("@")[0] != PACKED_LINK_TRACE_NODE
+                or not selection.is_absolute() or not selection.is_file() or selection.is_symlink()
+                or json.loads(selection.read_text()) != [PACKED_LINK_TRACE_NODE]
+                or not trace.is_absolute() or trace.parent != selection.parent
+                or trace.name != PACKED_LINK_TRACE_NAME or trace.exists() or trace.is_symlink()):
+            raise ValueError("packed-link admission trace requires exact selected pcc0 fixture")
+        compile_observer = Stage1AdmissionObserver(
+            trace, phase="", max_bytes=PACKED_LINK_TRACE_CAP, task_priors=True, advisory=True,
+        )
+    with compile_observer:
+        python_program_compiler(
+            str(Path(owned_link_driver.__file__)), str(linker), backend="self",
+            runtime_archive=str(pcc_runtime_archive),
+        )
     caller = tmp_path / "caller.pco"
     helper = tmp_path / "helper.pco"
     # Tail-call through a real external BRANCH26 relocation, preserving LR.
@@ -824,25 +879,37 @@ def test_packed_relocation_native_link_executes_under_all_collectors(
                        section=("__DATA", "__data"), target_offset=0),
         ),
     )]))
+    observed_targets = []
     for case, first, second in (("branch", caller, helper),
                                 ("section-target", pointer_caller, pointer_data)):
         expected = link_executable([
             decode_packed_native_object(first.read_bytes()),
             decode_packed_native_object(second.read_bytes()),
         ], _consume_inputs=True)
-        for backend in range(5):
+        for backend in (0,):
             output = tmp_path / (case + "-program-" + str(backend))
             env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
                        PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
             linked = subprocess.run(
-                [str(linker), "--out", str(output), "--native-object", str(first),
-                 "--native-object", str(second)],
+                [str(linker), "--target", _PACKED_RELOCATION_TARGET, "--out", str(output),
+                 "--native-object", str(first), "--native-object", str(second)],
                 env=env, capture_output=True, timeout=30,
             )
             assert linked.returncode == 0, (case, backend, linked.stdout, linked.stderr)
-            assert output.read_bytes() == expected, (case, backend)
-            executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
-            assert executed.returncode == 42, (case, backend, executed.stdout, executed.stderr)
+            actual = output.read_bytes()
+            assert actual == expected, (case, backend)
+            header = spec.MACH_HEADER_64.unpack(actual)
+            assert (header["magic"], header["cputype"], header["filetype"]) == (
+                spec.MH_MAGIC_64, spec.CPU_TYPE_ARM64, spec.MH_EXECUTE,
+            )
+            # A foreign executable is not a failed target program. The same
+            # original test node is independently required on Darwin ARM64,
+            # where both target images must execute successfully.
+            if executes_target:
+                executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
+                assert executed.returncode == 42, (case, backend, executed.stdout, executed.stderr)
+                observed_targets.append(case)
+    assert observed_targets == (["branch", "section-target"] if executes_target else [])
 
 
 def test_native_codec_stores_each_symbol_once_and_relocations_by_index() -> None:
@@ -1460,3 +1527,155 @@ def test_packed_merge_resolves_shared_symbol_names_once_per_input(monkeypatch):
     assert actual == expected
     assert {symbol.name for symbol in actual.symbols} == {"_same", "_same$link1"}
     assert len(calls) <= 2 * sum(len(obj.symbols) for obj in objects)
+
+
+_FINAL_LINK_KERNELS = (
+    "_pack_final_link_relocation_rows_native",
+    "_final_link_order_keys_native",
+    "_final_link_order_indices_native",
+)
+
+
+def _native_object_layer1_functions(names):
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.ir.optimization.ir_mutator import MutableModule
+
+    path = Path(native_object_module.__file__)
+    typed = infer_module(parse_and_lift(path.read_text(), str(path), "pcc.backend.native_object"))
+    codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="off")
+    module = MutableModule.parse(str(codegen.generate(typed)))
+    calls = {}
+    for name in names:
+        function = module.function("user_pcc_backend_native_object_" + name)
+        assert function is not None and function.blocks, name
+        calls[name] = [
+            instruction.text for block in function.blocks
+            for instruction in block.instructions if instruction.opcode == "call"
+        ]
+    return calls
+
+
+def test_final_link_row_kernels_lower_to_integer_loops():
+    # Host lowering of the actual module.  Arena method calls and run-time
+    # struct sizes made every row a generic method call or generic integer
+    # operation; the kernels read and write raw storage with integer cursors.
+    generic_arithmetic = (
+        "@py_obj_add(", "@py_obj_sub(", "@py_obj_mul_slots(", "@py_obj_and(",
+        "@py_obj_lt(", "@py_obj_gt(", "@py_obj_mod(", "@py_obj_floordiv(",
+        "@py_obj_compare_builtin_rooted(", "@py_obj_inplace_op(",
+    )
+    method_calls = ("@py_obj_call_method", "@py_obj_load_method", "@py_obj_call_loaded_method")
+    calls = _native_object_layer1_functions(
+        _FINAL_LINK_KERNELS + ("OwnedMergedSourceView__section_relocation_index_list",)
+    )
+    for name in _FINAL_LINK_KERNELS:
+        assert not [call for call in calls[name] if any(op in call for op in generic_arithmetic + method_calls)], name
+    index_list = calls["OwnedMergedSourceView__section_relocation_index_list"]
+    assert not [call for call in index_list if any(op in call for op in generic_arithmetic)]
+
+
+def test_final_link_row_kernels_execute_natively(
+    tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
+):
+    import inspect
+    import os
+
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    kernels = "\n\n".join(
+        inspect.getsource(getattr(native_object_module, name)) for name in _FINAL_LINK_KERNELS
+    )
+    source = tmp_path / "final_link_rows.py"
+    source.write_text('''import struct
+from pcc.extern import c_int64, c_obj, c_ptr, extern
+from pcc.unsafe import (
+    abi_constant, free, int_to_ptr, load_i32, load_i64, malloc, ptr_is_null,
+    ptr_to_int, store_i8, store_i32, store_i64,
+)
+
+_py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
+
+
+class NativeObjectError(Exception):
+    pass
+
+
+''' + kernels + '''
+
+
+def main():
+    rows = [
+        (0x10, 7, 1, 2, 1, 2),
+        (0x7FFFFFFF, 0xFFFFFFFF, 0, 3, 0, 0),
+        (4, 0, 1, 2, 1, 7),
+        (0x10, 3, 0, 3, 1, 0),
+    ]
+    index = 0
+    while index < 3000:
+        rows.append(((index * 7919) % 50021 * 4, index % 4093, index % 2, 2 + index % 2, 1, index % 11))
+        index += 1
+    count = len(rows)
+    raw = malloc(count * 48)
+    address = ptr_to_int(raw)
+    for row_index, row in enumerate(rows):
+        for field_index, value in enumerate(row):
+            store_i64(int_to_ptr(address), row_index * 48 + field_index * 8, value)
+    packed = _pack_final_link_relocation_rows_native(address, count)
+    expected = b"".join(struct.pack("<IIBBBB", *row) for row in rows)
+    assert packed == expected
+    base = 1
+    while base < count:
+        base *= 2
+    keys = malloc(count * 8)
+    key_address = ptr_to_int(keys)
+    _final_link_order_keys_native(packed, count, base, key_address)
+    values = [load_i64(int_to_ptr(key_address), index * 8) for index in range(count)]
+    assert values == [(0x7FFFFFFF - row[0]) * base + index for index, row in enumerate(rows)]
+    values.sort()
+    for index, value in enumerate(values):
+        store_i64(int_to_ptr(key_address), index * 8, value)
+    indices = []
+    _final_link_order_indices_native(key_address, count, base - 1, indices)
+    assert indices == sorted(range(count), key=lambda index: (0x7FFFFFFF - rows[index][0]) * base + index)
+    rejected = False
+    try:
+        _final_link_order_keys_native(struct.pack("<IIBBBB", 0x80000000, 0, 0, 3, 1, 0), 1, 1, key_address)
+    except NativeObjectError as exc:
+        rejected = "signed r_address" in str(exc)
+    assert rejected
+    free(raw)
+    free(keys)
+    print("ok", count, len(packed), indices[0], indices[-1])
+
+
+main()
+''')
+    binary = tmp_path / "final_link_rows"
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.split()[:3] == ["ok", "3004", str(3004 * 12)]
+
+
+def test_native_arena_rows_pack_from_raw_storage(monkeypatch):
+    class NativeRecords:
+        uses_native_storage = True
+
+        def __len__(self):
+            return 18
+
+        def native_address(self):
+            return 0x1000
+
+        def get_unchecked(self, index):
+            raise AssertionError("native rows were read through the arena method")
+
+    seen = []
+    monkeypatch.setattr(
+        native_object_module, "_pack_final_link_relocation_rows_native",
+        lambda address, count: seen.append((address, count)) or b"rows",
+    )
+    assert native_object_module._pack_final_link_relocation_rows(NativeRecords()) == b"rows"
+    assert seen == [(0x1000, 3)]

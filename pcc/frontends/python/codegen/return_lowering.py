@@ -7,20 +7,285 @@ import sys
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.builtin_function_values import builtin_function_value_name_exists
+
 from pcc.frontends.python.py_ast import (
+    Attr,
     BinOp,
+    BoolType,
+    Call,
+    ClassType,
+    DictType,
     DynType,
+    FloatType,
+    IfExpr,
+    IntLit,
     IntType,
+    ListType,
     Name,
     RawPointerType,
     Return,
+    StrLit,
+    StrType,
+    Subscript,
+    TupleType,
+    UnaryOp,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.cpy_import_state import live_import_global_slot
+from pcc.frontends.python.codegen.str_default_cells import funcdef_defined_here
+from pcc.frontends.python.codegen.subscript_lowering import native_owned_getitem_runtime
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED
 
 
 _CSTR = ir.IntType(8).as_pointer()
+
+
+def _boxed_int_conversion_is_builtin(host, fd, value) -> bool:
+    """Prove that a one-argument conversion can select the native builtin."""
+    return (
+        isinstance(value.ty, IntType) and value.ty.name == "int"
+        and len(value.args) == 1
+        and not fd.is_method and fd.name not in host._hoisted_qualnames
+        and not any(arg.name == "int" for arg in fd.args)
+        and host._call_is_int_builtin(value)
+        and host._native_builtin_value_for_name("int") == "builtins.int"
+        and not host._expr_looks_cpython(value.func)
+        and live_import_global_slot(host, "int") is None
+        and not getattr(host, "_native_extension_star_module_env", {})
+    )
+
+
+def boxed_int_literal_parse_has_owner(host, fd, value) -> bool:
+    return (_boxed_int_conversion_is_builtin(host, fd, value)
+            and isinstance(value.args[0], StrLit)
+            and isinstance(value.args[0].ty, StrType))
+
+
+def boxed_int_formal_conversion_has_owner(host, fd, value) -> bool:
+    """Match the native string or dynamic object producer, not int(identity)."""
+    if not _boxed_int_conversion_is_builtin(host, fd, value):
+        return False
+    operand = value.args[0]
+    if not isinstance(operand, Name) or len(fd.args) != 1:
+        return False
+    formal = fd.args[0]
+    return (
+        formal.kind in ("pos", "pos_only") and not formal.has_default
+        and formal.name == operand.ident
+        and isinstance(formal.annotation, (StrType, DynType))
+        and formal.annotation == operand.ty
+    )
+
+
+def _exact_int_repr(ty) -> bool:
+    return isinstance(ty, IntType) and ty.name == "int" and ty.width == 64 and ty.signed
+
+
+def boxed_int_instance_field_has_owner(host, fd, fn, value) -> bool:
+    """Match the known native field path for the callee's sole receiver formal."""
+    if (not isinstance(value, Attr) or not _exact_int_repr(value.ty)
+            or not isinstance(value.obj, Name) or len(fd.args) != 1
+            or fd.is_method or fd.name in host._hoisted_qualnames
+            or not funcdef_defined_here(host, fd)
+            or value.obj.ident == "self" or value.name.startswith("_")):
+        return False
+    arg = fd.args[0]
+    ty = arg.annotation
+    if (arg.name != value.obj.ident or arg.kind not in ("pos", "pos_only")
+            or arg.has_default or not isinstance(ty, ClassType) or ty != value.obj.ty
+            or ty.valueclass or ty.module != host.ast_module.name
+            or host._resolve_class_alias(ty.name) != ty.name
+            or live_import_global_slot(host, arg.name) is not None):
+        return False
+    params = fn.function_type.args
+    if len(params) != 1 or not isinstance(params[0], ir.PointerType):
+        return False
+    # For a local class and a public, directly declared field, the exact-int
+    # emitter resolves this same slot, performs the null/error check and
+    # records py_instance_get_field's NEW reference.
+    info = host.class_lowering.classes.get(ty.name)
+    return (
+        info is not None and info.owning_module in (None, ty.module)
+        and not ty.bases and value.name in info.field_names
+        and any(name == value.name and field_ty == value.ty
+                for name, field_ty in ty.fields)
+        and host.class_lowering.lookup_field_index(info, value.name) is not None
+    )
+
+
+def boxed_int_native_getitem_has_owner(host, fd, fn, value) -> bool:
+    """Use the native owning accessor protocol, not the key or index spelling."""
+    if (not isinstance(value, Subscript) or not _exact_int_repr(value.ty)
+            or not isinstance(value.obj, Name)
+            or not _exact_int_repr(value.idx.ty)
+            or native_owned_getitem_runtime(value.obj.ty, value.idx.ty) is None
+            or fd.is_method or fd.name in host._hoisted_qualnames
+            or not funcdef_defined_here(host, fd)):
+        return False
+    params = fn.function_type.args
+    # Only ordinary native formals. A native pointer at the receiver's
+    # actual parameter position rules out a shape inferred from an alias or
+    # from the return annotation alone.
+    if (len(params) != len(fd.args)
+            or any(formal.kind not in ("pos", "pos_only") or formal.has_default
+                   for formal in fd.args)):
+        return False
+    for i, formal in enumerate(fd.args):
+        if formal.name != value.obj.ident:
+            continue
+        ty = formal.annotation
+        if (ty != value.obj.ty or live_import_global_slot(host, formal.name) is not None
+                or not isinstance(params[i], ir.PointerType)):
+            return False
+        if isinstance(ty, ListType):
+            return _exact_int_repr(ty.elem)
+        if isinstance(ty, DictType):
+            return _exact_int_repr(ty.key) and _exact_int_repr(ty.value)
+        if isinstance(ty, TupleType):
+            return bool(ty.elems) and all(_exact_int_repr(member) for member in ty.elems)
+    return False
+
+
+def _direct_unary_boxed_int_def(host, fd, fn) -> bool:
+    if (fd is None or not isinstance(fn, ir.Function)
+            or fd.is_async or fd.is_method or fd.decorators or fd.manual_pointer_abi
+            or fd.name in host._hoisted_qualnames
+            or fn.name in host._manual_pointer_abi_functions
+            or not funcdef_defined_here(host, fd)
+            or not _exact_int_repr(fd.return_ty) or len(fd.args) != 1 or len(fd.body) != 1
+            or not isinstance(fd.body[0], Return)
+            or not isinstance(fn.function_type.return_type, ir.PointerType)):
+        return False
+    formal = fd.args[0]
+    params = fn.function_type.args
+    return (
+        formal.kind in ("pos", "pos_only") and not formal.has_default
+        and _exact_int_repr(formal.annotation)
+        and len(params) == 1 and isinstance(params[0], ir.PointerType)
+        and host._funcdef_uses_boxed_int_abi(fd, c_abi_sym=host._func_c_abi_export_symbol(fd))
+    )
+
+
+def _boxed_int_direct_forward_target(host, fd, value):
+    """Resolve one proved same-formal managed call edge without emitting it."""
+    if (not isinstance(value, Call) or not isinstance(value.func, Name)
+            or value.kwargs or len(value.args) != 1 or not isinstance(value.args[0], Name)
+            or not _exact_int_repr(value.ty)
+            or host._module_has_c_abi_export or host._module_uses_raw_int_scaffold
+            or host._suppress_borrowed_return_retain
+            or not _direct_unary_boxed_int_def(host, fd, host.functions.get(fd.name))):
+        return None
+    name = value.func.ident
+    original = fd.args[0]
+    if value.args[0].ident != original.name or value.args[0].ty != original.annotation:
+        return None
+    # These bindings can bypass ordinary declared-function lowering. The
+    # wrapper has no locals besides its formal and no hoisted captures.
+    if (name == original.name or name == fd.name or name.startswith("_")
+            or name in ("cast", "cls", "dir", "open", "range", "xrange",
+                        "enumerate", "zip", "reversed", "slice", "frozenset",
+                        "globals", "locals", "vars", "type", "super")
+            or builtin_function_value_name_exists(name) or name in BUILTIN_EXC_TAG
+            or name in host._module_globals or name in host._cross_module_func_defs
+            or name in host._vthread_may_park_func_names
+            or name in getattr(host, "_extern_decls", {})
+            or host._native_builtin_value_for_name(name) is not None
+            or host._unsafe_intrinsic_for_name(name) is not None
+            or host._resolve_class_alias(name) in host.class_lowering.classes
+            or live_import_global_slot(host, name) is not None
+            or host._expr_looks_cpython(value.func)
+            or getattr(host, "_native_extension_star_module_env", {})):
+        return None
+    target = host.functions.get(name)
+    if not isinstance(target, ir.Function) or target.name != host._user_symbol(name):
+        return None
+    leaf = host._native_symbol_funcdefs.get(target.name)
+    if not _direct_unary_boxed_int_def(host, leaf, target):
+        return None
+    return leaf
+
+
+def boxed_int_direct_forward_has_owner(host, fd, value) -> bool:
+    """A chain of at most two plain calls ends at a proved owned producer."""
+    leaf = _boxed_int_direct_forward_target(host, fd, value)
+    if leaf is None:
+        return False
+    result = leaf.body[0].value
+    if isinstance(result, Call):
+        inner = _boxed_int_direct_forward_target(host, leaf, result)
+        if inner is not None:
+            leaf = inner
+            result = leaf.body[0].value
+    formal = leaf.args[0]
+    if isinstance(result, Name):
+        # The normal return lowering retains a borrowed parameter once.
+        return result.ident == formal.name and result.ty == formal.annotation
+    if isinstance(result, BinOp):
+        # The same rooted addition producer used by ordinary boxed returns.
+        return (
+            result.op == "+" and _exact_int_repr(result.ty)
+            and isinstance(result.lhs, Name) and result.lhs.ident == formal.name
+            and result.lhs.ty == formal.annotation
+            and isinstance(result.rhs, IntLit) and _exact_int_repr(result.rhs.ty)
+        )
+    return isinstance(result, Call) and boxed_int_literal_parse_has_owner(host, leaf, result)
+
+
+def boxed_int_mixed_return_uses_owner_slot(fd, expr) -> bool:
+    """One conditional return with a boxed addition and its input alias.
+
+    This proof is shared by the producer and the ordinary same-module direct
+    caller. The two arms must use the slot protocol, not a pointer phi:
+    addition publishes its owner; the name copies its parameter root.
+    """
+    if (fd.is_async or fd.is_method or fd.decorators or len(fd.body) != 1
+            or not isinstance(fd.body[0], Return) or not isinstance(expr, IfExpr)):
+        return False
+    condition, fresh, alias = expr.cond, expr.then_e, expr.else_e
+    if (not isinstance(condition, Name) or not isinstance(condition.ty, BoolType)
+            or not isinstance(fresh, BinOp) or fresh.op != "+"
+            or not isinstance(fresh.lhs, Name) or not isinstance(fresh.rhs, IntLit)
+            or not isinstance(alias, Name) or fresh.lhs.ident != alias.ident):
+        return False
+    for ty in (expr.ty, fresh.ty, fresh.lhs.ty, fresh.rhs.ty, alias.ty):
+        if not isinstance(ty, IntType) or ty.name != "int" or ty.width != 64 or not ty.signed:
+            return False
+    return (any(arg.name == alias.ident and arg.annotation == alias.ty for arg in fd.args)
+            and any(arg.name == condition.ident and arg.annotation == condition.ty for arg in fd.args))
+
+
+def _boxed_int_return_needs_identity_slot(host, expr) -> bool:
+    """Select the owning expression path for int identity returns.
+
+    Exact-int scalar projection may forward its borrowed input for both
+    `int(n)` and `+n`. That projection is not an ownership contract.
+    Use the existing runtime producers at the return boundary; a conditional
+    must publish each selected branch independently, not retain its joined
+    pointer and leak on the branch that already produced an owner.
+    """
+    pending = [expr]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, IfExpr):
+            pending.extend((current.then_e, current.else_e))
+            continue
+        if isinstance(current, Call) and len(current.args) == 1:
+            if (not host._call_is_int_builtin(current)
+                    or host._native_builtin_value_for_name("int") != "builtins.int"):
+                continue
+            operand = current.args[0]
+        elif (isinstance(current, UnaryOp) and current.op == "+"
+              and host._slot_call_unary_runtime(current) == "py_obj_pos"):
+            operand = current.operand
+        else:
+            continue
+        if (isinstance(operand.ty, IntType) and operand.ty.name == "int"
+                and not host._expr_looks_cpython(operand)
+                and not host._expr_returns_unsafe_raw_pointer(operand)):
+            return True
+    return False
 
 
 class ReturnLoweringMixin:
@@ -72,6 +337,15 @@ class ReturnLoweringMixin:
         slot = None
         if not isinstance(ret_ty, ir.VoidType):
             slot = self._alloca_in_entry(ret_ty, name=self._fresh("ret.shared"), init_null=rooted)
+            if rooted:
+                # The shared tail is built before its incoming returns emit
+                # their enters. Establish this slot's exact LIFO ABI now so
+                # its early leave selects the same local/mapped entry. This
+                # only selects the protocol; each rooted return still emits
+                # its own enter, and unrooted/error exits never own this slot.
+                self._gc_frame_entry(
+                    "pcc_gc_frame_enter_lifo", slot, self._gc_one_slot_frame_map(),
+                )
         leave = fn.append_basic_block(name=self._fresh("ret.shared.leave"))
         tail = fn.append_basic_block(name=self._fresh("ret.shared.tail"))
         saved_block = self.builder._block
@@ -105,7 +379,8 @@ class ReturnLoweringMixin:
                 [ir.Constant(ret_ty, None), slot_ptr],
                 name=self._fresh("ret.shared.value"),
             )
-            self.builder.call(self.runtime["pcc_gc_store_root"], [slot_ptr, ir.Constant(ret_ty, None)])
+            # The slot roots the value; it never owned a reference.
+            self.builder.call(self.runtime["pcc_gc_store_return_root"], [slot_ptr, ir.Constant(ret_ty, None)])
             self._emit_gc_frame_leave_lifo_for_slot(slot)
             self.builder.ret(value)
         else:
@@ -142,18 +417,18 @@ class ReturnLoweringMixin:
                     name=self._fresh("ret.shared.unpin"),
                 )
                 self.builder.position_at_end(cleanup)
-                pinned = self.builder.load(
-                    slot, name=self._fresh("gc.root.cleanup.unpin"),
-                )
-                self.builder.call(
-                    self.runtime["pcc_gc_unpin"],
-                    [self._value_available_at_insertion_point(pinned)],
-                )
-                self.builder.call(
-                    self.runtime["pcc_gc_store_root"],
-                    [self._as_gc_ptr(slot, name=self._fresh("gc.root.cleanup.ptr")),
-                     ir.Constant(_CSTR, None)],
-                )
+                if id(slot) in self._fresh_container_root_slots:
+                    # A literal's fresh-container root clears as it was set.
+                    self.builder.call(
+                        self.runtime["pcc_gc_temp_root_leave_fresh"],
+                        [self._as_gc_ptr(slot, name=self._fresh("gc.root.cleanup.ptr"))],
+                    )
+                else:
+                    self.builder.call(
+                        self.runtime["pcc_gc_store_root"],
+                        [self._as_gc_ptr(slot, name=self._fresh("gc.root.cleanup.ptr")),
+                         ir.Constant(_CSTR, None)],
+                    )
                 self.builder.branch(head)
                 # Keep both identity-key owners alive; publish only a complete
                 # node. IR slots/blocks have no structural equality contract.
@@ -174,15 +449,18 @@ class ReturnLoweringMixin:
         ``rooted`` is the return's own cleanup-root decision."""
         if not self._shared_return_exit_allowed():
             return False
-        if value is not None and value in getattr(self, "_cpy_values", ()):
+        if value is not None and value in self._cpy_values:
             return False
         if rooted and not self._shared_return_slot_is_rooted(self.current_function.function_type.return_type):
             return False
         leave, slot = self._shared_return_exit(rooted)
         if slot is not None:
             if rooted:
+                # A root for the value while this activation's locals are
+                # released and its frames left; the value's reference stays
+                # with its producer or the returned local.
                 self.builder.call(
-                    self.runtime["pcc_gc_store_root"],
+                    self.runtime["pcc_gc_store_return_root"],
                     [self._as_gc_ptr(slot, name=self._fresh("ret.shared.store")), value],
                 )
                 self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
@@ -308,7 +586,7 @@ class ReturnLoweringMixin:
         if isinstance(self.current_func_def.return_ty, RawPointerType):
             # _emit_return validates the explicit raw boundary before this.
             return False
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return False
         if self._value_is_never_gc_object(value):
             # A tagged immediate, None/True/False or a static literal: its
@@ -366,7 +644,7 @@ class ReturnLoweringMixin:
             return self._gc_retain(value, name=self._fresh("ret.cleanup.owner"))
         if (
             isinstance(value.type, ir.PointerType)
-            and value not in getattr(self, "_cpy_values", ())
+            and value not in self._cpy_values
             and not self._value_is_owned_object(value)
             and isinstance(expr, Name)
             and not self._expr_returns_unsafe_raw_pointer(expr)
@@ -418,7 +696,7 @@ class ReturnLoweringMixin:
             return False
         if isinstance(self.current_func_def.return_ty, RawPointerType):
             return False
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             return False
         if self._expr_returns_unsafe_raw_pointer(stmt.value):
             return False
@@ -540,52 +818,17 @@ class ReturnLoweringMixin:
             self._return_cleanup_roots = saved_roots
             self._restore_try_err_block(saved_error)
         if not self._builder_block_is_terminated():
-            if source_slot is not None:
-                # Reload, inspect and pin under the graph transaction. The
-                # registered owner remains live through the lock's entry poll.
-                self.builder.call(self.runtime["pcc_py_gc_minor_graph_lock"], [])
-            value = self.builder.call(
-                self.runtime["pcc_gc_load_ptr"],
-                [ir.Constant(value.type, None), self._as_gc_ptr(slot)],
-                name=self._fresh("return.cleanup.current"),
-            )
-            # Preserve an existing pin lease. The new owned return remains
-            # pinned through every local finalizer and root unregistration.
-            bits = self.builder.ptrtoint(value, ir.IntType(64))
-            tagged = self.builder.icmp_unsigned(
-                "!=", self.builder.and_(bits, ir.Constant(ir.IntType(64), 1)),
-                ir.Constant(ir.IntType(64), 0),
-            )
-            nonnull = self.builder.icmp_unsigned("!=", value, ir.Constant(value.type, None))
-            managed = self.builder.and_(nonnull, self.builder.not_(tagged))
-            header = self.current_function.append_basic_block(name=self._fresh("return.pin.header"))
-            ready = self.current_function.append_basic_block(name=self._fresh("return.pin.ready"))
-            empty = self.builder._block
-            self.builder.cbranch(managed, header, ready)
-            self.builder.position_at_end(header)
-            address = self.builder.gep(value, [ir.Constant(ir.IntType(64), PYOBJECTHEADER_FLAGS_OFFSET)])
-            flags = self.builder.load(self.builder.bitcast(address, ir.IntType(32).as_pointer()))
-            prior_bits = self.builder.and_(flags, ir.Constant(ir.IntType(32), PY_FLAG_GC_PINNED))
-            prior_value = self.builder.zext(prior_bits, ir.IntType(64))
-            previous = self.builder._block
-            self.builder.branch(ready)
-            self.builder.position_at_end(ready)
-            prior = self.builder.phi(ir.IntType(64), name=self._fresh("return.pin.prior"))
-            prior.add_incoming(ir.Constant(ir.IntType(64), 0), empty)
-            prior.add_incoming(prior_value, previous)
-            self._gc_pin(value)
-            if source_slot is not None:
-                self.builder.call(self.runtime["pcc_py_gc_minor_graph_unlock"], [])
             # Keeps its own exit: the handoff below must follow every frame
-            # leave (pcc_gc_take_pinned_slot's no-park contract), which a
-            # shared exit would run after it.
+            # leave (pcc_gc_take_slot's no-park contract), which a shared
+            # exit would run after it. The one collector moves and pins
+            # nothing, so no prior pin is read (item 2 (d)).
             self._emit_owned_local_cleanup(skip_name=hidden)
             result = self.builder.call(
-                self.runtime["pcc_gc_take_pinned_slot"], [self._as_gc_ptr(slot), prior],
+                self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(slot)],
                 name=self._fresh("return.cleanup.take"),
             )
             # Later-discovered frame leaves and recursion accounting must run
-            # before the no-park ownership handoff, never after its unpin.
+            # before the no-park ownership handoff, never after it.
             self._return_handoff_sites.append((self.current_function, self.builder._block, self.builder._block._instrs[-1]))
             self.builder.ret(result)
         continuation = self.builder._block
@@ -688,6 +931,25 @@ class ReturnLoweringMixin:
         if isinstance(ret_ty, ir.PointerType) and isinstance(
             self.current_func_def.return_ty, IntType
         ):
+            fd = self.current_func_def
+            mixed = boxed_int_mixed_return_uses_owner_slot(fd, stmt.value)
+            forwarded = boxed_int_direct_forward_has_owner(self, fd, stmt.value)
+            if (
+                fd.return_ty.name == "int"
+                and not self._suppress_borrowed_return_retain
+                and not getattr(self, "_generator_ctx_stack", ())
+                and fn.name not in self._manual_pointer_abi_functions
+                and self._funcdef_uses_boxed_int_abi(fd, c_abi_sym=self._func_c_abi_export_symbol(fd))
+                and (mixed or forwarded or _boxed_int_return_needs_identity_slot(self, stmt.value))
+            ):
+                label = "return.int.mixed" if mixed else "return.int.identity"
+                if forwarded:
+                    label = "return.int.forwarded"
+                source_slot = self._emit_slot_call_operand(stmt.value, label)
+                self._emit_owned_return_through_finally(
+                    ir.Constant(ret_ty, None), stmt, source_slot,
+                )
+                return
             self._return_log("exact int object")
             value = self._emit_exact_int_operand_object(stmt.value)
             value = self._retain_borrowed_return_value(value, stmt)
@@ -739,12 +1001,6 @@ class ReturnLoweringMixin:
             # would silently turn a bignum add/shift into wrapping machine IR.
             exact_object = self._emit_exact_int_operand_object(stmt.value)
             exact_owned = self._pcc_pointer_source_is_owned(stmt.value)
-            exact_pinned = (
-                isinstance(exact_object.type, ir.PointerType)
-                and exact_object not in getattr(self, "_cpy_values", ())
-            )
-            if exact_pinned:
-                self._gc_pin(exact_object)
             value = marshal.marshal_from_object(
                 self.builder,
                 self.module,
@@ -752,8 +1008,6 @@ class ReturnLoweringMixin:
                 exact_object,
                 self.current_func_def.return_ty,
             )
-            if exact_pinned:
-                self._gc_unpin(exact_object)
             if exact_owned:
                 self._gc_release(
                     exact_object,
@@ -820,7 +1074,36 @@ class ReturnLoweringMixin:
                 and isinstance(ret_ty, ir.PointerType)
             )
             if not raw_c_return and not raw_return_view:
-                value = self._coerce(value, stmt.value.ty, self.current_func_def.return_ty, stmt.value)
+                unboxed_owner = None
+                if (isinstance(value.type, ir.PointerType)
+                        and not isinstance(ret_ty, ir.PointerType)
+                        and self._value_is_owned_object(value)):
+                    unboxed_owner = value
+                checked_float = (
+                    isinstance(value.type, ir.PointerType)
+                    and isinstance(ret_ty, ir.DoubleType)
+                    and isinstance(self.current_func_def.return_ty, FloatType)
+                )
+                source = value
+                if checked_float:
+                    # An object of unproven type: a non-number raises
+                    # PyFloat_AsDouble's TypeError instead of reading 0.0.
+                    value = self.builder.call(
+                        self.runtime["py_float_to_f64_checked"], [source],
+                        name=self._fresh("ret.float.checked"),
+                    )
+                else:
+                    value = self._coerce(value, stmt.value.ty, self.current_func_def.return_ty, stmt.value)
+                if (unboxed_owner is not None and value is not unboxed_owner
+                        and not isinstance(value.type, ir.PointerType)):
+                    # A scalar return ABI reads the object's projection; the
+                    # object's one owner (a call result taken from its root)
+                    # ends here, as the exact-int return above releases its
+                    # object. Without this every call leaked the object.
+                    self._gc_release(unboxed_owner, self._release_context_label("scalar-return"))
+                if checked_float:
+                    # After the release: the error edge holds no owner.
+                    self._emit_post_call_err_check(getattr(stmt, "span", None))
         if value.type != ret_ty:
             self._return_log("value fix ret type")
             if isinstance(ret_ty, ir.IntType) and isinstance(value.type, ir.IntType):
@@ -853,7 +1136,7 @@ class ReturnLoweringMixin:
                     value,
                     stmt.value.ty,
                 )
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             # A NULL from the libpython bridge must take the error edge while
             # the GC frames are still entered: the cleanup below leaves them,
             # and err.exit leaves them again (the precise stack map rejected
@@ -891,7 +1174,7 @@ class ReturnLoweringMixin:
         self._return_log("value cleanup")
         self._emit_owned_local_cleanup(skip_name=skip_name)
         value = self._leave_return_cleanup_root(value, ret_root_slot, ret_root_ptr)
-        if value in getattr(self, "_cpy_values", ()):
+        if value in self._cpy_values:
             if self._cpy_value_is_owned(value):
                 # Transfer the expression's existing new reference to the
                 # caller; no extra retain is needed.

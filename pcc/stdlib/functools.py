@@ -1,7 +1,10 @@
 """Owned functools helpers for the native standard-library provider.
 
-LRU caches preserve finite capacity, keyword order, typed keys and statistics.
-The cache_info surface currently returns the existing four-element tuple.
+LRU caches preserve finite capacity, keyword order, typed keys and statistics,
+which cache_info reports as CPython's CacheInfo named tuple. singledispatch
+picks an implementation by the first argument's class: its nearest registered
+class in the MRO, then a registered abstract base class it is a subclass of,
+then object's.
 """
 from __future__ import annotations
 
@@ -10,7 +13,7 @@ from threading import RLock
 from pcc.virtual_thread import forward_call, transparent_call
 
 _CACHE_LOCK = RLock()
-WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
+WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotate__", "__type_params__")
 WRAPPER_UPDATES = ("__dict__",)
 
 
@@ -85,6 +88,38 @@ def _cache_key(args, kwargs, typed):
     return args, ordered
 
 
+class CacheInfo(tuple):
+    """CPython's ``_CacheInfo``: the named tuple (hits, misses, maxsize,
+    currsize) that cache_info returns."""
+
+    def __new__(cls, hits, misses, maxsize, currsize, /):
+        return super().__new__(cls, (hits, misses, maxsize, currsize))
+
+    @property
+    def hits(self):
+        return self[0]
+
+    @property
+    def misses(self):
+        return self[1]
+
+    @property
+    def maxsize(self):
+        return self[2]
+
+    @property
+    def currsize(self):
+        return self[3]
+
+    def __repr__(self):
+        return (f"CacheInfo(hits={self[0]!r}, misses={self[1]!r}, "
+                f"maxsize={self[2]!r}, currsize={self[3]!r})")
+
+
+_CacheInfo = CacheInfo
+del CacheInfo
+
+
 def lru_cache(maxsize=128, typed=False):
     """Cache results, evicting the least recently used finite-cache entry."""
     if isinstance(maxsize, int):
@@ -125,7 +160,7 @@ def lru_cache(maxsize=128, typed=False):
 
         def cache_info():
             with _CACHE_LOCK:
-                return (stats["hits"], stats["misses"], maxsize, len(cache))
+                return _CacheInfo(stats["hits"], stats["misses"], maxsize, len(cache))
 
         def cache_clear():
             with _CACHE_LOCK:
@@ -151,6 +186,127 @@ def lru_cache(maxsize=128, typed=False):
 def cache(fn):
     """Shorthand for ``@lru_cache(maxsize=None)``."""
     return lru_cache(maxsize=None)(fn)
+
+
+def _is_union_type(cls):
+    return type(cls).__name__ in ("UnionType", "Union") and hasattr(cls, "__args__")
+
+
+def _is_dispatch_type(cls):
+    if isinstance(cls, type):
+        return True
+    if _is_union_type(cls):
+        for arg in cls.__args__:
+            if not isinstance(arg, type):
+                return False
+        return True
+    return False
+
+
+def _find_impl(cls, registry):
+    # Classes in the MRO first, nearest wins; object is every MRO's last
+    # entry, so a registered abstract base class comes before it. CPython
+    # also places such a class inside the MRO; this keeps their relative
+    # order only where one is a subclass of the other.
+    mro = cls.__mro__
+    for base in mro:
+        if base is not object and base in registry:
+            return registry[base]
+    match = None
+    for typ in registry:
+        if typ is object or typ in mro or not issubclass(cls, typ):
+            continue
+        if match is None or issubclass(typ, match):
+            match = typ
+        elif not issubclass(match, typ):
+            raise RuntimeError(f"Ambiguous dispatch: {match} or {typ}")
+    if match is not None:
+        return registry[match]
+    return registry[object]
+
+
+def singledispatch(func):
+    """Dispatch on the class of the first positional argument."""
+    from types import MappingProxyType
+
+    registry = {object: func}
+
+    def dispatch(cls):
+        return _find_impl(cls, registry)
+
+    def register(cls, func=None):
+        if _is_dispatch_type(cls):
+            if func is None:
+                return lambda f: register(cls, f)
+        else:
+            if func is not None:
+                raise TypeError(
+                    f"Invalid first argument to `register()`. {cls!r} is not a class or union type."
+                )
+            annotations = getattr(cls, "__annotations__", None) or {}
+            if not annotations:
+                raise TypeError(
+                    f"Invalid first argument to `register()`: {cls!r}. "
+                    "Use either `@register(some_class)` or plain `@register` on an annotated function."
+                )
+            func = cls
+            for name, annotation in annotations.items():
+                if name == "return":
+                    continue
+                cls = annotation
+                break
+            if not _is_dispatch_type(cls):
+                if _is_union_type(cls):
+                    raise TypeError(f"Invalid annotation for {name!r}. {cls!r} not all arguments are classes.")
+                raise TypeError(f"Invalid annotation for {name!r}. {cls!r} is not a class.")
+        if _is_union_type(cls):
+            for arg in cls.__args__:
+                registry[arg] = func
+        else:
+            registry[cls] = func
+        return func
+
+    funcname = getattr(func, "__name__", "singledispatch function")
+
+    def wrapper(*args, **kw):
+        if not args:
+            raise TypeError(f"{funcname} requires at least 1 positional argument")
+        return dispatch(args[0].__class__)(*args, **kw)
+
+    wrapper.register = register
+    wrapper.dispatch = dispatch
+    wrapper.registry = MappingProxyType(registry)
+    update_wrapper(wrapper, func)
+    return wrapper
+
+
+class singledispatchmethod:
+    """Dispatch a method on the class of its first argument after self."""
+
+    def __init__(self, func) -> None:
+        if not callable(func) and not hasattr(func, "__get__"):
+            raise TypeError(f"{func!r} is not callable or a descriptor")
+        self.dispatcher = singledispatch(func)
+        self.func = func
+
+    def register(self, cls, method=None):
+        return self.dispatcher.register(cls, func=method)
+
+    def __get__(self, obj, cls=None):
+        dispatch = self.dispatcher.dispatch
+        funcname = getattr(self.func, "__name__", "singledispatchmethod method")
+
+        def _method(*args, **kwargs):
+            if not args:
+                raise TypeError(f"{funcname} requires at least 1 positional argument")
+            impl = dispatch(args[0].__class__)
+            if obj is None:
+                return impl(*args, **kwargs)
+            return impl(obj, *args, **kwargs)
+
+        _method.register = self.register
+        update_wrapper(_method, self.func)
+        return _method
 
 
 class cached_property:

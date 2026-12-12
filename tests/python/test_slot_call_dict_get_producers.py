@@ -45,15 +45,25 @@ def test_dict_get_branches_publish_same_caller_owner(annotation, arguments, site
     checked = 0
     for name, body in function_bodies(text):
         native = re.findall(r'^  %dict\.get\.invoke[^ ]* = call [^\n]*@py_dict_get_default_slots\(([^\n]*)\)', body, re.M)
-        generic = re.findall(r'^  %dict\.get\.generic\.invoke[^ ]* = call [^\n]*@py_obj_call_slots\(([^\n]*)\)', body, re.M)
-        if not native and not generic:
-            continue
-        assert native and len(native) == len(generic), name
         aliases = pointer_bitcast_aliases(body)
         def owner(row):
             value = row.rsplit(',', 1)[-1].strip().rsplit(' ', 1)[-1]
             return canonical_pointer(value, aliases)
-        assert [owner(row) for row in native] == [owner(row) for row in generic], name
+        # The generic arm (any other receiver) publishes into an owner too: a
+        # keyword call passes it to py_obj_call_slots last; a positional call
+        # stores py_obj_call_loaded_method's result into it at once.
+        generic = [owner(row) for row in re.findall(
+            r'^  %dict\.get\.generic\.invoke[^ ]* = call [^\n]*@py_obj_call_slots\(([^\n]*)\)', body, re.M)]
+        for loaded in re.finditer(r'^  (%[\w.$]+) = call [^\n]*@py_obj_call_loaded_method\(', body, re.M):
+            published = [canonical_pointer(slot, aliases) for value, slot in re.findall(
+                r'^  store ptr (%[\w.$]+), ptr (%[\w.$]+)', body[loaded.end():], re.M)
+                if canonical_pointer(value, aliases) == loaded[1]]
+            assert published, (name, loaded[1])
+            generic.append(published[0])
+        if not native and not generic:
+            continue
+        assert native and len(native) == len(generic), name
+        assert [owner(row) for row in native] == generic, name
         checked += len(native)
     assert checked
     assert not re.search(r'%dyn\.dict\.result[^\n]* = phi ptr', text)
@@ -70,9 +80,13 @@ class _GetMemory(DictMemory):
                     and isinstance(node.targets[0], ast.Name)
                     and node.targets[0].id.startswith('_DICT_SLOT_')):
                 self.ns[node.targets[0].id] = ast.literal_eval(node.value)
-        names = {'_dict_slot_set_core', '_dict_slot_set_bound', 'py_dict_get_default_slots'}
+        # The GC0 locked probe is not admitted here (runtime switches read 0),
+        # so these cases run the rooted transaction it falls back to.
+        names = {'_dict_slot_set_core', '_dict_slot_set_bound', 'py_dict_get_default_slots',
+                 '_dict_fast0_key_kind', '_dict_fast0_hash', '_dict_get_default_gc0_locked',
+                 '_dict_gc0_admitted_locked', '_dict_read_lock', '_dict_read_unlock'}
         body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-        assert len(body) == 3
+        assert len(body) == 9
         for node in body:
             node.decorator_list = []
         exec(compile(ast.Module(body=body, type_ignores=[]), str(path), 'exec'), self.ns)

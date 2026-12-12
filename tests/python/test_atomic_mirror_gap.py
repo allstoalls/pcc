@@ -158,17 +158,16 @@ def test_pcc_unsafe_atomic_surface_is_pinned():
     [
         (
             "py_gc_backend.py",
+            # Its 64-bit atomic stores and compare-exchanges went with
+            # collectors 1-4; the remaining forms are still explicit.
             (
                 "load atomic i32",
                 "store atomic i32",
                 "atomicrmw add ptr",
                 "load atomic i64",
-                "store atomic i64",
-                "cmpxchg ptr",
                 " monotonic",
                 " acquire",
                 " release",
-                " acq_rel acquire",
             ),
         ),
         ("py_gc_telemetry.py", ("load atomic i32", " monotonic")),
@@ -186,7 +185,6 @@ def test_gc_ports_emit_ordering_explicit_intrinsics_not_c_helpers(
         str(source),
         str(output),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     ir_text = output.read_text(encoding="utf-8")

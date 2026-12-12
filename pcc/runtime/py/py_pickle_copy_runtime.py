@@ -1,13 +1,13 @@
 """No-libpython copy/deepcopy and process-local pickle protocol.
 
-This preserves the intentionally narrow ABI of ``src/py_pickle_copy.c``.
+This keeps the intentionally narrow ABI of the removed ``src/py_pickle_copy.c``.
 The pickle payload is a process-local registry token, not CPython pickle wire
-compatibility.  The C source remains a host-C oracle.
+compatibility.
 """
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -44,6 +44,8 @@ from pcc.unsafe import (
 
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_instance_fields_in_dict = extern("py_instance_fields_in_dict", (c_ptr,), c_int64)
+py_dict_mark_instance_fields = extern("py_dict_mark_instance_fields", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -67,6 +69,8 @@ py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
 py_dict_entry_key_at = extern("py_dict_entry_key_at", (c_ptr, c_int64), c_ptr)
 py_dict_entry_value_at = extern("py_dict_entry_value_at", (c_ptr, c_int64), c_ptr)
 py_set_new = extern("py_set_new", (), c_ptr)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
 py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
 py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
@@ -76,6 +80,14 @@ py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
 py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
+py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
+py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -471,7 +483,16 @@ def _copy_deep_dict(obj, memo):
 
 
 def _copy_set(obj, memo, deep: int):
-    out = py_set_new()
+    frozen: int = py_set_is_frozen(obj)
+    if frozen != 0 and deep == 0:
+        # copy.copy(frozenset) is the frozenset itself.
+        py_incref(obj)
+        return obj
+    out = null()
+    if frozen != 0:
+        out = py_frozenset_new()
+    else:
+        out = py_set_new()
     if ptr_is_null(out) != 0:
         return null()
     if deep != 0 and _memo_set(memo, obj, out) != 0:
@@ -503,6 +524,98 @@ def _copy_set(obj, memo, deep: int):
     return out
 
 
+def _is_exception_instance(obj) -> int:
+    base = py_exc_builtin_class(0)  # PY_EXC_BASE
+    if ptr_is_null(base) != 0:
+        return 0
+    return 1 if py_isinstance(obj, base) != 0 else 0
+
+
+def _copy_exception_new(obj, cls, memo, deep: int):
+    """``cls(*args)``, a NEW reference. CPython copies an exception through
+    BaseException's (type, args, __dict__) reduction: __new__ and __init__
+    run again on its args, deep-copied for a deep copy, and the copy has no
+    cause, context or traceback."""
+    args = py_obj_getattr(obj, cstr("args"))
+    if ptr_is_null(args) != 0:
+        return null()
+    if deep != 0:
+        copied = _copy_object_deep(args, memo)
+        py_decref(args)
+        args = copied
+        if ptr_is_null(args) != 0:
+            return null()
+    out = py_obj_call(cls, args, null())
+    py_decref(args)
+    return out
+
+
+def _copy_builtin_exception(obj, memo, deep: int):
+    """A builtin exception object's copy: ``type(obj)(*obj.args)`` with
+    its instance dict's entries and the members CPython's __reduce__ state
+    carries (ImportError's name, path and name_from, AttributeError's
+    name), deep-copied for a deep copy."""
+    out = _copy_exception_new(obj, pcc_gc_load_ptr(obj, ptr_add(obj, 16)), memo, deep)
+    if ptr_is_null(out) == 0 and deep != 0 and _memo_set(memo, obj, out) != 0:
+        py_decref(out)
+        return null()
+    attrs = null()
+    if ptr_is_null(out) == 0:
+        attrs = py_exc_dict(obj, 0)
+    if ptr_is_null(attrs) == 0:
+        if deep != 0:
+            copied = _copy_object_deep(attrs, memo)
+            py_decref(attrs)
+            attrs = copied
+        target = null()
+        if ptr_is_null(attrs) == 0:
+            target = py_exc_dict(out, 1)
+        if ptr_is_null(target) == 0:
+            py_dict_update(target, attrs)
+            py_decref(target)
+        if ptr_is_null(attrs) == 0:
+            py_decref(attrs)
+        if py_err_occurred() != 0:
+            py_decref(out)
+            return null()
+    if ptr_is_null(out) == 0 and _copy_exception_members(obj, out, memo, deep) != 0:
+        py_decref(out)
+        return null()
+    return out
+
+
+def _copy_exception_members(obj, out, memo, deep: int) -> int:
+    """Carry the members CPython's __reduce__ state holds from exception
+    ``obj`` to its copy ``out``: ImportError's name, path and name_from,
+    AttributeError's name. -1 on failure."""
+    family: int = py_exc_member_family(obj)
+    failed: int = 0
+    if family == 20 or family == 6:  # ImportError, AttributeError
+        failed = _copy_exception_member(obj, out, cstr("name"), family, memo, deep)
+    if family == 20 and failed == 0:
+        failed = _copy_exception_member(obj, out, cstr("path"), family, memo, deep)
+    if family == 20 and failed == 0:
+        failed = _copy_exception_member(obj, out, cstr("name_from"), family, memo, deep)
+    return failed
+
+
+def _copy_exception_member(obj, out, name, family: int, memo, deep: int) -> int:
+    """Set member ``name`` of exception copy ``out`` to ``obj``'s, when it
+    is set; -1 on failure."""
+    value = py_exc_member_value(obj, name, family)
+    if ptr_is_null(value) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    if deep != 0:
+        copied = _copy_object_deep(value, memo)
+        py_decref(value)
+        value = copied
+        if ptr_is_null(value) != 0:
+            return -1
+    rc: int = py_obj_setattr(out, name, value)
+    py_decref(value)
+    return rc
+
+
 def _copy_instance(obj, memo, deep: int):
     cls = _instance_class(obj)
     if ptr_is_null(cls) != 0:
@@ -517,10 +630,18 @@ def _copy_instance(obj, memo, deep: int):
             return _call_binary(
                 deepcopy_method, obj, global_load_ptr("py_None")
             )
-    out = py_instance_new(cls)
-    if ptr_is_null(out) != 0:
-        return null()
-    py_instance_copy_builtin_payload(obj, out)
+    if _is_exception_instance(obj) != 0:
+        out = _copy_exception_new(obj, cls, memo, deep)
+        if ptr_is_null(out) != 0:
+            return null()
+        if _copy_exception_members(obj, out, memo, deep) != 0:
+            py_decref(out)
+            return null()
+    else:
+        out = py_instance_new(cls)
+        if ptr_is_null(out) != 0:
+            return null()
+        py_instance_copy_builtin_payload(obj, out)
     if deep != 0 and _memo_set(memo, obj, out) != 0:
         py_decref(out)
         return null()
@@ -540,6 +661,11 @@ def _copy_instance(obj, memo, deep: int):
             py_decref(result)
         return out
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
+    # A source whose marked dict holds its fields has empty slots: the
+    # copied dict carries the fields, marked the same way.
+    fields_in_dict: int = py_instance_fields_in_dict(obj)
+    if fields_in_dict != 0:
+        n_fields = 0
     i: int = 0
     while i < n_fields:
         value = py_instance_get_field(obj, i)
@@ -561,12 +687,15 @@ def _copy_instance(obj, memo, deep: int):
     if ptr_is_null(src_slot) == 0 and ptr_is_null(dst_slot) == 0:
         dynamic_attrs = pcc_gc_load_ptr(obj, src_slot)
         if ptr_is_null(dynamic_attrs) == 0:
-            dynamic_copy = _copy_shallow_dict(dynamic_attrs)
             if deep != 0:
                 dynamic_copy = _copy_object_deep(dynamic_attrs, memo)
+            else:
+                dynamic_copy = _copy_shallow_dict(dynamic_attrs)
             if ptr_is_null(dynamic_copy) != 0:
                 py_decref(out)
                 return null()
+            if fields_in_dict != 0:
+                py_dict_mark_instance_fields(dynamic_copy)
             pcc_gc_store_ptr(out, dst_slot, dynamic_copy)
             py_decref(dynamic_copy)
     return out
@@ -587,6 +716,8 @@ def _copy_object_shallow(obj):
         return _copy_shallow_dict(obj)
     if tag == PY_TYPE_SET:
         return _copy_set(obj, null(), 0)
+    if tag == PY_TYPE_EXC:
+        return _copy_builtin_exception(obj, null(), 0)
     if _is_instance(obj) != 0:
         return _copy_instance(obj, null(), 0)
     py_incref(obj)
@@ -614,6 +745,8 @@ def _copy_object_deep(obj, memo):
         return _copy_deep_dict(obj, memo)
     if tag == PY_TYPE_SET:
         return _copy_set(obj, memo, 1)
+    if tag == PY_TYPE_EXC:
+        return _copy_builtin_exception(obj, memo, 1)
     if _is_instance(obj) != 0:
         return _copy_instance(obj, memo, 1)
     py_incref(obj)

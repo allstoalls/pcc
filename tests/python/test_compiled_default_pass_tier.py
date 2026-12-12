@@ -32,7 +32,6 @@ def test_compiled_default_tier_promotes_straight_line_scalar_slot():
     out = compiled_default_passes.run_compiled_default_tier(
         _SCALAR_IR,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     )
 
     assert "alloca i64" not in out
@@ -54,7 +53,6 @@ def test_compiled_default_tier_splits_bounded_literal_struct():
     out = compiled_default_passes.run_compiled_default_tier(
         _STRUCT_IR,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     )
 
     assert "alloca { i64, ptr }" not in out
@@ -85,7 +83,6 @@ read:
     out = compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     )
     assert "alloca" not in out
     assert "load" not in out
@@ -112,7 +109,6 @@ read:
     assert compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     ) == source
 
 
@@ -164,7 +160,6 @@ read:
     assert compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     ) == source
 
 
@@ -182,7 +177,6 @@ entry:
     assert compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=False,
     ) == source
 
 
@@ -202,7 +196,6 @@ def test_compiled_default_tier_strict_mode_skips_actual_cpython_call():
     assert compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=True,
     ) == source
 
 
@@ -212,7 +205,6 @@ def test_compiled_default_tier_strict_mode_allows_cpython_declaration_only():
     out = compiled_default_passes.run_compiled_default_tier(
         source,
         ["mem2reg", "sroa"],
-        strict_no_libpython=True,
     )
 
     assert "declare ptr @py_cpy_import(ptr)" in out
@@ -230,7 +222,6 @@ def test_self_default_pass_tier_never_starts_host_subprocess(monkeypatch):
         _SCALAR_IR,
         module_name="probe",
         default_raw="default",
-        strict_no_libpython=True,
     )
 
     assert "alloca" not in out
@@ -247,7 +238,6 @@ def test_self_default_pass_batch_preserves_input_order_without_host(monkeypatch)
     out = pipeline._apply_python_ir_pass_pipeline_many(
         [("first", _SCALAR_IR), ("second", _STRUCT_IR)],
         default_raw="default",
-        strict_no_libpython=True,
     )
 
     assert [name for name, _text in out] == ["first", "second"]
@@ -456,6 +446,77 @@ def test_mem2reg_token_scan_matches_the_all_candidates_scan():
         assert compiled_default_passes._mem2reg_single_block_function(lines) == (
             _mem2reg_all_candidates_reference(lines)
         ), text[:200]
+
+
+@pytest.mark.parametrize("shadowed", [False, True])
+def test_single_block_mem2reg_skips_scan_without_a_safe_final_candidate(
+    monkeypatch, shadowed,
+):
+    module = compiled_default_passes
+    source = """\
+define i64 @blocked(i64 %arg) {
+entry:
+  br label %blocked
+blocked:
+  %slot = alloca i64
+  store i64 %arg, ptr %slot
+  %value = load i64, ptr %slot
+  br label %exit
+exit:
+  ret i64 %value
+}
+"""
+    if shadowed:
+        # Invalid SSA is a downstream diagnostic. Preserve this pass's
+        # last-allocation-per-name rule, even if an earlier one was unblocked.
+        source = source.replace(
+            "blocked:\n",
+            "dead:\n  %slot = alloca i64\n  ret i64 0\nblocked:\n",
+        )
+    lines = source.splitlines(keepends=True)
+    assert _mem2reg_all_candidates_reference(lines) is lines
+    original = module._ssa_names_in
+    visited = []
+
+    def count_tokens(line):
+        visited.append(line)
+        return original(line)
+
+    monkeypatch.setattr(module, "_ssa_names_in", count_tokens)
+    assert module._mem2reg_single_block_function(lines) is lines
+    assert not visited
+
+
+def test_single_block_mem2reg_preserves_mixed_candidate_rewrite():
+    prefix = """\
+define i64 @mixed(i64 %arg) {
+entry:
+  %blocked = alloca i64
+  store i64 %arg, ptr %blocked
+  store i64 5, ptr %blocked
+  %incoming = load i64, ptr %blocked
+  br label %exit
+exit:
+"""
+    source = prefix + """\
+  %local = alloca i64
+  store i64 %incoming, ptr %local
+  %sum = add i64 %incoming, 2
+  store i64 %sum, ptr %local
+  %value = load i64, ptr %local
+  ret i64 %value
+}
+"""
+    expected = prefix + """\
+  %sum = add i64 %incoming, 2
+  ret i64 %sum
+}
+"""
+    lines = source.splitlines(keepends=True)
+    assert "".join(_mem2reg_all_candidates_reference(lines)) == expected
+    assert compiled_default_passes.run_compiled_default_tier(
+        source, ["mem2reg", "sroa"]
+    ) == expected
 
 
 def test_ssa_name_tokens_agree_with_contains_ssa_name():
@@ -717,11 +778,9 @@ def test_removed_definition_scan_preserves_complete_tier_bytes(monkeypatch):
             return current(lines, names)
 
         monkeypatch.setattr(module, "_references_removed_definitions", counted)
-        actual = module.run_compiled_default_tier(source, ["mem2reg", "sroa"],
-                                                  strict_no_libpython=True)
+        actual = module.run_compiled_default_tier(source, ["mem2reg", "sroa"])
         monkeypatch.setattr(module, "_references_removed_definitions", _removed_definition_scan_reference)
-        expected = module.run_compiled_default_tier(source, ["mem2reg", "sroa"],
-                                                    strict_no_libpython=True)
+        expected = module.run_compiled_default_tier(source, ["mem2reg", "sroa"])
         assert actual.encode("utf-8") == expected.encode("utf-8")
         assert bool(calls) is reaches_guard
 

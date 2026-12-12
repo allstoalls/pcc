@@ -81,7 +81,8 @@ def test_missing_worker_stays_outside_and_cannot_authorize_continuation(tmp_path
 
 def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
                    worker_peak, worker_current, outside=32 * MIB, peer=False,
-                   with_state=True):
+                   with_state=True, guard_deadline=None, missing_until=None,
+                   finish_after=None):
     """Run the real policy/report parsers; replace only time and processes."""
     owner_pid = os.getpid()
     tree = tmp_path / "tree"
@@ -111,6 +112,8 @@ def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
         rows = [f"{owner_pid + 500}\t0\t{outside}",
                 f"{owner_pid}\t{owner_pid + 500}\t{owner_current}"]
         for pid, item in live.items():
+            if missing_until is not None and clock.now < missing_until:
+                continue
             current = worker_current if item["index"] == 0 else 16 * MIB
             rows.append(f"{pid}\t{owner_pid}\t{current}")
         tree.write_text(policy.TREE_STATE_SCHEMA + "\n" + str(clock.now) + "\n"
@@ -139,7 +142,8 @@ def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
     def poll(pid):
         item = all_workers[pid]
         item["polls"] += 1
-        if item["polls"] < 3:
+        if ((finish_after is None and item["polls"] < 3)
+                or (finish_after is not None and clock.now < 100.0 + finish_after)):
             return pool._WORKER_RUNNING
         report(item, "complete")
         return 0
@@ -165,6 +169,9 @@ def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
         monkeypatch.setenv(policy.TREE_STATE_ENV, str(tree))
     else:
         monkeypatch.delenv(policy.TREE_STATE_ENV, raising=False)
+    if guard_deadline is not None:
+        monkeypatch.setenv(policy.TREE_RECOVERY_ENV,
+                           "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t" + str(guard_deadline))
     write_tree()
     failure = None
     try:
@@ -525,15 +532,51 @@ def test_optional_evidence_failure_cannot_change_reader_outcome(tmp_path, monkey
         assert policy.read_tree_state(str(state), 1000, 11, [12], diagnostic=BrokenOutput()) == expected
 
 
+def _live_forecast_driver_literal(node, publication):
+    # Only the owned driver template's string literals and its exact
+    # repr(publication) splice are admitted. Never evaluate its source.
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return (_live_forecast_driver_literal(node.left, publication)
+                + _live_forecast_driver_literal(node.right, publication))
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "repr" and not node.keywords
+            and len(node.args) == 1 and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "_LIVE_FORECAST_PID_PUBLICATION"):
+        return repr(publication)
+    raise AssertionError("unsupported live forecast driver template expression")
+
+
+def _live_forecast_driver_source(tree):
+    owners = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+              and node.name == "test_live_forecast_keeps_exclusive_worker_under_real_guard"]
+    assert len(owners) == 1
+    writes = [node for node in ast.walk(owners[0]) if isinstance(node, ast.Call)
+              and isinstance(node.func, ast.Attribute) and node.func.attr == "write_text"
+              and isinstance(node.func.value, ast.Name) and node.func.value.id == "driver"]
+    assert len(writes) == 1 and len(writes[0].args) == 1 and not writes[0].keywords
+    publications = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                    and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == "_LIVE_FORECAST_PID_PUBLICATION"]
+    assert len(publications) == 1
+    publication = ast.literal_eval(publications[0])
+    assert isinstance(publication, str)
+    return _live_forecast_driver_literal(writes[0].args[0], publication)
+
+
 @pytest.mark.parametrize("frozen_exists", [False, True])
 def test_original_stale_guard_wrapper_forwards_optional_diagnostic(frozen_exists):
     # Compile only the original embedded wrapper definition, never its real
     # process driver. This keeps its path substitution and old/default call
     # arguments intact while checking the new output is forwarded by identity.
     tree = ast.parse(Path(__file__).with_name("test_worker_resource_plan.py").read_text())
-    driver = next(node.value for node in ast.walk(tree)
-                  if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                  and "def read_state(path, tree_budget, owner_pid" in node.value)
+    driver = _live_forecast_driver_source(tree)
+    # Refuse unknown dynamic expressions even if they would produce strings.
+    for expression in ("repr(other)", "str(_LIVE_FORECAST_PID_PUBLICATION)",
+                       "'text' * 2", "repr(_LIVE_FORECAST_PID_PUBLICATION, other=True)"):
+        with pytest.raises(AssertionError, match="unsupported live forecast driver template"):
+            _live_forecast_driver_literal(ast.parse(expression, mode="eval").body, "pid")
     wrapper = next(node for node in ast.walk(ast.parse(driver))
                    if isinstance(node, ast.FunctionDef) and node.name == "read_state")
     calls = []
@@ -728,7 +771,9 @@ def test_configured_recovery_requires_complete_in_window_inventory(
     assert not live
     assert bool(failure) == fails, (case, failure)
     if fails:
-        if case != "failure-during-outage":
+        if case in ("original-deadline-wins", "original-deadline-already-passed"):
+            assert failure.startswith("worker process guard deadline exceeded; historical_last_rejected_snapshot=")
+        elif case != "failure-during-outage":
             assert "worker tree RSS state is missing, stale, or incompatible" in failure
         assert [index for index, _ in starts] == ([] if deadline == "99" else [0])
         assert not remaining
@@ -783,3 +828,36 @@ def test_unproven_recovery_guard_keeps_host_dependency(change):
     else:
         source = "import sys as execution_runtime\n" + source.replace("    import sys as execution_runtime\n", "")
     assert marker in scan._without_inactive_runtime_imports(source)
+
+
+@pytest.mark.parametrize("deadline,missing_until,finish_after,expected,stops", [
+    (100.0, None, 10.0, "deadline", 0),
+    (100.5, None, 10.0, "deadline", 1),
+    (100.5, 100.1, 10.0, "deadline", 1),
+    (110.0, 109.0, 10.0, "outage", 1),
+    (101.0, 100.1, 0.2, "complete", 0),
+])
+def test_guard_deadline_is_not_reported_as_historical_snapshot_failure(
+    tmp_path, monkeypatch, deadline, missing_until, finish_after, expected, stops,
+):
+    failure, observations, events, stopped, reaped, tasks = _run_mock_pool(
+        tmp_path, monkeypatch, budget=640 * MIB, owner_peak=64 * MIB,
+        owner_current=64 * MIB, worker_peak=16 * MIB, worker_current=16 * MIB,
+        guard_deadline=deadline, missing_until=missing_until, finish_after=finish_after,
+    )
+    assert len(stopped) == stops
+    if expected == "complete":
+        assert failure is None and len(observations) == 1 and len(reaped) == 1
+        assert policy.time.now < deadline
+    else:
+        assert not observations and not reaped
+        if expected == "deadline":
+            assert failure.startswith("worker process guard deadline exceeded; historical_last_rejected_snapshot=")
+            assert deadline <= policy.time.now < deadline + 0.03
+            if missing_until is not None:
+                assert "active_missing" in failure
+                assert policy.time.now > missing_until
+        else:
+            assert failure.startswith("worker tree RSS state is missing, stale, or incompatible; last_rejected_snapshot=")
+            assert "active_missing" in failure
+            assert 104.0 <= policy.time.now < 104.03 < deadline

@@ -34,7 +34,7 @@ check(1.5, TYPES)
 check(Child("empty"), EMPTY)
 ''', encoding="utf-8")
     compile_python(str(source), str(executable), backend="self",
-                   ir_scaffold_mode="on", libpython_mode="off")
+                   ir_scaffold_mode="on")
     ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=15)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ["True", "True", "True", "False", "False"]
@@ -151,7 +151,7 @@ def test_literal_dynamic_classinfo_uses_one_rooted_runtime_predicate(classinfo):
     assert '@py_tuple_set_item(' in body[:predicate]
     assert 'isinstance.operand' in body[:predicate]
     assert 'isinstance.classinfo' in body[:predicate]
-    assert '@pcc_gc_take_pinned_slot(' in body[predicate:]
+    assert '@pcc_gc_take_slot(' in body[predicate:]
     assert 'extern.argument.cleanup' in body
     from ir_pointer_aliases import canonical_pointer, pointer_bitcast_aliases
 
@@ -165,10 +165,11 @@ def test_literal_dynamic_classinfo_uses_one_rooted_runtime_predicate(classinfo):
     operand_slot = canonical_pointer(loads[args[1]], aliases)
     classinfo_slot = canonical_pointer(loads[args[2]], aliases)
     assert 'value.addr' in operand_slot
-    assert '@pcc_gc_borrowed_lease_acquire(ptr ' + operand_slot + ')' in body
+    # One collector: no address lease is taken (item 2 (d)).
+    assert '@pcc_gc_borrowed_lease_acquire(' not in body
     assert 'isinstance.classinfo' in classinfo_slot
     takes = [value for value, slot in re.findall(
-        r'(%[\w.$]+) = call ptr \(ptr, i64\) @pcc_gc_take_pinned_slot\(ptr (%[\w.$]+),',
+        r'(%[\w.$]+) = call ptr \(ptr\) @pcc_gc_take_slot\(ptr (%[\w.$]+)\)',
         body,
     ) if canonical_pointer(slot, aliases) == classinfo_slot]
     # The normal continuation and the predicate-error cleanup both consume
@@ -206,9 +207,9 @@ def test_literal_dynamic_classinfo_executes_all_collectors(
     output = tmp_path / 'literal_classinfo'
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     python_program_compiler(str(source), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True,
                                 timeout=30, env=dict(os.environ,
                                     PATH='/nonexistent', PCC_GC_BACKEND=str(backend)))
@@ -252,7 +253,7 @@ def test_dynamic_tuple_reads_each_module_alias_once(tmp_path, monkeypatch, rever
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     monkeypatch.setenv('PCC_PY_FRONTEND_JOBS', '1')
     compile_python_multi(paths, str(output), module_names=names, entry_module='tuple_main',
-                         emit_llvm_only=True, backend='self', libpython_mode='off',
+                         emit_llvm_only=True, backend='self',
                          ir_scaffold_mode='on')
     text = output.read_text()
     names_by_symbol = {
@@ -268,7 +269,7 @@ def test_dynamic_tuple_reads_each_module_alias_once(tmp_path, monkeypatch, rever
         read = {names_by_symbol.get(symbol)
                 for symbol in re.findall(r'@\.name\.dynamic\.attr\.\d+', body)}
         assert read == {alias}, (function, read)
-        assert body.count('@py_module_attr_get(') == 1
+        assert len(re.findall(r'@py_module_attr_get(?:_site)?\(', body)) == 1
         assert body.count('@py_obj_isinstance(') == 1
 
 
@@ -287,9 +288,9 @@ def test_dynamic_tuple_keeps_qualified_module_class_identity(
     binary = tmp_path / 'tuple_owner'
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     compile_python_multi(paths, str(binary), module_names=names, entry_module='tuple_main',
-                         backend='self', libpython_mode='off', ir_scaffold_mode='on',
+                         backend='self', ir_scaffold_mode='on',
                          runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PATH='/nonexistent',
                                          PCC_GC_BACKEND=str(backend)))

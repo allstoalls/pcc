@@ -77,6 +77,7 @@ class Runtime:
             'define_global_ptr_null': lambda k:self.globals.setdefault(k,None),
             'atomic_load_i64': lambda p,n,*_: self.read(p,n),
             'atomic_cas_i64': self.cas, 'atomic_rmw_i64': self.rmw,
+            'atomic_rmw_i32': self.rmw,
             'int_to_ptr': lambda n: n, 'ptr_to_int': lambda p:p,
             'target_sys_platform': lambda:self.cstr('linux'),
             'function_addr':lambda name:self.exports[name],
@@ -87,6 +88,7 @@ class Runtime:
             'pcc_gc_frame_leave': lambda s:self.frames.remove(s),
             'pcc_gc_store_root': lambda s,v:self.write(s,0,v),
             'pcc_gc_take_pinned_slot': self.take,
+            'pcc_gc_take_slot': self.take_slot,
             'pcc_gc_note_write_barrier': lambda *args:None,
             'pcc_gc_load_ptr': lambda owner,p:self.read(p,0),
             'pcc_py_gc_minor_graph_lock':lambda:None,
@@ -94,6 +96,7 @@ class Runtime:
             'pcc_gc_scheduler_root_register_handle': self.register,
             'pcc_gc_scheduler_root_unregister_handle': lambda h:self.handles.pop(h),
             'pcc_gc_root_copy_lease':self.copy_lease,
+            'pcc_gc_root_copy':self.root_copy,
             'pcc_gc_foreign_lease_release':self.release_lease,
             'py_incref':lambda x:None, 'py_decref':lambda x:None,
             'py_err_occurred':lambda:int(self.error is not None),
@@ -207,7 +210,11 @@ class Runtime:
         was=self.read(p,n)
         if was==old:self.write(p,n,new)
         return was
-    def rmw(self,op,p,n,v,*_):was=self.read(p,n);self.write(p,n,was+v);return was
+    def rmw(self,op,p,n,v,*_):
+        assert op in ('add', 'or'), op
+        was=self.read(p,n)
+        self.write(p,n,was+v if op=='add' else was|v)
+        return was
     def pin(self,o):
         if isinstance(o,Obj):o.pins+=1;o.flags|=64
     def unpin(self,o):
@@ -219,11 +226,19 @@ class Runtime:
         self.unpin(o)
         if isinstance(o,Obj) and prior:o.flags|=64
         return o
+    def take_slot(self,p):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        o=self.read(p,0);self.write(p,0,None)
+        return o
     def register(self,p):h=object();self.handles[h]=p;return h
     def copy_lease(self,d,s):
         o=self.read(s,0);self.write(d,0,o)
         key=id(o);self.leases[key]=self.leases.get(key,0)+1
         return 1
+    def root_copy(self,d,s):
+        # pcc_gc_root_copy: a status only; the one collector takes no lease.
+        o=self.read(s,0);self.write(d,0,o)
+        return 0
     def release_lease(self,s,t):
         assert t==1
         key=id(self.read(s,0));assert self.leases[key]>0

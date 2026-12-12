@@ -14,12 +14,14 @@ from pcc.runtime.py.py_abi_constants import (
 )
 
 from pcc.frontends.python.py_ast import (
+    Assign,
     Attr,
     BinOp,
     BoolExpr,
     BoolLit,
     BytesLit,
     Call,
+    ClassType,
     DictExpr,
     DictType,
     DynType,
@@ -45,14 +47,23 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
+from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
+from pcc.frontends.python.codegen.builtin_exceptions import (
+    BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
+    builtin_call_is_rebound,
+    builtin_name_uses_module_lookup,
+)
+from pcc.frontends.python.codegen.static_object_operands import (
+    emit_borrowed_runtime_operand,
+    emit_nonmoving_literal_operand,
+)
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.cpy_import_state import (
-    live_import_expr_binding,
     live_import_name_slot,
 )
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
 
 
 _I1 = ir.IntType(1)
@@ -60,6 +71,288 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
+
+
+def _pointer_free_valueclass_layout_matches(actual, expected) -> bool:
+    """Exact scalar-only aggregate layout; no pointer can cross the join."""
+    if isinstance(actual, ir.LiteralStructType):
+        if not isinstance(expected, ir.LiteralStructType):
+            return False
+        if actual.packed != expected.packed or len(actual.elements) != len(expected.elements):
+            return False
+        if not actual.elements:
+            return False
+        for index, child in enumerate(actual.elements):
+            if not _pointer_free_valueclass_layout_matches(child, expected.elements[index]):
+                return False
+        return True
+    if isinstance(actual, ir.IntType):
+        return (isinstance(expected, ir.IntType)
+                and actual.width == expected.width and actual.width in (1, 64))
+    return isinstance(actual, ir.DoubleType) and isinstance(expected, ir.DoubleType)
+
+
+def _guarded_import_payload_result(host, expr, name, fn, fd, payload_arguments=None):
+    """Admit only a typed consumer and the live provider's exact valueclass result.
+
+    No name-based stability assumption: the ordinary native-entry guard still
+    selects between the evaluated function and the dynamic callable. Aggregate
+    arguments require the independent lexical snapshot proof for every such
+    position. Pointers inside payloads, defaults, and suspensions remain on
+    the existing route.
+    """
+    sinks = getattr(host, "_slot_call_payload_sinks", None)
+    if not sinks or sinks[-1][0] is not expr:
+        return None
+    if (not isinstance(expr.func, Name) or expr.func.ident != name
+            or live_import_name_slot(host, name) is None
+            or host._cross_module_func_defs.get(name) is not fd
+            or host.functions.get(name) is not fn
+            or host._slot_call_result_sink(expr) is None
+            or getattr(host, "_generator_ctx_stack", ())
+            or getattr(host, "_hoisted_capture_params", {}).get(name)
+            or not fd.has_return_annotation
+            or fd.decorators or expr.kwargs or fn.function_type.var_arg):
+        return None
+    target = sinks[-1][1]
+    declared = fd.return_ty
+    if (not isinstance(target, ClassType) or not isinstance(declared, ClassType)
+            or not target.valueclass or not declared.valueclass
+            or not target.module or target.module != declared.module
+            or target.name != declared.name or target.fields != declared.fields):
+        return None
+    if len(expr.args) != len(fd.args) or len(fd.args) != len(fn.function_type.args):
+        return None
+    for index, arg in enumerate(fd.args):
+        if (not arg.name or arg.kind not in ("pos", "pos_only")
+                or arg.default is not None or arg.has_default
+                or isinstance(arg.annotation, RawPointerType)):
+            return None
+        argument_type = fn.function_type.args[index]
+        if host._is_valueclass_payload_type(arg.annotation):
+            # Never trust an aggregate annotation on its own. The combined
+            # route passes the exact per-position lexical snapshot proof.
+            if (payload_arguments is None or index not in payload_arguments
+                    or not _same_qualified_valueclass(payload_arguments[index][0], arg.annotation)
+                    or not isinstance(argument_type, ir.LiteralStructType)
+                    or not _pointer_free_valueclass_layout_matches(
+                        argument_type, host._valueclass_payload_ir_type(arg.annotation))):
+                return None
+        elif not (isinstance(argument_type, (ir.PointerType, ir.DoubleType))
+                  or isinstance(argument_type, ir.IntType) and argument_type.width in (1, 64)):
+            return None
+    expected = host._valueclass_payload_ir_type(target)
+    actual = fn.function_type.return_type
+    if (not isinstance(actual, ir.LiteralStructType)
+            or not _pointer_free_valueclass_layout_matches(actual, expected)):
+        return None
+    return target
+
+
+def _same_qualified_valueclass(left, right) -> bool:
+    return (isinstance(left, ClassType) and isinstance(right, ClassType)
+            and left.valueclass and right.valueclass
+            and bool(left.module) and left.module == right.module
+            and left.name == right.name and left.fields == right.fields)
+
+
+def _explicit_lexical_valueclass_argument(host, expr, declared, layout):
+    """Return the actual local slot only for a source-declared raw binding."""
+    if (not isinstance(expr, Name)
+            or not _same_qualified_valueclass(expr.ty, declared)
+            or host.current_func_def is None
+            or expr.ident in host._current_global_names
+            or expr.ident in host._module_globals
+            or live_import_name_slot(host, expr.ident) is not None
+            or host._cpy_env_flags.get(expr.ident, False)):
+        return None
+    entry = host.env.get(expr.ident)
+    if (entry is None or not _same_qualified_valueclass(entry[2], declared)
+            or not isinstance(entry[1], ir.LiteralStructType)
+            or not _pointer_free_valueclass_layout_matches(entry[1], layout)):
+        return None
+    # A typed formal or an explicit top-level local declaration admits a
+    # lexical value. Inferred/intermediate object projections do not. Nested
+    # declarations are deliberately not inferred from a branch.
+    explicit = False
+    for formal in host.current_func_def.args:
+        if formal.name == expr.ident:
+            if not _same_qualified_valueclass(formal.annotation, declared):
+                return None
+            explicit = True
+    for statement in host.current_func_def.body:
+        if not isinstance(statement, Assign) or statement.annotation is None:
+            continue
+        for target in statement.targets:
+            if isinstance(target, Name) and target.ident == expr.ident:
+                if not _same_qualified_valueclass(statement.annotation, declared):
+                    return None
+                explicit = True
+    return entry[0] if explicit else None
+
+
+def _guarded_import_payload_arguments(host, expr, name, fn, fd, combined=False):
+    """Classify explicit pointer-free valueclass arguments of live imports.
+
+    A combined caller must separately prove the explicit result intent and
+    exact result ABI before emitting anything.
+    """
+    if (not isinstance(expr.func, Name) or expr.func.ident != name
+            or live_import_name_slot(host, name) is None
+            or host._cross_module_func_defs.get(name) is not fd
+            or host.functions.get(name) is not fn
+            or getattr(host, "_generator_ctx_stack", ())
+            or getattr(host, "_hoisted_capture_params", {}).get(name)
+            or fd.decorators or expr.kwargs or fn.function_type.var_arg
+            or len(expr.args) != len(fd.args)
+            or len(fd.args) != len(fn.function_type.args)):
+        return None
+    ret = fn.function_type.return_type
+    if combined:
+        # The complete combined proof still calls the result classifier.
+        # Do not infer a raw result for ordinary, object, or inferred uses.
+        sinks = getattr(host, "_slot_call_payload_sinks", None)
+        if (not isinstance(ret, ir.LiteralStructType) or not sinks
+                or sinks[-1][0] is not expr):
+            return None
+    elif not (isinstance(ret, (ir.PointerType, ir.DoubleType, ir.VoidType))
+              or isinstance(ret, ir.IntType) and ret.width in (1, 64)):
+        return None
+    payloads = {}
+    preceding_lexical_reads = True
+    for index, formal in enumerate(fd.args):
+        if (not formal.name or formal.kind not in ("pos", "pos_only")
+                or formal.default is not None or formal.has_default
+                or isinstance(formal.annotation, RawPointerType)):
+            return None
+        abi = fn.function_type.args[index]
+        if isinstance(abi, ir.LiteralStructType):
+            # Do not retain a compile-time slot across an earlier expression
+            # that can create/rebind a local (e.g. a walrus). Plain lexical
+            # Names and literal values do not rewrite the function's env.
+            if not preceding_lexical_reads:
+                return None
+            declared = formal.annotation
+            if not host._is_valueclass_payload_type(declared):
+                return None
+            expected = host._valueclass_payload_ir_type(declared)
+            if not _pointer_free_valueclass_layout_matches(abi, expected):
+                return None
+            slot = _explicit_lexical_valueclass_argument(host, expr.args[index], declared, abi)
+            if slot is None:
+                return None
+            payloads[index] = (declared, slot)
+        elif not (isinstance(abi, (ir.PointerType, ir.DoubleType))
+                  or isinstance(abi, ir.IntType) and abi.width in (1, 64)):
+            return None
+        elif host._is_valueclass_payload_type(formal.annotation):
+            return None
+        if not isinstance(expr.args[index], (Name, IntLit, BoolLit, FloatLit, NoneLit, StrLit)):
+            preceding_lexical_reads = False
+    return payloads if payloads else None
+
+
+def _is_known_success(status) -> bool:
+    """A constant non-negative status: its check could branch nowhere."""
+    return (isinstance(status, ir.Constant) and isinstance(status.value, int)
+            and status.value >= 0)
+
+
+def _is_no_lease(token) -> bool:
+    """The no-op lease token 0: every lease under the one collector."""
+    return (isinstance(token, ir.Constant) and isinstance(token.value, int)
+            and token.value == 0)
+
+
+def _slot_call_rejection_detail(expr, pointer: bool, cpython: bool) -> str:
+    """Bounded source coordinates and finite state, never operand values."""
+    location = "unknown"
+    span = getattr(expr, "span", None)
+    if span is not None:
+        file = getattr(span, "file", None)
+        line = getattr(span, "line", None)
+        col = getattr(span, "col", None)
+        if (type(file) is str and type(line) is int and type(col) is int
+                and 0 <= line <= 2147483647 and 0 <= col <= 2147483647):
+            tail = file[-240:]
+            clean = "..." if len(file) > 240 else ""
+            for char in tail:
+                clean += char if " " <= char <= "~" else "?"
+            location = f"{clean}:{line}:{col}"
+    callee = "not-call"
+    if isinstance(expr, Call):
+        callee = "name" if isinstance(expr.func, Name) else (
+            "attribute" if isinstance(expr.func, Attr) else "other"
+        )
+    return (
+        f" [slot source={location} callee={callee} source-owner=none"
+        " result-sink=unpublished owned=0 scalar=0 permanent=0"
+        + (" pointer=1" if pointer else " pointer=0")
+        + (" cpython=1]" if cpython else " cpython=0]")
+    )
+
+
+def literal_integer_runtime_operand(host, expression, label):
+    """Normalize arithmetic bool leaves without materializing a temporary root."""
+    if (isinstance(expression, (IntLit, BoolLit))
+            and not getattr(host, "_generator_ctx_stack", ())):
+        value = expression.value
+        if isinstance(expression, BoolLit):
+            value = 1 if value else 0
+        return host._emit_int_literal_object(value)
+    return host._emit_slot_call_literal_integer(expression, label)
+
+
+def frame_operand_sources(host, operands):
+    """Stable private input roots, checked in source evaluation order.
+
+    A general operand can rebind an earlier local. Restrict this borrowing
+    to local-name pairs and leave cells, resumable frames and raw ABI code
+    on their existing capture paths. Ownership belongs to physical slots.
+    """
+    if (not all(isinstance(operand, Name) for operand in operands)
+            or not getattr(host, "_gc_rooted_local_names", ())
+            or getattr(host, "_generator_ctx_stack", ())
+            or getattr(host, "_runtime_port_module", False)
+            or getattr(host, "_freestanding_module", False)
+            or getattr(host, "_python_library", False)):
+        return None
+    definition = getattr(host, "current_func_def", None)
+    if definition is not None:
+        boxed = getattr(host, "_closure_boxed_params", {}).get(definition.name, ())
+        if any(operand.ident in boxed for operand in operands):
+            return None
+    roots = tuple(host._frame_root_slot_for_operand(operand) for operand in operands)
+    if any(root is None for root in roots):
+        return None
+    if any(host._expr_returns_unsafe_raw_pointer(operand) for operand in operands):
+        return None
+    sources = tuple(host._slot_call_name_source(operand) for operand in operands)
+    if any(source is None or source[0] is not root for source, root in zip(sources, roots)):
+        raise L1CodegenError("frame operand lost its authoritative slot")
+    return sources
+
+
+def set_frame_operand_modes(host, sources):
+    """Install input lease modes for this call without copying the registry."""
+    borrowed_operands = host._slot_call_borrowed_operands
+    previous = []
+    for slot, borrowed in sources:
+        previous.append((slot, borrowed_operands.get(id(slot))))
+        if borrowed:
+            borrowed_operands[id(slot)] = slot
+        else:
+            borrowed_operands.pop(id(slot), None)
+    return previous
+
+
+def restore_frame_operand_modes(host, previous):
+    borrowed_operands = host._slot_call_borrowed_operands
+    for slot, original in reversed(previous):
+        if original is None:
+            borrowed_operands.pop(id(slot), None)
+        else:
+            borrowed_operands[id(slot)] = original
 
 
 def stable_parameter_operand_source(host, expr):
@@ -85,6 +378,14 @@ def stable_parameter_operand_source(host, expr):
 # such a gate (pcc_thread_all_stopped_at_gates); runtime polls never relocate.
 # Collectors mark and rewrite that frame and the caller's root slots alike.
 _GATE_FREE_ARGUMENT_LITERALS = (IntLit, FloatLit, BoolLit, NoneLit, StrLit, BytesLit)
+# Exception-preserving cleanup of N root slots (pcc/runtime/py/py_cleanup_runtime.py).
+_ROOTS_CLEANUP_HELPERS = {
+    1: "py_cleanup_one_root_preserving_exception",
+    2: "py_cleanup_two_roots_preserving_exception",
+    3: "py_cleanup_three_roots_preserving_exception",
+    4: "py_cleanup_four_roots_preserving_exception",
+    5: "py_cleanup_five_roots_preserving_exception",
+}
 
 
 def direct_call_argument_reads_stable_root(host, expr, target_ty) -> bool:
@@ -106,7 +407,7 @@ def direct_call_argument_reads_stable_root(host, expr, target_ty) -> bool:
         return False
     if expr.ident not in getattr(host, "_gc_rooted_local_names", ()):
         return False
-    if getattr(host, "_cpy_env_flags", {}).get(expr.ident, False):
+    if host._cpy_env_flags.get(expr.ident, False):
         return False
     entry = host.env.get(expr.ident)
     if entry is None:
@@ -149,14 +450,13 @@ def direct_call_argument_is_managed(host, expr, value, target_ty) -> bool:
     return (
         not isinstance(target_ty, RawPointerType)
         and isinstance(value.type, ir.PointerType)
-        and value not in getattr(host, "_cpy_values", ())
+        and value not in host._cpy_values
     )
 
 
 def pin_rooted_direct_call_arguments(host, rooted, pinned_arg_temps) -> None:
     """Pin the rooted arguments read so far: a later one may reach a gate."""
     for value in rooted:
-        host._gc_pin(value)
         pinned_arg_temps.append((value, False))
     rooted.clear()
 
@@ -209,8 +509,13 @@ class CallObjectLoweringMixin:
                 return self.ast_module.name or "__main__", name
         return None
 
-    def _emit_slot_call_module_value(self, module_name, attr_name, span, label):
-        """Publish the lookup's new owner before null checks or cleanup."""
+    def _emit_slot_call_module_value(self, module_name, attr_name, span, label, name_expr=None):
+        """Publish the lookup's new owner before null checks or cleanup.
+
+        ``name_expr`` is a name that a def of this module binds. Reading it
+        is a global name lookup, not an attribute read: until the def runs
+        it raises NameError, or reads the builtin of the same name.
+        """
         output = self._new_slot_call_root(label)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -218,6 +523,12 @@ class CallObjectLoweringMixin:
         self._try_err_block = self._slot_call_cleanup_block((output,), target)
         self._cpy_operand_cleanup_block = self._try_err_block
         try:
+            if name_expr is not None:
+                self._emit_module_name_lookup_into(
+                    name_expr, output,
+                    builtin_fallback=builtin_name_uses_module_lookup(self, name_expr.ident),
+                )
+                return output
             module_ptr = self._pooled_cstr_ptr(module_name, ".call.module")
             value = self.builder.call(
                 self.runtime["py_module_attr_get"],
@@ -404,7 +715,7 @@ class CallObjectLoweringMixin:
     def _release_slot_call_roots(self, roots) -> None:
         borrowed = getattr(self, "_slot_call_borrowed_operands", {})
         for slot in reversed(roots):
-            if borrowed.get(id(slot)) is slot:
+            if self._value_is_never_gc_object(slot) or borrowed.get(id(slot)) is slot:
                 continue
             _slot, flag, lifo = self._slot_call_root_record(slot)
             if flag is not None:
@@ -418,9 +729,26 @@ class CallObjectLoweringMixin:
             if lifo:
                 self._emit_gc_frame_leave_lifo_for_slot(slot)
 
+    def _roots_cleanup_helper(self, count):
+        """The runtime's exception-preserving cleanup for COUNT root slots."""
+        name = _ROOTS_CLEANUP_HELPERS[count]
+        if name in self.runtime:
+            return self.runtime[name]
+        declared = self.module.globals.get(name)
+        if declared is None:
+            declared = ir.Function(
+                self.module, ir.FunctionType(ir.VoidType(), [_CSTR] * count), name=name,
+            )
+        return declared
+
     def _slot_call_cleanup_block(self, roots, target, leases=()):
+        # A token-0 lease (every lease under the one collector) needs no
+        # release on the error edge.
+        leases = tuple(lease for lease in leases if not _is_no_lease(lease[1]))
         borrowed = getattr(self, "_slot_call_borrowed_operands", {})
-        roots = tuple(slot for slot in roots if borrowed.get(id(slot)) is not slot)
+        roots = tuple(slot for slot in roots
+                      if not self._value_is_never_gc_object(slot)
+                      and borrowed.get(id(slot)) is not slot)
         if not roots and not leases:
             return target
         # Share only this function's identical cleanup program. Keep all
@@ -450,30 +778,22 @@ class CallObjectLoweringMixin:
         self.builder.position_at_end(cleanup)
         # Keep caller-frame retirement visible to precise stack-map analysis.
         # Only the helper's own balanced exception frame is hidden by this call.
-        one_root = (len(root_owners) == 1 and not lease_owners
-                    and root_owners[0][1] is None and root_owners[0][2])
-        two_roots = (len(root_owners) == 2 and not lease_owners
-                     and root_owners[0][1] is None and root_owners[0][2]
-                     and root_owners[1][1] is None and root_owners[1][2])
+        # One to five plain LIFO owners without a flag: one runtime helper
+        # runs the whole exception-preserving program (one exception scope
+        # spans every release; chaining single-root helpers would hide the
+        # first callback's error from the next). It releases the last owner
+        # first, as the inline program below does.
+        helper_roots = (not lease_owners and 1 <= len(root_owners) <= 5
+                        and all(flag is None and lifo for _slot, flag, lifo in root_owners))
         one_lease = not root_owners and len(lease_owners) == 1
-        if one_root or two_roots or one_lease:
-            if one_root:
-                slot = root_owners[0][0]
+        if helper_roots or one_lease:
+            if helper_roots:
                 self.builder.call(
-                    self.runtime["py_cleanup_one_root_preserving_exception"],
-                    [self._as_gc_ptr(slot)],
+                    self._roots_cleanup_helper(len(root_owners)),
+                    [self._as_gc_ptr(owner[0]) for owner in root_owners],
                 )
-                self._emit_gc_frame_leave_lifo_for_slot(slot)
-            elif two_roots:
-                first, second = root_owners[0][0], root_owners[1][0]
-                # One exception scope spans both releases. Chaining single-root
-                # helpers would hide the first callback's error from the next.
-                self.builder.call(
-                    self.runtime["py_cleanup_two_roots_preserving_exception"],
-                    [self._as_gc_ptr(first), self._as_gc_ptr(second)],
-                )
-                self._emit_gc_frame_leave_lifo_for_slot(second)
-                self._emit_gc_frame_leave_lifo_for_slot(first)
+                for owner in reversed(root_owners):
+                    self._emit_gc_frame_leave_lifo_for_slot(owner[0])
             else:
                 slot, token = lease_owners[0]
                 self.builder.call(
@@ -562,7 +882,7 @@ class CallObjectLoweringMixin:
             name = self._fresh("_pcc_slot_call_status_report")
         helper: ir.Function = ir.Function(
             self.module,
-            ir.FunctionType(ir.VoidType(), [_CSTR, _CSTR, _CSTR, _CSTR, _I32, _I1]),
+            ir.FunctionType(ir.VoidType(), [_CSTR, _CSTR, _CSTR, _CSTR, _I32, _I1, _I64]),
             name=name,
         )
         helper.linkage = "internal"
@@ -575,9 +895,12 @@ class CallObjectLoweringMixin:
         source_line: ir.Value = helper.args[3]
         line: ir.Value = helper.args[4]
         has_frame: ir.Value = helper.args[5]
+        carets: ir.Value = helper.args[6]
         entry = helper.append_basic_block("entry")
         report = helper.append_basic_block("report")
         frame = helper.append_basic_block("frame")
+        raised = helper.append_basic_block("raised")
+        raised_frame = helper.append_basic_block("raised.frame")
         done = helper.append_basic_block("done")
         saved_builder: ir.IRBuilder = self.builder
         self.builder = ir.IRBuilder(entry)
@@ -585,7 +908,7 @@ class CallObjectLoweringMixin:
             pending = self.builder.call(self.runtime["py_err_occurred"], [])
             self.builder.cbranch(
                 self.builder.icmp_signed("!=", pending, ir.Constant(_I64, 0)),
-                done, report,
+                raised, report,
             )
             self.builder.position_at_end(report)
             exception = self.builder.call(
@@ -602,8 +925,21 @@ class CallObjectLoweringMixin:
             self.builder.cbranch(has_frame, frame, done)
             self.builder.position_at_end(frame)
             self.builder.call(
-                self.runtime["py_exc_append_frame_source"],
-                [current, function_name, filename, source_line, line],
+                self.runtime["py_exc_append_frame_carets"],
+                [current, function_name, filename, source_line, line, carets],
+            )
+            self.builder.branch(done)
+            # An exception the operation left pending (a callee's raise)
+            # stays the current one and passes through this frame's line:
+            # CPython's traceback holds an entry for it, as the inline
+            # error path of a successful status records one.
+            self.builder.position_at_end(raised)
+            self.builder.cbranch(has_frame, raised_frame, done)
+            self.builder.position_at_end(raised_frame)
+            pending_exception = self.builder.call(self.runtime["py_current_exception"], [])
+            self.builder.call(
+                self.runtime["py_exc_append_frame_carets"],
+                [pending_exception, function_name, filename, source_line, line, carets],
             )
             self.builder.branch(done)
             self.builder.position_at_end(done)
@@ -616,7 +952,23 @@ class CallObjectLoweringMixin:
         self.runtime[key] = helper
         return helper
 
+    def _slot_call_lease_acquire(self, helper: str, slot, name: str):
+        """A slot call's address lease: token 0, with no runtime call.
+
+        pcc has one collector (docs/status.md, "One collector"), which never
+        moves an object; every address lease is the no-op token 0 and its
+        release answers 0. The token stays a value so that its consumers keep
+        their shape: a constant 0 makes _slot_call_check_status and
+        _slot_call_cleanup_block emit nothing for it."""
+        return ir.Constant(_I64, 0)
+
+    def _slot_call_lease_release(self, slot, token, name: str):
+        """Release a slot-call lease: the one collector answers 0."""
+        return ir.Constant(_I64, 0)
+
     def _slot_call_check_status(self, status, operation: str, span=None) -> None:
+        if _is_known_success(status):
+            return
         failed = self.builder.icmp_signed("<", status, ir.Constant(_I64, 0))
         error = self.current_function.append_basic_block(self._fresh("call.slot.error"))
         ready = self.current_function.append_basic_block(self._fresh("call.slot.ready"))
@@ -631,19 +983,21 @@ class CallObjectLoweringMixin:
         filename = ir.Constant(_CSTR, None)
         source_line = ir.Constant(_CSTR, None)
         line = ir.Constant(_I32, 0)
+        carets = ir.Constant(_I64, 0)
         if span is not None:
-            name = "<module>" if self.current_func_def is None else self.current_func_def.name
-            function_name = self._pooled_cstr_ptr(name, ".tb.func")
+            function_name = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
             filename = self._pooled_cstr_ptr(span.file or "<unknown>", ".tb.file")
-            source_line = self._pooled_cstr_ptr(self._traceback_source_text(span), ".tb.source")
+            display = self._traceback_display(span)
+            source_line = self._pooled_cstr_ptr(display[0], ".tb.source")
             line = ir.Constant(_I32, int(span.line))
+            carets = ir.Constant(_I64, display[1])
         # Only the already-cold status failure edge calls the reporter. It
         # returns with the selected TLS exception intact; each site keeps its
         # exact cleanup successor and its existing registered root/lease state.
         self.builder.call(
             helper,
             [message, function_name, filename, source_line, line,
-             ir.Constant(_I1, 1 if span is not None else 0)],
+             ir.Constant(_I1, 1 if span is not None else 0), carets],
         )
         self.builder.branch(target)
         self.builder.position_at_end(ready)
@@ -671,21 +1025,16 @@ class CallObjectLoweringMixin:
             )
             self._slot_call_check_status(copied, "operand copy", span)
             return
-        helper = "pcc_gc_root_copy_borrowed_lease" if borrowed else "pcc_gc_root_copy_lease"
-        token = self.builder.call(
-            self.runtime[helper], [self._as_gc_ptr(destination), self._as_gc_ptr(source)],
-            name=self._fresh("call.slot.copy.lease"),
-        )
-        self._slot_call_check_status(token, "operand copy", span)
         # The binder needs an independently owned authoritative slot, not a
-        # raw address between operand evaluations. Retire the transfer lease
-        # now; the binder will acquire its own counted address lease.
-        released = self.builder.call(
-            self.runtime["pcc_gc_foreign_lease_release"],
-            [self._as_gc_ptr(destination), token],
-            name=self._fresh("call.slot.copy.release"),
+        # raw address between operand evaluations. The one collector's copy
+        # returns a status only: no address lease is taken, so none is
+        # released (item 2 (d) 4c).
+        helper = "pcc_gc_root_copy_borrowed" if borrowed else "pcc_gc_root_copy"
+        status = self.builder.call(
+            self.runtime[helper], [self._as_gc_ptr(destination), self._as_gc_ptr(source)],
+            name=self._fresh("call.slot.copy"),
         )
-        self._slot_call_check_status(released, "operand lease release", span)
+        self._slot_call_check_status(status, "operand copy", span)
 
     def _slot_call_name_source(self, expr):
         """Return an existing native object slot, never a newly rooted load."""
@@ -695,7 +1044,7 @@ class CallObjectLoweringMixin:
         entry = self.env.get(expr.ident)
         if entry is not None:
             slot, ir_ty, declared_ty = entry
-            if getattr(self, "_cpy_env_flags", {}).get(expr.ident, False):
+            if self._cpy_env_flags.get(expr.ident, False):
                 raise CPythonValueRequired(
                     "slot-call CPython name requires an output-slot bridge: " + expr.ident
                 )
@@ -717,12 +1066,20 @@ class CallObjectLoweringMixin:
                     # A name bound to an owning operand root (an inlined
                     # lambda's parameter) reads that root while it is bound.
                     return slot, False
+                if getattr(self, "_suppress_implicit_gc_roots", False):
+                    # A runtime library source registers no implicit roots,
+                    # so the name's own slot is its only home: its binding
+                    # (the caller's argument, or the local's owner) keeps the
+                    # object alive for this call, and the one collector does
+                    # not move it. Copying it as a borrowed source gives the
+                    # operand root its own owner without releasing the name's.
+                    return slot, True
                 raise L1CodegenError("slot-call name has no authoritative registered root: " + expr.ident)
             # Rebinding/loop promotion can replace a parameter's slot while
             # its lexical borrowed-name marker remains. Ownership belongs to
             # this physical slot; its matching owned flag outranks that marker.
             borrowed = (
-                expr.ident in getattr(self, "_borrowed_gc_rooted_local_names", ())
+                expr.ident in self._borrowed_gc_rooted_local_names
                 and self._owned_local_flag_for(expr.ident, slot) is None
             )
             return slot, borrowed
@@ -768,39 +1125,24 @@ class CallObjectLoweringMixin:
         nonmoving = self._value_is_never_gc_object(value)
         immortal = isinstance(value, (ir.Constant, ir.GlobalVariable)) or nonmoving
         if not immediate and not immortal:
-            raise L1CodegenError(
+            message = (
                 "slot-call " + label + " lacks an immediate owned-result handoff; "
                 "its producer must publish into the output slot before parking cleanup"
             )
+            if self._strict_first_cpy_call(self.current_function) is not None:
+                # A value converted out of CPython (str() of a CPython object)
+                # is followed by the bridge's own cleanup. The function already
+                # holds CPython-backed code, so it becomes the strict
+                # fail-closed stub rather than failing the whole compile.
+                raise CPythonValueRequired(message)
+            raise L1CodegenError(message)
         if value.type != _CSTR:
             value = self.builder.bitcast(value, _CSTR, name=self._fresh("call.slot.value"))
         # No runtime call, pin, registration, header probe or lock acquisition
         # may be inserted between a producer's return and this first store.
         self.builder.store(value, slot)
+        # One collector: publication owes no store barrier and no lease.
         self._slot_call_note_published(slot)
-        if nonmoving:
-            # The exact producer proves this address cannot move. Keep the
-            # root publication barrier, without an address lease around it.
-            self.builder.call(
-                self.runtime["pcc_gc_note_slot_write_barrier"],
-                [ir.Constant(_CSTR, None), self._as_gc_ptr(slot), value],
-            )
-            return
-        token = self.builder.call(
-            self.runtime["pcc_gc_foreign_lease_acquire"], [self._as_gc_ptr(slot)],
-            name=self._fresh("call.slot.publish.lease"),
-        )
-        self._slot_call_check_status(token, "owned-result lease")
-        current = self.builder.load(slot, name=self._fresh("call.slot.published"))
-        self.builder.call(
-            self.runtime["pcc_gc_note_slot_write_barrier"],
-            [ir.Constant(_CSTR, None), self._as_gc_ptr(slot), current],
-        )
-        released = self.builder.call(
-            self.runtime["pcc_gc_foreign_lease_release"], [self._as_gc_ptr(slot), token],
-            name=self._fresh("call.slot.publish.release"),
-        )
-        self._slot_call_check_status(released, "owned-result lease release")
 
     def _slot_call_builtin_power_expr(self, expr):
         """Recognize only an unshadowed two-argument builtin power call."""
@@ -826,8 +1168,21 @@ class CallObjectLoweringMixin:
         return BinOp(span=expr.span, ty=expr.ty, op="**",
                      lhs=expr.args[0], rhs=expr.args[1])
 
-    def _emit_slot_call_operand(self, expr: Expr, label: str, borrow_stable=False):
-        """Capture an owner, or explicitly borrow an unchanged parameter input."""
+    def _emit_slot_call_operand(self, expr: Expr, label: str, borrow_stable=False, callee=False):
+        """Capture an owner, or explicitly borrow an unchanged parameter input.
+
+        Like _emit_expr, it makes ``expr`` the innermost expression being
+        lowered, whose span a raise without one of its own records."""
+        previous_span = self._error_expr_span
+        span = getattr(expr, "span", None)
+        if span is not None:
+            self._error_expr_span = span
+        try:
+            return self._emit_slot_call_operand_lowered(expr, label, borrow_stable, callee)
+        finally:
+            self._error_expr_span = previous_span
+
+    def _emit_slot_call_operand_lowered(self, expr: Expr, label: str, borrow_stable=False, callee=False):
         # This opt-in is only for non-consuming input users. A parameter
         # whose binding never changes is already traced and borrowed from
         # its caller for this activation. Keep the address lease, but avoid
@@ -867,7 +1222,15 @@ class CallObjectLoweringMixin:
             return self._emit_slot_call_short_circuit(expr, label)[0]
         published = self._slot_call_published_module_ref(expr)
         if published is not None:
-            return self._emit_slot_call_module_value(published[0], published[1], expr.span, label)
+            own_def = (
+                isinstance(expr, Name)
+                and published[0] == (self.ast_module.name or "__main__")
+                and published[1] == expr.ident
+            )
+            return self._emit_slot_call_module_value(
+                published[0], published[1], expr.span, label,
+                expr if own_def else None,
+            )
         payload_value = self._emit_slot_call_valueclass_name(expr, label)
         if payload_value is not None:
             return payload_value
@@ -901,7 +1264,11 @@ class CallObjectLoweringMixin:
             return self._emit_slot_call_sequence(expr.elems, label, isinstance(expr, TupleExpr))
         if isinstance(expr, DictExpr):
             return self._emit_slot_call_dict(expr.pairs, expr.span, label)
-        if isinstance(expr, Attr):
+        if isinstance(expr, Slice):
+            return self._emit_slot_call_slice(expr, label)
+        if isinstance(expr, Attr) and not self._compile_time_module_attr_marker(expr):
+            # ``abc.ABC`` and the typing values have no module object to look
+            # up on; the generic path below publishes _emit_attr's value.
             return self._emit_slot_call_attribute(expr, label)
         if (isinstance(expr, Subscript)
                 and not self._expr_looks_cpython(expr.obj)
@@ -917,6 +1284,9 @@ class CallObjectLoweringMixin:
                 and not self._has_unpacked_operands(expr.args, expr.kwargs)
                 and not (isinstance(expr.ty, IntType) and expr.ty.name != "int")):
             return self._emit_slot_call_int_constructor(expr, label)
+        rounded = self._emit_slot_call_math_rounding(expr, label)
+        if rounded is not None:
+            return rounded
         power = self._slot_call_builtin_power_expr(expr)
         if power is not None:
             runtime_power = self._slot_call_binary_runtime(power, object_boundary=True)
@@ -926,6 +1296,7 @@ class CallObjectLoweringMixin:
             return self._emit_slot_call_set(expr, label)
         if (isinstance(expr, Call) and isinstance(expr.func, Name)
                 and expr.func.ident == "set" and len(expr.args) <= 1 and not expr.kwargs
+                and not builtin_call_is_rebound(self, expr)
                 and "set" not in self.env and "set" not in self._module_globals
                 and "set" not in self.functions
                 and "set" not in getattr(getattr(self, "class_lowering", None), "classes", {})
@@ -938,7 +1309,12 @@ class CallObjectLoweringMixin:
         self._try_err_block = self._slot_call_cleanup_block((slot,), target)
         self._cpy_operand_cleanup_block = self._try_err_block
         try:
-            source = self._slot_call_name_source(expr) if isinstance(expr, Name) else None
+            module_callee = (callee and isinstance(expr, Name)
+                             and builtin_name_uses_module_lookup(self, expr.ident))
+            if module_callee:
+                check_local_bound(self, expr)
+            source = (self._slot_call_name_source(expr)
+                      if isinstance(expr, Name) and not module_callee else None)
             if source is not None:
                 self._slot_call_copy_source(slot, source[0], source[1], expr.span)
             else:
@@ -955,7 +1331,13 @@ class CallObjectLoweringMixin:
                     self._slot_call_result_sinks = []
                 self._slot_call_result_sinks.append((expr, slot, False))
                 try:
-                    value = self._emit_call_arg_object(expr)
+                    if module_callee:
+                        value = self._emit_owned_module_name_lookup(
+                            expr, _BUILTIN_EXC_TAG.get(expr.ident, -1),
+                            builtin_fallback=True,
+                        )
+                    else:
+                        value = self._emit_call_arg_object(expr)
                 finally:
                     _candidate, _output, published = self._slot_call_result_sinks.pop()
                 if published:
@@ -967,7 +1349,8 @@ class CallObjectLoweringMixin:
                     # then retain a separate owner before publishing it. Never
                     # infer this from a name's spelling or an arbitrary global:
                     # shadowed names took the authoritative slot-copy path.
-                    for literal in self._str_obj_pool.values():
+                    for literal in (*self._str_obj_pool.values(),
+                                    *self._bytes_obj_pool.values()):
                         if value is literal:
                             self.builder.call(
                                 self.runtime["py_incref"], [self._as_gc_ptr(value)],
@@ -978,6 +1361,10 @@ class CallObjectLoweringMixin:
                     raise L1CodegenError(
                         "slot-call operand has no authoritative source or owned result: "
                         + type(expr).__name__
+                        + _slot_call_rejection_detail(
+                            expr, isinstance(value.type, ir.PointerType),
+                            value in self._cpy_values,
+                        )
                     )
                 self._publish_slot_call_owned(slot, value, label=type(expr).__name__)
         finally:
@@ -1053,8 +1440,12 @@ class CallObjectLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_owned_unary_runtime_call(self, expr, runtime_name):
-        """Keep one operand owned and publish the runtime's actual NEW result."""
+    def _emit_owned_unary_runtime_call(self, expr, runtime_name, receiver_tags=()):
+        """Keep one operand owned and publish the runtime's actual NEW result.
+
+        ``receiver_tags`` makes a zero-argument method's runtime call depend
+        on its receiver's exact type; any other receiver calls its own
+        attribute."""
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -1078,9 +1469,20 @@ class CallObjectLoweringMixin:
             roots.append(argument)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            guard = None
+            if receiver_tags:
+                assert isinstance(expr.func, Attr) and not expr.args and not expr.kwargs
+                guard = self._slot_call_receiver_guard(
+                    argument, receiver_tags, runtime_name, expr.span,
+                )
             self._slot_call_runtime_call(
                 runtime_name, (argument,), result_slot=output, span=expr.span,
             )
+            if guard is not None:
+                self._slot_call_receiver_generic_arm(
+                    expr, guard, argument, output, roots, target, runtime_name,
+                )
+                self._slot_call_note_published(output)
             self._release_slot_call_roots((argument,))
             if sink is None:
                 return self._take_slot_call_root(output, source_expr=expr)
@@ -1451,14 +1853,17 @@ class CallObjectLoweringMixin:
                 self._publish_slot_call_owned(output, value, label="integer literal")
             else:
                 first_expr = expr.operand if isinstance(expr, UnaryOp) else expr.lhs
-                first = self._emit_slot_call_literal_integer(first_expr, label + ".left")
+                first = literal_integer_runtime_operand(self, first_expr, label + ".left")
                 roots.append(first)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 identity = (isinstance(expr, UnaryOp) and expr.op == "+"
                             and self._slot_call_literal_integer_kind(first_expr) == 1)
                 if identity:
-                    self._slot_call_copy_source(output, first, span=expr.span)
+                    if self._value_is_never_gc_object(first):
+                        self._publish_slot_call_owned(output, first, label="integer identity")
+                    else:
+                        self._slot_call_copy_source(output, first, span=expr.span)
                 else:
                     arguments = [first]
                     if isinstance(expr, UnaryOp):
@@ -1481,14 +1886,14 @@ class CallObjectLoweringMixin:
                             "<<": "py_int_shl", ">>": "py_int_shr",
                         }[expr.op]
                     if second_expr is not None:
-                        second = self._emit_slot_call_literal_integer(second_expr, label + ".right")
+                        second = literal_integer_runtime_operand(self, second_expr, label + ".right")
                         roots.append(second)
                         arguments.append(second)
                         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                         self._cpy_operand_cleanup_block = self._try_err_block
                     if isinstance(expr, BinOp) and expr.op in ("<<", ">>"):
                         zero_expr = IntLit(span=expr.span, ty=IntType(name="int"), value=0)
-                        zero = self._emit_slot_call_literal_integer(zero_expr, label + ".zero")
+                        zero = literal_integer_runtime_operand(self, zero_expr, label + ".zero")
                         roots.append(zero)
                         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                         self._cpy_operand_cleanup_block = self._try_err_block
@@ -1511,15 +1916,15 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
         return output
 
-    def _take_slot_call_root(self, slot, keep_pinned=False, source_expr=None):
+    def _take_slot_call_root(self, slot, source_expr=None):
         """Finish every parking operation before returning the root's owner.
 
-        A tagged int or NULL is no managed object: it needs no graph lock,
-        read barrier or pin, so that word skips them. Both words and objects
-        then leave the root through the same pinned transfer, which keeps the
-        result's root provenance single for precise stack-map planning.
+        Words and objects leave the root through the same transfer,
+        pcc_gc_take_slot, which keeps the result's root provenance single for
+        precise stack-map planning. The one collector moves and pins nothing,
+        so the transfer reads no prior pin (item 2 (d)).
         """
-        if source_expr is not None and not keep_pinned:
+        if source_expr is not None:
             sinks = self._slot_call_result_sinks
             for index in range(len(sinks) - 1, -1, -1):
                 expression, consumer, _published = sinks[index]
@@ -1536,44 +1941,12 @@ class CallObjectLoweringMixin:
                         return ir.Constant(_CSTR, None)
                     break
         _slot, flag, lifo = self._slot_call_root_record(slot)
-        raw = self.builder.load(slot, name=self._fresh("call.slot.take.raw"))
-        raw_bits = self.builder.ptrtoint(raw, _I64, name=self._fresh("call.slot.take.bits"))
-        tagged = self.builder.icmp_unsigned(
-            "!=", self.builder.and_(raw_bits, ir.Constant(_I64, 1)), ir.Constant(_I64, 0),
-            name=self._fresh("call.slot.take.tagged"),
-        )
-        empty = self.builder.icmp_unsigned(
-            "==", raw_bits, ir.Constant(_I64, 0), name=self._fresh("call.slot.take.empty"),
-        )
-        immediate = self.builder.or_(tagged, empty, name=self._fresh("call.slot.take.immediate"))
-        word_block = self.current_function.append_basic_block(self._fresh("call.slot.take.word"))
-        object_block = self.current_function.append_basic_block(self._fresh("call.slot.take.object"))
-        done_block = self.current_function.append_basic_block(self._fresh("call.slot.take.done"))
-        self.builder.cbranch(immediate, word_block, object_block)
-        self.builder.position_at_end(object_block)
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_lock"], [])
-        current = self.builder.call(
-            self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), self._as_gc_ptr(slot)],
-            name=self._fresh("call.slot.take.current"),
-        )
-        prior = ir.Constant(_I64, 64) if keep_pinned else self._extern_prior_pin(current)
-        self._gc_pin(current)
-        self.builder.call(self.runtime["pcc_py_gc_minor_graph_unlock"], [])
-        object_end = self.builder.block
-        self.builder.branch(done_block)
-        self.builder.position_at_end(word_block)
-        self.builder.branch(done_block)
-        self.builder.position_at_end(done_block)
-        prior_pin = self.builder.phi(_I64, name=self._fresh("call.slot.take.prior"))
-        prior_pin.add_incoming(prior, object_end)
-        prior_pin.add_incoming(ir.Constant(_I64, 64) if keep_pinned else ir.Constant(_I64, 0), word_block)
         if lifo:
             self._emit_gc_frame_leave_lifo_for_slot(slot)
         if flag is not None:
             self.builder.store(ir.Constant(_I1, 0), flag)
         value = self.builder.call(
-            self.runtime["pcc_gc_take_pinned_slot"], [self._as_gc_ptr(slot), prior_pin],
+            self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(slot)],
             name=self._fresh("call.slot.take"),
         )
         self._note_owned_object_value(value)
@@ -1583,35 +1956,33 @@ class CallObjectLoweringMixin:
         self, runtime_name, roots, *, result_slot=None, suffix_args=(), argument_order=(), span=None,
         exception_slot=None,
     ):
-        """Expose raw operands only while independent counted leases live.
+        """Call with authoritative input roots under the nonmoving collector.
 
-        Inputs are owning roots or proven unchanged borrowed parameter roots.
-        Results go directly to an
-        empty output root before any lease release, error check, or cleanup.
-        The scalar token/status values are the only SSA values crossing waits.
+        Owning roots, unchanged borrowed parameter roots and permanent values
+        already keep the inputs alive. Results are published before checking
+        exceptions. A single collector means no address lease exists, so do
+        not construct placeholder zero tokens or per-operand cleanup edges.
         """
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
-        leases = []
         result = None
+        no_safepoint = runtime_name in NO_SAFEPOINT_RUNTIME_FUNCTIONS
         try:
-            for slot in roots:
-                self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
-                self._cpy_operand_cleanup_block = self._try_err_block
-                borrowed = getattr(self, "_slot_call_borrowed_operands", {})
-                lease_helper = ("pcc_gc_borrowed_lease_acquire"
-                                if borrowed.get(id(slot)) is slot
-                                else "pcc_gc_foreign_lease_acquire")
-                token = self.builder.call(
-                    self.runtime[lease_helper], [self._as_gc_ptr(slot)],
-                    name=self._fresh("call.slot.argument.lease"),
-                )
-                self._slot_call_check_status(token, "argument lease", span)
-                leases.append((slot, token))
-            self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
-            self._cpy_operand_cleanup_block = self._try_err_block
-            values = [self.builder.load(slot, name=self._fresh("call.slot.argument")) for slot in roots]
+            self._try_err_block = target
+            self._cpy_operand_cleanup_block = target
+            if no_safepoint:
+                # Root healing is still required. Once loaded, these raw
+                # values cross only the verified bounded leaf call.
+                values = [slot if self._value_is_never_gc_object(slot) else self.builder.call(
+                    self.runtime["pcc_gc_load_borrowed_ptr"],
+                    [ir.Constant(_CSTR, None), self._as_gc_ptr(slot)],
+                    name=self._fresh("call.slot.leaf.argument"),
+                ) for slot in roots]
+            else:
+                values = [slot if self._value_is_never_gc_object(slot) else
+                          self.builder.load(slot, name=self._fresh("call.slot.argument"))
+                          for slot in roots]
             arguments = values + list(suffix_args)
             if argument_order:
                 arguments = [arguments[index] for index in argument_order]
@@ -1621,11 +1992,6 @@ class CallObjectLoweringMixin:
             )
             if result_slot is not None:
                 self._publish_slot_call_owned(result_slot, result, label=runtime_name)
-            elif exception_slot is None:
-                # Scalar results have no publication step. Check TLS before
-                # retiring a lease, and let the cleanup edge preserve the
-                # exact error while releasing every remaining operand lease.
-                self._emit_post_call_err_check(span)
             if exception_slot is not None:
                 # Iteration protocols inspect StopIteration themselves. Move
                 # the exact TLS owner out before retiring operands can run a
@@ -1638,20 +2004,13 @@ class CallObjectLoweringMixin:
                     )
                 self.builder.call(swap_exception, [self._as_gc_ptr(exception_slot)])
                 self._slot_call_note_published(exception_slot)
-            while leases:
-                slot, token = leases.pop()
-                released = self.builder.call(
-                    self.runtime["pcc_gc_foreign_lease_release"],
-                    [self._as_gc_ptr(slot), token],
-                    name=self._fresh("call.slot.argument.release"),
-                )
-                self._try_err_block = self._slot_call_cleanup_block((), target, tuple(leases))
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_check_status(released, "argument lease release", span)
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         if exception_slot is None:
+            # No generated instruction can run between result publication
+            # (if any) and this check. Do not test TLS twice for scalar calls:
+            # the retired address-lease protocol cannot raise another error.
             self._emit_post_call_err_check(span)
         return None if result_slot is not None else result
 
@@ -1706,6 +2065,179 @@ class CallObjectLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         return output
+
+    def _can_vector_loaded_owned_sources(self, operands, receiver):
+        return (self._vector_borrowed_roots_enabled and len(operands) <= 8
+                and not getattr(self, "_generator_ctx_stack", ())
+                and not getattr(self, "_async_body_depth", 0)
+                and not self._value_is_never_gc_object(receiver)
+                and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands)
+                and not any(isinstance(arg, Call) and isinstance(arg.func, Name)
+                            and arg.func.ident in ("*", "__starred__") for arg in operands))
+
+    def _emit_vector_loaded_owned_sources(
+        self, operands, roots, target, label, method, receiver, has_self, output, span,
+    ):
+        """Capture ordered distinct owners and invoke the loaded method."""
+        items = []
+        for argument in operands:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            item = self._emit_slot_call_operand(argument, label + ".item")
+            roots.append(item)
+            items.append(item)
+        source_array = ir.Constant(_CSTR, None)
+        if items:
+            sources = self._alloca_in_entry(
+                ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".owned.sources"),
+            )
+            for index, item in enumerate(items):
+                address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+                self.builder.store(self._as_gc_ptr(item), address)
+            source_array = self._as_gc_ptr(sources)
+        receiver_source = self.builder.select(
+            self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
+            self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
+        )
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        status = self.builder.call(
+            self.runtime["py_obj_call_loaded_method_owned_roots"],
+            [self._as_gc_ptr(method), receiver_source, source_array,
+             ir.Constant(_I64, len(items)), self._as_gc_ptr(output)],
+            name=self._fresh(label + ".invoke.owned.roots"),
+        )
+        self._slot_call_note_published(output)
+        self._slot_call_check_status(status, "owned method call", span)
+        self._emit_post_call_err_check(span)
+
+    def _emit_slot_generic_method_call(
+        self, receiver, attr_name, attr_span, positional, keywords, output, roots, target, label, span,
+    ):
+        """``receiver.attr_name(...)`` in the generic arm of a native fast path.
+
+        The receiver is not the container or string the fast path serves, so
+        the call goes through the attribute protocol. Python resolves the
+        attribute before evaluating any argument. A positional call loads it
+        with ``py_obj_load_method``: a plain class function comes back with
+        the receiver as its ``self`` instead of a bound method allocated for
+        one call; any other attribute comes back as the ordinary value and is
+        called as it is. Keyword calls keep the bound callable and its binder.
+        ``roots`` are the caller's live roots; the result is published into
+        ``output``. Returns the roots this call added, in creation order, for
+        the caller to release."""
+        method = self._new_slot_call_root(label + ".method")
+        branch_roots = list(roots) + [method]
+        self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        has_self = None
+        # The lookup fails at the attribute, the call at the whole call, as
+        # CPython locates LOAD_ATTR and CALL.
+        load_span = attr_span if attr_span is not None else span
+        if keywords:
+            self._slot_call_runtime_call(
+                "py_obj_getattr", (receiver,), result_slot=method,
+                suffix_args=(self._attr_name_ptr(attr_name),), span=load_span,
+            )
+        else:
+            # py_obj_load_method stores the receiver here when it loaded a
+            # plain class function; only whether it did is kept.
+            loaded_self = self._alloca_in_entry(
+                _CSTR, self._fresh(label + ".self"), init_null=True,
+            )
+            self._slot_call_runtime_call(
+                "py_obj_load_method", (receiver,), result_slot=method,
+                suffix_args=(self._attr_name_ptr(attr_name), loaded_self), span=load_span,
+            )
+            has_self = self.builder.zext(
+                self.builder.icmp_unsigned(
+                    "!=",
+                    self.builder.load(loaded_self, name=self._fresh(label + ".self.value")),
+                    ir.Constant(_CSTR, None),
+                    name=self._fresh(label + ".self.bound"),
+                ),
+                _I64,
+                name=self._fresh(label + ".self.flag"),
+            )
+        current = self.builder.load(method, name=self._fresh(label + ".callable"))
+        self._emit_attribute_error_if_null(current, attr_name, attr_span)
+        if has_self is not None and self._can_vector_loaded_owned_sources(positional, receiver):
+            self._emit_vector_loaded_owned_sources(
+                positional, branch_roots, target, label, method, receiver, has_self, output, span,
+            )
+            return tuple(branch_roots[len(roots):])
+        args = self._emit_slot_call_args_tuple(positional, label + ".args")
+        branch_roots.append(args)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        if has_self is not None:
+            self._slot_call_runtime_call(
+                "py_obj_call_loaded_method", (method, receiver, args),
+                result_slot=output, suffix_args=(has_self,), span=span,
+            )
+            return tuple(branch_roots[len(roots):])
+        kwargs = self._emit_slot_call_kwargs_object(keywords, None, span, label + ".kwargs", method)
+        branch_roots.append(kwargs)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        status = self.builder.call(
+            self.runtime["py_obj_call_slots"],
+            [self._as_gc_ptr(method), self._as_gc_ptr(args),
+             self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
+            name=self._fresh(label + ".invoke"),
+        )
+        self._slot_call_note_published(output)
+        self._slot_call_check_status(status, attr_name + " method call", span)
+        self._emit_post_call_err_check(span)
+        return tuple(branch_roots[len(roots):])
+
+    def _slot_call_receiver_guard(self, receiver, type_tags, label, span):
+        """Branch on the run-time type of a receiver root.
+
+        A native string or bytes route is chosen by the method name, which
+        is no evidence of the receiver's type: user classes define
+        ``encode``, ``join``, ``upper``. The native arm runs only for an
+        exact ``type_tags`` receiver. Returns ``(generic_block, done_block)``
+        with the builder in the native arm;
+        ``_slot_call_receiver_generic_arm`` closes both arms."""
+        tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=span)
+        matches = None
+        for type_tag in type_tags:
+            is_tag = self.builder.icmp_signed(
+                "==", tag, ir.Constant(_I64, type_tag),
+                name=self._fresh(label + ".receiver.is" + str(type_tag)),
+            )
+            matches = is_tag if matches is None else self.builder.or_(
+                matches, is_tag, name=self._fresh(label + ".receiver.any"),
+            )
+        native_block = self.current_function.append_basic_block(self._fresh(label + ".native"))
+        generic_block = self.current_function.append_basic_block(self._fresh(label + ".generic"))
+        done_block = self.current_function.append_basic_block(self._fresh(label + ".done"))
+        self.builder.cbranch(matches, native_block, generic_block)
+        self.builder.position_at_end(native_block)
+        return generic_block, done_block
+
+    def _slot_call_receiver_generic_arm(self, expr, guard, receiver, output, roots, target, label):
+        """Close the native arm; any other receiver calls its own attribute.
+
+        ``roots`` are the live roots both arms share (the output, when owned
+        here, and the receiver). The native arm has released its argument
+        roots. The generic arm evaluates the arguments itself, after the
+        attribute lookup, and publishes into the same ``output``."""
+        generic_block, done_block = guard
+        self.builder.branch(done_block)
+        self.builder.position_at_end(generic_block)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        positional, keywords = self._slot_call_split_operands(expr)
+        self._release_slot_call_roots(self._emit_slot_generic_method_call(
+            receiver, expr.func.name, expr.func.span, positional, keywords, output,
+            roots, target, label, expr.span,
+        ))
+        self.builder.branch(done_block)
+        self.builder.position_at_end(done_block)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
 
     def _emit_slot_call_args_tuple(self, args, label="call.args"):
         # Small fixed-arity calls need no mutable list and list-to-tuple copy.
@@ -1910,12 +2442,55 @@ class CallObjectLoweringMixin:
                     keywords.append(("**", argument.args[0]))
         return arguments, tuple(keywords)
 
-    def _emit_slot_call_object(self, expr, label="object.call", module_name=None, attr_name=None):
+    def _mixed_vector_operand_sources(self, operands, roots, target, label, excluded):
+        """Build a non-consuming source array for private names and literals.
+
+        No operand can rebind an earlier private local. Exclude global/cell
+        lookup and arbitrary expressions before evaluating anything. Keep
+        literal owners alive in the normal cleanup scope on both call arms.
+        """
+        if (not self._vector_borrowed_roots_enabled
+                or not 1 <= len(operands) <= 8
+                or getattr(self, "_generator_ctx_stack", ())
+                or getattr(self, "_runtime_port_module", False)
+                or getattr(self, "_freestanding_module", False)
+                or getattr(self, "_python_library", False)
+                or not all(isinstance(arg, (Name, IntLit, FloatLit, BoolLit, NoneLit, StrLit))
+                           for arg in operands)
+                or all(isinstance(arg, Name) for arg in operands)
+                or any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands)):
+            return None
+        for arg in operands:
+            if isinstance(arg, Name):
+                if self._frame_root_slot_for_operand(arg) is None:
+                    return None
+                definition = getattr(self, "current_func_def", None)
+                if definition is not None and arg.ident in getattr(
+                    self, "_closure_boxed_params", {},
+                ).get(definition.name, ()):
+                    return None
+        mixed_sources = []
+        for arg in operands:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            source = frame_operand_sources(self, (arg,)) if isinstance(arg, Name) else None
+            if (source is not None and not any(source[0][0] is slot for slot in excluded)):
+                mixed_sources.append(source[0])
+            else:
+                item = self._emit_slot_call_operand(arg, label + ".item")
+                roots.append(item)
+                mixed_sources.append((item, False))
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        return tuple(mixed_sources)
+
+    def _emit_slot_call_object(self, expr, label="object.call", module_name=None, attr_name=None,
+                               receiver_slot=None, result_slot=None, *, loaded_positional_method=False):
         """Native callable dispatch with authoritative inputs and output."""
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
-        sink = self._slot_call_result_sink(expr)
+        sink = result_slot if result_slot is not None else self._slot_call_result_sink(expr)
         output = sink
         roots = []
         if output is None:
@@ -1942,39 +2517,174 @@ class CallObjectLoweringMixin:
                     lexical_context["lexical_slot_operands"] = True
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            if module_name is None:
-                callable_root = self._emit_slot_call_operand(expr.func, label + ".callable")
+            bound_self = None
+            method_snapshot = None
+            if loaded_positional_method:
+                if (receiver_slot is not None or module_name is not None
+                        or not isinstance(expr.func, Attr)
+                        or self._has_unpacked_operands(expr.args, expr.kwargs)):
+                    raise L1CodegenError("invalid loaded method request")
+                operands = expr.args + tuple(value for _, value in expr.kwargs)
+                snapshot_required = not all(
+                    isinstance(arg, (IntLit, FloatLit, BoolLit, NoneLit, StrLit))
+                    or isinstance(arg, Name) and arg.ident in self.env
+                    for arg in operands)
+                callable_root, bound_self, method_snapshot = self._emit_slot_call_method_target(
+                    expr.func, label + ".callable", snapshot_required,
+                )
+                roots.append(callable_root)
+                if bound_self is not None:
+                    roots.append(bound_self)
+                if method_snapshot is not None:
+                    roots.append(method_snapshot)
+            elif receiver_slot is not None:
+                callable_root = self._new_slot_call_root(label + ".callable")
+                roots.append(callable_root)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._slot_call_runtime_call(
+                    "py_obj_getattr", (receiver_slot,), result_slot=callable_root,
+                    suffix_args=(self._attr_name_ptr(expr.func.name),), span=expr.span,
+                )
+                self._emit_attribute_error_if_null(
+                    self.builder.load(callable_root), expr.func.name, expr.func.span,
+                )
+            elif module_name is None:
+                if (isinstance(expr.func, Name)
+                        and builtin_name_uses_module_lookup(self, expr.func.ident)):
+                    callable_root = self._emit_slot_call_operand(
+                        expr.func, label + ".callable", callee=True,
+                    )
+                else:
+                    callable_root = self._emit_slot_call_operand(expr.func, label + ".callable")
             else:
                 callable_root = self._emit_slot_call_module_value(
                     module_name, attr_name, expr.span, label + ".callable",
                 )
-            roots.append(callable_root)
+            if receiver_slot is None and not loaded_positional_method:
+                roots.append(callable_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             positional, keywords = self._slot_call_split_operands(expr)
-            deferred_star = self._slot_call_deferred_star(positional)
-            args = (self._emit_slot_call_operand(deferred_star, label + ".args")
-                    if deferred_star is not None else self._emit_slot_call_args_tuple(positional, label + ".args"))
-            roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(
-                keywords, None, expr.span, label + ".kwargs", callable_root,
-            )
-            roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            if deferred_star is not None:
-                self._finish_slot_call_deferred_star(args, expr.span, label + ".star")
-            status = self.builder.call(
-                self.runtime["py_obj_call_slots"],
-                [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh(label + ".invoke"),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, "object call", expr.span)
-            self._emit_post_call_err_check(expr.span)
+            borrowed_sources = None
+            if (self._vector_borrowed_roots_enabled and method_snapshot is None
+                    and not keywords and 1 <= len(positional) <= 8
+                    and not self._has_unpacked_operands(expr.args, expr.kwargs)):
+                borrowed_sources = frame_operand_sources(self, positional)
+                if borrowed_sources is not None and any(
+                    source[0] is output or source[0] is callable_root or source[0] is bound_self
+                    for source in borrowed_sources
+                ):
+                    borrowed_sources = None
+            if (borrowed_sources is None and method_snapshot is None and not keywords
+                    and not self._has_unpacked_operands(expr.args, expr.kwargs)):
+                borrowed_sources = self._mixed_vector_operand_sources(
+                    positional, roots, target, label, (output, callable_root, bound_self),
+                )
+            if borrowed_sources is not None:
+                sources = self._alloca_in_entry(
+                    ir.ArrayType(_CSTR, len(borrowed_sources)), name=self._fresh(label + ".borrowed.sources"),
+                )
+                for index, source in enumerate(borrowed_sources):
+                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+                    self.builder.store(self._as_gc_ptr(source[0]), address)
+                receiver = self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None)
+                status = self.builder.call(
+                    self.runtime["py_obj_call_vector_borrowed_roots"],
+                    [self._as_gc_ptr(callable_root), receiver, self._as_gc_ptr(sources),
+                     ir.Constant(_I64, len(borrowed_sources)), self._as_gc_ptr(output), ir.Constant(_I64, 0)],
+                    name=self._fresh(label + ".invoke.borrowed.roots"),
+                )
+                self._slot_call_note_published(output)
+                self._slot_call_check_status(status, "borrowed object call", expr.span)
+                self._emit_post_call_err_check(expr.span)
+            elif (self._vector_values_enabled and bound_self is None and not keywords
+                    and 1 <= len(positional) <= 8
+                    and not getattr(self, "_generator_ctx_stack", ())
+                    and not self._has_unpacked_operands(expr.args, expr.kwargs)
+                    and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in positional)):
+                items = []
+                for arg in positional:
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    item = self._emit_slot_call_operand(arg, label + ".item")
+                    roots.append(item)
+                    items.append(item)
+                sources = self._alloca_in_entry(
+                    ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
+                )
+                for index, item in enumerate(items):
+                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+                    self.builder.store(self._as_gc_ptr(item), address)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                status = self.builder.call(
+                    self.runtime["py_obj_call_value_roots"],
+                    [self._as_gc_ptr(callable_root), self._as_gc_ptr(sources),
+                     ir.Constant(_I64, len(items)), self._as_gc_ptr(output)],
+                    name=self._fresh(label + ".invoke.roots"),
+                )
+                self._slot_call_note_published(output)
+                self._slot_call_check_status(status, "object call", expr.span)
+                self._emit_post_call_err_check(expr.span)
+            else:
+                deferred_star = self._slot_call_deferred_star(positional)
+                args = (self._emit_slot_call_operand(deferred_star, label + ".args")
+                        if deferred_star is not None else self._emit_slot_call_args_tuple(positional, label + ".args"))
+                roots.append(args)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                kwargs = self._emit_slot_call_kwargs_object(
+                    keywords, None, expr.span, label + ".kwargs", callable_root,
+                )
+                roots.append(kwargs)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                if deferred_star is not None:
+                    self._finish_slot_call_deferred_star(args, expr.span, label + ".star")
+                loaded_ready = None
+                if bound_self is not None:
+                    # The target helper owns the optional self separately; it
+                    # releases fallback receivers at the original lookup boundary.
+                    # A descriptor or shadowed attribute must invoke through the
+                    # exact old slot ABI, not the raw loaded-method fallback.
+                    loaded = self.current_function.append_basic_block(self._fresh(label + ".loaded.invoke"))
+                    ordinary = self.current_function.append_basic_block(self._fresh(label + ".ordinary.invoke"))
+                    loaded_ready = self.current_function.append_basic_block(self._fresh(label + ".invoke.ready"))
+                    has_self = self.builder.icmp_unsigned(
+                        "!=", self.builder.load(bound_self), ir.Constant(_CSTR, None),
+                    )
+                    self.builder.cbranch(has_self, loaded, ordinary)
+                    self.builder.position_at_end(loaded)
+                    if method_snapshot is not None:
+                        self._slot_call_runtime_call(
+                            "py_obj_call_method_snapshot", (callable_root, bound_self, args, kwargs, method_snapshot),
+                            result_slot=output, span=expr.span,
+                        )
+                    elif keywords:
+                        self._slot_call_runtime_call(
+                            "py_obj_call_method_kwargs", (callable_root, bound_self, args, kwargs),
+                            result_slot=output, span=expr.span,
+                        )
+                    else:
+                        self._slot_call_runtime_call(
+                            "py_obj_call_method", (callable_root, bound_self, args),
+                            result_slot=output, span=expr.span,
+                        )
+                    self.builder.branch(loaded_ready)
+                    self.builder.position_at_end(ordinary)
+                status = self.builder.call(
+                    self.runtime["py_obj_call_slots"],
+                    [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
+                     self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
+                    name=self._fresh(label + ".invoke"),
+                )
+                self._slot_call_note_published(output)
+                self._slot_call_check_status(status, "object call", expr.span)
+                self._emit_post_call_err_check(expr.span)
+                if loaded_ready is not None:
+                    self.builder.branch(loaded_ready)
+                    self.builder.position_at_end(loaded_ready)
             self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         finally:
             self._try_err_block = previous
@@ -2065,6 +2775,28 @@ class CallObjectLoweringMixin:
         self._emit_post_call_err_check(span)
         self._release_slot_call_roots((args, kwargs))
 
+    def _import_call_uses_raw_pointer_abi(self, name) -> bool:
+        """Whether ``from m import f`` names a provider function whose native
+        signature carries a raw pointer.
+
+        Such a function has no Python callable form: a raw address is not an
+        object, so neither the live binding's guarded call nor the generic
+        object call can pass or return one. The provider's native symbol is
+        the only callee, called directly with its own ownership signature.
+        """
+        fd = self._cross_module_func_defs.get(name)
+        fn = self.functions.get(name)
+        if fd is None or not isinstance(fn, ir.Function):
+            return False
+        if fd.manual_pointer_abi or fn.name in self._manual_pointer_abi_functions:
+            return True
+        if isinstance(fd.return_ty, RawPointerType):
+            return True
+        for arg in fd.args:
+            if isinstance(arg.annotation, RawPointerType):
+                return True
+        return False
+
     def _emit_slot_call_static_import(self, expr, name):
         """Call a live ``from m import f`` binding directly while it is ``f``.
 
@@ -2090,13 +2822,29 @@ class CallObjectLoweringMixin:
         """
         if adapter_name is None or not isinstance(fn, ir.Function) or fd is None:
             return None
-        if (not self._strict_no_libpython
-                or self._has_unpacked_operands(expr.args, expr.kwargs)
+        if (self._has_unpacked_operands(expr.args, expr.kwargs)
                 or fd.is_async
                 or isinstance(fd.return_ty, RawPointerType)
-                or fn.name in self._manual_pointer_abi_functions
-                or not self._static_import_call_abi(fn)
-                or self._ordinary_call_needs_runtime_binding(expr, fd)):
+                or fn.name in self._manual_pointer_abi_functions):
+            return None
+        payload_ty = None
+        payload_arguments = None
+        if not self._static_import_call_abi(fn):
+            payload_ty = _guarded_import_payload_result(self, expr, name, fn, fd)
+            if payload_ty is None:
+                combined = isinstance(fn.function_type.return_type, ir.LiteralStructType)
+                payload_arguments = _guarded_import_payload_arguments(
+                    self, expr, name, fn, fd, combined,
+                )
+                if payload_arguments is None:
+                    return None
+                if combined:
+                    payload_ty = _guarded_import_payload_result(
+                        self, expr, name, fn, fd, payload_arguments,
+                    )
+                    if payload_ty is None:
+                        return None
+        if self._ordinary_call_needs_runtime_binding(expr, fd):
             return None
         try:
             self._resolve_call_kwargs(expr.args, expr.kwargs, fd.args)
@@ -2130,6 +2878,13 @@ class CallObjectLoweringMixin:
         if output is None:
             output = self._new_slot_call_root(label + ".result")
             roots.append(output)
+        payload_slot = None
+        if payload_ty is not None:
+            # The two paths write an identical pointer-free payload. No
+            # managed pointer or object owner may be hidden in this slot.
+            payload_slot = self._alloca_in_entry(
+                fn.function_type.return_type, name=self._fresh(label + ".payload"),
+            )
         placeholders = []
         if lexical_context is not None:
             lexical_context["lexical_slot_operands"] = True
@@ -2150,13 +2905,42 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             positional = []
             positional_roots = []
-            for argument in expr.args:
-                root = self._emit_slot_call_operand(argument, label + ".arg")
-                roots.append(root)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                positional.append(bind(root))
-                positional_roots.append(root)
+            payload_snapshots = None
+            if payload_arguments is None:
+                for argument in expr.args:
+                    root = self._emit_slot_call_operand(argument, label + ".arg")
+                    roots.append(root)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    positional.append(bind(root))
+                    positional_roots.append(root)
+            else:
+                payload_snapshots = {}
+                for index, argument in enumerate(expr.args):
+                    payload = payload_arguments.get(index)
+                    if payload is not None:
+                        declared, source = payload
+                        # Capture the value now, not from the original Name on
+                        # the direct or fallback arm after later arguments ran.
+                        # The late native-entry guard remains after all operands.
+                        check_local_bound(self, argument)
+                        abi = fn.function_type.args[index]
+                        snapshot = self._alloca_in_entry(abi, name=self._fresh(label + ".payload.arg"))
+                        raw = self.builder.load(source, name=self._fresh(label + ".payload.arg.value"))
+                        self.builder.store(raw, snapshot)
+                        placeholder = self._fresh(".import.payload.operand")
+                        self.env[placeholder] = (snapshot, abi, declared)
+                        placeholders.append(placeholder)
+                        positional.append(Name(span=span, ty=declared, ident=placeholder))
+                        positional_roots.append(None)
+                        payload_snapshots[index] = (snapshot, declared)
+                        continue
+                    root = self._emit_slot_call_operand(argument, label + ".arg")
+                    roots.append(root)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    positional.append(bind(root))
+                    positional_roots.append(root)
             keywords = []
             keyword_roots = []
             for keyword, argument in expr.kwargs:
@@ -2180,43 +2964,77 @@ class CallObjectLoweringMixin:
             direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
             dynamic_bb = function.append_basic_block(self._fresh(label + ".dynamic"))
             done_bb = function.append_basic_block(self._fresh(label + ".done"))
-            self.builder.cbranch(
-                self.builder.icmp_signed("!=", is_static, ir.Constant(_I64, 0)),
-                direct_bb, dynamic_bb,
-            )
+            static_condition = self.builder.icmp_signed("!=", is_static, ir.Constant(_I64, 0))
+            self.builder.cbranch(static_condition, direct_bb, dynamic_bb)
             if not hasattr(self, "_slot_call_result_sinks"):
                 self._slot_call_result_sinks = []
-            # Both branches publish one owner into the same output root.
+            # Ordinary calls join one object owner; a typed pointer-free
+            # result keeps its raw payload while the fallback uses the sink.
             self.builder.position_at_end(direct_bb)
             direct = Call(span=span, ty=expr.ty, func=expr.func,
                           args=tuple(positional), kwargs=tuple(keywords))
-            self._slot_call_result_sinks.append((direct, output, False))
-            try:
+            if payload_ty is not None:
+                # The synthetic direct Call is not an object-sink consumer.
+                # Keep its native result and its ordinary call error edge.
                 raw = self._emit_static_user_function_call(direct, name, fn, fd)
-            finally:
-                _candidate, _slot, published = self._slot_call_result_sinks.pop()
-            if not published:
-                # Pointer results were published at the call; a scalar or void
-                # result boxes from the callee's declared return type.
-                if isinstance(raw.type, ir.PointerType):
-                    raise L1CodegenError("direct import call left its result unpublished: " + name)
-                result_ty = NoneType(name="None") if isinstance(raw.type, ir.VoidType) else fd.return_ty
-                boxed = marshal.marshal_to_object(
-                    self.builder, self.module, self.runtime, raw, result_ty,
-                )
-                self._publish_slot_call_owned(output, boxed, label="direct import result")
-                self._emit_post_call_err_check(span)
+                if not _pointer_free_valueclass_layout_matches(raw.type, fn.function_type.return_type):
+                    raise L1CodegenError("direct import call changed valueclass payload ABI: " + name)
+                self.builder.store(raw, payload_slot)
+            else:
+                self._slot_call_result_sinks.append((direct, output, False))
+                try:
+                    raw = self._emit_static_user_function_call(direct, name, fn, fd)
+                finally:
+                    _candidate, _slot, published = self._slot_call_result_sinks.pop()
+                if not published:
+                    # Pointer results were published at the call; a scalar or void
+                    # result boxes from the callee's declared return type.
+                    if isinstance(raw.type, ir.PointerType):
+                        raise L1CodegenError("direct import call left its result unpublished: " + name)
+                    result_ty = NoneType(name="None") if isinstance(raw.type, ir.VoidType) else fd.return_ty
+                    boxed = marshal.marshal_to_object(
+                        self.builder, self.module, self.runtime, raw, result_ty,
+                    )
+                    self._publish_slot_call_owned(output, boxed, label="direct import result")
+                    self._emit_post_call_err_check(span)
             self.builder.branch(done_bb)
             self.builder.position_at_end(dynamic_bb)
-            self._emit_slot_call_from_roots(
-                callable_root, positional_roots, keyword_roots, output,
-                tuple(roots), target, span, label,
-            )
+            if payload_snapshots is None:
+                self._emit_slot_call_from_roots(
+                    callable_root, positional_roots, keyword_roots, output,
+                    tuple(roots), target, span, label,
+                )
+            else:
+                dynamic_roots = list(roots)
+                # Only the dynamic callable needs object materialization. A
+                # valueclass has no identity/finalizer/weakref and these payloads
+                # contain only scalar leaves. Box the captured values in source
+                # argument order, never reread a mutable lexical slot.
+                for index in range(len(positional_roots)):
+                    snapshot = payload_snapshots.get(index)
+                    if snapshot is None:
+                        continue
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(dynamic_roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    slot, declared = snapshot
+                    root = self._emit_slot_call_valueclass_field(
+                        slot, (), declared, False, label + ".payload.arg.box", span,
+                    )
+                    dynamic_roots.append(root)
+                    positional_roots[index] = root
+                self._try_err_block = self._slot_call_cleanup_block(tuple(dynamic_roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._emit_slot_call_from_roots(
+                    callable_root, positional_roots, keyword_roots, output,
+                    tuple(dynamic_roots), target, span, label,
+                )
+                self._release_slot_call_roots(tuple(dynamic_roots[len(roots):]))
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self.builder.branch(done_bb)
             self.builder.position_at_end(done_bb)
-            self._slot_call_note_published(output)
+            if payload_ty is None:
+                self._slot_call_note_published(output)
             self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         finally:
             self._try_err_block = previous
@@ -2227,6 +3045,21 @@ class CallObjectLoweringMixin:
                 lexical_context["lexical_slot_operands"] = previous_lexical
                 if lexical_context["next_state"] != lexical_state:
                     raise L1CodegenError("guarded synchronous call introduced a resume edge")
+        if payload_ty is not None:
+            # The old boxed path releases the callable and arguments before
+            # the typed consumer unboxes. Do the dynamic projection only
+            # after the common cleanup and restoration of its error target.
+            # The original outer source root remains live on both branches;
+            # the caller retires it, empty on the raw path.
+            project_bb = function.append_basic_block(self._fresh(label + ".payload.dynamic"))
+            payload_done = function.append_basic_block(self._fresh(label + ".payload.done"))
+            self.builder.cbranch(static_condition, payload_done, project_bb)
+            self.builder.position_at_end(project_bb)
+            projected = self._emit_valueclass_payload_from_root(output, payload_ty)
+            self.builder.store(projected, payload_slot)
+            self.builder.branch(payload_done)
+            self.builder.position_at_end(payload_done)
+            return self.builder.load(payload_slot, name=self._fresh(label + ".payload.result"))
         if sink is not None:
             return self.builder.load(output, name=self._fresh(label + ".output"))
         return self._take_slot_call_root(output, source_expr=expr)
@@ -2244,20 +3077,63 @@ class CallObjectLoweringMixin:
             self._publish_slot_call_owned(output, value, label="keyword dict")
             for key_expr, value_expr in pairs:
                 if isinstance(key_expr, Name) and key_expr.ident == "**":
-                    raise L1CodegenError("slot-call dict literal mapping expansion requires a mapping-only slot producer")
-                key = self._emit_slot_call_operand(key_expr, label + ".key")
-                roots.append(key)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                item = self._emit_slot_call_operand(value_expr, label + ".value")
-                roots.append(item)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call("py_dict_set", (output, key, item), span=span)
-                self._release_slot_call_roots((key, item))
+                    source = self._emit_slot_call_operand(value_expr, label + ".mapping")
+                    roots.append(source)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    status = self.builder.call(
+                        self.runtime["py_dict_merge_mapping_slots"],
+                        [self._as_gc_ptr(output), self._as_gc_ptr(source)],
+                        name=self._fresh("dict.splat.status"),
+                    )
+                    self._slot_call_check_status(status, "dictionary expansion", value_expr.span)
+                    self._emit_post_call_err_check(value_expr.span)
+                else:
+                    key = emit_borrowed_runtime_operand(self, key_expr, label + ".key")
+                    roots.append(key)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    item = emit_borrowed_runtime_operand(self, value_expr, label + ".value")
+                    roots.append(item)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    self._slot_call_runtime_call("py_dict_set", (output, key, item), span=span)
+                self._release_slot_call_roots(tuple(roots[1:]))
                 roots = [output]
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return output
+
+    def _emit_slot_call_slice(self, expr, label):
+        """A slice object operand (``a[:, k]`` keys), built into its own root.
+
+        As a direct slice key in _emit_slot_call_subscript: dynamic bounds are
+        rooted, permanent bounds are borrowed, and the result owns a new root.
+        """
+        output = self._new_slot_call_root(label)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        roots = [output]
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            bounds = []
+            for part in (expr.lo, expr.hi, expr.step):
+                if part is None:
+                    part = NoneLit(span=expr.span, ty=NoneType(name="None"))
+                bound = emit_borrowed_runtime_operand(self, part, label + ".bound")
+                bounds.append(bound)
+                roots.append(bound)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                "py_slice_new", tuple(bounds), result_slot=output, span=expr.span,
+            )
+            self._release_slot_call_roots(tuple(roots[1:]))
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
@@ -2284,7 +3160,7 @@ class CallObjectLoweringMixin:
                 for part in (expr.idx.lo, expr.idx.hi, expr.idx.step):
                     if part is None:
                         part = NoneLit(span=expr.idx.span, ty=NoneType(name="None"))
-                    bound = self._emit_slot_call_operand(part, label + ".slice.bound")
+                    bound = emit_borrowed_runtime_operand(self, part, label + ".slice.bound")
                     bounds.append(bound)
                     roots.append(bound)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -2297,7 +3173,7 @@ class CallObjectLoweringMixin:
                     "py_slice_new", tuple(bounds), result_slot=key, span=expr.idx.span,
                 )
             else:
-                key = self._emit_slot_call_operand(expr.idx, label + ".key")
+                key = emit_borrowed_runtime_operand(self, expr.idx, label + ".key")
                 roots.append(key)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -2349,10 +3225,8 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
         return output
 
-    def _emit_slot_call_attribute(self, expr, label):
-        runtime_name = expr.name
-        if live_import_expr_binding(self, expr.obj):
-            runtime_name = self.class_lowering.private_field_key(runtime_name)
+    def _emit_slot_attribute_projection(self, expr, label):
+        """Keep namespace/value-payload projections ahead of object lookup."""
         uname = self._emit_slot_call_os_uname_attr(expr, label)
         if uname is not None:
             return uname
@@ -2364,6 +3238,78 @@ class CallObjectLoweringMixin:
             return projected
         if self._is_valueclass_payload_type(expr.obj.ty):
             raise L1CodegenError("slot-call valueclass attribute requires a payload-slot producer")
+        return None
+
+    def _slot_attribute_runtime_name(self, expr):
+        # Language Reference 6.2.1: inside a class body every ``x.__name``
+        # reference is mangled with that class, whatever the receiver. A read
+        # of a field without a fixed slot reaches this by-name lookup, so the
+        # private spelling must be the lexical one; outside a class body and
+        # for an already mangled name the key is the name itself.
+        return self.class_lowering.private_field_key(expr.name)
+
+    def _declared_instance_field_read_index(self, expr):
+        """The fixed slot an ordinary read of ``expr`` loads, or None.
+
+        Every attribute read that loads a declared field by index asks
+        this: the slot-call operand, the exact-int read and _emit_attr's
+        receivers (``self`` in a method body, a hinted or class-typed name,
+        and a class-typed attribute chain). A class object, a ``self``
+        without a proven layout, a live class attribute the field does not
+        shadow, a property and a class descriptor keep the by-name lookup;
+        a declared instance field is read by its index (emit_self_attr_load).
+        """
+        receiver = expr.obj
+        lowering = self.class_lowering
+        if isinstance(receiver, Name):
+            if lowering.classes.get(receiver.ident) is not None:
+                return None
+            if receiver.ident == "self" and self.current_class is not None:
+                self_slot = self.env.get("self")
+                if self_slot is None or isinstance(self_slot[2], DynType):
+                    return None
+                hint = self._self_receiver_class_name()
+                if hint is None or lowering.classes.get(hint) is None:
+                    hint = self.current_class.name
+            else:
+                hint = self.env_class_hint.get(receiver.ident)
+                if hint is None:
+                    hint = self._class_hint_for_expr(receiver)
+        elif isinstance(receiver, Attr) and _class_type_like(receiver.ty) is not None:
+            # ``module.Class`` is the class object, not an instance, also
+            # through a live import binding (the guard lookup).
+            export = self._native_module_expr_export_info(receiver.obj, receiver.name, True)
+            if export is not None and export[1].get("kind") == "class":
+                return None
+            hint = self._class_hint_for_expr(receiver)
+        else:
+            return None
+        if hint is None:
+            return None
+        info = lowering.classes.get(hint)
+        if info is None:
+            return None
+        runtime_name = self._slot_attribute_runtime_name(expr)
+        if (lowering.lookup_class_attr(info, runtime_name) is not None
+                and lowering.uses_live_class_attribute(info, runtime_name)
+                and not self._instance_field_shadows_class_value(info, expr.name)):
+            return None
+        if self._resolve_property_mro(hint, expr.name) is not None:
+            return None
+        if self._class_attr_descriptor_class(hint, expr.name) is not None:
+            return None
+        if self._class_has_property(info.name, expr.name):
+            return None
+        if lowering.declared_field_index(info, expr.name) is None:
+            return None
+        return lowering.lookup_field_index(info, expr.name)
+
+    def _emit_slot_call_attribute(self, expr, label):
+        projected = self._emit_slot_attribute_projection(expr, label)
+        if projected is not None:
+            return projected
+        runtime_name = self._slot_attribute_runtime_name(expr)
+        field_index = self._declared_instance_field_read_index(expr)
         output = self._new_slot_call_root(label)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -2379,15 +3325,100 @@ class CallObjectLoweringMixin:
             )
             self._try_err_block = self._slot_call_cleanup_block((output, receiver), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_obj_getattr", (receiver,), result_slot=output,
-                suffix_args=(self._attr_name_ptr(runtime_name),), span=expr.span,
-            )
+            if field_index is not None:
+                # The getter returns a NEW reference, or NULL for an unset
+                # slot with no class fallback; ordinary reads raise the
+                # AttributeError for that NULL, and so does this one.
+                self._slot_call_runtime_call(
+                    "py_instance_get_field", (receiver,), result_slot=output,
+                    suffix_args=(ir.Constant(_I32, field_index),), span=expr.span,
+                )
+                self._emit_attribute_error_if_null(
+                    self.builder.load(output, name=self._fresh(label + ".field")),
+                    expr.name, expr.span,
+                )
+            else:
+                self._slot_call_runtime_call(
+                    "py_obj_getattr", (receiver,), result_slot=output,
+                    suffix_args=(self._attr_name_ptr(runtime_name),), span=expr.span,
+                )
             self._release_slot_call_roots((receiver,))
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         return output
+
+    def _emit_slot_call_method_target(self, expr, label, snapshot_required=False):
+        """Load a callable plus its optional bound receiver before arguments.
+
+        Both outputs are owning roots. No borrowed pointer or binding flag
+        survives argument evaluation, which may suspend or collect. A plain
+        method transfers the receiver owner; other descriptors release their
+        temporary receiver immediately, as ordinary attribute evaluation does.
+        """
+        projected = self._emit_slot_attribute_projection(expr, label)
+        if projected is not None:
+            return projected, None, None
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        roots = []
+        method = self._new_slot_call_root(label + ".method")
+        roots.append(method)
+        bound_self = self._new_slot_call_root(label + ".self")
+        roots.append(bound_self)
+        snapshot = None
+        if snapshot_required:
+            snapshot = self._new_slot_call_root(label + ".signature.snapshot")
+            roots.append(snapshot)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(expr.obj, label + ".receiver")
+            roots.append(receiver)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            loaded_self = self._alloca_in_entry(_CSTR, self._fresh(label + ".loaded.self"), init_null=True)
+            runtime_name = self._slot_attribute_runtime_name(expr)
+            if snapshot is not None:
+                self._slot_call_runtime_call(
+                    "py_obj_load_method_snapshot", (receiver,), result_slot=method,
+                    suffix_args=(self._attr_name_ptr(runtime_name), loaded_self, self._as_gc_ptr(snapshot)),
+                    span=expr.span,
+                )
+                self._slot_call_note_published(snapshot)
+            else:
+                self._slot_call_runtime_call(
+                    "py_obj_load_method", (receiver,), result_slot=method,
+                    suffix_args=(self._attr_name_ptr(runtime_name), loaded_self), span=expr.span,
+                )
+            self._emit_attribute_error_if_null(self.builder.load(method), runtime_name, expr.span)
+            has_self = self.builder.icmp_unsigned(
+                "!=", self.builder.load(loaded_self), ir.Constant(_CSTR, None),
+            )
+            # Keep only the decision: the scratch out-pointer must not retain
+            # a stale receiver address across a collecting/parking argument.
+            self.builder.store(ir.Constant(_CSTR, None), loaded_self)
+            bound = self.current_function.append_basic_block(self._fresh(label + ".bound"))
+            ready = self.current_function.append_basic_block(self._fresh(label + ".ready"))
+            self.builder.cbranch(has_self, bound, ready)
+            self.builder.position_at_end(bound)
+            borrowed = getattr(self, "_slot_call_borrowed_operands", {}).get(id(receiver)) is receiver
+            if self._slot_call_root_is_registered(receiver) and not borrowed:
+                moved = self._emit_root_slot_move(bound_self, receiver, label=label + ".move.self")
+                self._slot_call_check_status(moved, "method receiver transfer", expr.span)
+            elif self._value_is_never_gc_object(receiver):
+                self._publish_slot_call_owned(bound_self, receiver, label="permanent method receiver")
+            else:
+                self._slot_call_copy_source(bound_self, receiver, borrowed=True, span=expr.span)
+            self._slot_call_note_published(bound_self)
+            self.builder.branch(ready)
+            self.builder.position_at_end(ready)
+            self._release_slot_call_roots((receiver,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return method, bound_self, snapshot
 
     def _emit_slot_call_kwargs_object(self, kwargs, kwargs_expr, span, label="call.kwargs", callable_root=None):
         self._reject_kwargs_merge_with_explicit_keywords(kwargs_expr, kwargs)
@@ -2471,7 +3502,7 @@ class CallObjectLoweringMixin:
                 return boxed_valueclass
 
         raw = self._emit_expr(arg)
-        if raw in getattr(self, "_cpy_values", ()):
+        if raw in self._cpy_values:
             return self._emit_value_as_pcc_object_or_bridge(
                 raw,
                 arg.ty,
@@ -2531,15 +3562,11 @@ class CallObjectLoweringMixin:
             reuse_exit = self.builder.block
             self.builder.branch(done_bb)
             self.builder.position_at_end(convert_bb)
-            self._gc_pin(seq)
             converted = self.builder.call(
                 self.runtime["py_tuple_from_splat"], [seq],
                 name=self._fresh("call.splat.normalized"),
             )
-            self._gc_pin(converted)
-            self._gc_unpin(seq)
             self._gc_release_if_owned(seq, source)
-            self._gc_unpin(converted)
             self._emit_post_call_err_check(source.span)
             convert_exit = self.builder.block
             self.builder.branch(done_bb)

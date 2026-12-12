@@ -80,6 +80,13 @@ def resolve_python_ir_pass_names(
     return pass_names
 
 
+# Worker processes Stage1 and Stage2 may run at once. On the maintainers'
+# 12-core Mac, all 12 left nothing for the desktop (load average 226 during
+# native Stage2); the maintainer set the width to 10. Smaller machines keep
+# every core.
+PARALLEL_WIDTH_CAP = 10
+
+
 def parallel_cpu_budget() -> int:
     cpu_count = max(1, os.cpu_count() or 1)
     raw = str(os.environ.get(OUTER_PARALLELISM_ENV, "") or "").strip()
@@ -87,7 +94,7 @@ def parallel_cpu_budget() -> int:
         outer_parallelism = int(raw) if raw else 1
     except ValueError:
         outer_parallelism = 1
-    return max(1, cpu_count // max(1, outer_parallelism))
+    return max(1, min(PARALLEL_WIDTH_CAP, cpu_count // max(1, outer_parallelism)))
 
 
 def python_ir_pass_jobs(item_count: int) -> int:
@@ -157,10 +164,6 @@ def python_ir_pass_timeout_seconds() -> Optional[float]:
     raw = str(os.environ.get(PYTHON_IR_PASS_TIMEOUT_ENV, "") or "").strip()
     value = parse_seconds_text(raw, 120.0) if raw else 120.0
     return None if value <= 0 else value
-
-
-def python_ir_pass_strict_arg(*, strict_no_libpython: bool) -> str:
-    return "1" if strict_no_libpython else "0"
 
 
 def python_ir_pass_batch_size_summary(

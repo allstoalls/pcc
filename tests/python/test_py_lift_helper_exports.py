@@ -7,11 +7,8 @@ import re
 
 import pytest
 
-from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.frontends.python.type_infer import infer_module
-from scripts.probe_fallback_categories import classify_py_cpy_symbol
 
 
 pytestmark = pytest.mark.xdist_group("py-lift-helper-exports")
@@ -20,8 +17,13 @@ MODULE = "pcc.frontends.python.py_lift"
 PROVIDERS = (
     ("freestanding_constants", "fold_module_int_constants", ("module",)),
     ("builtin_function_values", "inject_builtin_function_values", ("module",)),
-    ("class_body_statements", "lower_class_body_statements", ("class_name", "body")),
+    ("class_body_statements", "lower_class_body_statements", ("class_name", "body", "in_function")),
     ("method_decorators", "split_general_method_decorators", ("body",)),
+    ("method_decorators", "drop_superseded_overloads", ("body", "overload_names", "typing_aliases")),
+    # Private-name mangling of class bodies (3b36fd736) is a lifter transform too.
+    ("private_names", "mangle_class_body", ("class_name", "body")),
+    # Function __annotations__ reads (function_annotations.py).
+    ("function_annotations", "add_function_annotation_accessors", ("module", "candidates")),
 )
 
 
@@ -58,17 +60,18 @@ def test_helper_exports_match_real_pointer_signature(owner, name, parameters):
     assert _default_native_module_exports(module_name) is None
 
 
-def test_standalone_lifter_calls_four_helpers_without_cpython(tmp_path):
+def test_standalone_lifter_calls_its_helpers_without_cpython(tmp_path):
+    # The one-module library compile self-hosting uses for py_lift. A bare
+    # non-strict L1CodeGen is the libpython route: it wraps module function
+    # values such as ``_FIELD_DISCOVERY_PARSE_AND_LIFT = parse_and_lift``
+    # with ``py_cpy_wrap_pcc_3arg``, which the library compile builds as
+    # native function objects.
+    from pcc.frontends.python.pipeline import compile_python
+
     source_path = ROOT / "pcc/frontends/python/py_lift.py"
-    typed = infer_module(parse_and_lift(
-        source_path.read_text(encoding="utf-8"), str(source_path), MODULE,
-    ))
-    codegen = L1CodeGen(
-        typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="off",
-    )
-    assert codegen._strict_no_libpython is False
-    text = str(codegen.generate(typed))
-    (tmp_path / "py_lift.off.ll").write_text(text, encoding="utf-8")
+    output = tmp_path / "py_lift.ll"
+    compile_python(str(source_path), str(output), emit_llvm_only=True, python_library=True)
+    text = output.read_text(encoding="utf-8")
     for owner, name, parameters in PROVIDERS:
         symbol = "user_pcc_frontends_python_" + owner + "_" + name
         calls = re.findall(r"call ptr[^\n]*@" + re.escape(symbol) + r"\(([^\n]*)\)", text)
@@ -78,15 +81,8 @@ def test_standalone_lifter_calls_four_helpers_without_cpython(tmp_path):
                    for arguments in calls)
         assert "cpy.mod.pcc.frontends.python." + owner not in text
         assert "cpy.attr." + name not in text
-    actions = [
-        line for line in text.splitlines()
-        if (match := re.search(r"\bcall [^\n]*@(py_cpy_[a-z0-9_]+)", line))
-        and classify_py_cpy_symbol(match.group(1))[0] == "action"
-    ]
-    # This separate, known Unicode-name-provider gap is not fixed by exports.
-    # Keep it visible: removal of twelve actions is not literal zero fallback.
-    assert len(actions) == 1, actions
-    assert "cpy.import.unicodedata" in actions[0]
+    fallbacks = [line for line in text.splitlines() if re.search(r"\bcall [^\n]*@py_cpy_", line)]
+    assert fallbacks == []
     assert "strict.nolib.stub" not in text
 
 

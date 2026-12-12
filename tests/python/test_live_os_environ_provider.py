@@ -582,7 +582,7 @@ def test_live_os_environ_native_five_gc(
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
     try:
         python_program_compiler(
-            str(source), str(binary), backend='self', libpython_mode='off',
+            str(source), str(binary), backend='self',
             ir_scaffold_mode='on', runtime_archive=str(explicit_owned_runtime),
         )
     except Exception as error:
@@ -606,7 +606,7 @@ def test_live_os_environ_native_five_gc(
         pytest.fail('Compiler output has no ELF, Mach-O, or PE executable magic')
     receipt['status'] = 'NATIVE_RUNNING'
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-    for backend in range(5):
+    for backend in (0,):
         log_path = tmp_path / ('gc' + str(backend) + '.gc.jsonl')
         environment = dict(
             os.environ, PCC_GC_BACKEND=str(backend), PATH='',

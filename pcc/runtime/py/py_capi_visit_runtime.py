@@ -2,7 +2,7 @@
 
 Replaces the pcc_capi_visit_slot / visit_cext_object_slots /
 visit_cext_object_slots_i64 + the PccCapiObjectSlotVisitCtx + the
-pcc_capi_visit_cext_object_slot_ref sentinel block of py_capi_shim.c.
+pcc_capi_visit_cext_object_slot_ref sentinel block of the removed py_capi_shim.c.
 The freestanding GC drives these to walk C-extension object slots.
 
 PccCapiObjectSlotVisitCtx: visit@0 (fn ptr), ctx@8.
@@ -41,6 +41,7 @@ from pcc.unsafe import (
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_capi_cext_type_count = extern("pcc_capi_cext_type_count", (), c_int32)
+pcc_capi_cext_type_at = extern("pcc_capi_cext_type_at", (c_int64,), c_ptr)
 
 @c_abi_typed_export("pcc_capi_visit_cext_object_slot_ref", "i32", ("ptr", "ptr"))
 def pcc_capi_visit_cext_object_slot_ref(obj, arg) -> int:
@@ -74,8 +75,7 @@ def pcc_capi_visit_cext_object_slots(o, visit, ctx) -> int:
     count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
     if offset < 0 or offset >= count:
         return 0
-    table = global_addr("pcc_capi_cext_types")
-    type_obj = load_ptr(ptr_add(table, offset * 8), 0)
+    type_obj = pcc_capi_cext_type_at(offset)
     if ptr_is_null(type_obj):
         return 1
     traverse = load_ptr(type_obj, (192))

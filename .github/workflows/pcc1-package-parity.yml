@@ -1,8 +1,19 @@
-name: Package platform and pcc1 wheel gates
+name: PCC validation
 
 on:
   workflow_dispatch:
     inputs:
+      scope:
+        description: "Add source domains to the complete changed-path plan (never subtract obligations)"
+        type: choice
+        options: [frontends, cpp, rust, java, go, shared, legacy, all]
+        default: frontends
+      expected_sha:
+        description: "Optional exact event SHA; a mismatch fails before tests"
+        type: string
+      base_sha:
+        description: "Optional exact reviewed manual batch base (ancestor of selected SHA)"
+        type: string
       full_chain:
         description: "Run fixed points once: Linux/Windows producer chains; macOS integration pytest"
         type: boolean
@@ -12,9 +23,23 @@ on:
         type: choice
         options: [both, integration, not integration]
         default: both
+      performance_ab:
+        description: "Opt in to bounded compiler A/B on master or the reserved scanner candidate dispatch ref; uses the master push queue"
+        type: boolean
+        default: false
+      ab_baseline_sha:
+        description: "Full baseline compiler commit SHA; distinct from coverage base_sha; identical tools required"
+        type: string
+      ab_baseline_run:
+        description: "Successful exact-baseline qualification run_id:attempt (all original owners required)"
+        type: string
+      ab_input_manifest:
+        description: "Tracked reviewed pcc.ci-ab-inputs.v1 corpus JSON path; required with performance_ab"
+        type: string
   push:
     branches: [master]
     paths:
+      - "**"  # The planner, not a stale whitelist, classifies every purposeful push.
       - "pcc/**"
       - "tests/**"
       - "hatch_build.py"
@@ -36,6 +61,7 @@ on:
       - "tests/python/test_aarch64_stackmap_emission_retirement.py"
       - "tests/python/test_aarch64_stackmap_plan_ownership.py"
       - "tests/python/test_worker_estimate_ratio_fold.py"
+      - "tests/python/test_worker_observation_scope.py"
       - "tests/python/test_root_leave_identity_ledger.py"
       - "tests/python/test_float_callback_movement_protocol.py"
       - "tests/python/test_shared_pinned_return_cleanup.py"
@@ -66,6 +92,7 @@ on:
       - "tests/python/test_pipeline_frontend_worker_owners.py"
       - "tests/python/test_dynamic_handoff_slots.py"
       - "tests/python/test_indexed_phase_timing.py"
+      - "tests/python/test_gc0_cross_thread_last_drop.py"
       - "tests/python/test_gc_phase_attribution.py"
       - "tests/python/test_gc_phase_counter_widths.py"
       - "tests/python/test_gc_mark_color_atomic.py"
@@ -128,6 +155,7 @@ on:
       - "tests/elf_x86_packed_application_reference.py"
       - "tests/python/test_elf_x86_packed_classification.py"
       - "tests/python/test_elf_x86_packed_application.py"
+      - "tests/python/test_elf_staged_symbol_address_cache.py"
       - "tests/python/test_compact_stackmap_processing_budget.py"
       - "tests/python/test_stackmap_host_budget.py"
       - "tests/python/test_macho_host_relocations.py"
@@ -226,11 +254,6 @@ on:
       - "tests/python/test_super_call_result_roots.py"
       - "tests/python/test_dict_method_result_ownership.py"
       - "tests/python/test_runtime_abi_chunking.py"
-      - "tests/python/test_gc_relocation_page_cursor_model.py"
-      - "tests/python/test_gc4_copy_page_probe_native.py"
-      - "tests/python/test_gc_relocation_membership_lifecycle.py"
-      - "tests/python/test_gc_remembered_membership_lifecycle.py"
-      - "tests/python/test_gc_remembered_membership_native.py"
       - "tests/python/test_owned_runtime_pass_prefix.py"
       - "tests/python/test_pipeline_ir_split.py"
       - "tests/python/test_pipeline_ir_frame_maps.py"
@@ -239,13 +262,14 @@ on:
       - "tests/python/test_x86_64_instruction_encoding_cache_lowering.py"
       - "tests/python/test_x86_64_operand_cache.py"
       - "tests/python/test_freestanding_gc_relocation_copy.py"
-      - "tests/python/fixtures/gc4_copy_page_probe_native.c"
-      - "pcc/runtime/py/freestanding_gc_relocation_selector.py"
-      - "pcc/runtime/py/freestanding_gc_zpage_lifecycle.py"
+      - "tests/test_ci_stage1_input_inventory.py"
       - "tests/python/test_owned_cleanup_helpers.py"
       - "tests/python/test_owned_cleanup_helper_ir.py"
       - "tests/python/test_slot_call_cleanup_reuse.py"
       - "tests/python/test_slot_call_exception_cleanup.py"
+      - "tests/python/two_root_lifecycle_support.py"
+      - "tests/python/two_root_cleanup_slots.ll.in"
+      - "tests/python/test_two_root_lifecycle_support.py"
       - "tests/python/test_foreign_address_leases.py"
       - "tests/python/test_slot_call_lexical_roots.py"
       - "tests/python/test_shared_call_binding.py"
@@ -261,6 +285,7 @@ on:
       - "tests/python/test_user_ordering_exhaustion.py"
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
+      - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
       - "tests/test_ci_stage1_bundle.py"
       - "scripts/ci_stage1_bundle.py"
@@ -269,12 +294,14 @@ on:
       - "tests/test_ci_stage1_artifact_export.py"
       - "tests/fixtures/native/worker_resource_admission.py"
       - "tests/runtime_fixture_provenance.py"
-      - "tests/python/test_gc_relocation_sweep_verdict.py"
-      - "tests/python/test_gc_tracing_sweep_verdict_native.py"
-      - "tests/fixtures/native/gc_tracing_pending_verdict.c"
+      - "tests/python/test_gc0_candidate_revalidation.py"
+      - "tests/python/test_gc_cycle_weakref_sync_native.py"
+      - "tests/python/test_gc0_late_weakref_native.py"
+      - "tests/python/test_gc0_weakref_batch.py"
+      - "tests/python/fixtures/gc0_late_weakref.py"
+      - "tests/python/runtime_body_model.py"
+      - "tests/owned_c_execution.py"
       - "tests/owned_runtime_c_fixture.py"
-      - "tests/python/test_gc_tracing_sweep_verdict.py"
-      - "tests/python/test_freestanding_gc_tracing_sweep_collector.py"
       - "tests/test_ci_macos_regression_gate.py"
       - "tests/integration/test_uv_pcc_project_environment.py"
       - "scripts/ci_macos_regression_gate.py"
@@ -288,8 +315,12 @@ on:
       - "tests/python/test_host_assembly_profile.py"
       - "scripts/platform_process_watchdog.py"
       - ".github/workflows/pcc1-package-parity.yml"
+      - ".github/workflows/cpp17-validation.yml"
+      - "scripts/ci_validation*.py"
+      - "scripts/data/ci_validation*.json"
   pull_request:
     paths:
+      - "**"  # The planner, not a stale whitelist, classifies every purposeful push.
       - "pcc/**"
       - "tests/**"
       - "hatch_build.py"
@@ -311,6 +342,7 @@ on:
       - "tests/python/test_aarch64_stackmap_emission_retirement.py"
       - "tests/python/test_aarch64_stackmap_plan_ownership.py"
       - "tests/python/test_worker_estimate_ratio_fold.py"
+      - "tests/python/test_worker_observation_scope.py"
       - "tests/python/test_root_leave_identity_ledger.py"
       - "tests/python/test_float_callback_movement_protocol.py"
       - "tests/python/test_shared_pinned_return_cleanup.py"
@@ -341,6 +373,7 @@ on:
       - "tests/python/test_pipeline_frontend_worker_owners.py"
       - "tests/python/test_dynamic_handoff_slots.py"
       - "tests/python/test_indexed_phase_timing.py"
+      - "tests/python/test_gc0_cross_thread_last_drop.py"
       - "tests/python/test_gc_phase_attribution.py"
       - "tests/python/test_gc_phase_counter_widths.py"
       - "tests/python/test_gc_mark_color_atomic.py"
@@ -403,6 +436,7 @@ on:
       - "tests/elf_x86_packed_application_reference.py"
       - "tests/python/test_elf_x86_packed_classification.py"
       - "tests/python/test_elf_x86_packed_application.py"
+      - "tests/python/test_elf_staged_symbol_address_cache.py"
       - "tests/python/test_compact_stackmap_processing_budget.py"
       - "tests/python/test_stackmap_host_budget.py"
       - "tests/python/test_macho_host_relocations.py"
@@ -501,11 +535,6 @@ on:
       - "tests/python/test_super_call_result_roots.py"
       - "tests/python/test_dict_method_result_ownership.py"
       - "tests/python/test_runtime_abi_chunking.py"
-      - "tests/python/test_gc_relocation_page_cursor_model.py"
-      - "tests/python/test_gc4_copy_page_probe_native.py"
-      - "tests/python/test_gc_relocation_membership_lifecycle.py"
-      - "tests/python/test_gc_remembered_membership_lifecycle.py"
-      - "tests/python/test_gc_remembered_membership_native.py"
       - "tests/python/test_owned_runtime_pass_prefix.py"
       - "tests/python/test_pipeline_ir_split.py"
       - "tests/python/test_pipeline_ir_frame_maps.py"
@@ -514,13 +543,14 @@ on:
       - "tests/python/test_x86_64_instruction_encoding_cache_lowering.py"
       - "tests/python/test_x86_64_operand_cache.py"
       - "tests/python/test_freestanding_gc_relocation_copy.py"
-      - "tests/python/fixtures/gc4_copy_page_probe_native.c"
-      - "pcc/runtime/py/freestanding_gc_relocation_selector.py"
-      - "pcc/runtime/py/freestanding_gc_zpage_lifecycle.py"
+      - "tests/test_ci_stage1_input_inventory.py"
       - "tests/python/test_owned_cleanup_helpers.py"
       - "tests/python/test_owned_cleanup_helper_ir.py"
       - "tests/python/test_slot_call_cleanup_reuse.py"
       - "tests/python/test_slot_call_exception_cleanup.py"
+      - "tests/python/two_root_lifecycle_support.py"
+      - "tests/python/two_root_cleanup_slots.ll.in"
+      - "tests/python/test_two_root_lifecycle_support.py"
       - "tests/python/test_foreign_address_leases.py"
       - "tests/python/test_slot_call_lexical_roots.py"
       - "tests/python/test_shared_call_binding.py"
@@ -536,6 +566,7 @@ on:
       - "tests/python/test_user_ordering_exhaustion.py"
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
+      - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
       - "tests/test_ci_stage1_bundle.py"
       - "scripts/ci_stage1_bundle.py"
@@ -544,12 +575,14 @@ on:
       - "tests/test_ci_stage1_artifact_export.py"
       - "tests/fixtures/native/worker_resource_admission.py"
       - "tests/runtime_fixture_provenance.py"
-      - "tests/python/test_gc_relocation_sweep_verdict.py"
-      - "tests/python/test_gc_tracing_sweep_verdict_native.py"
-      - "tests/fixtures/native/gc_tracing_pending_verdict.c"
+      - "tests/python/test_gc0_candidate_revalidation.py"
+      - "tests/python/test_gc_cycle_weakref_sync_native.py"
+      - "tests/python/test_gc0_late_weakref_native.py"
+      - "tests/python/test_gc0_weakref_batch.py"
+      - "tests/python/fixtures/gc0_late_weakref.py"
+      - "tests/python/runtime_body_model.py"
+      - "tests/owned_c_execution.py"
       - "tests/owned_runtime_c_fixture.py"
-      - "tests/python/test_gc_tracing_sweep_verdict.py"
-      - "tests/python/test_freestanding_gc_tracing_sweep_collector.py"
       - "tests/test_ci_macos_regression_gate.py"
       - "tests/integration/test_uv_pcc_project_environment.py"
       - "scripts/ci_macos_regression_gate.py"
@@ -563,17 +596,611 @@ on:
       - "tests/python/test_host_assembly_profile.py"
       - "scripts/platform_process_watchdog.py"
       - ".github/workflows/pcc1-package-parity.yml"
+      - ".github/workflows/cpp17-validation.yml"
+      - "scripts/ci_validation*.py"
+      - "scripts/data/ci_validation*.json"
 
-# Let active native qualification finish; only queued initial pushes supersede
-# each other. Manual runs, PRs and reruns keep independent groups, including
-# manual full-chain qualification.
+# Purposeful publication pushes run CI. The planner covers the complete range
+# since the last successful validation, not merely github.event.before.
+permissions:
+  contents: read
+
+# Let active native qualification finish, with queue:max retaining pending runs.
+# Ordinary manual runs, PRs and reruns keep their original independent groups.
+# Every explicit A/B dispatch and rerun, including reserved candidate refs, joins
+# the exact master initial-push queue rather than a separate branch queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'push' || github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/master' || github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: false
   queue: max
 
 jobs:
+  validation-plan:
+    name: Select exact-source validation obligations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      legacy: ${{ steps.select.outputs.legacy }}
+      source: ${{ steps.select.outputs.source }}
+      source_platform: ${{ steps.select.outputs.source_platform }}
+      matrix_platform: ${{ steps.select.outputs.matrix_platform }}
+      source_platform_host: ${{ steps.select.outputs.source_platform_host }}
+      matrix_platform_host: ${{ steps.select.outputs.matrix_platform_host }}
+      source_platform_native: ${{ steps.select.outputs.source_platform_native }}
+      matrix_platform_native: ${{ steps.select.outputs.matrix_platform_native }}
+      cpp_platform: ${{ steps.select.outputs.cpp_platform }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      source_independent: ${{ steps.select.outputs.source_independent }}
+      matrix_independent: ${{ steps.select.outputs.matrix_independent }}
+      source_native: ${{ steps.select.outputs.source_native }}
+      matrix_native: ${{ steps.select.outputs.matrix_native }}
+      native_stage1: ${{ steps.select.outputs.native_stage1 }}
+      matrix_native_stage1: ${{ steps.select.outputs.matrix_native_stage1 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          # Preserve all commit/tree history for successful-base ancestry and
+          # cumulative name-status selection, but do not transfer project blobs.
+          # checkout v5 uses blob:none when sparse-checkout is supplied.
+          fetch-depth: 0
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Cover skipped interim commits; fail closed when no baseline is proven
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci_validation_plan.py --out validation-plan.json
+      - name: Retain planned source range and reasons
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: validation-plan-${{ github.sha }}-${{ github.run_attempt }}
+          path: validation-plan.json
+          if-no-files-found: error
+
+  source-validation:
+    name: Source / ${{ matrix.domain }} / ${{ matrix.lane }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.source_independent == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_independent) }}
+    env:
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PCC_PYTEST_AUTO_CLEAN: "0"
+      PYTEST_ADDOPTS: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          # Root conftest warms nginx whenever its project directory exists.
+          # This source lane does not own nginx configuration; all frontend
+          # fixtures and other projects remain present. Legacy CI is unchanged.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/nginx-1.28.3/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host test dependencies only
+        run: uv sync --frozen --dev --no-install-project
+      - name: Install the pinned official Rust compiler and both checked targets
+        if: ${{ matrix.domain == 'rust' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.91.1 --profile minimal \
+            --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin
+          echo "PCC_CI_RUST_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Install the pinned official Go reference toolchain
+        if: ${{ matrix.domain == 'go' }}
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Bind the matching whole-package Go reference installation
+        if: ${{ matrix.domain == 'go' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN=local
+          test "$(go env GOVERSION)" = 'go1.27.3'
+          goroot="$(go env GOROOT)"
+          test -x "$goroot/bin/go"
+          echo "PCC_GO_MATH_BITS_REFERENCE=$goroot/bin/go" >> "$GITHUB_ENV"
+          echo "PCC_GO_MATH_BITS_GOROOT=$goroot" >> "$GITHUB_ENV"
+          echo "PCC_GO_MATH_BITS_SOURCE_ROOT=$goroot" >> "$GITHUB_ENV"
+      - name: Bind actual available reference tools and Rust target sysroot
+        run: uv run --frozen --no-sync python scripts/ci_validation_tools.py --domain "${{ matrix.domain }}" --out "$RUNNER_TEMP/reference-tools"
+      - name: Complete ordinary, integration or external-reference partition
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform linux-x86_64 --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --out "$RUNNER_TEMP/source-validation"
+      - name: Retain raw inventory, prerequisite UNRUN, failures and resource receipts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/source-validation
+            ${{ runner.temp }}/reference-tools
+      - name: Retain compact source coverage evidence without test binaries
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/source-validation/*.json
+            ${{ runner.temp }}/source-validation/collection-*/modules.json
+            ${{ runner.temp }}/source-validation/collection-*/result.json
+            ${{ runner.temp }}/source-validation/collection-*/live.jsonl
+            ${{ runner.temp }}/source-validation/collection-*/inventory/*.json
+            ${{ runner.temp }}/source-validation/batch-*/selection.json
+            ${{ runner.temp }}/source-validation/batch-*/result.json
+            ${{ runner.temp }}/source-validation/batch-*/live.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/outcomes.json
+            ${{ runner.temp }}/source-validation/batch-*/inventory/*.json
+
+  shared-source-validation:
+    name: Source / ${{ matrix.domain }} / ${{ matrix.lane }}
+    needs: [validation-plan, other-platform-native-wheel]
+    # Only native-dependent source lanes wait for the existing Stage1 inputs.
+    # A completed export remains valid if an unrelated later producer gate fails.
+    if: ${{ !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.source_native == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_native) }}
+    env:
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PCC_PYTEST_AUTO_CLEAN: "0"
+      PYTEST_ADDOPTS: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/nginx-1.28.3/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host test dependencies only
+        run: uv sync --frozen --dev --no-install-project
+      - name: Install the pinned official Rust compiler and both checked targets
+        if: ${{ matrix.domain == 'shared' || matrix.domain == 'rust' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.91.1 --profile minimal \
+            --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin
+          echo "PCC_CI_RUST_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Bind actual available reference tools and Rust target sysroot
+        run: uv run --frozen --no-sync python scripts/ci_validation_tools.py --domain "${{ matrix.domain }}" --out "$RUNNER_TEMP/reference-tools"
+      - name: Download this run attempt's existing source native inputs
+        id: source_native_download
+        uses: actions/download-artifact@v7
+        with:
+          name: stage1-native-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-native-input
+      - name: Download the separate Java GC0 input for its shared ABI consumer
+        if: ${{ matrix.domain == 'shared' && matrix.lane == 'integration' }}
+        # Missing input is a real failed step, not a tolerated download.
+        uses: actions/download-artifact@v7
+        with:
+          name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-java-managed-input
+      - name: Complete ordinary, integration or external-reference partition
+        # Preserve the original prerequisite. Even after companion download
+        # failure the original shared tests still run; the new ABI gate fails.
+        if: ${{ !cancelled() && steps.source_native_download.outcome == 'success' }}
+        env:
+          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform linux-x86_64 --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation" ${{ matrix.domain == 'shared' && matrix.lane == 'integration' && '--java-managed-input "$RUNNER_TEMP/source-java-managed-input"' || '' }}
+      - name: Retain raw inventory, prerequisite UNRUN, failures and resource receipts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/source-validation
+            ${{ runner.temp }}/reference-tools
+      - name: Retain compact source coverage evidence without test binaries
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/source-validation/*.json
+            ${{ runner.temp }}/source-validation/collection-*/modules.json
+            ${{ runner.temp }}/source-validation/collection-*/result.json
+            ${{ runner.temp }}/source-validation/collection-*/live.jsonl
+            ${{ runner.temp }}/source-validation/collection-*/inventory/*.json
+            ${{ runner.temp }}/source-validation/batch-*/selection.json
+            ${{ runner.temp }}/source-validation/batch-*/result.json
+            ${{ runner.temp }}/source-validation/batch-*/live.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/packed-link-admission.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/outcomes.json
+            ${{ runner.temp }}/source-validation/batch-*/inventory/*.json
+
+  source-platform-validation:
+    name: Source / ${{ matrix.domain }} / ${{ matrix.lane }} / ${{ matrix.platform }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.source_platform_host == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_platform_host) }}
+    env:
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PCC_PYTEST_AUTO_CLEAN: "0"
+      PYTEST_ADDOPTS: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/nginx-1.28.3/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host test dependencies only
+        run: uv sync --frozen --dev --no-install-project
+      - name: Install the pinned official Rust compiler and both checked targets
+        if: ${{ matrix.domain == 'rust' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.91.1 --profile minimal \
+            --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin
+          echo "PCC_CI_RUST_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Bind actual PATH clang and available reference tools
+        run: uv run --frozen --no-sync python scripts/ci_validation_tools.py --domain "${{ matrix.domain }}" --out "$RUNNER_TEMP/reference-tools"
+      - name: Execute exact source-platform ownership partition
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --out "$RUNNER_TEMP/source-validation"
+      - name: Retain original node outcomes and platform evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-${{ matrix.domain }}-${{ matrix.lane }}-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/source-validation
+            ${{ runner.temp }}/reference-tools
+      - name: Retain compact source coverage evidence without test binaries
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-${{ matrix.domain }}-${{ matrix.lane }}-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/source-validation/*.json
+            ${{ runner.temp }}/source-validation/collection-*/modules.json
+            ${{ runner.temp }}/source-validation/collection-*/result.json
+            ${{ runner.temp }}/source-validation/collection-*/live.jsonl
+            ${{ runner.temp }}/source-validation/collection-*/inventory/*.json
+            ${{ runner.temp }}/source-validation/batch-*/selection.json
+            ${{ runner.temp }}/source-validation/batch-*/result.json
+            ${{ runner.temp }}/source-validation/batch-*/live.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/outcomes.json
+            ${{ runner.temp }}/source-validation/batch-*/inventory/*.json
+
+
+  source-platform-native-validation:
+    name: Source / ${{ matrix.domain }} / ${{ matrix.lane }} / ${{ matrix.platform }}
+    needs: [validation-plan, pcc1-package-parity]
+    # Only this exact Darwin integration owner waits for the Mac Stage1 bundle.
+    # A later unrelated Mac producer gate cannot suppress already exported input.
+    if: ${{ !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.source_platform_native == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_platform_native) }}
+    env:
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PCC_PYTEST_AUTO_CLEAN: "0"
+      PYTEST_ADDOPTS: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/nginx-1.28.3/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host test dependencies only
+        run: uv sync --frozen --dev --no-install-project
+      - name: Install the pinned official Rust compiler and both checked targets
+        if: ${{ matrix.domain == 'rust' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.91.1 --profile minimal \
+            --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin
+          echo "PCC_CI_RUST_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Bind actual PATH clang and available reference tools
+        run: uv run --frozen --no-sync python scripts/ci_validation_tools.py --domain "${{ matrix.domain }}" --out "$RUNNER_TEMP/reference-tools"
+      - name: Download this run attempt's Darwin Stage1 native inputs
+        id: source_macos_native_download
+        uses: actions/download-artifact@v7
+        with:
+          name: stage1-native-macos-arm64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-native-input
+      - name: Execute exact source-platform native ownership partition
+        if: ${{ !cancelled() && steps.source_macos_native_download.outcome == 'success' }}
+        env:
+          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation"
+      - name: Retain original node outcomes and platform evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-${{ matrix.domain }}-${{ matrix.lane }}-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/source-validation
+            ${{ runner.temp }}/reference-tools
+      - name: Retain compact source coverage evidence without test binaries
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-${{ matrix.domain }}-${{ matrix.lane }}-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/source-validation/*.json
+            ${{ runner.temp }}/source-validation/collection-*/modules.json
+            ${{ runner.temp }}/source-validation/collection-*/result.json
+            ${{ runner.temp }}/source-validation/collection-*/live.jsonl
+            ${{ runner.temp }}/source-validation/collection-*/inventory/*.json
+            ${{ runner.temp }}/source-validation/batch-*/selection.json
+            ${{ runner.temp }}/source-validation/batch-*/result.json
+            ${{ runner.temp }}/source-validation/batch-*/live.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/packed-link-admission.jsonl
+            ${{ runner.temp }}/source-validation/batch-*/outcomes.json
+            ${{ runner.temp }}/source-validation/batch-*/inventory/*.json
+
+  source-platform-coverage:
+    name: Reconcile every planned source-platform obligation
+    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation]
+    # Missing, failed, skipped or cancelled producers must not skip this gate.
+    if: ${{ always() && (needs.validation-plan.result != 'success' || needs.validation-plan.outputs.source == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/nginx-1.28.3/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Download authoritative exact-source plan
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: validation-plan-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-coverage-plan
+      - name: Download every source producer without merging directories
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*-${{ github.sha }}-${{ github.run_attempt }}
+          merge-multiple: false
+          path: ${{ runner.temp }}/source-coverage-artifacts
+      - name: Fail closed on unresolved source-platform coverage
+        if: always()
+        run: python scripts/ci_validation_coverage.py --plan "$RUNNER_TEMP/source-coverage-plan/validation-plan.json" --artifacts "$RUNNER_TEMP/source-coverage-artifacts" --out "$RUNNER_TEMP/source-coverage.json"
+      - name: Retain aggregate obligations and unresolved evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: aggregate-source-platform-coverage-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+  numpy-source-frontier:
+    name: NumPy C/C++ host-PCC source frontier (not native pcc1)
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.source == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI: "true"
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host dependencies without building PCC
+        run: uv sync --frozen --dev --no-install-project
+      # The runner guards each compiler child at 90 seconds / 1 GiB.
+      # A recorded BLOCKED frontier exits nonzero; it is not project acceptance.
+      - name: Attempt unchanged NumPy translation units with host PCC only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          OUT="$RUNNER_TEMP/numpy-source-frontier-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$OUT"
+          uv run --frozen --no-sync python scripts/numpy_source_frontier.py \
+            --host-pcc-development --output-dir "$OUT/frontier" \
+            >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
+      - name: Retain NumPy blockers, untouched production stages and raw logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: numpy-source-frontier-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/numpy-source-frontier-${{ github.run_id }}-${{ github.run_attempt }}/
+
+  numpy-private-config-frontier:
+    name: NumPy stock private config and native pcc1 alloc.c object
+    needs: [validation-plan, other-platform-native-wheel]
+    # Consume only an already scheduled same-run Linux Stage1 producer. Its
+    # later qualification may fail after the separately admitted bundle ships.
+    if: ${{ !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.source == 'true' && needs.validation-plan.outputs.native_stage1 == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') && contains(fromJSON(needs.validation-plan.outputs.matrix_native_stage1).include.*.platform, 'linux-x86_64') && !inputs.performance_ab }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CI: "true"
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host dependencies without building PCC
+        run: uv sync --frozen --dev --no-install-project
+      - name: Download this run attempt's existing Linux Stage1 bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: stage1-native-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/numpy-private-config-native-input
+      - name: Prove stock private headers and compile the unchanged alloc.c with host PCC and native pcc1
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          OUT="$RUNNER_TEMP/numpy-private-config-frontier-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$OUT"
+          uv run --frozen --no-sync python scripts/numpy_source_frontier.py \
+            --host-pcc-development --stage1-private-config-bundle "$RUNNER_TEMP/numpy-private-config-native-input" \
+            --native-alloc-object --output-dir "$OUT/frontier" >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
+      - name: Retain host and native object results and compiler logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: numpy-private-config-frontier-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/numpy-private-config-frontier-${{ github.run_id }}-${{ github.run_attempt }}/
+
+  orjson-source-frontier:
+    name: orjson Rust/C host-PCC source frontier (not native pcc1)
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.source == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI: "true"
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host dependencies without building PCC
+        run: uv sync --frozen --dev --no-install-project
+      # The CI-only runner owns the existing 90-second / 1-GiB process-tree guard.
+      # Cargo, build.rs, extension import and upstream tests remain visibly UNRUN.
+      - name: Attempt pinned original orjson Rust and yyjson source stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          OUT="$RUNNER_TEMP/orjson-source-frontier-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$OUT"
+          uv run --frozen --no-sync python scripts/ci_orjson_source_frontier.py \
+            --output "$OUT/frontier" \
+            >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
+      - name: Retain orjson blockers, UNRUN extension stages and raw guard logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: orjson-source-frontier-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/orjson-source-frontier-${{ github.run_id }}-${{ github.run_attempt }}/
+
   ci-plan:
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' }}
     name: Validate one fixed-point owner and complete pytest selection
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -592,7 +1219,7 @@ jobs:
           assert selection in ('both', 'integration', 'not integration')
           if os.environ['FULL_CHAIN'] == 'true' and selection != 'not integration':
               raise SystemExit('full_chain=true requires pytest_selection="not integration": '
-                               'Linux/Windows producers own the real five-GC Stage2/3 fixed point in that explicit mode; '
+                               'Linux/Windows producers own the real single-collector Stage2/3 fixed point in that explicit mode; '
                                'macOS keeps its platform-local later-stage owner and integration remainder. '
                                'Use full_chain=false (default) for both complete pytest groups; '
                                'platform-local owners run the real later stages without a second Stage1 build.')
@@ -604,7 +1231,8 @@ jobs:
               output.write('markers=' + json.dumps(markers) + '\n')
 
   macos-pcc0-regressions:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: macOS arm64 focused pcc0 native regressions
     runs-on: macos-15
     timeout-minutes: 25
@@ -660,7 +1288,8 @@ jobs:
           path: build/macos-regressions/evidence/
 
   macos-pcc0-float-doc-regressions:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: macOS arm64 pcc0 float and class-doc regressions
     runs-on: macos-15
     timeout-minutes: 25
@@ -716,7 +1345,8 @@ jobs:
           path: build/macos-float-doc/evidence/
 
   macos-pcc0-indexed-split:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: macOS arm64 pcc0 indexed-stage bridge gate
     runs-on: macos-15
     timeout-minutes: 25
@@ -785,7 +1415,8 @@ jobs:
           path: build/macos-indexed-split/evidence/
 
   worker-prior-preflight:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: Worker prior and changed-module gate / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     # Separate hosted runners: no needs, artifact download or shared job-level
@@ -903,7 +1534,8 @@ jobs:
             build/worker-prior-preflight/windows-exit-native/tests/**/metadata.exe
 
   windows-rss-publication:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: Windows RSS publication with a held reader
     runs-on: windows-2022
     timeout-minutes: 10
@@ -924,7 +1556,8 @@ jobs:
         run: python -m pytest --noconftest -o "addopts=" -x -n6 --dist=loadgroup -vv --tb=short tests/python/test_worker_resource_publication.py tests/python/test_worker_resource_reader.py tests/python/test_worker_resource_publisher.py tests/python/test_worker_resource_native_windows.py tests/python/test_worker_resource_windows_filesystem.py
 
   other-platform-native-wheel:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.native_stage1 == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: Native wheel / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
@@ -936,11 +1569,7 @@ jobs:
       PCC_PY_FRONTEND_WORKER_TIMING: "1"
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { platform: linux-x86_64, runner: ubuntu-24.04, docker_platform: linux/amd64 }
-          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, docker_platform: linux/arm64 }
-          - { platform: windows-x86_64, runner: windows-2022 }
+      matrix: ${{ fromJSON(needs.validation-plan.outputs.matrix_native_stage1) }}
     steps:
       - uses: actions/checkout@v5
 
@@ -950,6 +1579,7 @@ jobs:
           python-version-file: .python-version
 
       - name: Install wheel-build tools
+        if: ${{ needs.validation-plan.outputs.legacy == 'true' }}
         run: python -m pip install build hatchling
 
       - name: Set up uv
@@ -960,24 +1590,32 @@ jobs:
             **/requirements*.txt
 
       - name: Install locked development dependencies
+        id: native_dependencies
         run: uv sync --frozen --dev
 
       - name: Verify host Stage2 export-retention, AArch64 call-emission, and ELF assembly contracts
-        run: uv run --frozen --no-sync python -m pytest -x -q tests/python/test_stage2_export_capture.py tests/python/test_aarch64_call_target_reuse.py tests/python/test_x86_jump_threading.py tests/python/test_owned_elf_assembler_dispatch.py tests/python/test_elf_arm_branch_slot_defaults.py tests/python/test_gc_phase_attribution.py tests/python/test_gc_phase_counter_widths.py tests/test_ci_native_object_regressions.py tests/test_ci_native_ordering_gate.py tests/python/test_user_ordering_exhaustion.py ${{ matrix.platform == 'linux-x86_64' && 'tests/test_ci_stage1_artifact_export.py tests/python/test_gc4_copy_page_probe_native.py tests/python/test_gc_relocation_membership_lifecycle.py tests/python/test_gc_remembered_membership_lifecycle.py tests/python/test_gc_remembered_membership_native.py tests/python/test_owned_runtime_pass_prefix.py tests/python/test_pipeline_ir_split.py tests/python/test_pipeline_ir_frame_maps.py tests/python/test_x86_64_branch_syntax_cache.py tests/python/test_x86_64_instruction_encoding_cache.py tests/python/test_x86_64_instruction_encoding_cache_lowering.py tests/python/test_x86_64_operand_cache.py' || '' }}
+        if: ${{ needs.validation-plan.outputs.legacy == 'true' }}
+        run: uv run --frozen --no-sync python -m pytest -x -q tests/python/test_stage2_export_capture.py tests/python/test_aarch64_call_target_reuse.py tests/python/test_x86_jump_threading.py tests/python/test_owned_elf_assembler_dispatch.py tests/python/test_elf_arm_branch_slot_defaults.py tests/python/test_gc_phase_attribution.py tests/python/test_gc_phase_counter_widths.py tests/test_ci_native_object_regressions.py tests/python/test_two_root_lifecycle_support.py tests/test_ci_native_ordering_gate.py tests/python/test_user_ordering_exhaustion.py ${{ matrix.platform == 'linux-x86_64' && 'tests/test_ci_stage1_artifact_export.py tests/python/test_owned_runtime_pass_prefix.py tests/python/test_pipeline_ir_split.py tests/python/test_pipeline_ir_frame_maps.py tests/python/test_x86_64_branch_syntax_cache.py tests/python/test_x86_64_instruction_encoding_cache.py tests/python/test_x86_64_instruction_encoding_cache_lowering.py tests/python/test_x86_64_operand_cache.py' || '' }}
 
-      # Stage1 is built once. The local five-node owner below exposes later
-      # stages before unrelated postchecks. It and integration remainder share
-      # the original 1800s envelope; visibility is not a performance/coverage PASS.
-      # Explicit full_chain keeps its existing exclusive producer owner.
-      - name: Build Stage1 and run the five-collector native canary
+      # Host checks retain their own failure result. They do not suppress
+      # the independent Stage1 producer after dependencies are ready.
+      - name: Build Stage1 for the single collector
         id: platform_qualification
+        if: ${{ !cancelled() && steps.native_dependencies.outcome == 'success' }}
         env:
+          PCC_PROFILE_COORDINATOR_MEMORY: "1"
           # Explicit marker opts in only this push commit and Linux ARM Stage1.
           # PRs and later unmarked commits stay off. These times include
           # deterministic profiling overhead, never baseline timings.
           PCC_HOST_ASSEMBLY_PROFILE: "0"
           PCC_HOST_ELF_STAGE_PROFILE: "0"
           PCC_HOST_ARM_BACKEND_PROFILE: ${{ github.event_name == 'push' && matrix.platform == 'linux-aarch64' && contains(github.event.head_commit.message, '[stage1-arm-backend-profile]') && '1' || '0' }}
+          # One explicit normal checkpoint can collect the exact x64 image's
+          # function map. Never inherit a low-level path into runtime/canary.
+          PCC_OWNED_ELF_FUNCTION_MAP_FOR: ""
+          PCC_BOOTSTRAP_STAGE1_FUNCTION_MAP: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') && '1' || '0' }}
+          PCC_BOOTSTRAP_STAGE1_PCO_INPUTS: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') && contains(github.event.head_commit.message, '[stage1-x64-pco-inputs]') && '1' || '0' }}
+          PCC_BOOTSTRAP_STAGE1_ALLOC_CENSUS: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') && contains(github.event.head_commit.message, '[stage1-x64-pco-inputs]') && contains(github.event.head_commit.message, '[stage1-x64-alloc-census]') && '1' || '0' }}
         run: uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py --out-dir build/worker-prior-gate --phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}
 
       - name: Admit this gate's existing runtime for the platform provider probe
@@ -1085,15 +1723,108 @@ jobs:
             build/stage1-native-export/stage1-native.tar.gz
             build/stage1-native-export/manifest.json
 
-      # One integration budget, not 1800 seconds per collector. Same-run
+      # Independent diagnostic transport: the existing Stage1 bundle remains
+      # authoritative and its schema, ordinary gate outcomes and bytes stay
+      # unchanged. Do not upload a guessed or failed map, or duplicate pcc1.
+      - name: Validate optional exact Stage1 x64 function map
+        id: stage1_function_map
+        if: ${{ !cancelled() && steps.stage1_bundle.outcome == 'success' && github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') }}
+        run: uv run --frozen --no-sync python scripts/ci_stage1_function_map.py
+
+      - name: Preserve optional exact Stage1 x64 function map
+        if: ${{ !cancelled() && steps.stage1_function_map.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: stage1-function-map-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build/stage1-function-map-export/function-map.jsonl
+            build/stage1-function-map-export/receipt.json
+
+      # Advisory transport only, after the real successful Stage1 bundle/map.
+      # The private capture directory never enters a generic evidence upload.
+      # Like the function map, an opted-in failure fails the job (fail closed);
+      # every later step keeps its own !cancelled() guard and still runs.
+      - name: Validate optional exact Stage1 x64 selected PCO
+        id: stage1_pco_inputs
+        if: ${{ !cancelled() && steps.stage1_bundle.outcome == 'success' && steps.stage1_function_map.outcome == 'success' && github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') && contains(github.event.head_commit.message, '[stage1-x64-pco-inputs]') }}
+        run: uv run --frozen --no-sync python scripts/ci_stage1_pco_inputs.py
+
+      - name: Preserve optional exact Stage1 x64 selected PCO
+        if: ${{ !cancelled() && steps.stage1_pco_inputs.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: stage1-pco-inputs-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            build/stage1-pco-inputs-export/class-gen.pco
+            build/stage1-pco-inputs-export/ordered-inputs.txt
+            build/stage1-pco-inputs-export/receipt.json
+
+      # Opt-in allocation census only; never a substitute for the normal Stage2 checks.
+      - name: Measure native class_gen allocation origins
+        id: stage1_alloc_census
+        if: ${{ !cancelled() && steps.stage1_pco_inputs.outcome == 'success' && github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage1-x64-function-map]') && contains(github.event.head_commit.message, '[stage1-x64-pco-inputs]') && contains(github.event.head_commit.message, '[stage1-x64-alloc-census]') }}
+        timeout-minutes: 30
+        run: uv run --frozen --no-sync python scripts/research/stage1_alloc_census.py
+
+      - name: Preserve native allocation census evidence
+        if: ${{ !cancelled() && (steps.stage1_alloc_census.outcome == 'success' || steps.stage1_alloc_census.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: stage1-alloc-census-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            build/stage1-alloc-census-export/receipt.json
+            build/stage1-alloc-census-export/report.json
+            build/stage1-alloc-census-export/allocation.raw
+
+      - name: Produce the separately bound Java GC0 ABI object
+        id: java_managed_product
+        if: ${{ !cancelled() && matrix.platform == 'linux-x86_64' && steps.stage1_bundle.outcome == 'success' && contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared') }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/java-managed-producer"
+          uv run --frozen --no-sync python scripts/run_process_tree_sample.py \
+            --performance-lock --timeout 90 --max-tree-rss-bytes 1073741824 \
+            --cwd "$GITHUB_WORKSPACE" --result "$RUNNER_TEMP/java-managed-producer/result.json" \
+            --samples "$RUNNER_TEMP/java-managed-producer/samples.tsv" \
+            --stdout "$RUNNER_TEMP/java-managed-producer/target.stdout" \
+            --stderr "$RUNNER_TEMP/java-managed-producer/target.stderr" \
+            -- .venv/bin/python -m scripts.ci_validation_java_managed \
+            --stage1 build/stage1-native-export --output "$RUNNER_TEMP/java-managed-input"
+      - name: Preserve the optional Java GC0 object and its binding
+        if: ${{ !cancelled() && steps.java_managed_product.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/java-managed-input/py_shared_managed.o
+            ${{ runner.temp }}/java-managed-input/py_shared_managed.o.provenance.json
+            ${{ runner.temp }}/java-managed-input/managed-input.json
+
+      # One integration budget shared with the remaining tests. Same-run
       # immutable Stage1 bytes are admitted in place; no native provisioning.
-      - name: Stage2 to Stage3 / five original bootstrap owners
+      - name: Stage2 to Stage3 / single collector bootstrap owner
         id: bootstrap_owner
-        if: ${{ !cancelled() && steps.stage1_export.outcome == 'success' && !inputs.full_chain && inputs.pytest_selection != 'not integration' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage1_export.outcome == 'success' && !inputs.full_chain && inputs.pytest_selection != 'not integration' }}
+        env:
+          PCC_PROFILE_COORDINATOR_MEMORY: "1"
+          # Only this original native Stage2 owner, never a second compile.
+          PCC_BOOTSTRAP_STAGE2_WORKER_CPU_PC: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && steps.stage1_function_map.outcome == 'success' && contains(github.event.head_commit.message, '[stage2-x64-worker-pc-backend]') && !contains(github.event.head_commit.message, '[stage2-x64-worker-pc]') && 'backend' || (github.event_name == 'push' && matrix.platform == 'linux-x86_64' && steps.stage1_function_map.outcome == 'success' && contains(github.event.head_commit.message, '[stage2-x64-worker-pc]') && !contains(github.event.head_commit.message, '[stage2-x64-worker-pc-backend]') && '1' || '0') }}
+          # One explicit checkpoint, existing Stage2 owner only.
+          PCC_PROFILE_WORKER_GC: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage2-gc-detail]') && '1' || '0' }}
+          PCC_PROFILE_WORKER_GC_DETAIL: ${{ github.event_name == 'push' && matrix.platform == 'linux-x86_64' && contains(github.event.head_commit.message, '[stage2-gc-detail]') && '1' || '0' }}
         run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker integration --partition bootstrap --in-place --platform ${{ matrix.platform }} --bundle build/stage1-native-export --out build/bootstrap-owner
 
       - name: Preserve platform-local bootstrap owner and consumed budget
-        if: ${{ !cancelled() && (steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && (steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure') }}
         uses: actions/upload-artifact@v6
         with:
           name: bootstrap-owner-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -1101,17 +1832,32 @@ jobs:
           if-no-files-found: error
           path: build/bootstrap-owner
 
+      - name: Validate optional original Stage2 ASM worker CPU PCs
+        id: stage2_worker_cpu_pc
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && github.event_name == 'push' && matrix.platform == 'linux-x86_64' && steps.stage1_function_map.outcome == 'success' && ((contains(github.event.head_commit.message, '[stage2-x64-worker-pc]') && !contains(github.event.head_commit.message, '[stage2-x64-worker-pc-backend]')) || (contains(github.event.head_commit.message, '[stage2-x64-worker-pc-backend]') && !contains(github.event.head_commit.message, '[stage2-x64-worker-pc]'))) && (steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure') }}
+        timeout-minutes: 2
+        run: uv run --frozen --no-sync python scripts/ci_stage2_worker_cpu_asm.py --optional-ci
+
+      - name: Preserve optional original Stage2 ASM worker CPU PCs
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage2_worker_cpu_pc.outcome == 'success' && steps.stage2_worker_cpu_pc.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: stage2-worker-pc-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: build/stage2-worker-pc-export
+
       - name: Verify the compiled sibling platform machine provider
         id: machine_provider
-        if: ${{ !cancelled() && steps.platform_runtime.outputs.ready == 'true' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.platform_runtime.outputs.ready == 'true' }}
         env:
           PCC_RUNTIME_ARCHIVE: ${{ steps.platform_runtime.outputs.archive }}
           PCC_TEST_NO_NATIVE_PROVISIONING: "1"
         run: uv run --frozen --no-sync python -m pytest -x -q --junitxml=build/worker-prior-gate/platform-machine-provider.xml tests/python/test_platform_machine_provider.py
 
-      - name: Verify GC4 relocation with one mutator in the admitted threaded runtime
-        id: gc4_relocation
-        if: ${{ !cancelled() && startsWith(matrix.platform, 'linux-') && steps.platform_runtime.outputs.ready == 'true' }}
+      - name: Verify collector cross-thread finalization in the admitted runtime
+        id: collector_finalization
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && startsWith(matrix.platform, 'linux-') && steps.platform_runtime.outputs.ready == 'true' }}
         timeout-minutes: 6
         shell: uv run --frozen --no-sync python {0}
         env:
@@ -1133,9 +1879,8 @@ jobs:
           # the verified threaded/atomic archive; do not rebuild or substitute it.
           # This is host-pcc0 C emission, not a native-pcc1 compiler result.
           run_pytest(
-              Path("build/worker-prior-gate"), "gc4-single-mutator-relocation",
-              ["tests/python/test_gc_relocation_sweep_verdict.py::"
-               "test_relocation_copy_clears_stale_sweep_verdict_backend4_single_mutator"],
+              Path("build/worker-prior-gate"), "collector-cross-thread-finalization",
+              ["tests/python/test_gc0_cross_thread_last_drop.py::test_gc0_cross_thread_last_drop_native[pcc0]"],
               os.environ.copy(), integration=True, timeout=300,
           )
 
@@ -1143,7 +1888,7 @@ jobs:
         id: native_objects
         # A terminal Stage1 attempt is enough to reuse its admitted runtime.
         # Missing admission is a hard failure in this separate pcc0 gate.
-        if: ${{ !cancelled() && (steps.platform_qualification.outcome == 'success' || steps.platform_qualification.outcome == 'failure') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && (steps.platform_qualification.outcome == 'success' || steps.platform_qualification.outcome == 'failure') }}
         timeout-minutes: 6
         env:
           PCC_RUNTIME_ARCHIVE: ${{ steps.platform_runtime.outputs.archive }}
@@ -1159,7 +1904,7 @@ jobs:
         id: native_ordering
         # This is host-pcc0-emitted execution, not a pcc1 compiler result.
         # Admission/receipt failures remain failures; no runtime is rebuilt.
-        if: ${{ !cancelled() && (steps.platform_qualification.outcome == 'success' || steps.platform_qualification.outcome == 'failure') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && (steps.platform_qualification.outcome == 'success' || steps.platform_qualification.outcome == 'failure') }}
         timeout-minutes: 6
         env:
           PCC_RUNTIME_ARCHIVE: ${{ steps.platform_runtime.outputs.archive }}
@@ -1172,7 +1917,7 @@ jobs:
         run: uv run --frozen --no-sync python scripts/ci_native_ordering_gate.py --out-dir build/worker-prior-gate
 
       - name: Verify the new pcc1 on native prior worker shapes
-        if: ${{ !cancelled() && steps.platform_qualification.outcome == 'success' && steps.platform_runtime.outcome == 'success' && steps.stage1_export.outcome == 'success' && steps.stage1_bundle.outcome == 'success' && steps.machine_provider.outcome == 'success' && (steps.gc4_relocation.outcome == 'success' || steps.gc4_relocation.outcome == 'skipped') && steps.native_objects.outcome == 'success' && steps.native_ordering.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.platform_qualification.outcome == 'success' && steps.platform_runtime.outcome == 'success' && steps.stage1_export.outcome == 'success' && steps.stage1_bundle.outcome == 'success' && steps.machine_provider.outcome == 'success' && (steps.collector_finalization.outcome == 'success' || steps.collector_finalization.outcome == 'skipped') && steps.native_objects.outcome == 'success' && steps.native_ordering.outcome == 'success' }}
         id: native_prior
         run: uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py --out-dir build/worker-prior-gate --phase pcc1
 
@@ -1180,7 +1925,7 @@ jobs:
         id: bound_find
         # Prior retains its original budget and runs first. Its failure does
         # not suppress this separate shape qualification after Stage1 passes.
-        if: ${{ !cancelled() && steps.platform_qualification.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.platform_qualification.outcome == 'success' }}
         timeout-minutes: 6
         env:
           PCC_TEST_NO_NATIVE_PROVISIONING: "1"
@@ -1207,33 +1952,13 @@ jobs:
             build/platform-bootstrap/gc0/stage3.log
             build/platform-bootstrap/gc0/stage3.resources.jsonl
             build/platform-bootstrap/gc0/stage3.windows-job.json
-            build/platform-bootstrap/gc1/stage2.log
-            build/platform-bootstrap/gc1/stage2.resources.jsonl
-            build/platform-bootstrap/gc1/stage2.windows-job.json
-            build/platform-bootstrap/gc1/stage3.log
-            build/platform-bootstrap/gc1/stage3.resources.jsonl
-            build/platform-bootstrap/gc1/stage3.windows-job.json
-            build/platform-bootstrap/gc2/stage2.log
-            build/platform-bootstrap/gc2/stage2.resources.jsonl
-            build/platform-bootstrap/gc2/stage2.windows-job.json
-            build/platform-bootstrap/gc2/stage3.log
-            build/platform-bootstrap/gc2/stage3.resources.jsonl
-            build/platform-bootstrap/gc2/stage3.windows-job.json
-            build/platform-bootstrap/gc3/stage2.log
-            build/platform-bootstrap/gc3/stage2.resources.jsonl
-            build/platform-bootstrap/gc3/stage2.windows-job.json
-            build/platform-bootstrap/gc3/stage3.log
-            build/platform-bootstrap/gc3/stage3.resources.jsonl
-            build/platform-bootstrap/gc3/stage3.windows-job.json
-            build/platform-bootstrap/gc4/stage2.log
-            build/platform-bootstrap/gc4/stage2.resources.jsonl
-            build/platform-bootstrap/gc4/stage2.windows-job.json
-            build/platform-bootstrap/gc4/stage3.log
-            build/platform-bootstrap/gc4/stage3.resources.jsonl
-            build/platform-bootstrap/gc4/stage3.windows-job.json
+
             build/platform-qualification/**/*.log
             build/platform-qualification/**/*.json
             build/platform-qualification/**/*.jsonl
+            !build/platform-qualification/shared/pcc1.functions.jsonl
+            !build/platform-qualification/shared/pcc1.tmp.functions.jsonl
+            !build/platform-qualification/shared/stage1-pco-input-capture/**
             build/platform-qualification/gc0/stage2-export-evidence/selected.manifest
             build/platform-qualification/gc0/stage2-export-evidence/result.tsv
             build/worker-prior-gate/**/*.json
@@ -1248,19 +1973,19 @@ jobs:
       # a 10-minute budget that a Stage1 build cannot fit. GITHUB_ENV reaches
       # only later steps, so the handoff is its own step.
       - name: Hand the Stage1 pcc1 to the wheel build
-        if: ${{ !cancelled() && steps.native_prior.outcome == 'success' && steps.bound_find.outcome == 'success' && steps.qualification_evidence.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.native_prior.outcome == 'success' && steps.bound_find.outcome == 'success' && steps.qualification_evidence.outcome == 'success' }}
         id: wheel_handoff
         run: uv run --frozen --no-sync python scripts/ci_stage1_compiler.py
 
       - name: Build this machine's native wheel
-        if: ${{ !cancelled() && steps.wheel_handoff.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.wheel_handoff.outcome == 'success' }}
         id: build
         run: python -m build --wheel --no-isolation --outdir dist
 
       # The images install the wheel on the requires-python floor (3.13);
       # every other step runs the interpreter .python-version names.
       - name: Install and execute the Linux wheel inside Docker
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && startsWith(matrix.platform, 'linux-') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.build.outcome == 'success' && startsWith(matrix.platform, 'linux-') }}
         shell: bash
         run: |
           docker info --format '{{.OSType}} {{.Architecture}}'
@@ -1272,7 +1997,7 @@ jobs:
             python scripts/ci_native_wheel_gate.py dist
 
       - name: Install and execute the Windows wheel inside Docker
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'windows-x86_64' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.build.outcome == 'success' && matrix.platform == 'windows-x86_64' }}
         shell: pwsh
         run: |
           $service = Get-Service docker -ErrorAction SilentlyContinue
@@ -1285,11 +2010,12 @@ jobs:
             python scripts/ci_native_wheel_gate.py dist
 
       - name: Install wheel and execute native output on the runner
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.build.outcome == 'success' }}
         run: python scripts/ci_native_wheel_gate.py dist
 
   pcc1-package-parity:
-    if: ${{ !inputs.full_chain || inputs.pytest_selection == 'not integration' }}
+    needs: validation-plan
+    if: ${{ (needs.validation-plan.outputs.legacy == 'true' || needs.validation-plan.outputs.source_platform_native == 'true') && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: macOS arm64 native pcc1 and installed wheel
     runs-on: macos-15
     # 20 min runtime + up to 120 min Stage1 + the existing 60 min allowance
@@ -1338,9 +2064,13 @@ jobs:
       - name: Build current pcc1
         id: mac_stage1
         env:
+          PCC_PROFILE_COORDINATOR_MEMORY: "1"
           # Opt in only this Stage1 build; the bridge gate runs independently.
           PCC_HOST_INDEXED_PROCESS_SPLIT: "1"
           PCC_MACHO_LINK_PHASE_EVENTS: "1"
+          # A single ordinary tagged master checkpoint may request the existing
+          # guarded experiment. Retries, dispatches and later commits stay v3.
+          PCC_MAC_STAGE1_PRIOR_V4_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && ((((contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')) || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') || contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')))) && 'conflict') || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && 'adaptive') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]') && 'backend-only') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && '1')) || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py --out-dir build/worker-prior-gate --phase stage1
 
       - name: Export the admitted native Stage1 identity
@@ -1361,15 +2091,17 @@ jobs:
             build/stage1-native-export/stage1-native.tar.gz
             build/stage1-native-export/manifest.json
 
-      # One integration budget, not 1800 seconds per collector. Same-run
+      # One integration budget shared with the remaining tests. Same-run
       # immutable Stage1 bytes are admitted in place; no native provisioning.
-      - name: Stage2 to Stage3 / five original bootstrap owners
+      - name: Stage2 to Stage3 / single collector bootstrap owner
         id: bootstrap_owner
-        if: ${{ !cancelled() && steps.stage1_export.outcome == 'success' && (inputs.full_chain || inputs.pytest_selection != 'not integration') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage1_export.outcome == 'success' && (inputs.full_chain || inputs.pytest_selection != 'not integration') }}
+        env:
+          PCC_PROFILE_COORDINATOR_MEMORY: "1"
         run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker integration --partition bootstrap --in-place --platform macos-arm64 --bundle build/stage1-native-export --out build/bootstrap-owner
 
       - name: Preserve platform-local bootstrap owner and consumed budget
-        if: ${{ !cancelled() && (steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure') }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && (steps.bootstrap_owner.outcome == 'success' || steps.bootstrap_owner.outcome == 'failure') }}
         uses: actions/upload-artifact@v6
         with:
           name: bootstrap-owner-macos-arm64-${{ github.sha }}-${{ github.run_attempt }}
@@ -1378,7 +2110,7 @@ jobs:
           path: build/bootstrap-owner
 
       - name: Verify the new pcc1 on native prior worker shapes
-        if: ${{ !cancelled() && steps.mac_stage1.outcome == 'success' && steps.stage1_export.outcome == 'success' && steps.stage1_bundle.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.mac_stage1.outcome == 'success' && steps.stage1_export.outcome == 'success' && steps.stage1_bundle.outcome == 'success' }}
         id: native_prior
         run: uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py --out-dir build/worker-prior-gate --phase pcc1
 
@@ -1386,7 +2118,7 @@ jobs:
         id: bound_find
         # Prior retains its original budget and runs first. Its failure does
         # not suppress this separate shape qualification after Stage1 passes.
-        if: ${{ !cancelled() && steps.mac_stage1.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.mac_stage1.outcome == 'success' }}
         timeout-minutes: 6
         env:
           PCC_TEST_NO_NATIVE_PROVISIONING: "1"
@@ -1414,30 +2146,7 @@ jobs:
             build/bootstrap-pytest-self/profile/stage3.process.stdout
             build/bootstrap-pytest-self/profile/stage3.process.stderr
             build/bootstrap-pytest-self/profile/stage3.process.samples.tsv
-            build/bootstrap-pytest-self-gc1/profile/stage2.process.stdout
-            build/bootstrap-pytest-self-gc1/profile/stage2.process.stderr
-            build/bootstrap-pytest-self-gc1/profile/stage2.process.samples.tsv
-            build/bootstrap-pytest-self-gc1/profile/stage3.process.stdout
-            build/bootstrap-pytest-self-gc1/profile/stage3.process.stderr
-            build/bootstrap-pytest-self-gc1/profile/stage3.process.samples.tsv
-            build/bootstrap-pytest-self-gc2/profile/stage2.process.stdout
-            build/bootstrap-pytest-self-gc2/profile/stage2.process.stderr
-            build/bootstrap-pytest-self-gc2/profile/stage2.process.samples.tsv
-            build/bootstrap-pytest-self-gc2/profile/stage3.process.stdout
-            build/bootstrap-pytest-self-gc2/profile/stage3.process.stderr
-            build/bootstrap-pytest-self-gc2/profile/stage3.process.samples.tsv
-            build/bootstrap-pytest-self-gc3/profile/stage2.process.stdout
-            build/bootstrap-pytest-self-gc3/profile/stage2.process.stderr
-            build/bootstrap-pytest-self-gc3/profile/stage2.process.samples.tsv
-            build/bootstrap-pytest-self-gc3/profile/stage3.process.stdout
-            build/bootstrap-pytest-self-gc3/profile/stage3.process.stderr
-            build/bootstrap-pytest-self-gc3/profile/stage3.process.samples.tsv
-            build/bootstrap-pytest-self-gc4/profile/stage2.process.stdout
-            build/bootstrap-pytest-self-gc4/profile/stage2.process.stderr
-            build/bootstrap-pytest-self-gc4/profile/stage2.process.samples.tsv
-            build/bootstrap-pytest-self-gc4/profile/stage3.process.stdout
-            build/bootstrap-pytest-self-gc4/profile/stage3.process.stderr
-            build/bootstrap-pytest-self-gc4/profile/stage3.process.samples.tsv
+
             build/bootstrap/stage*.process.*/result.json
             build/bootstrap/stage*.process.*/samples.tsv
             build/bootstrap/stage*.process.*/target.stdout
@@ -1454,14 +2163,18 @@ jobs:
             build/worker-prior-gate/**/*.xml
 
       - name: Build, install, and execute the native wheel
-        if: ${{ !cancelled() && steps.native_prior.outcome == 'success' && steps.bound_find.outcome == 'success' && steps.qualification_evidence.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.native_prior.outcome == 'success' && steps.bound_find.outcome == 'success' && steps.qualification_evidence.outcome == 'success' }}
         id: native_wheel
+        env:
+          # Reuse only the same archive already qualified by Stage1 and the
+          # native prior/find gates; the wheel validates it again.
+          PCC_BUILD_RUNTIME_ARCHIVE: "${{ github.workspace }}/build/worker-prior-gate/runtime/libpy_runtime_pcc_py.a"
         run: |
           env -u LC_ALL uv run pytest -x -n0 -vv --tb=short -m integration \
             tests/integration/test_uv_pcc_project_environment.py::test_uv_installed_pcc_and_pcc1_share_private_overlay
 
       - name: Run pcc1 package parity hard gate
-        if: ${{ !cancelled() && steps.native_wheel.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.native_wheel.outcome == 'success' }}
         run: |
           env -u LC_ALL uv run pytest -x -q -n0 \
             tests/python/test_package_pcc1_parity_gate.py \
@@ -1476,7 +2189,6 @@ jobs:
             tests/python/test_package_wheel_repo.py \
             tests/python/test_package_build_plan.py \
             tests/python/test_package_array_core.py
-
 
   pytest-markers:
     name: Complete pytest / ${{ matrix.platform.id }} / ${{ matrix.marker }}
@@ -1586,3 +2298,296 @@ jobs:
             build/pytest-markers/**/junit.xml
             build/pytest-markers/**/inventory-*.json
             build/pytest-markers/**/configuration.json
+            build/pytest-markers/**/weakset-owners/**
+
+  cpp17:
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.cpp_platform == 'true' }}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64 owned ELF and Clang++ reference
+            runner: ubuntu-24.04
+            system: Linux
+            machine: x86_64
+            # The mandatory C++17 gate includes accepted DRs such as CWG2394.
+            # G++13 rejects that valid input; keep its separate observation,
+            # but use one qualified normative compiler for the entire suite.
+            oracle: clang++-18
+            diagnostic_oracle: g++
+          - name: macOS arm64 owned Mach-O and Clang++ reference
+            runner: macos-15
+            system: Darwin
+            machine: arm64
+            oracle: clang++
+            diagnostic_oracle: ""
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      EXPECTED_SYSTEM: ${{ matrix.system }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+      REFERENCE_DRIVER: ${{ matrix.oracle }}
+      REFERENCE_DIAGNOSTIC_DRIVER: ${{ matrix.diagnostic_oracle }}
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PYTEST_ADDOPTS: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Require exact dispatch revision and actual runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(uname -s)" = "$EXPECTED_SYSTEM"
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            pcc
+            scripts
+            tests/cpp
+            tests/c
+            utils
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen host test dependencies only
+        run: uv sync --frozen --dev --no-install-project
+      - name: Bind source, compiler identity, and unchanged pytest policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          OUT="$RUNNER_TEMP/cpp17-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$OUT"
+          echo "CPP17_OUT=$OUT" >> "$GITHUB_ENV"
+          ORACLE="$(command -v "$REFERENCE_DRIVER")"
+          test -n "$ORACLE"
+          echo "PCC_CPP_ORACLE=$ORACLE" >> "$GITHUB_ENV"
+          export ORACLE OUT
+          uv run --offline --no-sync python - <<'PY'
+          import hashlib, json, os, pathlib, platform, shlex, subprocess, tomllib
+          options = shlex.split(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['tool']['pytest']['ini_options']['addopts'])
+          assert options == ['-n', '6', '--dist=loadgroup', '-m', 'not integration'], options
+          compiler = pathlib.Path(os.environ['ORACLE'])
+          # Keep the clang++ invocation spelling; resolving it to clang changes
+          # driver/link semantics. The resolved path is identity evidence only.
+          receipt = dict(source_sha=os.environ['EXPECTED_SHA'], system=platform.system(),
+                         machine=platform.machine(), python=platform.python_version(),
+                         compiler_invocation=str(compiler), compiler_resolved=str(compiler.resolve()),
+                         compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                         xdist_workers=6, dist='loadgroup', timeout_s=90, tree_rss_bytes=1073741824,
+                         claims=['host-ordinary', 'cross-object', 'host-owned-native-emission', 'external-reference'],
+                         native_pcc1=False)
+          for option, key in [('--version', 'version'), ('-dumpmachine', 'target')]:
+              result = subprocess.run([str(compiler), option], capture_output=True, timeout=10, check=True)
+              pathlib.Path(os.environ['OUT'], key+'.stdout.bin').write_bytes(result.stdout)
+              pathlib.Path(os.environ['OUT'], key+'.stderr.bin').write_bytes(result.stderr)
+              receipt[key] = result.stdout.decode('utf-8', 'replace')
+          expected_prefix = 'arm64-apple-' if platform.system() == 'Darwin' else 'x86_64-'
+          assert receipt['target'].strip().startswith(expected_prefix), receipt['target']
+          pathlib.Path(os.environ['OUT'], 'identity.json').write_text(json.dumps(receipt, indent=2))
+          PY
+      - name: Host ordinary contracts (not native execution)
+        shell: bash
+        run: |
+          uv run --offline --no-sync python scripts/run_process_tree_sample.py \
+            --timeout 90 --auto-tree-rss-ceiling-bytes 1073741824 --min-tree-rss-bytes 1073741824 \
+            --performance-lock --process-rss-history \
+            --darwin-preflight-reserve-bytes 536870912 \
+            --result "$CPP17_OUT/ordinary.json" --samples "$CPP17_OUT/ordinary.samples.jsonl" \
+            --stdout "$CPP17_OUT/ordinary.stdout" --stderr "$CPP17_OUT/ordinary.stderr" -- \
+            uv run --offline --no-sync python -m pytest -x -vv --tb=short -m 'not integration' \
+            --basetemp "$CPP17_OUT/ordinary-tmp" --junitxml "$CPP17_OUT/ordinary.xml" \
+            tests/cpp/test_cpp_class_model.py tests/cpp/test_cpp_class_semantics.py \
+            tests/cpp/test_cpp_initializers.py tests/cpp/test_cpp_aggregate_initialization.py \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_rejects_unknown_target_before_emission \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_rejects_observer_symbol_injection \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_timeout_keeps_partial_observation
+      - name: Both-target cross objects (not loaded or executed)
+        shell: bash
+        run: |
+          uv run --offline --no-sync python scripts/run_process_tree_sample.py \
+            --timeout 90 --auto-tree-rss-ceiling-bytes 1073741824 --min-tree-rss-bytes 1073741824 \
+            --performance-lock --process-rss-history \
+            --darwin-preflight-reserve-bytes 536870912 \
+            --result "$CPP17_OUT/cross.json" --samples "$CPP17_OUT/cross.samples.jsonl" \
+            --stdout "$CPP17_OUT/cross.stdout" --stderr "$CPP17_OUT/cross.stderr" -- \
+            uv run --offline --no-sync python -m pytest -x -vv --tb=short -m 'not integration' \
+            --basetemp "$CPP17_OUT/cross-tmp" --junitxml "$CPP17_OUT/cross.xml" \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_cross_objects
+      - name: Real target execution of host-PCC owned artifacts (not pcc1)
+        shell: bash
+        run: |
+          uv run --offline --no-sync python scripts/run_process_tree_sample.py \
+            --timeout 90 --auto-tree-rss-ceiling-bytes 1073741824 --min-tree-rss-bytes 1073741824 \
+            --performance-lock --process-rss-history \
+            --darwin-preflight-reserve-bytes 536870912 \
+            --result "$CPP17_OUT/native.json" --samples "$CPP17_OUT/native.samples.jsonl" \
+            --stdout "$CPP17_OUT/native.stdout" --stderr "$CPP17_OUT/native.stderr" -- \
+            uv run --offline --no-sync python -m pytest -x -vv --tb=short -m integration \
+            --basetemp "$CPP17_OUT/native-tmp" --junitxml "$CPP17_OUT/native.xml" \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_owned_native_execution
+      - name: Qualified external C++17 reference (every original input)
+        shell: bash
+        run: |
+          uv run --offline --no-sync python scripts/run_process_tree_sample.py \
+            --timeout 90 --auto-tree-rss-ceiling-bytes 1073741824 --min-tree-rss-bytes 1073741824 \
+            --performance-lock --process-rss-history \
+            --darwin-preflight-reserve-bytes 536870912 \
+            --result "$CPP17_OUT/reference.json" --samples "$CPP17_OUT/reference.samples.jsonl" \
+            --stdout "$CPP17_OUT/reference.stdout" --stderr "$CPP17_OUT/reference.stderr" -- \
+            uv run --offline --no-sync python scripts/ci_validation_cpp_reference.py \
+            --compiler "$PCC_CPP_ORACLE" --identity "$CPP17_OUT/identity.json" \
+            --out "$CPP17_OUT/reference-capability" --diagnostic-driver "$REFERENCE_DIAGNOSTIC_DRIVER" -- \
+            uv run --offline --no-sync python -m pytest -x --maxfail=0 -vv --tb=short -m integration \
+            --basetemp "$CPP17_OUT/reference-tmp" --junitxml "$CPP17_OUT/reference.xml" \
+            tests/cpp/test_cpp_platform_execution.py::test_cpp_platform_explicit_cpp17_reference
+      - name: Recheck unchanged source after all terminal outcomes
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          uv run --offline --no-sync python - <<'PY'
+          import hashlib, json, os, pathlib
+          out = pathlib.Path(os.environ['CPP17_OUT'])
+          receipt = json.loads((out / 'identity.json').read_text())
+          compiler = pathlib.Path(os.environ['PCC_CPP_ORACLE'])
+          actual = dict(compiler_invocation=str(compiler), compiler_resolved=str(compiler.resolve()),
+                        compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest())
+          (out / 'compiler-post.json').write_text(json.dumps(actual, indent=2))
+          assert all(receipt[key] == value for key, value in actual.items()), (receipt, actual)
+          PY
+      - name: Retain raw receipts and all partial outputs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cpp17-${{ matrix.system }}-${{ matrix.machine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/cpp17-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+
+  pcc-ab-qualification:
+    name: Check explicit A/B source selectors and original owner prerequisites
+    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, cpp17]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Bind exact requested sources without accepting caller qualification claims
+        env:
+          PCC_AB_NEEDS: ${{ toJSON(needs) }}
+        run: python scripts/ci_pcc_ab_gate.py --write-request "$RUNNER_TEMP/pcc-ab-request.json"
+      - name: Retain selected source request or prerequisite failure
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pcc-ab-request-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: ${{ runner.temp }}/pcc-ab-request*.json
+
+  pcc-compile-ab:
+    name: Bounded qualified compile and full-stage A/B
+    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, cpp17, pcc-ab-qualification]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab && needs.pcc-ab-qualification.result == 'success' }}
+    runs-on: macos-15
+    # Identical 200-minute ceiling; one absolute deadline includes setup,
+    # authenticated source/receipt preparation, both strict builds and all pairs.
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PCC_BUILD_BACKEND: self
+      PCC_RUNTIME_CC: pcc
+      PCC_RUNTIME_HIGH: py
+    steps:
+      - name: Fix the campaign deadline before any preparation
+        shell: python {0}
+        run: |
+          import os, time
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              # Five minutes remain for terminal metadata/artifact retention.
+              output.write('PCC_CI_AB_DEADLINE_EPOCH=' + str(int(time.time()) + 11700) + '\n')
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - name: Install frozen dependencies without a project build hook
+        run: uv sync --frozen --dev --no-install-project
+      - name: Install locked dev dependencies in the resolved campaign Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETUP_PYTHON="$(python -I -c 'from pathlib import Path; import sys; print(Path(sys.executable).resolve())')"
+          CAMPAIGN_PYTHON="$(uv run --frozen --no-sync python -I -c 'from pathlib import Path; import sys; print(Path(sys.executable).resolve())')"
+          test "$CAMPAIGN_PYTHON" = "$SETUP_PYTHON"
+          REQUIREMENTS="$RUNNER_TEMP/pcc-ab-dev-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
+          uv export --frozen --only-group dev --no-emit-project --format requirements.txt --output-file "$REQUIREMENTS"
+          uv pip install --python "$CAMPAIGN_PYTHON" --require-hashes --only-binary :all: --reinstall --no-deps --no-python-downloads --requirements "$REQUIREMENTS"
+      - name: Download only this attempt's selected request
+        uses: actions/download-artifact@v7
+        with:
+          name: pcc-ab-request-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pcc-ab-request
+      - name: Qualify both real sources and run bounded compile and full-stage pairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod a-w "$RUNNER_TEMP/pcc-ab-request/pcc-ab-request.json"
+          uv run --frozen --no-sync python scripts/run_pcc_ci_ab.py \
+            --campaign-request "$RUNNER_TEMP/pcc-ab-request/pcc-ab-request.json" \
+            --output-dir "$RUNNER_TEMP/pcc-ci-ab-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --job-deadline-epoch "$PCC_CI_AB_DEADLINE_EPOCH"
+      - name: Record the job outcome even when qualification or setup failed
+        if: always()
+        shell: python {0}
+        env:
+          PCC_AB_JOB_STATUS: ${{ job.status }}
+        run: |
+          import json, os, pathlib
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / ('pcc-ci-ab-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+          out.mkdir(parents=True, exist_ok=True)
+          (out / 'job-outcome.json').write_text(json.dumps({
+              'repository': os.environ['GITHUB_REPOSITORY'], 'sha': os.environ['GITHUB_SHA'],
+              'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'job_status': os.environ['PCC_AB_JOB_STATUS'],
+              'deadline_epoch': os.environ.get('PCC_CI_AB_DEADLINE_EPOCH'),
+              'stage2_le_stage1': 'UNPROVEN: require guarded matched full-stage completion receipt',
+              'claim': 'Job status is not a performance acceptance receipt',
+          }, sort_keys=True, indent=2) + '\n')
+      - name: Preserve all partial campaign receipts and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pcc-compile-ab-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/pcc-ci-ab-${{ github.run_id }}-${{ github.run_attempt }}/

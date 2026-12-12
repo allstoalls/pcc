@@ -68,10 +68,10 @@ main()
     assert reference.returncode == 0, reference.stderr
     output = tmp_path / "warning_identity"
     compile_python(
-        str(source), str(output), backend="self", libpython_mode="off",
+        str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
             capture_output=True, text=True, timeout=15,
@@ -227,7 +227,7 @@ def test_class_base_exception_lookup_uses_shared_tags():
 def test_memory_error_runtime_tables_match_header_and_pcc_python():
     c_header = _read("pcc/runtime/include/py_runtime.h")
     py_substrate = _read("pcc/runtime/py/py_substrate.py")
-    py_gc = _read("pcc/runtime/py/freestanding_gc_mapped_roots.py")
+    exc_table = _read("pcc/runtime/py/py_exc_table.py")
 
     assert "PY_EXC_MEMORYERROR       = 19" in c_header
     assert "PY_EXC_IMPORTERROR       = 20" in c_header
@@ -244,5 +244,6 @@ def test_memory_error_runtime_tables_match_header_and_pcc_python():
     assert all(-1 <= parent < count for parent in py_parents)
     assert f'define_global_null_ptr_array("py_exc_classes", {count})' in py_substrate
     assert f"def py_subs_exc_n_builtin() -> int:\n    return {count}" in py_substrate
-    assert "def pcc_gc_visit_builtin_exception_cache_slots" in py_gc
-    assert f"pcc_gc_visit_mapped_root_slots(\n        {count}," in py_gc
+    publication = exc_table.split("def _exc_cache_publish(", 1)[1].split("\ndef ", 1)[0]
+    assert "PY_FLAG_IMMORTAL" in publication
+    assert 'global_addr("py_exc_classes"), tag * C_POINTER_SIZE' in publication

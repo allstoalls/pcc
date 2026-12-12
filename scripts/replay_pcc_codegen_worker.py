@@ -7,12 +7,17 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import subprocess
+import time
 from pathlib import Path
 import sys
 
 
 MANIFEST_SCHEMA = "pcc.frontends.python.codegen_worker.v4"
 REPLAY_SCHEMA = "pcc.codegen-worker-replay.v1"
+TIMING_SCHEMA = "pcc.codegen-worker-timing.v1"
+CONTEXT_SCHEMA = "pcc.codegen-worker-context.v1"
 
 
 class ReplayError(RuntimeError):
@@ -144,13 +149,26 @@ def prepare_replay(
         # -m would otherwise prepend cwd and load the editable checkout ahead
         # of the requested frozen PYTHONPATH root, making both arms identical.
         compiler_prefix.extend(["-P", "-m", "pcc"])
-    command = [
-        "/usr/bin/time",
-        "-lp",
+    worker_command = [
         *compiler_prefix,
         "--pcc-python-multi-codegen-worker",
         str(replay_manifest),
     ]
+    # Darwin's system time reports byte RSS with -l. Linux may have GNU time
+    # (which does not accept -l) or no time executable at all. A fresh host
+    # wrapper waits for exactly the launched worker; the external process-tree
+    # guard remains the independent timeout, tree-RSS and lock owner.
+    timing_receipt = ""
+    if sys.platform.startswith("linux"):
+        timing_owner = "linux-wait4"
+        timing_receipt = str(output_dir / "timing.json")
+        command = [
+            sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+            "--_linux-time", timing_receipt, "--", *worker_command,
+        ]
+    else:
+        timing_owner = "darwin-system-time" if sys.platform == "darwin" else "system-time"
+        command = ["/usr/bin/time", "-lp", *worker_command]
     replay_receipt = {
         "schema": REPLAY_SCHEMA,
         "compiler": str(compiler),
@@ -169,6 +187,9 @@ def prepare_replay(
         "result": str(result_path),
         "artifact_dir": str(artifact_dir),
         "command": command,
+        "worker_command": worker_command,
+        "timing_owner": timing_owner,
+        "timing_receipt": timing_receipt,
         "effective_worker_environment": {
             key: environment.get(key, "") for key in (
                 "PCC_PYTHON_IR_PASSES",
@@ -191,6 +212,202 @@ def prepare_replay(
     return command, environment
 
 
+
+class _ContextCaptured(BaseException):
+    """Exit the diagnostic coordinator before it launches any codegen worker."""
+
+
+def capture_host_context(
+    *, host_source_root: Path, entry: Path, modules: list[str],
+    output_dir: Path, jobs: int,
+) -> dict:
+    """Capture real host export/AST context for selected singleton workers.
+
+    This is a source-context diagnostic, not a Stage1 build or a native
+    compiler qualification. Run in a fresh CPython coordinator, under the
+    existing process-tree guard, and stop at the first original codegen
+    manifest. No codegen worker, linker, or runtime build is requested.
+    """
+    if not modules or len(set(modules)) != len(modules) or any(not m for m in modules):
+        raise ReplayError("capture requires distinct nonempty module names")
+    if not 1 <= jobs <= 6:
+        raise ReplayError("capture jobs must be between one and six")
+    if sys.implementation.name != "cpython":
+        raise ReplayError("source-context capture requires host CPython")
+    root = host_source_root.resolve(strict=True)
+    entry = entry.resolve(strict=True)
+    out = output_dir.absolute()
+    if os.path.lexists(out):
+        raise ReplayError("refusing existing capture output: " + str(out))
+    if not (root / "pcc" / "__main__.py").is_file() or not entry.is_file():
+        raise ReplayError("capture requires a PCC source root and a source entry")
+    loaded = sys.modules.get("pcc")
+    if loaded is not None and Path(loaded.__file__).resolve().parent != root / "pcc":
+        raise ReplayError("a different PCC source root is already imported")
+
+    # Canonical direct-indexed source route; no cached object, staged
+    # checkpoint, native deferred plan, or two-module host batch.
+    capture_env = {
+        "PYTHONPATH": str(root),
+        "PCC_SOURCE_ROOT": str(root),
+        "PCC_REPO_ROOT": str(root),
+        "PCC_PY_FRONTEND_JOBS": str(jobs),
+        "PCC_SELF_BACKEND_JOBS": str(jobs),
+        "PCC_PY_FRONTEND_AST_WIRE": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
+        "PCC_DIRECT_INDEXED_NATIVE_OBJECT": "0",
+        "PCC_DIRECT_INDEXED_SIDECAR": "0",
+        "PCC_HOST_CODEGEN_BATCH": "",
+        "PCC_HOST_INDEXED_PROCESS_SPLIT": "",
+        "PCC_INDEXED_HANDOFF_REQUEST": "",
+        "PCC_STAGE1_CHECKPOINT_DIR": "",
+        "PCC_DEFER_FRONTEND_CODEGEN_PLAN": "",
+        "PCC_DEFER_FRONTEND_OUTPUT": "",
+        "PCC_DEFER_SELF_LINK_PLAN": "",
+        "PCC_PY_FRONTEND_IN_PROCESS_CODEGEN": "0",
+        "PCC_TEST_NO_NATIVE_PROVISIONING": "1",
+    }
+    # Preserve selected pass/runtime configuration (not arbitrary environment
+    # variables or secrets) so prepare_replay can reproduce the worker route.
+    for name in ("PCC_PYTHON_IR_PASSES", "PCC_RUNTIME_HIGH", "PCC_RUNTIME_CC"):
+        # An unset option means its default, not the replay caller's setting.
+        capture_env[name] = os.environ.get(name, "")
+    previous_env = {key: os.environ.get(key) for key in capture_env}
+    previous_path = sys.path[:]
+    previous_cwd = Path.cwd()
+    out.mkdir(parents=True)
+    os.environ.update(capture_env)
+    sys.path.insert(0, str(root))
+    try:
+        # The child coordinator uses python -m pcc, so cwd is also part of
+        # its import identity. Select the explicit source root for both.
+        os.chdir(root)
+        from pcc.frontends.python import pipeline
+        from pcc.driver.bootstrap_cache_identity import bootstrap_source_sha256
+
+        original = pipeline._write_python_frontend_worker_manifest
+        receipt: dict = {}
+
+        def capture_manifest(path, result_path, ir_dir, exports_path, ast_dir,
+                             src_paths, module_names, assigned_indices, **kwargs):
+            if kwargs.get("job_kind", "codegen") != "codegen":
+                return original(path, result_path, ir_dir, exports_path, ast_dir,
+                                src_paths, module_names, assigned_indices, **kwargs)
+            if any(module not in module_names for module in modules):
+                missing = [module for module in modules if module not in module_names]
+                raise ReplayError("capture modules not in the source closure: "
+                                  + ", ".join(missing))
+            if not exports_path or not ast_dir:
+                raise ReplayError("capture requires published shared exports and ASTs")
+            exports = out / "native_exports.json"
+            shutil.copy2(exports_path, exports)
+            # If the indexed wire uses adjacent sidecars, retain their exact
+            # names with the wire. Only regular sibling files are copied.
+            original_exports = Path(exports_path)
+            for sibling in original_exports.parent.glob(original_exports.name + "*"):
+                if sibling.is_file() and sibling.name != original_exports.name:
+                    shutil.copy2(sibling, out / sibling.name)
+            ast_root = out / "ast"
+            artifacts = out / "artifacts"
+            ast_root.mkdir()
+            artifacts.mkdir()
+            manifests = []
+            for module in modules:
+                index = module_names.index(module)
+                source_ast = Path(ast_dir) / ("module_" + str(index) + ".json")
+                selected_ast = ast_root / source_ast.name
+                shutil.copy2(source_ast, selected_ast)
+                manifest = out / ("module_" + str(index) + ".manifest")
+                result = out / ("module_" + str(index) + ".tsv")
+                original(str(manifest), str(result), str(artifacts), str(exports),
+                         str(ast_root), src_paths, module_names, [index], **kwargs)
+                manifests.append({
+                    "module": module, "index": index,
+                    "manifest": str(manifest), "sha256": _sha256(manifest),
+                    "result": str(result), "ast": str(selected_ast),
+                    "ast_sha256": _sha256(selected_ast),
+                    "source_sha256": _sha256(Path(src_paths[index])),
+                })
+            receipt.update({
+                "schema": CONTEXT_SCHEMA,
+                "execution_owner": "host-cpython",
+                "claim": "source context only; no Stage1 or native qualification",
+                "codegen_workers_executed": 0,
+                "host_source_root": str(root),
+                "source_sha256": bootstrap_source_sha256(root),
+                "entry": str(entry), "entry_sha256": _sha256(entry),
+                "module_count": len(module_names),
+                "exports": str(exports), "exports_sha256": _sha256(exports),
+                "manifests": manifests,
+                "environment": capture_env,
+            })
+            raise _ContextCaptured()
+
+        pipeline._write_python_frontend_worker_manifest = capture_manifest
+        try:
+            # Use the same closed-world discovery and uncached coordinator as
+            # compile_python_multi. Never call its outer compile/link driver:
+            # an unavailable worker route must fail, not fall back to serial
+            # codegen or trigger an unrelated runtime build.
+            src_paths, module_names, recursive_stdlib = (
+                pipeline._prepare_single_source_compile_closure(
+                    str(entry), pipeline._module_name_from_src(str(entry)),
+                    emit_llvm_only=False, ir_scaffold_mode="on",
+                    recursive_stdlib=False, python_library=False,
+                )
+            )
+            entry_module = module_names[0]
+            src_paths, module_names = pipeline._prepare_multi_source_compile_closure(
+                src_paths, module_names, recursive_stdlib=recursive_stdlib,
+                ir_scaffold_mode="on",
+            )
+            pipeline._validate_package_site_native_abi(src_paths)
+            if any(module not in module_names for module in modules):
+                raise ReplayError("capture modules not in the source closure")
+            sibling_inits = pipeline._order_module_inits(
+                src_paths, module_names, entry_module,
+            )
+            pipeline._release_selfhost_coordinator_lexical_caches(
+                src_paths, module_names, entry_module, "on", "self", False, None,
+            )
+            pipeline._compile_python_multi_codegen_parallel_uncached(
+                src_paths, module_names, jobs=jobs, entry_module=entry_module,
+                sibling_inits=sibling_inits, ir_scaffold_mode="on", verbose=False,
+            )
+        except _ContextCaptured:
+            pass
+        finally:
+            pipeline._write_python_frontend_worker_manifest = original
+        if not receipt or (out / "unbuilt").exists():
+            raise ReplayError("source capture did not reach a codegen manifest")
+        with (out / "capture.json").open("x", encoding="utf-8") as stream:
+            json.dump(receipt, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+        return receipt
+    finally:
+        os.chdir(previous_cwd)
+        sys.path[:] = previous_path
+        for key, value in previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _capture_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=capture_host_context.__doc__)
+    parser.add_argument("--host-source-root", required=True, type=Path)
+    parser.add_argument("--entry", type=Path)
+    parser.add_argument("--module", action="append", required=True)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--jobs", type=int, default=2)
+    return parser
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True, type=Path)
@@ -203,8 +420,71 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _linux_time(argv: list[str]) -> int:
+    """Time one ordinary worker in its inherited supervised process group.
+
+    The receipt is separate from the worker's own stdout and stderr. wait4's
+    usage is for the immediate child and its waited descendants; maximum RSS
+    is not the synchronized aggregate RSS that the outer guard enforces.
+    """
+    if not sys.platform.startswith("linux") or not hasattr(os, "wait4"):
+        raise ReplayError("Linux wait4 timing is unavailable")
+    if len(argv) < 3 or argv[1] != "--":
+        raise ReplayError("Linux timing requires a receipt path and worker command")
+    receipt_path = Path(argv[0])
+    if not receipt_path.is_absolute() or os.path.lexists(receipt_path):
+        raise ReplayError("Linux timing requires a fresh absolute receipt path")
+    command = argv[2:]
+    started = time.monotonic_ns()
+    process = subprocess.Popen(command)
     try:
+        pid, status, usage = os.wait4(process.pid, 0)
+        finished = time.monotonic_ns()
+        if pid != process.pid:
+            raise ReplayError("wait4 did not return the launched worker")
+        process.returncode = os.waitstatus_to_exitcode(status)
+    except BaseException:
+        # Only clean up this directly owned child. The outer watchdog is
+        # responsible for any surviving descendants and its original deadline.
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        raise
+    if usage.ru_maxrss <= 0:
+        raise ReplayError("wait4 did not report a positive worker maximum RSS")
+    receipt = {
+        "schema": TIMING_SCHEMA,
+        "command": command,
+        "returncode": process.returncode,
+        "wall_s": (finished - started) / 1_000_000_000,
+        "user_s": usage.ru_utime,
+        "system_s": usage.ru_stime,
+        "cpu_s": usage.ru_utime + usage.ru_stime,
+        "cpu_scope": "wait4_child_and_waited_descendants",
+        # Linux ru_maxrss is in KiB, not bytes as on Darwin.
+        "max_rss_bytes": usage.ru_maxrss * 1024,
+        "rss_scope": "wait4_child_maximum_not_tree_aggregate",
+    }
+    with receipt_path.open("x", encoding="utf-8") as stream:
+        json.dump(receipt, stream, indent=2, sort_keys=True, allow_nan=False)
+        stream.write("\n")
+    return process.returncode if process.returncode >= 0 else 128 - process.returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if argv[:1] == ["--_linux-time"]:
+            return _linux_time(argv[1:])
+        if argv[:1] == ["--capture-context"]:
+            args = _capture_parser().parse_args(argv[1:])
+            receipt = capture_host_context(
+                host_source_root=args.host_source_root,
+                entry=args.entry or args.host_source_root / "pcc" / "__main__.py",
+                modules=args.module, output_dir=args.output_dir, jobs=args.jobs,
+            )
+            print("captured " + str(len(receipt["manifests"])) + " worker contexts")
+            return 0
         args = _parser().parse_args(argv)
         command, environment = prepare_replay(
             compiler=args.compiler,

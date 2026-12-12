@@ -16,6 +16,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 )
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -84,16 +85,31 @@ def _builtin_open_namespace_can_change(host):
 
 
 class NativeFilesLoweringMixin:
+    def _native_open_operands_admitted(self, expr: Call) -> bool:
+        """Whether open's operands take the native producer: a path and an
+        optional mode, then only encoding/errors/newline keywords."""
+        if not 1 <= len(expr.args) <= 2 or self._has_unpacked_operands(expr.args, expr.kwargs):
+            return False
+        # Preserve every option operand and its evaluation order. The runtime
+        # validates codec/error/newline support before opening the file.
+        return all(key in ("encoding", "errors", "newline") for key, _ in expr.kwargs)
+
+    def _native_open_name_call(self, expr: Call) -> bool:
+        """Whether ``open(...)`` names the unshadowed builtin with operands
+        the native producer takes, so the call yields a native file object."""
+        func = expr.func
+        if not isinstance(func, Name) or func.ident != "open":
+            return False
+        if (func.ident in self.env or func.ident in self._module_globals
+                or func.ident in self.functions):
+            return False
+        return self._native_open_operands_admitted(expr)
+
     def _emit_native_open_call(self, expr: Call, result_slot=None) -> Optional[ir.Value]:
         """Lower an unshadowed builtin open through authoritative operands."""
         func = expr.func
         if isinstance(func, Name):
-            if func.ident != "open":
-                return None
-            if (func.ident in self.env or func.ident in self._module_globals
-                    or func.ident in self.functions
-                    or func.ident in getattr(self, "_cpy_module_env", {})
-                    or func.ident in getattr(self, "_cpy_star_module_env", {})):
+            if not self._native_open_name_call(expr):
                 return None
         elif isinstance(func, Attr) and isinstance(func.obj, Name):
             if (func.name != "open"
@@ -111,11 +127,7 @@ class NativeFilesLoweringMixin:
             check_local_bound(self, func.obj)
         else:
             return None
-        if not 1 <= len(expr.args) <= 2 or self._has_unpacked_operands(expr.args, expr.kwargs):
-            return None
-        # Preserve every option operand and its evaluation order. The runtime
-        # validates codec/error/newline support before opening the file.
-        if any(key not in ("encoding", "errors", "newline") for key, _ in expr.kwargs):
+        if not self._native_open_operands_admitted(expr):
             return None
 
         previous = self._current_try_err_block()
@@ -345,7 +357,8 @@ class NativeFilesLoweringMixin:
         if not isinstance(ctx_expr, Call) or (as_expr is not None and not isinstance(as_expr, Name)):
             return False
         func = ctx_expr.func
-        if not ((isinstance(func, Name) and func.ident == "open")
+        if not ((isinstance(func, Name) and func.ident == "open"
+                 and not builtin_call_is_rebound(self, ctx_expr))
                 or (isinstance(func, Attr) and func.name == "open")):
             return False
         previous = self._current_try_err_block()

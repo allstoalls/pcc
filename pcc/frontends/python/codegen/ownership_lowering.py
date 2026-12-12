@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from pcc.ir.compat import ir
@@ -21,6 +22,7 @@ from pcc.frontends.python.py_ast import (
     DynType,
     Expr,
     FloatType,
+    FuncDef,
     IfExpr,
     IntType,
     Lambda,
@@ -55,7 +57,7 @@ def prepare_rebound_object_parameters(host, fd, boxed_param_names) -> None:
     it preserves the incoming value in a fresh traced slot and balances
     both slots on every exit. Unassigned and raw-ABI parameters stay borrowed.
     """
-    from pcc.frontends.python.codegen.cpy_call_lowering import _name_is_stored_in
+    from pcc.frontends.python.codegen.cpy_call_lowering import _name_is_stored_in, _owned_stored_parameter_names
     from pcc.frontends.python.codegen.for_loop_lowering import _for_prepare_owned_object_target
 
     if getattr(host, "_freestanding_module", False) or (
@@ -63,7 +65,10 @@ def prepare_rebound_object_parameters(host, fd, boxed_param_names) -> None:
         and getattr(host, "_module_uses_raw_int_scaffold", False)
     ):
         return
-    for name in sorted(host._current_param_names):
+    parameter_names = sorted(host._current_param_names)
+    scanned = False
+    stored_names = None
+    for name in parameter_names:
         if name in boxed_param_names:
             continue
         slot = host.env.get(name)
@@ -72,7 +77,25 @@ def prepare_rebound_object_parameters(host, fd, boxed_param_names) -> None:
         _alloca, ir_ty, bind_ty = slot
         if not isinstance(ir_ty, ir.PointerType) or not host._is_object(bind_ty):
             continue
-        if not _name_is_stored_in(fd.body, name):
+        if not scanned:
+            scanned = True
+            if len(parameter_names) > 1:
+                # The private worker owns an ordinary fresh generator and
+                # frozen inferred input. Public/custom adapters must retain
+                # the original scan after each eligibility/promotion callback.
+                # Check the concrete owner before reading its private field:
+                # arbitrary hosts can observe otherwise-missing attributes.
+                from pcc.frontends.python.codegen.layer1 import L1CodeGen
+                if (type(host) is L1CodeGen
+                        and host._owned_frozen_scope_input
+                        and host.current_func_def is fd
+                        and type(fd) is FuncDef
+                        and type(fd.body) is tuple):
+                    stored_names = _owned_stored_parameter_names(fd.body, parameter_names)
+        if stored_names is None:
+            if not _name_is_stored_in(fd.body, name):
+                continue
+        elif name not in stored_names:
             continue
         _for_prepare_owned_object_target(host, name, bind_ty)
         # This binding now follows ordinary local assignment/return rules.
@@ -94,6 +117,7 @@ _UNSAFE_RAW_POINTER_RETURNS = frozenset(
         "int_to_ptr",
         "null",
         "frame_address",
+        "capture_gc_registers",
         "tag_int",
         "load_ptr",
         "memset",
@@ -182,9 +206,9 @@ class OwnershipLoweringMixin:
         * the immortal singletons `py_None` / `py_True` / `py_False`, which
           carry `PY_FLAG_IMMORTAL` and are never collected.
 
-        Both make `pcc_gc_pin` / `unpin` / `release` no-ops at run time (each
-        starts by testing for a tagged immediate or an immortal flag and
-        returning), so emitting the call buys nothing and still costs the GC
+        Both make `pcc_gc_release` a no-op at run time (it starts by testing
+        for a tagged immediate or an immortal flag and returning), so
+        emitting the call buys nothing and still costs the GC
         managed-pointer probe that profiles as a top leaf of a stage2 build.
         Measured over 60 real modules, singleton-sourced barriers are ~3800 of
         79766 barrier arguments.
@@ -198,23 +222,6 @@ class OwnershipLoweringMixin:
 
     def _value_is_never_gc_object(self, value: ir.Value) -> bool:
         return value in getattr(self, "_never_gc_object_values", ())
-
-    def _gc_pin(self, obj: ir.Value) -> None:
-        # pcc_gc_pin returns immediately for a tagged immediate, so emitting
-        # the call for one is pure overhead — and it also spares the GC
-        # managed-pointer table the lookup, which profiles as the hottest
-        # leaf of a `pcc1 -> pcc2` build.
-        if self._value_is_never_gc_object(obj):
-            return
-        self.builder.call(self.runtime["pcc_gc_pin"], [obj])
-
-    def _gc_unpin(self, obj: ir.Value) -> None:
-        if self._value_is_never_gc_object(obj):
-            return
-        self.builder.call(
-            self.runtime["pcc_gc_unpin"],
-            [self._value_available_at_insertion_point(obj)],
-        )
 
     def _note_global_backed_value(self, value: ir.Value, source) -> None:
         """Record that ``value`` was loaded from module-level ``source``.
@@ -313,7 +320,7 @@ class OwnershipLoweringMixin:
         """
         if obj is None or not isinstance(obj.type, ir.PointerType):
             return False
-        if obj in getattr(self, "_cpy_values", ()):
+        if obj in self._cpy_values:
             return False
         if self._value_is_owned_object(obj):
             return True
@@ -463,9 +470,10 @@ class OwnershipLoweringMixin:
                     except Exception:
                         ast_func_def = None
                     if ast_func_def is not None:
-                        if callee in getattr(
-                            self, "_generator_func_names", set()
-                        ) or self._funcdef_has_yield_sentinel(ast_func_def):
+                        if (
+                            callee in self._generator_func_names
+                            or self._funcdef_has_yield_sentinel(ast_func_def)
+                        ):
                             return True
                         return self._user_return_type_is_owned_object(
                             ast_func_def.return_ty
@@ -648,7 +656,7 @@ class OwnershipLoweringMixin:
             and isinstance(expr.obj, Name)
             and expr.obj.ident == "self"
         ):
-            field_idx = self.class_lowering.lookup_field_index(current_class, expr.name)
+            field_idx = self.class_lowering.declared_field_index(current_class, expr.name)
             if field_idx is not None:
                 field_ty = getattr(current_class, "field_types", {}).get(
                     self.class_lowering.private_field_key(expr.name)
@@ -668,7 +676,7 @@ class OwnershipLoweringMixin:
                 class_info = self.class_lowering.classes.get(hint)
                 if (
                     class_info is not None
-                    and self.class_lowering.lookup_field_index(class_info, expr.name)
+                    and self.class_lowering.declared_field_index(class_info, expr.name)
                     is not None
                 ):
                     field_ty = getattr(class_info, "field_types", {}).get(
@@ -1007,11 +1015,14 @@ class OwnershipLoweringMixin:
         cast_name = name
         if cast_name == "":
             cast_name = self._fresh("gc.ptr")
-        return self.builder.bitcast(
+        result = self.builder.bitcast(
             value,
             _CSTR,
             name=cast_name,
         )
+        from pcc.frontends.python.codegen.private_frame_scopes import record_root_pointer_alias
+        record_root_pointer_alias(self, result, value)
+        return result
 
     def _emit_entry_gc_frame_enter(
         self,
@@ -1044,20 +1055,27 @@ class OwnershipLoweringMixin:
                 name=self._fresh("gc.frame.slots.ptr"),
             )
         self.builder.call(
-            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter", slots)],
+            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter", slots, frame_map)],
             [frame_map_ptr, slots_ptr],
         )
         self.builder.position_at_end(saved_block)
 
-    def _gc_frame_entry(self, name: str, slots: ir.Value) -> str:
+    def _gc_frame_entry(self, name: str, slots: ir.Value, frame_map=None) -> str:
         """The runtime frame entry for ``slots``: ``name`` or its ``_mapped`` form.
 
         Code that carries precise stack-map tables registers a stack frame
         through the mapped entry, which the runtime skips while the stack
-        walk roots that frame. Module globals and generator/coroutine resume
-        frames are not stack frames of a walked activation: they always
-        register.
+        walk roots that frame. Persistent module and generator heap storage
+        keeps its explicit owner. Proven activation-private stack groups may
+        be mapped even when emitted inside a generator/async resume body.
         """
+        from pcc.frontends.python.codegen.private_frame_scopes import (
+            private_frame_scope, paired_private_frame_symbol,
+        )
+        original = name
+        local = private_frame_scope(self, name, slots, frame_map)
+        if local:
+            name = name + "_local"
         mapped = self._precise_stack_frames_mapped
         if mapped is None:
             from pcc.backend.precise_stackmap import precise_stackmap_tables_enabled
@@ -1068,15 +1086,45 @@ class OwnershipLoweringMixin:
             )
             self._precise_stack_frames_mapped = mapped
         if not mapped:
-            return name
+            return paired_private_frame_symbol(self, original, slots, name)
         if isinstance(slots, ir.GlobalVariable):
-            return name
+            return paired_private_frame_symbol(self, original, slots, name)
         generator_contexts = getattr(self, "_generator_ctx_stack", ())
-        if generator_contexts and (
+        if not local and generator_contexts and (
             generator_contexts[-1].get("resume_function") is self.current_function
         ):
-            return name
-        return name + "_mapped"
+            return paired_private_frame_symbol(self, original, slots, name)
+        self._mark_walked_frames()
+        return paired_private_frame_symbol(self, original, slots, name + "_mapped")
+
+    def _mark_walked_frames(self) -> None:
+        """Let the self backend drop this module's mapped frame entries.
+
+        Program code linked by the owned link runs under the stack-map table
+        its main publishes, the only root source of mapped frames; such an
+        executable cannot link with ``PCC_SELF_LINK=cc`` (main references the
+        table). Library and runtime modules can be linked without a table (a
+        C host, the cc reference route), so their entries keep asking the
+        runtime, which registers them only while no table is published.
+        """
+        if getattr(self, "_python_library", False) or getattr(
+            self, "_runtime_port_module", False
+        ):
+            return
+        from pcc.backend.self_backend_aarch64_gc_calls import GC_WALKED_FRAMES_MARKER
+
+        if self.module.globals.get(GC_WALKED_FRAMES_MARKER) is not None:
+            return
+        from pcc.backend.precise_stackmap import precise_stackmap_target_publishes_tables
+
+        if not precise_stackmap_target_publishes_tables(
+            getattr(self, "_target_triple", "") or None
+        ) or os.environ.get("PCC_SELF_LINK", "").strip().lower() == "cc":
+            return
+        marker = ir.GlobalVariable(self.module, _I8, name=GC_WALKED_FRAMES_MARKER)
+        marker.linkage = "internal"
+        marker.global_constant = True
+        marker.initializer = ir.Constant(_I8, 1)
 
     def _emit_current_gc_frame_enter(
         self,
@@ -1098,7 +1146,7 @@ class OwnershipLoweringMixin:
                 name=self._fresh("gc.frame.slots.ptr"),
             )
         self.builder.call(
-            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter", slots)],
+            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter", slots, frame_map)],
             [frame_map_ptr, slots_ptr],
         )
 
@@ -1122,7 +1170,7 @@ class OwnershipLoweringMixin:
                 name=self._fresh("gc.frame.lifo.slots.ptr"),
             )
         self.builder.call(
-            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter_lifo", slots)],
+            self.runtime[self._gc_frame_entry("pcc_gc_frame_enter_lifo", slots, frame_map)],
             [frame_map_ptr, slots_ptr],
         )
 
@@ -1160,7 +1208,7 @@ class OwnershipLoweringMixin:
             return
         if (
             name in getattr(self, "_current_param_names", set())
-            and not getattr(self, "_exact_int_env_flags", {}).get(name, False)
+            and not self._exact_int_env_flags.get(name, False)
             and name not in getattr(self, "_for_target_owned_names", set())
         ):
             return
@@ -1184,8 +1232,6 @@ class OwnershipLoweringMixin:
             self._gc_one_slot_borrowed_frame_map(),
         )
         if name in getattr(self, "_gc_rooted_local_names", set()):
-            if not hasattr(self, "_borrowed_gc_rooted_local_names"):
-                self._borrowed_gc_rooted_local_names = set()
             self._borrowed_gc_rooted_local_names.add(name)
 
     def _ensure_local_gc_frame_root(
@@ -1403,8 +1449,7 @@ class OwnershipLoweringMixin:
         if name not in getattr(self, "_gc_rooted_local_names", set()):
             return
         self._gc_rooted_local_names.discard(name)
-        if hasattr(self, "_borrowed_gc_rooted_local_names"):
-            self._borrowed_gc_rooted_local_names.discard(name)
+        self._borrowed_gc_rooted_local_names.discard(name)
 
     def _ensure_owned_local_flag(
         self,
@@ -1413,8 +1458,6 @@ class OwnershipLoweringMixin:
         *,
         allow_module: bool = False,
     ) -> ir.Value:
-        if not hasattr(self, "_owned_local_flag_allocas"):
-            self._owned_local_flag_allocas = {}
         flag = self._owned_local_flag_slots.get(name)
         flag_alloca = self._owned_local_flag_allocas.get(name)
         if flag is not None and (alloca is None or flag_alloca is alloca):
@@ -1442,7 +1485,7 @@ class OwnershipLoweringMixin:
         flag = self._owned_local_flag_slots.get(name)
         if flag is None or alloca is None:
             return flag
-        flag_alloca = getattr(self, "_owned_local_flag_allocas", {}).get(name)
+        flag_alloca = self._owned_local_flag_allocas.get(name)
         if flag_alloca is alloca:
             return flag
         return None
@@ -1462,6 +1505,9 @@ class OwnershipLoweringMixin:
         slot still owns its (identical) value.
         """
         flag = self._ensure_owned_local_flag(name, alloca)
+        if incoming is None:
+            self._emit_release_owned_slot_if_flagged(name, alloca, flag)
+            return None
         is_owned = self.builder.load(
             flag,
             name=self._fresh(f"{name}.owned.load"),
@@ -1470,24 +1516,20 @@ class OwnershipLoweringMixin:
         entry_bb = self.builder.block
         release_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.release"))
         cont_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.cont"))
-        keep_bb = None
-        if incoming is None:
-            self.builder.cbranch(is_owned, release_bb, cont_bb)
-        else:
-            alias_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.alias"))
-            keep_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.keep"))
-            self.builder.cbranch(is_owned, alias_bb, cont_bb)
-            self.builder.position_at_end(alias_bb)
-            current = self.builder.load(alloca, name=self._fresh(name + ".alias.current"))
-            same = self.builder.icmp_unsigned(
-                "==",
-                self._as_gc_ptr(current, name=self._fresh(name + ".alias.current.gc")),
-                self._as_gc_ptr(incoming, name=self._fresh(name + ".alias.incoming")),
-                name=self._fresh(name + ".alias.same"),
-            )
-            self.builder.cbranch(same, keep_bb, release_bb)
-            self.builder.position_at_end(keep_bb)
-            self.builder.branch(cont_bb)
+        alias_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.alias"))
+        keep_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.keep"))
+        self.builder.cbranch(is_owned, alias_bb, cont_bb)
+        self.builder.position_at_end(alias_bb)
+        current = self.builder.load(alloca, name=self._fresh(name + ".alias.current"))
+        same = self.builder.icmp_unsigned(
+            "==",
+            self._as_gc_ptr(current, name=self._fresh(name + ".alias.current.gc")),
+            self._as_gc_ptr(incoming, name=self._fresh(name + ".alias.incoming")),
+            name=self._fresh(name + ".alias.same"),
+        )
+        self.builder.cbranch(same, keep_bb, release_bb)
+        self.builder.position_at_end(keep_bb)
+        self.builder.branch(cont_bb)
         self.builder.position_at_end(release_bb)
         # Each owned local slot contains exactly one reference. Clear the
         # flag and slot before a terminal release can call back or collect;
@@ -1500,13 +1542,39 @@ class OwnershipLoweringMixin:
         )
         self.builder.branch(cont_bb)
         self.builder.position_at_end(cont_bb)
-        if keep_bb is None:
-            return None
         kept = self.builder.phi(_I1, name=self._fresh(name + ".owned.kept"))
         kept.add_incoming(ir.Constant(_I1, 0), entry_bb)
         kept.add_incoming(ir.Constant(_I1, 1), keep_bb)
         kept.add_incoming(ir.Constant(_I1, 0), release_bb)
         return kept
+
+    def _emit_release_owned_slot_if_flagged(
+        self,
+        name: str,
+        alloca: ir.Value,
+        flag: ir.Value,
+    ) -> None:
+        """Release ``alloca``'s owned value when ``flag`` says it holds one."""
+        is_owned = self.builder.load(
+            flag,
+            name=self._fresh(f"{name}.owned.load"),
+        )
+        fn = self.current_function
+        release_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.release"))
+        cont_bb = fn.append_basic_block(name=self._fresh(f"{name}.owned.cont"))
+        self.builder.cbranch(is_owned, release_bb, cont_bb)
+        self.builder.position_at_end(release_bb)
+        # Each owned local slot contains exactly one reference. Clear the
+        # flag and slot before a terminal release can call back or collect;
+        # the root-store primitive performs the one matching decref.
+        self.builder.store(ir.Constant(_I1, 0), flag)
+        self.builder.call(
+            self.runtime["pcc_gc_store_root"],
+            [self._as_gc_ptr(alloca, name=self._fresh(name + ".release.gc.slot")),
+             ir.Constant(_CSTR, None)],
+        )
+        self.builder.branch(cont_bb)
+        self.builder.position_at_end(cont_bb)
 
     def _unpack_target_value_is_owned(self, value_ty: Type) -> bool:
         # Dynamic unpack sites can carry either a real PyObject* or a native
@@ -1579,8 +1647,7 @@ class OwnershipLoweringMixin:
         self.env.pop(target.ident, None)
         self.env_class_hint.pop(target.ident, None)
         self.env_list_elem_class_hint.pop(target.ident, None)
-        if hasattr(self, "_cpy_env_flags"):
-            self._cpy_env_flags.pop(target.ident, None)
+        self._cpy_env_flags.pop(target.ident, None)
         self._weak_dict_env_flags.pop(target.ident, None)
         return True
 
@@ -1599,6 +1666,43 @@ class OwnershipLoweringMixin:
             for record in reversed(self._fn_gc_root_slot_registry.get(self.current_function.name, ())):
                 self._emit_gc_frame_leave_for_slot(record[1])
             return
+        collect_shared_pinned = shared_exit_leaves and shared_pinned_target is not None
+        plan = self._owned_local_cleanup_plan(skip_name, collect_shared_pinned)
+        owned_releases = plan[0]
+        root_clears = plan[1]
+        for owned_entry in owned_releases:
+            self._emit_release_owned_slot_if_flagged(
+                owned_entry[0], owned_entry[1], owned_entry[2],
+            )
+        shared_pinned_slots = []
+        for root_entry in root_clears:
+            if root_entry[2] == "shared":
+                shared_pinned_slots.append(root_entry[1])
+                continue
+            self._emit_cleanup_root_clear(root_entry[1], root_entry[2])
+        if shared_exit_leaves:
+            # Not an exit site: retro-patched leaves belong on the shared exit.
+            if shared_pinned_target is not None:
+                return self._shared_return_pinned_cleanup(
+                    shared_pinned_slots, shared_pinned_target,
+                )
+            return
+        self._emit_exit_frame_leaves(skip_payload)
+
+    def _owned_local_cleanup_plan(
+        self, skip_name: Optional[str] = None, collect_shared_pinned: bool = False,
+    ):
+        """The releases one activation exit performs, chosen before emission.
+
+        Returns ``(owned, rooted)``: ``owned`` lists ``(name, slot, flag)``,
+        each released when its owned flag is set; ``rooted`` lists the pinned
+        root slots ``(name, slot, kind)`` to clear, ``kind`` "fresh" (a
+        fresh container's temporary root), "shared" (left to a shared
+        return's pinned suffix, with ``collect_shared_pinned``) or "clear".
+        A generator's parks and returns merge the plans of all their exits
+        into one shared exit (``generator_lowering``).
+        """
+        owned: list = []
         # In raw-int-scaffold mode, object-local ownership handling is
         # conservative for C-ABI-exporting/runtime modules, but user
         # scripts can still accumulate tracked locals from object-producing
@@ -1608,7 +1712,7 @@ class OwnershipLoweringMixin:
                 continue
             if (
                 name in getattr(self, "_current_param_names", set())
-                and not getattr(self, "_exact_int_env_flags", {}).get(name, False)
+                and not self._exact_int_env_flags.get(name, False)
                 and name not in getattr(self, "_for_target_owned_names", set())
             ):
                 continue
@@ -1621,13 +1725,14 @@ class OwnershipLoweringMixin:
             if not self._ir_type_matches(ir_ty, _CSTR):
                 continue
             if name in self._owned_local_has_value and name != skip_name:
-                self._emit_release_owned_local_if_flagged(name, alloca)
+                flag = self._ensure_owned_local_flag(name, alloca)
+                owned.append((name, alloca, flag))
+        rooted: list = []
         rooted_names = getattr(self, "_gc_rooted_local_names", set())
         root_order = list(getattr(self, "_gc_rooted_local_order", []))
         for name in sorted(rooted_names.difference(set(root_order))):
             root_order.append(name)
         emitted_root_unpins: set[str] = set()
-        shared_pinned_slots = []
         for name in reversed(root_order):
             if name in emitted_root_unpins:
                 continue
@@ -1646,43 +1751,42 @@ class OwnershipLoweringMixin:
                 continue
             if not self._ir_type_matches(ir_ty, _CSTR):
                 continue
-            if name in getattr(self, "_pinned_gc_rooted_local_names", set()):
-                if shared_exit_leaves and shared_pinned_target is not None:
-                    # Preserve this return's exact sequence, including physical
-                    # slot aliases. Only the emitted suffix is shared; selection
-                    # still uses this return's names, environment and ownership.
-                    shared_pinned_slots.append(alloca)
-                    continue
-                pinned = self.builder.load(
-                    alloca,
-                    name=self._fresh("gc.root.cleanup.unpin"),
-                )
-                self.builder.call(
-                    self.runtime["pcc_gc_unpin"],
-                    [self._value_available_at_insertion_point(pinned)],
-                )
-                self.builder.call(
-                    self.runtime["pcc_gc_store_root"],
-                    [
-                        self._as_gc_ptr(
-                            alloca,
-                            name=self._fresh("gc.root.cleanup.ptr"),
-                        ),
-                        ir.Constant(_CSTR, None),
-                    ],
-                )
-        if shared_exit_leaves:
-            # Not an exit site: retro-patched leaves belong on the shared exit.
-            if shared_pinned_target is not None:
-                return self._shared_return_pinned_cleanup(
-                    shared_pinned_slots, shared_pinned_target,
-                )
+            # Only a pinned root owns its slot's reference; an exit leaves
+            # every other rooted local's slot as it is.
+            if name not in getattr(self, "_pinned_gc_rooted_local_names", set()):
+                continue
+            kind = "clear"
+            if collect_shared_pinned:
+                # Preserve this return's exact sequence, including physical
+                # slot aliases. Only the emitted suffix is shared; selection
+                # still uses this return's names, environment and ownership.
+                kind = "shared"
+            elif id(alloca) in self._fresh_container_root_slots:
+                # A literal's fresh-container root clears as it was set.
+                kind = "fresh"
+            rooted.append((name, alloca, kind))
+        return owned, rooted
+
+    def _emit_cleanup_root_clear(self, alloca: ir.Value, kind: str) -> None:
+        """Clear one rooted local at an exit, as ``_owned_local_cleanup_plan`` chose."""
+        root_ptr = self._as_gc_ptr(alloca, name=self._fresh("gc.root.cleanup.ptr"))
+        if kind == "fresh":
+            self.builder.call(self.runtime["pcc_gc_temp_root_leave_fresh"], [root_ptr])
             return
-        # Leave every slot this function ever frame-registered, newest
-        # first, exactly once per slot. Leaves are driven by the per-slot
-        # registry (not by name-keyed sets resolved through env) so a name
-        # re-bound to a fresh alloca leaves BOTH slots and the enter/leave
-        # ledger stays balanced on every exit path.
+        self.builder.call(
+            self.runtime["pcc_gc_store_root"],
+            [root_ptr, ir.Constant(_CSTR, None)],
+        )
+
+    def _emit_exit_frame_leaves(self, skip_payload=None) -> None:
+        """Leave every root frame at an exit and record the exit for patching.
+
+        Leave every slot this function ever frame-registered, newest
+        first, exactly once per slot. Leaves are driven by the per-slot
+        registry (not by name-keyed sets resolved through env) so a name
+        re-bound to a fresh alloca leaves BOTH slots and the enter/leave
+        ledger stays balanced on every exit path.
+        """
         fn = self.current_function
         registry: list = []
         if fn is not None and hasattr(self, "_fn_gc_root_slot_registry"):
@@ -1750,6 +1854,31 @@ class OwnershipLoweringMixin:
         if anchor is not None:
             self.builder.position_before(anchor)
             return
+        # The owned compact emitter installs every terminator through the
+        # builder's terminating APIs and never appends raw text without
+        # marking the function. Avoid re-reading its growing entry prefix.
+        # A text/custom/mixed owner retains the reverse textual oracle.
+        if (type(fn) is ir.Function and type(fn.module) is ir.Module
+                and type(entry) is ir.Block and entry.parent is fn
+                and type(self.builder) is ir.IRBuilder
+                and self.builder._direct_indexed_no_text
+                and fn._direct_indexed_builder is not None
+                and not fn.module._direct_indexed_retain_text):
+            if not entry._terminated and not fn._has_raw_text_records:
+                self.builder.position_at_end(entry)
+                return
+            # Even if another block used raw text, a verified final record
+            # is exactly where the reverse scan would stop. Avoid the
+            # second forward identity scan inside position_before.
+            if entry._terminated and entry._instrs:
+                index = len(entry._instrs) - 1
+                last = entry._instrs[index]
+                if (type(last) is ir.InstructionRecord and last.block is entry
+                        and self._instruction_is_terminator(last)):
+                    self.builder._block = entry
+                    self.builder._fn = fn
+                    self.builder._pos = index
+                    return
         terminator = None
         for instr in reversed(entry._instrs):
             if self._instruction_is_terminator(instr):

@@ -17,6 +17,7 @@ from pcc.frontends.python.pipeline_unsafe_imports import (
 )
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
+from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_end as _profile_end
 
 _module_name_from_src = _pipeline_paths.module_name_from_src
@@ -43,9 +44,16 @@ _without_attribute_error_handler_imports = _pipeline_import_scan._without_attrib
 _source_import_discovery_text = _pipeline_import_scan._source_import_discovery_text
 _without_type_checking_imports = _pipeline_import_scan._without_type_checking_imports
 _without_inactive_runtime_imports = _pipeline_import_scan._without_inactive_runtime_imports
+_OWNED_IMPORT_SCAN_MODULE = _pipeline_import_scan
+_OWNED_ATTRIBUTE_MASK_READER = _without_attribute_error_handler_imports
+_OWNED_RUNTIME_MASK_READER = _without_inactive_runtime_imports
+_OWNED_DISCOVERY_MASK_READER = _source_import_discovery_text
+_OWNED_LITERAL_IMPORT_READER = _iter_source_importlib_literal_specs
+_OWNED_LITERAL_RESOURCE_READER = _iter_source_importlib_resource_literal_specs
 
 _COMPILE_TIME_ONLY_IMPORT_FROMS = _pipeline_import_policy.COMPILE_TIME_ONLY_IMPORT_FROMS
 _COMPILE_TIME_ONLY_IMPORT_MODULES = _pipeline_import_policy.COMPILE_TIME_ONLY_IMPORT_MODULES
+_UNLINKED_COMPILE_TIME_PROVIDERS = _pipeline_import_policy.UNLINKED_COMPILE_TIME_PROVIDERS
 _TEST_FACADE_IMPORT_MODULES = _pipeline_import_policy.TEST_FACADE_IMPORT_MODULES
 _NATIVE_BUILTIN_IMPORTS = _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS
 _NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
@@ -68,21 +76,14 @@ _py_ast_field_value = _pipeline_libpython.ast_field_value
 ) = _pipeline_paths.resolve_runtime_paths(__file__)
 
 
-def _validate_package_site_no_libpython_abi(
-    src_paths: list[str],
-    *,
-    libpython_mode: str,
-) -> None:
-    """Reject installed packages that cannot satisfy a no-libpython compile.
+def _validate_package_site_native_abi(src_paths: list[str]) -> None:
+    """Reject installed packages that a native compile cannot satisfy.
 
     The package installer records pcc-native metadata, but older installs may
     have been produced before the CPython-extension-ABI gate existed. Re-scan
-    installed package roots here so ``pcc --python-libpython=off`` fails at the
-    package boundary instead of generating thousands of opaque ``py_cpy_*``
-    fallback calls later in codegen.
+    installed package roots here so a compile fails at the package boundary
+    instead of generating opaque ``py_cpy_*`` calls later in codegen.
     """
-    if libpython_mode != "off":
-        return
     roots: list[str] = []
     seen: set[str] = set()
     for src in src_paths:
@@ -139,7 +140,7 @@ def _validate_package_site_no_libpython_abi(
             + ": installed package cannot be used by pcc-native no-libpython import: "
             + path
             + "; reinstall with --abi=pcc-native from source, or choose an explicit "
-            + "--abi=libpython / --abi=cpython-compat mode"
+            + "--abi=cpython-compat mode"
         )
 
 
@@ -176,7 +177,9 @@ def _prepare_multi_source_compile_closure(
     seen = {
         mod_name: src_path for src_path, mod_name in zip(src_paths, module_names)
     }
+    t = _profile_begin(profile)
     _expand_required_native_builtin_providers(src_paths, module_names, seen)
+    _profile_end(profile, "expand_required_native_builtin_providers", t)
 
     if recursive_stdlib:
         t = _profile_begin(profile)
@@ -189,7 +192,32 @@ def _prepare_multi_source_compile_closure(
             seen,
         )
         _profile_end(profile, "expand_recursive_stdlib", t)
+    coordinator_memory_phase("closure-multi-returned")
     return src_paths, module_names
+
+
+def _without_attribute_and_inactive_runtime_imports(source):
+    # The private composition consumes content, not the intermediate public
+    # attribute filter's string identity. Keep the original call sequence for
+    # every custom reader or cache (and for a real AttributeError handler).
+    use_noop = False
+    try:
+        use_noop = (
+            _pipeline_import_scan is _OWNED_IMPORT_SCAN_MODULE
+            and _without_attribute_error_handler_imports is _OWNED_ATTRIBUTE_MASK_READER
+            and _without_inactive_runtime_imports is _OWNED_RUNTIME_MASK_READER
+            and _source_import_discovery_text is _OWNED_DISCOVERY_MASK_READER
+            and _iter_source_import_specs is _INIT_IMPORT_SPECS
+            and _iter_source_import_from_specs is _INIT_IMPORT_FROM_SPECS
+            and _iter_source_importlib_literal_specs is _OWNED_LITERAL_IMPORT_READER
+            and _iter_source_importlib_resource_literal_specs is _OWNED_LITERAL_RESOURCE_READER
+            and _pipeline_import_scan._owned_attribute_mask_noop_available(source)
+        )
+    except NameError:
+        pass
+    if use_noop:
+        return _without_inactive_runtime_imports(source)
+    return _without_inactive_runtime_imports(_without_attribute_error_handler_imports(source))
 
 
 def _top_level_import_targets(
@@ -199,9 +227,7 @@ def _top_level_import_targets(
     top_level_only: bool,
     consumed_unsafe_imports: bool = False,
 ) -> list[tuple[str, str]]:
-    source = _without_inactive_runtime_imports(
-        _without_attribute_error_handler_imports(source)
-    )
+    source = _without_attribute_and_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
     targets: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -213,7 +239,23 @@ def _top_level_import_targets(
         if src is None:
             src = _locate_pcc_owned_component_source(module_name)
         if src is None:
+            src = _locate_ir_scaffold_interface_source(module_name)
+        if src is None:
             return
+        # Importing a leaf executes its regular parent packages too. Their
+        # exports must be present before class bases and module aliases are
+        # resolved; the leaf cannot stand in for the parent package object.
+        parts = module_name.split(".")
+        for index in range(1, len(parts)):
+            parent_name = ".".join(parts[:index])
+            if parent_name in seen:
+                continue
+            parent_src = _resolve_module_src_for_import(root_dir, parent_name)
+            if parent_src is None:
+                parent_src = _locate_pcc_owned_component_source(parent_name)
+            if parent_src is not None and os.path.basename(parent_src) == "__init__.py":
+                seen.add(parent_name)
+                targets.append((parent_src, parent_name))
         seen.add(module_name)
         targets.append((src, module_name))
 
@@ -300,8 +342,7 @@ def _package_import_targets(
 
     with open(src_path, "r", encoding="utf-8") as f:
         source = f.read()
-    source = _without_attribute_error_handler_imports(source)
-    source = _without_inactive_runtime_imports(source)
+    source = _without_attribute_and_inactive_runtime_imports(source)
 
     current_pkg = _package_parts_for_module(src_path, mod_name)
     package_root = mod_name.split(".")[0]
@@ -626,6 +667,7 @@ def _filter_ir_scaffold_closure(
     module_names: list[str],
     *,
     ir_scaffold_mode: str,
+    link_providers: bool = True,
 ) -> tuple[list[str], list[str]]:
     """Map ON-mode IR scaffold imports to their real link provider.
 
@@ -635,6 +677,10 @@ def _filter_ir_scaffold_closure(
     calls, but it does not need ``compat.py`` or the LLVM-C/JIT
     ``binding.py`` module. Keeping those in the source closure is what
     drags libpython back into the self backend path.
+
+    ``link_providers=False`` is for a per-module request that does not link:
+    pipeline/codegen modules then keep their provider calls external instead
+    of adding ``pcc.ir.ir`` as a second source.
     """
     if ir_scaffold_mode != "on":
         return src_paths, module_names
@@ -655,8 +701,9 @@ def _filter_ir_scaffold_closure(
         mod = module_names[i]
         if root_dir is None and (mod == "pcc" or mod.startswith("pcc.")):
             root_dir = _module_root_from_src(src, mod)
-        if mod == "pcc.frontends.python.pipeline" or mod.startswith(
-            "pcc.frontends.python.codegen"
+        if link_providers and (
+            mod == "pcc.frontends.python.pipeline"
+            or mod.startswith("pcc.frontends.python.codegen")
         ):
             need_ir_provider = True
         if mod == "pcc.ir.compat":
@@ -826,6 +873,10 @@ def _append_pcc_package_dir_candidate(paths: list[str], path: Optional[str]) -> 
     if not path:
         return
     path = os.path.abspath(path)
+    _append_pcc_package_dir_candidate_absolute(paths, path)
+
+
+def _append_pcc_package_dir_candidate_absolute(paths: list[str], path: str) -> None:
     _append_unique_path(paths, path)
     _append_unique_path(paths, os.path.join(path, "pcc"))
     if os.path.basename(path) == "stdlib":
@@ -853,7 +904,7 @@ def _pcc_package_dir_has_native_stdlib(path: str) -> bool:
     return os.path.isfile(os.path.join(path, "stdlib", "__init__.py"))
 
 
-def _pcc_package_dir_candidates() -> list[str]:
+def _pcc_package_dir_candidates_uncached() -> list[str]:
     candidates: list[str] = []
     _append_pcc_package_dir_candidate(
         candidates,
@@ -887,6 +938,125 @@ def _pcc_package_dir_candidates() -> list[str]:
     return out
 
 
+# Cache only bounded lexical path work, never a filesystem observation or a
+# provider answer. Normalize every dynamic anchor and recheck each initial
+# ancestor's file-versus-directory status on EVERY call. Every candidate's
+# stdlib/__init__.py existence is also checked on EVERY call. This makes a
+# cwd, environment, argv, executable, drive-relative spelling, or file/status
+# change visible without a process-wide filesystem snapshot or mtime heuristic.
+_PCC_PACKAGE_PATH_JOIN = os.path.join
+_PCC_PACKAGE_PATH_ABSPATH = os.path.abspath
+_PCC_PACKAGE_PATH_BASENAME = os.path.basename
+_PCC_PACKAGE_PATH_DIRNAME = os.path.dirname
+_PCC_PACKAGE_PATH_ISFILE = os.path.isfile
+_PCC_PACKAGE_APPEND_CANDIDATE = _append_pcc_package_dir_candidate
+_PCC_PACKAGE_APPEND_ABSOLUTE = _append_pcc_package_dir_candidate_absolute
+_PCC_PACKAGE_APPEND_ANCESTORS = _append_pcc_package_dir_ancestors
+_PCC_PACKAGE_APPEND_UNIQUE = _append_unique_path
+_PCC_PACKAGE_HAS_STDLIB = _pcc_package_dir_has_native_stdlib
+
+
+def _pcc_package_lexical_anchor(path: Optional[str], ancestor: bool = False) -> str:
+    if path is None:
+        return ""
+    path = str(path or "").strip()
+    if not path:
+        return ""
+    path = os.path.abspath(path)
+    if ancestor and os.path.isfile(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def _pcc_package_lexical_key() -> list[str]:
+    key = [
+        _pcc_package_lexical_anchor(os.environ.get("PCC_PY_STDLIB_ROOT")),
+        _pcc_package_lexical_anchor(os.environ.get("PCC_SOURCE_ROOT")),
+        _pcc_package_lexical_anchor(os.environ.get("PCC_REPO_ROOT")),
+        _pcc_package_lexical_anchor(_PCC_DIR),
+        _pcc_package_lexical_anchor(_PIPELINE_DIR),
+        _pcc_package_lexical_anchor(os.path.dirname(_PY_RUNTIME_DIR)),
+    ]
+    argv = ""
+    try:
+        if len(sys.argv) > 0:
+            argv = _pcc_package_lexical_anchor(sys.argv[0], ancestor=True)
+    except Exception:
+        pass
+    executable = ""
+    try:
+        executable = _pcc_package_lexical_anchor(sys.executable, ancestor=True)
+    except Exception:
+        pass
+    key.append(argv)
+    key.append(executable)
+    key.append(_pcc_package_lexical_anchor(os.getcwd(), ancestor=True))
+    return key
+
+
+def _build_pcc_package_lexical_plan(key: list[str]) -> tuple[list[str], list[str]]:
+    candidates: list[str] = []
+    for index in range(6):
+        if key[index]:
+            _append_pcc_package_dir_candidate_absolute(candidates, key[index])
+    for index in range(6, len(key)):
+        cur = key[index]
+        while cur:
+            _append_pcc_package_dir_candidate(candidates, cur)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    probes: list[str] = []
+    for candidate in candidates:
+        probes.append(os.path.join(candidate, "stdlib", "__init__.py"))
+    return candidates, probes
+
+
+def _pcc_package_dir_candidates() -> list[str]:
+    # Preserve private hook/custom path implementations and their ordering.
+    if (os.path.join is not _PCC_PACKAGE_PATH_JOIN
+            or os.path.abspath is not _PCC_PACKAGE_PATH_ABSPATH
+            or os.path.basename is not _PCC_PACKAGE_PATH_BASENAME
+            or os.path.dirname is not _PCC_PACKAGE_PATH_DIRNAME
+            or os.path.isfile is not _PCC_PACKAGE_PATH_ISFILE
+            or _append_pcc_package_dir_candidate is not _PCC_PACKAGE_APPEND_CANDIDATE
+            or _append_pcc_package_dir_candidate_absolute is not _PCC_PACKAGE_APPEND_ABSOLUTE
+            or _append_pcc_package_dir_ancestors is not _PCC_PACKAGE_APPEND_ANCESTORS
+            or _append_unique_path is not _PCC_PACKAGE_APPEND_UNIQUE
+            or _pcc_package_dir_has_native_stdlib is not _PCC_PACKAGE_HAS_STDLIB):
+        return _pcc_package_dir_candidates_uncached()
+    key = _pcc_package_lexical_key()
+    # The plan's three pieces must be observed as one immutable local value
+    # even if another compiler thread refreshes the bounded cache.
+    # Publish as one tuple rather than separately assigning parallel globals.
+    return _pcc_package_dir_candidates_from_key(key)
+
+
+_PCC_PACKAGE_LEXICAL_PLAN: Optional[tuple[list[str], list[str], list[str]]] = None
+
+
+def _pcc_package_dir_candidates_from_key(key: list[str]) -> list[str]:
+    global _PCC_PACKAGE_LEXICAL_PLAN
+    plan = _PCC_PACKAGE_LEXICAL_PLAN
+    if plan is None or plan[0] != key:
+        try:
+            candidates, probes = _build_pcc_package_lexical_plan(key)
+        except Exception:
+            # The old argv/executable ancestor probes swallow their own
+            # discovery errors. Do not retain a partial or exceptional plan.
+            return _pcc_package_dir_candidates_uncached()
+        plan = (key, candidates, probes)
+        _PCC_PACKAGE_LEXICAL_PLAN = plan
+    out: list[str] = []
+    candidates = plan[1]
+    probes = plan[2]
+    for index in range(len(candidates)):
+        if os.path.isfile(probes[index]):
+            _append_unique_path(out, candidates[index])
+    return out
+
+
 def _is_pcc_owned_component_module(mod_name: str) -> bool:
     for prefix in _PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
         if mod_name == prefix or mod_name.startswith(prefix + "."):
@@ -908,6 +1078,30 @@ def _locate_pcc_owned_component_source(mod_name: str) -> Optional[str]:
         return None
     for pcc_package_dir in _pcc_package_dir_candidates():
         source = _resolve_module_src(pcc_package_dir, ".".join(relative_parts))
+        if source is not None:
+            return source
+    return None
+
+
+# Programs build IR through this interface. In ON mode
+# _filter_ir_scaffold_closure replaces it with its link provider, pcc.ir.ir.
+_IR_SCAFFOLD_INTERFACE_MODULE = "pcc.ir.compat"
+
+
+def _locate_ir_scaffold_interface_source(mod_name: str) -> Optional[str]:
+    """Resolve the IR scaffold interface from the pcc tree for any program.
+
+    A program inside the pcc tree resolves ``pcc.ir.compat`` like any other
+    module of its project. A program elsewhere did not, so its closure held
+    neither the interface nor the modules it imports. In ON mode the closure
+    then had no ``pcc.ir.ir`` provider, and the link failed on every emitted
+    ``user_pcc_ir_ir_*`` call. Resolving it here gives both programs the same
+    closure. Other pcc modules are not admitted through this route.
+    """
+    if mod_name != _IR_SCAFFOLD_INTERFACE_MODULE:
+        return None
+    for pcc_package_dir in _pcc_package_dir_candidates():
+        source = _resolve_module_src(pcc_package_dir, "ir.compat")
         if source is not None:
             return source
     return None
@@ -1189,19 +1383,12 @@ def _sources_use_native_stdlib(src_paths: list[str]) -> bool:
 
 
 
-def _source_absolute_imports_for_discovery_with_field_state(
-    source: str,
-    *,
-    include_function_bodies: bool = True,
-    field_state=None,
-) -> list[str]:
-    """Return absolute import module names without constructing an AST.
-
-    Class bodies remain part of module initialization.  Function bodies are
-    included only for the narrower pcc-owned-provider decision.
-    """
-    source = _without_inactive_runtime_imports(source)
-    masked_source = _source_import_discovery_text(source)
+def _absolute_import_scan_source(masked_source, include_function_bodies, canonical):
+    # The owned mask emits one LF after every source.splitlines() row.
+    # The full-body legacy transform emits exactly that same LF sequence.
+    # Preserve the original row scan for custom readers and the eager path.
+    if include_function_bodies and canonical:
+        return masked_source.replace(":", "\n").replace(";", "\n")
     if include_function_bodies:
         lines = [(line, True) for line in masked_source.splitlines()]
     else:
@@ -1218,7 +1405,38 @@ def _source_absolute_imports_for_discovery_with_field_state(
             # marked inactive above.
             scan_parts.append(raw_line.replace(":", "\n").replace(";", "\n"))
         scan_parts.append("\n")
-    scan_source = "".join(scan_parts)
+    return "".join(scan_parts)
+
+
+def _source_absolute_imports_for_discovery_with_field_state(
+    source: str,
+    *,
+    include_function_bodies: bool = True,
+    field_state=None,
+) -> list[str]:
+    """Return absolute import module names without constructing an AST.
+
+    Class bodies remain part of module initialization.  Function bodies are
+    included only for the narrower pcc-owned-provider decision.
+    """
+    ordinary_source = type(source) is str
+    source = _without_inactive_runtime_imports(source)
+    masked_source = _source_import_discovery_text(source)
+    canonical = False
+    if include_function_bodies and ordinary_source and type(masked_source) is str:
+        try:
+            canonical = (
+                _pipeline_import_scan is _OWNED_IMPORT_SCAN_MODULE
+                and _without_inactive_runtime_imports is _OWNED_RUNTIME_MASK_READER
+                and _source_import_discovery_text is _OWNED_DISCOVERY_MASK_READER
+                and _pipeline_import_scan._owned_attribute_mask_noop_available("")
+                and (not masked_source or masked_source.endswith("\n"))
+            )
+        except NameError:
+            pass
+    scan_source = _absolute_import_scan_source(
+        masked_source, include_function_bodies, canonical,
+    )
     out: list[str] = []
     seen: set[str] = set()
     for mod_name in _iter_source_import_specs(scan_source, top_level_only=False):
@@ -1284,7 +1502,84 @@ def _source_absolute_imports_for_discovery_with_field_state(
                 if child_name not in seen:
                     seen.add(child_name)
                     out.append(child_name)
+    if ordinary_source:
+        for mod_name in _literal_dunder_import_names(
+            source, masked_source, include_function_bodies,
+        ):
+            if mod_name not in seen:
+                seen.add(mod_name)
+                out.append(mod_name)
     return out
+
+
+def _literal_dunder_import_name_at(line: str, start: int) -> str:
+    """The module a ``__import__("name"`` call at ``start`` names, or "".
+
+    Only a first argument that is one plain string literal of a dotted
+    identifier counts; a computed name is not a dependency anyone can see.
+    """
+    index = start + len("__import__(")
+    while index < len(line) and line[index] in " \t":
+        index += 1
+    if index >= len(line) or line[index] not in "'\"":
+        return ""
+    quote = line[index]
+    end = line.find(quote, index + 1)
+    if end < 0:
+        return ""
+    name = line[index + 1:end]
+    after = end + 1
+    while after < len(line) and line[after] in " \t":
+        after += 1
+    if after >= len(line) or line[after] not in "),":
+        return ""
+    for part in name.split("."):
+        if not part or not (part[0].isalpha() or part[0] == "_"):
+            return ""
+        for ch in part:
+            if not (ch.isalnum() or ch == "_"):
+                return ""
+    return name
+
+
+def _literal_dunder_import_names(
+    source: str, masked_source: str, include_function_bodies: bool,
+) -> list[str]:
+    """Modules named by a literal ``__import__("name", ...)`` call.
+
+    ``__import__('pkgutil').extend_path(__path__, __name__)`` (namespace
+    package boilerplate, protobuf's google/__init__.py) is an import as real
+    as ``import pkgutil``; a native build that leaves the module out makes
+    the call raise ModuleNotFoundError.  The masked text keeps lines but not
+    columns, so a line counts when its masked form still holds the call and
+    its source spells the literal.  Lines follow the same module-scope rule
+    as the import statements.
+    """
+    if "__import__(" not in masked_source:
+        return []
+    source_lines = source.splitlines()
+    masked_lines = masked_source.splitlines()
+    active: list[bool] = []
+    if include_function_bodies:
+        active = [True] * len(masked_lines)
+    else:
+        for _line, line_active in _source_module_scope_lines(
+            masked_source, include_class_bodies=True,
+        ):
+            active.append(line_active)
+    names: list[str] = []
+    index = 0
+    while index < len(masked_lines) and index < len(source_lines) and index < len(active):
+        if active[index] and "__import__(" in masked_lines[index]:
+            line = source_lines[index]
+            start = line.find("__import__(")
+            while start >= 0:
+                name = _literal_dunder_import_name_at(line, start)
+                if name and name not in names:
+                    names.append(name)
+                start = line.find("__import__(", start + 1)
+        index += 1
+    return names
 
 
 
@@ -1447,6 +1742,93 @@ def _native_extension_literal_module_candidates(path: str) -> list[str]:
     return out
 
 
+def _native_extension_c_string_names(path: str) -> set[str]:
+    """Return identifier strings that make up a whole NUL-terminated C
+    string in a native artifact, such as the ``"collections"`` a C extension
+    passes to ``PyImport_ImportModule``.  A word inside a message
+    (``"expected string"``) is not one."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return set()
+    out: set[str] = set()
+    start = 0
+    i = 0
+    while i < len(data):
+        if data[i] == 0:
+            if 0 < i - start <= 512:
+                piece = data[start:i]
+                ok = True
+                for byte in piece:
+                    if not (
+                        byte == 46
+                        or byte == 95
+                        or 48 <= byte <= 57
+                        or 65 <= byte <= 90
+                        or 97 <= byte <= 122
+                    ):
+                        ok = False
+                        break
+                if ok:
+                    text = piece.decode("ascii")
+                    if _is_ascii_module_candidate(text):
+                        out.add(text)
+            start = i + 1
+        i += 1
+    return out
+
+
+def _path_spelled_exactly(path: str, root: str) -> bool:
+    """True when every component of ``path`` below ``root`` exists with
+    exactly this spelling, which a case-insensitive file system does not
+    check."""
+    path = os.path.abspath(path)
+    root = os.path.abspath(root)
+    while path != root:
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        try:
+            entries = os.listdir(parent)
+        except OSError:
+            return False
+        if os.path.basename(path) not in entries:
+            return False
+        path = parent
+    return True
+
+
+def _admit_native_extension_stdlib_port(
+    module_name: str,
+    ordered_srcs: list[str],
+    ordered_mods: list[str],
+    seen: dict[str, str],
+) -> bool:
+    """Add the pcc stdlib port a C extension imports by name, with its
+    package parents.  Modules the compiler lowers itself (sys, os, enum, ...)
+    are left to the explicit-import rule below."""
+    if module_name.split(".", 1)[0] in _NATIVE_BUILTIN_IMPORTS:
+        return False
+    provider = _locate_native_stdlib_module_source(module_name)
+    stdlib_root = None if provider is None else _native_stdlib_root_for_path(provider)
+    if stdlib_root is None or not _path_spelled_exactly(provider, stdlib_root):
+        # A case-insensitive file system finds io.py for a binary's "IO".
+        return False
+    for parent_name, parent_source in _native_stdlib_parent_package_sources(module_name):
+        if parent_name in seen:
+            continue
+        parent_source = str(os.path.abspath(parent_source))
+        seen[parent_name] = parent_source
+        ordered_srcs.append(parent_source)
+        ordered_mods.append(parent_name)
+    provider = str(os.path.abspath(provider))
+    seen[module_name] = provider
+    ordered_srcs.append(provider)
+    ordered_mods.append(module_name)
+    return True
+
+
 def _expand_native_extension_module_object_ports(
     ordered_srcs: list[str],
     ordered_mods: list[str],
@@ -1474,11 +1856,23 @@ def _expand_native_extension_module_object_ports(
 
     package_queue: list[tuple[str, str]] = []
     for extension_path in extension_paths:
+        c_string_names: Optional[set[str]] = None
         for module_name in _native_extension_literal_module_candidates(extension_path):
             # A dotted spelling plus a source provider under an explicit
             # package root is the minimum evidence that a binary token is a
             # module dependency rather than a C symbol or diagnostic word.
-            if "." not in module_name or module_name in seen:
+            # A pcc stdlib port qualifies the same way (``collections.abc``),
+            # and so does an undotted port name that is a whole C string
+            # (``PyImport_ImportModule("collections")``).
+            if module_name in seen:
+                continue
+            if "." not in module_name:
+                if c_string_names is None:
+                    c_string_names = _native_extension_c_string_names(extension_path)
+                if module_name in c_string_names:
+                    _admit_native_extension_stdlib_port(
+                        module_name, ordered_srcs, ordered_mods, seen
+                    )
                 continue
             provider = None
             for site_root in _package_site_roots():
@@ -1486,6 +1880,9 @@ def _expand_native_extension_module_object_ports(
                 if provider is not None:
                     break
             if provider is None:
+                _admit_native_extension_stdlib_port(
+                    module_name, ordered_srcs, ordered_mods, seen
+                )
                 continue
             provider = str(os.path.abspath(provider))
             seen[module_name] = provider
@@ -1553,6 +1950,7 @@ def _stdlib_absolute_imports_in(
     from pcc.frontends.python.py_ast import While as _While
     from pcc.frontends.python.py_ast import With as _With
     from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.class_body_statements import run_call_parts
 
     with open(src_path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -1599,7 +1997,22 @@ def _stdlib_absolute_imports_in(
                             out.append(module)
                     else:
                         out.append(module)
-            if _closed_world_is_node(stmt, (_ClassDef, _With, _ExceptHandler)) or (
+            if _closed_world_is_node(stmt, _ClassDef):
+                body = _py_ast_field_value(stmt, "body", ())
+                pending.append(body)
+                # The lifter moves a class body's imports and compound
+                # statements into hidden functions that run when the class
+                # is created; their imports are initialization imports.
+                runners = set()
+                for item in body:
+                    parts = run_call_parts(item)
+                    if parts is not None:
+                        runners.add(parts[0])
+                for item in body:
+                    if (_closed_world_is_node(item, _FuncDef)
+                            and _py_ast_field_value(item, "name", "") in runners):
+                        pending.append(_py_ast_field_value(item, "body", ()))
+            elif _closed_world_is_node(stmt, (_With, _ExceptHandler)) or (
                 include_function_bodies and _closed_world_is_node(stmt, _FuncDef)
             ):
                 pending.append(_py_ast_field_value(stmt, "body", ()))
@@ -1648,8 +2061,8 @@ def _expand_recursive_stdlib(
     non-whitelisted import via ``importlib.util.find_spec``. A module
     is added to the closure only if pcc can BOTH parse AND codegen
     it (Issue 11.B.2 — fail-soft). Modules that parse but fail
-    codegen are excluded; their importers fall back to
-    ``py_cpy_import`` for them.
+    codegen are excluded; importing one raises ModuleNotFoundError where
+    the import runs.
     """
     queue = []
     for mod_name in ordered_mods:
@@ -1781,7 +2194,7 @@ def _expand_required_native_builtin_providers(
             )
             if component is not None:
                 provider_name = import_name
-            if provider_name in seen:
+            if provider_name in seen or provider_name in _UNLINKED_COMPILE_TIME_PROVIDERS:
                 continue
             provider = component
             if provider is None:

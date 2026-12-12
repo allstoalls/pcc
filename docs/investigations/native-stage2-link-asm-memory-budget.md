@@ -3647,3 +3647,52 @@ remaining cost is structural: every dynamic call allocates an argument tuple
 insert/remove per container, and allocation zeroes and registers every object;
 each runtime fast path left is worth under 2%.
 
+
+### 2026-12-05: 766-input link peaks at 8.76 GB, above the Stage2 tool's 8-GiB default
+
+Source `addb4d1792b2a5ac8eb971664ea3a217ba43d6be` (bootstrap source SHA256
+`8ecfcae10c88e49fb5ea7150410e1a2f1a980ae2328caf683d105152557d2aa2`), local
+Mac, no concurrent load. Stage1 (`run_pcc_stage1_build.py --arm candidate`)
+finished rc 0 in 821.16 s wall (frontend codegen 84.5 s, IR passes 49.1 s,
+host emit 536.8 s, link 132.2 s); pcc1 SHA256
+`bc0eee7690773284c6b4e5c0943390f8233eb3dd40a40347ccaac9d7e67720ae`,
+runtime SHA256
+`588766c963653d3cf923886c33e362bf4b40cc05e33f13658edc5ab5432e3aec`.
+
+`run_pcc_stage2_from_receipt.py --stage2-timeout 5400` (default cap selection:
+8 GiB, two backend workers) ended `MEMORY_LIMIT` at 2243 s. The frontend
+finished at 188 s and all 766 PCOs (2087 MB; 5388 MB of PIDX) by about
+2100 s. The deferred worker then entered `native_deferred._link` and grew from
+about 100 MB to 8.58 GB in 80 s; no pcc2 was produced.
+
+Replay of that link alone: a `pcc.deferred-self-link.v1` plan over the retained
+`pcc2.pcc-codegen-plan.internal-inputs` (766 PCO rows) and the same runtime,
+run by the same pcc1 as `--pcc-native-deferred-worker` under
+`run_process_tree_sample.py --max-tree-rss-bytes 17179869184
+--performance-lock`. It completed rc 0 in 208.2 s with peak tree RSS
+8,761,769,984 bytes at about 81 s. The pcc2 (644,937,320 bytes, SHA256
+`2fb311b6dc7c0fa01a9aa15288ae238ec7eafa012cde854fed7d1644eb28d7d4`) loads
+only `/usr/lib/libSystem.B.dylib`, and compiled a function program that
+printed `42`. This is a link replay, not a Stage2 receipt.
+
+`sample` windows of the replay (caller attribution):
+
+```
+ 0-15 s   0.3->2.6 GB  load_ordered_link_inputs -> _load_link_input ->
+                       decode_packed_native_object -> _validate_packed_relocations
+40-55 s   2.6->4.7 GB  link_relocatable_native -> ordered_parallel_map ->
+                       _read_placed_section_relocations -> _packed_relocation_records
+                       -> new_relocation / Relocation.__init__
+~81 s     8.76 GB      peak: every decoded input plus every per-section
+                       Relocation list exist together
+90 s      5.9 GB       _consume_inputs releases the inputs; then
+                       merge_stack_map_payloads / transcode_runtime_table
+```
+
+The peak owner is the merge's Relocation object graph: one Python object
+per relocation, built for all sections before any input is released. The
+prior 392-input census counted 7.46 million relocations. Shrinking the
+peak below 8 GiB needs the merge to carry relocations as packed rows
+(the final consumer already reads 12-byte rows) instead of `Relocation`
+instances. Until then a full Stage2 needs an explicit 16-GiB cap, the
+ceiling the bootstrap qualification chain on issue #200 already uses.

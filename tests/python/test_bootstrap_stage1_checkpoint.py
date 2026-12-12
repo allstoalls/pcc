@@ -785,6 +785,34 @@ def test_only_classified_output_file_contents_are_ignored(tmp_path, monkeypatch,
     assert checkpoint.build_identity(options, command, changed_setting) != initial
 
 
+# The diagnostic identifies the executable being produced, not the map file
+# itself. A cold Stage1 creates that image between the two identity probes.
+@pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
+def test_function_map_selected_stage_output_is_not_an_external_input(tmp_path, monkeypatch):
+    from pcc.frontends.python.pipeline_self_backend_link import _function_map_request
+    options = _options(tmp_path)
+    options.repo_root = tmp_path / "source"
+    options.repo_root.mkdir()
+    options.out_dir.mkdir()
+    image = options.stage_output(1)
+    runtime = tmp_path / "runtime.a"
+    runtime.write_bytes(b"immutable runtime")
+    setting = "PCC_OWNED_ELF_FUNCTION_MAP_FOR"
+    environment = {**bootstrap.stage_environment(1, options), setting: str(image)}
+    assert _function_map_request(environment[setting]) == str(image)
+    _mock_identity_probe(monkeypatch)
+    command = [sys.executable, "-m", "pcc"]
+    initial = checkpoint.build_identity(options, command, environment)
+    image.write_bytes(b"\x7fELF generated native executable")
+    image.with_name(image.name + ".functions.jsonl").write_text("diagnostic map")
+    assert checkpoint.build_identity(options, command, environment) == initial
+    # The request remains part of the effective configuration identity.
+    assert checkpoint.build_identity(options, command, {**environment, setting: str(image) + ".other"}) != initial
+    # A real source/runtime input change is still rejected.
+    runtime.write_bytes(b"changed runtime")
+    assert checkpoint.build_identity(options, command, environment) != initial
+
+
 # Exercises build_identity, which records the Linux CPU affinity.
 @pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
 @pytest.mark.parametrize("setting", ["PCC_UNKNOWN_PROFILE_INPUT", "PCC_UNKNOWN_SOURCE_FILE", "PCC_RUNTIME_ARCHIVE"])
@@ -911,3 +939,58 @@ def test_declared_protocol_model_runs_existing_ledger_assertions(
                  "checkpoint_protocol_services": checkpoint_protocol_services, **parameters}
     names = function.__code__.co_varnames[:function.__code__.co_argcount]
     function(**{name: available[name] for name in names})
+
+
+def test_checked_bytecode_real_host_is_private_and_authenticated(tmp_path):
+    root = tmp_path / "source"
+    (root / "pcc").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    helper = Path(checkpoint.__file__).with_name("stage1_checked_pyc.py")
+    (root / "scripts/stage1_checked_pyc.py").write_bytes(helper.read_bytes())
+    (root / "pcc/__init__.py").write_text("")
+    source = root / "pcc/probe.py"
+    source.write_text("VALUE = 'correct'\n")
+    code = compile("VALUE = 'stale'\n", str(source), "exec")
+    cache = Path(importlib.util.cache_from_source(str(source)))
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(importlib._bootstrap_external._code_to_timestamp_pyc(
+        code, int(source.stat().st_mtime), source.stat().st_size))
+    inventory = checkpoint.source_inventory(root)
+    directory = tmp_path / "attempt"
+    directory.mkdir()
+    prefix = directory / "pycache"
+    prefix.mkdir()
+    env = checkpoint.fresh_bytecode_environment(dict(os.environ), prefix)
+    env["PYTHONPATH"] = str(root)
+    manifest = checkpoint._prepare_checked_bytecode(
+        root, prefix, inventory, [sys.executable], env, directory)
+    assert len(manifest["files"]) == 3
+    result = subprocess.run([sys.executable, "-c", "import pcc.probe; print(pcc.probe.VALUE)"],
+                            cwd=root, env=env, capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "correct"
+    checkpoint._verify_checked_bytecode(prefix, manifest)
+    extra = prefix / "extra.pyc"
+    extra.write_bytes(b"unsealed")
+    with pytest.raises(checkpoint.CheckpointError, match="unsealed"):
+        checkpoint._verify_checked_bytecode(prefix, manifest)
+    extra.unlink()
+    cached = prefix / manifest["files"][0]["path"]
+    original = cached.read_bytes()
+    cached.write_bytes(original + b"x")
+    with pytest.raises(checkpoint.CheckpointError, match="contents changed"):
+        checkpoint._verify_checked_bytecode(prefix, manifest)
+    cached.write_bytes(original)
+    checkpoint._verify_checked_bytecode(prefix, manifest)
+    cached.unlink()
+    with pytest.raises(checkpoint.CheckpointError, match="disappeared"):
+        checkpoint._verify_checked_bytecode(prefix, manifest)
+
+    changed_attempt = tmp_path / "changed"
+    changed_attempt.mkdir()
+    new_prefix = changed_attempt / "pycache"
+    new_prefix.mkdir()
+    source.write_text("VALUE = 'changed'\n")
+    env = checkpoint.fresh_bytecode_environment(env, new_prefix)
+    with pytest.raises(checkpoint.CheckpointError, match="preparation failed"):
+        checkpoint._prepare_checked_bytecode(root, new_prefix, inventory,
+                                             [sys.executable], env, changed_attempt)

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.ssa import SSAADCEAnalyzer
-from pcc.frontends.c.passes.ast_utils import is_side_effect_free
+from pcc.frontends.c.passes.ast_utils import (
+    collect_function_types,
+    is_scalar_type_name,
+    is_side_effect_free,
+)
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
 from pcc.frontends.c.passes.ssa_adce import _binding_can_drop_from_source
@@ -40,7 +44,7 @@ class _SSADSERewriter:
         old_dead_bindings = self._current_dead_bindings
 
         self._current_func_name = func_name
-        self._current_types = self._collect_function_types(funcdef)
+        self._current_types = collect_function_types(funcdef)
         self._current_dead_bindings = self.dead_binding_kinds.get(func_name, {})
         self._rewrite_compound(funcdef.body)
 
@@ -154,69 +158,12 @@ class _SSADSERewriter:
     def _is_local_scalar_name(self, name: str | None) -> bool:
         if not name:
             return False
-        return self._is_scalar_type_name(self._current_types.get(name, ""))
+        return is_scalar_type_name(self._current_types.get(name, ""))
 
     @staticmethod
     def _coord_key(node) -> str | None:
         coord = getattr(node, "coord", None)
         return str(coord) if coord is not None else None
-
-    @staticmethod
-    def _normalize_type_name(type_name: str) -> str:
-        tokens = [
-            token
-            for token in type_name.replace("\t", " ").split()
-            if token not in {"const", "volatile", "restrict", "__restrict", "register"}
-        ]
-        return " ".join(tokens)
-
-    @classmethod
-    def _is_scalar_type_name(cls, type_name: str) -> bool:
-        normalized = cls._normalize_type_name(type_name)
-        if not normalized:
-            return False
-        if any(ch in normalized for ch in "*[]()"):
-            return False
-        if normalized.startswith(("struct ", "union ", "enum ")):
-            return False
-        return True
-
-    def _decl_type_name(self, node) -> str:
-        if isinstance(node, c_ast.FuncDecl):
-            return self._decl_type_name(node.type)
-        if isinstance(node, c_ast.TypeDecl):
-            return self._decl_type_name(node.type)
-        if isinstance(node, c_ast.IdentifierType):
-            return self._normalize_type_name(" ".join(node.names))
-        return ""
-
-    def _collect_function_types(self, funcdef) -> dict[str, str]:
-        types: dict[str, str] = {}
-        func_type = getattr(getattr(funcdef, "decl", None), "type", None)
-        params = getattr(getattr(func_type, "args", None), "params", None) or ()
-        for param in params:
-            if isinstance(param, c_ast.Decl) and param.name:
-                type_name = self._decl_type_name(param.type)
-                if type_name:
-                    types[param.name] = type_name
-
-        def _walk(node):
-            if node is None:
-                return
-            if isinstance(node, c_ast.Decl) and node.name:
-                type_name = self._decl_type_name(node.type)
-                if type_name:
-                    types.setdefault(node.name, type_name)
-            for _, child in node.children():
-                if isinstance(child, c_ast.Node):
-                    _walk(child)
-                elif isinstance(child, list):
-                    for item in child:
-                        if isinstance(item, c_ast.Node):
-                            _walk(item)
-
-        _walk(getattr(funcdef, "body", None))
-        return types
 
 
 class SSADSEPass(ASTPass):

@@ -86,7 +86,6 @@ def ir_py_contextual_text(tmp_path_factory) -> str:
         mods,
         {"pcc.ir.ir"},
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
         emit_ir_dir=str(output),
     )
     assert counts == {"pcc.ir.ir": 0}
@@ -113,7 +112,16 @@ def _assert_borrowed_parameter_root(body: str, param: str) -> None:
     slot = re.escape(store.group(1))
     # Count this parameter's physical registration, not unrelated local,
     # return, or keyword-name roots. Mapped roots use the same slot contract.
-    entries = re.findall(r"@pcc_gc_frame_enter(?:_mapped)?\(ptr @[^,]+, ptr " + slot + r"\)", body)
+    # An ordinary function body keeps its borrowed parameters as cells of
+    # one group (frame_root_groups), registered once for all of them.
+    registered = slot
+    cell = re.search(slot + r" = getelementptr \[\d+ x ptr\], ptr (%[\w.]+), i32 0, i32 \d+\n", body)
+    if cell is not None:
+        registered = re.escape(cell.group(1))
+    entries = re.findall(
+        r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @[^,]+, ptr " + registered + r"\)",
+        body,
+    )
     assert len(entries) == 1, (param, entries)
     assert re.search(r"@pcc_gc_load_borrowed_ptr\(ptr [^,]+, ptr " + slot + r"\)", body), param
 
@@ -177,25 +185,28 @@ def test_declared_signature_uses_static_fields_without_memoization(
     )
 
     # The Function-owned signature cache was measured and denied.  Preserve
-    # the established current 0..24 layout with no cache slot or setter, while keeping
+    # the established current 0..25 layout with no cache slot or setter, while keeping
     # exact Functions statically narrowed so their established ftype/name
-    # fields use constant-index loads instead of dynamic getattr.
+    # fields use constant-index loads instead of dynamic getattr.  Field 23,
+    # _has_raw_text_records (811125a0f), is a raw-text proof, not a cache.
     assert re.search(
-        r"@py_instance_set_field\([^\n]*i32 24, ptr @\.pystr\.obj\.",
+        r"@py_instance_set_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
         init_body,
     )
-    assert "i32 25" not in init_body
+    assert "i32 26" not in init_body
     assert "_callee_signature_cache" not in ir_py_contextual_text
     assert re.search(
         r"%self\.ftype\.[^\n]*@py_instance_get_field\([^\n]*i32 10\)",
         call_body,
     )
-    assert re.search(
-        r"%self\.name\.[^\n]*@py_instance_get_field\([^\n]*i32 12\)",
-        call_body,
-    )
     assert call_body.index("%self.ftype.") < call_body.index("%attr.ftype.")
-    assert call_body.index("%self.name.") < call_body.index("%attr.name.")
+    # ``str(exact_fn.name)`` reads the name as a slot-call operand: the
+    # exact branch loads slot 12, the dynamic branch after it looks it up
+    # by name.
+    exact_name = re.search(r"@py_instance_get_field\([^\n]*i32 12\)", call_body)
+    dynamic_name = re.search(r"@py_obj_getattr\([^\n]*@\.pyattr\.name,", call_body)
+    assert exact_name is not None and dynamic_name is not None
+    assert exact_name.start() < dynamic_name.start()
 
     # The exact-type guard keeps Function subclasses on the dynamic branch,
     # where descriptor/__getattribute__ overrides remain observable.  The
@@ -204,21 +215,26 @@ def test_declared_signature_uses_static_fields_without_memoization(
     assert call_body.count(
         "@user_pcc_ir_ir__is_exact_function("
     ) == 1
-    assert re.search(
-        r"@py_obj_getattr\([^\n]*@\.pyattr\.__class__",
-        exact_body,
-    )
+    # type(value) is the real type (py_type_builtin), not a __class__
+    # lookup, compared by identity with the Function class and released.
+    assert "@py_type_builtin(" in exact_body
+    assert "@.pyattr.__class__" not in exact_body
     assert re.search(
         r"load ptr, ptr @\.class\.pcc_ir_ir\.Function",
         exact_body,
     )
-    assert "icmp eq i64" in exact_body
-    assert re.search(r"@pcc_gc_release\(ptr %type\.", exact_body)
-    assert exact_body.count("@pcc_gc_frame_enter(") == 1
+    assert re.search(r"icmp eq ptr %call\.slot\.take\.[\w.]+, %cls\.Function\.", exact_body)
+    assert re.search(r"@pcc_gc_release(?:_known)?\(ptr %call\.slot\.take\.", exact_body)
+    # The raw parameter is stored once into its borrowed root, registered
+    # once, and read only through that root.
+    assert len(re.findall(
+        r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @[^,]+, ptr %value\.addr\.",
+        exact_body,
+    )) == 1
     assert len(re.findall(r"(?<![A-Za-z0-9_.])%value(?=[,)])", exact_body)) == 1
     assert re.search(r"store ptr %value, ptr %value\.addr\.", exact_body)
     assert re.search(
-        r"@pcc_gc_load_borrowed_ptr\([^\n]*%value\.gc\.slot\.",
+        r"@pcc_gc_(?:load_borrowed_ptr|root_copy_local)\([^\n]*%value\.addr\.",
         exact_body,
     )
     args_load = re.search(
@@ -226,15 +242,14 @@ def test_declared_signature_uses_static_fields_without_memoization(
         call_body,
     )
     assert args_load is not None
-    # The owned field result is now rooted across iterator construction.
-    # Check its data flow, rather than a three-line adjacency that excluded
-    # the required root setup, and require its separate owner to be consumed.
+    # The owned field result is rooted across iterator construction (the
+    # generic private for-iterator) and its separate owner is consumed.
     args_value = re.escape(args_load.group("value"))
     after_load = call_body[args_load.end():]
-    iter_use = re.search(r"@py_obj_iter\(ptr " + args_value + r"\)", after_load)
+    iter_use = re.search(r"@py_obj_private_for_begin\(ptr " + args_value + r",", after_load)
     assert iter_use is not None
     assert re.search(
-        r"@pcc_gc_release\(ptr " + args_value + r"\)",
+        r"@pcc_gc_release(?:_known)?\(ptr " + args_value + r"\)",
         after_load[iter_use.end():],
     )
 
@@ -242,24 +257,19 @@ def test_declared_signature_uses_static_fields_without_memoization(
     # The raw Function ABI value itself is stored once and reloaded from its
     # updateable borrowed root across allocating string work.
     assert "%current_ftype.owned." in call_body
-    assert call_body.count(
-        "@pcc_gc_release(ptr %current_ftype.release.current."
-    ) >= 2
+    assert call_body.count("current_ftype.owned.release.") >= 2
     assert len(re.findall(r"store ptr %fn, ptr %fn\.addr\.", call_body)) == 1
+    assert len(re.findall(r"(?<![A-Za-z0-9_.])%fn(?=[,)])", call_body)) == 1
     assert re.search(
-        r"@pcc_gc_load_borrowed_ptr\([^\n]*%fn\.gc\.slot\.",
+        r"@pcc_gc_load_borrowed_ptr\([^\n]*%fn\.addr\.",
         call_body,
     )
-    assert "%exact_fn.owned." not in call_body
+    # exact_fn is an entry-planned owned local (93f1a039f): it retains the
+    # value it reloads from fn's root and owns it through its own root.
     assert re.search(
-        r"store ptr %fn\.[0-9.]+, ptr %exact_fn\.addr\.",
+        r"@pcc_gc_store_root_take\(ptr %exact_fn\.addr\.[\w.]+, ptr %exact_fn\.local\.borrowed\.retain\.",
         call_body,
     )
-    assert re.search(
-        r"@pcc_gc_load_borrowed_ptr\([^\n]*%exact_fn\.gc\.slot\.",
-        call_body,
-    )
-
 
 def test_ir_py_total_does_not_regress(ir_py_on_counts):
     """Aggregate count must not exceed baseline. Path A's success

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
 
 from pcc.frontends.python.py_ast import (
     RawPointerType,
@@ -56,8 +57,18 @@ _CPY_BUILTIN_TYPE_NAMES = frozenset(
 # Members the builtin bases' native namespaces provide (py_class.py,
 # _builtin_namespace_names). ``dict.get(d, k)``, ``Exception.__str__(e)``
 # and the like resolve them on the native type object; another name keeps
-# the CPython route, which --python-libpython=off reports at compile time.
-NATIVE_EXCEPTION_NAMESPACE_MEMBERS = frozenset(("__init__", "__str__", "__repr__", "add_note"))
+# the CPython route, which the native pipeline reports at compile time.
+NATIVE_EXCEPTION_NAMESPACE_MEMBERS = frozenset((
+    "__init__", "__str__", "__repr__", "add_note", "with_traceback",
+))
+# object's callable members (py_class.py, _object_namespace_build).
+NATIVE_OBJECT_NAMESPACE_MEMBERS = frozenset((
+    "__init__", "__repr__", "__str__", "__hash__", "__eq__", "__ne__", "__lt__",
+    "__le__", "__gt__", "__ge__", "__format__", "__getattribute__",
+    "__setattr__", "__delattr__", "__sizeof__", "__getstate__", "__reduce__",
+    "__reduce_ex__", "__dir__", "__init_subclass__", "__subclasshook__",
+    "__new__",
+))
 NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "__init__", "__getitem__", "__setitem__", "__delitem__", "__contains__",
     "__len__", "__iter__", "__repr__", "__eq__", "__ne__", "__lt__", "__le__",
@@ -65,11 +76,89 @@ NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "values", "items", "pop", "popitem", "setdefault", "update", "clear",
     "copy",
 ))
+# The unbound method descriptors the runtime gives the native list, set and
+# bytes types (_builtin_type_unbound_method in py_obj_ops_dispatch): the
+# methods their instances bind through _bound_method_operation.
+NATIVE_LIST_UNBOUND_MEMBERS = frozenset((
+    "extend", "insert", "remove", "index", "count", "reverse", "copy", "clear",
+))
+NATIVE_SET_UNBOUND_MEMBERS = frozenset((
+    "add", "remove", "discard", "clear", "copy", "issubset", "issuperset",
+    "isdisjoint", "__contains__", "union", "intersection", "difference",
+    "update", "intersection_update", "difference_update",
+    "symmetric_difference", "symmetric_difference_update",
+))
+NATIVE_BYTES_UNBOUND_MEMBERS = frozenset(("find",))
+# The str, bytes and bytearray type namespaces (py_class.py,
+# _str_type_member_names and _bytes_type_member_names): ``str.upper(s)`` and
+# ``bytes.split(b)`` call the namespace function, which binds the CPython
+# signature and rejects a receiver of another type.
+NATIVE_STR_TYPE_MEMBERS = frozenset((
+    "count", "startswith", "endswith", "find", "__len__", "upper", "lower",
+    "capitalize", "swapcase", "title", "casefold", "strip", "lstrip", "rstrip",
+    "split", "rsplit", "partition", "rpartition", "translate", "removeprefix",
+    "removesuffix", "rjust", "ljust", "center", "zfill", "expandtabs", "join",
+    "replace", "rfind", "index", "rindex", "encode", "splitlines", "isdigit",
+    "isalpha", "isspace", "isalnum", "isupper", "islower", "isascii",
+    "isidentifier", "isprintable", "isnumeric", "isdecimal", "istitle",
+    "format", "format_map", "__add__", "__mul__", "__rmul__", "__mod__",
+    "__rmod__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__",
+    "__contains__", "__getitem__", "__hash__", "__repr__", "__str__",
+    "__iter__", "__format__", "__getnewargs__",
+))
+NATIVE_BYTES_TYPE_MEMBERS = frozenset((
+    "capitalize", "center", "count", "decode", "endswith", "expandtabs", "hex",
+    "index", "isalnum", "isalpha", "isascii", "isdigit", "islower", "isspace",
+    "istitle", "isupper", "join", "ljust", "lower", "lstrip", "partition",
+    "removeprefix", "removesuffix", "replace", "rfind", "rindex", "rjust",
+    "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith",
+    "strip", "swapcase", "title", "translate", "upper", "zfill",
+))
+# The int and float type namespaces (py_class.py, _number_type_member_names):
+# ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
+# an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
+# and so are direct ``int.from_bytes(...)`` and ``float.fromhex(...)`` calls
+# (above); their classmethods serve subclasses and attribute access.
+NATIVE_FLOAT_TYPE_MEMBERS = frozenset((
+    "real", "imag", "conjugate", "as_integer_ratio", "is_integer", "hex", "fromhex",
+    "__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__",
+    "__divmod__", "__pow__", "__radd__", "__rsub__", "__rmul__",
+    "__rtruediv__", "__rfloordiv__", "__rmod__", "__rdivmod__", "__rpow__",
+    "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__neg__",
+    "__pos__", "__abs__", "__bool__", "__int__", "__float__", "__trunc__",
+    "__floor__", "__ceil__", "__hash__", "__repr__", "__getnewargs__",
+    "__round__", "__format__",
+))
+NATIVE_INT_TYPE_MEMBERS = (NATIVE_FLOAT_TYPE_MEMBERS - {"hex", "fromhex"}) | frozenset((
+    "numerator", "denominator", "bit_length", "bit_count", "to_bytes", "from_bytes",
+    "__and__", "__or__", "__xor__", "__lshift__", "__rshift__", "__rand__",
+    "__ror__", "__rxor__", "__rlshift__", "__rrshift__", "__invert__",
+    "__index__",
+))
 _NATIVE_BUILTIN_TYPE_MEMBERS = {
+    "int": NATIVE_INT_TYPE_MEMBERS,
+    # bool inherits every int member through its base.
+    "bool": NATIVE_INT_TYPE_MEMBERS,
+    "float": NATIVE_FLOAT_TYPE_MEMBERS,
     "dict": NATIVE_DICT_NAMESPACE_MEMBERS,
+    "list": NATIVE_LIST_UNBOUND_MEMBERS,
+    "set": NATIVE_SET_UNBOUND_MEMBERS,
+    # frozenset's are set's without the mutators (py_obj_ops_dispatch's
+    # _set_mutator_name).
+    "frozenset": NATIVE_SET_UNBOUND_MEMBERS - {
+        "add", "remove", "discard", "clear", "update", "intersection_update",
+        "difference_update", "symmetric_difference_update",
+    },
+    "str": NATIVE_STR_TYPE_MEMBERS,
+    "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS,
+    "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | {"pop"},
     "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
+    "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
 }
+# type's own methods, which every builtin type reaches through its metaclass
+# (py_class_getattr): type.__instancecheck__(int, x), int.__subclasscheck__(c).
+_NATIVE_METACLASS_TYPE_MEMBERS = frozenset(("__instancecheck__", "__subclasscheck__"))
 
 
 def folded_int_literal(expr: Expr) -> object:
@@ -186,7 +275,7 @@ class UnaryCallLoweringMixin:
                 f"{expr.op!r} on a class instance"
             )
         operand = self._emit_expr(expr.operand)
-        operand_is_cpy = operand in getattr(self, "_cpy_values", ())
+        operand_is_cpy = operand in self._cpy_values
         if operand_is_cpy and expr.op in ("+", "-", "~"):
             # Preserve CPython numeric protocol semantics (including custom
             # dunders and arbitrary-precision ints) without a new runtime ABI:
@@ -238,16 +327,15 @@ class UnaryCallLoweringMixin:
                 )
                 operand_owned = (
                     isinstance(operand.type, ir.PointerType)
-                    and operand not in getattr(self, "_cpy_values", ())
+                    and operand not in self._cpy_values
                     and self._pcc_pointer_source_is_owned(expr.operand)
                 )
                 operand_pinned = (
                     isinstance(operand.type, ir.PointerType)
-                    and operand not in getattr(self, "_cpy_values", ())
+                    and operand not in self._cpy_values
                 )
                 operand_cleanup = ()
                 if operand_pinned:
-                    self._gc_pin(operand)
                     operand_cleanup = ((operand, operand_owned),)
                 result = self.builder.call(
                     self.runtime["py_int_neg"],
@@ -262,8 +350,6 @@ class UnaryCallLoweringMixin:
                     result,
                     pinned_pcc_on_error=operand_cleanup,
                 )
-                if operand_pinned:
-                    self._gc_unpin(operand)
                 if operand_owned:
                     self._gc_release(operand)
                 return result
@@ -282,16 +368,15 @@ class UnaryCallLoweringMixin:
                 minus_one = self._emit_int_literal_object(-1)
                 operand_owned = (
                     isinstance(operand.type, ir.PointerType)
-                    and operand not in getattr(self, "_cpy_values", ())
+                    and operand not in self._cpy_values
                     and self._pcc_pointer_source_is_owned(expr.operand)
                 )
                 operand_pinned = (
                     isinstance(operand.type, ir.PointerType)
-                    and operand not in getattr(self, "_cpy_values", ())
+                    and operand not in self._cpy_values
                 )
                 operand_cleanup = ()
                 if operand_pinned:
-                    self._gc_pin(operand)
                     operand_cleanup = ((operand, operand_owned),)
                 result = self.builder.call(
                     self.runtime["py_int_xor"],
@@ -306,8 +391,6 @@ class UnaryCallLoweringMixin:
                     result,
                     pinned_pcc_on_error=operand_cleanup,
                 )
-                if operand_pinned:
-                    self._gc_unpin(operand)
                 if operand_owned:
                     self._gc_release(operand)
                 return result
@@ -323,13 +406,12 @@ class UnaryCallLoweringMixin:
             "~": "py_obj_invert",
         }[expr.op]
         operand_owned = (
-            operand not in getattr(self, "_cpy_values", ())
+            operand not in self._cpy_values
             and self._pcc_pointer_source_is_owned(expr.operand)
         )
-        operand_pinned = operand not in getattr(self, "_cpy_values", ())
+        operand_pinned = operand not in self._cpy_values
         operand_cleanup = ()
         if operand_pinned:
-            self._gc_pin(operand)
             operand_cleanup = ((operand, operand_owned),)
         result = self.builder.call(
             self.runtime[runtime_name],
@@ -344,8 +426,6 @@ class UnaryCallLoweringMixin:
             result,
             pinned_pcc_on_error=operand_cleanup,
         )
-        if operand_pinned:
-            self._gc_unpin(operand)
         if operand_owned:
             self._gc_release(operand)
         return result
@@ -400,18 +480,6 @@ class UnaryCallLoweringMixin:
         # at every park).  Global-backed operands are re-derived here; every
         # other value passes through unchanged.
         args_ir = [self._value_available_at_insertion_point(a) for a in args_ir]
-        publication_cleanup = None
-        if (result_slot is not None and pinned_arg_temps
-                and isinstance(return_type, ir.PointerType)):
-            error_target = self._current_try_err_block()
-            if error_target is None:
-                error_target = self._ensure_fn_err_exit()
-            # Build this edge before the call, so its returned owner still
-            # reaches the output slot without intervening instructions.
-            publication_cleanup = self._make_cpy_operand_cleanup_block(
-                (), (), error_target, "call.publication.arguments.cleanup",
-                pinned_arg_temps,
-            )
         # An indirect pointer's SSA name is not a declaration identity. Its
         # caller must supply semantic aggregate metadata; a struct ABI alone
         # cannot establish a valueclass layout or an ownership contract.
@@ -465,17 +533,10 @@ class UnaryCallLoweringMixin:
         if result_slot is not None and isinstance(result.type, ir.PointerType):
             # The expression consumer registered this empty owning output
             # before any operand evaluation. Publish at the actual return
-            # instruction, ahead of error checks and argument cleanup.
-            previous = self._current_try_err_block()
-            saved_cpy = self._cpy_operand_cleanup_block
-            try:
-                if publication_cleanup is not None:
-                    self._try_err_block = publication_cleanup
-                    self._cpy_operand_cleanup_block = publication_cleanup
-                self._publish_slot_call_owned(result_slot, result, label="user call")
-            finally:
-                self._try_err_block = previous
-                self._cpy_operand_cleanup_block = saved_cpy
+            # instruction, ahead of error checks and argument cleanup. The
+            # publication is a store and cannot raise: the error check below
+            # releases the argument temporaries.
+            self._publish_slot_call_owned(result_slot, result, label="user call")
         if (
             root_result
             and result_slot is None
@@ -566,7 +627,7 @@ class UnaryCallLoweringMixin:
                     raw = self._emit_exact_int_operand_object(ast_arg)
                 if raw is None:
                     raw = self._emit_expr(ast_arg)
-                if raw in getattr(self, "_cpy_values", ()):
+                if raw in self._cpy_values:
                     self._last_call_arg_owned_temp = True
                     return self._emit_value_as_pcc_object_or_bridge(
                         raw,
@@ -659,7 +720,7 @@ class UnaryCallLoweringMixin:
             if boxed_valueclass is not None:
                 self._last_call_arg_owned_temp = True
                 return boxed_valueclass
-        if v in getattr(self, "_cpy_values", ()) and isinstance(
+        if v in self._cpy_values and isinstance(
             param_ir_ty,
             ir.PointerType,
         ):
@@ -750,7 +811,9 @@ class UnaryCallLoweringMixin:
             self._cpy_operand_cleanup_block = previous_cpy_cleanup
 
     def _is_native_set_dyn(self, ty: Type) -> bool:
-        return isinstance(ty, SetType)
+        # A frozenset has none of set's mutators; its methods dispatch on
+        # the value (py_set_is_frozen).
+        return isinstance(ty, SetType) and ty.name != "frozenset"
 
     _DYN_LIST_METHOD_NATIVE = frozenset(
         {
@@ -802,6 +865,11 @@ class UnaryCallLoweringMixin:
         builtin_name = attr.obj.ident
         if builtin_name not in _CPY_BUILTIN_TYPE_NAMES:
             return None
+        if self._iterator_builtin_is_shadowed(builtin_name):
+            # A local, parameter, global, function or class of that name
+            # (``def f(object): object.utcoffset()``) is the receiver, not
+            # the builtin type.
+            return None
         if (builtin_name == "str"
                 and attr.name in ("count", "startswith", "endswith", "find", "__len__")
                 and self._name_returns_native_builtin_callable_value(builtin_name)):
@@ -810,10 +878,10 @@ class UnaryCallLoweringMixin:
             # positional-only runtime binder, including explicit receivers.
             return self._emit_slot_call_object(expr, "str." + attr.name)
         if attr.name == "__new__":
-            if builtin_name == "str":
+            if builtin_name in ("str", "int", "float"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
-                return self._emit_slot_call_object(expr, "str.__new__")
+                return self._emit_slot_call_object(expr, builtin_name + ".__new__")
             ctor_args = expr.args
             if (
                 ctor_args
@@ -902,28 +970,19 @@ class UnaryCallLoweringMixin:
             bytes_index = 0 if operands else -1
             order_index = 1 if len(operands) >= 2 else -1
             signed_index = -1
-            binding_error = ""
-            if len(operands) > 2:
-                binding_error = "from_bytes() takes at most 2 positional arguments"
+            binding_error = clinic_keywords_error(
+                "from_bytes", ("bytes", "byteorder"), ("signed",), 1, 0, len(operands),
+                [keyword for keyword, _operand in expr.kwargs],
+            )
             for keyword, operand in expr.kwargs:
                 index = len(operands)
                 operands.append(operand)
                 if keyword == "bytes":
-                    if bytes_index >= 0:
-                        binding_error = "from_bytes() got multiple values for argument 'bytes'"
                     bytes_index = index
                 elif keyword == "byteorder":
-                    if order_index >= 0:
-                        binding_error = "from_bytes() got multiple values for argument 'byteorder'"
                     order_index = index
                 elif keyword == "signed":
-                    if signed_index >= 0:
-                        binding_error = "from_bytes() got multiple values for argument 'signed'"
                     signed_index = index
-                else:
-                    binding_error = "from_bytes() got an unexpected keyword argument '" + keyword + "'"
-            if bytes_index < 0 and not binding_error:
-                binding_error = "from_bytes() missing required argument 'bytes'"
             if order_index < 0:
                 order_index = len(operands)
                 operands.append(StrLit(span=expr.span, ty=StrType(name="str"), value="big"))
@@ -962,10 +1021,8 @@ class UnaryCallLoweringMixin:
                 # Counted leases additionally protect raw ABI arguments across
                 # callbacks that clear an aliased object's Boolean pin flag.
                 for root in roots:
-                    acquired = self.builder.call(
-                        self.runtime["pcc_gc_foreign_lease_acquire"],
-                        [self._as_gc_ptr(root[0])], name=self._fresh("from_bytes.lease.acquire"),
-                    )
+                    # One collector: an address lease is token 0 and its release answers 0.
+                    acquired = ir.Constant(ir.IntType(64), 0)
                     failed = self.builder.icmp_signed("<", acquired, ir.Constant(ir.IntType(64), 0))
                     error = self.current_function.append_basic_block(self._fresh("from_bytes.lease.error"))
                     ready = self.current_function.append_basic_block(self._fresh("from_bytes.lease.ready"))
@@ -1012,14 +1069,8 @@ class UnaryCallLoweringMixin:
                 result = self.builder.call(self.runtime[helper], call_args, name=self._fresh("int.from_bytes"))
                 self._emit_post_call_err_check(expr.span)
                 result_root = self._extern_enter_root(result, True, "from_bytes.result.root")
-                # Root teardown may call finalizers and move the result. The
-                # shared take helper consumes the source owner exactly once,
-                # then transfers the root owner after restoring prior pin state.
-                prior = result_root[2]
-                for root in reversed(roots):
-                    alias = self.builder.icmp_unsigned("==", self._extern_load_root(result_root), self._extern_load_root(root))
-                    prior = self.builder.select(alias, root[2], prior)
-                result_root = (result_root[0], True, prior)
+                # Root teardown may call finalizers. The shared take helper consumes
+                # the source owner exactly once, then transfers the root owner.
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = previous_cpy
@@ -1032,13 +1083,14 @@ class UnaryCallLoweringMixin:
         if (
             builtin_name == "str"
             and attr.name == "maketrans"
-            and len(expr.args) == 2
+            and 1 <= len(expr.args) <= 3
             and not expr.kwargs
         ):
-            # Native str.maketrans(x, y) -> {ord(x[i]):ord(y[i])} (2-arg form);
-            # avoids the libpython fallback. Raises ValueError on length
-            # mismatch. Owned operands, the NEW dict published before cleanup.
-            return self._emit_owned_operand_runtime_call(expr, "py_str_maketrans", 2)
+            # Native str.maketrans(dict), (x, y) and (x, y, z); the runtime
+            # checks the arguments with CPython's messages. Owned operands,
+            # the NEW dict published before cleanup.
+            runtime = ("py_str_maketrans1", "py_str_maketrans", "py_str_maketrans3")[len(expr.args) - 1]
+            return self._emit_owned_operand_runtime_call(expr, runtime, len(expr.args))
         if (
             builtin_name == "bytes"
             and attr.name == "maketrans"
@@ -1060,20 +1112,15 @@ class UnaryCallLoweringMixin:
             and not expr.kwargs
         ):
             # Native float.fromhex(str) — parses a hexadecimal floating-point
-            # string exactly like CPython (see py_float_fromhex.c). Avoids the
-            # libpython fallback so it works under --python-libpython=off.
+            # string exactly like CPython (see py_float_fromhex.c), natively.
             # Raises ValueError / OverflowError through the owned operand
             # runtime call's error path.
             return self._emit_owned_operand_runtime_call(expr, "py_float_fromhex", 1)
-        if (
-            builtin_name == "bytes"
-            and attr.name == "translate"
-            and len(expr.args) == 2
-            and not expr.kwargs
-        ):
-            return self._emit_owned_operand_runtime_call(expr, "py_bytes_translate", 2)
-        native_members = _NATIVE_BUILTIN_TYPE_MEMBERS.get(builtin_name)
-        if (native_members is not None and attr.name in native_members
+        native_members = _NATIVE_BUILTIN_TYPE_MEMBERS.get(builtin_name, frozenset())
+        if ((attr.name in native_members or attr.name in _NATIVE_METACLASS_TYPE_MEMBERS
+                # frozenset is native throughout: its type object answers a
+                # missing member with CPython's AttributeError.
+                or builtin_name == "frozenset")
                 and builtin_name not in self.env
                 and builtin_name not in self._module_globals):
             # The member lives in the builtin's native namespace: resolve it
@@ -1111,6 +1158,7 @@ class UnaryCallLoweringMixin:
             dunder_name,
             arg_exprs,
             result_slot=result_slot,
+            receiver_expr=receiver_expr,
         )
 
     def _dunder_dispatch_target(self, host_expr: "Expr", dunder_name: str):

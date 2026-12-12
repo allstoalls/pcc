@@ -111,7 +111,24 @@ def test_negative_summary_all_supported_types_and_default_parser_contract(tmp_pa
     x86 = elf.ElfObject((elf.ElfSection(".text", 1, 6, 1, b"\xc3"),),
                        (elf.ElfSymbol.null(), elf.ElfSymbol("_start", 1, 0, 1, 1, elf.STT_FUNC)))
     _path, store, _staged = _stage(tmp_path, x86, "x86.o")
-    assert store.sources[0].classification_proof is None
+    # Relocation-free sections cannot supply a positive absence proof.
+    assert store.sources[0].classification_proof.section_bits == (None,)
+    x86_kinds = (elf.R_X86_64_NONE, elf.R_X86_64_64, elf.R_X86_64_PC32,
+                 elf.R_X86_64_PLT32, elf.R_X86_64_GOTPCREL, elf.R_X86_64_32,
+                 elf.R_X86_64_32S, elf.R_X86_64_GOTTPOFF, elf.R_X86_64_TPOFF32,
+                 elf.R_X86_64_GOTPCRELX, elf.R_X86_64_REX_GOTPCRELX)
+    got_kinds = (elf.R_X86_64_GOTPCREL, elf.R_X86_64_GOTTPOFF,
+                 elf.R_X86_64_GOTPCRELX, elf.R_X86_64_REX_GOTPCRELX)
+    x86 = replace(x86, sections=x86.sections + tuple(
+        elf.ElfSection(".kind." + str(kind), 1, 2, 8, bytes(8),
+                       relocations=(elf.ElfRelocation(0, 1, kind, 0),))
+        for kind in x86_kinds))
+    _path, store, _staged = _stage(tmp_path, x86, "x86-kinds.o")
+    assert store.sources[0].classification_proof.section_bits == (
+        None, *(kind not in got_kinds for kind in x86_kinds))
+    ordinary, _ = elf._parse_relocatable_indexed(elf.emit_relocatable(x86))
+    assert all(section.relocations._classification_candidate is None
+               for section in ordinary.sections if type(section.relocations) is elf._PackedElfRelocations)
 
 
 def test_negative_summary_publishes_only_after_full_symbol_and_stackmap_validation(monkeypatch):

@@ -13,7 +13,6 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
-    memset,
     ptr_add,
     ptr_eq,
     ptr_is_null,
@@ -36,10 +35,18 @@ pcc_capi_visit_cext_object_slots_i64 = extern(
     c_int32
 )
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_described_visit_slots_slice = extern("pcc_gc_described_visit_slots_slice", (c_ptr,c_int64,c_int64,c_ptr,c_ptr,c_ptr), c_int64)
 
 
 @c_abi_export("pcc_gc_memoryview_initialize_owned_buffer")
 def pcc_gc_memoryview_initialize_owned_buffer(obj, buffer_view) -> i64:
+    if ptr_is_null(buffer_view) == 0:
+        store_ptr(buffer_view, 72, int_to_ptr(0))  # fresh opaque internal state
+    return _memoryview_write_owned_buffer(obj, buffer_view)
+
+
+@c_abi_export("pcc_gc_memoryview_write_owned_buffer")
+def _memoryview_write_owned_buffer(obj, buffer_view) -> i64:
     # Rebuild a memoryview's non-owning Py_buffer aliases from base@16.
     if ptr_is_null(obj) != 0 or ptr_is_null(buffer_view) != 0:
         return 0
@@ -75,7 +82,9 @@ def pcc_gc_memoryview_initialize_owned_buffer(obj, buffer_view) -> i64:
     length: i64 = load_i64(
         exporter, abi_constant("object.bytes.byte_len_offset")
     )
-    memset(buffer_view, 0, 96)
+    # Every public field is written explicitly. In particular, refresh must
+    # never clear internal@72, even temporarily: concurrent refreshes could
+    # otherwise lose the cache's private exporter root/lease record.
     store_ptr(
         buffer_view,
         0,
@@ -93,7 +102,6 @@ def pcc_gc_memoryview_initialize_owned_buffer(obj, buffer_view) -> i64:
     store_ptr(buffer_view, 48, ptr_add(buffer_view, 80))
     store_ptr(buffer_view, 56, ptr_add(buffer_view, 88))
     store_ptr(buffer_view, 64, int_to_ptr(0))  # suboffsets
-    store_ptr(buffer_view, 72, int_to_ptr(0))  # internal
     store_i64(buffer_view, 80, length)  # inline shape
     store_i64(buffer_view, 88, 1)  # inline stride
     return 1
@@ -110,7 +118,7 @@ def pcc_gc_memoryview_refresh_owned_buffer(obj) -> i64:
     bits: i64 = atomic_load_i64(obj, 24, "acquire")
     if bits == 0:
         return 0
-    return pcc_gc_memoryview_initialize_owned_buffer(obj, int_to_ptr(bits))
+    return _memoryview_write_owned_buffer(obj, int_to_ptr(bits))
 
 
 @c_abi_export("pcc_gc_object_slots_visit_slot")
@@ -241,6 +249,8 @@ def _visit_fixed_owner_slots(o, visitor, context) -> i64:
         return 1
     if tag == abi_constant("object.type.iter"):
         _visit_slot(o, 16, 1, visitor, context)
+        if (load_i32(o, abi_constant("object.header.flags_offset")) & abi_constant("object.iter.watching_flags")) != 0:
+            _visit_slot(o, 32, 1, visitor, context)
         return 1
     if tag == abi_constant("object.type.gen"):
         _visit_slot(o, 24, 1, visitor, context)
@@ -294,6 +304,11 @@ def _visit_fixed_owner_slots(o, visitor, context) -> i64:
         _visit_slot(o, 24, 1, visitor, context)
         _visit_slot(o, 32, 1, visitor, context)
         _visit_slot(o, 40, 1, visitor, context)
+        # The frame records at 48 are plain memory; the dict, the keyword
+        # members and the traceback chain head follow them.
+        _visit_slot(o, 64, 1, visitor, context)
+        _visit_slot(o, 72, 1, visitor, context)
+        _visit_slot(o, 80, 1, visitor, context)
         return 1
     if tag == abi_constant("object.type.property"):
         _visit_slot(
@@ -532,13 +547,16 @@ def pcc_gc_visit_object_slots_slice(
     tag: i64 = load_i32(o, abi_constant("object.header.type_tag_offset"))
     if tag < abi_constant("object.type.none"):
         return 0
-    if _has_no_pointer_slots(o) != 0:
-        return 1
-    if pcc_capi_is_cext_type_tag(tag) != 0:
-        return 0
+    if tag == abi_constant("object.type.described_layout"):
+        return pcc_gc_described_visit_slots_slice(o,cursor,limit,visitor,context,state_out)
 
     total: i64 = 0
     family: i64 = 0
+    # The common families come first, and each has a loop of its own below:
+    # deciding the family again for every slot cost more than visiting it.
+    # None of their tags is a pointer-free one, and only a tag in the user
+    # range can name a C-extension type, so the pointer-free and extension
+    # checks that follow decide nothing for them.
     if tag == abi_constant("object.type.list"):
         total = load_i64(o, abi_constant("object.list.length_offset"))
         family = 1
@@ -550,6 +568,37 @@ def pcc_gc_visit_object_slots_slice(
             o, abi_constant("object.dict.entries_used_offset")
         ) * 2
         family = 3
+    elif (
+        tag == abi_constant("object.type.instance")
+        or tag == abi_constant("object.type.valuebox")
+        or tag >= abi_constant("object.type.user_class_start")
+    ):
+        if (
+            tag >= abi_constant("object.type.user_class_start")
+            and pcc_capi_is_cext_type_tag(tag) != 0
+        ):
+            return 0
+        cls = load_ptr(o, abi_constant("object.instance.cls_offset"))
+        if ptr_is_null(cls) != 0:
+            return 1
+        if load_i32(
+            cls, abi_constant("object.header.type_tag_offset")
+        ) != abi_constant("object.type.class"):
+            return 1
+        n_fields: i64 = load_i32(
+            cls, abi_constant("object.class.n_fields_offset")
+        )
+        if n_fields < 0:
+            n_fields = 0
+        count: i64 = (load_i32(cls, abi_constant("object.class.instance_size_offset")) - abi_constant("object.instance.fields_offset")) // abi_constant("object.pointer.size")
+        if count < n_fields + 1:
+            count = n_fields + 1
+        total = 1 + count
+        family = 22
+    elif _has_no_pointer_slots(o) != 0:
+        return 1
+    elif pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
     elif tag == abi_constant("object.type.set"):
         total = load_i64(o, 24)
         family = 4
@@ -574,6 +623,8 @@ def pcc_gc_visit_object_slots_slice(
         family = 7
     elif tag == abi_constant("object.type.iter"):
         total = 1
+        if (load_i32(o, abi_constant("object.header.flags_offset")) & abi_constant("object.iter.watching_flags")) != 0:
+            total = 2
         family = 8
     elif tag == abi_constant("object.type.gen"):
         total = 2
@@ -590,7 +641,7 @@ def pcc_gc_visit_object_slots_slice(
         total = 7
         family = 12
     elif tag == abi_constant("object.type.exc"):
-        total = 4
+        total = 7
         family = 13
     elif tag == abi_constant("object.type.property"):
         total = 3
@@ -629,66 +680,62 @@ def pcc_gc_visit_object_slots_slice(
             n_methods = 0
         total = n_bases + n_mro + n_methods + 3
         family = 21
-    elif (
-        tag == abi_constant("object.type.instance")
-        or tag == abi_constant("object.type.valuebox")
-        or tag >= abi_constant("object.type.user_class_start")
-    ):
-        cls = load_ptr(o, abi_constant("object.instance.cls_offset"))
-        if ptr_is_null(cls) != 0:
-            return 1
-        if load_i32(
-            cls, abi_constant("object.header.type_tag_offset")
-        ) != abi_constant("object.type.class"):
-            return 1
-        n_fields: i64 = load_i32(
-            cls, abi_constant("object.class.n_fields_offset")
-        )
-        if n_fields < 0:
-            n_fields = 0
-        count: i64 = (load_i32(cls, abi_constant("object.class.instance_size_offset")) - abi_constant("object.instance.fields_offset")) // abi_constant("object.pointer.size")
-        if count < n_fields + 1:
-            count = n_fields + 1
-        total = 1 + count
-        family = 22
     else:
         return 0
     if total < 0:
         total = 0
 
     examined: i64 = 0
+    if family == 1:
+        while cursor < total and examined < limit:
+            # The items are read for every slot: a visitor that releases a
+            # reference may run code that grows the list.
+            items = load_ptr(o, abi_constant("object.list.items_offset"))
+            if ptr_is_null(items) == 0:
+                call_void_ptr_i64_ptr(visitor, ptr_add(items, cursor * 8), 1, context)
+            cursor = cursor + 1
+            examined = examined + 1
+    elif family == 2:
+        while cursor < total and examined < limit:
+            tuple_slot = ptr_add(o, abi_constant("object.tuple.items_offset") + cursor * 8)
+            call_void_ptr_i64_ptr(visitor, tuple_slot, 1, context)
+            cursor = cursor + 1
+            examined = examined + 1
+    elif family == 3:
+        # Two positions per entry, its key and its value; a deleted entry
+        # (no key) is counted and not visited.
+        while cursor < total and examined < limit:
+            entries = load_ptr(o, abi_constant("object.dict.entries_offset"))
+            entry_offset: i64 = (cursor >> 1) * abi_constant("object.dict_entry.size")
+            if ptr_is_null(entries) == 0 and ptr_is_null(
+                load_ptr(entries, entry_offset + abi_constant("object.dict_entry.key_offset"))
+            ) == 0:
+                if (cursor & 1) == 0:
+                    entry_offset = entry_offset + abi_constant("object.dict_entry.key_offset")
+                else:
+                    entry_offset = entry_offset + abi_constant("object.dict_entry.value_offset")
+                call_void_ptr_i64_ptr(visitor, ptr_add(entries, entry_offset), 1, context)
+            cursor = cursor + 1
+            examined = examined + 1
+    elif family == 22:
+        # The class (a counted reference), then the field slots.
+        if cursor == 0:
+            cls_slot = ptr_add(o, abi_constant("object.instance.cls_offset"))
+            call_void_ptr_i64_ptr(visitor, cls_slot, 2, context)
+            cursor = 1
+            examined = 1
+        while cursor < total and examined < limit:
+            field_offset: i64 = abi_constant("object.instance.fields_offset") + (cursor - 1) * abi_constant("object.pointer.size")
+            call_void_ptr_i64_ptr(visitor, ptr_add(o, field_offset), 1, context)
+            cursor = cursor + 1
+            examined = examined + 1
+    # Every loop above ends where this one's condition fails.
     while cursor < total and examined < limit:
         slot_base = o
         slot_offset: i64 = 0
         role: i64 = 1
         present: i64 = 1
-        if family == 1:
-            slot_base = load_ptr(o, abi_constant("object.list.items_offset"))
-            slot_offset = cursor * 8
-            if ptr_is_null(slot_base) != 0:
-                present = 0
-        elif family == 2:
-            slot_offset = abi_constant("object.tuple.items_offset") + cursor * 8
-        elif family == 3:
-            slot_base = load_ptr(o, abi_constant("object.dict.entries_offset"))
-            entry_index: i64 = cursor // 2
-            entry_offset: i64 = entry_index * abi_constant("object.dict_entry.size")
-            if ptr_is_null(slot_base) != 0 or ptr_is_null(
-                load_ptr(
-                    slot_base,
-                    entry_offset + abi_constant("object.dict_entry.key_offset"),
-                )
-            ) != 0:
-                present = 0
-            elif cursor % 2 == 0:
-                slot_offset = entry_offset + abi_constant(
-                    "object.dict_entry.key_offset"
-                )
-            else:
-                slot_offset = entry_offset + abi_constant(
-                    "object.dict_entry.value_offset"
-                )
-        elif family == 4:
+        if family == 4:
             slot_base = load_ptr(o, 40)
             slot_offset = cursor * 16 + 8
             if ptr_is_null(slot_base) != 0:
@@ -722,7 +769,7 @@ def pcc_gc_visit_object_slots_slice(
             else:
                 slot_offset = 88
         elif family == 8:
-            slot_offset = 16
+            slot_offset = 16 + cursor * 16
         elif family == 9:
             if cursor == 0:
                 slot_offset = 24
@@ -756,7 +803,16 @@ def pcc_gc_visit_object_slots_slice(
                     "object.virtual_thread.channel_value_offset"
                 )
         elif family == 13:
+            # class, message, cause, context; then the dict, the keyword
+            # members and the traceback chain head after the plain-memory
+            # frame records at 48.
             slot_offset = 16 + cursor * 8
+            if cursor == 4:
+                slot_offset = 64
+            elif cursor == 5:
+                slot_offset = 72
+            elif cursor == 6:
+                slot_offset = 80
         elif family == 14:
             if cursor == 0:
                 slot_offset = abi_constant("object.property.fget_offset")
@@ -824,15 +880,6 @@ def pcc_gc_visit_object_slots_slice(
                 role = 1
             if ptr_is_null(slot_base) != 0:
                 present = 0
-        else:
-            if cursor == 0:
-                slot_offset = abi_constant("object.instance.cls_offset")
-                role = 2
-            else:
-                slot_offset = (
-                    abi_constant("object.instance.fields_offset")
-                    + (cursor - 1) * abi_constant("object.pointer.size")
-                )
         if present != 0:
             _visit_slot(slot_base, slot_offset, role, visitor, context)
         cursor = cursor + 1

@@ -33,7 +33,7 @@ def _environment(monkeypatch, tmp_path, *, runtime=None):
         "PCC_SOURCE_ROOT": str(_ROOT), "PCC_REPO_ROOT": str(_ROOT),
         "PCC_RUNTIME_CC": str(tmp_path / "forbidden-host-cc"),
         "PCC_HOST_PYTHON": str(tmp_path / "forbidden-host-python"),
-        "PCC_WITH_THREADS": "1", "PCC_GC_BACKEND": "0",
+        "PCC_WITH_THREADS": "1",
     }
     if runtime is not None:
         values["PCC_RUNTIME_ARCHIVE"] = str(runtime)
@@ -96,7 +96,7 @@ def test_alias_classinfo_real_ir_keeps_owning_module(tmp_path, monkeypatch, reve
     paths, names = _modules(tmp_path, reverse)
     output = tmp_path / "owner.ll"
     compile_python_multi(paths, str(output), module_names=names, entry_module="owner_main",
-                         emit_llvm_only=True, backend="self", libpython_mode="off",
+                         emit_llvm_only=True, backend="self",
                          ir_scaffold_mode=scaffold)
     text = output.read_text()
     for function, alias, other in (("first_match", "first", "owner_right"),
@@ -105,7 +105,7 @@ def test_alias_classinfo_real_ir_keeps_owning_module(tmp_path, monkeypatch, reve
         # Reading the current module binding and its Token attribute preserves
         # both the owning module and subsequent rebinding. A static class
         # symbol is insufficient for this Python operation.
-        read = re.search(r"@py_module_attr_get\([^\n]*ptr @([^,)]+)\)", body)
+        read = re.search(r"@py_module_attr_get(?:_site)?\([^\n]*ptr @([^,)]+)\)", body)
         assert read is not None, function
         encoded = "".join("\\" + format(byte, "02X") for byte in (alias + "\0").encode())
         definition = re.search(r"^@" + re.escape(read.group(1)) + r" = [^\n]+", text, re.M)
@@ -137,15 +137,14 @@ def test_host_compiled_module_alias_checks_execute(tmp_path, monkeypatch, explic
     output = tmp_path / "owner"
     before = {path: _sha(path) for path in paths + [str(explicit_runtime)]}
     compile_python_multi(paths, str(output), module_names=names, entry_module="owner_main",
-                         backend="self", libpython_mode="off", ir_scaffold_mode=scaffold,
+                         backend="self", ir_scaffold_mode=scaffold,
                          runtime_archive=str(explicit_runtime))
-    for backend in (1, 4):
-        result = subprocess.run([str(output)], cwd=tmp_path,
-                                env=dict(environment, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"),
-                                text=True, capture_output=True, timeout=15)
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == "qualified-owner-ok\n", (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(output)], cwd=tmp_path,
+                            env=dict(environment, PATH="/nonexistent"),
+                            text=True, capture_output=True, timeout=15)
+    (tmp_path / "execute.stdout").write_text(result.stdout)
+    (tmp_path / "execute.stderr").write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == "qualified-owner-ok\n", (result.stdout, result.stderr)
     assert {path: _sha(path) for path in before} == before
     (tmp_path / "identities.json").write_text(json.dumps(dict(before, **{str(output): _sha(output)}), indent=2) + "\n")
 

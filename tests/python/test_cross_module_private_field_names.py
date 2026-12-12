@@ -36,7 +36,7 @@ def _compile(paths, names, output, **options):
     from pcc.frontends.python.pipeline import compile_python_multi
     compile_python_multi(
         paths, str(output), entry_module=names[0], module_names=names,
-        backend='self', libpython_mode='off', ir_scaffold_mode='on',
+        backend='self', ir_scaffold_mode='on',
         recursive_stdlib=False, **options,
     )
 
@@ -80,6 +80,22 @@ def test_imported_base_writer_and_reader_use_same_private_field(tmp_path):
     assert '@.class_name.__value.' not in text
     assert '@.class_name._Base__value.' in text
     assert '@.class_name._Child__value.' in text
+
+
+def test_imported_subclass_receiver_sees_the_providers_data_descriptor(tmp_path):
+    # The provider compiles DescriptorBase.write with ``self`` inferred as the
+    # consumer's DescriptorChild. That class's base graph leads back to the
+    # provider's own DescriptorBase, which must keep its class attributes:
+    # ``data`` is a data descriptor, so its store calls ``__set__``.
+    paths, names = _inputs(tmp_path)
+    output = tmp_path / 'descriptor_fields.ll'
+    _compile(paths, names, output, emit_llvm_only=True)
+    body = re.search(
+        r'^define [^\n]*@user_inherited_private_fields_provider_DescriptorBase_write\([^\n]*\).*?^}',
+        output.read_text(), re.M | re.S,
+    ).group(0)
+    assert 'self.prop.setattr.data.rc' in body
+    assert 'self.prop.setattr.nondata.rc' not in body
 
 
 def test_inherited_private_field_reference_output(tmp_path):
@@ -129,7 +145,7 @@ def test_inherited_private_fields_native_five_gc(tmp_path, pcc_runtime_archive):
     _compile(paths, names, executable, runtime_archive=str(pcc_runtime_archive))
     binary_hash = hashlib.sha256(executable.read_bytes()).hexdigest()
     receipts = []
-    for collector in range(5):
+    for collector in (0,):
         log = tmp_path / ('private-fields-gc' + str(collector) + '.jsonl')
         result = subprocess.run(
             [str(executable)], capture_output=True, text=True, timeout=30,

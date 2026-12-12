@@ -10,7 +10,6 @@ from tests.python.test_slot_call_operand_roots import (
     _calls,
     _emit as _emit_operand,
     _probe_function,
-    _with_slot_origins,
 )
 
 
@@ -19,23 +18,29 @@ def test_dynamic_append_joins_through_the_consumer_output_root():
         "def probe(receiver, value):\n"
         "    return slot_operand_probe(receiver.append(value))\n"
     ))
-    assert "@py_list_append(" in text
+    assert "@py_list_append_from_slots(" in text
     assert "dyn.list.result" not in text
     assert re.search(
         r"(%[^ ]+) = load ptr, ptr @py_None\n\s+store ptr \1, ptr %probe\.operand",
         text,
     )
-    calls = _calls(text, "py_obj_call_slots")
+    # The generic arm loads the user method (no bound method for one call)
+    # and publishes its result straight into the consumer's operand root.
+    assert not _calls(text, "py_obj_call_slots")
+    calls = _calls(text, "py_obj_call_loaded_method")
     assert len(calls) == 1
-    generic = _with_slot_origins(text, calls[0])
-    assert re.search(r", ptr %probe\.operand[^ )]*\)", generic)
+    assert re.search(
+        r"(%[^ ]+) = call ptr \([^\n]*\) @py_obj_call_loaded_method\([^\n]*\)\n"
+        r"\s+store ptr \1, ptr %probe\.operand",
+        text,
+    )
     assert "list.append.method" in text
-    receiver_leases = _calls(text, "pcc_gc_borrowed_lease_acquire")
-    assert any("receiver.addr" in _with_slot_origins(text, call) for call in receiver_leases)
-    assert _calls(text, "pcc_gc_foreign_lease_release")
+    # One collector: the receiver needs no address lease (item 2 (d)).
+    assert not _calls(text, "pcc_gc_borrowed_lease_acquire")
+    assert not _calls(text, "pcc_gc_foreign_lease_release")
 
 
-def test_dynamic_append_binds_the_generic_method_before_arguments():
+def test_dynamic_append_loads_the_generic_method_before_arguments():
     text = _probe_function(_emit_operand(
         "def argument():\n    raise ValueError('argument')\n"
         "def probe(receiver):\n"
@@ -43,9 +48,9 @@ def test_dynamic_append_binds_the_generic_method_before_arguments():
     ))
     generic = text.split("list.append.generic", 1)[-1]
     # The actual generic block starts after its branch target mention.
-    lookup = generic.index("@py_obj_getattr(")
+    lookup = generic.index("@py_obj_load_method(")
     argument = generic.index("@user_slot_operand_argument(", lookup)
-    invoke = generic.index("@py_obj_call_slots(", argument)
+    invoke = generic.index("@py_obj_call_loaded_method(", argument)
     assert lookup < argument < invoke
     assert "call.slot.cleanup" in generic
     assert "dyn.list.result" not in text
@@ -113,8 +118,8 @@ DIRECT_PROGRAM = PROGRAM.replace("def take(*, value, **extras):", "def take(*, v
 
 def test_dynamic_append_owned_result_and_error_program_emits_without_fallback():
     text = _emit(PROGRAM)
-    assert "@py_obj_call_slots(" in text
-    assert "list.append.invoke" in text
+    assert "@py_obj_call_loaded_method(" in text
+    assert "list.append.method" in text
     assert "@py_list_append(" in text
     assert "strict.nolib.stub" not in text
 

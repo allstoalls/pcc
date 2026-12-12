@@ -1,6 +1,7 @@
 """Native saved-error cleanup through the three affected public ABI routes.
 
-The archive must be explicitly selected and match this runtime source tree.
+The archive is the session runtime archive (PCC_RUNTIME_ARCHIVE when set)
+and its manifest must match this runtime source tree.
 The helper calls its real exported getters and metaclass entry, never copied
 cleanup bodies. Ordinary __del__ saves/restores TLS itself, so these controls
 also check error ownership and pin balance: those fail for the original byte
@@ -138,15 +139,13 @@ def _probe_ir(target):
 
 
 @pytest.fixture(scope="module")
-def explicit_class_cleanup_archive():
+def class_cleanup_archive(pcc_runtime_archive):
     from pcc.tools.runtime_archive_provenance import (
         PRODUCTION_POLICY,
         verify_runtime_archive_manifest,
     )
 
-    selected = os.environ.get("PCC_RUNTIME_ARCHIVE")
-    assert selected, "Set PCC_RUNTIME_ARCHIVE to a fresh matching full archive"
-    archive = Path(selected).resolve(strict=True)
+    archive = Path(pcc_runtime_archive).resolve(strict=True)
     assert archive.name == "libpy_runtime_pcc_py.a"
     manifest = verify_runtime_archive_manifest(
         archive,
@@ -165,7 +164,7 @@ def explicit_class_cleanup_archive():
 
 @pytest.fixture(scope="module", params=tuple(PROGRAMS))
 def class_cleanup_native_program(
-    request, tmp_path_factory, explicit_class_cleanup_archive
+    request, tmp_path_factory, class_cleanup_archive
 ):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python
@@ -187,16 +186,15 @@ def class_cleanup_native_program(
         str(source),
         str(binary),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
-        runtime_archive=str(explicit_class_cleanup_archive),
-        link_args=(str(helper),),
+        runtime_archive=str(class_cleanup_archive),
+        object_inputs=(str(helper),),
     )
     return entry, directory, binary
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", range(5), ids=lambda value: f"gc{value}")
+@pytest.mark.parametrize("backend", (0,), ids=lambda value: f"gc{value}")
 def test_native_class_lookup_cleanup_restores_error(
     class_cleanup_native_program, backend
 ):

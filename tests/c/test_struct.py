@@ -197,5 +197,63 @@ class TestStruct(unittest.TestCase):
         )
         assert ret == 0
 
+    def test_extra_semicolons_in_member_lists_declare_nothing(self):
+        # GNU C and Clang accept an extra ';' in a member list.  CPython's
+        # PyObject_HEAD expands with its own ';', so C-API extensions such as
+        # protobuf's upb bindings write "PyObject_HEAD;".  The layout values
+        # are Clang's for this program on arm64 Darwin and x86-64 Linux (LP64).
+        pcc = CEvaluator()
+        ret = pcc.evaluate(
+            """
+            #include <stddef.h>
+            #define OBJ_HEAD long refcnt; void *type;
+            struct Obj { OBJ_HEAD; int value;; };
+            struct Empty { ; };
+
+            int main(void) {
+                struct Obj o;
+                o.value = 42;
+                if (sizeof(struct Obj) != 24) return 1;
+                if (offsetof(struct Obj, value) != 16) return 2;
+                if (sizeof(struct Empty) != 0) return 3;
+                return o.value;
+            }
+            """
+        )
+        assert ret == 42
+
+    def test_python_h_object_head_has_cpythons_shape(self):
+        # CPython's PyObject_HEAD is one `PyObject ob_base` member, so upb's
+        # message.c spells m->ob_base.ob_type and &m->ob_base. pcc's
+        # Python.h keeps its layout (16-byte header, then ob_type) under
+        # that shape; Clang returns 63 for this program with the same headers.
+        runtime_include = os.path.join(parent_dir, "pcc", "runtime", "include")
+        pcc = CEvaluator()
+        ret = pcc.evaluate(
+            """
+            #include <Python.h>
+            #include <string.h>
+            typedef struct { PyObject_HEAD int v; } Obj;
+            typedef struct { PyObject_VAR_HEAD int w; } VObj;
+            static PyTypeObject T = { PyVarObject_HEAD_INIT(NULL, 3) "m.T" };
+            static Obj S = { PyObject_HEAD_INIT(&T) 42 };
+            int main(void) {
+                Obj *o = &S;
+                PyObject *as_obj = &o->ob_base;
+                int score = 0;
+                if (o->ob_base.ob_type == &T) score += 1;
+                if (as_obj->ob_type == &T) score += 2;
+                if (S.v == 42) score += 4;
+                if (T.ob_base.ob_size == 3 && T.ob_base.ob_base.ob_type == NULL) score += 8;
+                if (__builtin_offsetof(Obj, v) == 24 && __builtin_offsetof(VObj, w) == 32
+                        && sizeof(PyObject) == 24) score += 16;
+                if (strcmp(T.tp_name, "m.T") == 0) score += 32;
+                return score;
+            }
+            """,
+            include_dirs=[runtime_include],
+        )
+        assert ret == 63
+
 if __name__ == '__main__':
     unittest.main()

@@ -9,12 +9,17 @@
 #
 # Usage:
 #   make                                   - build libpy_runtime_pcc_py.a
-#   make libpy_runtime_pcc_py_libpython.a  - add the CPython bridge object
-#                                            (src/py_libpython.c) for
-#                                            --python-libpython builds
 #   make clean                             - remove objects + archives
 
 .DEFAULT_GOAL := all
+
+# Pressure instrumentation is owned-build source transformation with receipts.
+# The historical Make route must not silently produce an ordinary archive.
+ifneq ($(strip $(PCC_RUNTIME_GC_STRESS_EVERY)),)
+ifneq ($(strip $(PCC_RUNTIME_GC_STRESS_EVERY)),0)
+$(error GC pressure archives require the owned runtime builder)
+endif
+endif
 
 CC       ?= cc
 AR       ?= ar
@@ -32,7 +37,18 @@ PCC_IR_TO_OBJ ?= $(PYTHON) -m pcc.tools.ir_to_obj
 # around ``pcc_gc_pointer_is_managed`` that a C=100 gateway profile put at
 # 1,788 samples.  Same list ``benchmarks/build_runtime_variants.py`` uses,
 # which measured +12.3% on that arm.
-PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined,instsimplify,instcombine,dce
+# inline-defined-wide: runtime helper chains exceed the general 32-instruction
+# definition limit; 96 measured -3% to -7% on GC0 allocation primitives and
+# +1.8% (GC0) to +4.7% handler requests per second.
+# jump-thread: inlined predicates return short-circuit booleans through
+# phi/zext/icmp chains and empty forwarders; threading the edges whose phi
+# constants decide the branch, and merging the straight-line remains, turns
+# them into direct compare-and-branch chains (pcc_gc_store_root: 295 -> 165
+# blocks, 157 -> 29 unconditional branches).
+# outline-slow-paths: a helper's null, tagged and immortal exits run with no
+# frame once the paths that call or need stack memory are outlined behind
+# tail calls (LLVM shrink-wraps the same exits).
+PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,outline-slow-paths,dce
 PCC_REPO_ROOT ?= $(abspath ../..)
 
 CFLAGS   ?= -O2 -fPIC -Wall -Wextra -std=c11
@@ -63,26 +79,31 @@ CFLAGS   += -pthread
 SRCDIR       = src
 PYDIR        = py
 OBJDIR_PY    = build_py
-OBJDIR_LIBPY = build_libpython
 
 # Runtime modules under py/ that use the managed object model.
-PY_MODULES = py_cleanup_runtime py_file_lock py_tuple py_tuple_slice py_obj_stubs py_exc_tls py_exc_objects py_exc_match py_exc_table py_exc_traceback py_obj_gc py_gc_telemetry py_gc_backend py_set py_os_env py_os_system py_os_path py_os_substrate py_process py_process_substrate py_process_timeout py_print_sys py_print_fmt py_format_runtime py_obj py_obj_dealloc py_dict py_list py_list_set_slice py_iter py_gen py_coroutine py_context_runtime py_call_splat_runtime py_module_attrs_runtime py_compiled_module_runtime py_dlpack_runtime py_runtime_log py_json_runtime py_pickle_copy_runtime py_protocol_runtime py_extension_loader_runtime py_hash_runtime py_http_runtime py_asyncio_io_runtime py_re_engine_runtime freestanding_io_waitset py_func py_re py_dunder py_weakref py_file py_threading py_class py_obj_ops_dispatch py_obj_ops_slice py_obj_ops_set_slice py_obj_ops_mod py_obj_ops_compare py_str py_str_accessors py_str_slice py_int_core py_int_decimal py_int_shift py_int_bitwise py_int_addsub py_int_mul py_int_bigint_pow py_int_ops py_int py_int_parse py_int_convert py_int_bigint_convert py_substrate
+PY_MODULES = py_cleanup_runtime py_file_lock py_tuple py_tuple_slice py_obj_stubs py_exc_tls py_exc_objects py_exc_match py_exc_table py_exc_traceback py_obj_gc py_gc_telemetry py_gc_backend py_set py_os_env py_os_system py_os_path py_os_substrate py_process py_process_substrate py_process_timeout py_print_sys py_print_fmt py_format_runtime py_obj py_obj_dealloc py_dict py_list py_list_native_entry py_list_set_slice py_iter py_gen py_coroutine py_context_runtime py_call_splat_runtime py_module_attrs_runtime py_compiled_module_runtime py_dlpack_runtime py_runtime_log py_json_runtime py_pickle_copy_runtime py_protocol_runtime py_extension_loader_runtime py_hash_runtime py_http_runtime py_asyncio_io_runtime py_re_engine_runtime py_re_bridge_entry py_re_match_runtime py_re_match_class freestanding_io_waitset py_func py_re py_dunder py_weakref py_file py_threading py_class py_obj_ops_dispatch py_obj_ops_slice py_obj_ops_set_slice py_obj_ops_mod py_obj_ops_compare py_str py_str_accessors py_str_slice py_int_core py_int_decimal py_int_shift py_int_bitwise py_int_addsub py_int_mul py_int_bigint_pow py_int_ops py_int py_int_parse py_int_convert py_int_bigint_convert py_substrate
 PY_MODULES += py_tempfile py_os_mkdir py_os_walk
 PY_MODULES += py_recursion_runtime
 PY_MODULES += py_binary_repeat_runtime
-PY_MODULES += py_virtual_thread_runtime freestanding_runtime_debug py_capi_core_runtime py_capi_memory_runtime py_capi_stdio_runtime py_capi_numeric_runtime py_capi_collections_runtime py_capi_exc_runtime py_capi_dict_runtime py_capi_object_runtime py_capi_type_runtime py_capi_unicode_runtime py_capi_capsule_runtime py_capi_set_runtime py_capi_misc_runtime py_capi_cfunction_runtime py_capi_object_call_runtime py_capi_method_bridge_runtime py_capi_object_attr_runtime py_capi_number_runtime py_capi_sequence_runtime py_capi_mapping_runtime py_capi_import_runtime py_capi_unicode_search_runtime py_capi_unicode_writer_runtime py_capi_buffer_runtime py_capi_module_runtime py_capi_cext_runtime py_capi_module_state_runtime py_capi_private_runtime py_capi_slice_runtime py_capi_seqiter_runtime py_capi_contextvar_runtime py_capi_call_runtime py_capi_arg_runtime py_capi_str_conv_runtime py_capi_buildvalue_runtime py_capi_type_descriptor_runtime py_capi_visit_runtime
+PY_MODULES += py_bytes_members py_number_members
+PY_MODULES += py_virtual_thread_runtime freestanding_runtime_debug py_capi_core_runtime py_capi_memory_runtime py_capi_stdio_runtime py_capi_numeric_runtime py_capi_collections_runtime py_capi_exc_runtime py_capi_dict_runtime py_capi_object_runtime py_capi_type_runtime py_capi_unicode_runtime py_capi_capsule_runtime py_capi_set_runtime py_capi_misc_runtime py_capi_cfunction_runtime py_capi_object_call_runtime py_capi_method_bridge_runtime py_capi_method_entry py_capi_method_call_runtime py_capi_object_attr_runtime py_capi_number_runtime py_capi_sequence_runtime py_capi_mapping_runtime py_capi_import_runtime py_capi_unicode_search_runtime py_capi_unicode_writer_runtime py_capi_buffer_runtime py_capi_module_runtime py_capi_cext_runtime py_capi_module_state_runtime py_capi_private_runtime py_capi_slice_runtime py_capi_seqiter_runtime py_capi_contextvar_runtime py_capi_call_runtime py_capi_arg_runtime py_capi_str_conv_runtime py_capi_buildvalue_runtime py_capi_type_descriptor_runtime py_capi_visit_runtime
 PY_MODULES += freestanding_thread_kernel_pthread
 
 OBJS_PY  = $(patsubst %,$(OBJDIR_PY)/%.o,$(PY_MODULES))
 # Raw C-ABI modules are pcc-Python too, but their strict freestanding
 # contract forbids managed-runtime references, so they are listed apart.
-FREESTANDING_PY_MODULES = freestanding_mem_str freestanding_lfq_spsc freestanding_iobuf_pool freestanding_uring freestanding_libc_numeric freestanding_strtoint freestanding_re_engine freestanding_allocator freestanding_timer_heap freestanding_runtime_high_substrate freestanding_gc_index_table freestanding_gc_external_resource freestanding_gc_state freestanding_ascii_chars freestanding_gc_control freestanding_gc_tracking freestanding_gc_root_registry freestanding_gc_frame_registry freestanding_gc_root_operations freestanding_gc_mapped_roots freestanding_gc_object_root_seeding freestanding_gc_refcount_roots freestanding_gc_object_slots freestanding_gc_common_mark_cycle freestanding_gc_backend0_slots freestanding_gc_sweep_slots freestanding_gc_tracing_sweep_collector freestanding_gc_public_collection freestanding_gc_incremental_concurrent_scheduler freestanding_gc_forwarding_identity freestanding_gc_object_nodes freestanding_gc_generational_oldification freestanding_gc_generational_remembered_owners freestanding_gc_generational_promotion freestanding_gc_generational_scheduler freestanding_gc_relocation_remap freestanding_gc_relocation_payload freestanding_gc_relocation_copy freestanding_gc_relocation_selector freestanding_gc_relocation_drain freestanding_gc_zpage_mechanics freestanding_gc_zpage_lifecycle freestanding_gc_forwarding_retirement freestanding_gc_barrier_dispatcher freestanding_gc_zpage_allocation freestanding_gc_backend0_collector freestanding_gc_root_introspection freestanding_platform_io freestanding_platform_fs freestanding_platform_env freestanding_platform_system freestanding_platform_time freestanding_platform_process freestanding_platform_socket freestanding_platform_rss freestanding_errno freestanding_metal_runtime freestanding_stdio
+FREESTANDING_PY_MODULES = freestanding_mem_str freestanding_lfq_spsc freestanding_iobuf_pool freestanding_uring freestanding_libc_numeric freestanding_strtoint freestanding_re_engine freestanding_allocator freestanding_timer_heap freestanding_runtime_high_substrate freestanding_gc_index_table freestanding_gc_external_resource freestanding_gc_state freestanding_ascii_chars freestanding_gc_control freestanding_gc_tracking freestanding_gc_root_registry freestanding_gc_frame_registry freestanding_gc_root_operations freestanding_gc_mapped_roots freestanding_gc_refcount_roots freestanding_gc_described_layout freestanding_gc_object_slots freestanding_gc_gray_worklist freestanding_gc_backend0_slots freestanding_gc_sweep_slots freestanding_gc_public_collection freestanding_gc_incremental_concurrent_scheduler freestanding_gc_forwarding_identity freestanding_gc_object_nodes freestanding_gc_page_marks freestanding_gc_generational_oldification freestanding_gc_generational_promotion freestanding_gc_zpage_lifecycle freestanding_gc_barrier_dispatcher freestanding_gc_backend0_collector freestanding_gc_backend0_incremental freestanding_gc_root_introspection freestanding_platform_io freestanding_platform_fs freestanding_platform_env freestanding_platform_system freestanding_platform_time freestanding_platform_process freestanding_platform_socket freestanding_platform_rss freestanding_errno freestanding_metal_runtime freestanding_stdio
 FREESTANDING_PY_MODULES += freestanding_class_namespace
 FREESTANDING_PY_MODULES += freestanding_sequence_snapshot
 FREESTANDING_PY_MODULES += freestanding_gateway_control
 FREESTANDING_PY_MODULES += freestanding_time_calendar
 FREESTANDING_PY_MODULES += freestanding_runtime_traps
+FREESTANDING_PY_MODULES += freestanding_gc_deferred_free
+FREESTANDING_PY_MODULES += freestanding_gc_alloc_stage
 FREESTANDING_OBJS_PY = $(patsubst %,$(OBJDIR_PY)/%.o,$(FREESTANDING_PY_MODULES))
+FREESTANDING_PY_MODULES += freestanding_process_main
+FREESTANDING_PY_MODULES += freestanding_worker_cpu_sampler_unavailable
+
 # Keep the explicit host/Make reference builder on the same target-specific
 # membership contract as the in-process owned builder. In particular Linux
 # startup/libc and optional platform thread modules are not in the common
@@ -101,7 +122,6 @@ PCC_PY_OBJECTS = $(patsubst %,$(OBJDIR_PY)/%.o,$(PCC_RUNTIME_MODULES))
 PCC_PY_RECEIPTS = $(addsuffix .provenance.json,$(PCC_PY_OBJECTS))
 
 LIB_PCC_PY = libpy_runtime_pcc_py.a
-LIB_PCC_PY_LIBPYTHON = libpy_runtime_pcc_py_libpython.a
 PCC_RUNTIME_ARCHIVE_LOCK_HELD ?= 0
 PCC_RUNTIME_ARCHIVE_LOCK_MAX_WAITS ?= 3000
 PCC_RUNTIME_ARCHIVE_LOCK_OWNER_GRACE_WAITS ?= 50
@@ -202,7 +222,7 @@ $(LIB_PCC_PY): $(PCC_PY_OBJECTS) $(PCC_PY_RECEIPTS)
 	$(AR) rcs $@.tmp $(PCC_PY_OBJECTS); \
 	$(RANLIB) "$@.tmp"; \
 	$(NM) -g "$@.tmp" > "$@.capi_syms.nm.tmp" 2>/dev/null; \
-	awk '$$2!="U" && $$2 ~ /^[A-Z]$$/ && ($$3 ~ /^_?Py/ || $$3 ~ /^_?_Py/) {print $$3}' "$@.capi_syms.nm.tmp" | LC_ALL=C sort -u > "$@.capi_syms.tmp"; \
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.tools.runtime_archive_provenance capi-inventory "$@.capi_syms.nm.tmp" > "$@.capi_syms.tmp"; \
 	rm -f "$@.capi_syms.nm.tmp"; \
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.tools.runtime_archive_provenance assemble --archive "$@.tmp" --runtime-root $(CURDIR) --output "$@.provenance.json.tmp" --capi-inventory "$@.capi_syms.tmp" --ar $(AR) $(PCC_PY_OBJECTS); \
 	mv -f "$@.tmp" "$@"; \
@@ -210,35 +230,6 @@ $(LIB_PCC_PY): $(PCC_PY_OBJECTS) $(PCC_PY_RECEIPTS)
 	mv -f "$@.provenance.json.tmp" "$@.provenance.json"
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.tools.runtime_archive_provenance stamp-target --archive "$@"
 endif
-
-# Compatibility fallback archive for bootstrap builds that still emit
-# py_cpy_* calls. It keeps the pcc-Python runtime replacement archive
-# as the base and adds only the CPython bridge object.
-# Preserve pcc-native C-API objects for internal object-model semantics.  The
-# final link makes their public Py*/_Py* symbols non-exported so a dlopen'd
-# CPython extension resolves those names from libpython instead.  The
-# pcc-native extension loader is a distinct ABI and is replaced by the
-# bridge's fail-closed entrypoints in this mixed-object-model archive.
-$(LIB_PCC_PY_LIBPYTHON): $(LIB_PCC_PY) $(OBJDIR_LIBPY)/py_libpython.o
-	@set -eu; \
-	rm -f "$@.tmp" "$@.capi_syms.nm.tmp" "$@.capi_syms.tmp" "$@.capi_syms"; \
-	cp $(LIB_PCC_PY) "$@.tmp"; \
-	$(AR) d "$@.tmp" py_extension_loader_runtime.o; \
-	$(AR) r "$@.tmp" $(OBJDIR_LIBPY)/py_libpython.o; \
-	$(RANLIB) "$@.tmp"; \
-	$(NM) -g "$@.tmp" > "$@.capi_syms.nm.tmp" 2>/dev/null; \
-	awk '$$2!="U" && $$2 ~ /^[A-Z]$$/ && ($$3 ~ /^_?Py/ || $$3 ~ /^_?_Py/) {print $$3}' "$@.capi_syms.nm.tmp" | LC_ALL=C sort -u > "$@.capi_syms.tmp"; \
-	test -s "$@.capi_syms.nm.tmp"; \
-	test -s "$@.capi_syms.tmp"; \
-	rm -f "$@.capi_syms.nm.tmp"; \
-	mv -f "$@.tmp" "$@"; \
-	mv -f "$@.capi_syms.tmp" "$@.capi_syms"
-
-$(OBJDIR_LIBPY)/py_libpython.o: $(SRCDIR)/py_libpython.c $(RUNTIME_HEADERS) | $(OBJDIR_LIBPY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DPCC_WITH_LIBPYTHON=1 $(shell python3-config --includes) $(INCLUDES) -c $< -o $@
-
-$(OBJDIR_LIBPY):
-	mkdir -p $(OBJDIR_LIBPY)
 
 # Recompile a pcc-Python runtime module when that module changes. The archive
 # target already tracks additions/removals through OBJS_PY/FREESTANDING_OBJS_PY;
@@ -269,8 +260,14 @@ $(OBJDIR_PY)/%.o.provenance.json: $(OBJDIR_PY)/%.o
 # call to pcc_thread_safepoint into pcc_thread_safepoint (and every helper),
 # causing immediate unbounded recursion. Its blocking loops already contain
 # the required explicit polls; disable automatic insertion for this one object.
+# It takes the runtime pass list without the inliners (owned_runtime_build
+# _without_inlining): inlining grew its lock and safepoint paths.
+PCC_COMMA := ,
+PCC_THREAD_KERNEL_IR_PASSES = $(subst $(PCC_COMMA)inline-defined-wide,,$(PCC_RUNTIME_IR_PASSES))
 $(OBJDIR_PY)/freestanding_thread_kernel_pthread.o: $(PYDIR)/freestanding_thread_kernel_pthread.py | $(OBJDIR_PY)
 	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll $<
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_THREAD_KERNEL_IR_PASSES)" $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll $(OBJDIR_PY)/freestanding_thread_kernel_pthread.opt.ll
+	mv $(OBJDIR_PY)/freestanding_thread_kernel_pthread.opt.ll $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
 
 # The logger's raw sink cannot suspend while it owns the sink lock. Suppress
@@ -313,14 +310,34 @@ $(OBJDIR_PY)/py_exc_traceback.o: $(PYDIR)/py_exc_traceback.py | $(OBJDIR_PY)
 	mv $(OBJDIR_PY)/py_exc_traceback.opt.ll $(OBJDIR_PY)/py_exc_traceback.ll
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/py_exc_traceback.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
 
+# Regex entry registers raw arguments before entering its managed slot body.
+# The managed body retains normal polls; this raw entry registers roots first.
+$(OBJDIR_PY)/py_re_bridge_entry.o: $(PYDIR)/py_re_bridge_entry.py | $(OBJDIR_PY)
+	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/py_re_bridge_entry.ll $<
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/py_re_bridge_entry.ll $(OBJDIR_PY)/py_re_bridge_entry.opt.ll
+	mv $(OBJDIR_PY)/py_re_bridge_entry.opt.ll $(OBJDIR_PY)/py_re_bridge_entry.ll
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/py_re_bridge_entry.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
+
+# Publish native list inputs before the normal body's first possible poll.
+$(OBJDIR_PY)/py_list_native_entry.o: $(PYDIR)/py_list_native_entry.py | $(OBJDIR_PY)
+	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/py_list_native_entry.ll $<
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/py_list_native_entry.ll $(OBJDIR_PY)/py_list_native_entry.opt.ll
+	mv $(OBJDIR_PY)/py_list_native_entry.opt.ll $(OBJDIR_PY)/py_list_native_entry.ll
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/py_list_native_entry.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
+
+# C-method admission/publication is raw; only its slot-owned body may poll.
+$(OBJDIR_PY)/py_capi_method_entry.o: $(PYDIR)/py_capi_method_entry.py | $(OBJDIR_PY)
+	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/py_capi_method_entry.ll $<
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/py_capi_method_entry.ll $(OBJDIR_PY)/py_capi_method_entry.opt.ll
+	mv $(OBJDIR_PY)/py_capi_method_entry.opt.ll $(OBJDIR_PY)/py_capi_method_entry.ll
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/py_capi_method_entry.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
+
 $(OBJDIR_PY):
 	mkdir -p $(OBJDIR_PY)
 
 clean:
-	rm -rf $(OBJDIR_PY) $(OBJDIR_LIBPY) \
+	rm -rf $(OBJDIR_PY) \
 		$(LIB_PCC_PY) $(LIB_PCC_PY).capi_syms $(LIB_PCC_PY).provenance.json \
-		$(LIB_PCC_PY).target \
-		$(LIB_PCC_PY_LIBPYTHON) $(LIB_PCC_PY_LIBPYTHON).capi_syms \
-		$(LIB_PCC_PY_LIBPYTHON).target
+		$(LIB_PCC_PY).target
 
 distclean: clean

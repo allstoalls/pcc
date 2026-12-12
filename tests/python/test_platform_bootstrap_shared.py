@@ -64,6 +64,73 @@ def test_all_gc_chains_build_runtime_and_stage1_once_and_verify_each_gc(tmp_path
     assert saved["source"] == receipt["source"]
 
 
+def _stage_compile_events(events):
+    return [event for event in events if "--ir-scaffold=on" in event[0]]
+
+
+def _assert_stage_worker_budget(events, jobs, rss_limit, timeout):
+    assert [event[3] for event in events] == [False, True, True]
+    for _command, env, actual_rss, native, actual_timeout in events:
+        assert env["PCC_PY_FRONTEND_JOBS"] == str(jobs)
+        assert env["PCC_SELF_BACKEND_JOBS"] == str(jobs)
+        assert env["PCC_WORKER_TREE_BUDGET_BYTES"] == str(rss_limit)
+        assert actual_rss == rss_limit
+        assert actual_timeout == timeout
+        assert env["PCC_PY_FRONTEND_IR_CACHE"] == env["PCC_SELF_BACKEND_OBJECT_CACHE"] == "0"
+        if native:
+            assert env["PCC_HOST_PYTHON"].endswith("forbidden-host-python")
+
+
+@pytest.mark.parametrize("cpu_budget,host_cpus,expected", [(4, 8, 4), (8, 3, 3), (1, 8, 1)])
+def test_single_chain_matrix_inherits_stage1_worker_budget(
+    tmp_path, monkeypatch, cpu_budget, host_cpus, expected,
+):
+    events = _fake_platform(tmp_path, monkeypatch)
+    monkeypatch.setattr(platform.os, "cpu_count", lambda: host_cpus)
+    receipt = platform.run_matrix(("0",), tmp_path / "matrix",
+                                  cpu_budget=cpu_budget, timeout=1800)
+    assert receipt["parallel_chains"] == 1
+    assert receipt["shared"]["worker_jobs"] == expected
+    assert receipt["jobs_per_chain"] == receipt["chains"][0]["worker_jobs"] == expected
+    assert receipt["aggregate_rss_limit"] == receipt["chains"][0]["tree_rss_limit"] == 17179869184
+    _assert_stage_worker_budget(_stage_compile_events(events), expected, 17179869184, 1800)
+
+
+@pytest.mark.parametrize("jobs", [1, 3, 4])
+def test_admitted_stage1_worker_budget_is_reused_for_later_stages(tmp_path, monkeypatch, jobs):
+    events = _fake_platform(tmp_path, monkeypatch)
+    rss_limit = 17179869184
+    shared = platform.run_chain("0", tmp_path / "shared", stage_limit=1,
+                                jobs=jobs, timeout=1800, rss_limit=rss_limit)
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    receipt = platform.run_from_shared("0", tmp_path / "gc0",
+                                      timeout=1800, rss_limit=rss_limit)
+    stages = _stage_compile_events(events)
+    assert receipt["worker_jobs"] == shared["worker_jobs"] == jobs
+    assert stages[1][0][0] == shared["compiler_path"]
+    stage2_command = stages[1][0]
+    assert stages[2][0][0] == stage2_command[stage2_command.index("-o") + 1]
+    _assert_stage_worker_budget(stages, jobs, rss_limit, 1800)
+
+
+@pytest.mark.parametrize("invalid_budget", [None, True, 0, -1, "4"])
+def test_invalid_admitted_stage1_worker_budget_never_executes_native_chain(
+    tmp_path, monkeypatch, invalid_budget,
+):
+    events = _fake_platform(tmp_path, monkeypatch)
+    shared = platform.run_chain("0", tmp_path / "shared", stage_limit=1, jobs=4)
+    if invalid_budget is None:
+        del shared["worker_jobs"]
+    else:
+        shared["worker_jobs"] = invalid_budget
+    (tmp_path / "shared" / "receipt.json").write_text(json.dumps(shared))
+    events.clear()
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    with pytest.raises(RuntimeError, match="shared Stage1 worker budget"):
+        platform.run_from_shared("0", tmp_path / "gc0")
+    assert events == []
+
+
 def test_separate_gc_gates_reuse_one_shared_preparation(tmp_path, monkeypatch):
     events = _fake_platform(tmp_path, monkeypatch)
     # Exercise mocked provisioning only after replacing platform.run.
@@ -111,29 +178,76 @@ def test_stage1_deadline_survives_run_chain_lock_recursion(tmp_path, monkeypatch
 
 def test_same_integration_run_peers_wait_and_reuse_the_common_build(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
 
     events = _fake_platform(tmp_path, monkeypatch)
+    modeled_run = platform.run
+    # The model is installed first. Keep real subprocess execution forbidden
+    # while locally allowing this test's modeled shared preparation only.
+    external_calls = []
+
+    def forbidden_execution(*args, **kwargs):
+        external_calls.append((args, kwargs))
+        raise AssertionError("shared-queue model must not execute a real child")
+
+    for name in ("Popen", "run", "check_output"):
+        monkeypatch.setattr(platform.subprocess, name, forbidden_execution)
+    monkeypatch.delenv("PCC_TEST_NO_NATIVE_PROVISIONING", raising=False)
     started = threading.Event()
+    second_queued = threading.Event()
     release = threading.Event()
     original = platform.run_chain
+    original_admission = platform._same_run_admission
+    admissions = []
+    admission_lock = threading.Lock()
+
+    @contextmanager
+    def admission(*args, **kwargs):
+        with admission_lock:
+            admissions.append((args, kwargs))
+            if len(admissions) == 2:
+                second_queued.set()
+        with original_admission(*args, **kwargs):
+            yield
 
     def run_chain(*args, **kwargs):
+        assert platform.run is modeled_run
         if kwargs.get("shared") is not None and args[0] == "0":
             started.set()
             assert release.wait(3)
         return original(*args, **kwargs)
 
+    monkeypatch.setattr(platform, "_same_run_admission", admission)
     monkeypatch.setattr(platform, "run_chain", run_chain)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(platform.run_from_shared, "0", tmp_path / "gc0", run_id="same-session")
-        assert started.wait(3)
-        second = pool.submit(platform.run_from_shared, "1", tmp_path / "gc1", run_id="same-session")
         try:
+            assert started.wait(3)
+            second = pool.submit(platform.run_from_shared, "1", tmp_path / "gc1", run_id="same-session")
+            assert second_queued.wait(3)
             assert not second.done()
         finally:
             release.set()
         assert first.result()["qualified"] and second.result()["qualified"]
+    assert len(admissions) == 2 and platform.run is modeled_run
     assert sum("pcc.frontends.python.owned_runtime_build" in event[0] for event in events) == 1
+    assert sum("--ir-scaffold=on" in event[0] and "-m" in event[0] for event in events) == 1
+    assert external_calls == []
+
+
+def test_same_run_guard_still_rejects_unadmitted_inputs_with_a_mocked_runner(tmp_path, monkeypatch):
+    events = _fake_platform(tmp_path, monkeypatch)
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+
+    def forbidden_execution(*args, **kwargs):
+        raise AssertionError("no-provision guard must reject before real execution")
+
+    monkeypatch.setattr(platform.subprocess, "Popen", forbidden_execution)
+    with pytest.raises(RuntimeError, match="automatic rebuild is disabled"):
+        platform.run_from_shared("0", tmp_path / "gc0", run_id="same-session")
+    assert events == []
+    assert not (tmp_path / "shared" / "receipt.json").exists()
+    assert not (tmp_path / "gc0" / "receipt.json").exists()
 
 
 def test_peer_queue_preserves_external_build_contention_rejection(tmp_path, monkeypatch):
@@ -167,7 +281,7 @@ def test_pe_fixed_point_does_not_ignore_metadata_bytes():
 
 
 @pytest.mark.parametrize("capture", [None, "0", "1"])
-@pytest.mark.parametrize("gc_backend", range(5))
+@pytest.mark.parametrize("gc_backend", (0,))
 def test_stage_environment_enables_capture_for_direct_output(monkeypatch, capture, gc_backend):
     if capture is None:
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", raising=False)
@@ -201,9 +315,130 @@ def test_stage_environment_drives_real_indexed_worker(tmp_path, monkeypatch, tar
     pipeline._write_python_frontend_worker_manifest(
         str(manifest), str(result), str(tmp_path), "", "", [str(source)],
         ["probe"], [0], entry_module="probe", sibling_inits=(),
-        libpython_mode="off", ir_scaffold_mode="on", verbose=False,
+        ir_scaffold_mode="on", verbose=False,
     )
     assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
     object_path = tmp_path / "module_0.direct.pco"
     assert object_path.stat().st_size > 0
     assert "\tPCO\t" + str(object_path) in result.read_text()
+
+
+def test_canary_compile_progress_keeps_original_failure_and_guard(tmp_path):
+    import subprocess
+
+    command = ["native-pcc1", "canary.py", "-o", "canary1", "--backend", "self"]
+    failure = subprocess.CalledProcessError(1, command)
+    env = {"PCC_DEBUG_WORKER_RERAISE": "1", "PCC_COMPILE_PROGRESS_FILE": "caller-owned"}
+    options = dict(cwd=tmp_path, log_path=tmp_path / "canary1-compile.log",
+                   timeout=90, rss_limit=1073741824, native=True)
+    calls = []
+
+    def guarded(actual, *, env, **kwargs):
+        assert actual == command and kwargs == options
+        assert env["PCC_DEBUG_WORKER_RERAISE"] == "1"
+        base = Path(env["PCC_COMPILE_PROGRESS_FILE"])
+        assert base.parent.parent == tmp_path and base.name == "progress"
+        calls.append(base.parent)
+        for ending, value in ((".10", "canary\n"), (".fn.10", "canary :: run\n"),
+                             (".fail.10", "Exception: native detail\n")):
+            Path(str(base) + ending).write_text(value)
+        Path(str(base) + ".fail.11").write_bytes(b"x" * 5000)
+        Path(str(base) + ".unrelated.10").write_text("not a marker")
+        for pid in range(20, 40):
+            Path(str(base) + "." + str(pid)).write_text("bounded")
+        raise failure
+
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        platform._run_canary_compile_with_progress(guarded, command, out_dir=tmp_path,
+                                                   stage=1, env=env, **options)
+    assert caught.value is failure and env["PCC_COMPILE_PROGRESS_FILE"] == "caller-owned"
+    assert len(calls) == 1 and not calls[0].exists()
+    [path] = tmp_path.glob("canary1-worker-progress-*.json")
+    receipt = json.loads(path.read_text())
+    assert receipt["schema"] == "pcc.canary-worker-progress.v1"
+    assert receipt["diagnostic_only"] and not receipt["qualified"] and not receipt["admissible"]
+    assert len(receipt["markers"]) == 16 and receipt["omitted"] == 8
+    assert not receipt["inventory_truncated"] and receipt["unreadable"] == 0
+    by_marker = {row["marker"]: row for row in receipt["markers"]}
+    assert by_marker["progress.10"]["text"] == "canary\n"
+    assert by_marker["progress.fn.10"]["text"] == "canary :: run\n"
+    assert by_marker["progress.fail.10"]["text"] == "Exception: native detail\n"
+    assert by_marker["progress.fail.11"]["truncated"]
+    assert len(by_marker["progress.fail.11"]["text"]) == 4096
+    assert "progress.unrelated.10" not in by_marker
+
+
+def test_canary_compile_progress_success_and_optional_io_do_not_change_result(tmp_path, monkeypatch):
+    command = ["native-pcc1"]
+    original = {"PCC_DEBUG_WORKER_RERAISE": "1"}
+    actual = object()
+    calls = []
+
+    def guarded(command, *, env, **options):
+        calls.append(dict(env))
+        if "PCC_COMPILE_PROGRESS_FILE" in env:
+            Path(env["PCC_COMPILE_PROGRESS_FILE"] + ".2").write_text("canary")
+        return actual
+
+    assert platform._run_canary_compile_with_progress(
+        guarded, command, out_dir=tmp_path, stage=1, env=original) is actual
+    assert calls and "PCC_COMPILE_PROGRESS_FILE" in calls[0]
+    assert original == {"PCC_DEBUG_WORKER_RERAISE": "1"}
+    assert not list(tmp_path.iterdir())
+
+    def denied(*args, **kwargs):
+        raise OSError("diagnostic unavailable")
+
+    monkeypatch.setattr(platform.tempfile, "TemporaryDirectory", denied)
+    assert platform._run_canary_compile_with_progress(
+        guarded, command, out_dir=tmp_path, stage=1, env=original) is actual
+    assert calls[-1] == original
+
+
+def test_canary_compile_progress_receipt_failure_cannot_hide_primary_error(tmp_path, monkeypatch):
+    failure = RuntimeError("original compiler failure")
+
+    def denied(*args, **kwargs):
+        raise OSError("diagnostic publication denied")
+
+    def guarded(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(platform, "_retain_canary_worker_progress", denied)
+    with pytest.raises(RuntimeError) as caught:
+        platform._run_canary_compile_with_progress(
+            guarded, ["native-pcc1"], out_dir=tmp_path, stage=1, env={})
+    assert caught.value is failure
+    assert not list(tmp_path.iterdir())
+
+
+def test_failed_stage1_canary_preserves_marker_without_qualifying(tmp_path, monkeypatch):
+    import subprocess
+
+    _fake_platform(tmp_path, monkeypatch)
+    original = platform.run
+    failed = []
+
+    def run(command, *, env, log_path, **options):
+        if Path(log_path).name == "canary1-compile.log":
+            assert env["PCC_DEBUG_WORKER_RERAISE"] == "1"
+            base = Path(env["PCC_COMPILE_PROGRESS_FILE"])
+            Path(str(base) + ".42").write_text("canary\n")
+            Path(str(base) + ".fail.42").write_text("Exception: packed failure\n")
+            error = subprocess.CalledProcessError(1, command)
+            failed.append(error)
+            raise error
+        return original(command, env=env, log_path=log_path, **options)
+
+    monkeypatch.setattr(platform, "run", run)
+    directory = tmp_path / "shared"
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        platform.run_chain("0", directory, stage_limit=1, jobs=1, timeout=90)
+    assert caught.value is failed[0]
+    assert not (directory / "receipt.json").exists()
+    failure = json.loads((directory / "failure.json").read_text())
+    assert failure["stages"] == [] and failure["incomplete_stage"]["canary_status"] == "pending"
+    [path] = directory.glob("canary1-worker-progress-*.json")
+    diagnostic = json.loads(path.read_text())
+    assert diagnostic["diagnostic_only"] and not diagnostic["qualified"] and not diagnostic["admissible"]
+    assert any(row["text"] == "Exception: packed failure\n" for row in diagnostic["markers"])

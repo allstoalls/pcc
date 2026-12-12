@@ -116,6 +116,10 @@ class LiteralLoweringMixin:
         register = self.runtime[register_name]
         for gv in self._str_obj_pool.values():
             builder.call(register, [builder.bitcast(gv, _CSTR)])
+        # Static bytes literals (_emit_bytes_literal) are the same kind of
+        # object and take the same registration.
+        for gv in self._bytes_obj_pool.values():
+            builder.call(register, [builder.bitcast(gv, _CSTR)])
         # Static float literals are the same kind of object as static string
         # literals -- immortal, in the data segment, pointed at rather than
         # allocated -- so they take the same one-shot registration. The pool
@@ -197,6 +201,41 @@ class LiteralLoweringMixin:
         return existing
 
     def _emit_bytes_literal(self, value: bytes) -> ir.Value:
+        if self._freestanding_module:
+            # Freestanding modules register no static literals at module
+            # start; keep their bytes literals on the runtime constructor.
+            return self._emit_runtime_bytes_literal(value)
+        existing = self._bytes_obj_pool.get(value)
+        if existing is None:
+            # py_bytes_new's layout: owner count, PY_TYPE_BYTES, flags,
+            # length, then the bytes and a NUL. PY_FLAG_IMMORTAL (1) keeps
+            # every collector from counting, moving or freeing it, as for a
+            # string literal; bytes are immutable, so one object per value
+            # serves every evaluation (CPython keeps literals as constants).
+            body = [int(b) & 0xFF for b in value] + [0]
+            data_ty = ir.ArrayType(_I8, len(body))
+            obj_ty = ir.LiteralStructType([_I64, _I32, _I32, _I64, data_ty])
+            self._str_counter += 1
+            gv = ir.GlobalVariable(
+                self.module, obj_ty, name=f".pybytes.obj.{self._str_counter}",
+            )
+            gv.linkage = "internal"
+            gv.global_constant = False
+            gv.initializer = ir.Constant(obj_ty, [
+                ir.Constant(_I64, 1),
+                ir.Constant(_I32, 17),
+                ir.Constant(_I32, 1),
+                ir.Constant(_I64, len(value)),
+                ir.Constant(data_ty, body),
+            ])
+            self._bytes_obj_pool[value] = gv
+            existing = gv
+        # Registered with the string literals at module start; no collector
+        # moves or frees it, so no pin, lease, release or temporary root.
+        self._note_never_gc_object(existing)
+        return existing
+
+    def _emit_runtime_bytes_literal(self, value: bytes) -> ir.Value:
         self._str_counter += 1
         body = [int(b) & 0xFF for b in value] + [0]
         arr_ty = ir.ArrayType(_I8, len(body))
@@ -373,16 +412,6 @@ class LiteralLoweringMixin:
                 _CSTR,
                 name=self._fresh(label + ".tmp.ptr"),
             )
-        if persistent_thread_root:
-            old_rooted_value = self.builder.load(
-                slot,
-                name=self._fresh(label + ".tmp.old"),
-            )
-            self.builder.call(
-                self.runtime["pcc_gc_unpin"],
-                [old_rooted_value],
-            )
-        self._gc_pin(rooted_value)
         self.builder.call(
             self.runtime["pcc_gc_store_root"],
             [
@@ -410,6 +439,74 @@ class LiteralLoweringMixin:
             )
         return slot
 
+    def _enter_fresh_container_temp_root(
+        self,
+        value: ir.Value,
+        label: str,
+    ) -> ir.Value:
+        """_enter_container_temp_root for the container a literal has just
+        allocated and owns while it fills the elements.
+
+        The slot and its frame registration are the same; the runtime decides
+        the root's form (pcc_gc_temp_root_enter_fresh): in container mode,
+        where no object a running thread names moves, the owner's reference
+        keeps the container and the slot holds it uncounted and unpinned. The
+        slot is recorded so every clear of it -- the literal's own leave, an
+        error cleanup's, a function exit's -- takes the matching
+        pcc_gc_temp_root_leave_fresh. Generator and parking frames keep the
+        counted, pinned root across their suspensions.
+        """
+        if not isinstance(value.type, ir.PointerType) or getattr(
+            self, "_generator_ctx_stack", ()
+        ):
+            return self._enter_container_temp_root(value, label)
+        persistent_thread_root = (
+            self.current_func_def is not None
+            and getattr(self, "_runtime_threads_enabled", False)
+        )
+        slot = None
+        if persistent_thread_root:
+            from pcc.frontends.python.codegen.frame_root_groups import allocate_function_root
+
+            slot = allocate_function_root(self, label + ".tmp.root", False)
+        if slot is None:
+            slot = self._alloca_in_entry(
+                _CSTR,
+                name=label + ".tmp.root",
+                init_null=True,
+            )
+        rooted_value = value
+        if rooted_value.type != _CSTR:
+            rooted_value = self.builder.bitcast(
+                value,
+                _CSTR,
+                name=self._fresh(label + ".tmp.ptr"),
+            )
+        self._fresh_container_root_slots.add(id(slot))
+        self.builder.call(
+            self.runtime["pcc_gc_temp_root_enter_fresh"],
+            [
+                self._as_gc_ptr(slot, name=self._fresh(label + ".tmp.root.ptr")),
+                rooted_value,
+            ],
+        )
+        if persistent_thread_root:
+            root_name = self._fresh(label + ".tmp.root.local")
+            self.env[root_name] = (slot, _CSTR, DynType(name="dyn"))
+            self._pinned_gc_rooted_local_names.add(root_name)
+            self._ensure_local_gc_frame_root(
+                root_name,
+                slot,
+                _CSTR,
+                self._gc_one_slot_frame_map(),
+            )
+        else:
+            self._emit_current_gc_frame_enter_lifo(
+                self._gc_one_slot_frame_map(),
+                slot,
+            )
+        return slot
+
     def _leave_container_temp_root(self, slot: ir.Value) -> None:
         if isinstance(slot, ir.Constant):
             return
@@ -417,11 +514,17 @@ class LiteralLoweringMixin:
             slot,
             name=self._fresh("container.tmp.root.ptr"),
         )
-        pinned = self.builder.call(
-            self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), slot_ptr],
-            name=self._fresh("container.tmp.unpin"),
-        )
+        if id(slot) in self._fresh_container_root_slots:
+            self.builder.call(
+                self.runtime["pcc_gc_temp_root_leave_fresh"],
+                [slot_ptr],
+            )
+            if not (
+                self.current_func_def is not None
+                and getattr(self, "_runtime_threads_enabled", False)
+            ):
+                self._emit_gc_frame_leave_lifo_for_slot(slot)
+            return
         if (
             self.current_func_def is not None
             and getattr(self, "_runtime_threads_enabled", False)
@@ -429,7 +532,7 @@ class LiteralLoweringMixin:
             # Thread-enabled functions register this entry-block slot for the
             # whole function so the epilogue remains responsible for the
             # balancing frame_leave.  The temporary value itself is no longer
-            # live, though: clear and unpin it before its owner releases the
+            # live, though: clear it before its owner releases the
             # container, otherwise the persistent slot becomes a dangling GC
             # root until function exit.
             self.builder.call(
@@ -439,7 +542,6 @@ class LiteralLoweringMixin:
                     ir.Constant(_CSTR, None),
                 ],
             )
-            self._gc_unpin(pinned)
             return
         self.builder.call(
             self.runtime["pcc_gc_store_root"],
@@ -449,7 +551,6 @@ class LiteralLoweringMixin:
             ],
         )
         self._emit_gc_frame_leave_lifo_for_slot(slot)
-        self._gc_unpin(pinned)
 
     def _emit_native_splat_sequence_at_source_position(
         self,
@@ -475,7 +576,7 @@ class LiteralLoweringMixin:
         # nor anything they call sets a Python exception (py_list_append does,
         # on MemoryError, which is why its check stays).  The check here had no
         # reachable edge and cost two blocks per container literal.
-        lst_root = self._enter_container_temp_root(lst, "literal.splat.list")
+        lst_root = self._enter_fresh_container_temp_root(lst, "literal.splat.list")
 
         for elem in elems:
             is_splat = (
@@ -509,8 +610,6 @@ class LiteralLoweringMixin:
                 isinstance(value_obj.type, ir.PointerType)
                 and self._pcc_pointer_source_needs_pin(source_expr)
             )
-            if value_pinned:
-                self._gc_pin(value_obj)
 
             runtime_name = "py_list_extend" if is_splat else "py_list_append"
             self.builder.call(self.runtime[runtime_name], [lst, value_obj])
@@ -524,8 +623,6 @@ class LiteralLoweringMixin:
                     ((value_obj, value_owned),) if value_pinned else ()
                 ),
             )
-            if value_pinned:
-                self._gc_unpin(value_obj)
             if value_owned:
                 self._gc_release(
                     value_obj,
@@ -544,7 +641,7 @@ class LiteralLoweringMixin:
         self._emit_post_call_err_check(
             rooted_release_on_error=((lst, lst_root),),
         )
-        tup_root = self._enter_container_temp_root(tup, "literal.splat.tuple")
+        tup_root = self._enter_fresh_container_temp_root(tup, "literal.splat.tuple")
         self._leave_container_temp_root(lst_root)
         self._gc_release(lst)
         self._leave_container_temp_root(tup_root)
@@ -683,7 +780,7 @@ class LiteralLoweringMixin:
             # The root protects the container while its elements are built;
             # an empty literal builds nothing.
             lst_root = (
-                self._enter_container_temp_root(lst, "list")
+                self._enter_fresh_container_temp_root(lst, "list")
                 if expr.elems
                 else ir.Constant(_CSTR, None)
             )
@@ -711,8 +808,6 @@ class LiteralLoweringMixin:
                     isinstance(v_obj.type, ir.PointerType)
                     and self._pcc_pointer_source_needs_pin(el)
                 )
-                if temp_pinned:
-                    self._gc_pin(v_obj)
                 self.builder.call(
                     self.runtime["py_list_append"],
                     [lst, v_obj],
@@ -725,8 +820,6 @@ class LiteralLoweringMixin:
                         ((v_obj, release_temp),) if temp_pinned else ()
                     ),
                 )
-                if temp_pinned:
-                    self._gc_unpin(v_obj)
                 if release_temp:
                     self._gc_release(
                         v_obj,
@@ -774,7 +867,6 @@ class LiteralLoweringMixin:
                     and not is_cpy
                     and self._pcc_pointer_source_needs_pin(el.args[0])
                 ):
-                    self._gc_pin(inner)
                     pinned = True
                     live_pinned_pcc.append(
                         (
@@ -833,7 +925,6 @@ class LiteralLoweringMixin:
                 and not is_cpy
                 and self._pcc_pointer_source_needs_pin(el)
             ):
-                self._gc_pin(v)
                 pinned = True
                 live_pinned_pcc.append(
                     (
@@ -863,7 +954,6 @@ class LiteralLoweringMixin:
             )
             for _op_kind, value, _value_ty, _is_cpy, src_expr, pinned in ops:
                 if pinned:
-                    self._gc_unpin(value)
                     self._gc_release_if_owned(value, src_expr)
             return result
         n_val = ir.Constant(_I64, len(expr.elems))
@@ -878,7 +968,7 @@ class LiteralLoweringMixin:
             cpy_release_on_error=tuple(pending_owned),
             pinned_release_on_error=tuple(pending_pins),
         )
-        lst_root = self._enter_container_temp_root(lst, "list")
+        lst_root = self._enter_fresh_container_temp_root(lst, "list")
         for op_kind, value, value_ty, is_cpy, src_expr, pinned in ops:
             rooted_on_error = ((lst, lst_root),)
             pin_entry = None
@@ -899,7 +989,6 @@ class LiteralLoweringMixin:
                     pinned_release_on_error=tuple(pending_pins),
                 )
                 if pinned:
-                    self._gc_unpin(value)
                     if pin_entry is not None and pin_entry[1]:
                         self._gc_release(value)
                     pending_pins.remove(pin_entry)
@@ -943,8 +1032,6 @@ class LiteralLoweringMixin:
                 rooted_release_on_error=rooted_on_error,
                 pinned_release_on_error=tuple(pending_pins),
             )
-            if pinned:
-                self._gc_unpin(value)
             if temp_needs_release:
                 self._gc_release(
                     v_obj,
@@ -958,159 +1045,10 @@ class LiteralLoweringMixin:
         return lst
 
     def _emit_dict_literal_with_splat(self, expr: DictExpr) -> ir.Value:
-        # ``{**m, "k": v, **n}`` — the lift encodes each ``**mapping`` as a pair
-        # whose key is the sentinel Name("**"). Build a fresh dict, merging a
-        # splat via py_dict_update and setting an ordinary pair via py_dict_set,
-        # in source order (CPython semantics: later entries win).
-        d = self.builder.call(
-            self.runtime["py_dict_new"], [], name=self._fresh("dict.new")
-        )
-        # py_list_new / py_dict_new / py_tuple_new only allocate; neither they
-        # nor anything they call sets a Python exception (py_list_append does,
-        # on MemoryError, which is why its check stays).  The check here had no
-        # reachable edge and cost two blocks per container literal.
-        dict_root = self._enter_container_temp_root(d, "dict")
-        for k_expr, v_expr in expr.pairs:
-            if isinstance(k_expr, Name) and k_expr.ident == "**":
-                m_obj = self._emit_expr_with_cpy_operand_cleanup(
-                    v_expr,
-                    (),
-                    ((d, dict_root),),
-                    (),
-                    True,
-                )
-                mapping_owned = self._container_store_temp_needs_release(
-                    v_expr,
-                    v_expr.ty,
-                    False,
-                    m_obj,
-                )
-                mapping_pinned = (
-                    isinstance(m_obj.type, ir.PointerType)
-                    and self._pcc_pointer_source_needs_pin(v_expr)
-                )
-                mapping_pin_cleanup = ()
-                if mapping_pinned:
-                    self._gc_pin(m_obj)
-                    mapping_pin_cleanup = ((m_obj, mapping_owned),)
-                self.builder.call(
-                    self.runtime["py_dict_update"],
-                    [d, m_obj],
-                    name=self._fresh("dict.splat.update"),
-                )
-                self._emit_post_call_err_check(
-                    getattr(v_expr, "span", None),
-                    release_on_error=(
-                        (m_obj,) if mapping_owned and not mapping_pinned else ()
-                    ),
-                    rooted_release_on_error=((d, dict_root),),
-                    pinned_release_on_error=mapping_pin_cleanup,
-                )
-                if mapping_pinned:
-                    self._gc_unpin(m_obj)
-                if mapping_owned:
-                    self._gc_release(
-                        m_obj,
-                        self._release_expr_label("container", v_expr),
-                    )
-            else:
-                k_obj = self._emit_expr_with_cpy_operand_cleanup(
-                    k_expr,
-                    (),
-                    ((d, dict_root),),
-                    (),
-                    True,
-                )
-                key_owned = self._container_store_temp_needs_release(
-                    k_expr,
-                    k_expr.ty,
-                    False,
-                    k_obj,
-                )
-                key_pinned = (
-                    isinstance(k_obj.type, ir.PointerType)
-                    and self._pcc_pointer_source_needs_pin(k_expr)
-                )
-                if key_pinned:
-                    self._gc_pin(k_obj)
-                key_pin_cleanup = ((k_obj, key_owned),) if key_pinned else ()
-                if not _expr_cannot_raise(k_expr):
-                    # Evaluating a constant operand cannot set an exception, so
-                    # this check has no reachable edge.  This is NOT the
-                    # ``[DENIED]`` conclusion recorded beside
-                    # ``_expr_cannot_raise``: the container temp root stays
-                    # exactly where it is.  Removing the check removes the
-                    # branch, so the managed root state stays linear instead of
-                    # joining two disagreeing ones.
-                    self._emit_post_call_err_check(
-                        getattr(k_expr, "span", None),
-                        release_on_error=(
-                            (k_obj,) if key_owned and not key_pinned else ()
-                        ),
-                        rooted_release_on_error=((d, dict_root),),
-                        pinned_release_on_error=key_pin_cleanup,
-                    )
-                v_obj = self._emit_expr_with_cpy_operand_cleanup(
-                    v_expr,
-                    (),
-                    ((d, dict_root),),
-                    key_pin_cleanup,
-                    True,
-                )
-                value_owned = self._container_store_temp_needs_release(
-                    v_expr,
-                    v_expr.ty,
-                    False,
-                    v_obj,
-                )
-                value_pinned = (
-                    isinstance(v_obj.type, ir.PointerType)
-                    and self._pcc_pointer_source_needs_pin(v_expr)
-                )
-                if value_pinned:
-                    self._gc_pin(v_obj)
-                pinned_on_error = key_pin_cleanup
-                if value_pinned:
-                    pinned_on_error = pinned_on_error + ((v_obj, value_owned),)
-                release_on_error = []
-                if key_owned and not key_pinned:
-                    release_on_error.append(k_obj)
-                if value_owned and not value_pinned:
-                    release_on_error.append(v_obj)
-                self._emit_post_call_err_check(
-                    getattr(v_expr, "span", None),
-                    release_on_error=tuple(release_on_error),
-                    rooted_release_on_error=((d, dict_root),),
-                    pinned_release_on_error=pinned_on_error,
-                )
-                self.builder.call(
-                    self.runtime["py_dict_set"],
-                    [d, k_obj, v_obj],
-                )
-                self._emit_post_call_err_check(
-                    getattr(v_expr, "span", None),
-                    release_on_error=tuple(release_on_error),
-                    rooted_release_on_error=((d, dict_root),),
-                    pinned_release_on_error=pinned_on_error,
-                )
-                # py_dict_set borrows (balanced store); owned key/value
-                # temps must be released here, mirroring py_list_append.
-                if key_pinned:
-                    self._gc_unpin(k_obj)
-                if key_owned:
-                    self._gc_release(
-                        k_obj,
-                        self._release_expr_label("container", k_expr),
-                    )
-                if value_pinned:
-                    self._gc_unpin(v_obj)
-                if value_owned:
-                    self._gc_release(
-                        v_obj,
-                        self._release_expr_label("container", v_expr),
-                    )
-        self._leave_container_temp_root(dict_root)
-        return d
+        # Share the rooted builder with call operands. In particular **m is
+        # a mapping-only operation even outside calls, unlike dict.update.
+        output = self._emit_slot_call_dict(expr.pairs, expr.span, "dict.splat")
+        return self._take_slot_call_root(output)
 
     # py_int_from_i64 tags every value in this range as inttoptr((v << 1) | 1)
     # -- a pointer-sized immediate, not an allocation.  Keep in sync with
@@ -1143,7 +1081,7 @@ class LiteralLoweringMixin:
                 return ~inner
         return None
 
-    def _static_literal_object_constant(self, expr):
+    def _static_literal_object_constant(self, expr, word_cache=None):
         """The compile-time object pointer for ``expr``, or None.
 
         Only literals whose runtime object *is* a constant: a pooled immortal
@@ -1152,7 +1090,10 @@ class LiteralLoweringMixin:
         value = self._static_literal_int_value(expr)
         if value is not None:
             if self._STATIC_TAGGED_INT_MIN <= value <= self._STATIC_TAGGED_INT_MAX:
-                return ir.Constant(_I64, (value << 1) | 1).inttoptr(_CSTR)
+                bits = (value << 1) | 1
+                if word_cache is not None:
+                    return self._static_descriptor_word(bits, word_cache)
+                return ir.Constant(_I64, bits).inttoptr(_CSTR)
             return None
         if type(expr) is StrLit:
             return self._emit_str_literal(expr.value).bitcast(_CSTR)
@@ -1217,7 +1158,7 @@ class LiteralLoweringMixin:
 
     _STATIC_AGG_HEADER = {"DictExpr": 2, "TupleExpr": 4, "ListExpr": 6}
 
-    def _static_singleton_marker(self, expr):
+    def _static_singleton_marker(self, expr, word_cache=None):
         """Descriptor leaf for None/False/True, or None.
 
         ``py_static_aggregate_build`` maps 10/12/14 to the immortal
@@ -1229,7 +1170,22 @@ class LiteralLoweringMixin:
             marker = 14 if expr.value else 12
         else:
             return None
+        if word_cache is not None:
+            return self._static_descriptor_word(marker, word_cache)
         return ir.Constant(_I64, marker).inttoptr(_CSTR)
+
+    def _static_descriptor_word(self, bits: object, word_cache):
+        # Descriptor words are consumed solely by the constant initializer.
+        # Share only numeric renderings within this descriptor, never user
+        # objects, pooled string operations, or unrelated compiler values.
+        if word_cache is None:
+            return ir.Constant(_I64, bits).inttoptr(_CSTR)
+        word = word_cache.get(bits)
+        if word is None:
+            word = ir.Constant(_I64, bits).inttoptr(_CSTR)
+            if len(word_cache) < 4096:
+                word_cache[bits] = word
+        return word
 
     def _static_aggregate_words(self, expr):
         """Descriptor words for a constant aggregate, or None.
@@ -1239,43 +1195,59 @@ class LiteralLoweringMixin:
         elements.  Any non-constant element anywhere makes the whole literal
         take the general path.
         """
-        leaf = self._static_literal_object_constant(expr)
+        words = []
+        # Large root aggregates can repeat thousands of numeric words.
+        # Do not allocate a memo for ordinary small literals.
+        word_cache = None
+        if type(expr) is DictExpr:
+            if len(expr.pairs) >= 256:
+                word_cache = {}
+        elif type(expr) is TupleExpr or type(expr) is ListExpr:
+            if len(expr.elems) >= 256:
+                word_cache = {}
+        if self._append_static_aggregate_words(expr, words, word_cache):
+            return words
+        return None
+
+    def _append_static_aggregate_words(self, expr, words: list, word_cache) -> bool:
+        # Only the top-level caller owns the descriptor. Every recursive visit
+        # appends to it in the same encounter order; a rejected prefix is
+        # simply discarded rather than becoming a partial descriptor.
+        leaf = self._static_literal_object_constant(expr, word_cache)
         if leaf is not None:
-            return [leaf]
-        singleton = self._static_singleton_marker(expr)
+            words.append(leaf)
+            return True
+        singleton = self._static_singleton_marker(expr, word_cache)
         if singleton is not None:
-            return [singleton]
+            words.append(singleton)
+            return True
         header = self._STATIC_AGG_HEADER.get(type(expr).__name__)
         if header is None:
-            return None
-        words = [ir.Constant(_I64, header).inttoptr(_CSTR)]
+            return False
+        words.append(self._static_descriptor_word(header, word_cache))
         if header == 2:
             pairs = expr.pairs
-            if not pairs:
-                return None
-            words.append(ir.Constant(_I64, (len(pairs) << 1) | 1).inttoptr(_CSTR))
+            # A zero-count dictionary is an ordinary fresh mutable value;
+            # the descriptor walker uses the same allocation as literal {}.
+            words.append(self._static_descriptor_word((len(pairs) << 1) | 1, word_cache))
             for key_expr, value_expr in pairs:
                 if isinstance(key_expr, Name) and key_expr.ident == "**":
-                    return None
-                key = self._static_literal_object_constant(key_expr)
+                    return False
+                key = self._static_literal_object_constant(key_expr, word_cache)
                 if key is None:
-                    return None
-                value = self._static_aggregate_words(value_expr)
-                if value is None:
-                    return None
+                    return False
                 words.append(key)
-                words.extend(value)
-            return words
+                if not self._append_static_aggregate_words(value_expr, words, word_cache):
+                    return False
+            return True
         elems = expr.elems
         if not elems:
-            return None
-        words.append(ir.Constant(_I64, (len(elems) << 1) | 1).inttoptr(_CSTR))
+            return False
+        words.append(self._static_descriptor_word((len(elems) << 1) | 1, word_cache))
         for elem in elems:
-            sub = self._static_aggregate_words(elem)
-            if sub is None:
-                return None
-            words.extend(sub)
-        return words
+            if not self._append_static_aggregate_words(elem, words, word_cache):
+                return False
+        return True
 
     def _maybe_emit_static_aggregate(self, expr, label):
         """One global + one runtime call for a nested constant table, or None.
@@ -1372,7 +1344,7 @@ class LiteralLoweringMixin:
             # on MemoryError, which is why its check stays).  The check here had no
             # reachable edge and cost two blocks per container literal.
             dict_root = (
-                self._enter_container_temp_root(d, "dict")
+                self._enter_fresh_container_temp_root(d, "dict")
                 if expr.pairs
                 else ir.Constant(_CSTR, None)
             )
@@ -1394,8 +1366,6 @@ class LiteralLoweringMixin:
                     isinstance(k_obj.type, ir.PointerType)
                     and self._pcc_pointer_source_needs_pin(k_expr)
                 )
-                if key_pinned:
-                    self._gc_pin(k_obj)
                 key_pin_cleanup = (
                     ((k_obj, key_owned),) if key_pinned else ()
                 )
@@ -1432,8 +1402,6 @@ class LiteralLoweringMixin:
                     isinstance(v_obj.type, ir.PointerType)
                     and self._pcc_pointer_source_needs_pin(v_expr)
                 )
-                if value_pinned:
-                    self._gc_pin(v_obj)
                 pinned_on_error = key_pin_cleanup
                 if value_pinned:
                     pinned_on_error = pinned_on_error + (
@@ -1469,15 +1437,11 @@ class LiteralLoweringMixin:
                     )
                 # py_dict_set borrows (balanced store); owned key/value
                 # temps must be released here, mirroring py_list_append.
-                if key_pinned:
-                    self._gc_unpin(k_obj)
                 if key_owned:
                     self._gc_release(
                         k_obj,
                         self._release_expr_label("container", k_expr),
                     )
-                if value_pinned:
-                    self._gc_unpin(v_obj)
                 if value_owned:
                     self._gc_release(
                         v_obj,
@@ -1534,7 +1498,6 @@ class LiteralLoweringMixin:
                 and not k_is_cpy
                 and self._pcc_pointer_source_needs_pin(k_expr)
             ):
-                self._gc_pin(k)
                 k_pinned = True
                 live_pinned_pcc.append(
                     (
@@ -1582,7 +1545,6 @@ class LiteralLoweringMixin:
                 and not v_is_cpy
                 and self._pcc_pointer_source_needs_pin(v_expr)
             ):
-                self._gc_pin(v)
                 v_pinned = True
                 live_pinned_pcc.append(
                     (
@@ -1644,10 +1606,8 @@ class LiteralLoweringMixin:
                 v_expr,
             ) in items:
                 if k_pinned:
-                    self._gc_unpin(k)
                     self._gc_release_if_owned(k, k_expr)
                 if v_pinned:
-                    self._gc_unpin(v)
                     self._gc_release_if_owned(v, v_expr)
             return result
         if len(items) > 1 and any(
@@ -1684,7 +1644,7 @@ class LiteralLoweringMixin:
             cpy_release_on_error=tuple(pending_owned),
             pinned_release_on_error=tuple(pending_pins),
         )
-        dict_root = self._enter_container_temp_root(d, "dict")
+        dict_root = self._enter_fresh_container_temp_root(d, "dict")
         for (
             k,
             k_ty,
@@ -1789,10 +1749,6 @@ class LiteralLoweringMixin:
             )
             # py_dict_set borrows (balanced store); owned key/value temps
             # must be released here, mirroring the list-literal path.
-            if k_pinned:
-                self._gc_unpin(k)
-            if v_pinned:
-                self._gc_unpin(v)
             if key_temp_needs_release:
                 self._gc_release(
                     k_obj,
@@ -1831,7 +1787,7 @@ class LiteralLoweringMixin:
             [],
             name=self._fresh("dict.new"),
         )
-        out_root = self._enter_container_temp_root(out, "dict")
+        out_root = self._enter_fresh_container_temp_root(out, "dict")
         if len(expr.args) == 0:
             for kw_name, kw_expr in expr.kwargs:
                 key_obj = self._emit_str_literal(kw_name)
@@ -2312,7 +2268,7 @@ class LiteralLoweringMixin:
                 # on MemoryError, which is why its check stays).  The check here had no
                 # reachable edge and cost two blocks per container literal.
                 tup_root = (
-                    self._enter_container_temp_root(tup, "tuple")
+                    self._enter_fresh_container_temp_root(tup, "tuple")
                     if expr.elems
                     else ir.Constant(_CSTR, None)
                 )
@@ -2335,8 +2291,6 @@ class LiteralLoweringMixin:
                         isinstance(v_obj.type, ir.PointerType)
                         and self._pcc_pointer_source_needs_pin(el)
                     )
-                    if temp_pinned:
-                        self._gc_pin(v_obj)
                     self.builder.call(
                         self.runtime["py_tuple_set_item"],
                         [tup, idx, v_obj],
@@ -2357,11 +2311,6 @@ class LiteralLoweringMixin:
                             pinned_release_on_error=(
                                 ((v_obj, release_temp),) if temp_pinned else ()
                             ),
-                        )
-                    if temp_pinned:
-                        self.builder.call(
-                            self.runtime["pcc_gc_unpin"],
-                            [v_obj],
                         )
                     if release_temp:
                         self._gc_release(
@@ -2404,7 +2353,6 @@ class LiteralLoweringMixin:
                     and not is_cpy
                     and self._pcc_pointer_source_needs_pin(el)
                 ):
-                    self._gc_pin(v)
                     pinned = True
                     live_pinned_pcc.append(
                         (
@@ -2426,7 +2374,7 @@ class LiteralLoweringMixin:
                 cpy_release_on_error=tuple(pending_owned),
                 pinned_release_on_error=tuple(pending_pins),
             )
-            tup_root = self._enter_container_temp_root(tup, "tuple")
+            tup_root = self._enter_fresh_container_temp_root(tup, "tuple")
             for i, (
                 _op_kind,
                 value,
@@ -2482,8 +2430,6 @@ class LiteralLoweringMixin:
                     rooted_release_on_error=rooted_on_error,
                     pinned_release_on_error=tuple(pending_pins),
                 )
-                if pinned:
-                    self._gc_unpin(value)
                 if temp_needs_release:
                     self._gc_release(
                         v_obj,
@@ -2534,7 +2480,6 @@ class LiteralLoweringMixin:
                     and not is_cpy
                     and self._pcc_pointer_source_needs_pin(el.args[0])
                 ):
-                    self._gc_pin(inner)
                     pinned = True
                     live_pinned_pcc.append(
                         (
@@ -2577,7 +2522,6 @@ class LiteralLoweringMixin:
                 and not is_cpy
                 and self._pcc_pointer_source_needs_pin(el)
             ):
-                self._gc_pin(v)
                 pinned = True
                 live_pinned_pcc.append(
                     (
@@ -2593,7 +2537,6 @@ class LiteralLoweringMixin:
             )
             for _op_kind, value, _value_ty, _is_cpy, pinned, src_expr in ops:
                 if pinned:
-                    self._gc_unpin(value)
                     self._gc_release_if_owned(value, src_expr)
             return result
         lst = self.builder.call(
@@ -2607,7 +2550,7 @@ class LiteralLoweringMixin:
             cpy_release_on_error=tuple(pending_owned),
             pinned_release_on_error=tuple(pending_pins),
         )
-        lst_root = self._enter_container_temp_root(lst, "tuple.splat.list")
+        lst_root = self._enter_fresh_container_temp_root(lst, "tuple.splat.list")
         for op_kind, value, value_ty, is_cpy, pinned, src_expr in ops:
             rooted_on_error = ((lst, lst_root),)
             pin_entry = None
@@ -2628,7 +2571,6 @@ class LiteralLoweringMixin:
                     pinned_release_on_error=tuple(pending_pins),
                 )
                 if pinned:
-                    self._gc_unpin(value)
                     if pin_entry is not None and pin_entry[1]:
                         self._gc_release(value)
                     pending_pins.remove(pin_entry)
@@ -2670,8 +2612,6 @@ class LiteralLoweringMixin:
                 rooted_release_on_error=rooted_on_error,
                 pinned_release_on_error=tuple(pending_pins),
             )
-            if pinned:
-                self._gc_unpin(value)
             if temp_needs_release:
                 self._gc_release(v_obj)
             elif pin_entry is not None and pin_entry[1]:
@@ -2694,7 +2634,7 @@ class LiteralLoweringMixin:
         self._emit_post_call_err_check(
             rooted_release_on_error=((lst, lst_root),),
         )
-        tup_root = self._enter_container_temp_root(tup, "tuple.splat")
+        tup_root = self._enter_fresh_container_temp_root(tup, "tuple.splat")
         fn = self.current_function
         idx_slot = self._alloca_in_entry(_I64, name="tup.splat.idx.addr")
         self.builder.store(ir.Constant(_I64, 0), idx_slot)

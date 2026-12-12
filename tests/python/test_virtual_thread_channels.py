@@ -161,17 +161,18 @@ def test_bounded_mpsc_oneshot_select2_sequential_contract(
     compile_python(
         str(source),
         str(executable),
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
-    ran = subprocess.run(
-        [str(executable)],
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert ran.returncode == 0, ran.stdout + ran.stderr
-    _assert_channel_output(ran.stdout)
+    for backend in (0,):
+        ran = subprocess.run(
+            [str(executable)],
+            text=True,
+            capture_output=True,
+            timeout=30,
+            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"),
+        )
+        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
+        _assert_channel_output(ran.stdout)
 
 
 @pytest.mark.integration
@@ -196,7 +197,6 @@ def test_current_pcc1_self_no_libpython_channels(
         str(pcc1),
         "--backend",
         "self",
-        "--python-libpython=off",
         "--ir-scaffold=on",
         str(source),
         "-o",
@@ -213,7 +213,7 @@ def test_current_pcc1_self_no_libpython_channels(
     assert built.returncode == 0, built.stdout + built.stderr
     assert executable.is_file()
 
-    for gc_backend in range(5):
+    for gc_backend in (0,):
         run_environment = dict(environment)
         run_environment["PCC_GC_BACKEND"] = str(gc_backend)
         ran = subprocess.run(

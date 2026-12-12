@@ -208,10 +208,60 @@ def _encode_unicode_escape(text: str) -> bytes:
     return out.encode("utf-8")
 
 
+def _encode_raw_unicode_escape(text: str) -> bytes:
+    """Code points below 256 as their byte; others as \\uXXXX or
+    \\UXXXXXXXX."""
+    out = bytearray()
+    for ch in text:
+        value = ord(ch)
+        if value < 0x100:
+            out.append(value)
+        elif value <= 0xFFFF:
+            out.extend(("\\u" + _hex_escape(value, 4)).encode("ascii"))
+        else:
+            out.extend(("\\U" + _hex_escape(value, 8)).encode("ascii"))
+    return bytes(out)
+
+
+def _decode_raw_unicode_escape(data: bytes, errors: str) -> str:
+    """Bytes as code points, except \\uXXXX and \\UXXXXXXXX after an odd
+    number of backslashes (CPython's _PyUnicode_DecodeRawUnicodeEscape)."""
+    text = _bytes_text(data)
+    out = ""
+    i = 0
+    count = len(text)
+    while i < count:
+        ch = text[i]
+        if ch != "\\":
+            out = out + ch
+            i += 1
+            continue
+        start = i
+        while i < count and text[i] == "\\":
+            i += 1
+        out = out + text[start:i]
+        if (i - start) % 2 == 0 or i >= count or (text[i] != "u" and text[i] != "U"):
+            continue
+        digits = 4 if text[i] == "u" else 8
+        if i + 1 + digits > count:
+            if errors == "strict":
+                raise ValueError("truncated \\uXXXX escape" if digits == 4 else "truncated \\UXXXXXXXX escape")
+            out = out[:-1]
+            if errors == "replace":
+                out = out + chr(0xFFFD)
+            i = count
+            continue
+        out = out[:-1] + chr(_hex_value(text[i + 1 : i + 1 + digits]))
+        i += 1 + digits
+    return out
+
+
 def decode(data: bytes, encoding: str = "utf-8", errors: str = "strict") -> str:
     key = _encoding_key(encoding)
     if key == "unicode-escape":
         return _decode_unicode_escape(data, errors)
+    if key == "raw-unicode-escape":
+        return _decode_raw_unicode_escape(data, errors)
     if key == "utf-8" or key == "utf8":
         if errors == "ignore":
             return data.decode("utf-8", "ignore")
@@ -233,6 +283,8 @@ def encode(text: str, encoding: str = "utf-8", errors: str = "strict") -> bytes:
     key = _encoding_key(encoding)
     if key == "unicode-escape":
         return _encode_unicode_escape(text)
+    if key == "raw-unicode-escape":
+        return _encode_raw_unicode_escape(text)
     if errors != "strict":
         raise NotImplementedError("pcc codecs encode error mode unsupported")
     if key == "utf-8" or key == "utf8":

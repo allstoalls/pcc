@@ -8,8 +8,121 @@ from pcc.frontends.c.codegen.c_types import get_ir_type, int8_t, int32_t, int64_
 from pcc.frontends.c.ast import c_ast as c_ast
 
 
+def _vla_tree_has(node, kinds):
+    pending = [node] if node is not None else []
+    while pending:
+        current = pending.pop()
+        if isinstance(current, kinds):
+            return True
+        for _name, child in current.children():
+            if isinstance(child, (tuple, list)):
+                pending.extend(child)
+            elif child is not None:
+                pending.append(child)
+    return False
+
+
+def _function_lifetime_vla_declarations(definition):
+    # A body-level declaration lasts until return unless control can go
+    # back across it. Walk through switches and GNU statement expressions,
+    # not just the code generator's dispatchable-label inventory.
+    if _vla_tree_has(definition, (c_ast.Label, c_ast.LabelAddress, c_ast.Goto,
+                                 c_ast.ComputedGoto, c_ast.AsmStatement)):
+        return {}
+    # An arbitrary prior call could be an indirect returns-twice function.
+    # Calls after (rather than before or in) this declaration are harmless:
+    # resumption after the allocation does not reexecute its instruction.
+    if _vla_tree_has(definition.decl, (c_ast.FuncCall,)):
+        return {}
+    for parameter in definition.param_decls or ():
+        if _vla_tree_has(parameter, (c_ast.FuncCall,)):
+            return {}
+    candidates = {}
+    for item in definition.body.block_items or ():
+        if _vla_tree_has(item, (c_ast.FuncCall,)):
+            break
+        if isinstance(item, c_ast.Decl) and isinstance(item.type, c_ast.ArrayDecl):
+            candidates[id(item)] = item
+    return candidates
+
+
 class CDeclarationLoweringMixin:
     def codegen_Decl(self, node):
+        """Lower a declaration, then apply C17 6.7.5 object alignment to its storage.
+
+        A GNU ``section`` places the object's storage; an asm label on a
+        file-scope extern object renames the symbol it refers to.
+        """
+        from pcc.frontends.c.codegen.c_gnu_attributes import asm_label, gnu_section
+        section = gnu_section(node.attributes)
+        label = asm_label(node.attributes)
+        if label is not None:
+            self._bind_asm_label(node, label)
+        odr_data = node.definition_linkage == "external_odr_data"
+        if odr_data:
+            from pcc.backend.definition_linkage import supports_external_odr_data_definitions
+            if not supports_external_odr_data_definitions(str(self.module.triple)):
+                raise CodegenError("external_odr data definitions unavailable for target: " + str(self.module.triple))
+            if (not self.in_global or not node.name or node.storage or node.funcspec or
+                    node.align or node.attributes or node.init is None or
+                    not isinstance(node.type, c_ast.TypeDecl) or
+                    not isinstance(node.type.type, c_ast.IdentifierType) or
+                    node.type.quals != ["const"]):
+                raise CodegenError("external_odr data requires public initialized const scalar")
+        requested = self._declared_alignment(node)
+        is_local = (not self.in_global and node.name is not None
+                    and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
+        if requested is not None and is_local:
+            pending = getattr(self, "_pending_local_alignment", None)
+            if pending is None:
+                pending = self._pending_local_alignment = {}
+            pending[node.name] = requested
+        try:
+            result = self._codegen_Decl_impl(node)
+        finally:
+            if requested is not None and is_local:
+                self._pending_local_alignment.pop(node.name, None)
+        if node.name is None or isinstance(node.type, c_ast.FuncDecl) or (node.storage and "typedef" in node.storage):
+            return result
+        binding = self.env.get(node.name)
+        storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
+        ir_type = binding[0] if isinstance(binding, tuple) else None
+        if odr_data:
+            if (not isinstance(storage, ir.GlobalVariable) or not isinstance(ir_type, ir.IntType) or
+                    ir_type.width not in (1, 8, 16, 32, 64) or
+                    not isinstance(storage.initializer, ir.Constant) or
+                    not isinstance(storage.initializer.value, int)):
+                raise CodegenError("external_odr data requires concrete integer storage")
+            storage.linkage = "weak_odr"
+            storage.global_constant = True
+        if section is not None:
+            if (not isinstance(storage, ir.GlobalVariable) or isinstance(ir_type, ir.FunctionType)
+                    or storage.linkage == "external"):
+                raise CodegenError(f"GNU section on '{node.name}' requires an object with static storage "
+                                   "duration that this declaration defines")
+            if storage.section and storage.section != section:
+                raise CodegenError(f"conflicting GNU sections for '{node.name}': "
+                                   f"{storage.section!r} and {section!r}")
+            storage.section = section
+        if storage is None or ir_type is None or isinstance(ir_type, ir.FunctionType):
+            return result
+        natural = self._ir_type_align(ir_type)
+        c11 = self._c11_alignment(node)
+        if c11 is not None and c11 < natural:
+            from pcc.frontends.c.codegen.c_codegen import SemanticError
+            raise SemanticError(f"alignment {c11} of '{node.name}' is less strict than its type's {natural}")
+        strictest = max(natural, requested or 1)
+        if isinstance(storage, ir.GlobalVariable):
+            if strictest > 1 and (requested is not None or getattr(ir_type, "custom_align", None) is not None
+                                  or self._ir_type_align(ir_type) > 8):
+                storage.align = max(storage.align or 0, strictest)
+        elif (strictest > self._backend_frame_alignment(ir_type)
+              and id(storage) not in getattr(self, "_aligned_local_slots", ())):
+            raise CodegenError(f"over-aligned automatic object '{node.name}' ({strictest} bytes) requires "
+                               "frame realignment, which is not implemented")
+        return result
+
+    def _codegen_Decl_impl(self, node):
 
         type_str = ""
 
@@ -76,7 +189,7 @@ class CDeclarationLoweringMixin:
             gv = self._create_bound_global(node.name, ir_type, symbol_name=global_name, storage=node.storage)
             gv.linkage = "internal"
             if node.init:
-                gv.initializer = self._build_const_init(node.init, ir_type)
+                self._define_static_initializer(gv, node.init, ir_type)
             else:
                 gv.initializer = self._zero_initializer(ir_type)
             return None, None
@@ -115,6 +228,7 @@ class CDeclarationLoweringMixin:
             # Skip if already exists (module globals, libc, or env)
             existing = self.module.globals.get(symbol_name)
             if existing:
+                self._mark_nonlocal_jump_contract(existing, symbol_name)
                 if self._func_decl_returns_unsigned(node.type):
                     self._mark_unsigned_return(existing)
                 self.define(funcname, (None, existing))
@@ -125,6 +239,7 @@ class CDeclarationLoweringMixin:
                     function_type,
                     name=symbol_name,
                 )
+                self._mark_nonlocal_jump_contract(func, symbol_name)
                 if self._func_decl_returns_unsigned(node.type):
                     self._mark_unsigned_return(func)
                 self.define(funcname, (ir_type, func))
@@ -132,6 +247,7 @@ class CDeclarationLoweringMixin:
                 # Already exists (libc or previous decl)
                 existing = self.module.globals.get(symbol_name)
                 if existing:
+                    self._mark_nonlocal_jump_contract(existing, symbol_name)
                     if self._func_decl_returns_unsigned(node.type):
                         self._mark_unsigned_return(existing)
                     self.define(funcname, (ir_type, existing))
@@ -196,8 +312,8 @@ class CDeclarationLoweringMixin:
                     if node.init is not None:
                         if self.in_global:
                             if write_initializer:
-                                ret.initializer = self._build_const_init(
-                                    node.init, ir_type
+                                self._define_static_initializer(
+                                    ret, node.init, ir_type
                                 )
                         else:
                             if getattr(ir_type, "is_union", False):
@@ -251,8 +367,8 @@ class CDeclarationLoweringMixin:
                     if node.init is not None:
                         if self.in_global:
                             if write_initializer:
-                                ret.initializer = self._build_const_init(
-                                    node.init, struct_type
+                                self._define_static_initializer(
+                                    ret, node.init, struct_type
                                 )
                         else:
                             if getattr(struct_type, "is_union", False):
@@ -297,8 +413,8 @@ class CDeclarationLoweringMixin:
                     if node.init is not None:
                         if self.in_global:
                             if write_initializer:
-                                ret.initializer = self._build_const_init(
-                                    node.init, struct_type
+                                self._define_static_initializer(
+                                    ret, node.init, struct_type
                                 )
                         else:
                             if getattr(struct_type, "is_union", False):
@@ -338,6 +454,10 @@ class CDeclarationLoweringMixin:
                     type_str = "int"
                     is_unsigned = False
                     ir_type = self._resolve_ast_type(node.type)
+                volatile_local = (bool(self._admitted_volatile_declarations)
+                                  and self._admitted_volatile_declarations.get(id(node)) is node)
+                if volatile_local and not (isinstance(ir_type, ir.IntType) or self._is_floating_ir_type(ir_type)):
+                    raise CodegenError("volatile automatic object requires a supported direct scalar")
                 if self._is_floating_ir_type(ir_type):
                     init = 0.0
                 else:
@@ -349,13 +469,15 @@ class CDeclarationLoweringMixin:
                     else:
                         # SSA promotion: skip alloca for single-def non-escaping scalars.
                         # Inspired by clang's EmitAutoVarAlloca + Graal's PEA.
-                        _ssa_promote = self._should_ssa_promote(node.name)
+                        _ssa_promote = not volatile_local and self._should_ssa_promote(node.name)
                         if not _ssa_promote:
                             var_addr, var_ir_type = self.create_entry_block_alloca(
                                 node.name, type_str, 1, storage=node.storage
                             )
                             if is_unsigned:
                                 self._mark_unsigned(var_addr)
+                            if volatile_local:
+                                self._volatile_local_slots[id(var_addr)] = var_addr
                         init_val, _ = self.codegen(node.init)
                 else:
                     init_val = self._zero_initializer(ir_type)
@@ -392,6 +514,11 @@ class CDeclarationLoweringMixin:
                             )
                             if is_unsigned:
                                 self._mark_unsigned(var_addr)
+                            if volatile_local:
+                                self._volatile_local_slots[id(var_addr)] = var_addr
+                                # An uninitialized automatic object has no C
+                                # initialization side effect.
+                                return None, var_addr
                         init_val = self._implicit_convert(
                             init_val,
                             ir_type,
@@ -452,11 +579,22 @@ class CDeclarationLoweringMixin:
                             dynamic_dim_val = self._implicit_convert(
                                 dynamic_dim_val, ir.IntType(64)
                             )
-                        var_addr = self.builder.alloca(
-                            elem_ir_type,
-                            size=dynamic_dim_val,
-                            name=node.name,
-                        )
+                        from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+                        context = getattr(self, "_direct_vla_context", None)
+                        lifetime = False
+                        if (context is not None and context[1] is node
+                                and is_x86_64_linux_triple(self.module.triple)):
+                            if context[2] is None:
+                                context[2] = _function_lifetime_vla_declarations(context[0])
+                            lifetime = context[2].get(id(node)) is node
+                        if lifetime:
+                            var_addr = self.builder.alloca_function_lifetime(
+                                elem_ir_type, dynamic_dim_val, node.name,
+                            )
+                        else:
+                            var_addr = self.builder.alloca(
+                                elem_ir_type, size=dynamic_dim_val, name=node.name,
+                            )
                         self.define(node.name, (ir.PointerType(elem_ir_type), var_addr))
                         self._mark_vla_binding(var_addr, dynamic_dim_val)
                         if self._has_unsigned_scalar_pointee(node.type):

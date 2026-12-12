@@ -10,9 +10,13 @@ __pcc_runtime_port__ = True
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     calloc,
+    define_thread_local_ptr_null,
     free,
+    global_load_ptr,
+    global_store_ptr,
     malloc,
     null,
+    ptr_eq,
     ptr_is_null,
     realloc,
     unsigned_div_i64,
@@ -32,6 +36,23 @@ pcc_gc_granule_object_retire = extern(
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
+
+# The extension object whose tp_dealloc runs on this thread
+# (pcc_capi_dealloc_cext_object). Its tp_free hands the body back to pcc,
+# which frees it once tp_dealloc returns, so PyObject_Free leaves it alone.
+define_thread_local_ptr_null("pcc_capi_cext_dealloc_object")
+
+
+@c_abi_export("pcc_capi_cext_dealloc_enter")
+def pcc_capi_cext_dealloc_enter(o) -> c_ptr:
+    previous = global_load_ptr("pcc_capi_cext_dealloc_object")
+    global_store_ptr("pcc_capi_cext_dealloc_object", o)
+    return previous
+
+
+@c_abi_export("pcc_capi_cext_dealloc_leave")
+def pcc_capi_cext_dealloc_leave(previous) -> None:
+    global_store_ptr("pcc_capi_cext_dealloc_object", previous)
 
 
 @c_abi_export("pcc_capi_nonzero_size")
@@ -106,6 +127,8 @@ def PyObject_Realloc(ptr, new_size: int) -> c_ptr:
 
 @c_abi_export("PyObject_Free")
 def PyObject_Free(ptr) -> None:
+    if ptr_is_null(ptr) == 0 and ptr_eq(ptr, global_load_ptr("pcc_capi_cext_dealloc_object")) != 0:
+        return
     if pcc_gc_pointer_is_managed(ptr) != 0:
         pcc_gc_note_object_freeing(ptr)
         # A corrupt ordinary-slab lifecycle must stay quarantined.  Returning

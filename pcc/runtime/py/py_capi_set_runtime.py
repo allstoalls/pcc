@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API set surface.
 
-Replaces the PySet_* / PyAnySet_* block of py_capi_shim.c.  All functions
+Replaces the PySet_* / PyAnySet_* block of the removed py_capi_shim.c.  All functions
 delegate to the existing pcc-Python set ABIs (py_set_new/add/contains/
 remove/len) or to pcc-Python-owned C-API siblings (PyErr_*, py_obj_iter,
 py_obj_next).  PySet_New iterates through py_obj_iter/py_obj_next instead of
@@ -10,7 +10,8 @@ machinery (which stays C-side for a later slice).
 Owned surface (stable C ABI names):
 
   PySet_New, PySet_Add, PySet_Contains, PySet_Discard, PySet_Size,
-  PySet_Check, PySet_CheckExact, PyAnySet_Check, PyAnySet_CheckExact
+  PySet_Check, PySet_CheckExact, PyAnySet_Check, PyAnySet_CheckExact,
+  PyFrozenSet_New, PyFrozenSet_Check, PyFrozenSet_CheckExact
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception codes remain owned by the set C-API contract:
@@ -31,6 +32,9 @@ from pcc.unsafe import (
 )
 
 py_set_new = extern("py_set_new", (), c_ptr)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
+py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_ptr)
 py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
 py_set_contains = extern("py_set_contains", (c_ptr, c_ptr), c_int64)
 py_set_remove = extern("py_set_remove", (c_ptr, c_ptr), c_int64)
@@ -141,14 +145,40 @@ def PySet_Size(set_obj) -> int:
     return py_set_len(set_obj)
 
 
+def _is_frozenset(obj) -> int:
+    if _is_set(obj) != 0 and py_set_is_frozen(obj) != 0:
+        return 1
+    return 0
+
+
 @c_abi_typed_export("PySet_Check", "i32", ("ptr",))
 def PySet_Check(obj) -> int:
-    return _is_set(obj)
+    if _is_set(obj) != 0 and py_set_is_frozen(obj) == 0:
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PySet_CheckExact", "i32", ("ptr",))
 def PySet_CheckExact(obj) -> int:
-    return _is_set(obj)
+    return PySet_Check(obj)
+
+
+@c_abi_typed_export("PyFrozenSet_New", "ptr", ("ptr",))
+def PyFrozenSet_New(iterable) -> c_ptr:
+    """A frozenset of ``iterable``'s items (empty for NULL)."""
+    if ptr_is_null(iterable):
+        return py_frozenset_new()
+    return py_frozenset_from_iterable(iterable)
+
+
+@c_abi_typed_export("PyFrozenSet_Check", "i32", ("ptr",))
+def PyFrozenSet_Check(obj) -> int:
+    return _is_frozenset(obj)
+
+
+@c_abi_typed_export("PyFrozenSet_CheckExact", "i32", ("ptr",))
+def PyFrozenSet_CheckExact(obj) -> int:
+    return _is_frozenset(obj)
 
 
 @c_abi_typed_export("PyAnySet_Check", "i32", ("ptr",))

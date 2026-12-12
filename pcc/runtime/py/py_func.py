@@ -1,8 +1,9 @@
-"""pcc-Python port of py_func.c.
+"""pcc-Python runtime ported from the removed C file py_func.c.
 
 Function object layout (unchanged):
     offset  0   PyObjectHeader (compiler entry roles use header flag bits)
-    offset 16   C-API-compatible function prefix, through offset 48
+    offset 16   C-API-compatible function prefix, through offset 48; its
+                vectorcall word (48) holds the vector-call descriptor
     offset 56   PyNativeFuncEntry
     offset 64   captures tuple
     offset 72   borrowed const char* name, nullable
@@ -15,6 +16,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
@@ -29,11 +31,13 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
 )
 
+from pcc import i64
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
     atomic_rmw_i32,
+    call_ptr1,
     call_ptr2,
     define_global_i32,
     define_global_i64,
@@ -65,6 +69,7 @@ from pcc.unsafe import (
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_bound_dict_update_keywords = extern("py_bound_dict_update_keywords", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
@@ -75,6 +80,7 @@ py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_call_merge_kwargs = extern("py_call_merge_kwargs", (c_ptr, c_ptr), c_ptr)
 py_call_validate_kwargs = extern("py_call_validate_kwargs", (c_ptr,), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_method = extern("py_obj_call_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_default = extern("py_obj_call_default", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
@@ -86,6 +92,12 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_frame_code_find = extern("py_frame_code_find", (c_ptr, c_ptr), c_ptr)
+# Frame descriptor fields; see py_recursion_runtime's PCC_FRAME_DESC_*.
+_FRAME_DESC_QUALNAME = 16
+_FRAME_DESC_FILENAME = 24
+_FRAME_DESC_FIRSTLINENO = 32
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -104,20 +116,14 @@ py_runtime_error_if_unset = extern(
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_note_write_barrier = extern("pcc_gc_note_write_barrier", (c_ptr, c_ptr), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
@@ -128,7 +134,6 @@ pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int6
 pcc_gc_root_copy_lease_prepare_locked = extern("pcc_gc_root_copy_lease_prepare_locked", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_gc_root_copy_lease_finish = extern("pcc_gc_root_copy_lease_finish", (c_ptr,), c_void)
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
@@ -138,6 +143,11 @@ pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 py_gen_run_may_park_sync = extern("py_gen_run_may_park_sync", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
+py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
+py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
+py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
+py_member_owner_name = extern("py_member_owner_name", (c_ptr,), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 
 # Private frame layout for callable metadata initialization.
 _FUNC_METADATA_FUNCTION_SLOT = 0
@@ -185,9 +195,6 @@ def _func_metadata_set_text(
         )
         return -1
     store_i64(tokens, _FUNC_METADATA_VALUE_SLOT * C_POINTER_SIZE, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), value_slot, load_ptr(value_slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if py_err_occurred() != 0 or ptr_is_null(load_ptr(value_slot, 0)) != 0:
         py_runtime_error_if_unset(
             cstr("function metadata"), cstr("metadata string allocation failed")
@@ -310,9 +317,6 @@ def _func_construction_lease_new(slot: c_ptr) -> int:
     if token < 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("result lease failed"))
         return token
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("allocation failed"))
     return token
@@ -483,7 +487,6 @@ def py_func_new_static_def(
         atomic_rmw_i32("or", current, 12, 16777216, "relaxed")
     if ptr_is_null(cache) == 0:
         py_incref(current)
-        pcc_gc_pin(current)
         store_ptr(cache, 0, current)
     if pcc_gc_foreign_lease_release(output_slot, token) != 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("callable publication release failed"))
@@ -497,6 +500,19 @@ def py_func_new_static_def(
 define_thread_local_i32("pcc_native_callable_sync_context", 1)
 define_thread_local_i32("pcc_native_callable_forward_context", 1)
 define_global_i32("pcc_native_callable_result_frame_map", 11)
+
+# Vector calls. A compiled function's descriptor ``{entry(frame), arity}``
+# sits in the C-API prefix's vectorcall word. The entry's root frame holds
+# the inner captures tuple, then the positional arguments; codegen names the
+# same layout NATIVE_VECTOR_* in codegen/user_function_lowering.py.
+_FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
+_VECTOR_DESCRIPTOR_ENTRY_OFFSET = 0
+_VECTOR_DESCRIPTOR_ARITY_OFFSET = 8
+_VECTOR_FRAME_CAPTURES_SLOT = 0
+_VECTOR_FRAME_ARGS_SLOT = 1
+_VECTOR_FRAME_MAX_ARGS = 8
+_VECTOR_FRAME_BYTES = 72
+define_global_i32("pcc_vector_call_frame_map", 9)
 define_global_ptr_null("pcc_builtin_function_cache")
 define_global_i64("pcc_builtin_function_cache_mutex_bits", 0)
 define_global_i32("pcc_builtin_function_cache_registered", 0)
@@ -620,12 +636,120 @@ def _signature_valid(sig) -> int:
     return 1
 
 
+# The capture-free prepared signature is a compiler-owned immutable tuple
+# graph. Keep its actual captures tuple alive across argument callbacks; no
+# bound method or copied vector is needed. Legacy/captureful/role-bearing
+# functions are deliberately not admitted to this snapshot lane.
+def _prepared_method_captures_valid(captures) -> int:
+    if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
+        return 0
+    inner = _tuple_borrow_known(captures, 0)
+    if _is_tuple(inner) == 0 or py_tuple_len(inner) != 0:
+        return 0
+    sig = _tuple_borrow_known(captures, 1)
+    if _signature_valid(sig) == 0 or py_tuple_len(sig) != 6:
+        return 0
+    projected = _tuple_borrow_known(sig, 5)
+    if _signature_valid(projected) == 0 or py_tuple_len(projected) != 5:
+        return 0
+    count: int = 0
+    part: int = 1
+    while part <= 4:
+        source = _tuple_borrow_known(sig, part)
+        target = _tuple_borrow_known(projected, part)
+        if _is_tuple(source) == 0 or _is_tuple(target) == 0:
+            return 0
+        n: int = py_tuple_len(source)
+        if part == 1:
+            count = n
+        if count <= 0 or n != count or py_tuple_len(target) != count - 1:
+            return 0
+        if part == 2:
+            # A real receiver consumes one ordinary positional formal, not a
+            # starred or keyword-only parameter. The full binder is exact.
+            receiver_kind = _tuple_borrow_known(source, 0)
+            if ptr_eq(receiver_kind, int_to_ptr(1)) == 0 and ptr_eq(receiver_kind, int_to_ptr(3)) == 0:
+                return 0
+        i: int = 1
+        while i < count:
+            if ptr_eq(_tuple_borrow_known(source, i), _tuple_borrow_known(target, i - 1)) == 0:
+                return 0
+            i = i + 1
+        part = part + 1
+    return 1
+
+
+define_global_i32("pcc_prepared_method_snapshot_frame_map", 1)
+
+
+@c_abi_export("py_func_snapshot_method_captures")
+def py_func_snapshot_method_captures(method):
+    fn = _checked_func(method)
+    if ptr_is_null(fn) != 0:
+        return null()
+    roles: int = load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return null()
+    if ptr_is_null(load_ptr(fn, 80)) == 0:
+        return null()
+    slots = stack_alloc(C_POINTER_SIZE)
+    store_ptr(slots, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_prepared_method_snapshot_frame_map"), slots)
+    pcc_gc_store_root(slots, pcc_gc_load_ptr(fn, ptr_add(fn, 64)))
+    if _prepared_method_captures_valid(load_ptr(slots, 0)) == 0:
+        pcc_gc_store_root(slots, null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(slots)
+
+
 def _code_set_owned_attr(code, name, value) -> int:
     if ptr_is_null(value):
         return -1
     rc: int = py_obj_setattr(code, name, value)
     py_decref(value)
     return rc
+
+
+def _func_metadata_text(func, key_text):
+    """A borrowed UTF-8 view of the function's str attribute, or NULL."""
+    attrs = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(attrs):
+        return null()
+    key = py_str_new(key_text, strlen(key_text))
+    if ptr_is_null(key):
+        py_clear_exception()
+        return null()
+    value = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(value):
+        return null()
+    text = null()
+    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        text = py_str_utf8(value)
+    # The attributes dict keeps the str alive.
+    py_decref(value)
+    return text
+
+
+def _code_set_location(code, func, name) -> int:
+    """co_filename, co_firstlineno and co_qualname from the definition's
+    frame descriptor, found by the function's __module__ and __qualname__.
+    A function without one (a lambda, a compiler helper) keeps the code
+    object without them; only an allocation failure is an error."""
+    module_name = _func_metadata_text(func, cstr("__module__"))
+    qualname = _func_metadata_text(func, cstr("__qualname__"))
+    if ptr_is_null(qualname):
+        qualname = name
+    desc = py_frame_code_find(module_name, qualname)
+    if ptr_is_null(desc):
+        return 0
+    filename = load_ptr(desc, _FRAME_DESC_FILENAME)
+    if _code_set_owned_attr(code, cstr("co_filename"), py_str_new(filename, strlen(filename))) != 0:
+        return -1
+    if _code_set_owned_attr(code, cstr("co_firstlineno"), py_int_from_i64(load_i64(desc, _FRAME_DESC_FIRSTLINENO))) != 0:
+        return -1
+    qualname = load_ptr(desc, _FRAME_DESC_QUALNAME)
+    return _code_set_owned_attr(code, cstr("co_qualname"), py_str_new(qualname, strlen(qualname)))
 
 
 @c_abi_export("py_func_attach_code_metadata")
@@ -722,7 +846,6 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
             py_decref(names)
             py_decref(kinds)
             return -1
-        pcc_gc_pin(code_class)
         global_store_ptr("py_func_code_class_cache", code_class)
     code = py_instance_new(code_class)
     if ptr_is_null(code):
@@ -772,6 +895,11 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
         return -1
     name_value = py_str_new(name, strlen(name))
     if _code_set_owned_attr(code, cstr("co_name"), name_value) != 0:
+        py_decref(code)
+        py_decref(names)
+        py_decref(kinds)
+        return -1
+    if _code_set_location(code, func, name) != 0:
         py_decref(code)
         py_decref(names)
         py_decref(kinds)
@@ -1072,7 +1200,11 @@ def py_func_display_name(fn):
 
 def _sig_raise(fn, tail):
     """Raise ``TypeError(f"{qualname}() {tail}")``; ``tail`` is owned."""
-    text = _sig_cat(_sig_cat(py_func_display_name(fn), _sig_lit(cstr("() "))), tail)
+    return _sig_raise_text(_sig_cat(_sig_cat(py_func_display_name(fn), _sig_lit(cstr("() "))), tail))
+
+
+def _sig_raise_text(text):
+    """Raise ``TypeError(text)`` for an owned str; NULL propagates. Returns NULL."""
     if ptr_is_null(text):
         return _func_type_error(cstr("function argument binding failed"))
     exc = py_exc_new(3, py_str_utf8(text))
@@ -1120,9 +1252,6 @@ def _signature_diagnostic_adopt(slots, tokens) -> int:
     if token < 0:
         return -1
     store_i64(tokens, 0, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slots, load_ptr(slots, 0))
-    pcc_py_gc_minor_graph_unlock()
     return 0
 
 
@@ -1180,22 +1309,17 @@ define_global_i32("pcc_func_snapshot_release_frame_map", 2)
 
 @c_abi_export("py_func_release_default_snapshot")
 def py_func_release_default_snapshot(snapshot: c_ptr) -> None:
-    """Consume a NEW pinned snapshot owner without an unpin/decref gap.
+    """Consume a NEW snapshot owner through a registered frame slot.
 
-    The caller transfers its owned reference and explicit legacy pin. The
-    pin keeps the input stable until the registered frame owns it; every
-    operation after unpinning uses the authoritative slot instead of SSA.
+    The caller transfers its owned reference; every operation after the
+    frame owns it uses the authoritative slot instead of SSA.
     """
     slots = stack_alloc(_FUNC_SNAPSHOT_RELEASE_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _FUNC_SNAPSHOT_RELEASE_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_func_snapshot_release_frame_map"), slots)
     store_ptr(slots, _FUNC_SNAPSHOT_RELEASE_VALUE * C_POINTER_SIZE, snapshot)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slots, load_ptr(slots, 0))
-    pcc_py_gc_minor_graph_unlock()
     error_slot = ptr_add(slots, _FUNC_SNAPSHOT_RELEASE_ERROR * C_POINTER_SIZE)
     py_tls_exc_swap_slot(error_slot)
-    pcc_gc_unpin(snapshot)
     pcc_gc_store_root(slots, null())
     py_clear_exception()
     py_tls_exc_swap_slot(error_slot)
@@ -1291,9 +1415,6 @@ def _func_defaults_fill(slots, tokens, result_slot) -> int:
     result_token: int = pcc_gc_foreign_lease_acquire(result_slot)
     if result_token < 0:
         return -1
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), result_slot, load_ptr(result_slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     status: int = -1
     if ptr_is_null(load_ptr(result_slot, 0)) == 0 and py_err_occurred() == 0:
         status = 0
@@ -1359,6 +1480,326 @@ def py_func_copy_signature_defaults_slots(function_slot: c_ptr, result_slot: c_p
     return status
 
 
+# Native str, bytes, bytearray, int and float methods (py_native_member_owner)
+# are method descriptors in CPython, and their argument errors use its
+# builtin wording, chosen by the calling convention Argument Clinic gives the
+# signature: METH_NOARGS (no argument after the receiver), METH_O (one
+# required positional-only argument), _PyArg_CheckPositional (positional-only
+# arguments) or _PyArg_UnpackKeywords (keyword-capable ones). A call through
+# a bound method object names the receiver's type (``bool.conjugate()``); a
+# direct call names the defining type (``int.conjugate()``).
+def _member_owner_text(owner, bound):
+    """NEW name of the type a NOARGS/METH_O/keyword message shows."""
+    if ptr_is_null(bound) == 0:
+        receiver = py_bound_method_self(bound)
+        if ptr_is_null(receiver) == 0:
+            # A classmethod's receiver is its class: F.fromhex().
+            text = py_member_owner_name(receiver)
+            py_decref(receiver)
+            return text
+    return _sig_lit(owner)
+
+
+def _member_described(owner_text, name, tail):
+    """NEW ``owner.name() tail``; both strs owned."""
+    text = _sig_cat(owner_text, _sig_lit(cstr(".")))
+    text = _sig_cat(text, _sig_lit(name))
+    text = _sig_cat(text, _sig_lit(cstr("() ")))
+    return _sig_cat(text, tail)
+
+
+def _member_count(count: int, noun):
+    """NEW ``count noun`` with CPython's plural: ``1 argument``, ``2 arguments``."""
+    text = _sig_cat(_sig_int(count), _sig_lit(cstr(" ")))
+    text = _sig_cat(text, _sig_lit(noun))
+    if count != 1:
+        text = _sig_cat(text, _sig_lit(cstr("s")))
+    return text
+
+
+def _member_given(count: int):
+    """NEW `` (count given)``."""
+    return _sig_cat(_sig_cat(_sig_lit(cstr(" (")), _sig_int(count)), _sig_lit(cstr(" given)")))
+
+
+def _member_unbound(owner, name):
+    text = _sig_cat(_sig_lit(cstr("unbound method ")), _sig_lit(owner))
+    text = _sig_cat(text, _sig_lit(cstr(".")))
+    text = _sig_cat(text, _sig_lit(name))
+    return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() needs an argument"))))
+
+
+@c_abi_export("py_member_arity_error")
+def py_member_arity_error(owner, name, given: int, minimum: int, maximum: int):
+    """Raise CPython's TypeError for native method ``owner.name`` (static C
+    strings) whose arguments after the receiver are positional-only, from
+    ``minimum`` to ``maximum`` of them, called with ``given``; -1 means
+    without a receiver. Returns NULL.
+
+    "unbound method str.upper() needs an argument", METH_NOARGS
+    "str.upper() takes no arguments (1 given)", METH_O "str.join() takes
+    exactly one argument (0 given)" and _PyArg_CheckPositional "strip
+    expected at most 1 argument, got 2".
+    """
+    if given < 0:
+        return _member_unbound(owner, name)
+    return _member_positional_error(_sig_lit(owner), name, given, minimum, maximum)
+
+
+@c_abi_export("py_slot_wrapper_arity_error")
+def py_slot_wrapper_arity_error(owner, name, given: int, minimum: int, maximum: int):
+    """Raise CPython's TypeError for slot wrapper ``owner.name`` (static C
+    strings) taking ``minimum`` to ``maximum`` arguments after the receiver,
+    called with ``given``; -1 means without a receiver. Returns NULL.
+
+    wrap_binaryfunc and its siblings check the count themselves:
+    "expected 1 argument, got 0", "expected 0 arguments, got 1",
+    "expected 1 or 2 arguments, got 3" (pow), and wrapperdescr_call
+    "descriptor '__add__' of 'int' object needs an argument".
+    """
+    if given < 0:
+        text = _sig_cat(_sig_lit(cstr("descriptor '")), _sig_lit(name))
+        text = _sig_cat(text, _sig_lit(cstr("' of '")))
+        text = _sig_cat(text, _sig_lit(owner))
+        return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("' object needs an argument"))))
+    text = _sig_lit(cstr("expected "))
+    if minimum != maximum:
+        text = _sig_cat(text, _sig_int(minimum))
+        text = _sig_cat(text, _sig_lit(cstr(" or ")))
+    text = _sig_cat(text, _member_count(maximum, cstr("argument")))
+    text = _sig_cat(text, _sig_lit(cstr(", got ")))
+    return _sig_raise_text(_sig_cat(text, _sig_int(given)))
+
+
+def _member_positional_error(owner_text, name, given: int, minimum: int, maximum: int):
+    if maximum == 0:
+        return _sig_raise_text(_member_described(owner_text, name,
+            _sig_cat(_sig_lit(cstr("takes no arguments")), _member_given(given))))
+    if minimum == 1 and maximum == 1:
+        return _sig_raise_text(_member_described(owner_text, name,
+            _sig_cat(_sig_lit(cstr("takes exactly one argument")), _member_given(given))))
+    py_decref(owner_text)
+    bound: int = maximum
+    text = _sig_cat(_sig_lit(name), _sig_lit(cstr(" expected ")))
+    if given < minimum:
+        bound = minimum
+        if minimum != maximum:
+            text = _sig_cat(text, _sig_lit(cstr("at least ")))
+    elif minimum != maximum:
+        text = _sig_cat(text, _sig_lit(cstr("at most ")))
+    text = _sig_cat(text, _member_count(bound, cstr("argument")))
+    text = _sig_cat(text, _sig_lit(cstr(", got ")))
+    return _sig_raise_text(_sig_cat(text, _sig_int(given)))
+
+
+def _member_no_keywords(owner_text, name):
+    return _sig_raise_text(_member_described(owner_text, name, _sig_lit(cstr("takes no keyword arguments"))))
+
+
+def _member_keyword_capable(kinds, names, key, n: int) -> int:
+    """Whether ``key`` names a formal after the receiver that a keyword can bind."""
+    index: int = 1
+    while index < n:
+        kind: int = _sig_kind(kinds, index)
+        if kind == 0 or kind == 2:
+            formal = py_tuple_get(names, index)
+            if ptr_is_null(formal) == 0:
+                equal: int = py_str_eq(formal, key)
+                py_decref(formal)
+                if equal != 0:
+                    return 1
+        index = index + 1
+    return 0
+
+
+def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int, kwargs,
+                           nkwargs: int, npos: int, nposonly: int, nrequired: int, nkwonly: int):
+    """_PyArg_UnpackKeywords' TypeError for ``name()``, checked in its order."""
+    prefix = _sig_cat(_sig_lit(name), _sig_lit(cstr("() ")))
+    maximum: int = npos + nkwonly
+    if given + nkwargs > maximum:
+        tail = _sig_lit(cstr("takes at most "))
+        noun = cstr("argument")
+        if given == 0:
+            noun = cstr("keyword argument")
+        tail = _sig_cat(tail, _member_count(maximum, noun))
+        return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _member_given(given + nkwargs))))
+    if given > npos:
+        if npos == 0:
+            return _sig_raise_text(_sig_cat(prefix, _sig_lit(cstr("takes no positional arguments"))))
+        tail = _sig_lit(cstr("takes exactly "))
+        if nrequired < npos:
+            tail = _sig_lit(cstr("takes at most "))
+        tail = _sig_cat(tail, _member_count(npos, cstr("positional argument")))
+        return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _member_given(given))))
+    minimum: int = nposonly
+    if nrequired < minimum:
+        minimum = nrequired
+    if given < minimum:
+        tail = _sig_lit(cstr("takes exactly "))
+        if minimum < npos:
+            tail = _sig_lit(cstr("takes at least "))
+        tail = _sig_cat(tail, _member_count(minimum, cstr("positional argument")))
+        return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _member_given(given))))
+    # A required keyword-capable formal that neither a position nor a
+    # keyword supplied, then a formal given both ways, then an unknown key.
+    index: int = 1
+    while index < n:
+        position: int = index - 1
+        kind: int = _sig_kind(kinds, index)
+        if (kind == 0 or kind == 2) and position >= given and _sig_has_default(has_defaults, index) == 0:
+            formal = py_tuple_get(names, index)
+            supplied: int = 0
+            if nkwargs != 0 and ptr_is_null(formal) == 0:
+                supplied = py_dict_contains(kwargs, formal)
+            if supplied == 0:
+                tail = _sig_cat(_sig_lit(cstr("missing required argument ")), _sig_quoted(formal))
+                py_decref(formal)
+                tail = _sig_cat(tail, _sig_lit(cstr(" (pos ")))
+                tail = _sig_cat(tail, _sig_int(position + 1))
+                return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _sig_lit(cstr(")")))))
+            py_decref(formal)
+        index = index + 1
+    index = 1
+    while index < n and nkwargs != 0:
+        position = index - 1
+        if _sig_kind(kinds, index) == 0 and position < given:
+            formal = py_tuple_get(names, index)
+            if ptr_is_null(formal) == 0 and py_dict_contains(kwargs, formal) != 0:
+                py_decref(prefix)
+                text = _sig_cat(_sig_lit(cstr("argument for ")), _sig_lit(name))
+                text = _sig_cat(text, _sig_lit(cstr("() given by name (")))
+                text = _sig_cat(text, _sig_quoted(formal))
+                py_decref(formal)
+                text = _sig_cat(text, _sig_lit(cstr(") and position (")))
+                text = _sig_cat(text, _sig_int(position + 1))
+                return _sig_raise_text(_sig_cat(text, _sig_lit(cstr(")"))))
+            if ptr_is_null(formal) == 0:
+                py_decref(formal)
+        index = index + 1
+    if nkwargs != 0:
+        keys = py_dict_keys(kwargs)
+        count: int = 0
+        if ptr_is_null(keys) == 0:
+            count = py_list_len(keys)
+        item: int = 0
+        while item < count:
+            key = py_list_get(keys, item)
+            if ptr_is_null(key) or is_tagged_int(key) or load_i32(key, 8) != PY_TYPE_STR:
+                if ptr_is_null(key) == 0:
+                    py_decref(key)
+                py_decref(keys)
+                py_decref(prefix)
+                return _func_type_error(cstr("keywords must be strings"))
+            if _member_keyword_capable(kinds, names, key, n) == 0:
+                tail = _sig_cat(_sig_lit(cstr("got an unexpected keyword argument ")), _sig_quoted(key))
+                py_decref(key)
+                py_decref(keys)
+                return _sig_raise_text(_sig_cat(prefix, tail))
+            py_decref(key)
+            item = item + 1
+        if ptr_is_null(keys) == 0:
+            py_decref(keys)
+    py_decref(prefix)
+    text = _sig_cat(_sig_lit(cstr("invalid keyword argument for ")), _sig_lit(name))
+    return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("()"))))
+
+
+def _member_keywords_rejected(fn, nargs: int) -> int:
+    """Raise "str.find() takes no keyword arguments" (or the unbound
+    message) when ``fn``, or the method a bound wrapper ``fn`` holds, is a
+    signature-less native type member called with ``nargs`` positional
+    arguments; 1 when raised, else 0."""
+    original = py_bound_method_function(fn)
+    if ptr_is_null(original) == 0:
+        owner = py_native_member_owner(original)
+        name = load_ptr(original, 72)
+        raised: int = 0
+        if ptr_is_null(owner) == 0 and ptr_is_null(name) == 0:
+            _member_no_keywords(_member_owner_text(owner, fn), name)
+            raised = 1
+        py_decref(original)
+        return raised
+    owner = py_native_member_owner(fn)
+    name = load_ptr(fn, 72)
+    if ptr_is_null(owner) or ptr_is_null(name):
+        return 0
+    if nargs < 1:
+        _member_unbound(owner, name)
+    else:
+        _member_no_keywords(_sig_lit(owner), name)
+    return 1
+
+
+def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
+    """Raise a native type member's argument TypeError (CPython's wording)
+    for ``nargs`` positional arguments, the receiver first, and ``kwargs``
+    that did not bind to ``sig``; ``bound`` is the bound method object the
+    call came through, or NULL. 1 when raised; 0 for any other function and
+    for a variadic signature, which keeps the generic diagnostic.
+    """
+    owner = py_native_member_owner(fn)
+    if ptr_is_null(owner):
+        return 0
+    name = load_ptr(fn, 72)
+    if ptr_is_null(name):
+        return 0
+    names = py_tuple_get(sig, 1)
+    kinds = py_tuple_get(sig, 2)
+    has_defaults = py_tuple_get(sig, 3)
+    if ptr_is_null(names) or ptr_is_null(kinds) or ptr_is_null(has_defaults):
+        _cleanup_signature_parts(names, kinds, has_defaults, null())
+        return 0
+    n: int = py_tuple_len(names)
+    npos: int = 0
+    nposonly: int = 0
+    nrequired: int = 0
+    nkeyword: int = 0
+    nkwonly: int = 0
+    variadic: int = 0
+    index: int = 1
+    while index < n:
+        kind: int = _sig_kind(kinds, index)
+        if kind == 3 or kind == 4:
+            variadic = 1
+        elif kind == 2:
+            nkeyword = nkeyword + 1
+            nkwonly = nkwonly + 1
+        else:
+            npos = npos + 1
+            if kind == 1:
+                nposonly = nposonly + 1
+            else:
+                nkeyword = nkeyword + 1
+            if _sig_has_default(has_defaults, index) == 0:
+                nrequired = nrequired + 1
+        index = index + 1
+    if variadic != 0:
+        _cleanup_signature_parts(names, kinds, has_defaults, null())
+        return 0
+    nkwargs: int = 0
+    if _kwargs_empty(kwargs) == 0:
+        nkwargs = py_dict_len(kwargs)
+    given: int = nargs - 1
+    if py_native_member_is_slot(fn) != 0:
+        if given >= 0 and nkwargs != 0:
+            text = _sig_cat(_sig_lit(cstr("wrapper ")), _sig_lit(name))
+            _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() takes no keyword arguments"))))
+        else:
+            py_slot_wrapper_arity_error(owner, name, given, nrequired, npos)
+    elif given < 0:
+        _member_unbound(owner, name)
+    elif nkeyword == 0 and nkwargs != 0:
+        _member_no_keywords(_member_owner_text(owner, bound), name)
+    elif nkeyword == 0:
+        _member_positional_error(_member_owner_text(owner, bound), name, given, nrequired, npos)
+    else:
+        _member_keywords_error(name, names, kinds, has_defaults, n, given, kwargs,
+                               nkwargs, npos, nposonly, nrequired, nkwonly)
+    _cleanup_signature_parts(names, kinds, has_defaults, null())
+    return 1
+
+
 def _signature_error(fn, sig, nargs: int, kwargs):
     # Bound wrappers bind a signature with self removed, but CPython diagnoses
     # the original function with self counted. Read its live identity and
@@ -1377,7 +1818,8 @@ def _signature_error(fn, sig, nargs: int, kwargs):
         if _signature_diagnostic_adopt(slots, tokens) != 0 or _signature_diagnostic_copy_signature(slots, tokens) != 0:
             _func_runtime_error_if_unset(cstr("function binding diagnostic"), cstr("diagnostic source lease failed"))
         elif _signature_valid(load_ptr(slots, 8)) != 0:
-            _signature_error_unbound(load_ptr(slots, 0), load_ptr(slots, 8), nargs + 1, kwargs)
+            if _member_signature_error(load_ptr(slots, 0), load_ptr(slots, 8), nargs + 1, kwargs, fn) == 0:
+                _signature_error_unbound(load_ptr(slots, 0), load_ptr(slots, 8), nargs + 1, kwargs)
         else:
             _signature_error_unbound(fn, sig, nargs, kwargs)
     else:
@@ -1391,6 +1833,8 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
     and ``kwargs`` do not bind to ``sig``, checked in CPython's order: keyword problems, too many
     positional arguments, missing positional, missing keyword-only.
     """
+    if _member_signature_error(fn, sig, nargs, kwargs, null()) != 0:
+        return null()
     names = py_tuple_get(sig, 1)
     kinds = py_tuple_get(sig, 2)
     has_defaults = py_tuple_get(sig, 3)
@@ -1594,35 +2038,30 @@ def _signature_default_kind(flag) -> int:
     return 1 if py_obj_truthy(flag) != 0 else 0
 
 
-def _factory_binding_root(slots, pins, offset: int, value) -> None:
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        store_i64(pins, offset, load_i32(value, 12) & 64)
-        pcc_gc_pin(value)
+def _factory_binding_root(slots, offset: int, value) -> None:
     pcc_gc_store_root(ptr_add(slots, offset), value)
 
 
 def _bind_dataclass_factory(factory, bound, remaining, names, kinds, has_defaults, defaults, name, kind_obj, has_default_obj):
-    # Binding now has an arbitrary application callback. Pin and root every
+    # Binding now has an arbitrary application callback. Root every
     # suspended binding owner, including products of earlier factories and the
-    # current name/flag temporaries. The surrounding call owns pinned fn/args.
+    # current name/flag temporaries. The surrounding call owns fn/args.
     # Reuse its eleven-slot trace map; this introduces no object/record layout.
     slots = stack_alloc(88)
-    pins = stack_alloc(88)
     memset(slots, 0, 88)
-    memset(pins, 0, 88)
     pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
-    _factory_binding_root(slots, pins, 8, factory)
-    _factory_binding_root(slots, pins, 16, bound)
-    _factory_binding_root(slots, pins, 24, remaining)
-    _factory_binding_root(slots, pins, 32, names)
-    _factory_binding_root(slots, pins, 40, kinds)
-    _factory_binding_root(slots, pins, 48, has_defaults)
-    _factory_binding_root(slots, pins, 56, defaults)
-    _factory_binding_root(slots, pins, 64, name)
-    _factory_binding_root(slots, pins, 72, kind_obj)
-    _factory_binding_root(slots, pins, 80, has_default_obj)
+    _factory_binding_root(slots, 8, factory)
+    _factory_binding_root(slots, 16, bound)
+    _factory_binding_root(slots, 24, remaining)
+    _factory_binding_root(slots, 32, names)
+    _factory_binding_root(slots, 40, kinds)
+    _factory_binding_root(slots, 48, has_defaults)
+    _factory_binding_root(slots, 56, defaults)
+    _factory_binding_root(slots, 64, name)
+    _factory_binding_root(slots, 72, kind_obj)
+    _factory_binding_root(slots, 80, has_default_obj)
     empty_args = py_tuple_new(0)
-    _factory_binding_root(slots, pins, 0, empty_args)
+    _factory_binding_root(slots, 0, empty_args)
     py_decref(empty_args)
     result = null()
     if ptr_is_null(load_ptr(slots, 0)) == 0:
@@ -1634,34 +2073,14 @@ def _bind_dataclass_factory(factory, bound, remaining, names, kinds, has_default
             cstr("dataclass default factory"),
             cstr("dataclass default factory returned NULL without exception"),
         )
-    prior_result_pin: int = 0
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        prior_result_pin = load_i32(result, 12) & 64
-    # Later leases may observe an already-pinned aliased input. The earliest
-    # lease carries the external bit to restore when handing off the result.
-    offset: int = 80
-    while offset >= 0:
-        if ptr_eq(result, load_ptr(slots, offset)) != 0:
-            prior_result_pin = load_i64(pins, offset)
-        offset = offset - 8
-    empty_args = load_ptr(slots, 0)
-    if ptr_is_null(empty_args) == 0 and is_tagged_int(empty_args) == 0:
-        pcc_gc_unpin(empty_args)
-        if load_i64(pins, 0) != 0:
-            atomic_rmw_i32("or", empty_args, 12, 64, "relaxed")
     pcc_gc_store_root(slots, result)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        pcc_gc_pin(result)
     py_decref(result)
-    offset = 80
+    offset: int = 80
     while offset >= 8:
-        _func_clear_call_root(slots, pins, offset)
+        _func_clear_call_root(slots, offset)
         offset = offset - 8
-    result = load_ptr(slots, 0)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        atomic_rmw_i32("or", result, 12, 64, "relaxed")
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(slots, prior_result_pin)
+    return pcc_gc_take_slot(slots)
 
 
 def _bind_signature(sig, args_tuple, kwargs, fn):
@@ -1710,12 +2129,34 @@ def _bind_signature(sig, args_tuple, kwargs, fn):
         _cleanup_signature_parts(names, kinds, has_defaults, defaults)
         return null()
 
-    remaining = py_call_merge_kwargs(null(), kwargs)
+    # Only a **kwargs formal keeps the keywords no other formal took; it
+    # receives a copy with those removed. Without one, binding reads the
+    # call's own mapping and counts the keywords it took: a count short of
+    # the mapping's size is an unexpected keyword. Copying, deleting from
+    # and freeing a dict was about a third of a keyword method call. A
+    # dataclass default factory runs application code in the middle of
+    # binding, so that signature also binds from a private copy.
+    copy_kwargs: int = 0
+    scan: int = 0
+    while scan < nformals:
+        scan_kind = _tuple_borrow_known(kinds, scan)
+        if ptr_is_null(scan_kind) == 0 and py_int_value_i64(scan_kind) == 4:
+            copy_kwargs = 1
+        scan_default = _tuple_borrow_known(has_defaults, scan)
+        if ptr_is_null(scan_default) == 0 and py_int_value_i64(scan_default) == 2:
+            copy_kwargs = 1
+        scan = scan + 1
+    if copy_kwargs != 0:
+        remaining = py_call_merge_kwargs(null(), kwargs)
+    else:
+        remaining = kwargs
+        py_incref(remaining)
     if ptr_is_null(remaining):
         if made_args != 0:
             py_decref(args)
         _cleanup_signature_parts(names, kinds, has_defaults, defaults)
         return null()
+    taken: int = 0
 
     bound = py_tuple_new(nformals)
     if ptr_is_null(bound):
@@ -1829,7 +2270,10 @@ def _bind_signature(sig, args_tuple, kwargs, fn):
 
         if kind != 1 and py_dict_contains(remaining, name) != 0:
             item2 = py_dict_get(remaining, name)
-            py_dict_del(remaining, name)
+            if copy_kwargs != 0:
+                py_dict_del(remaining, name)
+            else:
+                taken = taken + 1
             if ptr_is_null(item2):
                 py_decref(name)
                 py_decref(kind_obj)
@@ -1894,7 +2338,7 @@ def _bind_signature(sig, args_tuple, kwargs, fn):
         _cleanup_signature_parts(names, kinds, has_defaults, defaults)
         return _signature_error(fn, sig, nargs, kwargs)
 
-    if saw_varkw == 0 and py_dict_len(remaining) != 0:
+    if saw_varkw == 0 and py_dict_len(remaining) != taken:
         py_decref(bound)
         py_decref(remaining)
         if made_args != 0:
@@ -2123,7 +2567,6 @@ def py_func_new_bound(entry, captures_tuple, name, self_obj):
     if made_captures != 0:
         py_decref(captures)
     py_gc_track(fn)
-    pcc_gc_publish_initialized(fn)
     return fn
 
 
@@ -2159,6 +2602,177 @@ def py_func_slot_has_native_entry(slot, entry) -> int:
     return 1
 
 
+@c_abi_export("py_func_set_vector_entry")
+def py_func_set_vector_entry(fn, descriptor) -> None:
+    """Record a compiled function's static vector-call descriptor.
+
+    The descriptor is ``{entry(frame), arity}``; it lives in the C-API
+    prefix's vectorcall word, which no collector traces and no other owner
+    reads. Copies and runtime-built functions keep NULL and the tuple path.
+    """
+    if ptr_is_null(fn) != 0 or is_tagged_int(fn) != 0:
+        return
+    if load_i32(fn, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return
+    store_ptr(fn, _FUNC_VECTOR_DESCRIPTOR_OFFSET, descriptor)
+
+
+@c_abi_export("py_func_try_vector_call_method")
+def py_func_try_vector_call_method(method, self_obj, args, handled_out):
+    """Call a resolved method or (NULL self) positional function value.
+
+    Stores 1 in ``handled_out`` and returns the call's result when it ran;
+    stores 0 and returns NULL, with nothing observable done, otherwise. It
+    runs only for a plain function (no transparent, auto-park or
+    continuation-factory role, no bound receiver) whose descriptor arity is
+    exactly the positional count including any receiver. Binding would be
+    the identity. The caller owns method, receiver and the immutable tuple
+    throughout the call. Only the tuple's elements, not the tuple, are
+    visible to the entry.
+    """
+    store_i64(handled_out, 0, 0)
+    if ptr_is_null(method) != 0 or is_tagged_int(method) != 0:
+        return null()
+    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    roles: int = load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
+                 | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return null()
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0:
+        return null()
+    if ptr_is_null(load_ptr(method, 80)) == 0:
+        return null()
+    n: int = 0
+    if ptr_is_null(args) == 0:
+        if _is_tuple(args) == 0:
+            return null()
+        n = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
+    receiver_count: int = 0 if ptr_is_null(self_obj) != 0 else 1
+    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS - receiver_count:
+        return null()
+    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != n + receiver_count:
+        return null()
+    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    # Already-bound forwarding is a separate ABI, not a positional call.
+    if receiver_count == 0 and (context & 2) != 0:
+        return null()
+    captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
+    if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+        return null()
+    store_i64(handled_out, 0, 1)
+    entry_name = load_ptr(method, 72)
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    # Register the empty frame first: a helper's entry poll during the
+    # copies below then sees every copied word as a root.
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE,
+              _tuple_borrow_known(captures, 0))
+    store_ptr(frame, _VECTOR_FRAME_ARGS_SLOT * C_POINTER_SIZE, self_obj)
+    positional = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + receiver_count) * C_POINTER_SIZE)
+    if n > 0:
+        store_ptr(positional, 0, _tuple_borrow_known(args, 0))
+    if n > 1:
+        store_ptr(positional, C_POINTER_SIZE, _tuple_borrow_known(args, 1))
+    if n > 2:
+        store_ptr(positional, 2 * C_POINTER_SIZE, _tuple_borrow_known(args, 2))
+    if n > 3:
+        store_ptr(positional, 3 * C_POINTER_SIZE, _tuple_borrow_known(args, 3))
+    if n > 4:
+        store_ptr(positional, 4 * C_POINTER_SIZE, _tuple_borrow_known(args, 4))
+    if n > 5:
+        store_ptr(positional, 5 * C_POINTER_SIZE, _tuple_borrow_known(args, 5))
+    if n > 6:
+        store_ptr(positional, 6 * C_POINTER_SIZE, _tuple_borrow_known(args, 6))
+    if n > 7:
+        store_ptr(positional, 7 * C_POINTER_SIZE, _tuple_borrow_known(args, 7))
+    # The same dynamic-call context py_func_call_kwargs gives a plain body.
+    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
+    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    pcc_gc_frame_leave(frame)
+    if ptr_is_null(result) != 0:
+        if ptr_is_null(entry_name) != 0:
+            entry_name = cstr("<compiled native function>")
+        _func_runtime_error_if_unset(
+            entry_name,
+            cstr("compiled native function returned NULL without exception")
+        )
+    return result
+
+
+@c_abi_export("py_func_try_vector_call_method_roots")
+def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, handled_out):
+    store_i64(handled_out, 0, 0)
+    if ptr_is_null(method) != 0 or is_tagged_int(method) != 0:
+        return null()
+    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    roles: int = load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
+                 | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return null()
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0:
+        return null()
+    if ptr_is_null(load_ptr(method, 80)) == 0:
+        return null()
+    n: int = int(count)
+    if n < 0 or n + 1 > _VECTOR_FRAME_MAX_ARGS:
+        return null()
+    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != n + 1:
+        return null()
+    captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
+    if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+        return null()
+    store_i64(handled_out, 0, 1)
+    entry_name = load_ptr(method, 72)
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    # Register the empty frame first: a helper's entry poll during the
+    # copies below then sees every copied word as a root.
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE,
+              _tuple_borrow_known(captures, 0))
+    store_ptr(frame, _VECTOR_FRAME_ARGS_SLOT * C_POINTER_SIZE, self_obj)
+    if n > 0:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 1) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 0 * C_POINTER_SIZE), 0))
+    if n > 1:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 2) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 1 * C_POINTER_SIZE), 0))
+    if n > 2:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 3) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 2 * C_POINTER_SIZE), 0))
+    if n > 3:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 4) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 3 * C_POINTER_SIZE), 0))
+    if n > 4:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 5) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 4 * C_POINTER_SIZE), 0))
+    if n > 5:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 6) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 5 * C_POINTER_SIZE), 0))
+    if n > 6:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 7) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 6 * C_POINTER_SIZE), 0))
+    # The same dynamic-call context py_func_call_kwargs gives a plain body.
+    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
+    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    pcc_gc_frame_leave(frame)
+    if ptr_is_null(result) != 0:
+        if ptr_is_null(entry_name) != 0:
+            entry_name = cstr("<compiled native function>")
+        _func_runtime_error_if_unset(
+            entry_name,
+            cstr("compiled native function returned NULL without exception")
+        )
+    return result
+
+
 def _builtin_function_cache_mutex():
     slot = global_addr("pcc_builtin_function_cache_mutex_bits")
     bits: int = atomic_load_i64(slot, 0, "acquire")
@@ -2174,41 +2788,17 @@ def _builtin_function_cache_mutex():
     return candidate
 
 
-def _builtin_value_pin_slot(slots, offset: int) -> int:
-    # A root is authoritative throughout construction. Pin only a bounded
-    # raw-ABI operation or the final frame-leave/return handoff.
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), ptr_add(slots, offset))
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, 12) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior
-
-
-def _builtin_value_unpin_slot(slots, offset: int, prior: int) -> None:
-    value = pcc_gc_load_ptr(null(), ptr_add(slots, offset))
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        pcc_gc_unpin(value)
-        if prior != 0:
-            atomic_rmw_i32("or", value, 12, 64, "relaxed")
-
-
 def _builtin_value_finish(slots, result_offset: int):
-    pins = stack_alloc(88)
-    memset(pins, 0, 88)
     if ptr_is_null(load_ptr(slots, result_offset)):
-        _func_keep_call_error(slots, pins, 32)
+        _func_keep_call_error(slots, 32)
     offset: int = 0
     while offset < 88:
         if offset != result_offset and offset != 32:
             pcc_gc_store_root(ptr_add(slots, offset), null())
         offset = offset + 8
-    _func_clear_call_root(slots, pins, 32)
-    prior: int = _builtin_value_pin_slot(slots, result_offset)
+    _func_clear_call_root(slots, 32)
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, result_offset), prior)
+    return pcc_gc_take_slot(ptr_add(slots, result_offset))
 
 
 def _builtin_function_cache_load(slots) -> None:
@@ -2219,27 +2809,16 @@ def _builtin_function_cache_load(slots) -> None:
 
 
 def _builtin_function_cache_get(slots) -> None:
-    cache_pin: int = _builtin_value_pin_slot(slots, 8)
-    key_pin: int = _builtin_value_pin_slot(slots, 0)
     value = py_dict_get(pcc_gc_load_ptr(null(), ptr_add(slots, 8)),
                         pcc_gc_load_ptr(null(), slots))
     # py_dict_get returns one owner. Transfer it directly into the frame.
     store_ptr(slots, 24, value)
-    pcc_gc_note_write_barrier(null(), value)
-    _builtin_value_unpin_slot(slots, 0, key_pin)
-    _builtin_value_unpin_slot(slots, 8, cache_pin)
 
 
 def _builtin_function_cache_set(slots) -> None:
-    cache_pin: int = _builtin_value_pin_slot(slots, 8)
-    key_pin: int = _builtin_value_pin_slot(slots, 0)
-    value_pin: int = _builtin_value_pin_slot(slots, 16)
     py_dict_set(pcc_gc_load_ptr(null(), ptr_add(slots, 8)),
                 pcc_gc_load_ptr(null(), slots),
                 pcc_gc_load_ptr(null(), ptr_add(slots, 16)))
-    _builtin_value_unpin_slot(slots, 16, value_pin)
-    _builtin_value_unpin_slot(slots, 0, key_pin)
-    _builtin_value_unpin_slot(slots, 8, cache_pin)
 
 
 def _builtin_function_cache_begin(slots, name):
@@ -2250,7 +2829,6 @@ def _builtin_function_cache_begin(slots, name):
     """
     key = py_str_new(name, strlen(name))
     store_ptr(slots, 0, key)
-    pcc_gc_note_write_barrier(null(), key)
     mutex = _builtin_function_cache_mutex()
     if ptr_is_null(key) or ptr_is_null(mutex) or pcc_mutex_lock(mutex) != 0:
         _func_runtime_error_if_unset(cstr("builtin value"), cstr("builtin cache initialization failed"))
@@ -2267,7 +2845,6 @@ def _builtin_function_cache_begin(slots, name):
     if ptr_is_null(load_ptr(slots, 8)):
         cache = py_dict_new()
         store_ptr(slots, 8, cache)
-        pcc_gc_note_write_barrier(null(), cache)
         if ptr_is_null(cache) or pcc_mutex_lock(mutex) != 0:
             _func_runtime_error_if_unset(cstr("builtin value"), cstr("builtin cache allocation failed"))
             return null()
@@ -2314,15 +2891,11 @@ def py_builtin_function_value(entry, name):
         return _builtin_value_finish(slots, 24)
     captures = py_tuple_new(0)
     store_ptr(slots, 16, captures)
-    pcc_gc_note_write_barrier(null(), captures)
     if ptr_is_null(captures):
         _func_runtime_error_if_unset(cstr("builtin value"), cstr("builtin captures allocation failed"))
         return _builtin_value_finish(slots, 24)
-    captures_pin: int = _builtin_value_pin_slot(slots, 16)
     candidate = py_func_new_named(entry, pcc_gc_load_ptr(null(), ptr_add(slots, 16)), name)
     store_ptr(slots, 40, candidate)
-    pcc_gc_note_write_barrier(null(), candidate)
-    _builtin_value_unpin_slot(slots, 16, captures_pin)
     pcc_gc_store_root(ptr_add(slots, 16), pcc_gc_load_ptr(null(), ptr_add(slots, 40)))
     pcc_gc_store_root(ptr_add(slots, 40), null())
     if ptr_is_null(candidate):
@@ -2342,16 +2915,24 @@ def py_builtin_function_publish(candidate, name):
     other thread can see it. Later candidates are left to their module, so
     ``len is len`` holds across modules.
     """
-    if ptr_is_null(name) or ptr_is_null(_checked_func(candidate)):
+    return py_builtin_function_publish_in(candidate, cstr("builtins"), name, name)
+
+
+@c_abi_export("py_builtin_function_publish_in")
+def py_builtin_function_publish_in(candidate, module, name, key):
+    """py_builtin_function_publish for a builtin function of ``module``
+    (``sys.exit``): its __module__, cached under ``key``."""
+    if (ptr_is_null(name) or ptr_is_null(module) or ptr_is_null(key)
+            or ptr_is_null(_checked_func(candidate))):
         return _func_runtime_error_if_unset(cstr("builtin value"), cstr("invalid builtin function candidate"))
     slots = stack_alloc(88)
     memset(slots, 0, 88)
     pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
     pcc_gc_store_root(ptr_add(slots, 16), candidate)
-    mutex = _builtin_function_cache_begin(slots, name)
+    mutex = _builtin_function_cache_begin(slots, key)
     if ptr_is_null(mutex) or ptr_is_null(load_ptr(slots, 24)) == 0 or py_err_occurred() != 0:
         return _builtin_value_finish(slots, 24)
-    if py_func_init_metadata_slots_raw(ptr_add(slots, 16), cstr("builtins"), name) != 0:
+    if py_func_init_metadata_slots_raw(ptr_add(slots, 16), module, name) != 0:
         return _builtin_value_finish(slots, 24)
     token: int = pcc_gc_foreign_lease_acquire(ptr_add(slots, 16))
     if token < 0:
@@ -2377,137 +2958,72 @@ def py_builtin_abs_entry(captures, args):
         return _builtin_value_finish(slots, 16)
     argument = py_tuple_get(pcc_gc_load_ptr(null(), slots), 0)
     store_ptr(slots, 8, argument)
-    pcc_gc_note_write_barrier(null(), argument)
-    argument_pin: int = _builtin_value_pin_slot(slots, 8)
     result = py_obj_abs(pcc_gc_load_ptr(null(), ptr_add(slots, 8)))
     store_ptr(slots, 16, result)
-    pcc_gc_note_write_barrier(null(), result)
-    _builtin_value_unpin_slot(slots, 8, argument_pin)
     if ptr_is_null(result):
         _func_runtime_error_if_unset(cstr("abs"), cstr("absolute result returned NULL without exception"))
     return _builtin_value_finish(slots, 16)
 
 
-def _func_keep_call_error(slots, pins, offset: int) -> None:
+def _func_keep_call_error(slots, offset: int) -> None:
     if ptr_is_null(load_ptr(slots, offset)) == 0:
         return
     error = py_current_exception()
     if ptr_is_null(error):
         return
-    prior_pin: int = load_i32(error, 12) & 64
-    pcc_gc_pin(error)
     py_incref(error)
     store_ptr(slots, offset, error)
-    store_i64(pins, offset, prior_pin)
-    pcc_gc_note_write_barrier(null(), error)
 
 
-def _func_clear_call_root(slots, pins, offset: int) -> None:
-    value = load_ptr(slots, offset)
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        pcc_gc_unpin(value)
-        if load_i64(pins, offset) != 0:
-            atomic_rmw_i32("or", value, 12, 64, "relaxed")
+def _func_clear_call_root(slots, offset: int) -> None:
     pcc_gc_store_root(ptr_add(slots, offset), null())
 
 
-def _func_call_pin_resolved(slots, pins, offset: int) -> None:
-    # Only called after a counted lease has resolved this authoritative slot.
-    value = load_ptr(slots, offset)
-    store_i64(pins, offset, 0)
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        store_i64(pins, offset, load_i32(value, 12) & 64)
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), ptr_add(slots, offset), load_ptr(slots, offset))
-    pcc_py_gc_minor_graph_unlock()
-
-
-def _func_call_adopt_owned(slots, pins, offset: int) -> int:
-    # Producer stores NEW directly into its preregistered slot, then acquires
-    # before inspecting a header: the returned address may already forward.
-    store_i64(pins, offset, -1)
+def _func_call_adopt_owned(slots, tokens, offset: int) -> int:
+    # Producer stores NEW directly into its preregistered slot, then leases it.
     token: int = pcc_gc_foreign_lease_acquire(ptr_add(slots, offset))
     if token < 0:
         pcc_gc_store_root(ptr_add(slots, offset), null())
         _func_runtime_error_if_unset(cstr("function call"), cstr("returned owner lease acquisition failed"))
         return -1
-    store_i64(pins, 88 + offset, token)
-    _func_call_pin_resolved(slots, pins, offset)
+    store_i64(tokens, offset, token)
     return 0
 
 
-def _func_call_copy_captures(slots, pins) -> int:
-    # fn.captures is an owning managed field. Copy its actual slot, not a
-    # borrowed value loaded before a lock wait or callback can move the child.
-    store_i64(pins, 24, -1)
-    fn = load_ptr(slots, 64)
-    token: int = pcc_gc_root_copy_lease(ptr_add(slots, 24), ptr_add(fn, 64))
-    if token < 0:
-        _func_runtime_error_if_unset(cstr("function call"), cstr("captures owner transfer failed"))
-        return -1
-    store_i64(pins, 112, token)
-    _func_call_pin_resolved(slots, pins, 24)
-    return 0
-
-
-def _func_call_drop(slots, pins, offset: int) -> None:
+def _func_call_drop(slots, tokens, offset: int) -> None:
     slot = ptr_add(slots, offset)
-    if pcc_gc_foreign_lease_release(slot, load_i64(pins, 88 + offset)) != 0:
+    if pcc_gc_foreign_lease_release(slot, load_i64(tokens, offset)) != 0:
         pcc_platform_abort()
         return
-    store_i64(pins, 88 + offset, 0)
-    if load_i64(pins, offset) < 0:
-        # An adoption failure did not acquire the legacy pin protocol.
-        pcc_gc_store_root(slot, null())
-    else:
-        _func_clear_call_root(slots, pins, offset)
+    store_i64(tokens, offset, 0)
+    pcc_gc_store_root(slot, null())
 
 
-def _func_call_keep_error(slots, pins) -> None:
+def _func_call_keep_error(slots, tokens) -> None:
     if ptr_is_null(load_ptr(slots, 16)) == 0:
         return
     # Transfer TLS's owner into the registered slot before any header access.
     py_tls_exc_swap_slot(ptr_add(slots, 16))
     if ptr_is_null(load_ptr(slots, 16)) == 0:
-        _func_call_adopt_owned(slots, pins, 16)
+        _func_call_adopt_owned(slots, tokens, 16)
 
 
-def _func_call_restore_error(slots, pins) -> None:
+def _func_call_restore_error(slots, tokens) -> None:
     if ptr_is_null(load_ptr(slots, 16)):
         return
     py_clear_exception()
-    error = load_ptr(slots, 16)
-    prior: int = load_i64(pins, 16)
     # Release through the token-bearing slot BEFORE transferring it to TLS.
-    if pcc_gc_foreign_lease_release(ptr_add(slots, 16), load_i64(pins, 104)) != 0:
+    if pcc_gc_foreign_lease_release(ptr_add(slots, 16), load_i64(tokens, 16)) != 0:
         pcc_platform_abort()
         return
-    store_i64(pins, 104, 0)
+    store_i64(tokens, 16, 0)
     py_tls_exc_swap_slot(ptr_add(slots, 16))
-    if ptr_is_null(error) == 0 and is_tagged_int(error) == 0 and prior >= 0:
-        pcc_gc_unpin(error)
-        if prior != 0:
-            atomic_rmw_i32("or", error, 12, 64, "relaxed")
-    store_i64(pins, 16, 0)
 
 
 @c_abi_export("py_func_call_kwargs")
 def py_func_call_kwargs(callable_obj, args_tuple, kwargs):
     # The existing C ABI borrows inputs for this call. Keep each input stable
     # across binder/entry polls, including nested transparent adapters.
-    argument_pins = stack_alloc(24)
-    memset(argument_pins, 0, 24)
-    # Unrolled: a loop latch would park with later borrowed copies unpinned.
-    if ptr_is_null(callable_obj) == 0 and is_tagged_int(callable_obj) == 0:
-        store_i64(argument_pins, 0, load_i32(callable_obj, 12) & 64)
-        pcc_gc_pin(callable_obj)
-    if ptr_is_null(args_tuple) == 0 and is_tagged_int(args_tuple) == 0:
-        store_i64(argument_pins, 8, load_i32(args_tuple, 12) & 64)
-        pcc_gc_pin(args_tuple)
-    if ptr_is_null(kwargs) == 0 and is_tagged_int(kwargs) == 0:
-        store_i64(argument_pins, 16, load_i32(kwargs, 12) & 64)
-        pcc_gc_pin(kwargs)
     roles: int = 0
     if ptr_is_null(callable_obj) == 0 and is_tagged_int(callable_obj) == 0:
         if load_i32(callable_obj, 8) == PY_TYPE_FUNC:
@@ -2519,73 +3035,104 @@ def py_func_call_kwargs(callable_obj, args_tuple, kwargs):
     store_i32(global_addr("pcc_native_callable_forward_context"), 0, forward)
     drive: int = 1 if (context & 1) != 0 and (roles & (PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0 and (roles & PY_FLAG_FUNC_TRANSPARENT_CALL) == 0 else 0
     slots = stack_alloc(88)
-    # First lane preserves the legacy raw-ABI pin state; the independent
-    # second lane owns counted leases for extracted children and NEW results.
-    pins = stack_alloc(176)
+    # Counted leases for extracted children and NEW results, by slot offset.
+    tokens = stack_alloc(88)
     memset(slots, 0, 88)
-    memset(pins, 0, 176)
+    memset(tokens, 0, 88)
     pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
-    store_i64(pins, 64, load_i64(argument_pins, 0))
     pcc_gc_store_root(ptr_add(slots, 64), callable_obj)
-    store_i64(pins, 72, load_i64(argument_pins, 8))
     pcc_gc_store_root(ptr_add(slots, 72), args_tuple)
-    store_i64(pins, 80, load_i64(argument_pins, 16))
     pcc_gc_store_root(ptr_add(slots, 80), kwargs)
     # slot0 = compiler-created child; slot1 = returned user value; slot2 =
     # pending exception protected across all owner cleanup. Slots3..7 own
     # captures, signature, inner captures, synthesized args and bound args.
     output_offset: int = 0 if drive else 8
-    _func_call_kwargs_body(slots, pins, output_offset, context & 2)
+    _func_call_kwargs_body(slots, output_offset, context & 2, 0)
     if drive and ptr_is_null(load_ptr(slots, 0)) == 0:
         store_ptr(slots, 8, py_gen_run_may_park_sync(load_ptr(slots, 0)))
-        _func_call_adopt_owned(slots, pins, 8)
+        _func_call_adopt_owned(slots, tokens, 8)
     if ptr_is_null(load_ptr(slots, 8)):
-        _func_call_keep_error(slots, pins)
-    index: int = 0
-    result = load_ptr(slots, 8)
-    prior_result_pin: int = load_i64(pins, 8)
-    if ptr_is_null(result) == 0:
-        if ptr_eq(result, load_ptr(slots, 0)):
-            prior_result_pin = load_i64(pins, 0)
-        # A native continuation factory can return its captures container.
-        # The body keeps this lease through synchronous driving; the other
-        # binder temporaries have already been cleared before the drive.
-        if ptr_eq(result, load_ptr(slots, 24)):
-            prior_result_pin = load_i64(pins, 24)
-        # An aliased result restores the external pin state, not a pin this
-        # invocation itself acquired for the earliest matching argument.
-        index = 3
-        while index > 0:
-            index = index - 1
-            if ptr_eq(result, load_ptr(slots, 64 + index * 8)):
-                prior_result_pin = load_i64(pins, 64 + index * 8)
-    _func_call_drop(slots, pins, 0)
-    _func_call_drop(slots, pins, 56)
-    _func_call_drop(slots, pins, 48)
-    _func_call_drop(slots, pins, 40)
-    _func_call_drop(slots, pins, 32)
-    _func_call_drop(slots, pins, 24)
-    _func_call_drop(slots, pins, 80)
-    _func_call_drop(slots, pins, 72)
-    _func_call_drop(slots, pins, 64)
-    _func_call_restore_error(slots, pins)
-    # Argument/child unpins may have cleared the same bit on an aliased
-    # result. The result lease still exists; reload the healed root and
-    # restore that bit without acquiring an extra metric-counted pin.
-    result = load_ptr(slots, 8)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        atomic_rmw_i32("or", result, 12, 64, "relaxed")
+        _func_call_keep_error(slots, tokens)
+    _func_call_drop(slots, tokens, 0)
+    _func_call_drop(slots, tokens, 56)
+    _func_call_drop(slots, tokens, 48)
+    _func_call_drop(slots, tokens, 40)
+    _func_call_drop(slots, tokens, 32)
+    _func_call_drop(slots, tokens, 24)
+    _func_call_drop(slots, tokens, 80)
+    _func_call_drop(slots, tokens, 72)
+    _func_call_drop(slots, tokens, 64)
+    _func_call_restore_error(slots, tokens)
     pcc_gc_frame_leave(slots)
     store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
     store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
     # This is the strictly terminal raw-ABI bridge. The counted output owner
-    # stayed live through every callback; its legacy pin now bridges the last
-    # lease release and the nonparking transfer to the caller.
-    if pcc_gc_foreign_lease_release(ptr_add(slots, 8), load_i64(pins, 96)) != 0:
+    # stayed live through every callback; its last lease release precedes
+    # the nonparking transfer to the caller.
+    if pcc_gc_foreign_lease_release(ptr_add(slots, 8), load_i64(tokens, 8)) != 0:
         pcc_platform_abort()
         return null()
-    store_i64(pins, 96, 0)
-    return pcc_gc_take_pinned_slot(ptr_add(slots, 8), prior_result_pin)
+    store_i64(tokens, 8, 0)
+    return pcc_gc_take_slot(ptr_add(slots, 8))
+
+
+@c_abi_export("py_func_call_kwargs_snapshot")
+def py_func_call_kwargs_snapshot(callable_obj, args_tuple, kwargs, captures_snapshot):
+    # A compiler-owned capture-free snapshot is selected before evaluating
+    # arguments. Bind its full signature, retaining the exact original tuple.
+    if _prepared_method_captures_valid(captures_snapshot) == 0:
+        return _func_type_error(cstr("invalid prepared method snapshot"))
+    roles: int = 0
+    if ptr_is_null(callable_obj) == 0 and is_tagged_int(callable_obj) == 0:
+        if load_i32(callable_obj, 8) == PY_TYPE_FUNC:
+            roles = load_i32(callable_obj, 12)
+    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
+    forward: int = (context & 1) if (roles & PY_FLAG_FUNC_TRANSPARENT_CALL) != 0 else 1
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, forward)
+    drive: int = 1 if (context & 1) != 0 and (roles & (PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0 and (roles & PY_FLAG_FUNC_TRANSPARENT_CALL) == 0 else 0
+    slots = stack_alloc(88)
+    # Counted leases for extracted children and NEW results, by slot offset.
+    tokens = stack_alloc(88)
+    memset(slots, 0, 88)
+    memset(tokens, 0, 88)
+    pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
+    pcc_gc_store_root(ptr_add(slots, 24), captures_snapshot)
+    pcc_gc_store_root(ptr_add(slots, 64), callable_obj)
+    pcc_gc_store_root(ptr_add(slots, 72), args_tuple)
+    pcc_gc_store_root(ptr_add(slots, 80), kwargs)
+    # slot0 = compiler-created child; slot1 = returned user value; slot2 =
+    # pending exception protected across all owner cleanup. Slots3..7 own
+    # captures, signature, inner captures, synthesized args and bound args.
+    output_offset: int = 0 if drive else 8
+    _func_call_kwargs_body(slots, output_offset, context & 2, 1)
+    if drive and ptr_is_null(load_ptr(slots, 0)) == 0:
+        store_ptr(slots, 8, py_gen_run_may_park_sync(load_ptr(slots, 0)))
+        _func_call_adopt_owned(slots, tokens, 8)
+    if ptr_is_null(load_ptr(slots, 8)):
+        _func_call_keep_error(slots, tokens)
+    _func_call_drop(slots, tokens, 0)
+    _func_call_drop(slots, tokens, 56)
+    _func_call_drop(slots, tokens, 48)
+    _func_call_drop(slots, tokens, 40)
+    _func_call_drop(slots, tokens, 32)
+    _func_call_drop(slots, tokens, 24)
+    _func_call_drop(slots, tokens, 80)
+    _func_call_drop(slots, tokens, 72)
+    _func_call_drop(slots, tokens, 64)
+    _func_call_restore_error(slots, tokens)
+    pcc_gc_frame_leave(slots)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    # This is the strictly terminal raw-ABI bridge. The counted output owner
+    # stayed live through every callback; its last lease release precedes
+    # the nonparking transfer to the caller.
+    if pcc_gc_foreign_lease_release(ptr_add(slots, 8), load_i64(tokens, 8)) != 0:
+        pcc_platform_abort()
+        return null()
+    store_i64(tokens, 8, 0)
+    return pcc_gc_take_slot(ptr_add(slots, 8))
 
 
 @c_abi_export("py_obj_call_sync")
@@ -2635,6 +3182,18 @@ def py_obj_call_deferred(callable_obj, args, kwargs):
     return result
 
 
+@c_abi_export("py_obj_call_method_deferred")
+def py_obj_call_method_deferred(method, receiver, args):
+    # The compiler already performed descriptor lookup, before arguments.
+    # Keep defer TLS in its defining owner and reuse ordinary loaded-method
+    # invocation, including the callable-field/descriptor fallback (NULL self).
+    previous: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 0)
+    result = py_obj_call_method(method, receiver, args)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, previous)
+    return result
+
+
 @c_abi_export("py_obj_call_forward")
 def py_obj_call_forward(callable_obj, args, kwargs):
     # pcc.virtual_thread.forward_call(target, args, kwargs) lowers here.
@@ -2661,7 +3220,7 @@ def py_func_call_bound_forward(callable_obj, args):
     return result
 
 
-def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) -> None:
+def _func_call_kwargs_body(slots, output_offset: int, already_bound: int, use_snapshot: int) -> None:
     callable_obj = load_ptr(slots, 64)
     args_tuple = load_ptr(slots, 72)
     kwargs = load_ptr(slots, 80)
@@ -2690,10 +3249,6 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
     if _is_none_or_null(args) != 0:
         args = py_tuple_new(0)
         store_ptr(slots, 48, args)
-        if ptr_is_null(args) == 0 and is_tagged_int(args) == 0:
-            store_i64(pins, 48, load_i32(args, 12) & 64)
-            pcc_gc_pin(args)
-            pcc_gc_note_write_barrier(null(), args)
         made_args = 1
         if ptr_is_null(args):
             _func_runtime_error_if_unset(
@@ -2701,15 +3256,14 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
                 cstr("native function could not create its argument tuple")
             )
             return
-    captures = pcc_gc_load_ptr(fn, ptr_add(fn, 64))
-    # This field load borrows from a pinned function. Pin before retaining;
-    # thereafter the owned slot protects it independently of function mutation.
-    if ptr_is_null(captures) == 0 and is_tagged_int(captures) == 0:
-        store_i64(pins, 24, load_i32(captures, 12) & 64)
-        pcc_gc_pin(captures)
-    py_incref(captures)
-    store_ptr(slots, 24, captures)
-    pcc_gc_note_write_barrier(null(), captures)
+    if use_snapshot != 0:
+        captures = load_ptr(slots, 24)
+    else:
+        captures = pcc_gc_load_ptr(fn, ptr_add(fn, 64))
+        # This field load borrows from the function; the owned slot protects
+        # it independently of function mutation.
+        py_incref(captures)
+        store_ptr(slots, 24, captures)
     actual_captures = captures
     sig = null()
     owns_actual_captures: int = 0
@@ -2720,21 +3274,13 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
     if captures_len == 2:
         candidate = py_tuple_get(captures, 1)
         store_ptr(slots, 32, candidate)
-        if ptr_is_null(candidate) == 0 and is_tagged_int(candidate) == 0:
-            store_i64(pins, 32, load_i32(candidate, 12) & 64)
-            pcc_gc_pin(candidate)
-            pcc_gc_note_write_barrier(null(), candidate)
         if _signature_valid(candidate) != 0:
             inner = py_tuple_get(captures, 0)
             store_ptr(slots, 40, inner)
-            if ptr_is_null(inner) == 0 and is_tagged_int(inner) == 0:
-                store_i64(pins, 40, load_i32(inner, 12) & 64)
-                pcc_gc_pin(inner)
-                pcc_gc_note_write_barrier(null(), inner)
             if ptr_is_null(inner):
-                _func_clear_call_root(slots, pins, 32)
+                _func_clear_call_root(slots, 32)
                 if made_args != 0:
-                    _func_clear_call_root(slots, pins, 48)
+                    _func_clear_call_root(slots, 48)
                 _func_runtime_error_if_unset(
                     cstr("py_func_signature_from_captures"),
                     cstr("native function signature has no captures tuple")
@@ -2745,13 +3291,26 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
             owns_actual_captures = 1
         else:
             if ptr_is_null(candidate) == 0:
-                _func_clear_call_root(slots, pins, 32)
+                _func_clear_call_root(slots, 32)
 
     kwargs_are_empty: int = _kwargs_empty(kwargs)
     if ptr_is_null(sig) and kwargs_are_empty == 0:
+        # A bound dict.update takes keywords (d.update(other, **kwargs)).
+        updated = py_bound_dict_update_keywords(fn, args, kwargs)
+        if ptr_is_null(updated) == 0 or py_err_occurred() != 0:
+            store_ptr(slots, output_offset, updated)
+            if ptr_is_null(updated) != 0:
+                _func_keep_call_error(slots, 16)
+            if made_args != 0:
+                _func_clear_call_root(slots, 48)
+            return
+        # A positional-only native type member (str.find) rejects keywords
+        # with CPython's method-descriptor message, directly or through the
+        # bound method wrapper.
         if made_args != 0:
-            _func_clear_call_root(slots, pins, 48)
-        _func_type_error(cstr("native function does not accept keywords"))
+            _func_clear_call_root(slots, 48)
+        if _member_keywords_rejected(fn, py_tuple_len(args)) == 0:
+            _func_type_error(cstr("native function does not accept keywords"))
         return
 
     call_args = args
@@ -2762,10 +3321,6 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
         else:
             call_args = _bind_signature(sig, args, kwargs, fn)
         store_ptr(slots, 56, call_args)
-        if ptr_is_null(call_args) == 0 and is_tagged_int(call_args) == 0:
-            store_i64(pins, 56, load_i32(call_args, 12) & 64)
-            pcc_gc_pin(call_args)
-            pcc_gc_note_write_barrier(null(), call_args)
         if ptr_is_null(call_args):
             # Validate the binder's return before cleanup can run deallocators
             # and accidentally provide an unrelated pending exception.
@@ -2775,16 +3330,16 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
                     "native function argument binding returned NULL without exception"
                 )
             )
-            _func_clear_call_root(slots, pins, 32)
+            _func_clear_call_root(slots, 32)
             if owns_actual_captures != 0:
-                _func_clear_call_root(slots, pins, 40)
+                _func_clear_call_root(slots, 40)
             if made_args != 0:
-                _func_clear_call_root(slots, pins, 48)
+                _func_clear_call_root(slots, 48)
             return
         owns_call_args = 1
 
-    # Nested calls can clear the single pin bit. Caller and binder roots are
-    # authoritative after arbitrary callbacks; reload every pointer we reuse.
+    # Caller and binder roots are authoritative after arbitrary callbacks;
+    # reload every pointer we reuse.
     actual_captures = load_ptr(slots, 40) if owns_actual_captures else load_ptr(slots, 24)
     if owns_call_args:
         call_args = load_ptr(slots, 56)
@@ -2794,23 +3349,6 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
         call_args = load_ptr(slots, 72)
     result = call_ptr2(entry, actual_captures, call_args)
     store_ptr(slots, output_offset, result)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        store_i64(pins, output_offset, load_i32(result, 12) & 64)
-        pcc_gc_pin(result)
-        pcc_gc_note_write_barrier(null(), result)
-    # The result may alias a binder temporary. Restore the pin state from
-    # before the earliest matching temporary lease, not that lease's own bit.
-    if ptr_is_null(result) == 0:
-        if ptr_eq(result, load_ptr(slots, 56)):
-            store_i64(pins, output_offset, load_i64(pins, 56))
-        if ptr_eq(result, load_ptr(slots, 40)):
-            store_i64(pins, output_offset, load_i64(pins, 40))
-        if ptr_eq(result, load_ptr(slots, 32)):
-            store_i64(pins, output_offset, load_i64(pins, 32))
-        if ptr_eq(result, load_ptr(slots, 24)):
-            store_i64(pins, output_offset, load_i64(pins, 24))
-        if ptr_eq(result, load_ptr(slots, 48)):
-            store_i64(pins, output_offset, load_i64(pins, 48))
     # The compiled entry owns its exception contract.  Check it before
     # releasing call temporaries so cleanup cannot mask a silent NULL return.
     if ptr_is_null(result):
@@ -2821,15 +3359,15 @@ def _func_call_kwargs_body(slots, pins, output_offset: int, already_bound: int) 
             entry_name,
             cstr("compiled native function returned NULL without exception")
         )
-        _func_keep_call_error(slots, pins, 16)
+        _func_keep_call_error(slots, 16)
     if owns_call_args != 0:
-        _func_clear_call_root(slots, pins, 56)
+        _func_clear_call_root(slots, 56)
     if ptr_is_null(sig) == 0:
-        _func_clear_call_root(slots, pins, 32)
+        _func_clear_call_root(slots, 32)
     if owns_actual_captures != 0:
-        _func_clear_call_root(slots, pins, 40)
+        _func_clear_call_root(slots, 40)
     if made_args != 0:
-        _func_clear_call_root(slots, pins, 48)
+        _func_clear_call_root(slots, 48)
     return
 
 
@@ -2838,42 +3376,26 @@ def py_func_call(callable_obj, args_tuple):
     return py_func_call_kwargs(callable_obj, args_tuple, null())
 
 
-def _partial_entry_build(slots, pins, has_kwargs: int) -> None:
+def _partial_entry_build(slots, has_kwargs: int) -> None:
     # slots: output0, captures8, call args16, function24, bound32,
     # kwargs40, full args48, current item56, preserved error64.
     fn = py_tuple_get(load_ptr(slots, 8), 0)
     store_ptr(slots, 24, fn)
-    if ptr_is_null(fn) == 0 and is_tagged_int(fn) == 0:
-        store_i64(pins, 24, load_i32(fn, 12) & 64)
-        pcc_gc_pin(fn)
-        pcc_gc_note_write_barrier(null(), fn)
     if ptr_is_null(fn):
         return
     bound = py_tuple_get(load_ptr(slots, 8), 1)
     store_ptr(slots, 32, bound)
-    if ptr_is_null(bound) == 0 and is_tagged_int(bound) == 0:
-        store_i64(pins, 32, load_i32(bound, 12) & 64)
-        pcc_gc_pin(bound)
-        pcc_gc_note_write_barrier(null(), bound)
     if ptr_is_null(bound):
         return
     if has_kwargs:
         kwargs = py_tuple_get(load_ptr(slots, 8), 2)
         store_ptr(slots, 40, kwargs)
-        if ptr_is_null(kwargs) == 0 and is_tagged_int(kwargs) == 0:
-            store_i64(pins, 40, load_i32(kwargs, 12) & 64)
-            pcc_gc_pin(kwargs)
-            pcc_gc_note_write_barrier(null(), kwargs)
         if ptr_is_null(kwargs):
             return
     nb: int = py_tuple_len(load_ptr(slots, 32))
     na: int = py_tuple_len(load_ptr(slots, 16))
     full = py_tuple_new(nb + na)
     store_ptr(slots, 48, full)
-    if ptr_is_null(full) == 0 and is_tagged_int(full) == 0:
-        store_i64(pins, 48, load_i32(full, 12) & 64)
-        pcc_gc_pin(full)
-        pcc_gc_note_write_barrier(null(), full)
     if ptr_is_null(full):
         return
     i: int = 0
@@ -2883,63 +3405,37 @@ def _partial_entry_build(slots, pins, has_kwargs: int) -> None:
         else:
             item = py_tuple_get(load_ptr(slots, 16), i - nb)
         store_ptr(slots, 56, item)
-        if ptr_is_null(item) == 0 and is_tagged_int(item) == 0:
-            store_i64(pins, 56, load_i32(item, 12) & 64)
-            pcc_gc_pin(item)
-            pcc_gc_note_write_barrier(null(), item)
         if ptr_is_null(item):
             return
         py_tuple_set_item(load_ptr(slots, 48), i, load_ptr(slots, 56))
-        _func_clear_call_root(slots, pins, 56)
+        _func_clear_call_root(slots, 56)
         i = i + 1
     result = py_obj_call_forward(load_ptr(slots, 24), load_ptr(slots, 48), load_ptr(slots, 40))
     store_ptr(slots, 0, result)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        store_i64(pins, 0, load_i32(result, 12) & 64)
-        pcc_gc_pin(result)
-        pcc_gc_note_write_barrier(null(), result)
 
 
 def _partial_entry(captures, args, has_kwargs: int):
     slots = stack_alloc(88)
-    pins = stack_alloc(88)
     memset(slots, 0, 88)
-    memset(pins, 0, 88)
     pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
-    if ptr_is_null(captures) == 0 and is_tagged_int(captures) == 0:
-        store_i64(pins, 8, load_i32(captures, 12) & 64)
-        pcc_gc_pin(captures)
     pcc_gc_store_root(ptr_add(slots, 8), captures)
-    if ptr_is_null(args) == 0 and is_tagged_int(args) == 0:
-        store_i64(pins, 16, load_i32(args, 12) & 64)
-        pcc_gc_pin(args)
     pcc_gc_store_root(ptr_add(slots, 16), args)
-    _partial_entry_build(slots, pins, has_kwargs)
+    _partial_entry_build(slots, has_kwargs)
     if ptr_is_null(load_ptr(slots, 0)):
-        _func_keep_call_error(slots, pins, 64)
-    prior_result_pin: int = load_i64(pins, 0)
-    # Reverse acquisition order preserves an alias's external pin state.
-    index: int = 7
-    while index > 0:
-        if ptr_eq(load_ptr(slots, 0), load_ptr(slots, index * 8)):
-            prior_result_pin = load_i64(pins, index * 8)
-        index = index - 1
-    _func_clear_call_root(slots, pins, 56)
-    _func_clear_call_root(slots, pins, 48)
-    _func_clear_call_root(slots, pins, 40)
-    _func_clear_call_root(slots, pins, 32)
-    _func_clear_call_root(slots, pins, 24)
-    _func_clear_call_root(slots, pins, 16)
-    _func_clear_call_root(slots, pins, 8)
+        _func_keep_call_error(slots, 64)
+    _func_clear_call_root(slots, 56)
+    _func_clear_call_root(slots, 48)
+    _func_clear_call_root(slots, 40)
+    _func_clear_call_root(slots, 32)
+    _func_clear_call_root(slots, 24)
+    _func_clear_call_root(slots, 16)
+    _func_clear_call_root(slots, 8)
     error = load_ptr(slots, 64)
     if ptr_is_null(error) == 0:
         py_raise(error)
-        _func_clear_call_root(slots, pins, 64)
-    result = load_ptr(slots, 0)
-    if ptr_is_null(result) == 0 and is_tagged_int(result) == 0:
-        atomic_rmw_i32("or", result, 12, 64, "relaxed")
+        _func_clear_call_root(slots, 64)
     pcc_gc_frame_leave(slots)
-    return pcc_gc_take_pinned_slot(slots, prior_result_pin)
+    return pcc_gc_take_slot(slots)
 
 
 def _pcc_partial_entry(captures, args):
@@ -3045,7 +3541,9 @@ def py_functools_update_wrapper(wrapper, wrapped):
         return null()
     if _update_wrapper_copy_attr(wrapper, wrapped, cstr("__doc__")) != 0:
         return null()
-    if _update_wrapper_copy_attr(wrapper, wrapped, cstr("__annotations__")) != 0:
+    # CPython 3.14's WRAPPER_ASSIGNMENTS: the lazy __annotate__, so wrapping
+    # never evaluates the wrapped function's annotations.
+    if _update_wrapper_copy_attr(wrapper, wrapped, cstr("__annotate__")) != 0:
         return null()
     if _update_wrapper_copy_attr(wrapper, wrapped, cstr("__type_params__")) != 0:
         return null()

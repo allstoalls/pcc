@@ -1,0 +1,991 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:cda211ae5a20eadbc4b5ede75c354f18d0fd849a55c94a1b2a0408572b6b35fa",
+      "suite_source_sha256": "cda211ae5a20eadbc4b5ede75c354f18d0fd849a55c94a1b2a0408572b6b35fa",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[argument-name-cannot-be-hidden-by-this-temporary]",
+      "input_sha256": "cda211ae5a20eadbc4b5ede75c354f18d0fd849a55c94a1b2a0408572b6b35fa",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "a4e9cb0173af8f6ebdfbf0cd220a68bd509ea5dbb05186fa775c6356964af617",
+        "reference_receipt_sha256": "7be1bbb7ce3434953cafd8c3bebed5af6fcd1d0cede9dd05657ccd28ee1abcdb",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:0a79a74861cd519940ba5ac40a7bd614374ae5658c0b63e0cd7ab96b782b8e0a",
+      "suite_source_sha256": "0a79a74861cd519940ba5ac40a7bd614374ae5658c0b63e0cd7ab96b782b8e0a",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[class-parameter-alias]",
+      "input_sha256": "0a79a74861cd519940ba5ac40a7bd614374ae5658c0b63e0cd7ab96b782b8e0a",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "af30e274c9b6eebff3179bb22736123523c0b106680b0ea09b3a3997480ab589",
+        "reference_receipt_sha256": "807dfff389b29d9dcbce191fa1a4339ce4fc3ce9252fad97b93fbe00c658236e",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:68bc8dc82a784569515c0a21255e9d3216d00da5175de72157dbbdde92eb5501",
+      "suite_source_sha256": "68bc8dc82a784569515c0a21255e9d3216d00da5175de72157dbbdde92eb5501",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[const-receiver-overload]",
+      "input_sha256": "68bc8dc82a784569515c0a21255e9d3216d00da5175de72157dbbdde92eb5501",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "6083d6163939e6d63c1bedba7b2f4f6b997ba56364e9d07b31aa355eab784ff6",
+        "reference_receipt_sha256": "819c5ebb4bae011308dafdaad03d721d1d085afa8a6bcd23dc80318b5d684f48",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:38b446881fe7def4bca7e8ab05f1f8576f97b4759e1d5d1ffa57015a271ed983",
+      "suite_source_sha256": "38b446881fe7def4bca7e8ab05f1f8576f97b4759e1d5d1ffa57015a271ed983",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[explicit-overload]",
+      "input_sha256": "38b446881fe7def4bca7e8ab05f1f8576f97b4759e1d5d1ffa57015a271ed983",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "a722b4b1ac0b8c83873c68f990baea994f978318df0528893144bf7e3e6ed459",
+        "reference_receipt_sha256": "de961f99903c4fe8d980b9bd02e294ccda6ebda6c0c61944be072a08d6583f72",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:2e59bd4a81cfe2453a0b6bf1a418159300537e6f5131db5835b12274fbe40c59",
+      "suite_source_sha256": "2e59bd4a81cfe2453a0b6bf1a418159300537e6f5131db5835b12274fbe40c59",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[explicit-this]",
+      "input_sha256": "2e59bd4a81cfe2453a0b6bf1a418159300537e6f5131db5835b12274fbe40c59",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "de9a90003500b12d6d35c7bc358753d9563b29951dca0608c07474177c4722cb",
+        "reference_receipt_sha256": "ccd061df5f4a852216b979b3a3e0d3f4d78c539c4308a370a5e7a3e8b351b5c6",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:f6aa16f6fc0880e24b37717b98109c1e6fc3669b6e56ccc4b6ed13d5b4a26afd",
+      "suite_source_sha256": "f6aa16f6fc0880e24b37717b98109c1e6fc3669b6e56ccc4b6ed13d5b4a26afd",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[floating-argument-register]",
+      "input_sha256": "f6aa16f6fc0880e24b37717b98109c1e6fc3669b6e56ccc4b6ed13d5b4a26afd",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "7b8db4598ab1c854859f9df9a2d284eaa3f722d0d420008f409b0167b5d9d0c2",
+        "reference_receipt_sha256": "8d3cb7e127dad53824ebb081f1a1d011030e41e682fc0d08c3e3d5868897ad37",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:7fcec586f0fbf1c29fcfb4b3f2d215fb95b83159aeb7f4f9407745cd9471386a",
+      "suite_source_sha256": "7fcec586f0fbf1c29fcfb4b3f2d215fb95b83159aeb7f4f9407745cd9471386a",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[member-main]",
+      "input_sha256": "7fcec586f0fbf1c29fcfb4b3f2d215fb95b83159aeb7f4f9407745cd9471386a",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "e3e3a9b481321142c7a1364a472f85aab349a6cab4e865808d8239345bce3ad5",
+        "reference_receipt_sha256": "5d44e472e19cd85de80e24b28225ad4f0ea1949377e0065117e19a058e5f6f1e",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:6ef884a48b96ecc8cebcaeb50f1c73f04abb56440d68d503fdce26c4e394e5a7",
+      "suite_source_sha256": "6ef884a48b96ecc8cebcaeb50f1c73f04abb56440d68d503fdce26c4e394e5a7",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[modify-then-read]",
+      "input_sha256": "6ef884a48b96ecc8cebcaeb50f1c73f04abb56440d68d503fdce26c4e394e5a7",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "9ce4313cc95ce49e07d1e0c663e22b5d7fc7b781a26580e5d82c48c4a24ad923",
+        "reference_receipt_sha256": "4eee229c21d568c10c61102d23ae7ac3c493378bcdf2f6630f08fc9ffa9ba8da",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:07bb7a5939953e19800795d26b14b2b74957de45dd27f82e8a1d965b5dd62e7c",
+      "suite_source_sha256": "07bb7a5939953e19800795d26b14b2b74957de45dd27f82e8a1d965b5dd62e7c",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[mutable-field-through-const]",
+      "input_sha256": "07bb7a5939953e19800795d26b14b2b74957de45dd27f82e8a1d965b5dd62e7c",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "e032d2fed9cf3de0ea47839a99127dac111b23a734d31c321af200807f868ca5",
+        "reference_receipt_sha256": "2a5ba6056b040a7ff52ba4507cc2f9853591f56cf38946b59ea6effc4dc65e02",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:89b1967a3252d3f200c836991a4b1323ba39f2d4e635c0ab4ee3d032bff27a89",
+      "suite_source_sha256": "89b1967a3252d3f200c836991a4b1323ba39f2d4e635c0ab4ee3d032bff27a89",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[mutable-receiver-overload]",
+      "input_sha256": "89b1967a3252d3f200c836991a4b1323ba39f2d4e635c0ab4ee3d032bff27a89",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "06526d0bb1f8594608a000bf7ba80bc05c4abbfea386d7697ecb916618bfb2da",
+        "reference_receipt_sha256": "22c0e36bc26c7f67d961a35fbbf7c9eec40b198b88fb30d29d0998c6ba336a96",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:893dae4aa02984616a6287ffff550d105d106a0323332d2bc7f57733502046b2",
+      "suite_source_sha256": "893dae4aa02984616a6287ffff550d105d106a0323332d2bc7f57733502046b2",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[nested-member-captures-have-independent-temporaries]",
+      "input_sha256": "893dae4aa02984616a6287ffff550d105d106a0323332d2bc7f57733502046b2",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "71fff5c1e504641bbaf8682f1b4ac008b81f1ef3833e751fa2ca88ef1fffce23",
+        "reference_receipt_sha256": "21408a666a35e9c90a22811d57cfaba4758bae0d4cfa4295d90c2841153bed94",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:735b1053a2517a46ce67aaea72e906fddc3013a9ec99ef8c170305604f2726d1",
+      "suite_source_sha256": "735b1053a2517a46ce67aaea72e906fddc3013a9ec99ef8c170305604f2726d1",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[object-before-argument-once]",
+      "input_sha256": "735b1053a2517a46ce67aaea72e906fddc3013a9ec99ef8c170305604f2726d1",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "da4be0f18e6383941c5b9d3470933be980021345af39cee57fa9e4851a529283",
+        "reference_receipt_sha256": "57652e3af3b8eb51b71ed164e2d8218ba93f65d6fbe4c730dc69709f2e365e7b",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:5f36833d22452bf2f855b6cba972d771428fefc1cf215d96b20d6422e99334cf",
+      "suite_source_sha256": "5f36833d22452bf2f855b6cba972d771428fefc1cf215d96b20d6422e99334cf",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[ordinary-template-in-member]",
+      "input_sha256": "5f36833d22452bf2f855b6cba972d771428fefc1cf215d96b20d6422e99334cf",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "604a68d5ef66738f16d828a341f0e354461d3fce8526f825cf5b359241ca9c55",
+        "reference_receipt_sha256": "e348d14fe86c6bce10b27fd9f17b04ed3c47070595c979e94d54318ea9b882f1",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:ce24280f0706b78f84f7a8bb674a6dc3a1b2ea356e180b104cab057e34b3349b",
+      "suite_source_sha256": "ce24280f0706b78f84f7a8bb674a6dc3a1b2ea356e180b104cab057e34b3349b",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[parameter-shadow]",
+      "input_sha256": "ce24280f0706b78f84f7a8bb674a6dc3a1b2ea356e180b104cab057e34b3349b",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "533241960434eafc4a0cdd266b8fef214b19d02f1128516cbc5a27baf23973ea",
+        "reference_receipt_sha256": "d5f85c0be1e4d988fd2a004902f5ac9f139439a85e92aeaaf6756362f946fdb7",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:d0ff1b3c72a82d213aeec16d520f4f59d26d1293f771658a22f6dda5fbb2d604",
+      "suite_source_sha256": "d0ff1b3c72a82d213aeec16d520f4f59d26d1293f771658a22f6dda5fbb2d604",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[private-field]",
+      "input_sha256": "d0ff1b3c72a82d213aeec16d520f4f59d26d1293f771658a22f6dda5fbb2d604",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "a516643b89d5ccfaec13653ffe0e4eb161711c7e640f4bed93be001cb675181e",
+        "reference_receipt_sha256": "68e0b9e7329e0d7fe7db0b30cc6ff86f7b7f8174438a2b8cf7063859597ac356",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:04ba51f2a6910f7374bb3f58c22af27deb9b8797ce34ea0c6a2ab4fb80fcf3ab",
+      "suite_source_sha256": "04ba51f2a6910f7374bb3f58c22af27deb9b8797ce34ea0c6a2ab4fb80fcf3ab",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[private-method-implicit-this]",
+      "input_sha256": "04ba51f2a6910f7374bb3f58c22af27deb9b8797ce34ea0c6a2ab4fb80fcf3ab",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "50c18efb46734ccbd6a1c7f66b2a1083af8897c959c9e1a72692ee3932fb43a1",
+        "reference_receipt_sha256": "b96ca75c1e8da2c4f9f234345452064b7b8da0e762abfe151f4b86572eefefed",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:9fc1c53db2d5553002a68a294a5a8d187607f7403e726bc1daebbd30dbdb9347",
+      "suite_source_sha256": "9fc1c53db2d5553002a68a294a5a8d187607f7403e726bc1daebbd30dbdb9347",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[private-return-type-alias]",
+      "input_sha256": "9fc1c53db2d5553002a68a294a5a8d187607f7403e726bc1daebbd30dbdb9347",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "6a353319d25fa77d4b2ecea5cabb0206e472f08100eaee2206f5ac966f4dda0a",
+        "reference_receipt_sha256": "bc5cb4f8e53acaf15b14bd0414c42219e15cef0e05f26f8a9d984540e973ac50",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:2e001ee661c7619ea025b4880dca81666bcb5e32dd81fefcb209fc3792601bb1",
+      "suite_source_sha256": "2e001ee661c7619ea025b4880dca81666bcb5e32dd81fefcb209fc3792601bb1",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[read-field]",
+      "input_sha256": "2e001ee661c7619ea025b4880dca81666bcb5e32dd81fefcb209fc3792601bb1",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "57717dea8943a5ed3eff523de26ff39f4ff194fcd87fc6b6afda8d97e8bffebe",
+        "reference_receipt_sha256": "14cf88d0f7307f3d87730d130298d067e2b401954ff30bf98f1a25d889fc2353",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:a178c8dd8d273035cca9536ebfb517cc382ec8676d58245867ca012baf17e2b5",
+      "suite_source_sha256": "a178c8dd8d273035cca9536ebfb517cc382ec8676d58245867ca012baf17e2b5",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[receiver-name-cannot-be-hidden-by-this-temporary]",
+      "input_sha256": "a178c8dd8d273035cca9536ebfb517cc382ec8676d58245867ca012baf17e2b5",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "1763deb9b9857651fc1af69fb42e21b948ec7cfca4f887efbf85a72222c6fb35",
+        "reference_receipt_sha256": "c5a2388e6adeb8472c88d6f6cae2520c4bc2459b8c1315fe6ffb86982bd98065",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:730e7c643beffab5cd3e2cb11943116183ec9b3b781d723d5659eb9bdd6e809f",
+      "suite_source_sha256": "730e7c643beffab5cd3e2cb11943116183ec9b3b781d723d5659eb9bdd6e809f",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[recursive-member]",
+      "input_sha256": "730e7c643beffab5cd3e2cb11943116183ec9b3b781d723d5659eb9bdd6e809f",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "be140be5bcb5f33e8722a85da71cf011663a94823cb4db8f29128e04f92ad8ec",
+        "reference_receipt_sha256": "5ce145ec86bedbdf59db9092b9cd24c32d9f45d9e07f6d8b53f70d834ff01e1b",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:5ccfc296deb87e3a08b7ad2b8a10072c5b71e3fea12a6495aa7920315acb0773",
+      "suite_source_sha256": "5ccfc296deb87e3a08b7ad2b8a10072c5b71e3fea12a6495aa7920315acb0773",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[return-this-and-chain]",
+      "input_sha256": "5ccfc296deb87e3a08b7ad2b8a10072c5b71e3fea12a6495aa7920315acb0773",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "da4eea554a3b761651ebe79049166e3eb024e2f1da584402aa209fb6e437657c",
+        "reference_receipt_sha256": "bc029544404ec827d8d4d5265d69ac92c0091ab68e10e9ee30a1363491385b9f",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:e91ee02324dc27fd7a3a8fa914e5c9923ffd0537fcaff82ff51a239dc7ef39ff",
+      "suite_source_sha256": "e91ee02324dc27fd7a3a8fa914e5c9923ffd0537fcaff82ff51a239dc7ef39ff",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[this-plus-eight-explicit-arguments]",
+      "input_sha256": "e91ee02324dc27fd7a3a8fa914e5c9923ffd0537fcaff82ff51a239dc7ef39ff",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "bdbf25a1ff47919e5d060d486ec74c1ef036d527a15a2d536da1d32df56eec15",
+        "reference_receipt_sha256": "06393d525c91e53188c5243ae6d5f7dc3b42b888a8d49d45010c6bdb917894bd",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:c3a10a9565a8a515ee3217085d65fa74f8efbf20c29a4d4116838098c5f1c2ae",
+      "suite_source_sha256": "c3a10a9565a8a515ee3217085d65fa74f8efbf20c29a4d4116838098c5f1c2ae",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_member_functions.py::test_pointer_receiver_original_source_executes_with_foreign_object_fixture[wide-parameter-return]",
+      "input_sha256": "c3a10a9565a8a515ee3217085d65fa74f8efbf20c29a4d4116838098c5f1c2ae",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "0b246484939e2c8a8b10b7df3a81882eb3f36278219022b63173123396f2498e",
+        "reference_receipt_sha256": "0753cbcf20722c8f47a4b582f3039a074674dab66d5486992433771f3febae1f",
+        "test_source_sha256": "0c9904c5d8ad1add95f730572ec2e07a91367a1f1e3d7669b504d1e88776cb10"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:353f4e2851301ce10dc66a2bc6082497b08b4a012652937be95362dd68237ecb",
+      "suite_source_sha256": "353f4e2851301ce10dc66a2bc6082497b08b4a012652937be95362dd68237ecb",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_static_member_execution.py::test_static_original_program_matches_explicit_reference[qualified-no-object]",
+      "input_sha256": "353f4e2851301ce10dc66a2bc6082497b08b4a012652937be95362dd68237ecb",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "a09063b72487d829d3635c910fb2f9d86d846fef3b27013a7a3679b42ae0843b",
+        "reference_receipt_sha256": "e2a78ea3539b2cd55caa3a85f5b28f54c2314ecd2b3f10c61c3922f033b00880",
+        "test_source_sha256": "ad7fd25ede36a73a1065c19794c0b3a8a84fedc29f9cc0b445140f89dffd5094"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:d260f8b1a971c1ace1b65d7fe837ea49efee3ea7f837847f84c6f758717af795",
+      "suite_source_sha256": "d260f8b1a971c1ace1b65d7fe837ea49efee3ea7f837847f84c6f758717af795",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_sizeof.py::test_sizeof_same_original_native_and_reference[fundamental-type]",
+      "input_sha256": "d260f8b1a971c1ace1b65d7fe837ea49efee3ea7f837847f84c6f758717af795",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "049f1f40ce08da56a14ba5d42116b0a4e51ab164659daefdd2172859c43373eb",
+        "reference_receipt_sha256": "c89d5247bf881ee676b26d03dd3f562fb89894f0358c4e1deee3e625f63635e2",
+        "test_source_sha256": "cf59b7d7c11fd394819a38b24e763173ee584e1f5b646f446c28a845998c43af"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:6bfc26fcfca29a86c5458bd0b2e03e675ea8b2302d69660538620770d5a1e845",
+      "suite_source_sha256": "6bfc26fcfca29a86c5458bd0b2e03e675ea8b2302d69660538620770d5a1e845",
+      "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_destructor_execution.py::test_destructor_original_programs_match_reference[reverse-declaration-order]",
+      "input_sha256": "6bfc26fcfca29a86c5458bd0b2e03e675ea8b2302d69660538620770d5a1e845",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "e816c4fcb982b79e11c96b27d4204f0a3f9c14d5",
+        "actual_receipt_sha256": "e327919b44b96709fa8c97f556543940a05591b86be55335920c40283f178b3c",
+        "reference_receipt_sha256": "2b90cd296d2fe4442cd17ebae2c9a4f999c4914d3175d8fca1b6bdce57c8225a",
+        "test_source_sha256": "0bb81470d01b09fed4e86ac917f3c80b8c5d716af30e0f72a4da58160463fb62"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:982715a3a132f74dde8c3d0012fa4089b92275e2379ee56b9dc15380a6c80ddc",
+      "suite_source_sha256": "982715a3a132f74dde8c3d0012fa4089b92275e2379ee56b9dc15380a6c80ddc",
+      "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_constructor_execution.py::test_constructor_complete_object_matches_reference[scalar-direct]",
+      "input_sha256": "982715a3a132f74dde8c3d0012fa4089b92275e2379ee56b9dc15380a6c80ddc",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+        "actual_receipt_sha256": "3918d32539c58b5ba82304d08155b0ca9714c0906babebabf25027c384a1b34f",
+        "reference_receipt_sha256": "d1f75c13e61d298eb43166b9acba9524b472077c5a82ccd2a95316e5efd8250f",
+        "test_source_sha256": "6d9fd6a4e55e356b0c62099ad87e152d2bef5d61ef1645afb0c753eda0b600be"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:642417c7806aa541592c4ffd4680108e3e168800c776af2755f540b0e6ad66c5",
+      "suite_source_sha256": "642417c7806aa541592c4ffd4680108e3e168800c776af2755f540b0e6ad66c5",
+      "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_cstdarg.py::test_cstdarg_originals_execute_against_explicit_cpp17_reference[effectful-copy-operands]",
+      "input_sha256": "642417c7806aa541592c4ffd4680108e3e168800c776af2755f540b0e6ad66c5",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+        "actual_receipt_sha256": "9b8c11d4d506ad88d0413a4299974b29a4b68226444638166cf08b7eb1e3f788",
+        "reference_receipt_sha256": "be2fc585393d6d1f9c267a4f065e150a3652bd16612a4bb8c9d772886b6ffac4",
+        "test_source_sha256": "6ee4982180b5f359bec6f445aa54e934df79f0733de757723902d9e4f7b64624"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:7b572c8315f644f03b56575a0c7c0a0ca1dbdd2a49a3f1c2b04bdfaa576918cd",
+      "suite_source_sha256": "7b572c8315f644f03b56575a0c7c0a0ca1dbdd2a49a3f1c2b04bdfaa576918cd",
+      "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_cstddef_header.py::test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference[unevaluated-call]",
+      "input_sha256": "7b572c8315f644f03b56575a0c7c0a0ca1dbdd2a49a3f1c2b04bdfaa576918cd",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+        "actual_receipt_sha256": "2947e64ba00ec9510aca59a09458f34c02aa4550e158c88a196b7b09245139a5",
+        "reference_receipt_sha256": "b799542364043553d15e3d02c551a5e96072fccc1a093f91282585527bb8cb8b",
+        "test_source_sha256": "aac3c596a5fb1aca814bf6c9db7045798780e07b81b31c1e4b4f926daf739334"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:6068c9836d029aa06d1a38d3002af6bf1b2ea3b8685aeb0a8f78b951554b15fc",
+      "suite_source_sha256": "6068c9836d029aa06d1a38d3002af6bf1b2ea3b8685aeb0a8f78b951554b15fc",
+      "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_cstddef_header.py::test_nullptr_no_fetch_originals_match_explicit_cpp17_reference[uninitialized-copy-argument-return]",
+      "input_sha256": "6068c9836d029aa06d1a38d3002af6bf1b2ea3b8685aeb0a8f78b951554b15fc",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+        "actual_receipt_sha256": "7a8e8628c580b551fc21e5c90c0747afd5b6acac6efa6ab9cee8acc3630ec79b",
+        "reference_receipt_sha256": "a046b7dcaa2c4f4546228bd9e37968ea924c3bc2faf92163c3d315724c7b89b5",
+        "test_source_sha256": "aac3c596a5fb1aca814bf6c9db7045798780e07b81b31c1e4b4f926daf739334"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:037c8f657db357752ed9fea2b15614de1a9371046dd957ed459ff277b9e3eaae",
+      "suite_source_sha256": "037c8f657db357752ed9fea2b15614de1a9371046dd957ed459ff277b9e3eaae",
+      "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_cstddef_header.py::test_real_cstddef_original_executes_with_separate_system_header_reference",
+      "input_sha256": "037c8f657db357752ed9fea2b15614de1a9371046dd957ed459ff277b9e3eaae",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "7982c153f470fcd6f6525607119192c256665ac3",
+        "actual_receipt_sha256": "04f26f6711eade250025e1dc4bb334045475557544c09129fb3c2ac82ee41063",
+        "reference_receipt_sha256": "d642541dc4fb5885ab505f20a0546c4aecd66d2b9f7f4b784ee3958f74224e23",
+        "test_source_sha256": "aac3c596a5fb1aca814bf6c9db7045798780e07b81b31c1e4b4f926daf739334"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:0d2076afc071ce14a034b27151657e560fe6bd14f8bc5801b53f362a791280b0",
+      "suite_source_sha256": "0d2076afc071ce14a034b27151657e560fe6bd14f8bc5801b53f362a791280b0",
+      "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_default_member_initializer_execution.py::test_default_member_initializer_originals_match_reference[declaration-order]",
+      "input_sha256": "0d2076afc071ce14a034b27151657e560fe6bd14f8bc5801b53f362a791280b0",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+        "actual_receipt_sha256": "7aa6540d5fba155597656283ab8df53a80b445be3dfc99536b44080b2951ff7d",
+        "reference_receipt_sha256": "5f7b155a32dffe8be1232ae531a21ee3e1ee58e0c24c3cbd6737c3d642ff9589",
+        "test_source_sha256": "9dd19f67f66c6b44a10e367a37d04e196e2daa434c9af5b172e096968a28c9af"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:0ceba0a303b42ef510b81912d997ddaf799c98c72172fc1a679b481e11d6a10f",
+      "suite_source_sha256": "0ceba0a303b42ef510b81912d997ddaf799c98c72172fc1a679b481e11d6a10f",
+      "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_placement_new.py::test_placement_originals_execute_against_genuine_cpp17_reference[placement-address-and-value]",
+      "input_sha256": "0ceba0a303b42ef510b81912d997ddaf799c98c72172fc1a679b481e11d6a10f",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "bdb9b24d66690cbb7a588c93f7786745586b86b3",
+        "actual_receipt_sha256": "d839f668dfd83fd20b56473a8508b8f411f620c550f72b4a1d8fa344d6903766",
+        "reference_receipt_sha256": "75ca3437465b2150295f89ced2d0498dffc4a096dbcd4bb65ac943e9d9dbb4eb",
+        "test_source_sha256": "a12b69e165f8e56ec62a9c344fe66da7a536ba69f31ddc1eeb2c9cb3121efd9b"
+      }
+    },
+    {
+      "suite_id": "pcc-regression-cpp",
+      "suite_version": "original-input-sha256:398bb32a01ca528591a6b9936d7e86e8f0117b153d0714d56cfeb9316f0baa08",
+      "suite_source_sha256": "398bb32a01ca528591a6b9936d7e86e8f0117b153d0714d56cfeb9316f0baa08",
+      "compiler_revision": "73e9efe62d04551501f8d0337399bb43b786e7df",
+      "mode": "pcc0",
+      "platform": "linux-x86_64",
+      "backend": "self",
+      "gc": "not_applicable",
+      "test_id": "tests/cpp/test_cpp_postfix_projection.py::test_postfix_originals_match_same_cpp17_reference[reported-formal-row-stride]",
+      "input_sha256": "398bb32a01ca528591a6b9936d7e86e8f0117b153d0714d56cfeb9316f0baa08",
+      "expectation": "run",
+      "reference": {
+        "name": "G++",
+        "version": "14.2.0",
+        "platform": "linux-x86_64",
+        "role": "external_reference",
+        "kind": "native_execution"
+      },
+      "outcome": "passed",
+      "verification": {
+        "level": "retained_process_artifacts",
+        "case_binding": "audited_private_receipt_index",
+        "compiler_revision": "73e9efe62d04551501f8d0337399bb43b786e7df",
+        "actual_receipt_sha256": "43dd3074b7e65a6f845cbc8ffd916c29cae8f260c285562b969ef0442bd7a23f",
+        "reference_receipt_sha256": "f1b42e8b748ed90af593f6ec8451df6650eba0446677f461bce89c67ebc3f232",
+        "test_source_sha256": "2f5c31ea744b27be2a85b05acc28f81fe65434f3c7a07ac01b25315fbeca2fd7"
+      }
+    }
+  ]
+}

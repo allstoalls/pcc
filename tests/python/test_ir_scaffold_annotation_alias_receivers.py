@@ -19,7 +19,6 @@ from tests.owned_ir_validation import verify_ir_text
 def _generate(source, module_name):
     module = infer_module(parse_and_lift(source, 'receiver_alias.py', module_name))
     codegen = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     verify_ir_text(text)
     return text

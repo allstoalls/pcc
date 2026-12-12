@@ -196,9 +196,11 @@ PROGRAMS = {
 PROGRAMS.update({name: (source, "HOIST_BLOCK_CALL_OK\n") for name, source in BLOCK_PROGRAMS.items()})
 
 
-def _generate(source):
+def _generate(source, target=""):
     module = type_infer.infer_module(parse_and_lift(source, "<lexical-scope>", "lexical_scope"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
+    if target:
+        codegen._target_triple = target
     return codegen, str(codegen.generate(module))
 
 
@@ -242,7 +244,9 @@ def test_lexical_scope_controls_follow_cpython(capsys, name):
 @pytest.mark.parametrize("name", PROGRAMS)
 @pytest.mark.parametrize("target", ("arm64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"))
 def test_lexical_scope_shapes_reach_owned_objects(name, target):
-    _codegen, text = _generate(PROGRAMS[name][0])
+    # Codegen binds one target before intrinsic lowering (host by default),
+    # and the object emitter refuses IR declaring another target.
+    _codegen, text = _generate(PROGRAMS[name][0], target)
     assert len(emit_owned_object(text, target)) > 0
 
 
@@ -254,8 +258,8 @@ def test_lexical_scope_controls_execute_all_collectors(tmp_path, monkeypatch, pc
     path.write_text(source)
     binary = tmp_path / name
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    python_program_compiler(str(path), str(binary), backend="self", libpython_mode="off", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    python_program_compiler(str(path), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
         assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)

@@ -41,11 +41,17 @@ def test_hash_runtime_mirrors_reject_mutable_builtins_and_guard_callers():
         assert "py_err_occurred()" in source
 
     # Every hash computed for a probe or mutation is followed by the pending
-    # exception check before the table is touched. The GC0 fast path hashes
-    # only tagged ints and str, which cannot fail.
+    # exception check before the table is touched. The GC0 fast paths of dict
+    # and set hash only tagged ints and exact str, which cannot fail.
     fast0 = "def _dict_fast0_hash(" + dict_py.split("def _dict_fast0_hash(", 1)[1].split("\n\n\n", 1)[0]
     assert "py_str_hash(key)" in fast0 and "kind == 1" in fast0
-    for source, expected in ((dict_py.replace(fast0, ""), 2), (set_py, 3)):
+    scalar = "def _set_scalar_hash(" + set_py.split("def _set_scalar_hash(", 1)[1].split("\n\n\n", 1)[0]
+    assert "py_str_hash(key)" in scalar and "kind == 1" in scalar
+    # Its only caller hashes a key whose kind _set_scalar_key_kind admitted.
+    assert set_py.count("_set_scalar_hash(") == 2
+    caller = set_py.split("kind: int = _set_scalar_key_kind(b)", 1)[1].split("\n\n\n", 1)[0]
+    assert "if kind != 0:" in caller and "_set_scalar_hash(b, kind)" in caller
+    for source, expected in ((dict_py.replace(fast0, ""), 2), (set_py.replace(scalar, ""), 3)):
         sites = [match.start() for match in re.finditer(r"py_obj_hash\(", source)]
         assert len(sites) == expected
         for site in sites:
@@ -211,7 +217,6 @@ def test_mutable_builtin_hash_failures_match_cpython_without_mutation(
         str(src),
         str(exe),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     result = subprocess.run(

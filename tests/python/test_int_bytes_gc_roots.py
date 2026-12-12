@@ -42,6 +42,7 @@ class _BytesMemory:
             "pcc_gc_scheduler_root_unregister_handle": self.unregister,
             "pcc_gc_pin": self.pin, "pcc_gc_unpin": self.unpin,
             "pcc_gc_take_pinned_slot": self.take,
+            "pcc_gc_take_slot": self.take_slot,
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
             "pcc_gc_foreign_lease_acquire": self.acquire,
@@ -98,6 +99,10 @@ class _BytesMemory:
 
     def gc(self, phase):
         if self.depth or phase != self.phase:
+            return
+        self.collections = getattr(self, "collections", 0) + 1
+        if not getattr(self, "moving", True):
+            # The one collector: a collection point moves nothing.
             return
         for old in list(self.objects):
             if not old.alive or not old.movable or old.flags & abi.PY_FLAG_GC_PINNED or old.leases:
@@ -161,6 +166,12 @@ class _BytesMemory:
             value.flags |= prior & abi.PY_FLAG_GC_PINNED
         return value
 
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the owner; nothing pinned (item 2 (d)).
+        value = self.read(slot, 0)
+        self.write(slot, 0, None)
+        return value
+
     def decref(self, value):
         if value is not None:
             assert value.alive, "stale owner cleanup"
@@ -221,7 +232,8 @@ class _BytesMemory:
         if base is None:
             self.error = (3, "buffer")
             return None
-        assert base.alive and base.leases > 0
+        # A registered root owns the base; the one collector takes no lease.
+        assert base.alive and base.references > 0 and base.leases == 0
         self.events.append(("base", base))
         self.gc("allocate")
         assert base.alive, "buffer moved across bigint allocation"
@@ -265,32 +277,23 @@ def test_to_bytes_source_preserves_callback_error(pending):
     memory.assert_closed()
 
 
-@pytest.mark.parametrize("phase", ["retain_finish", "acquire", "allocate"])
-def test_from_bytes_source_leases_resolved_memoryview_base(phase):
+@pytest.mark.parametrize("phase", ["retain_finish", "allocate"])
+def test_from_bytes_source_owns_resolved_memoryview_base(phase):
     memory = _BytesMemory(phase=phase)
+    memory.moving = False
     base = memory.make("base", abi.PY_TYPE_BYTES)
     view = memory.make("view", abi.PY_TYPE_MEMORYVIEW, movable=False)
     view.fields[abi.PYMEMORYVIEWOBJECT_BASE_OFFSET] = base
     memory.make("movement-control", abi.PY_TYPE_STR)
     result = memory.namespace["py_int_from_bytes_signed"](view, memory.order, 1)
     assert result is memory.latest["result"] and result.references == 1
-    assert memory.moves > 0
+    assert memory.collections > 0 and memory.moves == 0
     assert memory.latest["base"].leases == 0
     assert memory.latest["base"].references == 1
     memory.assert_closed()
 
 
-def test_from_bytes_source_releases_result_on_lease_cleanup_failure():
-    memory = _BytesMemory(phase=None, fail_release=True)
-    base = memory.make("base", abi.PY_TYPE_BYTES)
-    assert memory.namespace["py_int_from_bytes_signed"](base, memory.order, 0) is None
-    assert memory.error[0] == 7
-    assert memory.latest["base"].leases == 0 and memory.latest["base"].references == 1
-    assert memory.latest["result"].references == 0
-    memory.assert_closed()
-
-
-def test_byte_binders_use_rooted_leases_and_owned_result_transfer(tmp_path):
+def test_byte_binders_use_rooted_operands_and_transfer_result(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
     source = tmp_path / "byte_roots.py"
@@ -301,7 +304,7 @@ def decode(value, order, sign):
     return int.from_bytes(value, byteorder=order, signed=sign)
 ''')
     target = tmp_path / "byte_roots.ll"
-    compile_python(str(source), str(target), backend="self", libpython_mode="off",
+    compile_python(str(source), str(target), backend="self",
                    emit_llvm_only=True, python_library=True)
     text = target.read_text()
     verify_ir_text(text)
@@ -309,85 +312,41 @@ def decode(value, order, sign):
         body = re.search(r"^define[^\n]*@user_byte_roots_" + name + r"\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)[1]
         call = next(line for line in body.splitlines() if "call " in line and "@" + helper + "(" in line)
         assert "extern.argument.current" in call
-        assert body.count("@pcc_gc_foreign_lease_acquire(") == count
-        assert "@pcc_gc_foreign_lease_release(" in body
-        assert "@pcc_gc_take_pinned_slot(" in body
-        assert ".result.root" in body and "extern.pin.prior" in body
+        assert call.count("ptr %extern.argument.current.") == (4 if name == "encode" else 2)
+        returned = call.split(" = ", 1)[0].strip()
+        publication = re.search(r"@pcc_gc_store_root\(ptr (%[\w.]+), ptr " +
+                                re.escape(returned) + r"\)", body)
+        assert publication, call
+        assert "@pcc_gc_take_slot(ptr " + publication[1] + ")" in body
+        assert "@pcc_gc_foreign_lease_acquire(" not in body and "@pcc_gc_foreign_lease_release(" not in body
         assert not re.search(r"@pcc_gc_unpin\(ptr %(?:value|length|order|sign)\)", body)
         assert "strict.nolib.stub" not in body
 
 
-_GC3_SOURCE = r'''
+_COLLECTION_SOURCE = r'''
 import gc
-from pcc.extern import c_abi_export, c_obj, c_int64, extern
-from pcc.unsafe import ptr_to_int, load_i32, store_i32, load_i64, global_addr
-
-@c_abi_export("bytes_gc_address")
-def address(value: c_obj) -> int:
-    return ptr_to_int(value)
-
-@c_abi_export("bytes_gc_flags")
-def flags(value: c_obj) -> int:
-    return load_i32(value, 12)
-
-@c_abi_export("bytes_gc_set_legacy_pin")
-def legacy_pin(value: c_obj, enabled: int) -> None:
-    old = load_i32(value, 12)
-    if enabled:
-        store_i32(value, 12, old | 64)
-    else:
-        store_i32(value, 12, old & ~64)
-
-lease_count_quiescent = extern("pcc_gc_foreign_lease_count_quiescent", (), c_int64)
-
-@c_abi_export("bytes_gc_active_leases")
-def active_leases() -> int:
-    return lease_count_quiescent()
-
 def fresh_order(word):
     return ("@" + word)[1:]
 
 def alias_and_collect(holder):
-    alias = [holder[0]]
-    # Make the legacy alias-unpin condition deterministic. This changes only
-    # the Boolean flag; the counted lease must independently prevent movement.
-    legacy_pin(alias[0], 0)
+    alias = holder[0]
     gc.collect()
-    return address(holder[0])
+    assert alias is holder[0]
+    return id(alias)
 
-def verify_released(holder):
-    # A pinned nursery survivor is promoted in place by GC3. The nursery
-    # allocation flag persists even though YOUNG is cleared, so requiring that
-    # same OLD object to copy on the next collection is not a lease oracle.
-    # Check the actual counted lease ledger, restore the Boolean pin, then
-    # prove that a fresh eligible unleased object still really moves.
-    assert active_leases() == 0, "address lease survived the call"
-    assert flags(holder[0]) & 256, "leased survivor was not promoted in place"
-    assert not (flags(holder[0]) & 128), "old survivor is still young"
-    legacy_pin(holder[0], 0)
-    assert not (flags(holder[0]) & 64), "legacy pin could not be released"
-    gc.collect()
-    assert active_leases() == 0
-    fresh = [fresh_order("big")]
-    assert flags(fresh[0]) & 4096 and flags(fresh[0]) & 128
-    before = address(fresh[0])
-    assert alias_and_collect(fresh) != before, "fresh unleased control did not move"
-
-def moving_width(holder):
-    before = address(holder[0])
-    assert alias_and_collect(holder) != before, "rooted operand did not move"
+def collecting_width(holder):
+    alias_and_collect(holder)
     return 2
 
-def moving_failure(holder):
-    before = address(holder[0])
-    assert alias_and_collect(holder) != before, "error operand did not move"
+def collecting_failure(holder):
+    alias_and_collect(holder)
     raise ValueError("later operand")
 
 class Width:
     def __init__(self, holder):
         self.holder = holder
     def __index__(self):
-        before = address(self.holder[0])
+        before = id(self.holder[0])
         assert alias_and_collect(self.holder) == before
         assert int.from_bytes(b"\x80", byteorder=self.holder[0], signed=True) == -128
         assert alias_and_collect(self.holder) == before
@@ -398,96 +357,82 @@ class Sign:
         self.holder = holder
         self.fail = fail
     def __bool__(self):
-        before = address(self.holder[0])
+        before = id(self.holder[0])
         assert alias_and_collect(self.holder) == before
         if self.fail:
             raise ValueError("truth")
         return True
 
 def main():
-    control = [fresh_order("little")]
-    assert flags(control[0]) & 4096, "control is not nursery-backed"
-    before = address(control[0])
-    assert alias_and_collect(control) != before, "GC3 control did not move"
     for word in ("little", "big"):
         holder = [fresh_order(word)]
         expected = b"\x80\xff" if word == "little" else b"\xff\x80"
-        assert (-128).to_bytes(byteorder=holder[0], length=moving_width(holder), signed=True) == expected
+        assert (-128).to_bytes(byteorder=holder[0], length=collecting_width(holder), signed=True) == expected
         assert holder[0] == word
         holder = [fresh_order(word)]
         try:
-            int.from_bytes(b"\x80", byteorder=holder[0], signed=moving_failure(holder))
+            int.from_bytes(b"\x80", byteorder=holder[0], signed=collecting_failure(holder))
         except ValueError:
             pass
         else:
             raise AssertionError("missing later-operand error")
         assert holder[0] == word
         holder = [fresh_order(word)]
-        legacy_pin(holder[0], 1)
         width = Width(holder)
         sign = Sign(holder)
-        before = address(holder[0])
+        before = id(holder[0])
         expected = b"\x80\xff" if word == "little" else b"\xff\x80"
         assert (-128).to_bytes(length=width, byteorder=holder[0], signed=sign) == expected
-        assert flags(holder[0]) & 64, "prior Boolean pin was lost"
-        assert flags(holder[0]) & 4096, "leased nursery object moved"
-        assert address(holder[0]) == before
-        verify_released(holder)
+        assert id(holder[0]) == before
         holder = [fresh_order(word)]
-        legacy_pin(holder[0], 1)
-        before = address(holder[0])
+        before = id(holder[0])
         try:
             (1).to_bytes(length=1, byteorder=holder[0], signed=Sign(holder, True))
         except ValueError:
             pass
         else:
             raise AssertionError("missing truth error")
-        assert flags(holder[0]) & 64
-        assert address(holder[0]) == before
-        verify_released(holder)
+        assert id(holder[0]) == before
         holder = [fresh_order(word)]
-        legacy_pin(holder[0], 1)
-        before = address(holder[0])
+        before = id(holder[0])
         assert int.from_bytes(memoryview(b"\xff" * 17), byteorder=holder[0], signed=Sign(holder)) == -1
-        assert flags(holder[0]) & 64
-        assert address(holder[0]) == before
-        verify_released(holder)
-    print("byte-gc3-ok")
+        assert id(holder[0]) == before
+    print("byte-collection-ok")
 main()
 '''
 
 
-def test_forced_gc3_program_emits_lease_protected_ir(tmp_path):
+def test_collection_program_emits_owned_byte_conversions(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
-    source = tmp_path / "byte_gc3.py"
-    source.write_text(_GC3_SOURCE)
-    output = tmp_path / "byte_gc3.ll"
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    source = tmp_path / "byte_collection.py"
+    source.write_text(_COLLECTION_SOURCE)
+    output = tmp_path / "byte_collection.ll"
+    compile_python(str(source), str(output), backend="self",
                    emit_llvm_only=True)
     text = output.read_text()
     verify_ir_text(text)
     assert "strict.nolib.stub" not in text
-    assert "@pcc_gc_foreign_lease_acquire(" in text
-    assert "@pcc_gc_foreign_lease_release(" in text
-    assert "@bytes_gc_address(" in text
+    assert "@pcc_gc_take_slot(" in text
+    assert not re.search(r"call[^\n]*@pcc_gc_foreign_lease_", text)
+    assert "@py_int_to_bytes_args(" in text and "@py_int_from_bytes_signed(" in text
 
 
-def test_forced_gc3_movement_and_byte_callback_leases(
+def test_collection_in_byte_operand_evaluation_and_callbacks(
     tmp_path, pcc_diagnostic_runtime_archive, python_program_compiler, monkeypatch,
 ):
     import os
     import subprocess
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    source = tmp_path / "byte_gc3.py"
-    source.write_text(_GC3_SOURCE)
-    output = tmp_path / "byte_gc3"
-    python_program_compiler(str(source), str(output), backend="self", libpython_mode="off",
+    source = tmp_path / "byte_collection.py"
+    source.write_text(_COLLECTION_SOURCE)
+    output = tmp_path / "byte_collection"
+    python_program_compiler(str(source), str(output), backend="self",
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
     result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
-                            env=dict(os.environ, PCC_GC_BACKEND="3", PCC_GC_MINOR_ALLOC_MAX="4096",
+                            env=dict(os.environ,
                                      PATH="", PCC_HOST_PYTHON="/nonexistent/host-python"))
-    (tmp_path / "gc3.stdout").write_text(result.stdout)
-    (tmp_path / "gc3.stderr").write_text(result.stderr)
+    (tmp_path / "collection.stdout").write_text(result.stdout)
+    (tmp_path / "collection.stderr").write_text(result.stderr)
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
-    assert result.stdout == "byte-gc3-ok\n" and result.stderr == ""
+    assert result.stdout == "byte-collection-ok\n" and result.stderr == ""

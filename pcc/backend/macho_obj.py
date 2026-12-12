@@ -77,6 +77,7 @@ class TextSymbol:
     offset: int
     external: bool = True
     private_external: bool = False
+    weak_definition: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +198,33 @@ TEXT_SECTION_FLAGS = (
     | spec.S_ATTR_SOME_INSTRUCTIONS
 )
 DATA_SECTION_FLAGS = spec.S_REGULAR
+
+# __DATA section names that carry a section type, a dyld or linker meaning,
+# or pcc's own metadata: a GNU section("__DATA,name") object may not claim one.
+_RESERVED_DATA_SECTION_NAMES = frozenset({
+    "__bss", "__common", "__mod_init_func", "__mod_term_func", "__thread_data",
+    "__thread_vars", "__thread_bss", "__thread_ptrs", "__thread_init", "__got",
+    "__auth_got", "__auth_ptr", "__la_symbol_ptr", "__nl_symbol_ptr",
+    "__cfstring", "__interpose", "__pcc_stackmaps",
+})
+
+
+def is_user_data_section(segname: str, sectname: str) -> bool:
+    """A GNU section("__DATA,name") for an object: S_REGULAR, as as(1) makes it.
+
+    Linker arrays (upb's __DATA,__la_<name>) rely on ld64 synthesizing
+    section$start$/section$end$ symbols for such a section.
+    """
+    return (
+        segname == "__DATA"
+        and 1 <= len(sectname) <= 16
+        and sectname.isascii()
+        and all(char.isalnum() or char == "_" for char in sectname)
+        and sectname not in _RESERVED_DATA_SECTION_NAMES
+        and not sectname.startswith("__objc_")
+    )
+
+
 CSTRING_SECTION_FLAGS = spec.S_CSTRING_LITERALS
 ZEROFILL_SECTION_FLAGS = spec.S_ZEROFILL
 MOD_INIT_SECTION_FLAGS = spec.S_MOD_INIT_FUNC_POINTERS
@@ -347,6 +375,31 @@ def _align_up(value: int, align_log2: int) -> int:
     return (value + mask) & ~mask
 
 
+def _is_default_empty_text(sec: Section, relocation_count: int) -> bool:
+    # as(1) always writes its default __TEXT,__text section, even for input
+    # with no code.  It is the one content section that may be empty: it
+    # references nothing and defines at most local labels (as(1)'s ltmp0).
+    return (
+        sec.segname == "__TEXT"
+        and sec.sectname == "__text"
+        and not sec.data
+        and all(
+            not symbol.external and not symbol.private_external
+            for symbol in sec.symbols
+        )
+        and relocation_count == 0
+        and not sec.data_in_code
+    )
+
+
+def is_empty_module_object(sections) -> bool:
+    """True for as(1)'s object of an empty module: one empty __TEXT,__text
+    that defines no external symbol."""
+    return len(sections) == 1 and _is_default_empty_text(
+        sections[0], len(sections[0].relocations)
+    )
+
+
 def _validate_section(
     sec: Section, *, relocations=None, relocation_count=None, compact_budget=None,
 ) -> None:
@@ -386,7 +439,7 @@ def _validate_section(
                 f"zerofill section {sec.sectname} cannot contain data-in-code"
             )
     else:
-        if not sec.data:
+        if not sec.data and not _is_default_empty_text(sec, relocation_count):
             raise MachOEmitError(f"empty section {sec.segname},{sec.sectname}")
         if sec.zerofill_size:
             raise MachOEmitError(
@@ -582,11 +635,17 @@ def _validate_section(
     for sym in sec.symbols:
         if not sym.name or not sym.name.isascii():
             raise MachOEmitError(f"bad symbol name {sym.name!r}")
+        if not isinstance(sym.weak_definition, bool):
+            raise MachOEmitError("weak definition flag must be boolean")
+        if sym.weak_definition and (not sym.external or not sec.is_code):
+            raise MachOEmitError("weak definition requires an external code symbol")
         if sym.private_external and not sym.external:
             raise MachOEmitError(
                 f"private-extern symbol {sym.name!r} must also be external"
             )
-        if not 0 <= sym.offset < sec.vm_size:
+        if not 0 <= sym.offset < sec.vm_size and not (
+            sym.offset == 0 and _is_default_empty_text(sec, relocation_count)
+        ):
             raise MachOEmitError(
                 f"symbol {sym.name!r} offset {sym.offset} outside "
                 f"{sec.sectname}"
@@ -977,12 +1036,21 @@ def emit_object(
     # File layout: payloads (aligned), relocation entries, symbols, strings.
     # Zerofill sections take no file space and report offset 0.
     payload_offsets: list[int] = []
-    cursor = spec.MACH_HEADER_64.size + sizeofcmds
-    for sec in sections:
+    section_data_start = spec.MACH_HEADER_64.size + sizeofcmds
+    cursor = section_data_start
+    for index, sec in enumerate(sections):
         if sec.is_zerofill:
             payload_offsets.append(0)
             continue
-        cursor = _align_up(cursor, sec.align_log2)
+        # A section's file offset mirrors its address, as in LLVM's Mach
+        # object writer: offset - fileoff == addr - vmaddr. Aligning the file
+        # cursor on its own put a different gap before an over-aligned
+        # section (a 128-byte global table) than its address got, and the
+        # segment's filesize then exceeded its vmsize, which nm and ld reject
+        # as a malformed object. The data area starts eight-byte aligned (a
+        # 32-byte header and eight-byte load commands), so sections aligned
+        # to eight bytes or less keep the offsets they had.
+        cursor = section_data_start + addrs[index]
         payload_offsets.append(cursor)
         cursor += len(sec.data)
 
@@ -1185,7 +1253,7 @@ def emit_object(
                 | (spec.N_PEXT if sym.private_external else 0)
             ),
             "n_sect": section_index,
-            "n_desc": 0,
+            "n_desc": spec.N_WEAK_DEF if sym.weak_definition else 0,
             "n_value": addrs[section_index - 1] + sym.offset,
         })
         for sym, section_index in defined

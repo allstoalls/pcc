@@ -19,8 +19,11 @@ class RefcountModel:
         self.flags = abi.PY_FLAG_IMMORTAL if immortal else 0
         self.tag, self.backend, self.probe, self.managed = tag, backend, probe, managed
         self.events = []
+        # Collector identity fixes ownership: only GC0 counts references
+        # (pcc_gc_fix_backend / pcc_gc_config_ensure, 8429b667).
         self.globals = {'pcc_gc_refcount_atomic': int(backend == 0 and probe == 0),
                         'pcc_gc_refcount_fast': 0,
+                        'pcc_gc_backend4_no_refcounts': int(backend != 0),
                         'pcc_diagnostics_runtime_log_fast_state': int(logging)}
         self.ns = {n: getattr(abi, n) for n in dir(abi) if n.startswith('PY')}
         self.ns.update({
@@ -33,7 +36,7 @@ class RefcountModel:
             '_gc_backend_fast': lambda: self.event('backend', self.backend),
             '_refcount_provenance_probe_enabled': lambda: self.probe,
             '_ptr_can_have_header': lambda p: self.event('provenance', self.managed),
-            '_note_unmanaged_refcount_op': lambda: self.event('unmanaged', None),
+            '_note_unmanaged_refcount_op': lambda operation: self.event('unmanaged', None),
             'pcc_capi_is_cext_type_tag': lambda tag: self.event('cext', 1),
             'pcc_gc_object_is_known': lambda p: self.event('index', 0),
             'stack_alloc': lambda size: 'prepared',
@@ -97,30 +100,23 @@ def test_mutable_nonterminal_counts_still_use_atomic_updates(operation):
 def test_provenance_mode_rejects_before_any_unmanaged_header_load(operation):
     model = RefcountModel(probe=2, managed=False)
     model.ns[operation]('object')
-    assert model.events == ['backend', 'provenance', 'unmanaged']
+    # The runtime no longer reads the selected collector (item 2 (d)).
+    assert model.events == ['provenance', 'unmanaged']
     assert model.count == 17
-
-
-@pytest.mark.parametrize('operation', ['py_incref', 'py_decref'])
-@pytest.mark.parametrize('backend', [1, 2, 3, 4])
-def test_other_collectors_keep_the_checked_prepare_finish_path(operation, backend):
-    model = RefcountModel(backend=backend)
-    model.ns[operation]('object')
-    assert model.events == ['backend', 'prepare', 'finish']
 
 
 @pytest.mark.parametrize('operation', ['py_incref', 'py_decref'])
 def test_logging_keeps_the_existing_slow_path(operation):
     model = RefcountModel(logging=True)
     model.ns[operation]('object')
-    assert model.events == ['backend']
+    assert model.events == []
 
 
 @pytest.mark.parametrize('operation', ['py_incref', 'py_decref'])
 def test_extension_tags_still_require_their_type_validation(operation):
     model = RefcountModel(tag=abi.PY_TYPE_CEXT_TAG_BASE + 1)
     model.ns[operation]('object')
-    assert model.events == ['backend', 'cext']
+    assert model.events == ['cext']
 
 
 PROBE = r'''
@@ -181,7 +177,7 @@ def test_native_immortals_mutable_counts_and_terminal_lifetimes(tmp_path, pcc_ru
     binary = tmp_path / 'immortal_refs'
     runtime = Path(__file__).resolve().parents[2] / 'pcc/runtime'
     link_c_harness(source, binary, extra_include_dirs=(str(runtime / 'src'),))
-    for backend in range(5):
+    for backend in (0,):
         for probe in (0, 1, 2):
             env = dict(os.environ, PCC_GC_BACKEND=str(backend),
                        PCC_GC_REFCOUNT_PROVENANCE_PROBE=str(probe), PATH='/nonexistent')

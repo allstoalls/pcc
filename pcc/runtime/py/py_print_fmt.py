@@ -1,4 +1,4 @@
-"""pcc-Python port of py_print_fmt.c.
+"""pcc-Python runtime ported from the removed C file py_print_fmt.c.
 
 High-level print formatting for runtime PyObject* values. Native scalar
 float printing is still emitted directly by codegen; this module covers
@@ -13,6 +13,7 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_CONTINUATION, PY_TYPE_VIRTUA
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
+    PY_FLAG_EXC_ARGS_TUPLE,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -81,7 +82,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 # Returns 1 if the unknown-tag object was a CPython PyObject and was
 # rendered via PyObject_Str (libpython mode). Returns 0 in strict
 # no-libpython mode (the hook variable is NULL there) so the caller
-# falls through to ``<object tag=N>``. See py_process.c.
+# falls through to ``<object tag=N>``. Defined in py_format_runtime.py.
 py_format_try_cpy_object_into_fd = extern(
     "py_format_try_cpy_object_into_fd",
     (c_int32, c_ptr, c_int32),
@@ -351,7 +352,16 @@ def _format(o) -> None:
     elif tag == PY_TYPE_NOTIMPLEMENTED:
         _write_lit(cstr("NotImplemented"), 14)
     elif tag == PY_TYPE_NONE:                    # PY_TYPE_NONE
-        _write_lit(cstr("None"), 4)
+        if ptr_eq(o, global_load_ptr("py_None")) != 0:
+            _write_lit(cstr("None"), 4)
+        else:
+            # A C extension type object also carries tag 0.
+            held = _print_buffer_release()
+            type_text = py_obj_str(o)
+            _print_buffer_reacquire(held)
+            if ptr_is_null(type_text) == 0:
+                _format_str(type_text)
+                py_decref(type_text)
     elif tag == PY_TYPE_BOOL:                  # PY_TYPE_BOOL
         if ptr_eq(o, global_load_ptr("py_True")) != 0:
             _write_lit(cstr("True"), 4)
@@ -390,7 +400,8 @@ def _format(o) -> None:
     elif tag == PY_TYPE_VTHREAD_CHANNEL:
         _write_lit(cstr("<vthread channel object>"), 24)
     elif tag == PY_TYPE_EXC:
-        if (load_i32(o, 12) & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD)) != 0:
+        if (load_i32(o, 12) & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD
+                               | PY_FLAG_EXC_ARGS_TUPLE)) != 0:
             held = _print_buffer_release()
             rendered = py_obj_str(o)
             _print_buffer_reacquire(held)

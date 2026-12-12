@@ -198,7 +198,7 @@ def _program(toolchain, directory, fixture_name, gc_backend, *, normalized=False
     if source.suffix == ".c":
         command.extend(["--freestanding-libc", "--cpp-arg=-I" + str(source_root / "pcc/runtime/include")])
     else:
-        command.extend(["--python-libpython", "off", "--ir-scaffold", "on"])
+        command.extend(["--ir-scaffold", "on"])
     command.extend([str(source), "-o", str(executable)])
     _run(command, cwd=directory, environment=environment, label="compile", timeout=180,
          identities=inputs)
@@ -252,14 +252,6 @@ def test_native_threaded_paths_survive_background_collector(path_toolchain, tmp_
     result = _run([str(executable)], cwd=tmp_path, environment=dict(environment, PATH="/nonexistent"),
                   label="execute", timeout=60, identities=identities)
     assert result.stdout == b"threaded-path-collector-ok\n", result.stdout
-
-
-@pytest.mark.parametrize("gc_backend", _GC_BACKENDS, ids=("gc1", "gc4"))
-def test_native_pin_public_abi_flags_and_metric_balance(path_toolchain, tmp_path, gc_backend):
-    executable, environment, identities = _program(path_toolchain, tmp_path, "pin_abi.c", gc_backend)
-    result = _run([str(executable)], cwd=tmp_path, environment=dict(environment, PATH="/nonexistent"),
-                  label="execute", timeout=15, identities=identities)
-    assert result.stdout == b"pin-public-abi-and-metric-ok\n", result.stdout
 
 
 def test_supplied_archive_pin_unique_owner_and_actual_leaf_ir(path_toolchain, tmp_path):

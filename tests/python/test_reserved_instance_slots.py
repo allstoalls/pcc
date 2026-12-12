@@ -44,9 +44,17 @@ def _model(tag, flags):
 def test_reserved_owner_is_in_full_and_bounded_slot_visitors(tag, flags):
     memory, obj, ns = _model(tag, flags)
     calls = []
-    ns["_visit_slot"] = lambda owner, offset, role, visitor, context: calls.append((offset, role))
+
+    # The visitor call itself is the boundary: the slice visits an instance's
+    # slots by a loop of its own, not through _visit_slot.
+    def visit(visitor, slot, role, context):
+        assert slot.block is obj
+        calls.append((slot.offset, role))
+
+    ns["call_void_ptr_i64_ptr"] = visit
     _functions("freestanding_gc_object_slots.py",
-               {"_visit_instance_slots", "_has_no_pointer_slots", "pcc_gc_visit_object_slots_slice"}, ns)
+               {"_visit_slot", "_visit_instance_slots", "_has_no_pointer_slots",
+                "pcc_gc_visit_object_slots_slice"}, ns)
     assert ns["_visit_instance_slots"](obj, object(), None) == 1
     expected = [(abi.PYINSTANCEOBJECT_CLS_OFFSET, 2),
                 (abi.PYINSTANCEOBJECT_FIELDS_OFFSET, 1),
@@ -59,19 +67,3 @@ def test_reserved_owner_is_in_full_and_bounded_slot_visitors(tag, flags):
     assert ns["pcc_gc_visit_object_slots_slice"](obj, 2, 2, object(), None, state) == 1
     assert memory.read(state, 0) == -1
     assert calls == expected
-
-
-@pytest.mark.parametrize("flags", (0, 2, 4, 6))
-@pytest.mark.parametrize("tag", (abi.PY_TYPE_INSTANCE, abi.PY_TYPE_VALUEBOX, abi.PY_TYPE_USER_CLASS_START))
-def test_relocation_extent_requires_the_reserved_owner(tag, flags):
-    memory, obj, ns = _model(tag, flags)
-    ns.update({"_relocate_slot_pairs_clear_destination": lambda *_: None,
-               "_relocate_raw_publish_locked": lambda *_: 1,
-               "_relocate_copy_payload_fail": lambda *_: -1,
-               "_relocate_copy_payload_finish": lambda *_: 1})
-    _functions("freestanding_gc_relocation_payload.py",
-               {"pcc_gc_relocate_copy_payload_prepared_locked"}, ns)
-    invoke = ns["pcc_gc_relocate_copy_payload_prepared_locked"]
-    complete = abi.PYINSTANCEOBJECT_FIELDS_OFFSET + 2 * abi.C_POINTER_SIZE
-    assert invoke(obj, Block(), tag, complete, Block()) == 1
-    assert invoke(obj, Block(), tag, complete - abi.C_POINTER_SIZE, Block()) == -1

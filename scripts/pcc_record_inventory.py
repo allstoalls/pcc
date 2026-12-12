@@ -91,8 +91,52 @@ DATA_PLANE_CLASS_CONTRACT = {
     # One native module emission scope. Borrowed capture/scratch arenas are
     # packed; only explicitly counted residual encoder lines may be retained.
     "self_backend_aarch64_darwin.py:_NativeAArch64Emission": "phase_shell",
+    # One function's physical layout owns the original slot/alloca/reload
+    # coordinates until emission ends and the prepared layout is restored.
+    "self_backend_aarch64_frame.py:PhysicalFrameLayout": "phase_shell",
     # One scope owner for raw records, span roots/cursor and traced symbols.
     "self_backend_aarch64_fragments.py:AArch64EmissionFragments": "native_arena",
+    # Scope-owned opcode/span headers and scalar operand tokens live in two
+    # packed arenas, aligned with the fragment owner's encoded-record IDs.
+    "self_backend_aarch64_semantics.py:AArch64InstructionSemantics": "native_arena",
+    # Pass-local adapters borrow fragments/provenance and retain span handles.
+    # _Pass owns two temporary packed ID columns, closed on every run exit;
+    # instruction/provenance records and returned spans stay fragment-owned.
+    "self_backend_aarch64_typed_pass_context.py:TypedPassContext": "phase_shell",
+    "self_backend_aarch64_typed_peepholes.py:_Pass": "phase_shell",
+    # One carrier per private emission, not a value per span/record. The
+    # grant borrows the old arena and releases it on transfer or revocation.
+    "self_backend_aarch64_typed_peepholes.py:_SpanOwnerTransfer": "phase_shell",
+    # One-shot private boundary permission borrows the fragment scope;
+    # revocation drops the reference. It is not an arena or per-record value.
+    "self_backend_aarch64_typed_peepholes.py:_PeepholeBoundaryRetirement": "phase_shell",
+    # One module-finalization summary owns transient dirty coordinates and
+    # conservative history bits; no per-event object or packed record arena.
+    "self_backend_aarch64_window_mask.py:NecessaryWindowMask": "phase_shell",
+    # Function-lifetime register-allocation liveness helper: borrows the
+    # kernel/block positions and owns lazily constructed transient facts.
+    "self_backend_aarch64_darwin_regalloc.py:_PreciseCallCrossing": "phase_shell",
+    # The x64 MIR is a private function-owned managed record graph, not a
+    # raw valueclass plane. Scalar/value/location and instruction records use
+    # explicit slots; block/function/allocation and emission/frame owners
+    # retain their bounded collections. Only the packed u32 graph arena owns
+    # native integer storage (the host oracle uses bytearray).
+    # Optional x64 per-module observation owners aggregate bounded phase and
+    # row counts. Their ordinary scalar/list diagnostics never own production
+    # rows or publish a projected per-instruction object/packed arena.
+    "self_backend_x86_64_linux.py:_X86FunctionEmitDetail": "phase_shell",
+    "self_backend_x86_64_linux.py:_X86FunctionLineCensus": "phase_shell",
+    "self_backend_x86_mir.py:X86MIRValue": "semantic_record",
+    "self_backend_x86_mir.py:X86MIRInstruction": "semantic_record",
+    "self_backend_x86_mir.py:X86MIRBlock": "phase_shell",
+    "self_backend_x86_mir.py:X86MIRFunction": "phase_shell",
+    "self_backend_x86_mir.py:X86MIRAllocation": "phase_shell",
+    "self_backend_x86_mir.py:_PackedU32": "native_arena",
+    "self_backend_x86_mir.py:MIRAllocationBudgetExceeded": "target_control",
+    "self_backend_x86_mir_emit.py:MIRUnsupported": "target_control",
+    "self_backend_x86_mir_emit.py:Location": "semantic_record",
+    "self_backend_x86_mir_emit.py:Lowerer": "phase_shell",
+    "self_backend_x86_mir_frame.py:X86MIRFrame": "phase_shell",
     "self_backend_module_symbols.py:PreparedModuleSymbols": "phase_shell",
     "self_backend_prepare.py:PreparedSelfBackendModule": "phase_shell",
     # Text legalization owners: one module scope for lines/type/helper tables
@@ -172,6 +216,15 @@ DATA_PLANE_CLASS_CONTRACT = {
     ),
 }
 DIAGNOSTIC_PROJECTION_SITE_CONTRACT: dict[str, tuple[int, str]] = {
+    # Indexed slot projections return before these legacy map refreshes.
+    "self_backend_aarch64_frame.py:_refresh_legacy_slots:SlotInfo": (
+        2,
+        "legacy_or_unsupported",
+    ),
+    "self_backend_aarch64_frame.py:_refresh_legacy_slots:AllocaInfo": (
+        1,
+        "legacy_or_unsupported",
+    ),
     "self_backend_ir.py:CompactParsedInstrArena.__getitem__:CompactParsedInstrView": (
         2,
         "diagnostic_adapter",
@@ -317,6 +370,17 @@ DIAGNOSTIC_PROJECTION_SITE_CONTRACT: dict[str, tuple[int, str]] = {
     "self_backend_stackprep.py:assign_stack_slots.publish_alloca:AllocaInfo": (
         1,
         "legacy_or_unsupported",
+    ),
+    # The opt-in x64 frame remap consumes existing plain projected stack-map
+    # groups. Only changed physical offsets construct a replacement record;
+    # unchanged source identities are retained and packed/custom plans rebuild.
+    "self_backend_x86_mir_frame.py:_remap_location_group:PlannedRootLocation": (
+        1,
+        "diagnostic_adapter",
+    ),
+    "self_backend_x86_mir_frame.py:_remap_reload_group:PlannedManagedReload": (
+        1,
+        "diagnostic_adapter",
     ),
 }
 _DATA_PLANE_CLASSIFICATIONS = frozenset(

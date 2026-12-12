@@ -219,21 +219,11 @@ def test_cycle_collect_finds_simple_cycles(tmp_path):
     assert result.stdout.strip() == "True"
 
 
-@pytest.mark.parametrize(
-    "backend",
-    [
-        BACKEND_TRICOLOR,
-        BACKEND_CONCURRENT,
-        BACKEND_GENERATIONAL,
-        BACKEND_COLORED_RELOCATING,
-    ],
-)
-def test_non_default_backends_collect_list_cycle(tmp_path, backend):
-    """Non-default collectors should reclaim a simple self-referential list."""
+def test_explicit_collection_reclaims_list_cycle(tmp_path):
+    """The fused collector reclaims a simple self-referential list."""
     result = _compile_and_run(tmp_path, f"""
         from pcc.extern import extern, c_int32, c_int64
 
-        pcc_gc_set_backend = extern('pcc_gc_set_backend', (c_int64,), c_int64)
         pcc_gc_collect = extern('pcc_gc_collect', (c_int32,), c_int64)
 
         def make_cycle() -> None:
@@ -241,7 +231,6 @@ def test_non_default_backends_collect_list_cycle(tmp_path, backend):
             xs.append(xs)
 
         def main() -> None:
-            pcc_gc_set_backend({backend})
             make_cycle()
             print(pcc_gc_collect(0) > 0)
 
@@ -252,21 +241,11 @@ def test_non_default_backends_collect_list_cycle(tmp_path, backend):
     assert result.stdout.strip() == "True"
 
 
-@pytest.mark.parametrize(
-    "backend",
-    [
-        BACKEND_TRICOLOR,
-        BACKEND_CONCURRENT,
-        BACKEND_GENERATIONAL,
-        BACKEND_COLORED_RELOCATING,
-    ],
-)
-def test_non_default_backends_collect_cross_type_cycle(tmp_path, backend):
-    """Non-default collectors should reclaim class/list/dict/tuple mixed cycles."""
+def test_explicit_collection_reclaims_cross_type_cycle(tmp_path):
+    """The fused collector reclaims class/list/dict/tuple mixed cycles."""
     result = _compile_and_run(tmp_path, f"""
         from pcc.extern import extern, c_int32, c_int64
 
-        pcc_gc_set_backend = extern('pcc_gc_set_backend', (c_int64,), c_int64)
         pcc_gc_collect = extern('pcc_gc_collect', (c_int32,), c_int64)
 
         class Holder:
@@ -281,7 +260,6 @@ def test_non_default_backends_collect_cross_type_cycle(tmp_path, backend):
             h.tuple = t
 
         def main() -> None:
-            pcc_gc_set_backend({backend})
             make()
             print(pcc_gc_collect(0) > 0)
 

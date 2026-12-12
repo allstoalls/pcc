@@ -151,7 +151,6 @@ def test_compiler_int_arena_self_backend_lowers_native_payload(tmp_path) -> None
         str(arena_source),
         str(llvm_path),
         emit_llvm_only=True,
-        libpython_mode="off",
         ir_scaffold_mode="on",
         backend="self",
         target_triple="arm64-apple-darwin23.6.0",
@@ -172,8 +171,11 @@ def test_compiler_int_arena_self_backend_lowers_native_payload(tmp_path) -> None
     assert "CompilerIntArena_set2_unchecked" in ir_text
     assert "CompilerIntArena_append_zeros" in ir_text
     assert "CompilerIntArena_append4" in ir_text
-    assert "CompilerIntArena_get4_unchecked" in ir_text
-    get4_start = ir_text.index("CompilerIntArena_get4_unchecked")
+    # Frame metadata and the boxed method adapter also name this method.
+    get4_start = ir_text.index(
+        "define external { i64, i64, i64, i64 } "
+        "@user_pcc_backend_self_backend_value_arena_CompilerIntArena_get4_unchecked("
+    )
     get4_end = ir_text.index("\n}", get4_start)
     get4_body = ir_text[get4_start:get4_end]
     assert "py_valuebox_new" not in get4_body

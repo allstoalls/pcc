@@ -286,7 +286,7 @@ def _build_py_ast_static_class_fields():
         "UnaryOp": ("span", "ty", "op", "operand"),
         "Compare": ("span", "ty", "op", "lhs", "rhs"),
         "BoolExpr": ("span", "ty", "op", "left", "right"),
-        "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal"),
+        "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee"),
         "Attr": ("span", "ty", "obj", "name"),
         "Subscript": ("span", "ty", "obj", "idx"),
         "Slice": ("span", "ty", "lo", "hi", "step"),
@@ -326,8 +326,9 @@ def _build_py_ast_static_class_fields():
             "is_async",
             "has_return_annotation",
             "manual_pointer_abi",
+            "source_name",
         ),
-        "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators"),
+        "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators", "source_name"),
         "Stmt": ("span",),
         "Module": ("name", "body", "docstring"),
     }
@@ -684,6 +685,50 @@ def _populate_static_native_exports_1(out):
             (("str",),),
             (_export_arg("name", ("str",)),),
         ),
+        "builtin_name_uses_module_lookup": _function_export(
+            ("bool",),
+            (("dyn",), ("str",)),
+            (_export_arg("host", ("dyn",)), _export_arg("name", ("str",))),
+        ),
+        "module_global_shadows_builtin": _function_export(
+            ("bool",),
+            (("dyn",), ("str",)),
+            (_export_arg("host", ("dyn",)), _export_arg("name", ("str",))),
+        ),
+        "builtin_name_is_rebound": _function_export(
+            ("bool",),
+            (("dyn",), ("str",)),
+            (_export_arg("host", ("dyn",)), _export_arg("name", ("str",))),
+        ),
+        "module_bound_builtin_names": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
+        ),
+        "builtin_call_is_rebound": _function_export(
+            ("bool",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("host", ("dyn",)), _export_arg("call", ("dyn",))),
+        ),
+        "is_builtin_name": _function_export(
+            ("bool",), (("str",),), (_export_arg("name", ("str",)),),
+        ),
+    }
+    # Comprehension and lambda lowering hide a class body's bindings from
+    # the scopes nested in it through these helpers.
+    out["pcc.frontends.python.codegen.class_body_scope"] = {
+        "class_body_hidden_names": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
+        "class_nested_scope_env": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
+        "enter_class_nested_scope": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
+        "leave_class_nested_scope": _function_export(
+            ("none",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("host", ("dyn",)), _export_arg("token", ("dyn",))),
+        ),
     }
     out["pcc.ir.ir"] = {
         "IRBuilder_current_instruction_count": _function_export(
@@ -754,7 +799,7 @@ def _populate_static_native_exports_1(out):
     out["pcc.frontends.python.py_lex"] = {
         "Token": _class_export(
             "Token",
-            ("kind", "text", "line", "col"),
+            ("kind", "text", "line", "col", "raw_text"),
         ),
         "LexError": _class_export("LexError"),
         "Lexer": _class_export(
@@ -815,17 +860,60 @@ def _populate_static_native_exports_2(out):
         "inject_builtin_function_values": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
+        "module_bound_names": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
+        "walrus_target_names": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("node", ("dyn",)),),
+        ),
     }
     out["pcc.frontends.python.class_body_statements"] = {
         "lower_class_body_statements": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",)),
+             _export_arg("in_function", ("dyn",))),
+        ),
+    }
+    out["pcc.frontends.python.private_names"] = {
+        "mangle_class_body": _function_export(
             ("dyn",),
             (("dyn",), ("dyn",)),
             (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",))),
         ),
     }
+    out["pcc.frontends.python.function_annotations"] = {
+        "add_function_annotation_accessors": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("module", ("dyn",)), _export_arg("candidates", ("dyn",))),
+        ),
+    }
     out["pcc.frontends.python.method_decorators"] = {
         "split_general_method_decorators": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
+        "drop_superseded_overloads": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("body", ("dyn",)), _export_arg("overload_names", ("dyn",)),
+             _export_arg("typing_aliases", ("dyn",))),
+        ),
+    }
+    # The opt-in lifter phase timings use the existing stream owner. Match
+    # its ordinary boxed Python-int ABI even in standalone compilation.
+    out["pcc.frontends.python.pipeline_profile"] = {
+        "_stream_timing_enabled": _function_export(("bool",), (), ()),
+        "profile_begin": _function_export(
+            ("int", 64, True), (("dyn",),),
+            (_export_arg("profile"),), box_int_abi=True,
+        ),
+        "profile_end": _function_export(
+            ("none",), (("dyn",), ("str",), ("int", 64, True), ("str",)),
+            (_export_arg("profile"), _export_arg("name", ("str",)),
+             _export_arg("start_ms", ("int", 64, True)),
+             _export_arg("detail", ("str",), has_default=True)),
+            box_int_abi=True,
         ),
     }
     out["pcc.frontends.python.py_lift"] = {
@@ -927,7 +1015,7 @@ def _populate_static_native_exports_8(out):
                 ("_Break", ("line",)),
                 ("_Bytes", ("parts", "line")),
                 ("_Call", ("func", "args", "line")),
-                ("_ClassDef", ("name", "bases", "body", "decorators", "line")),
+                ("_ClassDef", ("name", "bases", "body", "decorators", "line", "type_params")),
                 ("_Comp", ("kind", "elt", "generators", "line")),
                 ("_Compare", ("op", "lhs", "rhs", "line")),
                 ("_ComplexNum", ("text", "line")),
@@ -951,6 +1039,7 @@ def _populate_static_native_exports_8(out):
                         "decorators",
                         "returns",
                         "is_async",
+                        "type_params",
                     ),
                 ),
                 ("_Global", ("names", "line")),
@@ -976,6 +1065,8 @@ def _populate_static_native_exports_8(out):
                 ("_Ternary", ("then_expr", "cond", "else_expr", "line")),
                 ("_Try", ("body", "handlers", "else_body", "finally_body", "line")),
                 ("_Tuple", ("elems", "line")),
+                ("_TypeAlias", ("name", "type_params", "value", "line")),
+                ("_TypeParam", ("name", "kind", "bound", "default_value", "line")),
                 ("_UnaryOp", ("op", "operand", "line")),
                 ("_While", ("cond", "body", "else_body", "line")),
                 ("_With", ("items", "body", "line", "is_async")),
@@ -1041,6 +1132,12 @@ def _populate_static_native_exports_3(out):
     }
     out["pcc.frontends.python.codegen.layer1_mixins"] = {
         "L1CodeGenMixinStack": _class_export("L1CodeGenMixinStack"),
+    }
+    # The third base of L1CodeGen. Without its provider a one-module compile
+    # of layer1.py raises ModuleNotFoundError at this import, as CPython
+    # would without the module, and never reaches the class statement.
+    out["pcc.frontends.python.codegen.debug_info_lowering"] = {
+        "DebugInfoLoweringMixin": _class_export("DebugInfoLoweringMixin"),
     }
     out["pcc.frontends.python.codegen.errors"] = {
         "L1CodegenError": _class_export("L1CodegenError"),
@@ -1125,7 +1222,6 @@ def _populate_static_native_exports_3(out):
                 ("str",),
                 ("dyn",),
                 ("str",),
-                ("str",),
             ),
             (
                 _export_arg("src_paths", ("dyn",)),
@@ -1135,7 +1231,6 @@ def _populate_static_native_exports_3(out):
                 _export_arg("host_python", ("str",)),
                 _export_arg("entry_module", ("str",)),
                 _export_arg("sibling_inits", ("dyn",)),
-                _export_arg("libpython_mode", ("str",)),
                 _export_arg("ir_scaffold_mode", ("str",)),
             ),
         ),
@@ -1186,7 +1281,6 @@ def _populate_static_native_exports_4(out):
                 ("dyn",),
                 ("dyn",),
                 ("dyn",),
-                ("dyn",),
             ),
             (
                 _export_arg("src_path", ("str",)),
@@ -1194,7 +1288,6 @@ def _populate_static_native_exports_4(out):
                 _export_arg("", kind="kw_only"),
                 _export_arg("verbose", ("dyn",), has_default=True),
                 _export_arg("emit_llvm_only", ("dyn",), has_default=True),
-                _export_arg("libpython_mode", ("dyn",), has_default=True),
                 _export_arg("ir_scaffold_mode", ("dyn",), has_default=True),
                 _export_arg("backend", ("dyn",), has_default=True),
                 _export_arg("recursive_stdlib", ("dyn",), has_default=True),
@@ -1505,6 +1598,9 @@ def _populate_static_native_exports_5(out):
         ),
         "PY_AST_FIELD_ORDER_CONTRACT": _str_constant_export(
             "py-ast-field-order"
+        ),
+        "PY_AST_FIELD_CONSTRUCTOR_CONTRACT": _str_constant_export(
+            "py-ast-field-constructor"
         ),
         "L1_CODEGEN_HOST_ATTR_CONTRACT": _str_constant_export(
             "l1-codegen-host-attrs"
@@ -1859,6 +1955,31 @@ def _populate_static_native_exports_7(out):
                     ),
                     "box_int_abi": False,
                 },
+                {
+                    "name": "_reset_generation_module",
+                    "kind": "instance",
+                    "return_ty": ("none",),
+                    "param_types": (("dyn",), ("dyn",), ("bool",), ("bool",)),
+                    "call_sig": (
+                        _export_arg("self"),
+                        _export_arg("module", ("dyn",)),
+                        _export_arg("reuse_initial_ir", ("bool",)),
+                        _export_arg("retain_text", ("bool",)),
+                    ),
+                    "box_int_abi": False,
+                },
+                {
+                    "name": "_emit_module_definitions",
+                    "kind": "instance",
+                    "return_ty": ("none",),
+                    "param_types": (("dyn",), ("bool",), ("bool",)),
+                    "call_sig": (
+                        _export_arg("self"),
+                        _export_arg("debug_codegen", ("bool",)),
+                        _export_arg("worker_timing", ("bool",)),
+                    ),
+                    "box_int_abi": False,
+                },
             ),
         ),
     }
@@ -1993,6 +2114,8 @@ def _populate_owned_optimizer_exports(out):
         ("pcc.ir.optimization.simplifycfg", "simplify_cfg_text", 'Apply a focused local SimplifyCFG subset across all functions.'),
         ("pcc.ir.optimization.foldselect", "fold_two_entry_phi_text", None),
         ("pcc.ir.optimization.instcombine", "instcombine_text", 'Apply local InstCombine-style peepholes; return (new_ir, changed).'),
+        ("pcc.ir.optimization.jump_thread", "jump_thread_text", 'Thread constant-decided branches and merge straight-line blocks.'),
+        ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", 'Outline frame-forcing slow paths of every eligible definition.'),
     ):
         out[owner] = {
             name: _native_function_object_export(
@@ -2000,6 +2123,17 @@ def _populate_owned_optimizer_exports(out):
                 docstring=docstring,
             ),
         }
+
+    # This provider uses the same (text, changed) result, but its positional
+    # argument is named text rather than ir_text. Preserve the real binder.
+    owner = "pcc.frontends.python.fused_protocol_pass"
+    name = "fused_protocol_text"
+    out[owner] = {
+        name: _native_function_object_export(
+            owner, name, changed_text, (text,), (_export_arg("text", text),),
+            docstring="Apply the pass to one module's IR text; returns (text, changed).",
+        ),
+    }
 
     # Defaults are actual lifted literals, not None placeholders or serialized
     # repr strings. The synthetic span carries no provider source location.
@@ -2024,17 +2158,31 @@ def _populate_owned_optimizer_exports(out):
     )
     include_defs["default"] = BoolLit(span=span, ty=BoolType(name="bool"), value=False)
     owner = "pcc.ir.optimization.inline"
+    limit_type = ("int", 64, True)
+    definition_limit = _export_arg(
+        "definition_limit", limit_type, kind="kw_only", has_default=True,
+    )
+    definition_limit["default"] = Name(
+        span=span, ty=DynType(name="dyn"), ident="DEFINITION_LIMIT",
+    )
+    definition_limit["default_native_global"] = {
+        "owning_module": owner, "name": "DEFINITION_LIMIT",
+    }
     out[owner] = {
+        "DEFINITION_LIMIT": {"kind": "constant", "value_kind": "int", "value": 32},
         "inline_module": _native_function_object_export(
-            owner, "inline_module", changed_text, (text, flag, flag),
+            owner, "inline_module", changed_text, (text, flag, flag, limit_type),
             (
                 _export_arg("ir_text", text),
                 _export_arg("", kind="kw_only"),
                 require_inline,
                 include_defs,
+                definition_limit,
             ),
         ),
     }
+    # The provider accepts a Python int, not a fixed-width machine integer.
+    out[owner]["inline_module"]["box_int_abi"] = True
     owner = "pcc.frontends.python.compiled_default_passes"
     out[owner] = {
         "_has_py_cpy_call": _native_function_object_export(
@@ -2050,12 +2198,10 @@ def _populate_owned_optimizer_exports(out):
             (_export_arg("lines", text_list),),
         ),
         "run_compiled_default_tier": _native_function_object_export(
-            owner, "run_compiled_default_tier", text, (text, text_list, flag),
+            owner, "run_compiled_default_tier", text, (text, text_list),
             (
                 _export_arg("ir_text", text),
                 _export_arg("pass_names", text_list),
-                _export_arg("", kind="kw_only"),
-                _export_arg("strict_no_libpython", flag, kind="kw_only"),
             ),
             docstring='Run the exact self-hosted tier, leaving unsupported IR unchanged.',
         ),
@@ -2347,7 +2493,7 @@ def _dataclass_field_names(obj):
         if isinstance(obj, BoolExpr):
             return ("span", "ty", "op", "left", "right")
         if isinstance(obj, Call):
-            return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal")
+            return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
         if isinstance(obj, Attr):
             return ("span", "ty", "obj", "name")
         if isinstance(obj, Subscript):
@@ -2409,6 +2555,7 @@ def _dataclass_field_names(obj):
                 "is_async",
                 "has_return_annotation",
                 "manual_pointer_abi",
+                "source_name",
             )
         if isinstance(obj, ClassDef):
             return (
@@ -2418,6 +2565,7 @@ def _dataclass_field_names(obj):
                 "keywords",
                 "body",
                 "decorators",
+                "source_name",
             )
     if isinstance(obj, Arg):
         return ("name", "annotation", "default", "kind", "has_default")

@@ -11,9 +11,7 @@ SOURCE = """from pcc.extern import extern, c_int64
 import sys
 import gc
 import weakref
-_backend = extern('pcc_gc_backend', (), c_int64)
 _threads = extern('pcc_threads_enabled', (), c_int64)
-assert _backend() == int(sys.argv[1])
 assert _threads() == 1
 references = []
 events = []
@@ -177,7 +175,7 @@ def test_owned_error_real_ir_releases_before_all_root_leaves(tmp_path, monkeypat
     _configure(monkeypatch)
     output=tmp_path/"owned-errors.ll"
     compile_python_multi([str(_source(tmp_path))],str(output),module_names=["owned_errors"],
-                         entry_module="owned_errors",backend="self",libpython_mode="off",
+                         entry_module="owned_errors",backend="self",
                          ir_scaffold_mode=scaffold,emit_llvm_only=True)
     text=output.read_text()
     for name in ("fail_two","fail_branch","fail_alias","fail_borrowed","fail_for"):
@@ -211,23 +209,20 @@ def test_host_emitted_owned_error_lifetimes(tmp_path,monkeypatch,explicit_runtim
     _configure(monkeypatch)
     output=tmp_path/"owned-errors"
     compile_python_multi([str(_source(tmp_path))],str(output),module_names=["owned_errors"],
-                         entry_module="owned_errors",backend="self",libpython_mode="off",
+                         entry_module="owned_errors",backend="self",
                          ir_scaffold_mode=scaffold,runtime_archive=str(explicit_runtime))
-    for backend in (1,4):
-        result=subprocess.run([str(output),str(backend)],cwd=tmp_path,text=True,capture_output=True,
-                              timeout=30,env=dict(os.environ,PCC_GC_BACKEND=str(backend),PATH="/nonexistent"))
-        (tmp_path/('execute-gc'+str(backend)+'.stdout')).write_text(result.stdout)
-        (tmp_path/('execute-gc'+str(backend)+'.stderr')).write_text(result.stderr)
-        assert result.returncode==0 and result.stdout==EXPECTED,(backend,result.stdout,result.stderr)
+    result=subprocess.run([str(output)],cwd=tmp_path,text=True,capture_output=True,
+                          timeout=30,env=dict(os.environ,PATH="/nonexistent"))
+    (tmp_path/("execute.stdout")).write_text(result.stdout)
+    (tmp_path/("execute.stderr")).write_text(result.stderr)
+    assert result.returncode==0 and result.stdout==EXPECTED,(result.stdout,result.stderr)
 
 
 GENERATOR_SOURCE = """from pcc.extern import extern, c_int64
 import sys
 import gc
 import weakref
-_backend = extern('pcc_gc_backend', (), c_int64)
 _threads = extern('pcc_threads_enabled', (), c_int64)
-assert _backend() == int(sys.argv[1])
 assert _threads() == 1
 references = []
 events = []
@@ -273,23 +268,20 @@ def test_source_generator_error_releases_frame_while_generator_lives(tmp_path, m
     source.write_text(GENERATOR_SOURCE)
     binary = tmp_path / "source-generator-error"
     compile_python_multi([str(source)], str(binary), module_names=["source_generator_error"],
-                         entry_module="source_generator_error", backend="self", libpython_mode="off",
+                         entry_module="source_generator_error", backend="self",
                          ir_scaffold_mode=scaffold, runtime_archive=str(explicit_runtime))
-    for backend in (1, 4):
-        result = subprocess.run([str(binary), str(backend)], cwd=tmp_path, text=True, capture_output=True,
-                                timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == "source-generator-error-cleanup-ok\n", (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], cwd=tmp_path, text=True, capture_output=True,
+                            timeout=30, env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("execute.stdout")).write_text(result.stdout)
+    (tmp_path / ("execute.stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == "source-generator-error-cleanup-ok\n", (result.stdout, result.stderr)
 
 
 GENERATOR_PREFIX = """from pcc.extern import extern, c_int64
 import sys
 import gc
 import weakref
-_backend = extern('pcc_gc_backend', (), c_int64)
 _threads = extern('pcc_threads_enabled', (), c_int64)
-assert _backend() == int(sys.argv[1])
 assert _threads() == 1
 references = []
 events = []
@@ -403,14 +395,13 @@ def test_source_generator_terminal_value_owners(tmp_path, monkeypatch, explicit_
     source.write_text(GENERATOR_PREFIX + GENERATOR_TERMINAL_CASES[case])
     binary = tmp_path / "source-generator-terminal"
     compile_python_multi([str(source)], str(binary), module_names=["source_generator_terminal"],
-                         entry_module="source_generator_terminal", backend="self", libpython_mode="off",
+                         entry_module="source_generator_terminal", backend="self",
                          ir_scaffold_mode=scaffold, runtime_archive=str(explicit_runtime))
-    for backend in (1, 4):
-        result = subprocess.run([str(binary), str(backend)], cwd=tmp_path, text=True, capture_output=True,
-                                timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == "source-generator-" + case + "-ok\n", (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], cwd=tmp_path, text=True, capture_output=True,
+                            timeout=30, env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("execute.stdout")).write_text(result.stdout)
+    (tmp_path / ("execute.stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == "source-generator-" + case + "-ok\n", (result.stdout, result.stderr)
 
 
 def test_source_generator_terminal_real_ir_keeps_frame_rooted(tmp_path, monkeypatch):
@@ -420,7 +411,7 @@ def test_source_generator_terminal_real_ir_keeps_frame_rooted(tmp_path, monkeypa
     source.write_text(GENERATOR_PREFIX + GENERATOR_TERMINAL_CASES["return_alias"])
     output = tmp_path / "source-generator-terminal.ll"
     compile_python_multi([str(source)], str(output), module_names=["source_generator_terminal"],
-                         entry_module="source_generator_terminal", backend="self", libpython_mode="off",
+                         entry_module="source_generator_terminal", backend="self",
                          ir_scaffold_mode="on", emit_llvm_only=True)
     text = output.read_text()
     body = re.search(r"^define[^\n]*@user_source_generator_terminal_source_generator__gen_resume\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
@@ -428,7 +419,7 @@ def test_source_generator_terminal_real_ir_keeps_frame_rooted(tmp_path, monkeypa
     body = body.group(1)
     assert "gen.frame.borrowed.slot" in body
     assert "gen.terminal.frame.keeper" in body
-    assert "@pcc_gc_take_pinned_slot" in body
+    assert "@pcc_gc_take_slot" in body
     error = re.search(r"^err.exit:\n(.*?)(?=^[A-Za-z0-9_.]+:|\Z)", body, re.M | re.S)
     assert error is not None
     error = error.group(1)
@@ -502,11 +493,10 @@ main()
     source.write_text(GENERATOR_PREFIX + body)
     binary = tmp_path / "heap-only-generator"
     compile_python_multi([str(source)], str(binary), module_names=["heap_only_generator"],
-                         entry_module="heap_only_generator", backend="self", libpython_mode="off",
+                         entry_module="heap_only_generator", backend="self",
                          ir_scaffold_mode="on", runtime_archive=str(explicit_runtime))
-    for backend in (1, 4):
-        result = subprocess.run([str(binary), str(backend)], cwd=tmp_path, text=True, capture_output=True,
-                                timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == "source-generator-heap-only-" + termination + "-ok\n", (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], cwd=tmp_path, text=True, capture_output=True,
+                            timeout=30, env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("execute.stdout")).write_text(result.stdout)
+    (tmp_path / ("execute.stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == "source-generator-heap-only-" + termination + "-ok\n", (result.stdout, result.stderr)

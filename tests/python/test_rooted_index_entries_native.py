@@ -1,12 +1,4 @@
-"""Prepared threaded index controls; require a centrally matched archive.
-
-The direct slot control forces actual heap-integer movement before worker
-entry on GC3/4. GC0/1/2 still start/join a real runtime thread. It does not
-claim deterministic movement *inside* the compiled entry poll: the model and
-inspected threaded provider IR establish that separate ordering property.
-The Python control exercises callbacks/descriptors with a collector thread;
-its enclosing container/producer paths remain wider qualification boundaries.
-"""
+"""Counted worker index entry and callback owners across collection."""
 import contextlib
 import io
 import os
@@ -14,23 +6,28 @@ import subprocess
 
 import pytest
 
-from test_foreign_address_leases import MOVEMENT_IR
 
 
-INDEX_IR = MOVEMENT_IR + r'''
+INDEX_IR = r'''
+declare void @pcc_gc_frame_enter_lifo(ptr, ptr)
+declare void @pcc_gc_frame_leave_lifo(ptr)
+declare void @pcc_gc_store_root(ptr, ptr)
+declare i64 @pcc_gc_collect(i32)
+declare i64 @pcc_threads_enabled()
+declare i64 @pcc_thread_start(ptr, ptr, ptr)
+declare i64 @pcc_thread_join(ptr, ptr)
+declare void @pcc_thread_safepoint()
+
 @index_map = internal constant i32 2
 @index_text = internal constant [20 x i8] c"4611686018427387941\00"
 @index_phase = internal global i64 0
 @index_status = internal global i64 0
-@index_witness = internal global i64 0
 declare ptr @py_int_from_cstr(ptr, i32)
 declare i64 @py_obj_index_slots(ptr, ptr)
 declare i64 @py_obj_index_i64_slots(ptr)
 declare i64 @py_index_i64_checked_slots(ptr)
 declare i64 @py_err_occurred()
 declare void @pcc_platform_abort()
-declare void @pcc_gc_note_slot_write_barrier(ptr, ptr, ptr)
-declare ptr @pcc_gc_resolve_root_slot_unlocked(ptr, i64)
 
 define void @index_require(i1 %ok) {
 entry:
@@ -53,10 +50,6 @@ await_capture:
   %capture = icmp eq i64 %capture_flag, 2
   br i1 %capture, label %capture_old, label %await_capture
 capture_old:
-  ; Witness is an untraced integer, never a managed operand or dereference.
-  %old = load ptr, ptr %roots
-  %old_bits = ptrtoint ptr %old to i64
-  store atomic i64 %old_bits, ptr @index_witness release, align 8
   store atomic i64 3, ptr @index_phase release, align 8
   br label %await_entry
 await_entry:
@@ -94,7 +87,6 @@ entry:
   store ptr null, ptr %handle
   store ptr null, ptr %joined_value
   call void @pcc_gc_frame_enter_lifo(ptr @index_map, ptr %roots)
-  %backend = call i64 @pcc_gc_backend()
   %threads = call i64 @pcc_threads_enabled()
   %threaded = icmp ne i64 %threads, 0
   call void @index_require(i1 %threaded)
@@ -112,40 +104,13 @@ new_source:
   %fresh = call ptr @py_int_from_cstr(ptr @index_text, i32 10)
   ; Immediate NEW publication, before null check, registration or any poll.
   store ptr %fresh, ptr %source
-  %token = call i64 @pcc_gc_foreign_lease_acquire(ptr %source)
-  %token_ok = icmp sge i64 %token, 0
-  call void @index_require(i1 %token_ok)
-  %current = load ptr, ptr %source
-  call void @pcc_gc_note_slot_write_barrier(ptr null, ptr %source, ptr %current)
-  %released = call i64 @pcc_gc_foreign_lease_release(ptr %source, i64 %token)
-  %release_ok = icmp eq i64 %released, 0
-  call void @index_require(i1 %release_ok)
   store atomic i64 2, ptr @index_phase release, align 8
   br label %await_captured
 await_captured:
   call void @pcc_thread_safepoint()
   %captured_flag = load atomic i64, ptr @index_phase acquire, align 8
   %captured = icmp eq i64 %captured_flag, 3
-  br i1 %captured, label %choose_movement, label %await_captured
-choose_movement:
-  %is3 = icmp eq i64 %backend, 3
-  %is4 = icmp eq i64 %backend, 4
-  %moving = or i1 %is3, %is4
-  br i1 %moving, label %move_source, label %collect_source
-move_source:
-  %old_bits = load atomic i64, ptr @index_witness acquire, align 8
-  %moved = call ptr @lease_try_move(ptr %source, i64 %backend)
-  %moved_bits = ptrtoint ptr %moved to i64
-  %moved_nonnull = icmp ne ptr %moved, null
-  %changed = icmp ne i64 %moved_bits, %old_bits
-  %real_move = and i1 %moved_nonnull, %changed
-  call void @index_require(i1 %real_move)
-  call void @pcc_py_gc_minor_graph_lock()
-  %healed = call ptr @pcc_gc_resolve_root_slot_unlocked(ptr %source, i64 0)
-  %is_healed = icmp eq ptr %healed, %moved
-  call void @index_require(i1 %is_healed)
-  call void @pcc_py_gc_minor_graph_unlock()
-  br label %enter_worker
+  br i1 %captured, label %collect_source, label %await_captured
 collect_source:
   %collection = call i64 @pcc_gc_collect(i32 1)
   br label %enter_worker
@@ -246,20 +211,20 @@ def test_rooted_index_callbacks_reference():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("control", ["direct_slots", "callbacks"])
-def test_rooted_index_native_gc0_to_gc4(tmp_path, monkeypatch, threaded_pcc_runtime_archive, control):
+def test_rooted_index_native(tmp_path, monkeypatch, threaded_pcc_runtime_archive, control):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     source = tmp_path / (control + ".py")
-    link_args = ()
+    object_inputs = ()
     expected = "ROOTED_INDEX_CALLBACKS_OK\n"
     if control == "direct_slots":
         target = host_target_triple()
         helper = tmp_path / "index_slots.o"
         helper.write_bytes(emit_owned_object('target triple = "' + target + '"\n' + INDEX_IR, target))
-        link_args = (str(helper),)
+        object_inputs = (str(helper),)
         source.write_text('''from pcc.extern import extern, c_int64
 probe = extern("test_threaded_index_slots", (), c_int64)
 def main():
@@ -271,16 +236,15 @@ main()
     else:
         source.write_text(PROGRAM)
     output = source.with_suffix("")
-    compile_python(str(source), str(output), backend="self", libpython_mode="off",
+    compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive),
-                   link_args=link_args)
-    for backend in range(5):
-        environment = dict(os.environ, PCC_WITH_THREADS="1", PCC_GC_BACKEND=str(backend),
-                           PCC_GC_MINOR_ALLOC_MAX="4096", PATH="",
-                           PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc")
-        environment.pop("LC_ALL", None)
-        result = subprocess.run([str(output)], env=environment, capture_output=True, text=True, timeout=60)
-        (tmp_path / ("gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, (control, backend, result.returncode, result.stdout, result.stderr)
-        assert result.stdout == expected and result.stderr == ""
+                   object_inputs=object_inputs)
+    environment = dict(os.environ, PCC_WITH_THREADS="1",
+                       PATH="",
+                       PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(output)], env=environment, capture_output=True, text=True, timeout=60)
+    (tmp_path / "native.stdout").write_text(result.stdout)
+    (tmp_path / "native.stderr").write_text(result.stderr)
+    assert result.returncode == 0, (control, result.returncode, result.stdout, result.stderr)
+    assert result.stdout == expected and result.stderr == ""

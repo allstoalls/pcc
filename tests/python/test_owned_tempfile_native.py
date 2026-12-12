@@ -91,9 +91,9 @@ def test_tempdir_first_class_ownership_all_collectors(tmp_path, monkeypatch,
     binary = tmp_path / 'owned_tempdir'
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     python_program_compiler(str(source), str(binary), backend='self',
-        libpython_mode='off', ir_scaffold_mode='on',
+        ir_scaffold_mode='on',
         runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         root = tmp_path / ('backend_' + str(backend))
         root.mkdir()
         result = subprocess.run([str(binary), str(root)], capture_output=True,

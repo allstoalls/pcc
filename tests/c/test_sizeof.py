@@ -201,6 +201,31 @@ class TestSizeof(unittest.TestCase):
         )
         assert ret == 4
 
+    def test_integer_first_subscript_in_sizeof_and_values(self):
+        # E1[E2] is *((E1)+(E2)), so either operand may be the pointer.
+        # upb's UPB_ARRAY_SIZE takes sizeof(0[x]); clang returns 7 here.
+        pcc = CEvaluator()
+        ret = pcc.evaluate(
+            """
+            #include <stddef.h>
+            struct pair { int a; long b; };
+            static struct pair pairs[3];
+            static short shorts[7];
+            #define ARRSIZE(x) ((sizeof(x) / sizeof(0 [x])) / ((size_t)(!(sizeof(x) % sizeof(0 [x])))))
+            int main(){
+                int a[5] = {10, 20, 30, 40, 50};
+                int *p = a;
+                if (ARRSIZE(a) != 5 || ARRSIZE(pairs) != 3 || ARRSIZE(shorts) != 7) return 1;
+                if (sizeof(2[p]) != sizeof(int) || sizeof(1[pairs]) != sizeof(struct pair)) return 2;
+                if (2[a] != 30 || 3[p] != 40 || &1[a] != a + 1) return 3;
+                4[p] = 7;
+                return a[4];
+            }
+            """,
+            llvmdump=True,
+        )
+        assert ret == 7
+
 
 if __name__ == "__main__":
     unittest.main()

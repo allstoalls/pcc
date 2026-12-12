@@ -53,7 +53,7 @@ def test_owned_capture_root_handoffs_consume_each_source_once():
         current_func_def = object()
         _runtime_threads_enabled = True
         builder = Builder()
-        runtime = {"pcc_gc_take_pinned_slot": object()}
+        runtime = {"pcc_gc_take_slot": object()}
 
         def _extern_load_root(self, _root):
             return value
@@ -62,16 +62,13 @@ def test_owned_capture_root_handoffs_consume_each_source_once():
             obj.references -= 1
             assert obj.references > 0
 
-        def _extern_repin_root(self, _root):
-            assert value.references == 1
-
         def _as_gc_ptr(self, slot):
             return slot
 
         def _fresh(self, label):
             return label
 
-    assert ExternScaffoldMixin._extern_take_root(Host(), ([value], True, 0)) is value
+    assert ExternScaffoldMixin._extern_take_root(Host(), ([value], True)) is value
     assert value.references == 1
 
 
@@ -243,9 +240,9 @@ def test_class_cell_shapes_execute_all_collectors(
     source.write_text(PROGRAM)
     output = tmp_path / 'class_cells'
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
-    python_program_compiler(str(source), str(output), backend='self', libpython_mode='off',
+    python_program_compiler(str(source), str(output), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend),
                                          PCC_GC_REFCOUNT_PROVENANCE_PROBE='2', PATH='/nonexistent'))

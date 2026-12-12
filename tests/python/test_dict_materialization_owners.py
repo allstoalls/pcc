@@ -26,6 +26,7 @@ class MaterializeMemory(DictMemory):
             pcc_gc_frame_leave=self.frame_leave,
             pcc_gc_pin=self.pin,
             pcc_gc_take_pinned_slot=self.take,
+            pcc_gc_take_slot=self.take_slot,
             global_addr=lambda name: name,
             py_list_new=self.new_list,
             py_tuple_new=self.new_tuple,
@@ -34,7 +35,7 @@ class MaterializeMemory(DictMemory):
             pcc_gc_root_copy_owned_prepare_locked=self.copy_owned_prepare,
             pcc_gc_store_root_plan_finish=self.copy_finish,
             py_tuple_set_item=self.set_tuple,
-            pcc_tuple_from_owned_roots_lease=self.tuple_from_owned_roots,
+            py_tuple_from_owned_roots=self.tuple_from_owned_roots,
             pcc_gc_store_root=self.store_root,
             # This model is the general slot protocol; the GC0 transaction
             # is test_dict_materialize_gc0_transaction's.
@@ -46,14 +47,19 @@ class MaterializeMemory(DictMemory):
                 if node.targets[0].id.startswith('_DICT_MATERIALIZE_'):
                     self.ns[node.targets[0].id] = ast.literal_eval(node.value)
         selected = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                    and (node.name.startswith('_dict_materialize_') or node.name in ('py_dict_keys','py_dict_values','py_dict_items'))]
+                    and (node.name.startswith('_dict_materialize_') or node.name in ('py_dict_keys','py_dict_values','py_dict_items','_dict_table_lock','_dict_table_unlock','_dict_graph_table_lock','_dict_graph_table_unlock'))]
         for node in selected:
             node.decorator_list = []
         exec(compile(ast.Module(body=selected,type_ignores=[]),str(PORT),'exec'),self.ns)
 
     def read(self, pointer, offset):
         if isinstance(pointer, str):
-            assert pointer == "pcc_gc_read_barrier_enabled" and offset == 0
+            # Container mode reads 0: the graph lock is the dict's only lock
+            # here (test_dict_gc0_locked_get_set covers the table lock). The
+            # debug cache reads 0 (known off): operands' headers are read
+            # directly, as in production.
+            assert pointer in ("pcc_gc_read_barrier_enabled", "pcc_gc_list_container_mode",
+                               "pcc_debug_runtime_enabled_cache") and offset == 0
             return 0
         block, _ = self.location(pointer, offset)
         assert block not in getattr(self, 'retired_tables', ()), 'stale dictionary table'
@@ -97,7 +103,8 @@ class MaterializeMemory(DictMemory):
                 assert value.leases == 0
             pair.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * abi.C_POINTER_SIZE] = value
             self.write(source, 0, None)
-        return self.acquire(output)
+        # py_tuple_from_owned_roots: a status only, no output lease (4c).
+        return 0
 
     def append_list(self, obj, value):
         self.collect('callback')
@@ -189,6 +196,13 @@ class MaterializeMemory(DictMemory):
             assert value.fields[abi.PYOBJECTHEADER_FLAGS_OFFSET] & abi.PY_FLAG_GC_PINNED
             value.fields[abi.PYOBJECTHEADER_FLAGS_OFFSET]=prior
             value.leases-=1
+        self.write(slot,0,None)
+        return value
+
+    def take_slot(self, slot):
+        # pcc_gc_take_slot: transfer the slot's owner; the one collector
+        # pins nothing (item 2 (d)).
+        value=self.read(slot,0)
         self.write(slot,0,None)
         return value
 
@@ -454,6 +468,6 @@ def test_materialization_slot_indices_stay_in_machine_ir(tmp_path):
     )
     assert match is not None
     calls = re.findall(r'\bcall\b[^\n]*@([^ (]+)\(', match.group(0))
-    assert 'pcc_tuple_from_owned_roots_lease' in calls
+    assert 'py_tuple_from_owned_roots' in calls
     assert not any(name.startswith('py_int_') for name in calls), calls
     assert 'pcc_gc_frame_enter_mapped' not in calls

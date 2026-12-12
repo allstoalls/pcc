@@ -163,7 +163,6 @@ def test_original_os_join_body_indexes_and_slices_the_tuple():
     module = infer_module(replace(module, body=(function,)))
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     text = str(codegen.generate(module))
     body = _function(text)
     assert "@py_tuple_getitem(" in body
@@ -249,7 +248,7 @@ def probe(seed: i64) -> i64:
     return seed + value
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   python_library=True, libpython_mode="off", backend="self")
+                   python_library=True, backend="self")
     text = output.read_text()
     body = _function(text, "carrier_c_control")
     assert re.search(r"@carrier_c_control\(i64 %seed, \.\.\.\)", body)

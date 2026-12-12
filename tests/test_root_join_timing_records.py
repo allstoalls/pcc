@@ -73,11 +73,11 @@ def simulation(tmp_path, monkeypatch):
         monotonic_ns=lambda: next(execution_ticks),
     ), raising=False)
 
-    def compile_program(source, output, *, backend, libpython_mode,
+    def compile_program(source, output, *, backend,
                         runtime_archive, ir_scaffold_mode="on", profile=None):
         state.compile_calls.append((source, output))
-        assert (backend, libpython_mode, ir_scaffold_mode, runtime_archive) == (
-            "self", "off", "on", str(archive),
+        assert (backend, ir_scaffold_mode, runtime_archive) == (
+            "self", "on", str(archive),
         )
         state.profile = profile
         if profile is not None:
@@ -96,7 +96,7 @@ def simulation(tmp_path, monkeypatch):
         assert command[0] == str(native_compiler)
         assert env["PCC_NO_AUTO_PCC1"] == "1"
         compile_program(
-            command[-3], command[-1], backend="self", libpython_mode="off",
+            command[-3], command[-1], backend="self",
             runtime_archive=str(archive),
         )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
@@ -145,10 +145,10 @@ def simulation(tmp_path, monkeypatch):
         compiler = python_fixtures.python_program_compiler.__wrapped__(request)
         if state.mode in ("pcc1-routed", "unrecognized-pcc0"):
             # Match the native fixture's strict signature: profile is forbidden.
-            def strict_compiler(source, output, *, backend, libpython_mode,
+            def strict_compiler(source, output, *, backend,
                                 runtime_archive, ir_scaffold_mode="on"):
                 return compile_program(
-                    source, output, backend=backend, libpython_mode=libpython_mode,
+                    source, output, backend=backend,
                     runtime_archive=runtime_archive, ir_scaffold_mode=ir_scaffold_mode,
                 )
 
@@ -187,7 +187,7 @@ def test_host_profile_and_each_existing_execution_are_recorded(simulation, case_
     _assert_timing(record["compile_timing"], start=100, elapsed=60)
     assert len(simulation.compile_calls) == len(simulation.captures) == 1
     assert len(simulation.execution_calls) == 6
-    for index, label in enumerate(("reference", *(f"gc{gc}" for gc in range(5)))):
+    for index, label in enumerate(("reference", *(f"gc{gc}" for gc in (0,)))):
         row = json.loads((simulation.directory / (label + ".json")).read_text())
         _assert_timing(row, start=1000 + index * 20, elapsed=10)
         assert row["returncode"] == 0
@@ -299,7 +299,7 @@ def test_actual_collector_witness_is_still_required(simulation):
 def test_existing_evidence_allowlist_preserves_timing_and_profile(simulation, tmp_path):
     simulation.invoke()
     gate.collect_evidence(tmp_path)
-    for name in ("ownership-regression.json", "reference.json", *(f"gc{gc}.json" for gc in range(5))):
+    for name in ("ownership-regression.json", "reference.json", *(f"gc{gc}.json" for gc in (0,))):
         assert name in gate.RECEIPT_NAMES
         saved = tmp_path / "evidence/root-joins/tests/case" / (name + ".gz")
         assert gzip.decompress(saved.read_bytes()) == (simulation.directory / name).read_bytes()

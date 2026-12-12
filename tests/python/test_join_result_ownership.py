@@ -46,9 +46,9 @@ main()
 '''.replace("SEP", '""' if kind == "str" else ('bytearray(b"")' if kind == "bytearray" else 'b""')).replace(
         "CHUNK", '"x"' if kind == "str" else 'b"x"'))
     binary = tmp_path / "join_owner"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                              env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert run.returncode == 0, (backend, run.stdout, run.stderr)

@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX, module_bound_names
+from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS
+from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
+from pcc.frontends.python.py_ast import Name
+
+# The runtime's lazy iterator kinds (py_iter_adapter_type) by builtin name:
+# the value of each name is its class, and a call makes the iterator.
+ITERATOR_ADAPTER_KINDS = {"map": 0, "filter": 1, "zip": 2, "enumerate": 3, "reversed": 4}
+# Builtin classes the runtime makes on first use (py_iter_adapter_type):
+# the lazy iterators above and range, whose slot is 8.
+BUILTIN_CLASS_KINDS = dict(ITERATOR_ADAPTER_KINDS, range=8)
+
 BUILTIN_EXC_TAG = {
     "BaseException": 0,
     "Exception": 1,
@@ -82,3 +94,123 @@ def builtin_exc_tag_or_missing(name: str) -> int:
     if name in BUILTIN_EXC_TAG:
         return BUILTIN_EXC_TAG[name]
     return -1
+
+
+# The names of the builtins namespace a binding of the program can hide.
+_BUILTIN_NAMES = frozenset(
+    name for name in _PY_BUILTINS_NS if not name.startswith("_")
+)
+
+
+def is_builtin_name(name: str) -> bool:
+    """``name`` names a public object of the builtins namespace."""
+    return name in _BUILTIN_NAMES
+
+
+def module_bound_builtin_names(module) -> frozenset:
+    """The builtins' names that ``module``'s statements bind.
+
+    A ``def``, ``class``, import or assignment at module level, or a
+    ``global`` declaration in a function, binds the module's name.
+    """
+    names: set = set()
+    for name in module_bound_names(module.body):
+        if name in _BUILTIN_NAMES:
+            names.add(name)
+    return frozenset(names)
+
+
+def _module_has_no_builtins(host) -> bool:
+    """Raw ABI modules call their intrinsics by the builtins' names."""
+    return (getattr(host, "_freestanding_module", False)
+            or getattr(host, "_runtime_port_module", False)
+            or getattr(host, "_module_has_c_abi_export", False))
+
+
+def _in_builtin_helper(host) -> bool:
+    """A builtin's own wrapper and helpers call the builtin itself."""
+    current = host.current_func_def
+    return current is not None and current.name.startswith(BUILTIN_HELPER_PREFIX)
+
+
+def module_global_shadows_builtin(host, name: str) -> bool:
+    """A module binding of ``name`` is read through the live namespace.
+
+    CPython reads such a name from the module first and falls back to the
+    builtin of the same name only while the global is unbound. The binding
+    is a module global or a module-level ``def``, ``class`` or import
+    (module_bound_builtin_names); each statement publishes it when it runs.
+    Local storage still has its own UnboundLocalError contract. Raw ABI,
+    foreign and value-payload globals do not publish ordinary module
+    objects.
+    """
+    entry = host._module_globals.get(name)
+    if entry is None and name not in host._module_bound_builtin_names:
+        return False
+    if _in_builtin_helper(host):
+        return False
+    local = host.env.get(name)
+    if local is not None and (entry is None or local[0] is not entry[0]):
+        return False
+    if (_module_has_no_builtins(host)
+            or getattr(host, "_cpy_module_flags", {}).get(name, False)):
+        return False
+    if entry is not None and host._is_valueclass_payload_type(entry[1]):
+        return False
+    return True
+
+
+def builtin_name_uses_module_lookup(host, name: str) -> bool:
+    """A builtin's name that the module binds reads the live binding.
+
+    The builtin is the fallback while the binding is unbound
+    (_emit_owned_module_name_lookup), for a call as for any other read.
+    Module dunders such as ``__name__`` have their own lowering.
+    """
+    return name in _BUILTIN_NAMES and module_global_shadows_builtin(host, name)
+
+
+def builtin_name_is_rebound(host, name: str) -> bool:
+    """A binding of the program, not the builtin, is what ``name`` reads.
+
+    A local binding hides the builtin of the same name for the whole
+    function; a module binding hides it while bound
+    (builtin_name_uses_module_lookup). A call through either is an ordinary
+    call of the bound object, never the builtin's own lowering.
+    """
+    if name not in _BUILTIN_NAMES or _module_has_no_builtins(host):
+        return False
+    if host.env.get(name) is not None and not _in_builtin_helper(host):
+        return True
+    return module_global_shadows_builtin(host, name)
+
+
+def builtin_call_is_rebound(host, call) -> bool:
+    """``call`` calls a binding of the program named like a builtin.
+
+    Such a call is an ordinary call of that binding, never the builtin's own
+    lowering (builtin_name_is_rebound). The compiler's own calls of a
+    builtin (``Call.builtin_callee``) always reach the builtin.
+    """
+    func = call.func
+    return (
+        isinstance(func, Name)
+        and not call.builtin_callee
+        and builtin_name_is_rebound(host, func.ident)
+    )
+
+
+def function_hidden_builtin_names(host, fd) -> frozenset:
+    """The builtins' names a binding hides throughout ``fd``'s body.
+
+    These are its own locals and the module's bindings: the names for which
+    builtin_name_is_rebound holds once the function's locals are bound. A
+    plan made before that reads them from the source.
+    """
+    if _module_has_no_builtins(host):
+        return frozenset()
+    names: set = set(host._module_bound_builtin_names)
+    for name in function_local_bindings(fd):
+        if name in _BUILTIN_NAMES:
+            names.add(name)
+    return frozenset(names)

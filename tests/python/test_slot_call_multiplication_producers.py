@@ -9,6 +9,8 @@ from ir_pointer_aliases import (
     canonical_pointer,
     function_bodies,
     pointer_bitcast_aliases,
+    registered_frame_slot,
+    tagged_word_slot,
 )
 from pcc.frontends.python import (
     type_infer,
@@ -47,9 +49,8 @@ def assert_multiplication_slots(text, count=1):
             pointers = [canonical_pointer(argument.strip().split()[-1], aliases) for argument in call[2].split(',')]
             assert len(pointers) == 3 and len(set(pointers)) == 3, (name, pointers)
             for pointer in pointers:
-                assert re.search(re.escape(pointer) + r' = alloca ptr', body), (name, pointer)
-                registrations = list(re.finditer(r'call void[^\n@]*@pcc_gc_frame_enter(?:_lifo)?\([^\n]*ptr (%[\w.$]+)\)', body[:call.start()]))
-                assert any(canonical_pointer(registration[1], aliases) == pointer for registration in registrations), (name, pointer)
+                assert (registered_frame_slot(body, pointer, aliases, call.start())
+                        or tagged_word_slot(body, pointer)), (name, pointer)
             # The scalar return is checked as status; no raw result phi or
             # pointer store is allowed to pretend that status is an owner.
             assert re.search(r'icmp slt i64 ' + re.escape(call[1]) + r', 0', body[call.end():])

@@ -150,10 +150,22 @@ def test_os_error_family_class_call_rejects_keywords(phase, tag, cls):
     for index, builtin in OS_ERROR_CLASSES:
         names.fields[index * 8] = builtin.__name__
     memory.maps["PY_EXC_BUILTIN_NAMES"] = names
+    # The class call checks each keyword before construction: one str key,
+    # in no keyword-member family.
+    key = memory.make(abi.PY_TYPE_STR)
+
+    def keyword(keys, index):
+        memory.incref(keys[index])
+        return keys[index]
+
     memory.dispatch.update(
         pcc_capi_type_object_is_callable=lambda _cls: 0,
         py_obj_call_context_is_deferred=lambda: 0,
         py_dict_len=lambda _kwargs: 1,
+        py_dict_keys=lambda _kwargs: [key],
+        py_list_len=len,
+        py_list_get=keyword,
+        py_exc_member_family=lambda _cls: 0,
     )
     caller = _Slots(16)
     caller.fields[0] = memory.argument_tuple(())

@@ -259,7 +259,8 @@ def test_pcc_python_exception_slot_is_compiler_owned_tls_and_registered_root():
     )[0]
     assert "pcc_gc_scheduler_root_register_handle" in setter
     assert "pcc_gc_scheduler_root_unregister_handle" in setter
-    assert "pcc_gc_note_slot_write_barrier" in setter
+    # The slot's write barrier went with the tracing collectors (2498f19ff):
+    # the one collector counts references and needs none.
     assert 'global_addr("py_tls_current_exc_storage")' in setter
 
     thread_kernel = (
@@ -288,7 +289,7 @@ def test_raw_pthreads_match_c_oracle_for_exception_tls_isolation(tmp_path: Path)
         archive=implementation_runtime / "libpy_runtime_pcc_py.a",
         expect_registered_tls_roots=True,
     )
-    for backend in range(5):
+    for backend in (0,):
         env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
         oracle_result = subprocess.run(
             [str(oracle)], env=env, capture_output=True, text=True, timeout=30

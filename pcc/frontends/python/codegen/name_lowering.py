@@ -10,12 +10,17 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.builtin_function_values import (
     BUILTIN_HELPER_PREFIX,
     BUILTIN_VALUE_PREFIX,
+    SITE_BUILTIN_NAMES,
+    SYS_EXIT_VALUE,
     builtin_call_needs_wrapper,
     builtin_function_value_name_exists,
     builtin_function_value_names,
 )
-from pcc.frontends.python.py_ast import BoolType, ByteArrayType, BytesType, ClassType, ComplexType, DictType, DynType, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrType, TupleType, Type
+from pcc.frontends.python.py_ast import BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrLit, StrType, TupleType, Type
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_uses_module_lookup
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
+from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -89,6 +94,7 @@ _NATIVE_BUILTIN_CALLABLE_NAMES = frozenset(
         "range",
         "repr",
         "set",
+        "frozenset",
         "str",
         "tuple",
         "type",
@@ -105,6 +111,37 @@ def _is_nested_hoist_collision_name(name: str, direct_hoist: str) -> bool:
 
 
 class NameLoweringMixin:
+    def _emit_module_attr_get(
+        self, module_name: str, attr_name: str, module_name_ptr, attr_name_ptr, name: str = "",
+    ) -> ir.Value:
+        """A NEW reference to ``module_name``'s current binding of ``attr_name``, or NULL.
+
+        A plain identifier reads through a static cell of this compiled
+        module, one per (module, name): py_module_attr_get_site resolves the
+        namespace and the name's key on the first read and reuses them,
+        instead of hashing and comparing both names' bytes at every read.
+        The binding itself is read on every call. Other names (a getattr
+        literal need not be an identifier) take py_module_attr_get, and so
+        do non-ASCII names, which an unquoted IR symbol cannot carry.
+        """
+        if not (attr_name.isascii() and attr_name.isidentifier()
+                and module_name.isascii() and module_name.replace(".", "_").isidentifier()):
+            return self.builder.call(
+                self.runtime["py_module_attr_get"], [module_name_ptr, attr_name_ptr], name=name,
+            )
+        # An identifier has no dot, so the last component names the attribute.
+        symbol = ".pcc.module.attr.site." + module_name + "." + attr_name
+        cell = self.module.globals.get(symbol)
+        if cell is None:
+            # Internal, without an initializer: two zero words.
+            cell = ir.GlobalVariable(self.module, ir.ArrayType(_I64, 2), name=symbol)
+            cell.linkage = "internal"
+        return self.builder.call(
+            self.runtime["py_module_attr_get_site"],
+            [self.builder.bitcast(cell, _CSTR), module_name_ptr, attr_name_ptr],
+            name=name,
+        )
+
     def _emit_owned_namespace_runtime_value(self, runtime_name, arguments, expr=None):
         """Publish a native namespace API's NEW reference before any check."""
         sink = self._slot_call_result_sink(expr) if expr is not None else None
@@ -125,10 +162,12 @@ class NameLoweringMixin:
             }.get(runtime_name)
             span = expr.span if expr is not None else None
             if descriptor_name is not None and "os" in getattr(self, "_sibling_module_inits", ()):
-                value = self.builder.call(
-                    self.runtime["py_module_attr_get"],
-                    [self._pooled_cstr_ptr("os", ".owned.module.os"), self._attr_name_ptr(descriptor_name)],
-                    name=self._fresh("owned.module.member.current"),
+                value = self._emit_module_attr_get(
+                    "os",
+                    descriptor_name,
+                    self._pooled_cstr_ptr("os", ".owned.module.os"),
+                    self._attr_name_ptr(descriptor_name),
+                    self._fresh("owned.module.member.current"),
                 )
                 self._publish_slot_call_owned(output, value, label="owned module member")
                 self._emit_attribute_error_if_null(
@@ -144,6 +183,23 @@ class NameLoweringMixin:
         if sink is not None:
             return self.builder.load(output, name=self._fresh("namespace.value.current"))
         return self._take_slot_call_root(output)
+
+    def _emit_abc_value(self, qualified, expr):
+        """The runtime owns ABC and its metaclass, not an abc provider.
+
+        Abstract decorators are still recognized only in method definitions.
+        """
+        if qualified == "abc.ABC":
+            return self._emit_owned_namespace_runtime_value("py_abc_class", (), expr)
+        if qualified == "abc.ABCMeta":
+            return self._emit_owned_namespace_runtime_value("py_abc_metaclass", (), expr)
+        from pcc.frontends.python.codegen.errors import L1CodegenError
+
+        raise L1CodegenError(
+            "PCC-PY-ABC-VALUE-UNIMPLEMENTED: " + qualified
+            + " has no run-time value; it is supported only as a class statement's"
+            + " method decorator"
+        )
 
     def _emit_owned_builtin_exception_class(self, tag, expr=None):
         """Copy a canonical class from its mapped cache into a real owner."""
@@ -215,7 +271,7 @@ class NameLoweringMixin:
             return False
         return builtin_call_needs_wrapper(name, expr)
 
-    def _emit_builtin_function_value(self, name, wrapper, expr=None):
+    def _emit_builtin_function_value(self, name, wrapper, expr=None, module=None):
         """Publish the process-wide builtin function object for ``name``.
 
         The module's wrapper becomes a candidate function object (cached per
@@ -235,12 +291,28 @@ class NameLoweringMixin:
         self._cpy_operand_cleanup_block = self._try_err_block
         span = expr.span if expr is not None else None
         try:
-            value = self._emit_native_func_value(name, BUILTIN_VALUE_PREFIX + name, wrapper, ())
+            # The wrapper def: __pcc_builtin_value_len, or for another
+            # module's function __pcc_builtin_value_sys_exit.
+            symbol = BUILTIN_VALUE_PREFIX + (name if module is None else module + "_" + name)
+            value = self._emit_native_func_value(name, symbol, wrapper, (), symbol)
             self._publish_slot_call_owned(candidate, value, label="builtin function candidate")
-            self._slot_call_runtime_call(
-                "py_builtin_function_publish", (candidate,), result_slot=output,
-                suffix_args=(self._pooled_cstr_ptr(name, ".builtin.function.name"),), span=span,
-            )
+            if module is None:
+                self._slot_call_runtime_call(
+                    "py_builtin_function_publish", (candidate,), result_slot=output,
+                    suffix_args=(self._pooled_cstr_ptr(name, ".builtin.function.name"),), span=span,
+                )
+            else:
+                # A builtin function of another module (sys.exit): its own
+                # __module__, cached under its qualified name.
+                self._slot_call_runtime_call(
+                    "py_builtin_function_publish_in", (candidate,), result_slot=output,
+                    suffix_args=(
+                        self._pooled_cstr_ptr(module, ".builtin.function.module"),
+                        self._pooled_cstr_ptr(name, ".builtin.function.name"),
+                        self._pooled_cstr_ptr(module + "." + name, ".builtin.function.key"),
+                    ),
+                    span=span,
+                )
             self._release_slot_call_roots((candidate,))
         finally:
             self._try_err_block = previous
@@ -267,205 +339,6 @@ class NameLoweringMixin:
         builder.call(self.runtime["py_raise"], [exc])
         builder.ret(ir.Constant(_CSTR, None))
 
-    def _emit_native_range_callable_value(self) -> ir.Value:
-        """Materialize ``range`` as a native first-class callable.
-
-        Direct ``range(...)`` calls use the static lowering in
-        ``_emit_range_value_call``.  Aliases that escape through a module
-        global need an ordinary ``PyFunc`` object as well; otherwise
-        ``saved_range = range`` is compiler metadata only and importing
-        ``saved_range`` from a sibling observes an uninitialized binding.
-        """
-        name = "range"
-        adapter_name = "__pcc_builtin_callable_range"
-        adapter = self.module.globals.get(adapter_name)
-        if not isinstance(adapter, ir.Function):
-            fnty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-            adapter = ir.Function(self.module, fnty, name=adapter_name)
-            adapter.linkage = "internal"
-            entry_bb = adapter.append_basic_block("entry")
-            builder = ir.IRBuilder(entry_bb)
-            _captures_arg, args_arg = adapter.args
-            argc = builder.call(
-                self.runtime["py_tuple_len"],
-                [args_arg],
-                name="range.argc",
-            )
-            one_bb = adapter.append_basic_block("range.one")
-            two_check_bb = adapter.append_basic_block("range.two_check")
-            two_bb = adapter.append_basic_block("range.two")
-            three_check_bb = adapter.append_basic_block("range.three_check")
-            three_bb = adapter.append_basic_block("range.three")
-            arity_error_bb = adapter.append_basic_block("range.arity_error")
-            setup_bb = adapter.append_basic_block("range.setup")
-
-            is_one = builder.icmp_signed(
-                "==", argc, ir.Constant(_I64, 1), name="range.argc1"
-            )
-            builder.cbranch(is_one, one_bb, two_check_bb)
-
-            builder.position_at_end(two_check_bb)
-            is_two = builder.icmp_signed(
-                "==", argc, ir.Constant(_I64, 2), name="range.argc2"
-            )
-            builder.cbranch(is_two, two_bb, three_check_bb)
-
-            builder.position_at_end(three_check_bb)
-            is_three = builder.icmp_signed(
-                "==", argc, ir.Constant(_I64, 3), name="range.argc3"
-            )
-            builder.cbranch(is_three, three_bb, arity_error_bb)
-
-            builder.position_at_end(arity_error_bb)
-            self._emit_native_builtin_callable_type_error(
-                builder,
-                "range() takes 1 to 3 arguments",
-                name,
-                "arity",
-            )
-
-            builder.position_at_end(one_bb)
-            one_arg = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 0)],
-                name="range.one.arg",
-            )
-            one_stop = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [one_arg],
-                name="range.one.stop",
-            )
-            builder.call(self.runtime["py_decref"], [one_arg])
-            builder.branch(setup_bb)
-
-            builder.position_at_end(two_bb)
-            two_arg0 = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 0)],
-                name="range.two.arg0",
-            )
-            two_arg1 = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 1)],
-                name="range.two.arg1",
-            )
-            two_start = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [two_arg0],
-                name="range.two.start",
-            )
-            two_stop = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [two_arg1],
-                name="range.two.stop",
-            )
-            builder.call(self.runtime["py_decref"], [two_arg0])
-            builder.call(self.runtime["py_decref"], [two_arg1])
-            builder.branch(setup_bb)
-
-            builder.position_at_end(three_bb)
-            three_arg0 = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 0)],
-                name="range.three.arg0",
-            )
-            three_arg1 = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 1)],
-                name="range.three.arg1",
-            )
-            three_arg2 = builder.call(
-                self.runtime["py_tuple_get"],
-                [args_arg, ir.Constant(_I64, 2)],
-                name="range.three.arg2",
-            )
-            three_start = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [three_arg0],
-                name="range.three.start",
-            )
-            three_stop = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [three_arg1],
-                name="range.three.stop",
-            )
-            three_step = builder.call(
-                self.runtime["py_obj_index_i64"],
-                [three_arg2],
-                name="range.three.step",
-            )
-            builder.call(self.runtime["py_decref"], [three_arg0])
-            builder.call(self.runtime["py_decref"], [three_arg1])
-            builder.call(self.runtime["py_decref"], [three_arg2])
-            builder.branch(setup_bb)
-
-            builder.position_at_end(setup_bb)
-            start = builder.phi(_I64, name="range.start")
-            start.add_incoming(ir.Constant(_I64, 0), one_bb)
-            start.add_incoming(two_start, two_bb)
-            start.add_incoming(three_start, three_bb)
-            stop = builder.phi(_I64, name="range.stop")
-            stop.add_incoming(one_stop, one_bb)
-            stop.add_incoming(two_stop, two_bb)
-            stop.add_incoming(three_stop, three_bb)
-            step = builder.phi(_I64, name="range.step")
-            step.add_incoming(ir.Constant(_I64, 1), one_bb)
-            step.add_incoming(ir.Constant(_I64, 1), two_bb)
-            step.add_incoming(three_step, three_bb)
-
-            out = builder.call(
-                self.runtime["py_list_new"],
-                [ir.Constant(_I64, 0)],
-                name="range.list",
-            )
-            idx_slot = builder.alloca(_I64, name="range.idx.addr")
-            builder.store(start, idx_slot)
-            cond_bb = adapter.append_basic_block("range.cond")
-            body_bb = adapter.append_basic_block("range.body")
-            step_bb = adapter.append_basic_block("range.advance")
-            end_bb = adapter.append_basic_block("range.end")
-            builder.branch(cond_bb)
-
-            builder.position_at_end(cond_bb)
-            current = builder.load(idx_slot, name="range.current")
-            step_positive = builder.icmp_signed(
-                ">", step, ir.Constant(_I64, 0), name="range.step.positive"
-            )
-            forward = builder.icmp_signed("<", current, stop, name="range.forward")
-            backward = builder.icmp_signed(">", current, stop, name="range.backward")
-            keep = builder.select(
-                step_positive,
-                forward,
-                backward,
-                name="range.keep",
-            )
-            builder.cbranch(keep, body_bb, end_bb)
-
-            builder.position_at_end(body_bb)
-            item = builder.call(
-                self.runtime["py_int_from_i64"],
-                [current],
-                name="range.item",
-            )
-            builder.call(self.runtime["py_list_append"], [out, item])
-            builder.branch(step_bb)
-
-            builder.position_at_end(step_bb)
-            next_value = builder.add(current, step, name="range.next")
-            builder.store(next_value, idx_slot)
-            builder.branch(cond_bb)
-
-            builder.position_at_end(end_bb)
-            builder.ret(out)
-
-        fn_obj = self.builder.call(
-            self.runtime["py_builtin_function_value"],
-            [adapter, self._attr_name_ptr(name)],
-            name=self._fresh("range.builtin.func"),
-        )
-        self._note_owned_object_value(fn_obj)
-        return fn_obj
-
     def _emit_native_builtin_callable_value(self, name: str, expr=None) -> Optional[ir.Value]:
         builtin_value = self._native_builtin_value_for_name(name)
         canonical_names = {
@@ -484,6 +357,7 @@ class NameLoweringMixin:
             "builtins.object": "object",
             "builtins.range": "range",
             "builtins.set": "set",
+            "builtins.frozenset": "frozenset",
             "builtins.str": "str",
             "builtins.tuple": "tuple",
             "builtins.type": "type",
@@ -501,7 +375,14 @@ class NameLoweringMixin:
         if canonical_name not in _NATIVE_BUILTIN_CALLABLE_NAMES:
             return None
         if canonical_name == "range":
-            return self._emit_native_range_callable_value()
+            # The class range itself (py_iter's range slot).
+            range_cls = self.builder.call(
+                self.runtime["py_iter_adapter_type"],
+                [ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"])],
+                name=self._fresh("range.type.value"),
+            )
+            self._note_owned_object_value(range_cls)
+            return range_cls
         builtin_tags = {
             "staticmethod": PY_TYPE_STATICMETHOD,
             "classmethod": PY_TYPE_CLASSMETHOD,
@@ -513,6 +394,9 @@ class NameLoweringMixin:
             "list": PY_TYPE_LIST,
             "dict": PY_TYPE_DICT,
             "set": PY_TYPE_SET,
+            # frozenset shares the set tag; py_builtin_type_for_tag names
+            # its class -6.
+            "frozenset": -6,
             "tuple": PY_TYPE_TUPLE,
             "bytes": PY_TYPE_BYTES,
             "bytearray": PY_TYPE_BYTEARRAY,
@@ -791,33 +675,13 @@ class NameLoweringMixin:
             return None
         return None
 
-    def _annotation_runtime_name(self, ann: object) -> str:
-        if isinstance(ann, IntType):
-            return "int"
-        if isinstance(ann, FloatType):
-            return "float"
-        if isinstance(ann, BoolType):
-            return "bool"
-        if isinstance(ann, StrType):
-            return "str"
-        if isinstance(ann, NoneType):
-            return "None"
-        if isinstance(ann, ListType):
-            return "list"
-        if isinstance(ann, DictType):
-            return "dict"
-        if isinstance(ann, TupleType):
-            return "tuple"
-        if isinstance(ann, ClassType):
-            return ann.name
-        if isinstance(ann, DynType):
-            return "dyn"
-        if isinstance(ann, Name):
-            return ann.ident
-        return type(ann).__name__
+    def _emit_owned_module_name_lookup(self, expr, builtin_fallback_tag=-1, builtin_fallback=False):
+        """Read a live module binding into a NEW owner, preserving NameError.
 
-    def _emit_owned_module_name_lookup(self, expr):
-        """Read a live module binding into a NEW owner, preserving NameError."""
+        With ``builtin_fallback`` a missing binding reads the builtin of the
+        same name instead (``_emit_builtin_name_value``), as CPython's
+        global lookup does.
+        """
         sink = self._slot_call_result_sink(expr)
         output = sink
         if output is None:
@@ -829,66 +693,205 @@ class NameLoweringMixin:
         self._try_err_block = self._slot_call_cleanup_block(roots, target)
         self._cpy_operand_cleanup_block = self._try_err_block
         try:
-            module_name = self.ast_module.name or "__main__"
-            module_name_ptr = self._ptr_to_cstr(
-                self._cstr_global(
-                    module_name,
-                    self._fresh(".name.module"),
-                )
+            self._emit_module_name_lookup_into(
+                expr, output, builtin_fallback_tag, builtin_fallback,
             )
-            dynamic_value = self.builder.call(
-                self.runtime["py_module_attr_get"],
-                [
-                    module_name_ptr,
-                    self._pooled_cstr_ptr(expr.ident, ".name.dynamic.attr"),
-                ],
-                name=self._fresh(f"name.dynamic.{expr.ident}"),
-            )
-            self._publish_slot_call_owned(output, dynamic_value, label="module name lookup")
-            dynamic_value = self.builder.load(output, name=self._fresh("name.dynamic.current"))
-            missing = self.builder.icmp_signed(
-                "==",
-                dynamic_value,
-                ir.Constant(_CSTR, None),
-                name=self._fresh(f"name.dynamic.{expr.ident}.missing"),
-            )
-            err_bb = self.current_function.append_basic_block(
-                name=self._fresh(f"name.dynamic.{expr.ident}.err")
-            )
-            ok_bb = self.current_function.append_basic_block(
-                name=self._fresh(f"name.dynamic.{expr.ident}.ok")
-            )
-            self.builder.cbranch(missing, err_bb, ok_bb)
-
-            self.builder.position_at_end(err_bb)
-            msg = self._pooled_cstr_ptr(
-                "name '" + expr.ident + "' is not defined",
-                ".name_error",
-            )
-            exc = self.builder.call(
-                self.runtime["py_exc_new"],
-                [ir.Constant(_I64, 10), msg],
-                name=self._fresh("name_error"),
-            )
-            self.builder.call(self.runtime["py_raise"], [exc])
-            frame_exc = self.builder.call(
-                self.runtime["py_current_exception"],
-                [],
-                name=self._fresh("name.frame.exc"),
-            )
-            self._emit_exception_frame(frame_exc, getattr(expr, "span", None))
-            err_target = self._current_try_err_block()
-            if err_target is None:
-                err_target = self._ensure_fn_err_exit()
-            self.builder.branch(err_target)
-
-            self.builder.position_at_end(ok_bb)
             if sink is not None:
                 return self.builder.load(output, name=self._fresh("name.dynamic.current"))
             return self._take_slot_call_root(output)
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_module_name_lookup_into(self, expr, output, builtin_fallback_tag=-1,
+                                      builtin_fallback=False) -> None:
+        """Publish the live module binding of ``expr.ident`` into ``output``.
+
+        This is CPython's global lookup: a missing binding raises NameError,
+        or with a builtin fallback reads the builtin of the same name. The
+        caller owns ``output`` and has installed its cleanup block; the
+        builder ends on the bound path.
+        """
+        module_name = self.ast_module.name or "__main__"
+        module_name_ptr = self._ptr_to_cstr(
+            self._cstr_global(
+                module_name,
+                self._fresh(".name.module"),
+            )
+        )
+        dynamic_value = self._emit_module_attr_get(
+            module_name,
+            expr.ident,
+            module_name_ptr,
+            self._pooled_cstr_ptr(expr.ident, ".name.dynamic.attr"),
+            self._fresh(f"name.dynamic.{expr.ident}"),
+        )
+        self._publish_slot_call_owned(output, dynamic_value, label="module name lookup")
+        dynamic_value = self.builder.load(output, name=self._fresh("name.dynamic.current"))
+        missing = self.builder.icmp_signed(
+            "==",
+            dynamic_value,
+            ir.Constant(_CSTR, None),
+            name=self._fresh(f"name.dynamic.{expr.ident}.missing"),
+        )
+        err_bb = self.current_function.append_basic_block(
+            name=self._fresh(f"name.dynamic.{expr.ident}.err")
+        )
+        ok_bb = self.current_function.append_basic_block(
+            name=self._fresh(f"name.dynamic.{expr.ident}.ok")
+        )
+        self.builder.cbranch(missing, err_bb, ok_bb)
+
+        self.builder.position_at_end(err_bb)
+        if builtin_fallback_tag >= 0 or builtin_fallback:
+            # A failed lookup must preserve its TLS exception. Only a
+            # successful missing/deleted binding falls through to builtin.
+            self._emit_post_call_err_check(expr.span)
+            if not hasattr(self, "_slot_call_result_sinks"):
+                self._slot_call_result_sinks = []
+            self._slot_call_result_sinks.append((expr, output, False))
+            published = False
+            try:
+                if builtin_fallback_tag >= 0:
+                    self._emit_owned_builtin_exception_class(builtin_fallback_tag, expr)
+                    published = True
+                else:
+                    value = self._emit_builtin_name_value(expr)
+                    if value is None and not self._slot_call_result_sinks[-1][2]:
+                        # A builtin function: its first-class value.
+                        value = self._emit_native_builtin_callable_value(expr.ident, expr)
+                    published = self._slot_call_result_sinks[-1][2]
+                    if not published and value is not None:
+                        # A builtin produced as a fresh call result.
+                        self._publish_slot_call_owned(output, value, label="builtin fallback")
+                        published = True
+            finally:
+                self._slot_call_result_sinks.pop()
+            if published:
+                self.builder.branch(ok_bb)
+            else:
+                # No native object stands for this builtin yet: the
+                # unbound case raises where it runs instead of reading
+                # a different object.
+                self._emit_builtin_exception_and_branch(
+                    "NotImplementedError",
+                    "builtin " + repr(expr.ident) + " has no native value",
+                    expr.span,
+                )
+            self.builder.position_at_end(ok_bb)
+            return
+        # The shared raise releases the exception after py_raise retains it.
+        self._emit_builtin_exception_and_branch(
+            "NameError",
+            "name '" + expr.ident + "' is not defined",
+            getattr(expr, "span", None),
+        )
+        self.builder.position_at_end(ok_bb)
+
+    def _name_is_builtin_value(self, name: str) -> bool:
+        """``_emit_builtin_name_value`` gives ``name`` its builtin meaning."""
+        return (name in ("NotImplemented", "super") or name in _BUILTIN_EXC_TAG
+                or name in _CPY_BUILTIN_TYPE_NAMES)
+
+    def _emit_builtin_name_value(self, expr: Name) -> Optional[ir.Value]:
+        """The builtin object a name means when no binding shadows it."""
+        if expr.ident == "NotImplemented":
+            gv = declare_runtime_global(self.module, "py_NotImplemented")
+            sink = self._slot_call_result_sink(expr)
+            if sink is not None:
+                # py_substrate defines this exact global as the immortal
+                # singleton's physical pointer slot. Shadowed Names have
+                # already taken the normal local/global source path.
+                self._slot_call_copy_source(sink, gv, span=expr.span)
+                self._slot_call_note_published(sink)
+                return self.builder.load(sink, name=self._fresh("notimplemented.current"))
+            return self.builder.load(gv, name=self._fresh("notimplemented"))
+        if expr.ident == "super":
+            # ``super`` is also a first-class built-in type object.  The
+            # call-lowering path handles actual ``super(...)`` semantics;
+            # value-position uses (for example copyreg's dispatch table)
+            # need a stable, hashable native identity of their own.
+            return self.builder.call(
+                self.runtime["py_builtin_type_for_tag"],
+                [ir.Constant(_I64, -3)],
+                name=self._fresh("super.type.value"),
+            )
+        if expr.ident == "slice":
+            # The class every slice is an instance of (immortal, made once).
+            return self._emit_owned_namespace_runtime_value("py_slice_type", (), expr)
+        if expr.ident in BUILTIN_CLASS_KINDS:
+            # map, filter, zip, enumerate, reversed (lazy iterator classes)
+            # and range.
+            return self._emit_owned_namespace_runtime_value(
+                "py_iter_adapter_type",
+                (ir.Constant(_I64, BUILTIN_CLASS_KINDS[expr.ident]),), expr,
+            )
+        if expr.ident in _BUILTIN_EXC_TAG:
+            # Exception classes are values too: packages capture them in
+            # defaults (``ValueError=ValueError``), containers, and
+            # aliases.  Reuse the runtime's cached native class object so
+            # these value-position uses stay no-libpython and preserve
+            # identity with exception matching/constructors.
+            return self._emit_owned_builtin_exception_class(_BUILTIN_EXC_TAG[expr.ident], expr)
+        # Built-in type names at value position (``isinstance(x,
+        # int)`` already folds compile-time; this covers the
+        # residual ``obj_type = int`` / ``self.ty = str`` uses).
+        # pcc-native callable values must stay native; real type-object
+        # identity/equality
+        # cases are handled before name lowering by type-tag compare
+        # fast paths.
+        if expr.ident in _CPY_BUILTIN_TYPE_NAMES:
+            native_callable = self._emit_native_builtin_callable_value(expr.ident, expr)
+            if native_callable is not None:
+                return native_callable
+            return self._load_cpython_builtin(expr.ident)
+        if (expr.ident in SITE_BUILTIN_NAMES
+                and self.functions.get(BUILTIN_HELPER_PREFIX + "site") is not None):
+            return self._emit_site_builtin_value(expr)
+        return None
+
+    def _emit_site_builtin_value(self, expr: Name) -> ir.Value:
+        """``exit`` or ``quit``: the Quitter object CPython's site module
+        puts in builtins, read from _sitebuiltins by the injected helper."""
+        span = expr.span
+        dyn = DynType(name="dyn")
+        call = Call(
+            span=span,
+            ty=dyn,
+            func=Name(span=span, ty=dyn, ident=BUILTIN_HELPER_PREFIX + "site"),
+            args=(StrLit(span=span, ty=StrType(name="str"), value=expr.ident),),
+            kwargs=(),
+        )
+        sink = self._slot_call_result_sink(expr)
+        output = sink if sink is not None else self._new_slot_call_root("builtin.site")
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        self._try_err_block = self._slot_call_cleanup_block(() if sink is not None else (output,), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        if not hasattr(self, "_slot_call_result_sinks"):
+            self._slot_call_result_sinks = []
+        self._slot_call_result_sinks.append((call, output, False))
+        try:
+            value = self._emit_expr(call)
+            if not self._slot_call_result_sinks[-1][2]:
+                self._publish_slot_call_owned(output, value, label="site builtin")
+        finally:
+            self._slot_call_result_sinks.pop()
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            self._slot_call_note_published(sink)
+            return self.builder.load(sink, name=self._fresh("site.builtin.current"))
+        return self._take_slot_call_root(output)
+
+    def _emit_sys_exit_value(self, expr=None) -> Optional[ir.Value]:
+        """``sys.exit`` as a value: the one builtin function of module sys
+        whose wrapper the module injected (NEW), or None without one."""
+        wrapper = self.functions.get(SYS_EXIT_VALUE)
+        if wrapper is None:
+            return None
+        return self._emit_builtin_function_value("exit", wrapper, expr, module="sys")
 
     def _emit_ellipsis_literal(self, expr: Name) -> ir.Value:
         # py_substrate owns this exact physical singleton pointer slot. A
@@ -987,68 +990,36 @@ class NameLoweringMixin:
                         imported,
                         name=self._fresh("pcc.ext.__doc__"),
                     )
-                cpy_imported = getattr(self, "_cpy_module_env", {}).get("__doc__")
-                if cpy_imported is not None:
-                    value = self.builder.load(
-                        cpy_imported,
-                        name=self._fresh("cpy.__doc__"),
-                    )
-                    if not hasattr(self, "_cpy_values"):
-                        self._cpy_values = set()
-                    self._cpy_values.add(value)
-                    return value
                 if self.ast_module.docstring is None:
                     return self._emit_none_literal()
                 return self._emit_str_literal(self.ast_module.docstring)
-            if expr.ident == "NotImplemented":
-                gv = declare_runtime_global(self.module, "py_NotImplemented")
-                sink = self._slot_call_result_sink(expr)
-                if sink is not None:
-                    # py_substrate defines this exact global as the immortal
-                    # singleton's physical pointer slot. Shadowed Names have
-                    # already taken the normal local/global source path.
-                    self._slot_call_copy_source(sink, gv, span=expr.span)
-                    self._slot_call_note_published(sink)
-                    return self.builder.load(sink, name=self._fresh("notimplemented.current"))
-                return self.builder.load(gv, name=self._fresh("notimplemented"))
-            if expr.ident == "super":
-                # ``super`` is also a first-class built-in type object.  The
-                # call-lowering path handles actual ``super(...)`` semantics;
-                # value-position uses (for example copyreg's dispatch table)
-                # need a stable, hashable native identity of their own.
-                return self.builder.call(
-                    self.runtime["py_builtin_type_for_tag"],
-                    [ir.Constant(_I64, -3)],
-                    name=self._fresh("super.type.value"),
-                )
             if expr.ident in ("True", "False"):
                 return ir.Constant(_I1, 1 if expr.ident == "True" else 0)
-            if expr.ident in _BUILTIN_EXC_TAG:
-                # Exception classes are values too: packages capture them in
-                # defaults (``ValueError=ValueError``), containers, and
-                # aliases.  Reuse the runtime's cached native class object so
-                # these value-position uses stay no-libpython and preserve
-                # identity with exception matching/constructors.
-                return self._emit_owned_builtin_exception_class(_BUILTIN_EXC_TAG[expr.ident], expr)
-            # Built-in type names at value position (``isinstance(x,
-            # int)`` already folds compile-time; this covers the
-            # residual ``obj_type = int`` / ``self.ty = str`` uses).
-            # pcc-native callable values must stay native under
-            # --python-libpython=off; real type-object identity/equality
-            # cases are handled before name lowering by type-tag compare
-            # fast paths.
-            if expr.ident in _CPY_BUILTIN_TYPE_NAMES:
-                native_callable = self._emit_native_builtin_callable_value(expr.ident, expr)
-                if native_callable is not None:
-                    return native_callable
-                return self._load_cpython_builtin(expr.ident)
+            if builtin_name_uses_module_lookup(self, expr.ident):
+                # The module's own binding comes first; the builtin is read
+                # only while that binding is unbound, as CPython's global
+                # lookup does (``tuple = 1`` then ``tuple`` is 1).
+                return self._emit_owned_module_name_lookup(expr, builtin_fallback=True)
+            builtin = self._emit_builtin_name_value(expr)
+            if builtin is not None:
+                return builtin
             if self._name_returns_native_builtin_callable_value(expr.ident):
                 native_callable = self._emit_native_builtin_callable_value(expr.ident, expr)
                 if native_callable is not None:
                     return native_callable
             builtin_value = self._native_builtin_value_for_name(expr.ident)
+            if builtin_value == "sys.exit":
+                sys_exit = self._emit_sys_exit_value(expr)
+                if sys_exit is not None:
+                    return sys_exit
+            if builtin_value is not None and builtin_value.startswith("abc."):
+                return self._emit_abc_value(builtin_value, expr)
+            if builtin_value in ("typing.Generic", "typing.Protocol", "typing.TypeVar"):
+                return self._emit_typing_runtime_value(builtin_value, expr)
             if builtin_value == "tempfile.TemporaryDirectory":
                 return self._emit_owned_namespace_runtime_value("py_tempdir_type", (), expr)
+            if builtin_value in ("re.error", "re.PatternError"):
+                return self._emit_owned_namespace_runtime_value("py_re_error_type", (), expr)
             if builtin_value in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
                 provider = {"os.fdopen": "py_file_fdopen_function", "os.open": "py_os_open_function",
                             "os.close": "py_os_close_function", "os.mkdir": "py_os_mkdir_function",
@@ -1095,8 +1066,6 @@ class NameLoweringMixin:
                     name=self._fresh(expr.ident),
                 )
                 if self._cpy_module_flags.get(expr.ident, False):
-                    if not hasattr(self, "_cpy_values"):
-                        self._cpy_values = set()
                     self._cpy_values.add(val)
                 return val
             # User class reference at value position — load the class
@@ -1136,24 +1105,23 @@ class NameLoweringMixin:
                 return self._emit_native_module_constant(native_constant)
             if native_ext_gv is not None:
                 return self._emit_owned_module_name_lookup(expr)
-            # Fall back to the module-wide CPython import registry for
-            # ``from os import sep`` / ``import sys`` style bindings.
-            cpy_gv = getattr(self, "_cpy_module_env", {}).get(expr.ident)
-            if cpy_gv is not None:
-                val = self.builder.load(cpy_gv, name=self._fresh(f"cpy.{expr.ident}"))
-                if not hasattr(self, "_cpy_values"):
-                    self._cpy_values = set()
-                self._cpy_values.add(val)
-                return val
             builtin_module = self._native_builtin_module_for_name(expr.ident)
             if builtin_module is not None:
+                if builtin_module in getattr(self, "_sibling_module_inits", ()):
+                    # Builtin dispatch lowers the module's calls, but the
+                    # module itself, passed as a value, is its compiled
+                    # provider's module object.
+                    return self._emit_compiled_module_value(builtin_module, expr.span)
                 return self._emit_cpython_module_value(builtin_module)
             star_val = self._load_from_native_extension_star_imports(expr.ident)
             if star_val is not None:
                 return star_val
-            star_val = self._load_from_cpy_star_imports(expr.ident)
-            if star_val is not None:
-                return star_val
+            if (expr.ident in self.functions
+                    and self._module_def_binds_decorated_value(expr.ident)):
+                # The decorators' result, as the definition bound it.
+                decorated = self._emit_published_function_binding(expr.ident, expr.span)
+                self._note_owned_object_value(decorated)
+                return decorated
             # User FuncDef at value position: wrap the pcc function
             # pointer as a CPython PyCFunction so it can be passed to
             # ``re.sub(pat, <repl>, text)`` / ``am.register(KEY, <fn>)``
@@ -1393,7 +1361,7 @@ class NameLoweringMixin:
             load_name = "pcc_gc_load_ptr"
             if expr.ident in getattr(
                 self, "_current_param_names", set()
-            ) or expr.ident in getattr(self, "_borrowed_gc_rooted_local_names", set()):
+            ) or expr.ident in self._borrowed_gc_rooted_local_names:
                 load_name = "pcc_gc_load_borrowed_ptr"
             val = self.builder.call(
                 self.runtime[load_name],
@@ -1411,7 +1379,7 @@ class NameLoweringMixin:
         # Re-tag as a CPython value when the binding was recorded as
         # one. Without this, downstream coercions see a bare DynType
         # and route through the pcc (non-CPython) unbox path.
-        if getattr(self, "_cpy_env_flags", {}).get(expr.ident, False):
+        if self._cpy_env_flags.get(expr.ident, False):
             # J2': inside a generator, cpy loop targets live in their
             # slot as CpyHandle boxes (frame-safe). Unbox here — every
             # downstream consumer keeps receiving the raw cpy pointer.
@@ -1424,7 +1392,5 @@ class NameLoweringMixin:
                     [val],
                     name=self._fresh(expr.ident + ".cpy.unbox"),
                 )
-            if not hasattr(self, "_cpy_values"):
-                self._cpy_values = set()
             self._cpy_values.add(val)
         return val

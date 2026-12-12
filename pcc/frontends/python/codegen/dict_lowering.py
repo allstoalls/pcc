@@ -118,36 +118,11 @@ def _emit_rooted_dict_method(self, expr):
         self.builder.branch(done_bb)
 
         self.builder.position_at_end(generic_bb)
-        generic_roots = list(roots)
-        callable_root = self._new_slot_call_root(root_label + '.callable')
-        generic_roots.append(callable_root)
-        self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-        self._cpy_operand_cleanup_block = self._try_err_block
         # Python resolves the user method before evaluating its arguments.
-        self._slot_call_runtime_call(
-            'py_obj_getattr', (receiver,), result_slot=callable_root,
-            suffix_args=(self._attr_name_ptr(expr.func.name),), span=expr.span,
-        )
-        current_method = self.builder.load(callable_root, name=self._fresh(root_label + '.method.current'))
-        self._emit_attribute_error_if_null(current_method, expr.func.name, expr.span)
-        args = self._emit_slot_call_args_tuple(expr.args, root_label + '.args')
-        generic_roots.append(args)
-        self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-        self._cpy_operand_cleanup_block = self._try_err_block
-        kwargs = self._emit_slot_call_kwargs_object((), None, expr.span, root_label + '.kwargs', callable_root)
-        generic_roots.append(kwargs)
-        self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-        self._cpy_operand_cleanup_block = self._try_err_block
-        status = self.builder.call(
-            self.runtime['py_obj_call_slots'],
-            [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
-             self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-            name=self._fresh(root_label + '.generic.invoke'),
-        )
-        self._slot_call_note_published(output)
-        self._slot_call_check_status(status, 'dictionary ' + method_name + ' method call', expr.span)
-        self._emit_post_call_err_check(expr.span)
-        self._release_slot_call_roots((callable_root, args, kwargs))
+        self._release_slot_call_roots(self._emit_slot_generic_method_call(
+            receiver, expr.func.name, expr.span, expr.args, (), output, roots, target,
+            root_label, expr.span,
+        ))
         self.builder.branch(done_bb)
 
         self.builder.position_at_end(done_bb)
@@ -228,36 +203,11 @@ class DictLoweringMixin:
             self.builder.branch(done_bb)
 
             self.builder.position_at_end(generic_bb)
-            generic_roots = list(roots)
-            callable_root = self._new_slot_call_root(root_label + '.callable')
-            generic_roots.append(callable_root)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
             # Python resolves the user method before evaluating its arguments.
-            self._slot_call_runtime_call(
-                'py_obj_getattr', (receiver,), result_slot=callable_root,
-                suffix_args=(self._attr_name_ptr(method_name),), span=expr.span,
-            )
-            current_method = self.builder.load(callable_root, name=self._fresh(root_label + '.method.current'))
-            self._emit_attribute_error_if_null(current_method, method_name, expr.span)
-            args = self._emit_slot_call_args_tuple(expr.args, root_label + '.args')
-            generic_roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object((), None, expr.span, root_label + '.kwargs', callable_root)
-            generic_roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(generic_roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime['py_obj_call_slots'],
-                [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh(root_label + '.generic.invoke'),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, method_name + ' method call', expr.span)
-            self._emit_post_call_err_check(expr.span)
-            self._release_slot_call_roots((callable_root, args, kwargs))
+            self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                receiver, method_name, expr.span, expr.args, (), output, roots, target,
+                root_label, expr.span,
+            ))
             self.builder.branch(done_bb)
 
             self.builder.position_at_end(done_bb)
@@ -291,9 +241,10 @@ class DictLoweringMixin:
             return self._emit_dyn_pop_method_with_runtime_guard(expr)
         if not self._expr_looks_cpython(attr.obj):
             # Unsupported builtin shapes can still be valid user methods.
-            # The ordinary callable path preserves their owned result and
-            # evaluates the bound method before any argument or unpacking.
-            return self._emit_slot_call_object(expr, label="dict.method")
+            # The ordinary method call path preserves their owned result and
+            # resolves the method before any argument or unpacking, loading
+            # a plain class function instead of binding it for one call.
+            return self._emit_slot_method_call(expr, "dict.method")
         dict_ty = DictType(
             name="dict",
             key=DynType(name="dyn"),
@@ -445,7 +396,6 @@ class DictLoweringMixin:
             self._emit_post_call_err_check(expr.span)
         finally:
             self._try_err_block = old_err
-        self._gc_pin(result)
         self.builder.call(self.runtime["pcc_gc_store_root"], [self._as_gc_ptr(result_root), result])
         self._release_rooted_pcc_lifetimes(tuple(roots[1:]))
         result = self.builder.call(
@@ -485,7 +435,7 @@ class DictLoweringMixin:
             return _emit_rooted_dict_method(self, expr)
         if recv is None:
             recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             return self._emit_cpy_method_call_src(
                 recv,
                 name,

@@ -68,12 +68,12 @@ def store(tmp_path, monkeypatch):
             "source_sha256": str(index) * 64, "ast_sha256": "a" * 64,
             "ast_size": 5, "passes": ["mem2reg", "simplify"],
         } for index, name in enumerate(["main", "sibling"])],
-        "entry_module": "main", "sibling_inits": ["sibling"], "libpython_mode": "off",
+        "entry_module": "main", "sibling_inits": ["sibling"],
         "ir_scaffold_mode": "native", "worker_prefix": ["python", "-m", "pcc"], "jobs": 1,
         "exports_sha256": "e" * 64, "exports_size": 42,
         "runtime_path": str(tmp_path / "runtime.a"), "runtime_sha256": "f" * 64,
         "worker_schema": "pcc.frontends.python.codegen_worker.v5",
-        "ast_schema": "pcc.frontends.python.py_ast.v1", "export_reader_by_chunk": ["full_graph"],
+        "ast_schema": checkpoint.AST_SCHEMA, "export_reader_by_chunk": ["full_graph"],
     }
     graph_digest = checkpoint.prepare_graph(str(root), build, graph)
     original = tmp_path / "new.direct.pco"
@@ -542,6 +542,7 @@ def test_worker_releases_frontend_object_and_ir_buffers_before_checkpoint_read(
     class Node:
         def __init__(self, index, kind):
             self.index = index
+            self.body = []
             references[index, kind] = weakref.ref(self)
 
         def __str__(self):
@@ -567,6 +568,9 @@ def test_worker_releases_frontend_object_and_ir_buffers_before_checkpoint_read(
             self._direct_indexed_module = Node(index, "capture")
 
         def generate(self, _typed):
+            return self.module
+
+        def _generate_initial_module(self):
             return self.module
 
     class EmittedBytes(bytes):
@@ -632,7 +636,7 @@ def test_worker_releases_frontend_object_and_ir_buffers_before_checkpoint_read(
         "result_path": str(artifacts / "result.tsv"), "job_kind": "codegen",
         "src_paths": [source["source_path"] for source in graph["sources"]],
         "module_names": graph["module_names"], "entry_module": graph["entry_module"],
-        "sibling_inits": graph["sibling_inits"], "libpython_mode": "off",
+        "sibling_inits": graph["sibling_inits"],
         "ir_scaffold_mode": graph["ir_scaffold_mode"], "verbose": False,
         "assigned_indices": [0, 1], "ir_dir": str(artifacts),
         "exports_path": str(artifacts / "exports.json"), "ast_dir": str(artifacts / "ast"),
@@ -711,3 +715,87 @@ class _StreamedTextStub:
 
     def encode_object(self, _phase_timing=None):
         return self.encode(self.assembly, "x86_64-unknown-linux-gnu")
+
+
+def test_batch_restore_validates_full_identity_only_at_batch_boundaries(store, monkeypatch):
+    root, build, graph_digest, graph, record, artifacts = store
+    published = _publish(store, 0)
+    counts = {"build": 0, "graph": 0}
+    actual_build = checkpoint._build
+    actual_graph = checkpoint._graph
+
+    def observed_build(*args):
+        counts["build"] += 1
+        return actual_build(*args)
+
+    def observed_graph(*args):
+        counts["graph"] += 1
+        return actual_graph(*args)
+
+    monkeypatch.setattr(checkpoint, "_build", observed_build)
+    monkeypatch.setattr(checkpoint, "_graph", observed_graph)
+    masks = checkpoint.load_module_masks(
+        str(root), build, graph_digest, graph["module_names"],
+        graph["original_chunks"], str(artifacts),
+    )
+    assert masks == [[0]]
+    assert counts == {"build": 2, "graph": 2}
+    restored = artifacts / "module_0.direct.pco"
+    assert restored.read_bytes() == open(record["artifact_path"], "rb").read()
+    assert not (artifacts / "module_1.direct.pco").exists()
+
+
+def test_batch_cold_masks_fail_closed_on_changed_assignment(store):
+    root, build, graph_digest, graph, _, artifacts = store
+    with pytest.raises(checkpoint.CheckpointError, match="assignments"):
+        checkpoint.load_module_masks(
+            str(root), build, graph_digest, graph["module_names"],
+            [[0], [1]], str(artifacts),
+        )
+    assert checkpoint.load_module_masks(
+        str(root), build, graph_digest, graph["module_names"],
+        graph["original_chunks"], str(artifacts),
+    ) == [[]]
+
+
+def test_batch_restore_checks_graph_again_before_admission(store, monkeypatch):
+    root, build, graph_digest, graph, _, artifacts = store
+    _publish(store)
+    actual = checkpoint._module
+    def mutate_after_read(*args):
+        result = actual(*args)
+        path = root / "graph.json"
+        value = json.loads(path.read_text())
+        value["payload"]["jobs"] += 1
+        _json(path, value)
+        return result
+    monkeypatch.setattr(checkpoint, "_module", mutate_after_read)
+    with pytest.raises(checkpoint.CheckpointError, match="graph identity"):
+        checkpoint.load_module_masks(
+            str(root), build, graph_digest, graph["module_names"],
+            graph["original_chunks"], str(artifacts),
+        )
+
+
+def test_checkpoint_ascii_fast_quote_is_canonical_for_all_boundaries():
+    import json
+    from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
+    values = ["", "a"*64, "path with spaces/abc.py", "abc\\def", 'a"b',
+              "汉字", "é", "\U0001f680", "\ud800", "\udfff", "\u007f"]
+    values.extend(chr(i) for i in range(128))
+    values.extend("before"+chr(i)+"after" for i in range(128))
+    for value in values:
+        assert checkpoint._quote(value) == json.dumps(value, ensure_ascii=True)
+    payload = {"a": values, "b": {"digest": "a"*64, "path": "foo/bar", "empty": ""}}
+    expected=json.dumps(payload,ensure_ascii=True,sort_keys=True,separators=(",",":"))
+    assert checkpoint._canonical_json(payload) == expected
+
+
+def test_checkpoint_quote_does_not_change_subclass_iterator_contract():
+    from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
+    class Custom(str):
+        def isascii(self):
+            raise AssertionError("must not dispatch to subclass predicate")
+        def __iter__(self):
+            return iter("override")
+    assert checkpoint._quote(Custom("underlying")) == '"override"'

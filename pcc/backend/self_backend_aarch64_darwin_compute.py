@@ -10,6 +10,7 @@ from .self_backend_aarch64_darwin_abi import (
 from .self_backend_aarch64_darwin_addr import (
     emit_gep_offset,
     emit_gep_offset_indexed,
+    gep_constant_byte_offset_indexed,
 )
 from .self_backend_aarch64_darwin_calls import (
     emit_call_instruction,
@@ -26,6 +27,8 @@ from .self_backend_aarch64_darwin_materialize import (
     store_large_aggregate_literal_to_address,
 )
 from .self_backend_aarch64_darwin_mem import (
+    emitted_scalar_register_line,
+    emitted_scalar_immediate_line,
     emitted_addsub_immediate_line,
     emitted_compare_immediate_line,
     emitted_compare_register_line,
@@ -46,7 +49,12 @@ from .self_backend_aarch64_darwin_ops import (
     sign_extend_int_reg_indexed,
 )
 from .self_backend_aarch64_darwin_regs import emit_add_offset, emit_const_to_reg
+from .self_backend_aarch64_darwin_memory import (
+    adjacent_gep_register_address,
+    adjacent_index_shift,
+)
 from .self_backend_aarch64_darwin_regalloc import (
+    defined_by_narrow_load,
     aarch64_cmpxchg_scalar_projection,
     aarch64_zero_test_operand,
     zero_byte_gep_base,
@@ -55,6 +63,7 @@ from .self_backend_aarch64_darwin_regalloc import (
     callee_saved_registers_enabled,
     commit_allocated_scalar_result,
     commit_allocated_scalar_result_indexed,
+    frame_slot_sp_offset,
 )
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_address,
@@ -89,6 +98,8 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ICMP,
     PARSED_INSTRUCTION_KIND_INSERTELEMENT,
     PARSED_INSTRUCTION_KIND_INSERTVALUE,
+    PARSED_INSTRUCTION_KIND_LOAD,
+    PARSED_INSTRUCTION_KIND_LOAD_ATOMIC,
     PARSED_INSTRUCTION_KIND_SELECT,
     PARSED_INSTRUCTION_KIND_SHUFFLEVECTOR,
     PARSED_INSTRUCTION_KIND_VA_ARG,
@@ -145,13 +156,194 @@ def _binop_immediate_line(
             _logical_imm(constant, width == 64)
         except EncodeError:
             return ""
-        return "  and " + result + ", " + lhs + ", #" + str(constant)
+        return emitted_scalar_immediate_line("and", result, lhs, constant)
     if op == "shl" or op == "lshr" or op == "ashr":
         if constant < 0 or constant >= width:
             return ""
         mnemonic = "lsl" if op == "shl" else ("lsr" if op == "lshr" else "asr")
-        return "  " + mnemonic + " " + result + ", " + lhs + ", #" + str(constant)
+        return emitted_scalar_immediate_line(mnemonic, result, lhs, constant)
     return ""
+
+
+def _x_register(number: int) -> str:
+    # A typed int parameter: a standalone --python-library compile treats
+    # this package's imports as CPython, and str() of such a call result in
+    # the large emitters cannot publish into its output slot.
+    return "x" + str(number)
+
+
+def adjacent_shift_operand(
+    func: ParsedFunction,
+    kernel: IndexedFunctionKernel | None,
+    block_id: int,
+    position: int,
+) -> CompilerInt4:
+    """Return (shift value, source ref, shift kind, amount), or first=-1.
+
+    ``%s = shl/lshr/ashr iN %y, C`` (N 32 or 64, 0 < C < N) whose only use
+    is the directly following ``add``/``sub``/``and``/``or``/``xor`` of the
+    same type, as that operation's second source (``sub``: its subtrahend),
+    is selected as the shifted-register form; kind 0/1/2 is lsl/lsr/asr. The
+    other operand must be a value. A consumer fused into ``madd`` or into a
+    ``tst`` reads the shift itself and keeps it. The shift and its consumer
+    both query this, so the decision depends only on the kernel and the
+    function's fusion plans.
+    """
+    missing = CompilerInt4(-1, -1, 0, 0)
+    if kernel is None or block_id < 0 or position < 0:
+        return missing
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    if position + 1 >= block.second:
+        return missing
+    producer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + position)
+    consumer: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + position + 1)
+    if producer.first != PARSED_INSTRUCTION_KIND_BINOP or consumer.first != PARSED_INSTRUCTION_KIND_BINOP:
+        return missing
+    shift: CompilerInt4 = kernel.instruction_record(producer.second)
+    shift_op = kernel.call_texts[shift.first]
+    if shift_op == "shl":
+        kind = 0
+    elif shift_op == "lshr":
+        kind = 1
+    elif shift_op == "ashr":
+        kind = 2
+    else:
+        return missing
+    header: CompilerInt4 = kernel.type_header(shift.second)
+    if header.first != TYPE_KIND_INT or (header.second != 32 and header.second != 64):
+        return missing
+    if shift.third < 0 or shift.fourth >= 0:
+        return missing
+    amount_text = kernel.call_texts[-shift.fourth - 1]
+    if len(amount_text) > 2:
+        return missing
+    amount = const_int_from_value(amount_text)
+    if amount is None or amount <= 0 or amount >= header.second:
+        return missing
+    definition: CompilerInt4 = kernel.instruction_fact_by_id(block.first + position)
+    if definition.first < 0 or kernel.last_use(block_id, definition.first) != position + 1:
+        return missing
+    use: CompilerInt4 = kernel.instruction_record(consumer.second)
+    use_op = kernel.call_texts[use.first]
+    if use_op not in ("add", "sub", "and", "or", "xor") or use.second != shift.second:
+        return missing
+    if use.fourth == definition.first:
+        other = use.third
+    elif use.third == definition.first and use_op != "sub":
+        other = use.fourth
+    else:
+        return missing
+    if other < 0 or other == definition.first:
+        return missing
+    result: CompilerInt4 = kernel.instruction_fact_by_id(block.first + position + 1)
+    if result.first < 0 or result.first in func.aarch64_folded_test_ands:
+        return missing
+    if aarch64_madd_fusion_for_result(func, kernel.value_name(result.first)) is not None:
+        return missing
+    return CompilerInt4(definition.first, shift.third, kind, amount)
+
+
+def _gep_add_shifted_index(
+    kernel: IndexedFunctionKernel | None, block_id: int, gep_position: int,
+) -> CompilerInt4:
+    """(source ref, total shift, 0, 0) when the GEP at ``gep_position`` is
+    emitted as ``add result, base, source, lsl #total``, or first=-1.
+
+    Its single index is ``shl i64 %source, k`` used only there
+    (``adjacent_index_shift``), the GEP is not selected into its access, the
+    element is 1, 2, 4, 8 or 16 bytes and ``%source`` has a register. Both
+    the GEP and the shift query this.
+    """
+    missing = CompilerInt4(-1, 0, 0, 0)
+    if kernel is None or block_id < 0 or gep_position < 1:
+        return missing
+    scaled: CompilerInt4 = adjacent_index_shift(kernel, block_id, gep_position)
+    if scaled.first < 0:
+        return missing
+    register_address: CompilerInt4 = adjacent_gep_register_address(kernel, block_id, gep_position)
+    if register_address.third >= 0:
+        return missing
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    metadata: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + gep_position)
+    header: CompilerInt4 = kernel.gep_header(metadata.second)
+    element_span: CompilerInt4 = kernel.type_span(header.first)
+    element_size = element_span.third
+    element_shift = -1
+    if element_size == 1:
+        element_shift = 0
+    elif element_size == 2:
+        element_shift = 1
+    elif element_size == 4:
+        element_shift = 2
+    elif element_size == 8:
+        element_shift = 3
+    elif element_size == 16:
+        element_shift = 4
+    if element_shift < 0 or scaled.third + element_shift > 63:
+        return missing
+    index: CompilerInt2 = kernel.gep_index(header.fourth)
+    if allocated_scalar_register_indexed(kernel, scaled.second, index.first) < 0:
+        return missing
+    return CompilerInt4(scaled.second, scaled.third + element_shift, 0, 0)
+
+
+def _shift_folded_into_gep(kernel: IndexedFunctionKernel | None, block_id: int, position: int) -> bool:
+    """Whether the ``shl`` at ``position`` is selected into the next GEP's address."""
+    if kernel is None or block_id < 0 or position < 0:
+        return False
+    scaled: CompilerInt4 = adjacent_index_shift(kernel, block_id, position + 1)
+    if scaled.first < 0:
+        return False
+    register_address: CompilerInt4 = adjacent_gep_register_address(kernel, block_id, position + 1)
+    if register_address.third >= 0:
+        return register_address.third == scaled.second
+    shifted_index: CompilerInt4 = _gep_add_shifted_index(kernel, block_id, position + 1)
+    return shifted_index.first >= 0
+
+
+def _emit_shifted_operand_binop(
+    func: ParsedFunction,
+    kernel: IndexedFunctionKernel,
+    op: str,
+    record: CompilerInt4,
+    folded: CompilerInt4,
+    dest_id: int,
+    type_id: int,
+    module_symbols: PreparedModuleSymbols,
+) -> list[str]:
+    """``op result, other, source, <kind> #amount`` for a folded shift."""
+    other = record.fourth if record.third == folded.first else record.third
+    lines: list[str] = []
+    other_register = allocated_scalar_register_indexed(kernel, other, type_id)
+    if other_register < 0:
+        other_register = 9
+        lines.extend(materialize_scalar_value_indexed(
+            func, kernel, kernel.value_name(other), type_id, 9, module_symbols, value_id=other,
+        ))
+    source_register = allocated_scalar_register_indexed(kernel, folded.second, type_id)
+    if source_register < 0:
+        source_register = 10
+        lines.extend(materialize_scalar_value_indexed(
+            func, kernel, kernel.value_name(folded.second), type_id, 10, module_symbols,
+            value_id=folded.second,
+        ))
+    result_register = allocated_scalar_register_indexed(kernel, dest_id, type_id)
+    if result_register < 0:
+        result_register = 11
+    result = reg_name_indexed(kernel, type_id, result_register)
+    mnemonic = op
+    if op == "or":
+        mnemonic = "orr"
+    elif op == "xor":
+        mnemonic = "eor"
+    lines.append(emitted_scalar_register_line(
+        mnemonic, result,
+        reg_name_indexed(kernel, type_id, other_register),
+        reg_name_indexed(kernel, type_id, source_register),
+        shift=folded.fourth, shift_kind=folded.third,
+    ))
+    lines.extend(_commit_or_spill_scalar_result_indexed(func, kernel, dest_id, type_id, result))
+    return lines
 
 
 def _boolean_literal_indexed(kernel, reference: int) -> int:
@@ -188,7 +380,7 @@ def _emit_boolean_select_indexed(func, kernel, destination, type_id, record, sym
     assigned = allocated_scalar_register_indexed(kernel, destination, type_id)
     result = reg_name_indexed(kernel, type_id, assigned) if assigned >= 0 else "w12"
     if true_bit >= 0 and false_bit >= 0 and true_bit == false_bit:
-        lines = ["  mov " + result + ", #" + str(true_bit)]
+        lines = [emitted_scalar_immediate_line("mov", result, "", true_bit)]
     else:
         name = kernel.value_name(condition) if condition >= 0 else kernel.call_texts[-condition - 1]
         lines = materialize_scalar_value_indexed(
@@ -196,18 +388,18 @@ def _emit_boolean_select_indexed(func, kernel, destination, type_id, record, sym
         )
         if true_bit >= 0 and false_bit >= 0:
             if true_bit == 0:
-                lines.extend(["  mov w11, #1", "  eor w9, w9, w11"])
-            lines.append("  and " + result + ", w9, #1")
+                lines.extend([emitted_scalar_immediate_line("mov", "w11", "", 1), emitted_scalar_register_line("eor", "w9", "w9", "w11")])
+            lines.append(emitted_scalar_immediate_line("and", result, "w9", 1))
         else:
             name = kernel.value_name(other) if other >= 0 else kernel.call_texts[-other - 1]
             lines.extend(materialize_scalar_value_indexed(
                 func, kernel, name, type_id, 10, symbols, value_id=other,
             ))
             if true_bit == 0 or false_bit == 1:
-                lines.extend(["  mov w11, #1", "  eor w9, w9, w11"])
+                lines.extend([emitted_scalar_immediate_line("mov", "w11", "", 1), emitted_scalar_register_line("eor", "w9", "w9", "w11")])
             operation = "orr" if true_bit == 1 or false_bit == 1 else "and"
-            lines.append("  " + operation + " " + result + ", w9, w10")
-            lines.append("  and " + result + ", " + result + ", #1")
+            lines.append(emitted_scalar_register_line(operation, result, "w9", "w10"))
+            lines.append(emitted_scalar_immediate_line("and", result, result, 1))
     lines.extend(_commit_or_spill_scalar_result_indexed(
         func, kernel, destination, type_id, result, canonical_boolean=True,
     ))
@@ -283,6 +475,21 @@ def _commit_or_spill_scalar_result_indexed(
         op = "stur"
     offset = kernel.slot_offset(slot_id)
     if offset > 255:
+        # A compute result is committed at top level, never inside a call
+        # or phi-copy sequence, so the fixed sp - x29 relation holds.
+        access_bytes = 8
+        if header.first == TYPE_KIND_INT and header.second <= 8:
+            access_bytes = 1
+        elif header.first == TYPE_KIND_INT and header.second <= 16:
+            access_bytes = 2
+        elif header.first == TYPE_KIND_INT and header.second <= 32:
+            access_bytes = 4
+        elif header.first == TYPE_KIND_FP:
+            access_bytes = header.second // 8 if header.second in (32, 64) else 0
+        position = frame_slot_sp_offset(func, offset, access_bytes)
+        if position >= 0:
+            scaled_op = {"sturb": "strb", "sturh": "strh"}.get(op, "str")
+            return [emitted_memory_instruction_line(scaled_op, source_reg, "sp", position)]
         lines = emit_slot_base_address_parts(offset, "x15")
         lines.append(emitted_memory_instruction_line(op, source_reg, "x15"))
         return lines
@@ -785,7 +992,7 @@ def _emit_vector_select(
         )
         lines.append(emitted_compare_immediate_line("w9", 0))
         lines.append(
-            f"  csel {reg_name(lane_type, 12)}, {reg_name(lane_type, 10)}, {reg_name(lane_type, 11)}, ne"
+            emitted_scalar_register_line('csel', reg_name(lane_type, 12), reg_name(lane_type, 10), reg_name(lane_type, 11), 'ne')
         )
         lines.extend(store_value_to_address(dst_addr, lane_type, 12))
     return lines
@@ -814,7 +1021,7 @@ def _emit_aggregate_select(
     )
     lines.extend(emit_value_slot_base_address(func, dest, "x12"))
     lines.append(emitted_compare_immediate_line("w9", 0))
-    lines.append("  csel x13, x10, x11, ne")
+    lines.append(emitted_scalar_register_line("csel", "x13", "x10", "x11", "ne"))
     lines.extend(copy_address_to_address("x13", "x12", value_type.slot_size))
     return lines
 
@@ -987,7 +1194,7 @@ def _emit_vector_fcmp(
                 module_symbols,
             )
         )
-        lines.append(f"  fcmp {reg_name(lane_type, 9)}, {reg_name(lane_type, 10)}")
+        lines.append(emitted_scalar_register_line('fcmp', reg_name(lane_type, 9), reg_name(lane_type, 10)))
         lines.extend(emit_fcmp_result(cond))
         lines.extend(store_value_to_address(dst_addr, I1, 11))
     return lines
@@ -1129,6 +1336,9 @@ def emit_compute_instruction_by_id(
         )
 
     if kind_id == PARSED_INSTRUCTION_KIND_BINOP:
+        if indexed_kernel is not None and indexed_dest_id in func.aarch64_folded_test_ands:
+            # Selected into its compare's ``tst`` (_masked_test_fusions).
+            return []
         if indexed_kernel is not None:
             binop_record: CompilerInt4 = indexed_kernel.instruction_record(data)
             op = indexed_kernel.call_texts[binop_record.first]
@@ -1155,6 +1365,16 @@ def emit_compute_instruction_by_id(
                 ):
                     return []
                 if not indexed_dest_has_slot:
+                    return []
+                if op == "shl" or op == "lshr" or op == "ashr":
+                    shift_operand: CompilerInt4 = adjacent_shift_operand(
+                        func, indexed_kernel, block_id, instruction_index,
+                    )
+                    if shift_operand.first >= 0:
+                        # Selected into the next operation's shifted operand.
+                        return []
+                if op == "shl" and _shift_folded_into_gep(indexed_kernel, block_id, instruction_index):
+                    # Selected into the next GEP's address.
                     return []
                 fusion = None
                 if value_type_header.second == 64:
@@ -1194,7 +1414,7 @@ def emit_compute_instruction_by_id(
                         )
                     )
                     lines.append(
-                        f"  {fusion.mnemonic} x11, x9, x10, x12"
+                        emitted_scalar_register_line(fusion.mnemonic, 'x11', 'x9', 'x10', 'x12')
                     )
                     lines.extend(
                         _commit_or_spill_scalar_result_indexed(
@@ -1206,6 +1426,15 @@ def emit_compute_instruction_by_id(
                         )
                     )
                     return lines
+                if op in ("add", "sub", "and", "or", "xor"):
+                    folded: CompilerInt4 = adjacent_shift_operand(
+                        func, indexed_kernel, block_id, instruction_index - 1,
+                    )
+                    if folded.first >= 0:
+                        return _emit_shifted_operand_binop(
+                            func, indexed_kernel, op, binop_record, folded,
+                            indexed_dest_id, value_type_id, module_symbols,
+                        )
                 lhs_register = 9
                 rhs_register = 10
                 result_register = 11
@@ -1321,7 +1550,7 @@ def emit_compute_instruction_by_id(
                 )
                 if boolean_logic:
                     result_name = reg_name_indexed(indexed_kernel, value_type_id, result_register)
-                    lines.append("  and " + result_name + ", " + result_name + ", #1")
+                    lines.append(emitted_scalar_immediate_line("and", result_name, result_name, 1))
                 lines.extend(
                     _commit_or_spill_scalar_result_indexed(
                         func,
@@ -1363,7 +1592,7 @@ def emit_compute_instruction_by_id(
                     func, fusion.accumulator, value_type, 12, module_symbols
                 )
             )
-            lines.append(f"  {fusion.mnemonic} x11, x9, x10, x12")
+            lines.append(emitted_scalar_register_line(fusion.mnemonic, 'x11', 'x9', 'x10', 'x12'))
             lines.extend(
                 _commit_or_spill_scalar_result(
                     func, dest, value_type, "x11", indexed_dest_id
@@ -1426,7 +1655,7 @@ def emit_compute_instruction_by_id(
         if not (indexed_dest_has_slot if indexed_kernel is not None else parsed_function_has_value_slot(func, dest)):
             return []
         lines = materialize_value(func, value, value_type, 9, module_symbols)
-        lines.append(f"  fneg {reg_name(value_type, 11)}, {reg_name(value_type, 9)}")
+        lines.append(emitted_scalar_register_line('fneg', reg_name(value_type, 11), reg_name(value_type, 9)))
         lines.extend(
             store_reg_to_value_slot(reg_name(value_type, 11), func, dest)
         )
@@ -1454,6 +1683,30 @@ def emit_compute_instruction_by_id(
             if value_type_header.first in (TYPE_KIND_INT, TYPE_KIND_PTR):
                 if not indexed_dest_has_slot:
                     return []
+                if indexed_dest_id in func.aarch64_test_sources:
+                    # ``tst x, #C`` for the folded ``and``; the terminator
+                    # branches on Z (_masked_test_fusions).
+                    test_source = func.aarch64_test_sources[indexed_dest_id]
+                    test_register = allocated_scalar_register_indexed(
+                        indexed_kernel, test_source, value_type_id,
+                    )
+                    if test_register < 0:
+                        test_register = 9
+                    test_lines = materialize_scalar_value_indexed(
+                        func, indexed_kernel, indexed_kernel.value_name(test_source),
+                        value_type_id, test_register, module_symbols,
+                        value_id=test_source,
+                    )
+                    test_mask = func.aarch64_test_masks[indexed_dest_id]
+                    if (test_mask & (test_mask - 1)) == 0:
+                        # One bit: the terminator branches with tbz/tbnz on
+                        # the register the value is in now.
+                        return test_lines
+                    test_lines.append(emitted_scalar_immediate_line(
+                        "tst", reg_name_indexed(indexed_kernel, value_type_id, test_register),
+                        "", test_mask,
+                    ))
+                    return test_lines
                 if indexed_dest_id in func.aarch64_fused_branch_values:
                     zero_operand = aarch64_zero_test_operand(indexed_kernel, icmp_record)
                     if zero_operand >= 0:
@@ -1555,8 +1808,12 @@ def emit_compute_instruction_by_id(
                             reg_name_indexed(indexed_kernel, value_type_id, rhs_register),
                         )
                     )
-                if indexed_dest_id in func.aarch64_fused_branch_values:
-                    # The block's br_cond branches on these flags directly.
+                if (
+                    indexed_dest_id in func.aarch64_fused_branch_values
+                    or indexed_dest_id in func.aarch64_fused_select_values
+                ):
+                    # The block's br_cond, or the select right after this
+                    # compare, reads these flags directly.
                     return lines
                 result_type_id = indexed_kernel.value_type_id(indexed_dest_id)
                 boolean_registers = boolean_register_lowering_enabled()
@@ -1623,7 +1880,7 @@ def emit_compute_instruction_by_id(
             )
         lines = materialize_value(func, lhs, value_type, 9, module_symbols)
         lines.extend(materialize_value(func, rhs, value_type, 10, module_symbols))
-        lines.append(f"  fcmp {reg_name(value_type, 9)}, {reg_name(value_type, 10)}")
+        lines.append(emitted_scalar_register_line('fcmp', reg_name(value_type, 9), reg_name(value_type, 10)))
         lines.extend(emit_fcmp_result(cond))
         lines.extend(store_reg_to_value_slot("w11", func, dest))
         return lines
@@ -1687,6 +1944,9 @@ def emit_compute_instruction_by_id(
                         dst_type_id,
                         src_index,
                         dst_index,
+                        zero_extended_source=(
+                            op == "zext" and defined_by_narrow_load(indexed_kernel, cast_record.third)
+                        ),
                     )
                 )
                 lines.extend(
@@ -1772,12 +2032,40 @@ def emit_compute_instruction_by_id(
                     if select_record.second >= 0
                     else indexed_kernel.intern_type(I1)
                 )
+                # As for icmp operands: a 32/64-bit or pointer operand already
+                # in its allocated register is selected there, and the result
+                # is selected straight into its own register.
+                true_register = 10
+                false_register = 11
+                result_register = 12
+                if callee_saved_registers_enabled() and (
+                    value_type_header.first == TYPE_KIND_PTR
+                    or (value_type_header.first == TYPE_KIND_INT
+                        and value_type_header.second in (32, 64))
+                ):
+                    if select_record.third >= 0:
+                        allocated = allocated_scalar_register_indexed(
+                            indexed_kernel, select_record.third, value_type_id,
+                        )
+                        if allocated >= 0:
+                            true_register = allocated
+                    if select_record.fourth >= 0:
+                        allocated = allocated_scalar_register_indexed(
+                            indexed_kernel, select_record.fourth, value_type_id,
+                        )
+                        if allocated >= 0:
+                            false_register = allocated
+                    allocated = allocated_scalar_register_indexed(
+                        indexed_kernel, indexed_dest_id, value_type_id,
+                    )
+                    if allocated >= 0:
+                        result_register = allocated
                 lines = materialize_scalar_value_indexed(
                     func,
                     indexed_kernel,
                     true_value,
                     value_type_id,
-                    10,
+                    true_register,
                     module_symbols,
                     value_id=select_record.third,
                 )
@@ -1787,33 +2075,37 @@ def emit_compute_instruction_by_id(
                         indexed_kernel,
                         false_value,
                         value_type_id,
-                        11,
+                        false_register,
                         module_symbols,
                         value_id=select_record.fourth,
                     )
                 )
-                lines.extend(
-                    materialize_scalar_value_indexed(
-                        func,
-                        indexed_kernel,
-                        cond,
-                        cond_type_id,
-                        9,
-                        module_symbols,
-                        value_id=select_record.second,
+                # A compare fused into this select set the flags just before
+                # it (_fusable_select_conditions); the operand moves and
+                # loads above leave them.
+                selected_cc = "ne"
+                if select_record.second >= 0 and select_record.second in func.aarch64_fused_select_values:
+                    selected_cc = aarch64_cc(func.aarch64_fused_select_values[select_record.second])
+                else:
+                    lines.extend(
+                        materialize_scalar_value_indexed(
+                            func,
+                            indexed_kernel,
+                            cond,
+                            cond_type_id,
+                            9,
+                            module_symbols,
+                            value_id=select_record.second,
+                        )
                     )
-                )
-                lines.append(emitted_compare_immediate_line("w9", 0))
+                    lines.append(emitted_compare_immediate_line("w9", 0))
                 mnemonic = (
                     "fcsel"
                     if value_type_header.first == TYPE_KIND_FP
                     else "csel"
                 )
                 lines.append(
-                    f"  {mnemonic} "
-                    f"{reg_name_indexed(indexed_kernel, value_type_id, 12)}, "
-                    f"{reg_name_indexed(indexed_kernel, value_type_id, 10)}, "
-                    f"{reg_name_indexed(indexed_kernel, value_type_id, 11)}, ne"
+                    emitted_scalar_register_line(mnemonic, reg_name_indexed(indexed_kernel, value_type_id, result_register), reg_name_indexed(indexed_kernel, value_type_id, true_register), reg_name_indexed(indexed_kernel, value_type_id, false_register), selected_cc)
                 )
                 lines.extend(
                     _commit_or_spill_scalar_result_indexed(
@@ -1821,7 +2113,7 @@ def emit_compute_instruction_by_id(
                         indexed_kernel,
                         indexed_dest_id,
                         value_type_id,
-                        reg_name_indexed(indexed_kernel, value_type_id, 12),
+                        reg_name_indexed(indexed_kernel, value_type_id, result_register),
                     )
                 )
                 return lines
@@ -1852,11 +2144,11 @@ def emit_compute_instruction_by_id(
         lines.append(emitted_compare_immediate_line("w9", 0))
         if value_type.is_fp:
             lines.append(
-                f"  fcsel {reg_name(value_type, 12)}, {reg_name(value_type, 10)}, {reg_name(value_type, 11)}, ne"
+                emitted_scalar_register_line('fcsel', reg_name(value_type, 12), reg_name(value_type, 10), reg_name(value_type, 11), 'ne')
             )
         else:
             lines.append(
-                f"  csel {reg_name(value_type, 12)}, {reg_name(value_type, 10)}, {reg_name(value_type, 11)}, ne"
+                emitted_scalar_register_line('csel', reg_name(value_type, 12), reg_name(value_type, 10), reg_name(value_type, 11), 'ne')
             )
         lines.extend(
             _commit_or_spill_scalar_result(
@@ -2009,6 +2301,86 @@ def emit_compute_instruction_by_id(
                         gep_span.second, "x9",
                     ))
                 return lines
+            constant_offset = gep_constant_byte_offset_indexed(indexed_kernel, data)
+            if constant_offset is not None and -4095 <= constant_offset <= 4095:
+                # A constant-offset address is one add/sub from the base's
+                # home into the result's home; only a missing assignment
+                # stages through x9 (operand) or x11 (spilled result).
+                base_register = allocated_scalar_register_indexed(
+                    indexed_kernel, gep_header.third, gep_header.second,
+                )
+                result_register = allocated_scalar_register_indexed(
+                    indexed_kernel, indexed_dest_id, gep_span.second,
+                )
+                lines = []
+                base_name = _x_register(base_register)
+                if base_register < 0:
+                    base_name = "x9"
+                    lines.extend(materialize_scalar_value_indexed(
+                        func, indexed_kernel, ptr_value, gep_header.second, 9,
+                        module_symbols, value_id=gep_header.third,
+                    ))
+                result_name = _x_register(result_register) if result_register >= 0 else "x11"
+                lines.extend(emit_add_offset(result_name, base_name, constant_offset))
+                if result_register < 0:
+                    lines.extend(_commit_or_spill_scalar_result_indexed(
+                        func, indexed_kernel, indexed_dest_id, gep_span.second, "x11",
+                    ))
+                return lines
+            if gep_span.first == 1:
+                # One 64-bit register index over a power-of-two element:
+                # ``add result, base, index, lsl #k`` straight between homes.
+                index_ref: CompilerInt2 = indexed_kernel.gep_index(gep_header.fourth)
+                element_span: CompilerInt4 = indexed_kernel.type_span(gep_header.first)
+                element_size = element_span.third
+                index_header: CompilerInt4 = indexed_kernel.type_header(index_ref.first)
+                index_register = -1
+                shifted_index: CompilerInt4 = _gep_add_shifted_index(
+                    indexed_kernel, block_id, instruction_index,
+                )
+                if shifted_index.first >= 0:
+                    # ``shl`` folded into the add (the shift emitted nothing).
+                    index_register = allocated_scalar_register_indexed(
+                        indexed_kernel, shifted_index.first, index_ref.first,
+                    )
+                elif (
+                    index_ref.second >= 0
+                    and element_size in (1, 2, 4, 8, 16)
+                    and index_header.first == TYPE_KIND_INT
+                    and index_header.second == 64
+                ):
+                    index_register = allocated_scalar_register_indexed(
+                        indexed_kernel, index_ref.second, index_ref.first,
+                    )
+                if index_register >= 0:
+                    base_register = allocated_scalar_register_indexed(
+                        indexed_kernel, gep_header.third, gep_header.second,
+                    )
+                    result_register = allocated_scalar_register_indexed(
+                        indexed_kernel, indexed_dest_id, gep_span.second,
+                    )
+                    lines = []
+                    base_name = _x_register(base_register)
+                    if base_register < 0:
+                        base_name = "x9"
+                        lines.extend(materialize_scalar_value_indexed(
+                            func, indexed_kernel, ptr_value, gep_header.second, 9,
+                            module_symbols, value_id=gep_header.third,
+                        ))
+                    result_name = _x_register(result_register) if result_register >= 0 else "x11"
+                    if shifted_index.first >= 0:
+                        shift = shifted_index.second
+                    else:
+                        shift = {1: 0, 2: 1, 4: 2, 8: 3, 16: 4}[element_size]
+                    lines.append(emitted_scalar_register_line(
+                        "add", result_name, base_name, _x_register(index_register),
+                        shift=shift,
+                    ))
+                    if result_register < 0:
+                        lines.extend(_commit_or_spill_scalar_result_indexed(
+                            func, indexed_kernel, indexed_dest_id, gep_span.second, "x11",
+                        ))
+                    return lines
             lines = materialize_scalar_value_indexed(
                 func,
                 indexed_kernel,

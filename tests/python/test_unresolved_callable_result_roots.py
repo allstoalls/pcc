@@ -31,7 +31,7 @@ def test_namespace_factory_keeps_callable_options_and_output_owned(call, site):
     name = 'dataclass' if call.startswith('dataclass') else 'factory'
     assert name + '.dyn.call.callable' in text
     assert name + '.dyn.call.invoke' in text
-    assert re.search(r'\bcall [^\n]*@py_module_attr_get\(', text)
+    assert re.search(r'\bcall [^\n]*@py_module_attr_get(?:_site)?\(', text)
     assert re.search(r'\bcall [^\n]*@py_obj_call_slots\(', text)
     assert not re.search(r'\bcall [^\n]*@py_obj_call\(', text)
 

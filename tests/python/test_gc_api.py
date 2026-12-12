@@ -248,21 +248,42 @@ def test_get_referrers_finds_holder(tmp_path):
 
 
 def test_get_stats_has_required_keys(tmp_path):
-    """CPython's `gc.get_stats()` returns a list of dicts; each must
-    have 'collections', 'collected', 'uncollectable' keys at minimum."""
+    """CPython's `gc.get_stats()` returns one dict per generation, three,
+    each with the same five keys; 'duration' is a float."""
     result = _compile_and_run(tmp_path, """
         import gc
         def main() -> None:
             stats = gc.get_stats()
             print(type(stats).__name__)         # 'list'
-            d = stats[0]
-            print('collections' in d)
-            print('collected' in d)
-            print('uncollectable' in d)
+            print(len(stats))
+            for d in stats:
+                print(sorted(d))
+                print(type(d['duration']).__name__, type(d['candidates']).__name__)
         if __name__ == "__main__":
             main()
         """)
-    assert result.stdout.strip().split("\n") == ["list", "True", "True", "True"]
+    keys = "['candidates', 'collected', 'collections', 'duration', 'uncollectable']"
+    assert result.stdout.strip().split("\n") == [
+        "list", "3", *([keys, "float int"] * 3),
+    ]
+
+
+def test_gc_results_are_operands_directly(tmp_path):
+    """Each gc.* result can be compared or passed on without a name."""
+    result = _compile_and_run(tmp_path, """
+        import gc
+        def main() -> None:
+            print(len(gc.get_count()), type(gc.get_count()).__name__)
+            print(gc.get_threshold() == gc.get_threshold())
+            print(len(gc.get_stats()), gc.get_stats() == gc.get_stats())
+            print(sorted(gc.get_stats()[2]) == sorted(gc.get_stats()[0]))
+        if __name__ == "__main__":
+            main()
+        """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().split("\n") == [
+        "3 tuple", "True", "3 True", "True",
+    ]
 
 
 # ---------------------------------------------------------------------------

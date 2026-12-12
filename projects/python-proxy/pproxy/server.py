@@ -10,6 +10,15 @@ UDP_LIMIT = 30
 UDP_ASSOCIATION_IDLE = 120
 ALIVE_PROBE = ('1.1.1.1', 443)
 ALIVE_PROBE_TIMEOUT = 3
+# RFC 8305 Connection Attempt Delay. getaddrinfo lists IPv6 first on a dual-stack
+# host, and a path that silently drops IPv6 SYNs would otherwise hold the whole
+# connection until SOCKET_TIMEOUT instead of falling back to the next address.
+HAPPY_EYEBALLS_DELAY = 0.25
+# Once one direction of a tunnel has ended and its EOF was passed on as a
+# half-close, the tunnel ends when the other direction moves no data for this
+# long, like HAProxy's client-fin/server-fin timeouts. Without a deadline a
+# peer that never closes its side holds both descriptors for good.
+HALF_CLOSE_IDLE_TIMEOUT = 60
 DUMMY = lambda s: s
 ACTIVE_CHANNEL_TASKS = []
 ACTIVE_CHANNEL_WRITERS = []
@@ -47,11 +56,38 @@ def close_active_channel_writers():
         except Exception:
             pass
 
-def link_channel_tasks(channels, writers):
+class RelayActivity:
+    """When either direction of one tunnel last relayed a chunk."""
+    __slots__ = ('last',)
+
+    def __init__(self):
+        self.last = time.monotonic()
+
+    def counting(self, stat_bytes):
+        def relayed(size):
+            self.last = time.monotonic()
+            stat_bytes(size)
+        return relayed
+
+def link_channel_tasks(channels, writers, activity=None):
+    """Run the directions of one tunnel; activity bounds a half-closed tunnel."""
     tasks = [asyncio.ensure_future(channel) for channel in channels]
     ACTIVE_CHANNEL_TASKS.extend(tasks)
     ACTIVE_CHANNEL_WRITERS.extend(writers)
+    idle_timer = None
+    def expire_if_idle():
+        nonlocal idle_timer
+        idle = time.monotonic() - activity.last
+        if idle < HALF_CLOSE_IDLE_TIMEOUT:
+            idle_timer = asyncio.get_running_loop().call_later(
+                HALF_CLOSE_IDLE_TIMEOUT - idle, expire_if_idle)
+            return
+        idle_timer = None
+        for task in tasks:
+            if not task.done():
+                task.cancel()
     def stop_peer(done_task):
+        nonlocal idle_timer
         forget_channel_task(done_task)
         half_closed = (not done_task.cancelled() and done_task.exception() is None
                        and done_task.result() is True)
@@ -59,7 +95,12 @@ def link_channel_tasks(channels, writers):
             for task in tasks:
                 if task is not done_task and not task.done():
                     task.cancel()
+        elif activity is not None and idle_timer is None:
+            expire_if_idle()
         if all(task.done() for task in tasks):
+            if idle_timer is not None:
+                idle_timer.cancel()
+                idle_timer = None
             for writer in writers:
                 writer.close()
                 try:
@@ -192,12 +233,14 @@ async def stream_handler(reader, writer, unix, lbind, protos, rserver, cipher, s
                 raise
             m = modstat(user, remote_ip, host_name)
             lchannel = lproto.http_channel if use_http else lproto.channel
+            activity = RelayActivity()
             link_channel_tasks(
                 (
-                    lproto.channel(reader_remote, writer, m(2+roption.direct), m(4+roption.direct)),
-                    lchannel(reader, writer_remote, m(roption.direct), roption.connection_change),
+                    lproto.channel(reader_remote, writer, activity.counting(m(2+roption.direct)), m(4+roption.direct)),
+                    lchannel(reader, writer_remote, activity.counting(m(roption.direct)), roption.connection_change),
                 ),
                 (writer, writer_remote),
+                activity,
             )
     except asyncio.CancelledError:
         # Handshake connections have not entered the channel registry yet.
@@ -252,6 +295,37 @@ async def datagram_handler(writer, data, addr, protos, urserver, block, cipher, 
         if not str(ex).startswith('Connection closed'):
             verbose(f'{str(ex) or "Unsupported protocol"} from {remote_ip}')
 
+def release_unbuilt_transports(loop):
+    """Unregister transports whose construction failed after registration.
+
+    A transport registers its descriptor number in loop._transports before it
+    sets TCP_NODELAY; macOS rejects that option with EINVAL once the peer has
+    reset the connection. CPython 3.15 then closes the socket, but the
+    half-built transport stays registered, not closing, until the cyclic
+    collector frees it. Every socket that reuses the number meanwhile fails
+    with "File descriptor N is used by transport", for outbound connects and
+    for accepted clients alike. A transport closes its socket only after it is
+    marked closing, so an open transport with a closed socket is such a
+    leftover. It never reached the selector: dropping the entry is enough,
+    while close() would unregister whatever now uses that descriptor number."""
+    transports = getattr(loop, '_transports', None)
+    if transports is None:
+        return []
+    released = []
+    for fd, transport in list(transports.items()):
+        if transport.is_closing():
+            continue
+        sock = transport.get_extra_info('socket')
+        if sock is not None and sock.fileno() == -1:
+            del transports[fd]
+            released.append(fd)
+    return released
+
+def set_upstream_alive(remote, alive, phase, error=None):
+    """Apply one health-probe transition. phase is 'upstream_connect' or
+    'upstream_handshake'; observers (pproxy.diagnostic) hook every change here."""
+    remote.alive = alive
+
 async def check_server_alive(interval, rserver, verbose):
     while True:
         await asyncio.sleep(interval)
@@ -265,7 +339,7 @@ async def check_server_alive(interval, rserver, verbose):
             except Exception as ex:
                 if remote.alive:
                     verbose(f'{remote.rproto.name} {remote.bind} -> OFFLINE')
-                    remote.alive = False
+                    set_upstream_alive(remote, False, 'upstream_connect', ex)
                 continue
             # A completed TCP connect only proves the port still accepts. An upstream can
             # accept and then stop answering the proxy handshake; with a TCP-only probe
@@ -285,11 +359,12 @@ async def check_server_alive(interval, rserver, verbose):
                     writer.close()
                     if remote.alive:
                         verbose(f'{remote.rproto.name} {remote.bind} -> OFFLINE ({type(ex).__name__} in handshake)')
-                        remote.alive = False
+                        set_upstream_alive(remote, False, 'upstream_handshake', ex)
                     continue
             if not remote.alive:
                 verbose(f'{remote.rproto.name} {remote.bind} -> ONLINE')
-                remote.alive = True
+                set_upstream_alive(remote, True, 'upstream_connect' if isinstance(remote, ProxyBackward)
+                                   else 'upstream_handshake')
             try:
                 if isinstance(remote, ProxyBackward):
                     writer.write(b'\x00')
@@ -358,7 +433,8 @@ class ProxyDirect(object):
     def udp_prepare_connection(self, host, port, data):
         return data
     def wait_open_connection(self, host, port, local_addr, family):
-        return asyncio.open_connection(host=host, port=port, local_addr=local_addr, family=family)
+        return asyncio.open_connection(host=host, port=port, local_addr=local_addr, family=family,
+                                       happy_eyeballs_delay=HAPPY_EYEBALLS_DELAY)
     async def open_connection(self, host, port, local_addr, lbind, timeout=SOCKET_TIMEOUT):
         try:
             local_addr = local_addr if self.lbind == 'in' else (self.lbind, 0) if self.lbind else \
@@ -366,7 +442,8 @@ class ProxyDirect(object):
             family = 0 if local_addr is None else socket.AF_INET6 if ':' in local_addr[0] else socket.AF_INET
             wait = self.wait_open_connection(host, port, local_addr, family)
             reader, writer = await asyncio.wait_for(wait, timeout=timeout)
-        except Exception as ex:
+        except Exception:
+            release_unbuilt_transports(asyncio.get_running_loop())
             raise
         return reader, writer
     async def prepare_connection(self, reader_remote, writer_remote, host, port):
@@ -494,7 +571,8 @@ class ProxySimple(ProxyDirect):
         if self.unix:
             return asyncio.open_unix_connection(path=self.bind)
         else:
-            return asyncio.open_connection(host=self.host_name, port=self.port, local_addr=local_addr, family=family)
+            return asyncio.open_connection(host=self.host_name, port=self.port, local_addr=local_addr, family=family,
+                                           happy_eyeballs_delay=HAPPY_EYEBALLS_DELAY)
     async def prepare_connection(self, reader_remote, writer_remote, host, port):
         reader_remote, writer_remote = proto.sslwrap(reader_remote, writer_remote, self.sslclient, False, self.host_name)
         _, writer_cipher_r = await prepare_ciphers(self.cipher, reader_remote, writer_remote, self.bind)

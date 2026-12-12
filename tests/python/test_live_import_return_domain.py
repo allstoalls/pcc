@@ -58,7 +58,7 @@ def _body(text, name):
     return match.group(0)
 
 
-def _codegen(paths, names, *, strict=True):
+def _codegen(paths, names):
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
@@ -69,8 +69,7 @@ def _codegen(paths, names, *, strict=True):
     codegen = L1CodeGen(typed, ir_scaffold_mode='on')
     codegen._native_module_exports = external
     codegen._sibling_module_inits = tuple(names[:-1])
-    codegen._strict_no_libpython = strict
-    codegen._prefer_native_callable_values = strict
+    codegen._prefer_native_callable_values = True
     return codegen, typed
 
 
@@ -90,21 +89,9 @@ def test_live_package_result_is_managed_despite_foreign_sibling_metadata(tmp_pat
     encoded_error = ''.join('\\' + format(byte, '02X') for byte in error_message.encode())
     assert bool(encoded_error in text), 'unavailable sibling lost its explicit ImportError'
     assert bool(re.search(r'call [^\n]*@py_exc_new', _body(text, 'main')))
-    assert 'mixed_package' in codegen._cpy_module_env
-
-
-@pytest.mark.parametrize('prefix', (
-    'import urllib.request as request\n',
-    'import urllib.request\n',
-))
-def test_foreign_request_provider_keeps_cpython_return_domain(tmp_path, prefix):
-    receiver = 'request' if ' as ' in prefix else 'urllib.request'
-    path = tmp_path / 'foreign.py'
-    path.write_text(prefix + 'def produce(value):\n    return ' + receiver + '.Request(value)\n')
-    codegen, typed = _codegen([str(path)], ['foreign'], strict=False)
-    text = str(codegen.generate(typed))
-    assert codegen._user_func_returns_cpython(codegen._find_user_funcdef('produce'))
-    assert re.search(r'call [^\n]*@py_cpy_', _body(text, 'user_foreign_produce'))
+    # The failed import binds the same module global as the live one; no
+    # CPython module object stands for the package.
+    assert 'mixed_package' in codegen._module_globals
 
 
 def test_lexical_foreign_slot_does_not_inherit_live_global_domain(tmp_path):
@@ -162,9 +149,9 @@ main()
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, 'LIVE_IMPORT_RETURN_DOMAIN_OK\n', '')
     binary = tmp_path / 'native'
     compile_python_multi(paths, str(binary), module_names=names, entry_module='entry',
-                         backend='self', libpython_mode='off', ir_scaffold_mode='on',
+                         backend='self', ir_scaffold_mode='on',
                          runtime_archive=str(pcc_runtime_archive))
-    for collector in range(5):
+    for collector in (0,):
         log = tmp_path / ('gc' + str(collector) + '.jsonl')
         environment = dict(os.environ, PCC_GC_BACKEND=str(collector), PATH='/nonexistent',
                            PCC_HOST_PYTHON='/unavailable/host-python', PCC_LOG='gc',

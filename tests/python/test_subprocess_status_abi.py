@@ -28,9 +28,12 @@ CALLS = {
 def _generate(module, exports):
     module = infer_module(module, external_exports={key: value for key, value in exports.items() if key != module.name})
     codegen = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = exports
+    # Lower for the ELF target, as the pipeline does: the object emitter
+    # refuses IR lowered for another target's layout.
+    codegen._target_triple = "x86_64-unknown-linux-gnu"
+    codegen.module.triple = "x86_64-unknown-linux-gnu"
     text = str(codegen.generate(module))
     assert emit_owned_object(text, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
     return text
@@ -143,9 +146,9 @@ def test_subprocess_status_native_five_gc(tmp_path, monkeypatch, pcc_runtime_arc
     source = tmp_path / 'subprocess_status.py'
     binary = source.with_suffix('')
     source.write_text(NATIVE_SOURCE)
-    python_program_compiler(str(source), str(binary), backend='self', libpython_mode='off',
+    python_program_compiler(str(source), str(binary), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)

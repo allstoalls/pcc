@@ -62,6 +62,7 @@ class SymbolDefinition:
 
     input_index: int
     symbol_index: int
+    weak_definition: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ class ShardedSymbolDefinitions:
             raise ParallelLinkError("symbol definition name must be non-empty text")
         if not isinstance(definition, SymbolDefinition):
             raise ParallelLinkError("symbol definition provenance is invalid")
+        if not isinstance(definition.weak_definition, bool):
+            raise ParallelLinkError("weak definition flag must be boolean")
         if (
             not isinstance(definition.input_index, int)
             or isinstance(definition.input_index, bool)
@@ -161,6 +164,9 @@ class ShardedSymbolDefinitions:
 
     def owner(self, name: str) -> SymbolDefinition | None:
         definitions = self.definitions(name)
+        for definition in definitions:
+            if not definition.weak_definition:
+                return definition
         return definitions[0] if definitions else None
 
 
@@ -195,6 +201,24 @@ def _automatic_cpu_budget() -> int:
     except ValueError:
         outer_parallelism = 1
     return max(1, cpu_count // max(1, outer_parallelism))
+
+
+def cpu_bound_link_jobs() -> int | None:
+    """Worker request for pure pcc-Python CPU work inside one link.
+
+    ``None`` defers to :func:`resolve_link_jobs` (``PCC_MACHO_LINK_JOBS``,
+    then the automatic budget): native pcc threads run such work in
+    parallel.  A GIL-bound CPython host would only interleave it, so it runs
+    the work inline whatever the configured worker bound.
+    """
+
+    import sys as execution_runtime
+
+    if execution_runtime.implementation.name == "cpython":
+        gil_enabled = getattr(execution_runtime, "_is_gil_enabled", None)
+        if gil_enabled is None or gil_enabled():
+            return 1
+    return None
 
 
 def resolve_link_jobs(

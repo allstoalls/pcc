@@ -22,7 +22,6 @@ def _build_and_run(tmp_path: Path, source: str) -> subprocess.CompletedProcess[s
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -94,6 +93,29 @@ def test_asyncio_stdlib_objects_compile_without_libpython(tmp_path: Path):
         "StreamWriter",
         "True",
     ]
+
+
+def test_asyncio_wait_for_timeout_is_the_builtin_timeout_error(tmp_path: Path):
+    # Since Python 3.11 asyncio.TimeoutError is the builtin TimeoutError, so
+    # "except TimeoutError" catches a wait_for timeout.
+    run = _build_and_run(
+        tmp_path,
+        "import asyncio\n"
+        "\n"
+        "async def slow():\n"
+        "    await asyncio.sleep(5)\n"
+        "\n"
+        "async def main():\n"
+        "    print(asyncio.TimeoutError is TimeoutError)\n"
+        "    try:\n"
+        "        await asyncio.wait_for(slow(), timeout=0.01)\n"
+        "    except TimeoutError as exc:\n"
+        "        print('timeout', type(exc).__name__)\n"
+        "\n"
+        "asyncio.run(main())\n",
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == ["True", "timeout TimeoutError"]
 
 
 def test_asyncio_start_server_binds_tcp_without_libpython(tmp_path: Path):
@@ -176,7 +198,6 @@ def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -293,7 +314,6 @@ def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Pa
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -439,7 +459,6 @@ def test_asyncio_idle_relay_does_not_block_concurrent_connection_no_libpython(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(src),
             "-o",
@@ -657,7 +676,6 @@ def test_package_import_initializes_native_stdlib_before_importer(tmp_path: Path
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(pkg / "__main__.py"),
             "-o",
@@ -678,3 +696,79 @@ def test_package_import_initializes_native_stdlib_before_importer(tmp_path: Path
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "ok"
+
+
+def test_asyncio_task_registry_identity_and_reentrancy_no_libpython(tmp_path: Path):
+    run = _build_and_run(
+        tmp_path,
+        'import asyncio\n'
+        '\n'
+        'class EqTask(asyncio.Task):\n'
+        '    def __eq__(self, other):\n'
+        '        raise AssertionError("private registry dispatched Task equality")\n'
+        '    def __hash__(self):\n'
+        '        raise AssertionError("private registry dispatched Task hash")\n'
+        '\n'
+        'async def child(value):\n'
+        '    await asyncio.sleep(0)\n'
+        '    return value\n'
+        '\n'
+        'async def fails():\n'
+        '    await asyncio.sleep(0)\n'
+        '    raise ValueError("boom")\n'
+        '\n'
+        'async def cancelled(seen):\n'
+        '    try:\n'
+        '        await asyncio.sleep(30)\n'
+        '    finally:\n'
+        '        seen.append(1)\n'
+        '\n'
+        'async def main():\n'
+        '    loop = asyncio.get_running_loop()\n'
+        '    first = EqTask(child(11), loop=loop)\n'
+        '    second = EqTask(child(22), loop=loop)\n'
+        '    av = await first\n'
+        '    bv = await second\n'
+        '    assert av == 11 and bv == 22\n'
+        '    owner = asyncio.current_task()\n'
+        '    a = asyncio.create_task(child(3))\n'
+        '    b = asyncio.create_task(child(4))\n'
+        '    assert len(asyncio.all_tasks()) == 3\n'
+        '    seen = []\n'
+        '    def done(task):\n'
+        '        seen.append(task.result())\n'
+        '        seen.append(asyncio.create_task(child(5)))\n'
+        '    a.add_done_callback(done)\n'
+        '    av = await a\n'
+        '    bv = await b\n'
+        '    assert av == 3 and bv == 4 and seen[0] == 3\n'
+        '    cv = await seen[1]\n'
+        '    assert cv == 5\n'
+        '    assert len(asyncio.all_tasks()) == 1 and owner in asyncio.all_tasks()\n'
+        '    clean = []\n'
+        '    x = asyncio.create_task(cancelled(clean))\n'
+        '    y = asyncio.create_task(fails())\n'
+        '    await asyncio.sleep(0)\n'
+        '    x.cancel()\n'
+        '    try:\n'
+        '        await x\n'
+        '        assert False\n'
+        '    except asyncio.CancelledError:\n'
+        '        pass\n'
+        '    try:\n'
+        '        await y\n'
+        '        assert False\n'
+        '    except ValueError:\n'
+        '        pass\n'
+        '    assert len(clean) == 1 and len(asyncio.all_tasks()) == 1\n'
+        '    asyncio.create_task(cancelled(clean))\n'
+        '    await asyncio.sleep(0)\n'
+        '    return clean\n'
+        '\n'
+        'if __name__ == "__main__":\n'
+        '    result = asyncio.run(main())\n'
+        '    assert result == [1, 1]\n'
+        '    print(42)\n'
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "42"

@@ -235,7 +235,10 @@ def test_non_x86_linux_pco_keeps_original_emitter(tmp_path, monkeypatch, target)
     assert pipeline.run_self_backend_emit_worker(
         str(source), str(tmp_path / "new.result"), str(new),
     ) == 0
-    assert calls == [source.read_text()]
+    # AArch64 Darwin encodes through the structured transport
+    # (test_aarch64_text_worker_structured_pco.py); the others keep text.
+    expected_calls = [] if target == "arm64-apple-darwin" else [source.read_text()]
+    assert calls == expected_calls
     assert old.read_bytes() == new.read_bytes()
 
 

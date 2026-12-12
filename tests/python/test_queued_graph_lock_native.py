@@ -23,6 +23,8 @@ SOURCE = r'''
 extern int64_t pcc_thread_start(void **, void *(*)(void *), void *);
 extern int64_t pcc_thread_join(void *, void **);
 extern int64_t pcc_py_gc_minor_graph_lock_depth(void);
+extern void pcc_thread_graph_lock_acquire_for(void *, int64_t);
+extern int64_t pcc_thread_graph_lock_release(void *);
 extern int32_t g_pcc_py_gc_minor_graph_lock;
 extern void *pcc_graph_wait_context_head_py;
 
@@ -31,6 +33,7 @@ extern void *pcc_graph_wait_context_head_py;
 enum { CONTEXT_WORD = 0, CONTEXT_NEXT = 8, CONTEXT_TAIL = 16, ROUNDS = 300 };
 static int64_t entered, stop_completed, late_entered, failure, counter;
 static int64_t order[3];
+static int64_t handoff_payload;
 struct Worker { int64_t id; int64_t rounds; };
 static struct Worker workers[4];
 
@@ -61,6 +64,14 @@ static int wait_tail_changes(uint64_t previous) {
 static void *queued_once(void *argument) {
     struct Worker *worker = (struct Worker *)argument;
     pcc_py_gc_minor_graph_lock();
+    /* This read precedes entered's atomic RMW: the graph ownership edge
+       itself must publish the preceding queued owner's plain write. */
+    if (handoff_payload != worker->id) fail(24);
+    handoff_payload = worker->id + 1;
+    if (__atomic_load_n(&g_pcc_py_gc_minor_graph_lock, __ATOMIC_ACQUIRE) != 1) fail(25);
+    /* Workers 1 and 2 queued behind worker 0, and 2 behind 1, before main
+       released: a holder that acquired through the queue sees them, never
+       its own node, which stays the tail until a later waiter links. */
     int64_t position = __atomic_fetch_add(&entered, 1, __ATOMIC_ACQ_REL);
     if (position < 0 || position >= 3) fail(20);
     else order[position] = worker->id;
@@ -117,13 +128,50 @@ static void *reuse(void *argument) {
     }
     return 0;
 }
+/* This word is never published to fixture workers or runtime owners. Only
+ * this phase acquires it, so first-CAS success is deterministic even if a
+ * background collector uses the separate public graph word. While held, call
+ * only thread-state diagnostics, not helpers requiring the public graph. */
+static int32_t fast_word;
+static int registered_fast_phase(void) {
+    int64_t thread_id = pcc_current_thread_id();
+    if (thread_id <= 0 || pcc_thread_no_park_depth() != 0
+            || pcc_py_gc_minor_graph_lock_depth() != 0) return 60;
+    for (int outer = 0; outer < 4; outer++) {
+        for (int level = 0; level < outer; level++) pcc_thread_no_park_enter();
+        if (__atomic_load_n(&fast_word, __ATOMIC_ACQUIRE) != 0) return 61;
+        pcc_thread_graph_lock_acquire_for(&fast_word, outer);
+        if (pcc_py_gc_minor_graph_lock_depth() != 1
+                || pcc_thread_no_park_depth() != outer + 1
+                || pcc_current_thread_id() != thread_id) return 62;
+        pcc_thread_graph_lock_acquire_for(&fast_word, (outer + 1) % 4);
+        if (pcc_py_gc_minor_graph_lock_depth() != 2
+                || pcc_thread_no_park_depth() != outer + 1) return 63;
+        if (pcc_thread_graph_lock_release(&fast_word) != 0) return 64;
+        if (__atomic_load_n(&fast_word, __ATOMIC_ACQUIRE) != 1
+                || pcc_py_gc_minor_graph_lock_depth() != 1
+                || pcc_thread_no_park_depth() != outer + 1) return 65;
+        if (pcc_thread_graph_lock_release(&fast_word) != 0) return 66;
+        if (__atomic_load_n(&fast_word, __ATOMIC_ACQUIRE) != 0
+                || pcc_py_gc_minor_graph_lock_depth() != 0
+                || pcc_thread_no_park_depth() != outer) return 67;
+        for (int level = 0; level < outer; level++) pcc_thread_no_park_exit();
+        if (pcc_thread_no_park_depth() != 0
+                || pcc_current_thread_id() != thread_id) return 68;
+    }
+    return 0;
+}
+
 int main(void) {
     if (pcc_threads_enabled() != 1) return 1;
     int backend = (int)pcc_gc_backend();
     pcc_current_thread_id();
+    int fast_result = registered_fast_phase();
+    if (fast_result != 0) return fast_result;
     void *handles[4] = {0, 0, 0, 0};
     pcc_py_gc_minor_graph_lock();
     if (tail() != 0) return 2;
+    /* A fast-path holder with an empty queue has no waiter to hand over to. */
     for (int i = 0; i < 3; i++) {
         workers[i].id = i;
         uint64_t previous = tail();
@@ -144,7 +192,8 @@ int main(void) {
     }
     if (__atomic_load_n(&failure, __ATOMIC_ACQUIRE)) return (int)failure;
     if (!stop_completed || late_entered != 1 || entered != 3) return 9;
-    if (order[0] != 0 || order[1] != 1 || order[2] != 2 || tail() != 0) return 10;
+    if (order[0] != 0 || order[1] != 1 || order[2] != 2 || tail() != 0
+            || handoff_payload != 3) return 10;
     for (int i = 0; i < 4; i++) {
         workers[i].rounds = ROUNDS;
         if (pcc_thread_start(&handles[i], reuse, &workers[i]) != 0) return 11;
@@ -173,7 +222,7 @@ def test_queued_graph_native_handoff_stop_registration_and_reuse(tmp_path, threa
     compile_owned_c_with_runtime(source, binary, runtime_archive=threaded_pcc_runtime_archive)
     receipt = {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
                'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(), 'runs': []}
-    for backend in range(5):
+    for backend in (0,):
         result = run_process_group_timeout(
             [str(binary)], timeout=45,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),

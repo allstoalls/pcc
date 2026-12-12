@@ -45,13 +45,18 @@ from .self_backend_aarch64_darwin_abi import (
     reg_name_indexed,
 )
 from .self_backend_aarch64_darwin_mem import (
+    emitted_scalar_register_line,
+    emitted_scalar_immediate_line,
+    emitted_frame_pair_line,
     emitted_memory_instruction_line,
     emitted_move_register_line,
 )
+from .self_backend_aarch64_darwin_regs import emit_stack_adjust
 from .self_backend_kernel import (
     _scalar_window_is_complete,
     IndexedFunctionKernel,
     TYPE_KIND_ARRAY,
+    TYPE_KIND_FP,
     TYPE_KIND_INT,
     TYPE_KIND_PTR,
     TYPE_KIND_STRUCT,
@@ -120,6 +125,16 @@ _POOL_REJECTED_INSTRUCTION_KIND_IDS = (
     PARSED_INSTRUCTION_KIND_SWITCH,
     PARSED_INSTRUCTION_KIND_SYSCALL6,
     PARSED_INSTRUCTION_KIND_UNREACHABLE,
+)
+
+
+# Intrinsic calls whose emitter commits the result with
+# ``commit_allocated_scalar_result`` (self_backend_aarch64_darwin_calls), so
+# the result may hold a pool register like any call result. The call itself
+# stays a call barrier: on Darwin it is the TLV resolver.
+_ALLOCATED_RESULT_INTRINSICS = (
+    "llvm.threadlocal.address",
+    "llvm.threadlocal.address.p0",
 )
 
 
@@ -430,6 +445,307 @@ def _interval_touches_call(
         else:
             high = middle
     return low < len(call_positions) and call_positions[low] <= end
+
+
+def call_operands_may_use_caller_registers(kernel, call_id: int) -> bool:
+    """Whether a call's operands may live in caller-saved x0-x8.
+
+    True for a direct, non-variadic call to a compiled or runtime function
+    whose every argument is a scalar register argument (at most eight GPR
+    and eight FP values) and whose result is not returned in memory. Its
+    argument setup reads only those operands, and
+    ``emit_scalar_register_arguments`` writes them as one parallel move, so
+    an operand whose interval ends at the call may stay in a caller-saved
+    register. Every other call keeps its operands in x19-x28, as before.
+    The allocator and the call emitter use this one predicate.
+    """
+
+    header: CompilerInt4 = kernel.call_header(call_id)
+    if header.third & 3:
+        return False
+    callee = kernel.call_texts[header.second]
+    if callee.startswith("llvm.") or callee.startswith("pcc_gc_frame_"):
+        return False
+    return_kind = kernel.type_kind_id(header.first)
+    if return_kind == TYPE_KIND_ARRAY or return_kind == TYPE_KIND_STRUCT:
+        return False
+    # Variadic calls were excluded by flag 2 above; span.second is only
+    # their fixed count.
+    span: CompilerInt4 = kernel.call_span(call_id)
+    gpr_count = 0
+    fpr_count = 0
+    index = 0
+    while index < span.first:
+        argument: CompilerInt4 = kernel.call_arg(header.fourth + index)
+        kind = kernel.type_kind_id(argument.first)
+        if kind == TYPE_KIND_FP:
+            fpr_count += 1
+        elif kind == TYPE_KIND_PTR:
+            gpr_count += 1
+        elif kind == TYPE_KIND_INT:
+            argument_header: CompilerInt4 = kernel.type_header(argument.first)
+            if argument_header.second > 64:
+                return False
+            gpr_count += 1
+        else:
+            return False
+        index += 1
+    return gpr_count <= 8 and fpr_count <= 8
+
+
+def _simple_call_positions(kernel, block_base: list[int]) -> set[int]:
+    """Positions of calls whose operands may stay in caller-saved registers."""
+
+    positions: set[int] = set()
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        block_fact: CompilerInt4 = kernel.block_fact(block_id)
+        instruction_index = 0
+        while instruction_index < block_fact.second:
+            metadata: CompilerInt4 = kernel.instruction_metadata_by_id(
+                block_fact.first + instruction_index
+            )
+            if metadata.first == PARSED_INSTRUCTION_KIND_CALL:
+                if call_operands_may_use_caller_registers(kernel, metadata.second):
+                    positions.add(block_base[block_id] + instruction_index)
+            instruction_index += 1
+        block_id += 1
+    return positions
+
+
+def _returned_value_ids(kernel) -> set[int]:
+    """Values a ``ret`` terminator returns."""
+
+    returned: set[int] = set()
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        header: CompilerInt4 = kernel.terminator_header(block_id)
+        if header.first == PARSED_INSTRUCTION_KIND_RET:
+            try:
+                returned.add(kernel.terminator_use_id(block_id, 0))
+            except IndexError:
+                pass
+        block_id += 1
+    return returned
+
+
+def _needs_callee_saved(
+    start: int,
+    end: int,
+    call_positions: list[int],
+    simple_calls: set[int] | None,
+) -> bool:
+    """Whether an interval must take x19-x28.
+
+    A call inside the interval clobbers x0-x17 while the value is live. A
+    value whose last use is an operand of a simple call (see
+    ``call_operands_may_use_caller_registers``) is read by that call's
+    argument setup and is dead afterwards, so it may stay in x0-x8.
+    """
+
+    if simple_calls is None or end not in simple_calls:
+        return _interval_touches_call(start, end, call_positions)
+    if end <= start:
+        return False
+    return _interval_touches_call(start, end - 1, call_positions)
+
+
+# Functions above this block count keep the linear-interval rule: the
+# refinement walks each flagged value's live blocks once more.
+_PRECISE_CALL_CROSSING_BLOCK_LIMIT = 2000
+
+
+class _PreciseCallCrossing:
+    """Whether a value is live across a call strictly inside its interval.
+
+    The linear interval runs from the definition to the last use in layout
+    position order; a call in a block between them where the value is dead
+    (a cold ``abort`` path) does not clobber anything the value needs. LLVM's
+    live intervals have holes there. Liveness is the per-value backward walk
+    of ``_function_liveness_facts`` (uses outside the defining block, through
+    predecessors, stopping at the defining block), built lazily for the
+    values the linear rule flags.
+    """
+
+    def __init__(self, kernel, block_base: list[int]) -> None:
+        self.kernel = kernel
+        self.block_base = block_base
+        self.ready = False
+        self.predecessors: list[list[int]] = []
+        self.def_block: dict[int, int] = {}
+        self.use_positions: dict[int, list[int]] = {}
+        self.use_blocks: dict[int, list[int]] = {}
+        self.extra_uses: list[tuple[int, int]] = []
+
+    def note_extra_use(self, value_id: int, position: int) -> None:
+        """A read the instruction stream does not show (a fused ``madd``
+        reads its multiply operands at the consumer)."""
+        self.extra_uses.append((value_id, position))
+
+    def _block_of(self, position: int) -> int:
+        low = 0
+        high = len(self.block_base)
+        while low + 1 < high:
+            middle = (low + high) // 2
+            if self.block_base[middle] <= position:
+                low = middle
+            else:
+                high = middle
+        return low
+
+    def _note(self, value_id: int, block_id: int, position: int) -> None:
+        if value_id < 0:
+            return
+        if value_id not in self.use_positions:
+            self.use_positions[value_id] = []
+            self.use_blocks[value_id] = []
+        self.use_positions[value_id].append(position)
+        self.use_blocks[value_id].append(block_id)
+
+    def _build(self) -> None:
+        kernel = self.kernel
+        block_count = len(kernel.block_names)
+        block_id = 0
+        while block_id < block_count:
+            self.predecessors.append([])
+            block_id += 1
+        block_id = 0
+        while block_id < block_count:
+            successor_count = kernel.cfg_successor_count(block_id)
+            successor_index = 0
+            while successor_index < successor_count:
+                target = kernel.cfg_successor_id(block_id, successor_index)
+                if 0 <= target < block_count:
+                    self.predecessors[target].append(block_id)
+                successor_index += 1
+            block_fact: CompilerInt4 = kernel.block_fact(block_id)
+            position = self.block_base[block_id]
+            instruction_index = 0
+            while instruction_index < block_fact.second:
+                fact: CompilerInt4 = kernel.instruction_fact_by_id(block_fact.first + instruction_index)
+                if fact.first >= 0:
+                    self.def_block[fact.first] = block_id
+                use_count = kernel.instruction_use_count(block_id, instruction_index)
+                use_index = 0
+                while use_index < use_count:
+                    self._note(kernel.instruction_use_id(block_id, instruction_index, use_index),
+                               block_id, position + instruction_index)
+                    use_index += 1
+                instruction_index += 1
+            end = position + block_fact.second
+            terminator_uses = kernel.terminator_use_count(block_id)
+            use_index = 0
+            while use_index < terminator_uses:
+                self._note(kernel.terminator_use_id(block_id, use_index), block_id, end)
+                use_index += 1
+            error_span = kernel.inline_error_edge_span(block_id)
+            error_index = 0
+            while error_index < error_span.second:
+                self._note(kernel.inline_error_edge_condition(error_span.first + error_index), block_id, end)
+                error_index += 1
+            phi_fact = kernel.block_phi_fact(block_id)
+            phi_index = 0
+            while phi_index < phi_fact.second:
+                phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
+                if phi.first >= 0:
+                    self.def_block[phi.first] = block_id
+                phi_index += 1
+            block_id += 1
+        # A phi input is read by the edge copy at its predecessor's end.
+        block_id = 0
+        while block_id < block_count:
+            phi_fact = kernel.block_phi_fact(block_id)
+            phi_index = 0
+            while phi_index < phi_fact.second:
+                phi = kernel.phi_record(phi_fact.first + phi_index)
+                incoming_index = 0
+                while incoming_index < phi.fourth:
+                    incoming = kernel.phi_incoming(phi.third + incoming_index)
+                    if 0 <= incoming.second < block_count:
+                        predecessor_fact: CompilerInt4 = kernel.block_fact(incoming.second)
+                        self._note(incoming.first, incoming.second,
+                                   self.block_base[incoming.second] + predecessor_fact.second)
+                    incoming_index += 1
+                phi_index += 1
+            block_id += 1
+        for value_id, position in self.extra_uses:
+            self._note(value_id, self._block_of(position), position)
+        self.ready = True
+
+    def _live_out_blocks(self, value_id: int) -> set[int]:
+        home = self.def_block.get(value_id, 0)
+        live_in: set[int] = set()
+        live_out: set[int] = set()
+        pending: list[int] = []
+        for block_id in self.use_blocks.get(value_id, []):
+            if block_id != home and block_id not in live_in:
+                live_in.add(block_id)
+                pending.append(block_id)
+        while pending:
+            block_id = pending.pop()
+            for predecessor in self.predecessors[block_id]:
+                live_out.add(predecessor)
+                if predecessor != home and predecessor not in live_in:
+                    live_in.add(predecessor)
+                    pending.append(predecessor)
+        return live_out
+
+    def crosses(self, value_id: int, start: int, end: int, calls: list[int],
+                simple_calls: set[int] | None) -> bool:
+        """The linear rule, except that an interior call needs the value live after it."""
+        if not self.ready:
+            self._build()
+        low = 0
+        high = len(calls)
+        while low < high:
+            middle = (low + high) // 2
+            if calls[middle] < start:
+                low = middle + 1
+            else:
+                high = middle
+        live_out: set[int] | None = None
+        while low < len(calls) and calls[low] <= end:
+            call = calls[low]
+            low += 1
+            if call == end:
+                if simple_calls is not None and end in simple_calls:
+                    continue
+                return True
+            if call == start:
+                return True
+            # An operand of an interior call that is not simple is read by
+            # that call's argument setup, which writes x0-x8 and uses
+            # scratch registers before it stores stack arguments: like an
+            # operand at the interval's end, it keeps x19-x28 even when it
+            # is dead after the call (the tenth argument of
+            # _format_float_short read the x7 the register moves had just
+            # written).
+            if (simple_calls is None or call not in simple_calls) and call in self.use_positions.get(value_id, ()):
+                return True
+            if live_out is None:
+                live_out = self._live_out_blocks(value_id)
+            block_id = self._block_of(call)
+            if block_id in live_out:
+                return True
+            for position in self.use_positions.get(value_id, []):
+                if position > call and self._block_of(position) == block_id:
+                    return True
+        return False
+
+
+def _call_crossing_needs_callee_saved(
+    precise: _PreciseCallCrossing | None,
+    value_id: int,
+    start: int,
+    end: int,
+    call_positions: list[int],
+    simple_calls: set[int] | None,
+) -> bool:
+    if not _needs_callee_saved(start, end, call_positions, simple_calls):
+        return False
+    if precise is None:
+        return True
+    return precise.crosses(value_id, start, end, call_positions, simple_calls)
 
 
 def _extend_aarch64_madd_operand_liveness(
@@ -1269,7 +1585,11 @@ def _linear_scan_assign_pools(
 
         register_index = -1
         fixed = fixed_registers.get(value_id, -1)
-        if fixed == 0 and not needs_callee_saved:
+        x0_taken = False
+        for active_item in active:
+            if active_item[2] == 0:
+                x0_taken = True
+        if fixed == 0 and not needs_callee_saved and not x0_taken:
             register_index = 0
         elif fixed > 0 and not needs_callee_saved and fixed in free_caller:
             free_caller.remove(fixed)
@@ -1333,6 +1653,30 @@ def _is_noop_word_cast(kernel, cast_record: CompilerInt4) -> bool:
 
 
 
+def defined_by_narrow_load(kernel: IndexedFunctionKernel, value_id: int) -> bool:
+    """Whether ``value_id`` is an i8/i16/i32 load result.
+
+    LDRB/LDRH/LDR W and their unscaled, acquire and stack-reload forms all
+    zero the register's upper bits, so the 64-bit register holds the value
+    zero-extended. Arguments and call results do not (AAPCS64 leaves their
+    upper 32 bits unspecified).
+    """
+    if value_id < 0:
+        return False
+    header: CompilerInt4 = kernel.type_header(kernel.value_type_id(value_id))
+    if header.first != TYPE_KIND_INT or header.second not in (8, 16, 32):
+        return False
+    block_id = kernel.value_scalars.get_unchecked(value_id * 8)
+    position = kernel.definition_position(value_id)
+    if block_id < 0 or position < 0:
+        return False
+    block: CompilerInt4 = kernel.block_fact(block_id)
+    if position >= block.second:
+        return False
+    metadata: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + position)
+    return metadata.first == PARSED_INSTRUCTION_KIND_LOAD or metadata.first == PARSED_INSTRUCTION_KIND_LOAD_ATOMIC
+
+
 def zero_byte_gep_base(kernel: IndexedFunctionKernel, record_id: int) -> CompilerInt2:
     """Return (pointer type, source ref) for an exact byte-address identity.
 
@@ -1360,9 +1704,61 @@ def _alias_root(parent: dict[int, int], value_id: int) -> int:
     return root
 
 
+_COALESCE_CHECK_LIMIT = 4096
+
+
+def _phi_coalescing_pairs(kernel) -> list[tuple[int, int]]:
+    """(phi, incoming value) pairs in block and phi order.
+
+    A phi and an incoming value that share one register make that edge's
+    copy a no-op (``_phi_copy_schedule`` skips a copy whose source and
+    destination keys are equal).
+    """
+
+    pairs: list[tuple[int, int]] = []
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        phi_fact = kernel.block_phi_fact(block_id)
+        phi_index = 0
+        while phi_index < phi_fact.second:
+            phi = kernel.phi_record(phi_fact.first + phi_index)
+            if phi.first >= 0:
+                incoming_index = 0
+                while incoming_index < phi.fourth:
+                    incoming = kernel.phi_incoming(phi.third + incoming_index)
+                    if incoming.first >= 0 and incoming.first != phi.first:
+                        pairs.append((phi.first, incoming.first))
+                    incoming_index += 1
+            phi_index += 1
+        block_id += 1
+    return pairs
+
+
+def _groups_disjoint(
+    left: list[int], right: list[int], span: dict[int, tuple[int, int]],
+) -> bool:
+    """Whether no member interval of ``left`` overlaps one of ``right``.
+
+    Intervals follow the scan's donation rule: one ending at a position may
+    hand its register to one starting there.  A pair too large to check is
+    treated as overlapping.
+    """
+
+    if len(left) * len(right) > _COALESCE_CHECK_LIMIT:
+        return False
+    for left_id in left:
+        left_start, left_end = span[left_id]
+        for right_id in right:
+            right_start, right_end = span[right_id]
+            if not (left_end <= right_start or right_end <= left_start):
+                return False
+    return True
+
+
 def _merge_alias_groups(
     intervals: list[tuple[int, int, int, bool]],
     alias_pairs: list[tuple[int, int]],
+    coalesce_pairs: list[tuple[int, int]] | None = None,
 ) -> tuple[list[tuple[int, int, int, bool]], dict[int, list[int]]]:
     """Coalesce no-op casts with their sources into one register group.
 
@@ -1370,11 +1766,18 @@ def _merge_alias_groups(
     source's bits, so the pair may share one register for the union of their
     intervals.  Each group is keyed by its smallest value id; only candidates
     (values with an interval) are merged.
+
+    ``coalesce_pairs`` (a phi and an incoming value) hold different values,
+    so their groups merge only when no member interval of one overlaps a
+    member interval of the other: the register then holds each value only
+    while it is live, and the edge copy between them disappears.
     """
 
     has_interval: set[int] = set()
-    for _start, _end, value_id, _needs in intervals:
+    span: dict[int, tuple[int, int]] = {}
+    for start, end, value_id, _needs in intervals:
         has_interval.add(value_id)
+        span[value_id] = (start, end)
     parent: dict[int, int] = {}
     for dest_id, source_id in alias_pairs:
         if dest_id not in has_interval or source_id not in has_interval:
@@ -1387,6 +1790,30 @@ def _merge_alias_groups(
             parent[source_root] = dest_root
         else:
             parent[dest_root] = source_root
+    if coalesce_pairs:
+        group_list: dict[int, list[int]] = {}
+        for _start, _end, value_id, _needs in intervals:
+            root = _alias_root(parent, value_id)
+            if root not in group_list:
+                group_list[root] = []
+            group_list[root].append(value_id)
+        for left_id, right_id in coalesce_pairs:
+            if left_id not in has_interval or right_id not in has_interval:
+                continue
+            left_root = _alias_root(parent, left_id)
+            right_root = _alias_root(parent, right_id)
+            if left_root == right_root:
+                continue
+            if not _groups_disjoint(group_list[left_root], group_list[right_root], span):
+                continue
+            keep = left_root
+            drop = right_root
+            if right_root < left_root:
+                keep = right_root
+                drop = left_root
+            parent[drop] = keep
+            moved = group_list.pop(drop)
+            group_list[keep].extend(moved)
 
     group_start: dict[int, int] = {}
     group_end: dict[int, int] = {}
@@ -1449,6 +1876,8 @@ def _append_argument_intervals(
     reload_offsets: set[int],
     intervals: list[tuple[int, int, int, bool]],
     fixed_registers: dict[int, int],
+    simple_calls: set[int] | None = None,
+    precise: _PreciseCallCrossing | None = None,
 ) -> None:
     """Add register-passed scalar arguments as candidates.
 
@@ -1494,7 +1923,9 @@ def _append_argument_intervals(
             continue
         if _interval_touches_call(0, last_use, hard_barriers):
             continue
-        crosses_call = _interval_touches_call(0, last_use, call_barriers)
+        crosses_call = _call_crossing_needs_callee_saved(
+            precise, value_id, 0, last_use, call_barriers, simple_calls,
+        )
         if not crosses_call:
             fixed_registers[value_id] = int(regs[0][1:])
         intervals.append((-1, last_use, value_id, crosses_call))
@@ -1510,6 +1941,8 @@ def _append_phi_intervals(
     call_barriers: list[int],
     reload_offsets: set[int],
     intervals: list[tuple[int, int, int, bool]],
+    simple_calls: set[int] | None = None,
+    precise: _PreciseCallCrossing | None = None,
 ) -> None:
     """Add a block's scalar phi results as candidates.
 
@@ -1577,7 +2010,9 @@ def _append_phi_intervals(
                 start,
                 last_use,
                 value_id,
-                _interval_touches_call(base, last_use, call_barriers),
+                _call_crossing_needs_callee_saved(
+                    precise, value_id, base, last_use, call_barriers, simple_calls,
+                ),
             )
         )
 
@@ -1671,6 +2106,255 @@ def _fusable_branch_conditions(kernel) -> dict[int, int]:
 
 
 
+def _fusable_select_conditions(kernel) -> dict[int, str]:
+    """Compares the select right after them can take from the flags.
+
+    An integer or pointer icmp immediately followed, in its block, by a
+    select of an integer (8 to 64 bits) or pointer whose condition is that
+    icmp, and with no other use in the function, needs no i1: the compare
+    sets NZCV and the csel reads it. Only the select's operand moves and
+    loads are emitted between the two. Returns ``{icmp value id: predicate}``.
+    """
+
+    candidates: dict[int, str] = {}
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        block_fact: CompilerInt4 = kernel.block_fact(block_id)
+        index = 0
+        while index + 1 < block_fact.second:
+            icmp_id = block_fact.first + index
+            metadata: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id)
+            following: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id + 1)
+            if (
+                metadata.first == PARSED_INSTRUCTION_KIND_ICMP
+                and following.first == PARSED_INSTRUCTION_KIND_SELECT
+            ):
+                fact: CompilerInt4 = kernel.instruction_fact_by_id(icmp_id)
+                icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+                select: CompilerInt4 = kernel.instruction_record(following.second)
+                compared: CompilerInt4 = kernel.type_header(icmp.second)
+                selected: CompilerInt4 = kernel.type_header(select.first)
+                if (
+                    fact.first >= 0
+                    and select.second == fact.first
+                    and select.third != fact.first
+                    and select.fourth != fact.first
+                    and (
+                        compared.first == TYPE_KIND_PTR
+                        or (compared.first == TYPE_KIND_INT
+                            and compared.second in (1, 8, 16, 32, 64))
+                    )
+                    and (
+                        selected.first == TYPE_KIND_PTR
+                        or (selected.first == TYPE_KIND_INT
+                            and selected.second in (8, 16, 32, 64))
+                    )
+                ):
+                    candidates[fact.first] = kernel.call_texts[icmp.first]
+            index += 1
+        block_id += 1
+    if not candidates:
+        return candidates
+
+    # The select's condition is the one use allowed: any second instruction
+    # operand, terminator use, phi input or inline error edge condition
+    # reads the materialised i1.
+    uses: dict[int, int] = {}
+    rejected: dict[int, bool] = {}
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        block_fact = kernel.block_fact(block_id)
+        instruction_index = 0
+        while instruction_index < block_fact.second:
+            use_count = kernel.instruction_use_count(block_id, instruction_index)
+            use_index = 0
+            while use_index < use_count:
+                used = kernel.instruction_use_id(block_id, instruction_index, use_index)
+                if used in candidates:
+                    uses[used] = uses.get(used, 0) + 1
+                use_index += 1
+            instruction_index += 1
+        terminator_index = 0
+        while terminator_index < kernel.terminator_use_count(block_id):
+            used = kernel.terminator_use_id(block_id, terminator_index)
+            if used in candidates:
+                rejected[used] = True
+            terminator_index += 1
+        phi_fact = kernel.block_phi_fact(block_id)
+        phi_index = 0
+        while phi_index < phi_fact.second:
+            phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
+            incoming_index = 0
+            while incoming_index < phi.fourth:
+                incoming = kernel.phi_incoming(phi.third + incoming_index)
+                if incoming.first in candidates:
+                    rejected[incoming.first] = True
+                incoming_index += 1
+            phi_index += 1
+        error_span = kernel.inline_error_edge_span(block_id)
+        error_index = 0
+        while error_index < error_span.second:
+            condition = kernel.inline_error_edge_condition(
+                error_span.first + error_index
+            )
+            if condition in candidates:
+                rejected[condition] = True
+            error_index += 1
+        block_id += 1
+    fused: dict[int, str] = {}
+    for value_id in candidates:
+        if value_id not in rejected and uses.get(value_id, 0) == 1:
+            fused[value_id] = candidates[value_id]
+    return fused
+
+
+def _integer_literal(text: str) -> int | None:
+    body = text[1:] if text.startswith("-") else text
+    if not body or not body.isdigit():
+        return None
+    return int(text)
+
+
+def _masked_test_fusions(func: ParsedFunction, kernel, fused: dict[int, int]) -> None:
+    """Fused compares of a masked value that select as one ``tst``.
+
+    LLVM's AArch64 selection matches ``(icmp eq/ne (and x, C), 0)`` and
+    ``(icmp eq/ne (and x, C), C)`` for a single-bit ``C`` as ``tst x, #C``
+    with the branch on Z.  Here the ``and`` must be its block's
+    second-to-last instruction, directly before the fused compare (so no
+    value is defined between its read of ``x`` and the ``tst``), its only use
+    in the function must be that compare, ``C`` must be a logical immediate
+    of the compare's width, and the compare must be a 32- or 64-bit integer
+    one.  Fills the ``aarch64_test_*`` fields and
+    ``aarch64_folded_test_ands``.
+    """
+
+    from .arm64_encode import EncodeError, _logical_imm
+
+    func.aarch64_test_sources = {}
+    func.aarch64_test_masks = {}
+    func.aarch64_test_predicates = {}
+    func.aarch64_folded_test_ands = {}
+    pending_icmp: dict[int, int] = {}
+    pending_source: dict[int, int] = {}
+    pending_mask: dict[int, int] = {}
+    pending_predicate: dict[int, str] = {}
+    for icmp_id in fused:
+        block_id = fused[icmp_id]
+        block_fact: CompilerInt4 = kernel.block_fact(block_id)
+        if block_fact.second < 2:
+            continue
+        last_id = block_fact.first + block_fact.second - 1
+        metadata: CompilerInt4 = kernel.instruction_metadata_by_id(last_id)
+        icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+        predicate = kernel.call_texts[icmp.first]
+        if predicate != "eq" and predicate != "ne":
+            continue
+        header: CompilerInt4 = kernel.type_header(icmp.second)
+        if header.first != TYPE_KIND_INT or (header.second != 32 and header.second != 64):
+            continue
+        width = header.second
+        if icmp.third >= 0 and icmp.fourth < 0:
+            and_id = icmp.third
+            constant_text = kernel.call_texts[-icmp.fourth - 1]
+        elif icmp.fourth >= 0 and icmp.third < 0:
+            and_id = icmp.fourth
+            constant_text = kernel.call_texts[-icmp.third - 1]
+        else:
+            continue
+        previous: CompilerInt4 = kernel.instruction_metadata_by_id(last_id - 1)
+        if previous.first != PARSED_INSTRUCTION_KIND_BINOP:
+            continue
+        previous_fact: CompilerInt4 = kernel.instruction_fact_by_id(last_id - 1)
+        if previous_fact.first != and_id:
+            continue
+        binop: CompilerInt4 = kernel.instruction_record(previous.second)
+        if kernel.call_texts[binop.first] != "and" or binop.second != icmp.second:
+            continue
+        if binop.third >= 0 and binop.fourth < 0:
+            source_id = binop.third
+            mask_text = kernel.call_texts[-binop.fourth - 1]
+        elif binop.fourth >= 0 and binop.third < 0:
+            source_id = binop.fourth
+            mask_text = kernel.call_texts[-binop.third - 1]
+        else:
+            continue
+        mask = _integer_literal(mask_text)
+        constant = _integer_literal(constant_text)
+        if mask is None or constant is None:
+            continue
+        modulus = 1 << width
+        mask = mask % modulus
+        constant = constant % modulus
+        try:
+            _logical_imm(mask, width == 64)
+        except EncodeError:
+            continue
+        if constant == 0:
+            flags = predicate
+        elif constant == mask and (mask & (mask - 1)) == 0:
+            # (x & bit) == bit exactly when the masked value is nonzero.
+            flags = "ne" if predicate == "eq" else "eq"
+        else:
+            continue
+        pending_icmp[and_id] = icmp_id
+        pending_source[and_id] = source_id
+        pending_mask[and_id] = mask
+        pending_predicate[and_id] = flags
+    if not pending_icmp:
+        return
+
+    # Exactly one use: the compare. Count every reader of the candidates.
+    uses: dict[int, int] = {}
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        block_fact = kernel.block_fact(block_id)
+        instruction_index = 0
+        while instruction_index < block_fact.second:
+            use_count = kernel.instruction_use_count(block_id, instruction_index)
+            use_index = 0
+            while use_index < use_count:
+                used = kernel.instruction_use_id(block_id, instruction_index, use_index)
+                if used in pending_icmp:
+                    uses[used] = uses.get(used, 0) + 1
+                use_index += 1
+            instruction_index += 1
+        terminator_uses = kernel.terminator_use_count(block_id)
+        terminator_index = 0
+        while terminator_index < terminator_uses:
+            used = kernel.terminator_use_id(block_id, terminator_index)
+            if used in pending_icmp:
+                uses[used] = uses.get(used, 0) + 2
+            terminator_index += 1
+        phi_fact = kernel.block_phi_fact(block_id)
+        phi_index = 0
+        while phi_index < phi_fact.second:
+            phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
+            incoming_index = 0
+            while incoming_index < phi.fourth:
+                incoming = kernel.phi_incoming(phi.third + incoming_index)
+                if incoming.first in pending_icmp:
+                    uses[incoming.first] = uses.get(incoming.first, 0) + 2
+                incoming_index += 1
+            phi_index += 1
+        error_span = kernel.inline_error_edge_span(block_id)
+        error_index = 0
+        while error_index < error_span.second:
+            condition = kernel.inline_error_edge_condition(error_span.first + error_index)
+            if condition in pending_icmp:
+                uses[condition] = uses.get(condition, 0) + 2
+            error_index += 1
+        block_id += 1
+    for and_id in pending_icmp:
+        if uses.get(and_id, 0) != 1:
+            continue
+        icmp_id = pending_icmp[and_id]
+        func.aarch64_test_sources[icmp_id] = pending_source[and_id]
+        func.aarch64_test_masks[icmp_id] = pending_mask[and_id]
+        func.aarch64_test_predicates[icmp_id] = pending_predicate[and_id]
+        func.aarch64_folded_test_ands[and_id] = icmp_id
+
+
 def aarch64_zero_test_operand(kernel, icmp: CompilerInt4) -> int:
     """SSA operand of an exact i32/i64/pointer eq/ne-zero comparison.
 
@@ -1728,6 +2412,10 @@ def _value_needs_slot(func: ParsedFunction, kernel, value_id: int) -> bool:
         return False
     if value_id in func.aarch64_fused_branch_values:
         return False
+    if value_id in func.aarch64_fused_select_values:
+        return False
+    if value_id in func.aarch64_folded_test_ands:
+        return False
     return aarch64_madd_fusion_for_product(func, kernel.value_name(value_id)) is None
 
 
@@ -1754,7 +2442,25 @@ def _is_unchanged_argument_tail_call(func: ParsedFunction, kernel, call_id: int)
     return True
 
 
+def _is_frameless_sibling_call(func: ParsedFunction, kernel, call_id: int) -> bool:
+    """A planned sibling call a frameless function may make.
+
+    Its operands are scalar register arguments (the simple-call predicate),
+    so their setup is one parallel move into x0-x7 with no stack argument,
+    and nothing is live after it: the transfer never returns to this
+    function. An unchanged-argument forward is the case with no move.
+    """
+    if call_id not in func.aarch64_tail_call_ids:
+        return False
+    if _is_unchanged_argument_tail_call(func, kernel, call_id):
+        return True
+    return call_operands_may_use_caller_registers(kernel, call_id)
+
+
 def _unchanged_tail_positions(func: ParsedFunction, kernel, block_base) -> set[int]:
+    """Positions of planned sibling calls. None returns, so no value is live
+    across one: they are not call barriers (each operand already ends at
+    its call)."""
     positions: set[int] = set()
     if not func.aarch64_tail_call_ids:
         return positions
@@ -1764,7 +2470,7 @@ def _unchanged_tail_positions(func: ParsedFunction, kernel, block_base) -> set[i
             continue
         last: CompilerInt4 = kernel.instruction_metadata_by_id(block.first + block.second - 1)
         if last.first == PARSED_INSTRUCTION_KIND_CALL:
-            if _is_unchanged_argument_tail_call(func, kernel, last.second):
+            if _is_frameless_sibling_call(func, kernel, last.second):
                 positions.add(block_base[block_id] + block.second - 1)
     return positions
 
@@ -1817,7 +2523,7 @@ def _is_frameless_leaf(func: ParsedFunction, kernel) -> bool:
             instruction_id = block_fact.first + instruction_index
             metadata: CompilerInt4 = kernel.instruction_metadata_by_id(instruction_id)
             if metadata.first == PARSED_INSTRUCTION_KIND_CALL:
-                if not _is_unchanged_argument_tail_call(func, kernel, metadata.second):
+                if not _is_frameless_sibling_call(func, kernel, metadata.second):
                     return False
                 # The sibling transfer materializes no result or return PC in
                 # this frame. Its old result slot is never addressed.
@@ -1876,6 +2582,11 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
     kernel.clear_value_registers()
     func.aarch64_callee_saved = []
     func.aarch64_fused_branch_values = {}
+    func.aarch64_fused_select_values = {}
+    func.aarch64_test_sources = {}
+    func.aarch64_test_masks = {}
+    func.aarch64_test_predicates = {}
+    func.aarch64_folded_test_ands = {}
     func.aarch64_frameless = False
     if func.is_vararg:
         return
@@ -1892,6 +2603,8 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
         function_level = True
         call_results = True
         func.aarch64_fused_branch_values = _fusable_branch_conditions(kernel)
+        _masked_test_fusions(func, kernel, func.aarch64_fused_branch_values)
+        func.aarch64_fused_select_values = _fusable_select_conditions(kernel)
     pool_intervals: list[tuple[int, int, int, bool]] = []
     alias_pairs: list[tuple[int, int]] = []
     call_barriers: list[int] = []
@@ -1928,6 +2641,13 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
     global_barriers: list[int] = []
     block_safe: list[bool] = []
     function_intervals: list[tuple[int, int, int]] = []
+    simple_calls: set[int] | None = None
+    x0_hints: list[int] = []
+    cast_pairs: list[tuple[int, int]] = []
+    returned_values: set[int] = set()
+    precise: _PreciseCallCrossing | None = None
+    if callee_saved:
+        returned_values = _returned_value_ids(kernel)
     if function_level:
         (
             block_base,
@@ -1943,6 +2663,9 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
             if forwarding_positions:
                 call_barriers = [position for position in call_barriers
                                  if position not in forwarding_positions]
+            simple_calls = _simple_call_positions(kernel, block_base)
+            if len(kernel.block_names) <= _PRECISE_CALL_CROSSING_BLOCK_LIMIT:
+                precise = _PreciseCallCrossing(kernel, block_base)
         # A fused multiply reads its inputs at the consumer, not at the mul.
         # The per-block overrides below cover instruction results; arguments
         # and phis take their intervals straight from these last uses.
@@ -1958,6 +2681,8 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                 known = global_last_use.get(operand_id)
                 if known is None or known < consumer_position:
                     global_last_use[operand_id] = consumer_position
+                if precise is not None:
+                    precise.note_extra_use(operand_id, consumer_position)
 
     for block_id in range(len(kernel.block_names)):
         block_name = kernel.block_names[block_id]
@@ -1992,6 +2717,8 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                 call_barriers,
                 reload_offsets,
                 pool_intervals,
+                simple_calls,
+                precise,
             )
 
         call_positions: list[int] = []
@@ -2023,7 +2750,9 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                 instruction_id
             )
             dest_id = instruction_fact.first
-            if dest_id < 0 or dest_id in phi_input_ids:
+            if (dest_id < 0 or dest_id in phi_input_ids
+                    or dest_id in func.aarch64_folded_test_ands):
+                # A folded test ``and`` is selected into its compare's tst.
                 position += 1
                 continue
             dest = kernel.value_name(dest_id)
@@ -2048,12 +2777,17 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                     position += 1
                     continue
                 call_header: CompilerInt4 = kernel.call_header(call_id)
-                if not (call_header.third & 1) and kernel.call_texts[
-                    call_header.second
-                ].startswith("llvm."):
+                callee_text = kernel.call_texts[call_header.second]
+                if (
+                    not (call_header.third & 1)
+                    and callee_text.startswith("llvm.")
+                    and callee_text not in _ALLOCATED_RESULT_INTRINSICS
+                ):
                     # Intrinsics are lowered inline by emitters that store
                     # their result to its slot themselves; only the generic
-                    # call path commits through the allocator.
+                    # call path and the intrinsics listed in
+                    # _ALLOCATED_RESULT_INTRINSICS commit through the
+                    # allocator.
                     position += 1
                     continue
                 ret_header: CompilerInt4 = kernel.type_header(call_header.first)
@@ -2195,16 +2929,14 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                 if _interval_touches_call(barrier_start, last_use, hard_barriers):
                     position += 1
                     continue
-                pool_intervals.append(
-                    (
-                        live_start,
-                        last_use,
-                        dest_id,
-                        _interval_touches_call(
-                            barrier_start, last_use, call_barriers
-                        ),
-                    )
+                needs = _call_crossing_needs_callee_saved(
+                    precise, dest_id, barrier_start, last_use, call_barriers, simple_calls,
                 )
+                pool_intervals.append((live_start, last_use, dest_id, needs))
+                if not needs and (is_call_result or dest_id in returned_values):
+                    # A call result arrives in x0 and a returned value
+                    # leaves in it: holding them there removes the copy.
+                    x0_hints.append(dest_id)
                 if kind_id == PARSED_INSTRUCTION_KIND_CAST:
                     cast_record: CompilerInt4 = kernel.instruction_record(
                         metadata.second
@@ -2213,6 +2945,25 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
                         kernel, cast_record
                     ):
                         alias_pairs.append((dest_id, cast_record.third))
+                    elif cast_record.third >= 0:
+                        narrow_zext = False
+                        if kernel.call_texts[cast_record.first] == "zext":
+                            cast_type: CompilerInt4 = kernel.type_header(cast_record.fourth)
+                            narrow_zext = (
+                                cast_type.second == 64
+                                and defined_by_narrow_load(kernel, cast_record.third)
+                            )
+                        if narrow_zext:
+                            # The load already zeroed the upper bits: the zext
+                            # holds its source's 64-bit register bits, so the two
+                            # share one register even while both are live.
+                            alias_pairs.append((dest_id, cast_record.third))
+                        else:
+                            # Other casts read their operand before writing the
+                            # result, so a source that dies here may share the
+                            # register (sext, zext, trunc); the merge checks the
+                            # intervals are disjoint.
+                            cast_pairs.append((dest_id, cast_record.third))
                 elif kind_id == PARSED_INSTRUCTION_KIND_GEP:
                     zero_base: CompilerInt2 = zero_byte_gep_base(kernel, metadata.second)
                     if zero_base.first >= 0 and zero_base.second >= 0:
@@ -2241,11 +2992,17 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
         _append_argument_intervals(
             func, kernel, phi_input_ids, global_last_use, hard_barriers,
             call_barriers, reload_offsets, pool_intervals, fixed_registers,
+            simple_calls, precise,
         )
+        for hinted in x0_hints:
+            if hinted not in fixed_registers:
+                fixed_registers[hinted] = 0
         # All reload membership consumers are finished before alias grouping.
         reload_offsets.clear()
+        coalesce_pairs = _phi_coalescing_pairs(kernel)
+        coalesce_pairs.extend(cast_pairs)
         group_intervals, group_members = _merge_alias_groups(
-            pool_intervals, alias_pairs
+            pool_intervals, alias_pairs, coalesce_pairs
         )
         # A group that must survive a call keeps x19-x28 for all members.
         fixed_roots: dict[int, int] = {}
@@ -2287,13 +3044,36 @@ def callee_saved_area_size(func: ParsedFunction) -> int:
     return (count * 8 + 15) // 16 * 16
 
 
-def emit_callee_saved_stores(func: ParsedFunction) -> list[str]:
+def frame_slot_sp_offset(func: ParsedFunction | None, offset: int, access_bytes: int) -> int:
+    """SP-relative scaled offset of the x29-relative slot at ``-offset``, or -1.
+
+    Between prologue and epilogue the frame is ``sp = x29 - total_frame``
+    (the prologue's own sum), so a slot below the 256-byte unscaled reach of
+    ``[x29, #-off]`` is one scaled ``[sp, #pos]`` access instead of an address
+    computation plus an access. Only a top-level instruction may ask: call
+    argument and phi-copy sequences move sp temporarily and keep x29. A
+    frameless function has no slots, and a dynamic alloca moves sp.
+    """
+    if func is None or func.aarch64_frameless or func.aarch64_dynamic_stack:
+        return -1
+    if access_bytes <= 0:
+        return -1
+    total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
+    position = total_frame - offset
+    if position < 0 or position % access_bytes != 0 or position // access_bytes > 4095:
+        return -1
+    return position
+
+
+def _emit_callee_saved_accesses(
+    func: ParsedFunction, mnemonic: str, first_index: int,
+) -> list[str]:
     lines: list[str] = []
-    index = 0
+    index = first_index
     while index < len(func.aarch64_callee_saved):
         lines.append(
             emitted_memory_instruction_line(
-                "str",
+                mnemonic,
                 "x" + str(func.aarch64_callee_saved[index]),
                 "sp",
                 func.platform_frame_extra + index * 8,
@@ -2301,22 +3081,43 @@ def emit_callee_saved_stores(func: ParsedFunction) -> list[str]:
         )
         index += 1
     return lines
+
+
+def emit_callee_saved_stores(func: ParsedFunction) -> list[str]:
+    return _emit_callee_saved_accesses(func, "str", 0)
 
 
 def emit_callee_saved_loads(func: ParsedFunction) -> list[str]:
-    lines: list[str] = []
-    index = 0
-    while index < len(func.aarch64_callee_saved):
-        lines.append(
-            emitted_memory_instruction_line(
-                "ldr",
-                "x" + str(func.aarch64_callee_saved[index]),
-                "sp",
-                func.platform_frame_extra + index * 8,
-            )
-        )
-        index += 1
-    return lines
+    return _emit_callee_saved_accesses(func, "ldr", 0)
+
+
+def emit_callee_saved_frame(func: ParsedFunction, load: bool) -> list[str]:
+    """Fold a fixed frame's SP adjustment into its first callee-save pair.
+
+    The frame record, slot offsets and callee-save area keep their layout.
+    A single saved register uses the area's existing alignment padding for
+    XZR. Restore the remaining registers before a post-indexed pair moves SP.
+    STP accepts -512, but LDP's positive limit is 504 bytes.
+    """
+    total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
+    limit = 504 if load else 512
+    if (func.aarch64_callee_saved and not func.aarch64_dynamic_stack
+            and func.platform_frame_extra == 0
+            and 0 < total_frame <= limit and total_frame % 16 == 0):
+        first = func.aarch64_callee_saved[0]
+        second = 31
+        if len(func.aarch64_callee_saved) > 1:
+            second = func.aarch64_callee_saved[1]
+        if load:
+            lines = _emit_callee_saved_accesses(func, "ldr", 2)
+            lines.append(emitted_frame_pair_line(True, first, second, total_frame))
+            return lines
+        lines = [emitted_frame_pair_line(False, first, second, total_frame)]
+        lines.extend(_emit_callee_saved_accesses(func, "str", 2))
+        return lines
+    if load:
+        return emit_callee_saved_loads(func) + emit_stack_adjust(total_frame)
+    return emit_stack_adjust(-total_frame) + emit_callee_saved_stores(func)
 
 
 def allocated_scalar_register_indexed(
@@ -2380,7 +3181,7 @@ def commit_allocated_scalar_result(
         # Mirror the pre-existing slot round trip: i1/i8 use a byte slot and
         # i16 a halfword slot.  Wider sub-i32 values already use a word slot.
         mask = 0xFF if value_type.width <= 8 else 0xFFFF
-        return [f"  and {dest_reg}, {source_reg}, #0x{mask:x}"]
+        return [emitted_scalar_immediate_line("and", dest_reg, source_reg, mask, radix=16)]
     if dest_reg == source_reg:
         return []
     return [emitted_move_register_line(dest_reg, source_reg)]
@@ -2407,7 +3208,7 @@ def commit_allocated_scalar_result_indexed(
     type_header: CompilerInt4 = kernel.type_header(type_id)
     if type_header.first == TYPE_KIND_INT and type_header.second <= 16:
         mask = 0xFF if type_header.second <= 8 else 0xFFFF
-        return [f"  and {dest_reg}, {source_reg}, #0x{mask:x}"]
+        return [emitted_scalar_immediate_line("and", dest_reg, source_reg, mask, radix=16)]
     if dest_reg == source_reg:
         return []
     return [emitted_move_register_line(dest_reg, source_reg)]

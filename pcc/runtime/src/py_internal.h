@@ -97,7 +97,10 @@ int64_t pcc_platform_socket_peer_text(
 #define PY_FLAG_GC_MINOR_ARENA 0x1000
 #define PY_FLAG_GC_RELOCATION_TARGET 0x2000
 #define PY_FLAG_GC_FRESH_ALLOC 0x4000
-#define PY_FLAG_GC_LARGE_DEFERRED 0x8000
+/* Set when a weakref to the object is created, never cleared: a death
+ * without it skips weakref invalidation (formerly the unused
+ * PY_FLAG_GC_LARGE_DEFERRED of a removed collector). */
+#define PY_FLAG_WEAK_REFERENCED 0x8000
 #define PY_FLAG_GC_ZPAGE_ALLOC 0x10000
 /* Remap-phase epoch marker on relocated OLD shells: set at the remap
  * that healed the heap, consumed (entry retired) at the NEXT remap, so
@@ -115,6 +118,24 @@ int64_t pcc_platform_socket_peer_text(
  * markers cannot share PY_FLAG_GC_TRACKED or PY_FLAG_FINALIZED. */
 #define PY_FLAG_CLASS_SLOTS_ONLY 0x200000
 #define PY_FLAG_CLASS_DICT_SUBCLASS 0x400000
+/* The same bits on an iterator object (PY_TYPE_ITER): it walks a snapshot
+ * of a dict's keys or of a set's items, so type() names it dict_keyiterator
+ * or set_iterator rather than list_iterator. */
+#define PY_FLAG_ITER_DICT_KEYS 0x200000
+#define PY_FLAG_ITER_SET 0x400000
+/* Bit 21 on a set object (PY_TYPE_SET): it is a frozenset. Both share the
+ * set layout, as CPython's PySet_Type and PyFrozenSet_Type do; the bit is
+ * set before the object is published and never cleared. */
+#define PY_FLAG_SET_FROZEN 0x200000
+/* Bit 21 on an exception object (PY_TYPE_EXC): its message slot owns the
+ * whole args tuple, which holds two or more arguments. With no argument the
+ * slot is NULL and with one it holds that argument, as py_exc_new leaves
+ * them, so the bit is never set beside a structured payload. */
+#define PY_FLAG_EXC_ARGS_TUPLE 0x200000
+/* A class deriving from the builtin list or set: that type object is in its
+ * MRO and answers from its native namespace (py_class.py). Bit 25 is a
+ * generator role (PY_FLAG_GEN_SOURCE) and free on classes. */
+#define PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS 0x2000000
 /* Native function entry roles. AUTO_PARK is a compiler-created ordinary callable
  * whose ABI entry creates a resumable state machine; it is not a Gen role.
  * TRANSPARENT_CALL forwards call context to one actual semantic target. */
@@ -211,12 +232,11 @@ void pcc_vthread_effect_note_waiter_root_leave(void);
 
 /* ---- GC backend selector/telemetry internals ------------------------- */
 void pcc_gc_note_alloc(int64_t bytes);
-void *pcc_gc_try_minor_alloc(int64_t bytes);
-void *pcc_gc_backend4_try_zpage_alloc(int64_t bytes, int32_t flags);
-void pcc_gc_note_object_allocated(PyObject *o);
-void pcc_gc_note_object_allocated_sized(PyObject *o, int64_t size);
 void pcc_gc_note_object_freeing(PyObject *o);
 void pcc_gc_free_object_memory(PyObject *o);
+/* Internal compiler-issued closed-domain admission. Native embeddings and
+ * reusable objects have no such proof. Revocation is permanent for a process;
+ * a later generated entry must not reopen a dynamically loaded domain. */
 int64_t pcc_capi_is_cext_type_tag(int64_t type_tag);
 int64_t pcc_capi_dealloc_cext_object(PyObject *o, int64_t type_tag);
 PyObject *pcc_capi_call_cext_object(
@@ -254,6 +274,12 @@ int64_t pcc_capi_cext_object_setitem(
 );
 /* len() for a cext object; -1 when the type exposes no length slot. */
 int64_t pcc_capi_cext_object_length(PyObject *o);
+/* `item in o` through sq_contains: 1 or 0, -1 with an exception set, -2
+ * when the type has no sq_contains slot. */
+int64_t pcc_capi_cext_object_contains(PyObject *o, PyObject *item);
+/* hash() through the nearest tp_hash (or unhashable for tp_richcompare
+ * alone); *handled is 0 when no type in the tp_base chain defines either. */
+int64_t pcc_capi_cext_object_hash(PyObject *o, int64_t *handled);
 /* tp_repr text for a cext object; NULL when the type has no repr slot. */
 PyObject *pcc_capi_cext_object_repr(PyObject *o);
 PyObject *pcc_capi_cext_object_getattr(PyObject *o, const char *name);
@@ -272,21 +298,11 @@ int64_t pcc_capi_is_type_object_value(PyObject *value);
 int64_t pcc_capi_type_object_issubclass(PyObject *derived, PyObject *cls);
 PyObject *pcc_capi_type_object_getattr(PyObject *type_object, const char *name);
 PyObject *pcc_capi_builtin_object_getattr(PyObject *o, const char *name);
-void pcc_gc_note_load(void);
 PyObject *pcc_gc_note_relocation_read(PyObject *o);
 void pcc_gc_note_store(void);
 void pcc_gc_note_safepoint(void);
-void pcc_gc_note_pin(int32_t delta);
 void pcc_gc_note_write_barrier(PyObject *owner, PyObject *value);
 void pcc_gc_note_slot_write_barrier(
-    PyObject *owner,
-    PyObject **slot,
-    PyObject *value
-);
-/* Internal trusted-provenance store.  The caller must prove that value is the
- * current pointer for a freshly allocated native PY_TYPE_INSTANCE.  The
- * generic slot barrier and borrowed-value retain semantics are unchanged. */
-void pcc_gc_store_ptr_fresh_native_instance(
     PyObject *owner,
     PyObject **slot,
     PyObject *value
@@ -334,28 +350,17 @@ int64_t pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(
     PyObject *sentinel
 );
 void pcc_gc_store_ptr_plan_finish(PccGcStoreRootPlan *plan);
-int64_t pcc_gc_backend4_retarget_mutator_payload_locked(
-    PyObject *owner,
-    void *old_base,
-    int64_t old_size_bytes,
-    void *new_base,
-    int64_t new_size_bytes,
-    void *slot_pairs,
-    int64_t pair_count
-);
-int64_t pcc_gc_backend4_remap_and_retire_stopped_world(void);
-int64_t pcc_gc_backend4_step_remembered_roots(int64_t budget);
-int64_t pcc_gc_backend4_relocation_set_add(PyObject *obj);
 void pcc_gc_thread_unregister_buffers(void);
 int64_t pcc_gc_frame_node_tls_pool_cached_count(void);
 void pcc_gc_frame_node_tls_pool_drain(void);
-int64_t pcc_gc_has_tracing_sweep(void);
-int64_t pcc_gc_sweep_owed(void);
-int64_t pcc_gc_collect_tracing(void);
-void pcc_gc_begin_explicit_tracing_collect(void);
-void pcc_gc_end_explicit_tracing_collect(void);
 typedef void (*PccGcRootVisitor)(PyObject *root, void *ctx);
 void pcc_gc_note_frame_enter(const void *frame_map, PyObject **slots);
+/* Requires a plain outer no-park guard and no graph/container/scheduler lock.
+ * 1 success, 0 failure, -1 missing guard. Caller owns failure cleanup. */
+int64_t pcc_gc_note_frame_enter_checked(const void *frame_map, PyObject **slots);
+/* Activation-private slots only; same checked guard/result contract. */
+int64_t pcc_gc_note_frame_enter_local_checked(const void *frame_map, PyObject **slots);
+void pcc_gc_note_frame_leave_local(PyObject **slots);
 void pcc_gc_note_frame_leave(PyObject **slots);
 void pcc_gc_note_frame_enter_lifo(const void *frame_map, PyObject **slots);
 void pcc_gc_note_frame_leave_lifo(PyObject **slots);
@@ -485,17 +490,9 @@ PyGcNode *py_gc_index_find(PyObject *obj);
 int64_t py_gc_index_insert(PyObject *obj, PyGcNode *node);
 PyGcNode *py_gc_index_remove(PyObject *obj);
 void *pcc_gc_object_index_find(PyObject *obj);
-int64_t pcc_gc_object_index_insert(PyObject *obj, void *node);
-int64_t pcc_gc_object_index_plan_capacity(int64_t extra);
-int64_t pcc_gc_object_index_plan_commit(
-    void **prepared_slots_io, int64_t prepared_cap, int64_t extra
-);
-int64_t pcc_gc_object_index_insert_preallocated(PyObject *obj, void *node);
+/* Stable key/node pairing only; the caller separately owns node lifetime. */
+void *pcc_gc_object_index_find_stable(PyObject *obj);
 void *pcc_gc_object_index_remove(PyObject *obj);
-void pcc_gc_object_index_clear(void);
-void *pcc_gc_object_node_prepare(void);
-int64_t pcc_gc_object_node_plan_requires_prepare(void);
-void *pcc_gc_object_node_take_prepared(void **prepared_io);
 int64_t pcc_gc_managed_pointer_index_contains(PyObject *obj);
 int64_t pcc_gc_managed_pointer_index_insert(PyObject *obj);
 int64_t pcc_gc_managed_pointer_index_remove(PyObject *obj);
@@ -534,30 +531,16 @@ int pcc_capi_visit_cext_object_slots_i64(
     void *ctx
 );
 void *pcc_gc_forwarding_index_find(PyObject *obj);
-int64_t pcc_gc_forwarding_index_insert(PyObject *obj, void *node);
-void *pcc_gc_forwarding_index_remove(PyObject *obj);
-void pcc_gc_forwarding_index_clear(void);
 void *pcc_gc_forwarding_target_index_find(PyObject *obj);
-int64_t pcc_gc_forwarding_target_index_insert(PyObject *obj, void *node);
-int64_t pcc_gc_forwarding_target_index_upsert(PyObject *obj, void *node);
-void *pcc_gc_forwarding_target_index_remove(PyObject *obj);
-void pcc_gc_forwarding_target_index_clear(void);
 void *pcc_gc_identity_index_find(PyObject *obj);
 int64_t pcc_gc_identity_index_insert(PyObject *obj, void *node);
 void *pcc_gc_identity_index_remove(PyObject *obj);
 void pcc_gc_identity_index_clear(void);
-int64_t pcc_gc_forwarding_plan_index_capacity(int64_t kind, int64_t extra);
-int64_t pcc_gc_forwarding_plan_index_commit(
-    int64_t kind,
-    void **prepared_slots_io,
-    int64_t prepared_cap,
-    int64_t extra
-);
-int64_t pcc_gc_forwarding_plan_index_insert(
-    int64_t kind,
-    PyObject *obj,
-    void *node
-);
+/* Graph-locked, allocation/free-free commit. For forwarding kinds 0/1,
+ * metadata owns three independent allocations: reader record, old-record
+ * retire node, old-slots retire node. Consumed cells become NULL; finish
+ * releases only unused cells after unlock. Kind 2 ignores metadata and
+ * hands its replaced identity table back through prepared_slots_io. */
 void *pcc_gc_frame_index_find(void *slots);
 int64_t pcc_gc_frame_index_insert(void *slots, void *node);
 int64_t pcc_gc_frame_index_plan_capacity(int64_t extra);
@@ -572,39 +555,11 @@ void *pcc_gc_frame_index_remove(void *slots);
 void pcc_gc_frame_index_clear(void);
 extern int32_t pcc_gc_read_barrier_enabled;
 void *pcc_gc_zpage_owner_index_find(PyObject *obj);
-int64_t pcc_gc_zpage_owner_index_insert(PyObject *obj, void *node);
-int64_t pcc_gc_zpage_owner_index_upsert(PyObject *obj, void *node);
-int64_t pcc_gc_zpage_owner_index_plan_capacity(int64_t extra);
-int64_t pcc_gc_zpage_owner_index_plan_commit(
-    void **prepared_slots_io, int64_t prepared_cap, int64_t extra
-);
-int64_t pcc_gc_zpage_owner_index_upsert_preallocated(
-    PyObject *obj, void *node
-);
-void *pcc_gc_backend4_zpage_node_prepare(void);
-int64_t pcc_gc_backend4_zpage_node_plan_requires_prepare(void);
-void *pcc_gc_backend4_zpage_node_take_prepared(void **prepared_io);
-int64_t pcc_gc_backend4_zpage_link_node_preallocated(void *node);
-void *pcc_gc_backend4_zpage_track_page_prepare(
-    void *page, PyObject *owner, int64_t size
-);
-void *pcc_gc_backend4_zpage_track_alloc_preallocated(
-    PyObject *owner,
-    int64_t size,
-    void **prepared_node_io,
-    void **prepared_page_io,
-    int64_t prepared_page_from_free
-);
-void *pcc_gc_zpage_owner_index_remove(PyObject *obj);
-void pcc_gc_zpage_owner_index_clear(void);
-void *pcc_gc_zpage_page_index_find(void *page);
-int64_t pcc_gc_zpage_page_index_insert(void *page, void *node);
-int64_t pcc_gc_zpage_page_index_upsert(void *page, void *node);
-void *pcc_gc_zpage_page_index_remove(void *page);
-void pcc_gc_zpage_page_index_clear(void);
+/* Internal: selected page/offset remain valid under uninterrupted graph lock. */
 int64_t pcc_gc_object_is_known(PyObject *obj);
 int64_t pcc_gc_object_is_known_no_lock(PyObject *obj);
-int64_t pcc_gc_backend4_slot_needs_resolve(PyObject *value);
+/* Rooted/leased no-park query, without graph exclusion. */
+int64_t pcc_gc_object_is_known_stable(PyObject *obj);
 int64_t pcc_gc_slot_is_runtime_root(PyObject **slot);
 
 /* ---- Tagged-int helpers ------------------------------------------------ */
@@ -686,6 +641,15 @@ typedef struct {
     PyObjectHeader h;
     PyObject *base;
 } PyMemoryViewObject;
+
+/* Private stable wrapper for an owned foreign payload.  The C API-visible
+ * h.refcount is observational in tracing modes; c_owners holds only the
+ * independent, explicit C references that keep the wrapper rooted. */
+typedef struct {
+    PyObjectHeader h;
+    void *foreign_ref;
+    int64_t c_owners;
+} PyCpyHandleObject;
 
 /* PyStrObject: UTF-8 encoded string.
  *
@@ -947,6 +911,10 @@ typedef struct {
     int64_t state;
     int64_t done;
     PyObject *send_value;
+    /* The generator function's __qualname__, a static C string the
+     * compiler emits (outer.<locals>.gen); __name__ is its last dotted
+     * part. NULL when the creator named none. */
+    const char *qualname;
 } PyGenObject;
 
 typedef struct {
@@ -1293,15 +1261,20 @@ int64_t py_obj_ge(PyObject *a, PyObject *b);
  * filename, source-line text, and line number of the call site or throw point. Stored by
  * value inside a traceback array owned by the PyExceptionObject.
  *
- * Borrowed-pointer semantics: `func_name`, `filename`, and `source_line` reference
- * static rodata globals emitted by the frontend. The exception object
- * never frees them. */
+ * `func_name`, `filename`, and `source_line` reference static rodata
+ * globals emitted by the frontend, which the exception object never
+ * frees, unless flag bit 0 is set: a record rebuilt from an assigned
+ * traceback owns malloc'd copies, freed with the array. Flag bit 1 marks
+ * a record that the exception's tb_head chain already has an entry for.
+ * `carets` packs the caret line printed under the source line, 0 for
+ * none: four 16-bit counts, low to high, of spaces, '~', '^' and '~'. */
 typedef struct PyFrameRecord {
     const char *func_name;
     const char *filename;
     const char *source_line;
     int32_t     line;
-    int32_t     _pad;       /* keep pointer alignment */
+    int32_t     flags;      /* bit 0 owned strings, bit 1 materialized */
+    int64_t     carets;
 } PyFrameRecord;
 
 /* Exception object layout.
@@ -1330,7 +1303,17 @@ typedef struct PyFrameRecord {
  *               an active one (`raise Y` inside except-block). Owns its
  *               ref.
  *   traceback : heap-allocated growable array of PyFrameRecord. NULL
- *               until a frame is appended. */
+ *               until a frame is appended.
+ *   dict      : instance attributes (CPython's BaseException dict), NULL
+ *               until first used. Owns its ref.
+ *   members   : the keyword members that are set (ImportError's name,
+ *               path, name_from and msg, AttributeError's name and obj,
+ *               NameError's name), a dict, NULL until one is set. CPython
+ *               keeps them outside the instance dict. Owns its ref.
+ *   tb_head   : the traceback chain built from the records whose flags
+ *               have bit 1 set, so __traceback__ keeps its identity;
+ *               NULL until read or assigned. Owns its ref. A record with
+ *               flag bit 0 owns its three strings (malloc'd copies). */
 typedef struct PyExceptionObject {
     PyObjectHeader      h;
     PyClassObject      *exc_class;
@@ -1340,6 +1323,9 @@ typedef struct PyExceptionObject {
     PyFrameRecord      *traceback;
     int32_t             n_frames;
     int32_t             cap_frames;
+    PyObject           *dict;
+    PyObject           *members;
+    PyObject           *tb_head;
 } PyExceptionObject;
 
 /* Lazily allocate and cache the builtin exception class for `tag`.

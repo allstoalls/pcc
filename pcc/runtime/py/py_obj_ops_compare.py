@@ -1,4 +1,4 @@
-"""Phase 4c.15b: pcc-Python port of py_obj_ops_compare.c.
+"""pcc-Python runtime ported from the removed C file py_obj_ops_compare.c.
 
 Equality / hashing / three-way compare / sorted / contains.
 
@@ -26,12 +26,14 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_CAPACITY_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
+    PYLISTOBJECT_SIZE,
 )
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
-from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
+    atomic_load_i32,
     cstr,
     define_global_i32,
     free,
@@ -73,7 +75,9 @@ py_set_issuperset    = extern("py_set_issuperset",    (c_ptr, c_ptr),           
 py_set_len           = extern("py_set_len",           (c_ptr,),                    c_int64)
 py_str_eq            = extern("py_str_eq",            (c_ptr, c_ptr),              c_int32)
 py_str_contains      = extern("py_str_contains",      (c_ptr, c_ptr),              c_int32)
+py_str_contains_item = extern("py_str_contains_item", (c_ptr, c_ptr),              c_int64)
 py_bytes_find        = extern("py_bytes_find",        (c_ptr, c_ptr),              c_int64)
+py_bytes_data_ptr    = extern("py_bytes_data_ptr",    (c_ptr,),                    c_ptr)
 py_str_len           = extern("py_str_len",           (c_ptr,),                    c_int64)
 
 py_list_new          = extern("py_list_new",          (c_int64,),                  c_ptr)
@@ -90,6 +94,9 @@ py_tuple_len         = extern("py_tuple_len",         (c_ptr,),                 
 py_dict_contains     = extern("py_dict_contains",     (c_ptr, c_ptr),              c_int64)
 py_dict_get          = extern("py_dict_get",          (c_ptr, c_ptr),              c_ptr)
 py_set_contains      = extern("py_set_contains",      (c_ptr, c_ptr),              c_int64)
+py_set_tables_equal = extern("py_set_tables_equal", (c_ptr, c_ptr), c_int64)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+py_frozenset_hash = extern("py_frozenset_hash", (c_ptr,), c_int64)
 
 py_obj_len           = extern("py_obj_len",           (c_ptr,),                    c_int64)
 py_err_occurred      = extern("py_err_occurred",      (),                          c_int64)
@@ -105,18 +112,21 @@ py_obj_getitem       = extern("py_obj_getitem",       (c_ptr, c_ptr),           
 py_user_hash_dispatch = extern("py_user_hash_dispatch", (c_ptr, c_ptr),            c_int64)
 py_user_contains_dispatch = extern("py_user_contains_dispatch", (c_ptr, c_ptr, c_ptr), c_int64)
 py_user_eq_dispatch = extern("py_user_eq_dispatch", (c_ptr, c_ptr),               c_int64)
+# CPython weakref_hash/weakref_richcompare: referent hash and equality.
+py_weakref_hash = extern("py_weakref_hash", (c_ptr,), c_int64)
+py_weakref_eq = extern("py_weakref_eq", (c_ptr, c_ptr), c_int64)
 py_user_order_dispatch = extern("py_user_order_dispatch", (c_ptr, c_ptr, c_int64), c_int64)
+py_user_richcompare_dispatch = extern(
+    "py_user_richcompare_dispatch", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
+)
 
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr),              c_ptr)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_scheduler_root_register_handle = extern(
-    "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
-)
+pcc_gc_load_borrowed_ptr = extern("pcc_gc_load_borrowed_ptr", (c_ptr, c_ptr),      c_ptr)
+pcc_gc_retain        = extern("pcc_gc_retain",        (c_ptr,),                    c_ptr)
+pcc_gc_release       = extern("pcc_gc_release",       (c_ptr,),                    c_void)
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
 py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),            c_ptr)
 py_raise             = extern("py_raise",             (c_ptr,),                    c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -125,8 +135,15 @@ py_user_abs_dispatch = extern("py_user_abs_dispatch", (c_ptr,),                 
 py_complex_abs = extern("py_complex_abs", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,),       c_int64)
 pcc_capi_cext_absolute = extern("pcc_capi_cext_absolute", (c_ptr,),               c_ptr)
+pcc_capi_cext_object_hash = extern("pcc_capi_cext_object_hash", (c_ptr, c_ptr), c_int64)
+pcc_capi_cext_object_contains = extern(
+    "pcc_capi_cext_object_contains", (c_ptr, c_ptr), c_int64
+)
 pcc_capi_cext_richcompare_bool = extern(
     "pcc_capi_cext_richcompare_bool", (c_ptr, c_ptr, c_int64), c_int64
+)
+pcc_capi_cext_richcompare_object = extern(
+    "pcc_capi_cext_richcompare_object", (c_ptr, c_ptr, c_int64), c_ptr
 )
 py_err_occurred      = extern("py_err_occurred",      (),                          c_int64)
 py_incref            = extern("py_incref",            (c_ptr,),                    c_void)
@@ -247,9 +264,14 @@ def _bytes_len(o) -> int:
 
 
 def _bytes_data_ptr(o):
-    if _type_of(o) == PY_TYPE_MEMORYVIEW:
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(o, ptr_add(o, PYMEMORYVIEWOBJECT_BASE_OFFSET))
         return _bytes_data_ptr(base)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_data_ptr(o)
+    # View construction does not yet validate every terminal exporter.
+    # Keep that pre-existing path separate from the exact-leaf accessor.
     return ptr_add(o, PYBYTESOBJECT_DATA_OFFSET)
 
 
@@ -265,15 +287,6 @@ def _dict_value(d, entries, off: int):
     if ptr_is_null(v) != 0:
         return v
     return pcc_gc_load_ptr(d, ptr_add(entries, off + DICTENTRY_VALUE_OFFSET))
-
-
-def _set_key(s, entries, off: int):
-    k = load_ptr(entries, off + DICTENTRY_KEY_OFFSET)
-    if ptr_is_null(k) != 0:
-        return k
-    if ptr_eq(k, global_load_ptr("py_set_dummy")) != 0:
-        return k
-    return pcc_gc_load_ptr(s, ptr_add(entries, off + DICTENTRY_KEY_OFFSET))
 
 
 def _bytes_cmp(a, b) -> int:
@@ -306,8 +319,7 @@ def _bytes_cmp(a, b) -> int:
 # P = 2**61 - 1 so that ``x == y`` implies ``hash(x) == hash(y)`` across int,
 # bool and float (``hash(1) == hash(1.0) == hash(True) == 1``).  Mirrors
 # ``long_hash`` / ``_Py_HashDouble`` in Objects/longobject.c and
-# Python/pyhash.c, and ``pcc_hash_i64`` / ``pcc_hash_double_bits`` in
-# py_obj_ops_compare.c.  The port used to hash a float by its raw IEEE bits,
+# Python/pyhash.c.  The port used to hash a float by its raw IEEE bits,
 # so ``d[1.0]`` missed the entry stored under ``d[1]`` and ``{1: a, 1.0: b}``
 # held two keys.
 
@@ -653,8 +665,12 @@ def py_obj_eq_value(a, b) -> int:
 
     ta: int = _type_of(a)
     tb: int = _type_of(b)
+    if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
+        return _slice_compare_bit(a, b, 2)
     if ptr_eq(a, b) != 0:
-        if ta != PY_TYPE_FLOAT and ta != PY_TYPE_INSTANCE and ta < PY_TYPE_USER_CLASS_START:
+        # A live weakref delegates even self-comparison to its referent.
+        if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_INSTANCE
+                and ta != PY_TYPE_WEAKREF and ta < PY_TYPE_USER_CLASS_START):
             return 1
 
     # numpy / C-extension scalar ==: drive its tp_richcompare (Py_EQ=2), same as
@@ -795,22 +811,8 @@ def py_obj_eq_value(a, b) -> int:
                 i = i + 1
             return 1
 
-    if ta == PY_TYPE_SET:                       # SET
-        if tb == PY_TYPE_SET:
-            if load_i64(a, 16) != load_i64(b, 16):
-                return 0
-            entries = load_ptr(a, 40)
-            capacity: int = load_i64(a, 24)
-            dummy = global_load_ptr("py_set_dummy")
-            i: int = 0
-            while i < capacity:
-                key = _set_key(a, entries, i * 16)
-                if ptr_is_null(key) == 0:
-                    if ptr_eq(key, dummy) == 0:
-                        if py_set_contains(b, key) == 0:
-                            return 0
-                i = i + 1
-            return 1
+    if ta == PY_TYPE_SET and tb == PY_TYPE_SET:
+        return py_set_tables_equal(a, b)
 
     if ta == PY_TYPE_VALUEBOX:                     # VALUEBOX
         if tb == PY_TYPE_VALUEBOX:
@@ -845,6 +847,8 @@ def py_obj_eq_value(a, b) -> int:
         return 0
     if tb == PY_TYPE_NONE:
         return 0
+    if ta == PY_TYPE_WEAKREF and tb == PY_TYPE_WEAKREF:
+        return py_weakref_eq(a, b)
 
     # User instances: honor __eq__ for container key lookup and ``==``.
     # Tri-state: -1 = no user __eq__ (or NotImplemented) -> keep the
@@ -873,6 +877,8 @@ def py_obj_hash(o) -> int:
     if is_tagged_int(o) != 0:
         return _hash_i64(untag_int(o))
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START) and _slice_instance(o) != 0:
+        return _slice_hash(o)
     if tag == PY_TYPE_ELLIPSIS or tag == PY_TYPE_NOTIMPLEMENTED:
         # The singleton is immortal and never relocates: identity hashing is
         # stable for its lifetime and needs no cached mutable object field.
@@ -883,8 +889,18 @@ def py_obj_hash(o) -> int:
             return -2
         return hashed
     if tag == PY_TYPE_NONE:                      # NONE
-        # CPython 3.12+: a constant, not the address.
-        return 4238894112
+        if ptr_eq(o, global_load_ptr("py_None")) != 0:
+            # CPython 3.12+: a constant, not the address.
+            return 4238894112
+        # A C extension type object also carries tag 0.  Types are never
+        # moved or freed, so the address is a stable hash, as CPython's
+        # identity hash of a type.
+        type_address: int = ptr_to_int(o)
+        type_hash: int = (logical_shift_right_i64(type_address, 4)
+                          | logical_shift_left_i64(type_address, 60))
+        if type_hash == -1:
+            return -2
+        return type_hash
     if tag == PY_TYPE_BOOL:                      # BOOL
         if ptr_eq(o, global_load_ptr("py_True")) != 0:
             return 1
@@ -935,6 +951,8 @@ def py_obj_hash(o) -> int:
         py_raise_owned(py_exc_new(3, cstr("unhashable type: 'dict'")))
         return -1
     if tag == PY_TYPE_SET:
+        if py_set_is_frozen(o) != 0:
+            return py_frozenset_hash(o)
         py_raise_owned(py_exc_new(3, cstr("unhashable type: 'set'")))
         return -1
     if tag == PY_TYPE_BYTEARRAY:
@@ -948,6 +966,8 @@ def py_obj_hash(o) -> int:
         read_barrier_enabled: int = load_i32(
             global_addr("pcc_gc_read_barrier_enabled"), 0
         )
+        # A member hash may run user code and start relocation. Moving
+        # backends must recheck each slot; GC0 keeps its fixed plain-load loop.
         i: int = 0
         while i < n:
             slot = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8)
@@ -996,8 +1016,17 @@ def py_obj_hash(o) -> int:
         if h == -1:
             return 1546275796
         return h
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # A C extension type hashes through its tp_hash slot (or is
+        # unhashable); its tags lie above PY_TYPE_USER_CLASS_START.
+        cext_handled = stack_alloc(8)
+        cext_hash: int = pcc_capi_cext_object_hash(o, cext_handled)
+        if load_i64(cext_handled, 0) != 0:
+            return cext_hash
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         return py_user_hash_dispatch(o, null())
+    if tag == PY_TYPE_WEAKREF:
+        return py_weakref_hash(o)
     return 0
 
 
@@ -1203,6 +1232,8 @@ def _obj_order(a, b, op: int) -> int:
             if pcc_capi_cext_richcompare_bool(a, b, op) > 0:
                 return 1
             return 0
+        if _slice_pair(a, b) != 0:
+            return _slice_compare_bit(a, b, op)
         user: int = _user_order(a, b, op)
         if user == _ORDER_UNSUPPORTED:
             # Do not revive a builtin-base payload after both overriding
@@ -1241,6 +1272,118 @@ def py_obj_ge(a, b) -> int:
     return _obj_order(a, b, _ORDER_GE)
 
 
+def _owned_bool(truth: int):
+    answer = global_load_ptr("py_False")
+    if truth != 0:
+        answer = global_load_ptr("py_True")
+    py_incref(answer)
+    return answer
+
+
+@c_abi_export("py_obj_richcompare")
+def py_obj_richcompare(a, b, op: int):
+    """``a <op> b`` as a value, op 0..5 being < <= == != > >= (CPython's
+    Py_LT..Py_GE): one new reference, or NULL with an exception.
+
+    Language Reference 6.10.1 and 3.3.1: the comparison is whatever the
+    selected rich comparison method returned, ``"eq"`` or a list included;
+    only a boolean context takes its truth (py_obj_eq_value, py_obj_lt..).
+    When every selected method returns NotImplemented, ``==``/``!=`` fall
+    back to identity and an ordering raises TypeError; operands with no
+    such method compare as the builtin comparison does, answering a bool.
+    """
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
+        ta: int = _type_of(a)
+        tb: int = _type_of(b)
+        if pcc_capi_is_cext_type_tag(ta) != 0 or pcc_capi_is_cext_type_tag(tb) != 0:
+            return pcc_capi_cext_richcompare_object(a, b, op)
+        if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
+            return _slice_richcompare(a, b, op)
+        if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START
+                or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START):
+            selected = stack_alloc(8)
+            store_i64(selected, 0, 0)
+            result = py_user_richcompare_dispatch(a, b, op, selected)
+            chosen: int = load_i64(selected, 0)
+            if chosen == 1:
+                return result
+            if py_err_occurred() != 0:
+                return null()
+            if chosen == 2:
+                if op == 2:
+                    return _owned_bool(ptr_eq(a, b))
+                if op == 3:
+                    return _owned_bool(1 if ptr_eq(a, b) == 0 else 0)
+                _order_type_error(a, b, op)
+                return null()
+    if op == 2 or op == 3:
+        equal: int = py_obj_eq_value(a, b)
+        if py_err_occurred() != 0:
+            return null()
+        if op == 3:
+            return _owned_bool(1 if equal == 0 else 0)
+        return _owned_bool(equal)
+    verdict: int = _obj_order(a, b, op)
+    if py_err_occurred() != 0:
+        return null()
+    return _owned_bool(verdict)
+
+
+@c_abi_export("py_obj_compare_builtin_rooted")
+def py_obj_compare_builtin_rooted(left_slot, right_slot, op: int) -> int:
+    """0/1 for an exact numeric/string pair, -1 for the caller's leased path.
+
+    Inputs remain in traced caller roots. These primitive implementations
+    invoke neither Python callbacks nor managed allocation: bigint scratch
+    copies use raw malloc. Runtime polls may run, but another collector cannot
+    relocate a mutator parked inside runtime code. This is not a declaration
+    that the transitive implementation contains no safepoints.
+    """
+    left = pcc_gc_load_borrowed_ptr(null(), left_slot)
+    right = pcc_gc_load_borrowed_ptr(null(), right_slot)
+    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
+        return -1
+    left_type: int = _type_of(left)
+    right_type: int = _type_of(right)
+    primitive: int = 0
+    if _is_number_tag(left_type) != 0 and _is_number_tag(right_type) != 0:
+        primitive = 1
+    elif left_type == PY_TYPE_STR and right_type == PY_TYPE_STR:
+        primitive = 1
+    if primitive == 0:
+        return -1
+    if (pcc_capi_is_cext_type_tag(left_type) != 0
+            or pcc_capi_is_cext_type_tag(right_type) != 0):
+        return -1
+    # Use the existing comparison owners, including exact int/float order
+    # and NaN handling. Py_EQ is 2; != is normalized by the caller.
+    if op == 2:
+        return py_obj_eq_value(left, right)
+    if op == _ORDER_LT or op == _ORDER_LE or op == _ORDER_GT or op == _ORDER_GE:
+        return _obj_order(left, right, op)
+    return -1
+
+
+@c_abi_export("py_obj_contains_builtin_rooted")
+def py_obj_contains_builtin_rooted(container_slot, needle_slot) -> int:
+    """Exact str membership from caller roots; -1 requests leased dispatch.
+
+    As for rooted comparison, the byte-search implementation has runtime
+    polls but no managed allocation or user callback. Do not mark it leaf.
+    """
+    container = pcc_gc_load_borrowed_ptr(null(), container_slot)
+    needle = pcc_gc_load_borrowed_ptr(null(), needle_slot)
+    if ptr_is_null(container) != 0 or ptr_is_null(needle) != 0:
+        return -1
+    if _type_of(container) != PY_TYPE_STR or _type_of(needle) != PY_TYPE_STR:
+        return -1
+    if pcc_capi_is_cext_type_tag(PY_TYPE_STR) != 0:
+        return -1
+    if py_str_contains(container, needle) != 0:
+        return 1
+    return 0
+
+
 @c_abi_export("py_builtin_any_all")
 def py_builtin_any_all(iterable, want_all: int) -> int:
     """any(iterable) (``want_all`` 0) or all(iterable) (1): 1/0, -1 on error.
@@ -1255,15 +1398,9 @@ def py_builtin_any_all(iterable, want_all: int) -> int:
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return -1
-    moving_backend: int = pcc_gc_backend()
     it_slot = stack_alloc(8)
     store_ptr(it_slot, 0, it)
     it_handle = null()
-    if moving_backend == 3 or moving_backend == 4:
-        it_handle = pcc_gc_scheduler_root_register_handle(it_slot)
-        if ptr_is_null(it_handle) != 0:
-            py_decref(it)
-            return -1
     result: int = want_all
     done: int = 0
     while done == 0:
@@ -1304,16 +1441,9 @@ def py_obj_min_max(iterable, want_max: int):
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return null()
-    moving_backend: int = pcc_gc_backend()
     it_slot = stack_alloc(8)
     store_ptr(it_slot, 0, it)
     it_handle = null()
-    if moving_backend == 3 or moving_backend == 4:
-        it_handle = pcc_gc_scheduler_root_register_handle(it_slot)
-        if ptr_is_null(it_handle) != 0:
-            py_decref(it)
-            return null()
-        it = pcc_gc_load_ptr(null(), it_slot)
 
     best = py_obj_next(it)
     if ptr_is_null(it_handle) == 0:
@@ -1343,14 +1473,6 @@ def py_obj_min_max(iterable, want_max: int):
     store_ptr(best_slot, 0, best)
     store_ptr(element_slot, 0, null())
     best_handle = null()
-    if moving_backend == 3 or moving_backend == 4:
-        best_handle = pcc_gc_scheduler_root_register_handle(best_slot)
-        if ptr_is_null(best_handle) != 0:
-            py_decref(best)
-            if ptr_is_null(it_handle) == 0:
-                pcc_gc_scheduler_root_unregister_handle(it_handle)
-            py_decref(it)
-            return null()
 
     done: int = 0
     failed: int = 0
@@ -1381,18 +1503,6 @@ def py_obj_min_max(iterable, want_max: int):
         else:
             store_ptr(element_slot, 0, element)
             element_handle = null()
-            if moving_backend == 3 or moving_backend == 4:
-                element_handle = pcc_gc_scheduler_root_register_handle(element_slot)
-                if ptr_is_null(element_handle) != 0:
-                    py_decref(element)
-                    if ptr_is_null(best_handle) == 0:
-                        best = pcc_gc_load_ptr(null(), best_slot)
-                        pcc_gc_scheduler_root_unregister_handle(best_handle)
-                    py_decref(best)
-                    if ptr_is_null(it_handle) == 0:
-                        pcc_gc_scheduler_root_unregister_handle(it_handle)
-                    py_decref(it)
-                    return null()
             replace: int = 0
             if want_max != 0:
                 replace = py_obj_gt(element, best)
@@ -1453,11 +1563,8 @@ define_global_i32("pcc_sorted_owned_map", 11)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
+pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
-pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
-pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
@@ -1466,20 +1573,12 @@ py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_mode_lease_shard_index = extern("pcc_gc_mode_lease_shard_index", (c_ptr,), c_int64)
 pcc_gc_mode_lease_reserve_shard = extern("pcc_gc_mode_lease_reserve_shard", (c_int64,), c_int64)
 pcc_gc_mode_lease_release_shard = extern("pcc_gc_mode_lease_release_shard", (c_int64,), c_int64)
-pcc_gc_backend4_retarget_mutator_payload_locked = extern(
-    "pcc_gc_backend4_retarget_mutator_payload_locked",
-    (c_ptr, c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64),
-    c_int64,
-)
-pcc_gc_backend4_zpage_register_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_register_owner_payload_span",
-    (c_ptr, c_ptr, c_int64),
-    c_int64,
-)
 
 
 def _sorted_error(message) -> int:
@@ -1488,48 +1587,34 @@ def _sorted_error(message) -> int:
     return -1
 
 
-def _sorted_drop(slots, tokens, index: int) -> None:
-    slot = ptr_add(slots, index * _SORT_BYTES)
-    token: int = load_i64(tokens, index * _SORT_BYTES)
-    if token >= 0:
-        if pcc_gc_foreign_lease_release(slot, token) < 0:
-            pcc_platform_abort()
-            return
-    store_i64(tokens, index * _SORT_BYTES, -1)
-    pcc_gc_store_root(slot, null())
+def _sorted_drop(slots, index: int) -> None:
+    pcc_gc_store_root(ptr_add(slots, index * _SORT_BYTES), null())
 
 
-def _sorted_adopt(slots, tokens, index: int) -> int:
+def _sorted_adopt(slots, index: int) -> int:
     slot = ptr_add(slots, index * _SORT_BYTES)
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         return _sorted_error(cstr("sorted: missing owned value"))
-    token: int = pcc_gc_foreign_lease_acquire(slot)
-    store_i64(tokens, index * _SORT_BYTES, token)
-    if token < 0:
-        return _sorted_error(cstr("sorted: cannot lease owned value"))
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
     if py_err_occurred() != 0:
         return -1
     return 0
 
 
-def _sorted_copy(slots, tokens, index: int, source) -> int:
+def _sorted_copy(slots, index: int, source) -> int:
     if ptr_is_null(source) != 0:
         return 0
-    token: int = pcc_gc_root_copy_lease(ptr_add(slots, index * _SORT_BYTES), source)
-    store_i64(tokens, index * _SORT_BYTES, token)
-    if token < 0:
+    if pcc_gc_root_copy(ptr_add(slots, index * _SORT_BYTES), source) < 0:
         return _sorted_error(cstr("sorted: cannot retain input"))
     return 0
 
 
-def _sorted_arguments(slots, tokens, first, second) -> int:
+def _sorted_arguments(slots, first, second) -> int:
     count: int = 1
     if ptr_is_null(second) == 0:
         count = 2
     arguments = ptr_add(slots, _SORT_ARGS * _SORT_BYTES)
     store_ptr(arguments, 0, py_tuple_new(count))
-    if _sorted_adopt(slots, tokens, _SORT_ARGS) != 0:
+    if _sorted_adopt(slots, _SORT_ARGS) != 0:
         return -1
     py_tuple_set_item(load_ptr(arguments, 0), 0, load_ptr(first, 0))
     if py_err_occurred() != 0:
@@ -1541,7 +1626,7 @@ def _sorted_arguments(slots, tokens, first, second) -> int:
     return 0
 
 
-def _sorted_prepare_keys(slots, tokens) -> int:
+def _sorted_prepare_keys(slots) -> int:
     values = ptr_add(slots, _SORT_VALUES * _SORT_BYTES)
     keys = ptr_add(slots, _SORT_KEYS * _SORT_BYTES)
     key = ptr_add(slots, _SORT_KEY * _SORT_BYTES)
@@ -1552,104 +1637,645 @@ def _sorted_prepare_keys(slots, tokens) -> int:
         if _type_of(load_ptr(key, 0)) != PY_TYPE_NONE:
             callable_key = 1
     if callable_key == 0:
-        return _sorted_copy(slots, tokens, _SORT_KEYS, values)
+        return _sorted_copy(slots, _SORT_KEYS, values)
     n: int = py_list_len(load_ptr(values, 0))
     store_ptr(keys, 0, py_list_new(n))
-    if _sorted_adopt(slots, tokens, _SORT_KEYS) != 0:
+    if _sorted_adopt(slots, _SORT_KEYS) != 0:
         return -1
     index: int = 0
     while index < n:
         store_ptr(item, 0, py_list_get(load_ptr(values, 0), index))
-        if _sorted_adopt(slots, tokens, _SORT_ITEM) != 0:
+        if _sorted_adopt(slots, _SORT_ITEM) != 0:
             return -1
-        if _sorted_arguments(slots, tokens, item, null()) != 0:
+        if _sorted_arguments(slots, item, null()) != 0:
             return -1
         if py_obj_call_slots(key, ptr_add(slots, _SORT_ARGS * _SORT_BYTES), null(), result) != 0:
             return -1
-        if _sorted_adopt(slots, tokens, _SORT_LEFT) != 0:
+        if _sorted_adopt(slots, _SORT_LEFT) != 0:
             return -1
         py_list_append(load_ptr(keys, 0), load_ptr(result, 0))
         if py_err_occurred() != 0:
             return -1
-        _sorted_drop(slots, tokens, _SORT_LEFT)
-        _sorted_drop(slots, tokens, _SORT_ARGS)
-        _sorted_drop(slots, tokens, _SORT_ITEM)
+        _sorted_drop(slots, _SORT_LEFT)
+        _sorted_drop(slots, _SORT_ARGS)
+        _sorted_drop(slots, _SORT_ITEM)
         index = index + 1
     return 0
 
 
-def _sorted_less(slots, tokens, first: int, second: int) -> int:
+def _sorted_less(slots, first: int, second: int) -> int:
     keys = ptr_add(slots, _SORT_KEYS * _SORT_BYTES)
     left = ptr_add(slots, _SORT_LEFT * _SORT_BYTES)
     right = ptr_add(slots, _SORT_RIGHT * _SORT_BYTES)
     compare = ptr_add(slots, _SORT_COMPARE * _SORT_BYTES)
     item = ptr_add(slots, _SORT_ITEM * _SORT_BYTES)
     store_ptr(left, 0, py_list_get(load_ptr(keys, 0), first))
-    if _sorted_adopt(slots, tokens, _SORT_LEFT) != 0:
+    if _sorted_adopt(slots, _SORT_LEFT) != 0:
         return -1
     store_ptr(right, 0, py_list_get(load_ptr(keys, 0), second))
-    if _sorted_adopt(slots, tokens, _SORT_RIGHT) != 0:
+    if _sorted_adopt(slots, _SORT_RIGHT) != 0:
         return -1
     verdict: int = 0
     if ptr_is_null(load_ptr(compare, 0)) == 0:
-        if _sorted_arguments(slots, tokens, left, right) != 0:
+        if _sorted_arguments(slots, left, right) != 0:
             return -1
         if py_obj_call_slots(compare, ptr_add(slots, _SORT_ARGS * _SORT_BYTES), null(), item) != 0:
             return -1
-        if _sorted_adopt(slots, tokens, _SORT_ITEM) != 0:
+        if _sorted_adopt(slots, _SORT_ITEM) != 0:
             return -1
         verdict = py_obj_truthy(load_ptr(item, 0))
     else:
         verdict = py_obj_lt(load_ptr(left, 0), load_ptr(right, 0))
     if py_err_occurred() != 0:
         return -1
-    _sorted_drop(slots, tokens, _SORT_ITEM)
-    _sorted_drop(slots, tokens, _SORT_ARGS)
-    _sorted_drop(slots, tokens, _SORT_RIGHT)
-    _sorted_drop(slots, tokens, _SORT_LEFT)
+    _sorted_drop(slots, _SORT_ITEM)
+    _sorted_drop(slots, _SORT_ARGS)
+    _sorted_drop(slots, _SORT_RIGHT)
+    _sorted_drop(slots, _SORT_LEFT)
     return verdict
 
 
-def _sorted_merge_indices(slots, tokens, order, scratch, count: int, reverse: int) -> int:
-    width: int = 1
-    while width < count:
+# CPython's listsort (Objects/listobject.c, 3.15.0) over the key index
+# array: the same comparisons in the same order, so an inconsistent order
+# (a NaN key) sorts exactly as CPython sorts it. ``order`` holds key
+# indices; merges borrow ``scratch`` (at least count words) as temporary
+# space. State block layout, one word each, then the pending-run stack:
+_TIM_MIN_GALLOP = 0
+_TIM_PENDING = 8
+_TIM_LISTLEN = 16
+_TIM_MR_E = 24
+_TIM_MR_MASK = 32
+_TIM_MR_CURRENT = 40
+_TIM_RUN_BASES = 48
+_TIM_RUN_LENGTHS = 560
+_TIM_RUN_POWERS = 1072
+_TIM_STATE_BYTES = 1584
+
+
+def _tim_less(slots, keyed: int, first: int, second: int) -> int:
+    # ``first`` < ``second`` by key index: 1/0, or -1 with an exception set.
+    # Unkeyed (0), ``slots`` is py_obj_sorted's private work list and the
+    # indices name its own elements; keyed (1), it is sorted()'s root frame.
+    if keyed == 0:
+        items = load_ptr(slots, PYLISTOBJECT_ITEMS_OFFSET)
+        left = pcc_gc_load_ptr(slots, ptr_add(items, first * 8))
+        right = pcc_gc_load_ptr(slots, ptr_add(items, second * 8))
+        return _sort_before(left, right)
+    return _sorted_less(slots, first, second)
+
+
+def _tim_reverse(order, start: int, count: int) -> None:
+    low: int = start
+    high: int = start + count - 1
+    while low < high:
+        held: int = load_i64(order, low * 8)
+        store_i64(order, low * 8, load_i64(order, high * 8))
+        store_i64(order, high * 8, held)
+        low = low + 1
+        high = high - 1
+
+
+def _tim_binarysort(slots, keyed: int, order, start: int, count: int, ok: int) -> int:
+    # Stable binary insertion of order[start + ok:start + count].
+    if ok == 0:
+        ok = 1
+    while ok < count:
+        pivot: int = load_i64(order, (start + ok) * 8)
         low: int = 0
-        while low < count:
-            middle: int = low + width
-            if middle > count:
-                middle = count
-            high: int = middle + width
-            if high > count:
-                high = count
-            left: int = low
-            right: int = middle
-            out: int = low
-            while out < high:
-                take_right: int = 0
-                if left >= middle:
-                    take_right = 1
-                elif right < high:
-                    # Ties always choose the left run, including reverse=True.
-                    # Reversing a completed ascending list would reverse ties.
-                    if reverse != 0:
-                        take_right = _sorted_less(slots, tokens, load_i64(order, left * 8), load_i64(order, right * 8))
-                    else:
-                        take_right = _sorted_less(slots, tokens, load_i64(order, right * 8), load_i64(order, left * 8))
-                    if take_right < 0:
-                        return -1
-                if take_right != 0:
-                    store_i64(scratch, out * 8, load_i64(order, right * 8))
-                    right = right + 1
-                else:
-                    store_i64(scratch, out * 8, load_i64(order, left * 8))
-                    left = left + 1
-                out = out + 1
-            low = high
-        index: int = 0
-        while index < count:
-            store_i64(order, index * 8, load_i64(scratch, index * 8))
-            index = index + 1
-        width = width * 2
+        high: int = ok
+        while low < high:
+            middle: int = (low + high) >> 1
+            less: int = _tim_less(slots, keyed, pivot, load_i64(order, (start + middle) * 8))
+            if less < 0:
+                return -1
+            if less != 0:
+                high = middle
+            else:
+                low = middle + 1
+        move: int = ok
+        while move > low:
+            store_i64(order, (start + move) * 8, load_i64(order, (start + move - 1) * 8))
+            move = move - 1
+        store_i64(order, (start + low) * 8, pivot)
+        ok = ok + 1
+    return 0
+
+
+def _tim_count_run(slots, keyed: int, order, start: int, remaining: int) -> int:
+    # The run at start, made ascending in place; -1 with an exception set.
+    n: int = 1
+    scanning: int = 1
+    while scanning != 0 and n < remaining:
+        smaller: int = _tim_less(slots, keyed, load_i64(order, (start + n) * 8),
+                                    load_i64(order, (start + n - 1) * 8))
+        if smaller < 0:
+            return -1
+        if smaller != 0:
+            scanning = 0
+        else:
+            n = n + 1
+    if n == remaining:
+        return n
+    if n > 1:
+        rising: int = _tim_less(slots, keyed, load_i64(order, start * 8),
+                                   load_i64(order, (start + n - 1) * 8))
+        if rising < 0:
+            return -1
+        if rising != 0:
+            return n
+        # The ascending prefix is all equal: continue it as a descending run.
+        _tim_reverse(order, start, n)
+    n = n + 1
+    # Equal stretches of the descending run are reversed as they end, so the
+    # final whole-run reversal restores their original order.
+    equal: int = 0
+    descending: int = 1
+    while descending != 0 and n < remaining:
+        smaller = _tim_less(slots, keyed, load_i64(order, (start + n) * 8),
+                               load_i64(order, (start + n - 1) * 8))
+        if smaller < 0:
+            return -1
+        if smaller != 0:
+            if equal != 0:
+                equal = equal + 1
+                _tim_reverse(order, start + n - equal, equal)
+                equal = 0
+            n = n + 1
+        else:
+            larger: int = _tim_less(slots, keyed, load_i64(order, (start + n - 1) * 8),
+                                       load_i64(order, (start + n) * 8))
+            if larger < 0:
+                return -1
+            if larger != 0:
+                descending = 0
+            else:
+                equal = equal + 1
+                n = n + 1
+    if equal != 0:
+        equal = equal + 1
+        _tim_reverse(order, start + n - equal, equal)
+    _tim_reverse(order, start, n)
+    # The reversed run may continue with a naturally ascending suffix.
+    extending: int = 1
+    while extending != 0 and n < remaining:
+        smaller = _tim_less(slots, keyed, load_i64(order, (start + n) * 8),
+                               load_i64(order, (start + n - 1) * 8))
+        if smaller < 0:
+            return -1
+        if smaller != 0:
+            extending = 0
+        else:
+            n = n + 1
+    return n
+
+
+def _tim_gallop_left(slots, keyed: int, key: int, array, start: int, n: int, hint: int) -> int:
+    # k in 0..n with array[k-1] < key <= array[k] over array[start:start+n].
+    last: int = 0
+    ofs: int = 1
+    less: int = _tim_less(slots, keyed, load_i64(array, (start + hint) * 8), key)
+    if less < 0:
+        return -1
+    if less != 0:
+        maximum: int = n - hint
+        going: int = 1
+        while going != 0 and ofs < maximum:
+            less = _tim_less(slots, keyed, load_i64(array, (start + hint + ofs) * 8), key)
+            if less < 0:
+                return -1
+            if less != 0:
+                last = ofs
+                ofs = (ofs << 1) + 1
+            else:
+                going = 0
+        if ofs > maximum:
+            ofs = maximum
+        last = last + hint
+        ofs = ofs + hint
+    else:
+        maximum = hint + 1
+        going = 1
+        while going != 0 and ofs < maximum:
+            less = _tim_less(slots, keyed, load_i64(array, (start + hint - ofs) * 8), key)
+            if less < 0:
+                return -1
+            if less != 0:
+                going = 0
+            else:
+                last = ofs
+                ofs = (ofs << 1) + 1
+        if ofs > maximum:
+            ofs = maximum
+        previous: int = last
+        last = hint - ofs
+        ofs = hint - previous
+    last = last + 1
+    while last < ofs:
+        middle: int = last + ((ofs - last) >> 1)
+        less = _tim_less(slots, keyed, load_i64(array, (start + middle) * 8), key)
+        if less < 0:
+            return -1
+        if less != 0:
+            last = middle + 1
+        else:
+            ofs = middle
+    return ofs
+
+
+def _tim_gallop_right(slots, keyed: int, key: int, array, start: int, n: int, hint: int) -> int:
+    # k in 0..n with array[k-1] <= key < array[k] over array[start:start+n].
+    last: int = 0
+    ofs: int = 1
+    less: int = _tim_less(slots, keyed, key, load_i64(array, (start + hint) * 8))
+    if less < 0:
+        return -1
+    if less != 0:
+        maximum: int = hint + 1
+        going: int = 1
+        while going != 0 and ofs < maximum:
+            less = _tim_less(slots, keyed, key, load_i64(array, (start + hint - ofs) * 8))
+            if less < 0:
+                return -1
+            if less != 0:
+                last = ofs
+                ofs = (ofs << 1) + 1
+            else:
+                going = 0
+        if ofs > maximum:
+            ofs = maximum
+        previous: int = last
+        last = hint - ofs
+        ofs = hint - previous
+    else:
+        maximum = n - hint
+        going = 1
+        while going != 0 and ofs < maximum:
+            less = _tim_less(slots, keyed, key, load_i64(array, (start + hint + ofs) * 8))
+            if less < 0:
+                return -1
+            if less != 0:
+                going = 0
+            else:
+                last = ofs
+                ofs = (ofs << 1) + 1
+        if ofs > maximum:
+            ofs = maximum
+        last = last + hint
+        ofs = ofs + hint
+    last = last + 1
+    while last < ofs:
+        middle: int = last + ((ofs - last) >> 1)
+        less = _tim_less(slots, keyed, key, load_i64(array, (start + middle) * 8))
+        if less < 0:
+            return -1
+        if less != 0:
+            ofs = middle
+        else:
+            last = middle + 1
+    return ofs
+
+
+def _tim_merge_lo(slots, keyed: int, order, scratch, state, a_start: int, na: int, b_start: int, nb: int) -> int:
+    # Merge with run A (na <= nb) copied to scratch; fill from the left.
+    memmove(scratch, ptr_add(order, a_start * 8), na * 8)
+    dest: int = a_start
+    pa: int = 0
+    pb: int = b_start
+    store_i64(order, dest * 8, load_i64(order, pb * 8))
+    dest = dest + 1
+    pb = pb + 1
+    nb = nb - 1
+    # outcome: 0 merging, 1 done, 2 copy B then A's last, 3 failed.
+    outcome: int = 0
+    if nb == 0:
+        outcome = 1
+    elif na == 1:
+        outcome = 2
+    min_gallop: int = load_i64(state, _TIM_MIN_GALLOP)
+    while outcome == 0:
+        acount: int = 0
+        bcount: int = 0
+        straight: int = 1
+        while outcome == 0 and straight != 0:
+            less: int = _tim_less(slots, keyed, load_i64(order, pb * 8), load_i64(scratch, pa * 8))
+            if less < 0:
+                outcome = 3
+            elif less != 0:
+                store_i64(order, dest * 8, load_i64(order, pb * 8))
+                dest = dest + 1
+                pb = pb + 1
+                bcount = bcount + 1
+                acount = 0
+                nb = nb - 1
+                if nb == 0:
+                    outcome = 1
+                elif bcount >= min_gallop:
+                    straight = 0
+            else:
+                store_i64(order, dest * 8, load_i64(scratch, pa * 8))
+                dest = dest + 1
+                pa = pa + 1
+                acount = acount + 1
+                bcount = 0
+                na = na - 1
+                if na == 1:
+                    outcome = 2
+                elif acount >= min_gallop:
+                    straight = 0
+        if outcome == 0:
+            min_gallop = min_gallop + 1
+            galloping: int = 1
+            while outcome == 0 and galloping != 0:
+                if min_gallop > 1:
+                    min_gallop = min_gallop - 1
+                store_i64(state, _TIM_MIN_GALLOP, min_gallop)
+                k: int = _tim_gallop_right(slots, keyed, load_i64(order, pb * 8), scratch, pa, na, 0)
+                acount = k
+                if k < 0:
+                    outcome = 3
+                elif k != 0:
+                    memmove(ptr_add(order, dest * 8), ptr_add(scratch, pa * 8), k * 8)
+                    dest = dest + k
+                    pa = pa + k
+                    na = na - k
+                    if na == 1:
+                        outcome = 2
+                    elif na == 0:
+                        outcome = 1
+                if outcome == 0:
+                    store_i64(order, dest * 8, load_i64(order, pb * 8))
+                    dest = dest + 1
+                    pb = pb + 1
+                    nb = nb - 1
+                    if nb == 0:
+                        outcome = 1
+                if outcome == 0:
+                    k = _tim_gallop_left(slots, keyed, load_i64(scratch, pa * 8), order, pb, nb, 0)
+                    bcount = k
+                    if k < 0:
+                        outcome = 3
+                    elif k != 0:
+                        memmove(ptr_add(order, dest * 8), ptr_add(order, pb * 8), k * 8)
+                        dest = dest + k
+                        pb = pb + k
+                        nb = nb - k
+                        if nb == 0:
+                            outcome = 1
+                if outcome == 0:
+                    store_i64(order, dest * 8, load_i64(scratch, pa * 8))
+                    dest = dest + 1
+                    pa = pa + 1
+                    na = na - 1
+                    if na == 1:
+                        outcome = 2
+                if outcome == 0 and acount < 7 and bcount < 7:
+                    galloping = 0
+            if outcome == 0:
+                # Penalize leaving galloping mode.
+                min_gallop = min_gallop + 1
+                store_i64(state, _TIM_MIN_GALLOP, min_gallop)
+    if outcome == 2:
+        # A's last element belongs at the end of the merge.
+        memmove(ptr_add(order, dest * 8), ptr_add(order, pb * 8), nb * 8)
+        store_i64(order, (dest + nb) * 8, load_i64(scratch, pa * 8))
+        return 0
+    if na != 0:
+        memmove(ptr_add(order, dest * 8), ptr_add(scratch, pa * 8), na * 8)
+    return 0 if outcome == 1 else -1
+
+
+def _tim_merge_hi(slots, keyed: int, order, scratch, state, a_start: int, na: int, b_start: int, nb: int) -> int:
+    # Merge with run B (na >= nb) copied to scratch; fill from the right.
+    memmove(scratch, ptr_add(order, b_start * 8), nb * 8)
+    dest: int = b_start + nb - 1
+    pa: int = a_start + na - 1
+    pb: int = nb - 1
+    store_i64(order, dest * 8, load_i64(order, pa * 8))
+    dest = dest - 1
+    pa = pa - 1
+    na = na - 1
+    # outcome: 0 merging, 1 done, 2 copy A then B's first, 3 failed.
+    outcome: int = 0
+    if na == 0:
+        outcome = 1
+    elif nb == 1:
+        outcome = 2
+    min_gallop: int = load_i64(state, _TIM_MIN_GALLOP)
+    while outcome == 0:
+        acount: int = 0
+        bcount: int = 0
+        straight: int = 1
+        while outcome == 0 and straight != 0:
+            less: int = _tim_less(slots, keyed, load_i64(scratch, pb * 8), load_i64(order, pa * 8))
+            if less < 0:
+                outcome = 3
+            elif less != 0:
+                store_i64(order, dest * 8, load_i64(order, pa * 8))
+                dest = dest - 1
+                pa = pa - 1
+                acount = acount + 1
+                bcount = 0
+                na = na - 1
+                if na == 0:
+                    outcome = 1
+                elif acount >= min_gallop:
+                    straight = 0
+            else:
+                store_i64(order, dest * 8, load_i64(scratch, pb * 8))
+                dest = dest - 1
+                pb = pb - 1
+                bcount = bcount + 1
+                acount = 0
+                nb = nb - 1
+                if nb == 1:
+                    outcome = 2
+                elif bcount >= min_gallop:
+                    straight = 0
+        if outcome == 0:
+            min_gallop = min_gallop + 1
+            galloping: int = 1
+            while outcome == 0 and galloping != 0:
+                if min_gallop > 1:
+                    min_gallop = min_gallop - 1
+                store_i64(state, _TIM_MIN_GALLOP, min_gallop)
+                k: int = _tim_gallop_right(slots, keyed, load_i64(scratch, pb * 8), order, a_start, na, na - 1)
+                if k < 0:
+                    outcome = 3
+                if outcome == 0:
+                    k = na - k
+                    acount = k
+                    if k != 0:
+                        dest = dest - k
+                        pa = pa - k
+                        memmove(ptr_add(order, (dest + 1) * 8), ptr_add(order, (pa + 1) * 8), k * 8)
+                        na = na - k
+                        if na == 0:
+                            outcome = 1
+                if outcome == 0:
+                    store_i64(order, dest * 8, load_i64(scratch, pb * 8))
+                    dest = dest - 1
+                    pb = pb - 1
+                    nb = nb - 1
+                    if nb == 1:
+                        outcome = 2
+                if outcome == 0:
+                    k = _tim_gallop_left(slots, keyed, load_i64(order, pa * 8), scratch, 0, nb, nb - 1)
+                    if k < 0:
+                        outcome = 3
+                if outcome == 0:
+                    k = nb - k
+                    bcount = k
+                    if k != 0:
+                        dest = dest - k
+                        pb = pb - k
+                        memmove(ptr_add(order, (dest + 1) * 8), ptr_add(scratch, (pb + 1) * 8), k * 8)
+                        nb = nb - k
+                        if nb == 1:
+                            outcome = 2
+                        elif nb == 0:
+                            outcome = 1
+                if outcome == 0:
+                    store_i64(order, dest * 8, load_i64(order, pa * 8))
+                    dest = dest - 1
+                    pa = pa - 1
+                    na = na - 1
+                    if na == 0:
+                        outcome = 1
+                if outcome == 0 and acount < 7 and bcount < 7:
+                    galloping = 0
+            if outcome == 0:
+                min_gallop = min_gallop + 1
+                store_i64(state, _TIM_MIN_GALLOP, min_gallop)
+    if outcome == 2:
+        # B's first element belongs at the front of the merge.
+        memmove(ptr_add(order, (dest + 1 - na) * 8), ptr_add(order, (pa + 1 - na) * 8), na * 8)
+        dest = dest - na
+        store_i64(order, dest * 8, load_i64(scratch, pb * 8))
+        return 0
+    if nb != 0:
+        memmove(ptr_add(order, (dest - (nb - 1)) * 8), scratch, nb * 8)
+    return 0 if outcome == 1 else -1
+
+
+def _tim_merge_at(slots, keyed: int, order, scratch, state, i: int) -> int:
+    # Merge pending runs i and i + 1 (i is the second- or third-to-last).
+    bases = ptr_add(state, _TIM_RUN_BASES)
+    lengths = ptr_add(state, _TIM_RUN_LENGTHS)
+    powers = ptr_add(state, _TIM_RUN_POWERS)
+    pending: int = load_i64(state, _TIM_PENDING)
+    a_start: int = load_i64(bases, i * 8)
+    na: int = load_i64(lengths, i * 8)
+    b_start: int = load_i64(bases, (i + 1) * 8)
+    nb: int = load_i64(lengths, (i + 1) * 8)
+    store_i64(lengths, i * 8, na + nb)
+    if i == pending - 3:
+        store_i64(bases, (i + 1) * 8, load_i64(bases, (i + 2) * 8))
+        store_i64(lengths, (i + 1) * 8, load_i64(lengths, (i + 2) * 8))
+        store_i64(powers, (i + 1) * 8, load_i64(powers, (i + 2) * 8))
+    store_i64(state, _TIM_PENDING, pending - 1)
+    # Elements of A before B's first are already in place.
+    k: int = _tim_gallop_right(slots, keyed, load_i64(order, b_start * 8), order, a_start, na, 0)
+    if k < 0:
+        return -1
+    a_start = a_start + k
+    na = na - k
+    if na == 0:
+        return 0
+    # Elements of B after A's last are already in place.
+    nb = _tim_gallop_left(slots, keyed, load_i64(order, (a_start + na - 1) * 8), order, b_start, nb, nb - 1)
+    if nb <= 0:
+        return nb
+    if na <= nb:
+        return _tim_merge_lo(slots, keyed, order, scratch, state, a_start, na, b_start, nb)
+    return _tim_merge_hi(slots, keyed, order, scratch, state, a_start, na, b_start, nb)
+
+
+def _tim_power(s1: int, n1: int, n2: int, n: int) -> int:
+    # The powersort depth of the boundary between runs at s1 (powerloop).
+    result: int = 0
+    a: int = 2 * s1 + n1
+    b: int = a + n1 + n2
+    looping: int = 1
+    while looping != 0:
+        result = result + 1
+        if a >= n:
+            a = a - n
+            b = b - n
+        elif b >= n:
+            looping = 0
+        if looping != 0:
+            a = a << 1
+            b = b << 1
+    return result
+
+
+def _tim_found_new_run(slots, keyed: int, order, scratch, state, n2: int) -> int:
+    pending: int = load_i64(state, _TIM_PENDING)
+    if pending == 0:
+        return 0
+    bases = ptr_add(state, _TIM_RUN_BASES)
+    lengths = ptr_add(state, _TIM_RUN_LENGTHS)
+    powers = ptr_add(state, _TIM_RUN_POWERS)
+    power: int = _tim_power(load_i64(bases, (pending - 1) * 8), load_i64(lengths, (pending - 1) * 8),
+                            n2, load_i64(state, _TIM_LISTLEN))
+    while pending > 1 and load_i64(powers, (pending - 2) * 8) > power:
+        if _tim_merge_at(slots, keyed, order, scratch, state, pending - 2) < 0:
+            return -1
+        pending = load_i64(state, _TIM_PENDING)
+    store_i64(powers, (pending - 1) * 8, power)
+    return 0
+
+
+def _sorted_merge_indices(slots, keyed: int, order, scratch, count: int, reverse: int) -> int:
+    # Leaves the permutation in order and in scratch (_sorted_reorder_values).
+    if reverse != 0:
+        # Stable reverse sort: sort the reversed list, then reverse it back.
+        _tim_reverse(order, 0, count)
+    state = stack_alloc(_TIM_STATE_BYTES)
+    store_i64(state, _TIM_MIN_GALLOP, 7)
+    store_i64(state, _TIM_PENDING, 0)
+    store_i64(state, _TIM_LISTLEN, count)
+    mr_e: int = 0
+    while (count >> mr_e) >= 64:
+        mr_e = mr_e + 1
+    store_i64(state, _TIM_MR_E, mr_e)
+    store_i64(state, _TIM_MR_MASK, (1 << mr_e) - 1)
+    store_i64(state, _TIM_MR_CURRENT, 0)
+    low: int = 0
+    remaining: int = count
+    while remaining > 0:
+        n: int = _tim_count_run(slots, keyed, order, low, remaining)
+        if n < 0:
+            return -1
+        current: int = load_i64(state, _TIM_MR_CURRENT) + count
+        minrun: int = current >> mr_e
+        store_i64(state, _TIM_MR_CURRENT, current & load_i64(state, _TIM_MR_MASK))
+        if n < minrun:
+            force: int = minrun
+            if remaining <= minrun:
+                force = remaining
+            if _tim_binarysort(slots, keyed, order, low, force, n) < 0:
+                return -1
+            n = force
+        if _tim_found_new_run(slots, keyed, order, scratch, state, n) < 0:
+            return -1
+        pending: int = load_i64(state, _TIM_PENDING)
+        store_i64(state, _TIM_RUN_BASES + pending * 8, low)
+        store_i64(state, _TIM_RUN_LENGTHS + pending * 8, n)
+        store_i64(state, _TIM_PENDING, pending + 1)
+        low = low + n
+        remaining = remaining - n
+    pending = load_i64(state, _TIM_PENDING)
+    while pending > 1:
+        at: int = pending - 2
+        if at > 0 and load_i64(state, _TIM_RUN_LENGTHS + (at - 1) * 8) < load_i64(state, _TIM_RUN_LENGTHS + (at + 1) * 8):
+            at = at - 1
+        if _tim_merge_at(slots, keyed, order, scratch, state, at) < 0:
+            return -1
+        pending = load_i64(state, _TIM_PENDING)
+    if reverse != 0:
+        _tim_reverse(order, 0, count)
+    memmove(scratch, order, count * 8)
     return 0
 
 
@@ -1680,25 +2306,18 @@ def _sorted_reorder_values(values, pairs, scratch, count: int, capacity: int) ->
         store_ptr(pairs, old_index * 2 * _SORT_BYTES + _SORT_BYTES, new_slot)
         index = index + 1
     memset(ptr_add(scratch, count * _SORT_BYTES), 0, (capacity - count) * _SORT_BYTES)
-    retargeted: int = pcc_gc_backend4_retarget_mutator_payload_locked(
-        owner, old_items, capacity * _SORT_BYTES,
-        scratch, capacity * _SORT_BYTES, pairs, count,
-    )
-    if retargeted == 0:
-        pcc_py_gc_minor_graph_unlock()
-        return _sorted_error(cstr("sorted: cannot retarget work list payload"))
+    retargeted: int = 1
     index = 0
     while index < count:
         new_slot = ptr_add(scratch, index * _SORT_BYTES)
-        pcc_gc_note_slot_write_barrier(owner, new_slot, load_ptr(new_slot, 0))
         index = index + 1
+    old_inline: int = ptr_eq(old_items, ptr_add(owner, PYLISTOBJECT_SIZE))
     store_ptr(owner, PYLISTOBJECT_ITEMS_OFFSET, scratch)
-    if retargeted == 2:
-        pcc_gc_backend4_zpage_register_owner_payload_span(
-            owner, scratch, capacity * _SORT_BYTES,
-        )
+    if old_inline != 0:
+        memset(old_items, 0, 4 * C_POINTER_SIZE)
     pcc_py_gc_minor_graph_unlock()
-    free(old_items)
+    if old_inline == 0:
+        free(old_items)
     return 0
 
 
@@ -1845,7 +2464,8 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
 
     The sorted list is private until it is published, GC0 never relocates
     and its cycle collector derives roots from reference counts, so the copy
-    is retained under one graph transaction (pcc_gc_try_init_ptr_locked) and
+    is retained in one transaction under the source's list lock
+    (pcc_gc_try_init_ptr_locked) and
     sorted in place without slot roots or leases. One mode-lease reservation
     keeps a backend switch out. A comparison that may run a callback, a
     refused retain or an unexpected source releases the copy: nothing
@@ -1854,9 +2474,9 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
     the list in result_slot, 0 when the general protocol must run, -1 with
     an exception after an allocation failure.
     """
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0
-            or load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0):
+    # GC0 and the nonmoving count-free GC1/GC2 (whose retain is reachability
+    # and whose first store shades during a cycle) share this path.
+    if (load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0 or load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0):
         return 0
     source = load_ptr(source_slot, 0)
     if ptr_is_null(source) != 0 or is_tagged_int(source) != 0:
@@ -1864,13 +2484,17 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
     kind: int = _type_of(source)
     if kind != PY_TYPE_LIST and kind != PY_TYPE_TUPLE:
         return 0
+    # The reservation only fences a collector switch, which no thread can
+    # start once an object exists (pcc_gc_set_backend refuses it).
     shard: int = pcc_gc_mode_lease_shard_index(source)
-    if pcc_gc_mode_lease_reserve_shard(shard) != 0:
-        return 0
+    reserved: int = 0
+    if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
+        if pcc_gc_mode_lease_reserve_shard(shard) != 0:
+            return 0
+        reserved = 1
     status: int = 1
     # A switch may have completed between the gate and the reservation.
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0):
+    if load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0:
         status = 0
     out = null()
     if status == 1:
@@ -1884,7 +2508,7 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
             status = -1
     count: int = 0
     if status == 1:
-        pcc_py_gc_minor_graph_lock()
+        pcc_list_lock(source)
         source_items = ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET)
         if kind == PY_TYPE_LIST:
             count = load_i64(source, PYLISTOBJECT_LENGTH_OFFSET)
@@ -1904,7 +2528,7 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
             else:
                 copied = copied + 1
                 store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, copied)
-        pcc_py_gc_minor_graph_unlock()
+        pcc_list_unlock(source)
     if status == 1 and count > 1:
         items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
         if reverse != 0:
@@ -1929,7 +2553,7 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
         py_decref(out)
     if status < 0 and py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("sorted: out of memory")))
-    if pcc_gc_mode_lease_release_shard(shard) != 0:
+    if reserved != 0 and pcc_gc_mode_lease_release_shard(shard) != 0:
         pcc_platform_abort()
         return -1
     return status
@@ -1959,26 +2583,21 @@ def _sorted_slots_body(source_slot, key_slot, compare_slot, reverse: int, revers
     if ptr_is_null(load_ptr(result_slot, 0)) == 0:
         return _sorted_error(cstr("sorted: result root must be empty"))
     slots = stack_alloc(_SORT_COUNT * _SORT_BYTES)
-    tokens = stack_alloc(_SORT_COUNT * _SORT_BYTES)
     memset(slots, 0, _SORT_COUNT * _SORT_BYTES)
-    index: int = 0
-    while index < _SORT_COUNT:
-        store_i64(tokens, index * _SORT_BYTES, -1)
-        index = index + 1
     pcc_gc_frame_enter(global_addr("pcc_sorted_owned_map"), slots)
-    status: int = _sorted_copy(slots, tokens, _SORT_SOURCE, source_slot)
+    status: int = _sorted_copy(slots, _SORT_SOURCE, source_slot)
     if status == 0:
-        status = _sorted_copy(slots, tokens, _SORT_KEY, key_slot)
+        status = _sorted_copy(slots, _SORT_KEY, key_slot)
     if status == 0:
-        status = _sorted_copy(slots, tokens, _SORT_COMPARE, compare_slot)
+        status = _sorted_copy(slots, _SORT_COMPARE, compare_slot)
     if status == 0:
-        status = _sorted_copy(slots, tokens, _SORT_REVERSE, reverse_slot)
+        status = _sorted_copy(slots, _SORT_REVERSE, reverse_slot)
     source = ptr_add(slots, _SORT_SOURCE * _SORT_BYTES)
     values = ptr_add(slots, _SORT_VALUES * _SORT_BYTES)
     error = ptr_add(slots, _SORT_ERROR * _SORT_BYTES)
     if status == 0:
         store_ptr(values, 0, py_list_new(0))
-        status = _sorted_adopt(slots, tokens, _SORT_VALUES)
+        status = _sorted_adopt(slots, _SORT_VALUES)
     if status == 0:
         py_list_extend(load_ptr(values, 0), load_ptr(source, 0))
         if py_err_occurred() != 0:
@@ -1991,7 +2610,7 @@ def _sorted_slots_body(source_slot, key_slot, compare_slot, reverse: int, revers
         if py_err_occurred() != 0:
             status = -1
     if status == 0:
-        status = _sorted_prepare_keys(slots, tokens)
+        status = _sorted_prepare_keys(slots)
     count: int = 0
     capacity: int = 0
     order = null()
@@ -2017,27 +2636,21 @@ def _sorted_slots_body(source_slot, key_slot, compare_slot, reverse: int, revers
         while index < count:
             store_i64(order, index * _SORT_BYTES, index)
             index = index + 1
-        status = _sorted_merge_indices(slots, tokens, order, scratch, count, reverse)
+        status = _sorted_merge_indices(slots, 1, order, scratch, count, reverse)
         if status == 0:
             status = _sorted_reorder_values(values, order, scratch, count, capacity)
             if status == 0:
                 scratch = null()  # The values list now owns this allocation.
     if status == 0:
         status = pcc_gc_root_move(result_slot, values)
-        if status == 0:
-            token: int = load_i64(tokens, _SORT_VALUES * _SORT_BYTES)
-            store_i64(tokens, _SORT_VALUES * _SORT_BYTES, -1)
-            if pcc_gc_foreign_lease_release(result_slot, token) < 0:
-                pcc_platform_abort()
-                return -1
-        else:
+        if status != 0:
             _sorted_error(cstr("sorted: cannot transfer result owner"))
     py_tls_exc_swap_slot(error)
     free(scratch)
     free(order)
     index = _SORT_ERROR - 1
     while index >= 0:
-        _sorted_drop(slots, tokens, index)
+        _sorted_drop(slots, index)
         index = index - 1
     py_clear_exception()
     py_tls_exc_swap_slot(error)
@@ -2069,23 +2682,39 @@ def _sorted_release_list(items) -> None:
         py_list_set(items, index, null())
         index = index + 1
     store_i64(items, 16, 0)
-    pcc_gc_unpin(items)
     py_decref(items)
+
+
+def _sorted_permute_work_list(work, order, positions, count: int) -> None:
+    """Rearrange a private work list's elements into ``order`` in place.
+
+    Each element keeps its one reference; slots are rewritten inside one
+    graph transaction, each through the slot write barrier, so a collector
+    never observes a half-permuted list. ``positions`` is count words of
+    scratch.
+    """
+    pcc_py_gc_minor_graph_lock()
+    items = load_ptr(work, PYLISTOBJECT_ITEMS_OFFSET)
+    index: int = 0
+    while index < count:
+        source = ptr_add(items, load_i64(order, index * 8) * 8)
+        store_ptr(positions, index * 8, pcc_gc_load_ptr(work, source))
+        index = index + 1
+    index = 0
+    while index < count:
+        slot = ptr_add(items, index * 8)
+        store_ptr(slot, 0, load_ptr(positions, index * 8))
+        index = index + 1
+    pcc_py_gc_minor_graph_unlock()
 
 
 @c_abi_export("py_obj_sorted")
 def py_obj_sorted(x):
     if ptr_is_null(x) != 0:
         return null()
-    moving_backend: int = pcc_gc_backend()
     x_slot = stack_alloc(8)
     store_ptr(x_slot, 0, x)
     x_handle = null()
-    if moving_backend == 3 or moving_backend == 4:
-        x_handle = pcc_gc_scheduler_root_register_handle(x_slot)
-        if ptr_is_null(x_handle) != 0:
-            return null()
-        x = pcc_gc_load_ptr(null(), x_slot)
     n: int = py_obj_len(x)
     if ptr_is_null(x_handle) == 0:
         x = pcc_gc_load_ptr(null(), x_slot)
@@ -2100,25 +2729,7 @@ def py_obj_sorted(x):
         if ptr_is_null(x_handle) == 0:
             pcc_gc_scheduler_root_unregister_handle(x_handle)
         return null()
-    pcc_gc_pin(out)
-    if _type_of(x) == PY_TYPE_SET:
-        dummy = global_load_ptr("py_set_dummy")
-        i: int = 0
-        set_done: int = 0
-        while set_done == 0:
-            if ptr_is_null(x_handle) == 0:
-                x = pcc_gc_load_ptr(null(), x_slot)
-            entries = load_ptr(x, 40)
-            capacity: int = load_i64(x, 24)
-            if i >= capacity:
-                set_done = 1
-                continue
-            key = _set_key(x, entries, i * 16)
-            if ptr_is_null(key) == 0:
-                if ptr_eq(key, dummy) == 0:
-                    py_list_append(out, key)
-            i = i + 1
-    elif _type_of(x) == PY_TYPE_DICT:
+    if _type_of(x) == PY_TYPE_DICT:
         # dict -> sort its keys. py_obj_getitem(dict, int) would look up the
         # int as a KEY (returns NULL -> [<null>,...]); use py_dict_keys instead.
         # (The C py_obj_sorted uses the iterator protocol for all non-indexables;
@@ -2126,7 +2737,6 @@ def py_obj_sorted(x):
         # default mode still fall to the indexable else-path, a follow-on.)
         keys = py_dict_keys(x)
         if ptr_is_null(keys) == 0:
-            pcc_gc_pin(keys)
             nk: int = py_list_len(keys)
             ki: int = 0
             while ki < nk:
@@ -2134,7 +2744,6 @@ def py_obj_sorted(x):
                 py_list_append(out, el)
                 py_decref(el)
                 ki = ki + 1
-            pcc_gc_unpin(keys)
             py_decref(keys)
     else:
         # General length-less iterable (custom __iter__/__next__ class,
@@ -2146,16 +2755,6 @@ def py_obj_sorted(x):
             it_slot = stack_alloc(8)
             store_ptr(it_slot, 0, it)
             it_handle = null()
-            if moving_backend == 3 or moving_backend == 4:
-                it_handle = pcc_gc_scheduler_root_register_handle(it_slot)
-                if ptr_is_null(it_handle) != 0:
-                    py_decref(it)
-                    pcc_gc_unpin(out)
-                    py_decref(out)
-                    if ptr_is_null(x_handle) == 0:
-                        pcc_gc_scheduler_root_unregister_handle(x_handle)
-                    return null()
-                it = pcc_gc_load_ptr(null(), it_slot)
             it_done: int = 0
             while it_done == 0:
                 if ptr_is_null(it_handle) == 0:
@@ -2179,130 +2778,32 @@ def py_obj_sorted(x):
             py_decref(it)
     m: int = py_list_len(out)
     if m > 1:
-        # Bottom-up stable merge sort, mirroring the C runtime (was
-        # insertion sort — O(n^2) comparisons dominated codegen-worker
-        # profiles via sorted symbol lists). Ping-pong between ``out``
-        # and a scratch py_list: elements are MOVED borrowed (raw
-        # barrier loads, py_list_append stores without incref), every
-        # element stays GC-visible in at least one list slot, and the
-        # scratch is emptied by resetting its length field before
-        # release so aliasing slots never trigger element decrefs.
-        # Stability: the right run only wins when strictly smaller.
-        scratch = py_list_new(m)
-        if ptr_is_null(scratch) == 0:
-            pcc_gc_pin(scratch)
-            src_list = out
-            dst_list = scratch
-            width: int = 1
-            failed: int = 0
-            while width < m and failed == 0:
-                # Reset dst through the BALANCED slot store (py_list_set
-                # -> pcc_gc_store_ptr increfs new / decrefs old): a bare
-                # length=0 write would leak one reference per element
-                # per pass. Every element stays alive via its other
-                # list's slot.
-                dlen: int = py_list_len(dst_list)
-                di: int = 0
-                while di < dlen:
-                    py_list_set(dst_list, di, null())
-                    di = di + 1
-                store_i64(dst_list, 16, 0)
-                src_items = load_ptr(src_list, PYLISTOBJECT_ITEMS_OFFSET)
-                lo: int = 0
-                while lo < m and failed == 0:
-                    mid: int = lo + width
-                    if mid > m:
-                        mid = m
-                    hi: int = mid + width
-                    if hi > m:
-                        hi = m
-                    mi: int = lo
-                    mj: int = mid
-                    while mi < mid and mj < hi and failed == 0:
-                        ea = pcc_gc_load_ptr(
-                            src_list, ptr_add(src_items, mi * 8)
-                        )
-                        eb = pcc_gc_load_ptr(
-                            src_list, ptr_add(src_items, mj * 8)
-                        )
-                        before: int = _sort_before(eb, ea)
-                        if before < 0:
-                            failed = 1
-                        elif before != 0:
-                            eb = pcc_gc_load_ptr(
-                                src_list, ptr_add(src_items, mj * 8)
-                            )
-                            py_list_append(dst_list, eb)
-                            mj = mj + 1
-                        else:
-                            ea = pcc_gc_load_ptr(
-                                src_list, ptr_add(src_items, mi * 8)
-                            )
-                            py_list_append(dst_list, ea)
-                            mi = mi + 1
-                    while mi < mid and failed == 0:
-                        py_list_append(
-                            dst_list,
-                            pcc_gc_load_ptr(
-                                src_list, ptr_add(src_items, mi * 8)
-                            ),
-                        )
-                        mi = mi + 1
-                    while mj < hi and failed == 0:
-                        py_list_append(
-                            dst_list,
-                            pcc_gc_load_ptr(
-                                src_list, ptr_add(src_items, mj * 8)
-                            ),
-                        )
-                        mj = mj + 1
-                    lo = lo + 2 * width
-                tmp = src_list
-                src_list = dst_list
-                dst_list = tmp
-                width = width * 2
-            if failed != 0:
-                # A comparison raised: both lists hold counted element
-                # references; release them and propagate the exception.
-                _sorted_release_list(scratch)
+        # CPython's listsort over an index array (_sorted_merge_indices),
+        # comparing the private work list's own elements, so an
+        # inconsistent order (NaN) and ties come out as CPython orders them.
+        order = malloc(m * 8)
+        positions = malloc(m * 8)
+        if ptr_is_null(order) == 0 and ptr_is_null(positions) == 0:
+            oi: int = 0
+            while oi < m:
+                store_i64(order, oi * 8, oi)
+                oi = oi + 1
+            status: int = _sorted_merge_indices(out, 0, order, positions, m, 0)
+            if status == 0:
+                _sorted_permute_work_list(out, order, positions, m)
+            free(positions)
+            free(order)
+            if status != 0:
+                # A comparison raised: release the work list, propagate.
                 _sorted_release_list(out)
                 if ptr_is_null(x_handle) == 0:
                     pcc_gc_scheduler_root_unregister_handle(x_handle)
                 return null()
-            if ptr_eq(src_list, out) == 0:
-                # Final ordering ended in the scratch: move it back
-                # (balanced: clear out's stale aliases first — each
-                # element stays held by the scratch slot).
-                olen: int = py_list_len(out)
-                oi: int = 0
-                while oi < olen:
-                    py_list_set(out, oi, null())
-                    oi = oi + 1
-                store_i64(out, 16, 0)
-                back_items = load_ptr(src_list, PYLISTOBJECT_ITEMS_OFFSET)
-                bi: int = 0
-                while bi < m:
-                    py_list_append(
-                        out,
-                        pcc_gc_load_ptr(
-                            src_list, ptr_add(back_items, bi * 8)
-                        ),
-                    )
-                    bi = bi + 1
-            # Release the scratch's element references (balanced) and
-            # the scratch itself; out's slots keep the elements.
-            slen: int = py_list_len(scratch)
-            si: int = 0
-            while si < slen:
-                py_list_set(scratch, si, null())
-                si = si + 1
-            store_i64(scratch, 16, 0)
-            pcc_gc_unpin(scratch)
-            py_decref(scratch)
-            pcc_gc_unpin(out)
             if ptr_is_null(x_handle) == 0:
                 pcc_gc_scheduler_root_unregister_handle(x_handle)
             return out
+        free(positions)
+        free(order)
         # malloc-failure fallback: original insertion sort.
         insertion_failed: int = 0
         j: int = 1
@@ -2331,18 +2832,37 @@ def py_obj_sorted(x):
             if insertion_failed != 0:
                 j = m
         if insertion_failed != 0:
-            pcc_gc_unpin(out)
             py_decref(out)
             if ptr_is_null(x_handle) == 0:
                 pcc_gc_scheduler_root_unregister_handle(x_handle)
             return null()
-    pcc_gc_unpin(out)
     if ptr_is_null(x_handle) == 0:
         pcc_gc_scheduler_root_unregister_handle(x_handle)
     return out
 
 
 # ---- Membership -----------------------------------------------------
+
+@c_abi_export("py_obj_contains_borrowed")
+def py_obj_contains_borrowed(container_slot, needle) -> int:
+    """``needle in container`` for a stable borrowed parameter's slot.
+
+    The needle is permanent image storage (a literal). A str container
+    searched for a str runs no user code, gate or callback, so one borrowed
+    load serves with no retain. Any other container keeps the retain the
+    generic membership lowering places around py_obj_contains.
+    """
+    container = pcc_gc_load_borrowed_ptr(null(), container_slot)
+    if (ptr_is_null(container) == 0 and is_tagged_int(container) == 0
+            and is_tagged_int(needle) == 0
+            and load_i32(container, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR
+            and load_i32(needle, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR):
+        return 1 if py_str_contains(container, needle) != 0 else 0
+    held = pcc_gc_retain(container)
+    result: int = py_obj_contains(held, needle)
+    pcc_gc_release(held)
+    return result
+
 
 @c_abi_export("py_obj_contains")
 def py_obj_contains(container, item) -> int:
@@ -2375,12 +2895,122 @@ def py_obj_contains(container, item) -> int:
             return 1
         return 0
     if tag == PY_TYPE_STR:                      # STR
-        if py_str_contains(container, item) != 0:
-            return 1
-        return 0
+        # A str subclass item is searched by its value; any other item
+        # raises PyUnicode_Contains's TypeError (0 with the error set).
+        return 1 if py_str_contains_item(container, item) > 0 else 0
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return 1 if py_bytes_find(container, item) >= 0 else 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # A C extension type answers through its sq_contains slot.  Its tags
+        # lie above PY_TYPE_USER_CLASS_START, so this precedes the
+        # __contains__ lookup, which still serves a type without the slot.
+        cext_contains: int = pcc_capi_cext_object_contains(container, item)
+        if cext_contains >= 0:
+            return cext_contains
+        if cext_contains == -1:
+            return 0  # the slot's exception stays set
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
         # ``item in cls`` calls the metaclass's __contains__ (enum classes).
         return py_user_contains_dispatch(container, item, null())
     return 0
+
+
+# ---- slice: compared and hashed as (start, stop, step) --------------------
+
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+
+
+def _slice_instance(o) -> int:
+    """Whether ``o`` is a slice: an instance of the runtime's slice class.
+    Compares the class pointer only; no slice exists before that class."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return 0
+    cls = global_load_ptr("pcc_slice_cls")
+    if ptr_is_null(cls) != 0:
+        return 0
+    return ptr_eq(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), cls)
+
+
+def _slice_pair(a, b) -> int:
+    if _slice_instance(a) == 0:
+        return 0
+    return _slice_instance(b)
+
+
+def _slice_key(s):
+    """CPython compares and hashes a slice as the tuple (start, stop, step):
+    that tuple as a NEW reference, or NULL with an exception."""
+    key = py_tuple_new(3)
+    if ptr_is_null(key) != 0:
+        return null()
+    index: int = 0
+    while index < 3:
+        name = cstr("start")
+        if index == 1:
+            name = cstr("stop")
+        elif index == 2:
+            name = cstr("step")
+        value = py_obj_getattr(s, name)
+        if ptr_is_null(value) != 0:
+            py_decref(key)
+            return null()
+        py_tuple_set_item(key, index, value)
+        py_decref(value)
+        index = index + 1
+    return key
+
+
+def _slice_hash(s) -> int:
+    """CPython's slice_hash: tuple_hash's xxHash lanes over start, stop and
+    step, without the length term tuple_hash adds last."""
+    key = _slice_key(s)
+    if ptr_is_null(key) != 0:
+        return -1
+    h: int = 2870177450012600261
+    index: int = 0
+    while index < 3:
+        item = py_tuple_get(key, index)
+        lane: int = py_obj_hash(item)
+        py_decref(item)
+        if py_err_occurred() != 0:
+            py_decref(key)
+            return -1
+        h = h + lane * -4417276706812531889
+        h = logical_shift_left_i64(h, 31) | logical_shift_right_i64(h, 33)
+        h = h * -7046029288634856825
+        index = index + 1
+    py_decref(key)
+    if h == -1:
+        return 1546275796
+    return h
+
+
+def _slice_richcompare(a, b, op: int):
+    """``a <op> b`` for two slices: their bound tuples' comparison, a NEW
+    reference or NULL with an exception."""
+    key_a = _slice_key(a)
+    if ptr_is_null(key_a) != 0:
+        return null()
+    key_b = _slice_key(b)
+    if ptr_is_null(key_b) != 0:
+        py_decref(key_a)
+        return null()
+    result = py_obj_richcompare(key_a, key_b, op)
+    py_decref(key_a)
+    py_decref(key_b)
+    return result
+
+
+def _slice_compare_bit(a, b, op: int) -> int:
+    """The truth of ``a <op> b`` for two slices: 1/0, or 0 with an exception."""
+    result = _slice_richcompare(a, b, op)
+    if ptr_is_null(result) != 0:
+        return 0
+    truth: int = 0
+    if ptr_eq(result, global_load_ptr("py_True")) != 0:
+        truth = 1
+    py_decref(result)
+    return truth

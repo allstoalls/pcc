@@ -8,9 +8,9 @@ def _execute(source, tmp_path, compiler, runtime):
     path = tmp_path / "from_bytes_owner.py"
     path.write_text(source)
     binary = tmp_path / "from_bytes_owner"
-    compiler(str(path), str(binary), backend="self", libpython_mode="off",
+    compiler(str(path), str(binary), backend="self",
              runtime_archive=str(runtime))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=15,
             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),

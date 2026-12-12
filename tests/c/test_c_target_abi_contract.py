@@ -147,6 +147,20 @@ def test_target_unsigned_conversion_and_size_types(target, long_size, wchar_size
     assert SSABuilder._int_literal_type_name("0b" + "1" * 32, target) == "unsigned int"
 
 
+@pytest.mark.parametrize("target,expected", [
+    ("arm64-apple-darwin", "1 1 1 1"),
+    ("aarch64-apple-macosx14.0", "1 1 1 1"),
+    ("aarch64-unknown-linux-gnu", "1 1 1 __arm64__"),
+    ("arm64-linux-musl", "1 1 1 __arm64__"),
+    ("x86_64-unknown-linux-gnu", "__aarch64__ __AARCH64EL__ __ARM_64BIT_STATE __arm64__"),
+    ("x86_64-pc-windows-msvc", "__aarch64__ __AARCH64EL__ __ARM_64BIT_STATE __arm64__"),
+])
+def test_aarch64_predefines_follow_the_target(target, expected):
+    # ACLE architecture and byte order, plus Apple's spelling for arm64.
+    source = "__aarch64__ __AARCH64EL__ __ARM_64BIT_STATE __arm64__"
+    assert preprocess(source, target_triple=target) == expected
+
+
 @pytest.mark.parametrize("target,long_size,wchar_size,format_name,ld_size,ld_align", TARGETS)
 def test_target_predefines_and_signedness(target, long_size, wchar_size, format_name, ld_size, ld_align):
     processed = preprocess("__SIZEOF_LONG__ __SIZEOF_WCHAR_T__ __SIZEOF_LONG_DOUBLE__ __LDBL_MANT_DIG__", target_triple=target)
@@ -248,7 +262,7 @@ def test_native_context_constructor_shape_reaches_owned_emitter(tmp_path, monkey
     output = tmp_path / "c_context_owner.ll"
     source.write_text(C_CONTEXT_PROGRAM)
     compile_python(str(source), str(output), emit_llvm_only=True, backend="self",
-                   libpython_mode="off", ir_scaffold_mode="on", target_triple=target)
+                   ir_scaffold_mode="on", target_triple=target)
     text = output.read_text()
     constructor = _body(text, "user_c_context_owner_TranslationUnit___init__")
     assert "@user_pcc_ir_ir_scaffold_Module___init__(" in constructor

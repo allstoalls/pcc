@@ -1,23 +1,24 @@
-"""Baseline regression tests for the stage1 closure probe.
+"""Strict self-compile gates for the stage1 closure.
 
-This is the gate that protects ongoing closed-world (Path A) work from
-regressing. It does NOT block reductions — it only blocks growth.
+pcc must compile itself with nothing left to CPython. There is no recorded
+baseline to stay under: every gate here requires exactly zero.
 
-What's tested:
-- The stage1 tight closure compiles and produces IR (no codegen
-  regressions in the frontend's own self-compile path).
-- The total ``py_cpy_*`` fallback count does not exceed the captured
-  baseline (with a small ratchet allowed for noise).
-- Per-module fallback counts do not regress past the captured numbers.
+What's tested, in both IR scaffold modes:
+- The whole closure (every module of the stage1 source discovery) compiles
+  as one program, and its IR holds no ``py_cpy_*`` call and no function
+  compiled to its fail-closed no-libpython stub.
+- Every closure module, compiled alone with the whole closure as its
+  closed-world context (as the self-compile sees it), compiles and holds
+  no ``py_cpy_*`` call and no stub.
+- Every closure module also compiles alone without that context. Its
+  fallbacks are not counted: without the other modules' types a dynamic
+  operation is the expected lowering, not a regression.
 
-When Path A migrates a file successfully, the baseline JSON should be
-re-captured (lower numbers); the ratchet is one-way (allow shrink,
-forbid growth).
+``tests/fallback_baseline.json`` states the same zero tolerance per mode;
+the gates do not read numbers from it.
 
 Run only this file:
-    pytest tests/test_fallback_baseline.py -v
-
-Closes Issue 9 (closure-probe baseline not in CI).
+    pytest tests/python/test_fallback_baseline.py -v
 """
 
 from __future__ import annotations
@@ -41,9 +42,6 @@ pytestmark = pytest.mark.xdist_group(name="fallback_baseline")
 _REPO_ROOT = Path(__file__).absolute().parents[2]
 _BASELINE_JSON = _REPO_ROOT / "tests" / "fallback_baseline.json"
 
-# Allow a small ratchet for noise. Anything beyond this fails the gate.
-# Path A's job is to push numbers DOWN; this just blocks creep upward.
-_RATCHET_PERCENT = 5.0
 _BRIDGE_CPY_SYMBOLS = frozenset(
     {
         "py_cpy_to_pcc_obj",
@@ -55,17 +53,6 @@ _BRIDGE_CPY_SYMBOLS = frozenset(
 def _load_baseline() -> dict:
     with open(_BASELINE_JSON, "r", encoding="utf-8") as f:
         return json.load(f)
-
-
-def _within_ratchet(actual: int, baseline: int) -> bool:
-    """Allow up to _RATCHET_PERCENT growth (rounded up) from baseline.
-
-    Equality (or shrinkage) always passes; growth past ratchet fails.
-    """
-    if actual <= baseline:
-        return True
-    cap = baseline + max(1, int(baseline * _RATCHET_PERCENT / 100.0))
-    return actual <= cap
 
 
 def _count_py_cpy_calls(ir_text: str) -> int:
@@ -105,50 +92,6 @@ def _split_py_cpy_calls(ir_text: str) -> dict[str, int]:
     }
 
 
-def _per_module_action_failures(
-    actual_by_module: dict[str, int],
-    expected_by_module: dict[str, int],
-    *,
-    contextual_modules: set[str],
-    label: str,
-) -> list[str]:
-    """Return semantic-action ratchet failures for standalone probes.
-
-    ``-1`` means that a module needs sibling/contextual exports and therefore
-    cannot be compiled as an isolated source file.  The separate
-    ``per_module_pass`` gate owns that diagnostic population.  Treating the
-    same sentinel as an action regression conflates unsupported standalone
-    shape with a newly emitted CPython operation.
-    """
-    failures: list[str] = []
-    for mod, expected in expected_by_module.items():
-        if mod in contextual_modules:
-            continue
-        actual = actual_by_module.get(mod)
-        if actual is None:
-            failures.append(f"{mod}: missing from current run")
-            continue
-        if actual == -1:
-            continue
-        if not _within_ratchet(actual, expected):
-            failures.append(
-                f"{mod}: {actual} vs {label}baseline {expected} "
-                f"(+{_RATCHET_PERCENT}%)"
-            )
-
-    for mod, actual in actual_by_module.items():
-        if mod in contextual_modules or mod in expected_by_module:
-            continue
-        if actual == -1:
-            continue
-        if actual != 0:
-            failures.append(
-                f"{mod}: {actual} {label}fallbacks (baseline implicitly 0); "
-                f"a previously-clean {label}module regressed"
-            )
-    return failures
-
-
 def test_standalone_fallback_metric_counts_actions_not_ownership_plumbing():
     ir_text = "\n".join(
         (
@@ -170,37 +113,13 @@ def test_standalone_fallback_metric_rejects_unknown_bridge_symbols():
         _classify_py_cpy_calls("  call void @py_cpy_new_unreviewed_edge()")
 
 
-def test_standalone_action_ratchet_defers_codegen_failures_to_pass_count():
-    failures = _per_module_action_failures(
-        {"needs.context": -1, "clean": 0, "regressed": 2},
-        {"needs.context": 0, "clean": 0, "regressed": 0},
-        contextual_modules=set(),
-        label="",
-    )
-
-    assert failures == [
-        "regressed: 2 vs baseline 0 (+5.0%)",
-    ]
-
-
-def _contextual_policy_modules(module_names) -> set[str]:
-    from pcc.frontends.python.pipeline import contextual_per_module_modules
-
-    out: set[str] = set()
-    for mod in contextual_per_module_modules(module_names):
-        out.add(mod)
-    return out
-
-
 def _check_contextual_per_module(
     actual_by_module: dict[str, int],
-    expected_by_module: dict[str, int],
+    module_names,
     *,
-    contextual_modules: set[str],
     label: str,
-    enforce_ratchet: bool,
-    require_zero: bool,
 ) -> None:
+    """Every closure module compiled in context, with zero fallbacks."""
     from pcc.frontends.python.pipeline import (
         PROBE_POLICY_CONTEXTUAL_MIXIN,
         contextual_host_for_module,
@@ -208,7 +127,7 @@ def _check_contextual_per_module(
     )
 
     failures: list[str] = []
-    for mod in sorted(contextual_modules):
+    for mod in module_names:
         if (
             per_module_probe_policy(mod) == PROBE_POLICY_CONTEXTUAL_MIXIN
             and not contextual_host_for_module(mod)
@@ -217,65 +136,78 @@ def _check_contextual_per_module(
         actual = actual_by_module.get(mod)
         if actual is None:
             failures.append(f"{mod}: missing from contextual run")
-            continue
-        if actual == -1:
+        elif actual == -1:
             failures.append(f"{mod}: contextual codegen failed")
-            continue
-        if require_zero and actual != 0:
-            failures.append(f"{mod}: contextual fallback count {actual}; expected 0")
-    if not enforce_ratchet:
-        assert (
-            not failures
-        ), f"{label} contextual per-module fallback regressions:\n  " + "\n  ".join(
-            failures
-        )
-        return
-    for mod in sorted(contextual_modules):
-        if mod not in expected_by_module:
-            failures.append(f"{mod}: missing contextual baseline entry")
-    for mod in sorted(expected_by_module):
-        if mod not in contextual_modules:
-            failures.append(f"{mod}: stale contextual baseline entry")
-    for mod, expected in expected_by_module.items():
-        actual = actual_by_module.get(mod)
-        if actual is None:
-            continue
-        if actual == -1:
-            continue
-        if expected == 0:
-            if actual != 0:
-                failures.append(
-                    f"{mod}: contextual fallback count {actual}; expected 0"
-                )
-            continue
-        if not _within_ratchet(actual, expected):
+        elif actual != 0:
             failures.append(
-                f"{mod}: contextual fallback count {actual} vs "
-                f"baseline {expected} (+{_RATCHET_PERCENT}%)"
+                f"{mod}: {actual} py_cpy calls or no-libpython stubs; expected 0"
             )
-    assert (
-        not failures
-    ), f"{label} contextual per-module fallback regressions:\n  " + "\n  ".join(
-        failures
+    assert not failures, (
+        f"{label} contextual per-module compile:\n  " + "\n  ".join(failures)
     )
 
 
-def _contextual_per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
+# The closure is the full Stage1 source discovery (about 770 modules). The
+# standalone and contextual probes compile modules one at a time, so they run
+# in a spawn process pool; one module (or PCC_FALLBACK_PHASE_JOBS=1) stays in
+# this process. The multi-file phase is one compile with the pipeline's own
+# frontend workers. The contextual probe covers every closure module.
+_PHASE_JOBS_ENV = "PCC_FALLBACK_PHASE_JOBS"
+_DEFAULT_PHASE_JOBS = 8
+
+
+def _phase_jobs(work_items: int) -> int:
+    raw = os.environ.get(_PHASE_JOBS_ENV, "").strip()
+    if raw:
+        jobs = int(raw)
+        if jobs < 1:
+            raise ValueError(f"{_PHASE_JOBS_ENV} must be positive, got {raw!r}")
+    else:
+        jobs = min(_DEFAULT_PHASE_JOBS, os.cpu_count() or 1)
+    return max(1, min(jobs, work_items))
+
+
+def _spawn_pool(jobs: int):
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    # Workers inherit sys.path, so they import this module and pcc as we do.
+    return ProcessPoolExecutor(
+        max_workers=jobs, mp_context=multiprocessing.get_context("spawn")
+    )
+
+
+def _contextual_chunk_counts(srcs, mods, chunk, ir_scaffold_mode):
     from pcc.frontends.python.pipeline import (
         compile_contextual_per_module_fallback_counts,
     )
 
-    baseline = _load_baseline()
-    contextual_modules = _contextual_policy_modules(mods)
-    if not contextual_modules:
-        return {}
     return compile_contextual_per_module_fallback_counts(
         srcs,
         mods,
-        contextual_modules,
+        chunk,
         ir_scaffold_mode=ir_scaffold_mode,
-        strict_no_libpython=(ir_scaffold_mode == "on"),
     )
+
+
+def _contextual_per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
+    ordered = list(mods)
+    if not ordered:
+        return {}
+    jobs = _phase_jobs(len(ordered))
+    if jobs == 1:
+        return _contextual_chunk_counts(srcs, mods, ordered, ir_scaffold_mode)
+    # Each worker builds the closed-world context once for its share.
+    chunks = [ordered[index::jobs] for index in range(jobs)]
+    merged = {}
+    with _spawn_pool(jobs) as pool:
+        futures = [
+            pool.submit(_contextual_chunk_counts, srcs, mods, chunk, ir_scaffold_mode)
+            for chunk in chunks
+        ]
+        for future in futures:
+            merged.update(future.result())
+    return {mod: merged[mod] for mod in ordered if mod in merged}
 
 
 def test_pipeline_and_codegen_host_contract_do_not_drift():
@@ -382,7 +314,6 @@ def test_self_backend_native_data_plane_closed_world_fallback_zero():
         mods,
         targets,
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
     )
 
     assert counts == {module_name: 0 for module_name in targets}
@@ -402,7 +333,7 @@ def test_native_object_encoding_closed_world_fallback_zero(tmp_path):
     }
     assert targets <= set(mods)
     counts = compile_contextual_per_module_fallback_counts(
-        srcs, mods, targets, ir_scaffold_mode="on", strict_no_libpython=True,
+        srcs, mods, targets, ir_scaffold_mode="on",
         emit_ir_dir=str(tmp_path),
     )
     assert counts == {name: 0 for name in targets}
@@ -421,7 +352,7 @@ def test_pipeline_feature_surfaces_remain_native_in_real_context(tmp_path):
     }
     srcs, mods = _tightened_closure(str(_REPO_ROOT / "pcc" / "__main__.py"))
     counts = compile_contextual_per_module_fallback_counts(
-        srcs, mods, set(owners), ir_scaffold_mode="on", strict_no_libpython=True,
+        srcs, mods, set(owners), ir_scaffold_mode="on",
         emit_ir_dir=str(tmp_path),
     )
     assert counts == {name: 0 for name in owners}
@@ -614,7 +545,6 @@ def test_pipeline_contextual_cross_module_exports_stay_clean():
         mods,
         {target},
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
     )
 
     assert counts[target] == 0
@@ -657,7 +587,6 @@ def test_pipeline_subprocess_run_kwargs_resolve_without_cpython_bridge():
     # Match the strict_no_libpython=True contextual closure immediately
     # above. Compatibility mode correctly permits a CPython provider for
     # computed capture_output; that is not this native canary's pipeline.
-    gen._strict_no_libpython = True
     ir_text = str(gen.generate(typed))
 
     assert "@py_subprocess_run(" in ir_text
@@ -672,7 +601,8 @@ def test_capi_export_anchor_nm_fallback_keeps_native_stdout_contract(
     """The nm fallback must capture output without ``CompletedProcess``."""
     from pcc.frontends.python import pipeline
 
-    archive = tmp_path / "libpy_runtime_pcc_py_libpython.a"
+    # Not a pcc runtime archive: no verified inventory, so the nm scan runs.
+    archive = tmp_path / "libforeign_capi.a"
     observed = {}
 
     def fake_check_output(command, **kwargs):
@@ -727,7 +657,6 @@ def test_cli_bootstrap_package_schema_static_imports_stay_native():
         ir_scaffold_mode="on",
     )
     # The bootstrap CLI is compiled with libpython disabled.
-    codegen._strict_no_libpython = True
     ir_text = str(codegen.generate(typed))
     assert _count_py_cpy_calls(ir_text) == 0
 
@@ -767,7 +696,7 @@ def test_layer1_constants_cross_module_static_imports_stay_native():
     ``layer1.py`` intentionally keeps the literal policy tables in
     ``layer1_constants.py`` and re-exports them as class-local attributes on
     ``L1CodeGen``. Raw single-module codegen must still see those imports as
-    native module-global slots; otherwise the split silently reintroduces
+    native module bindings; otherwise the split silently reintroduces
     ``py_cpy_import`` / ``py_cpy_getattr`` for static tables.
     """
     from pcc.frontends.python.py_lift import parse_and_lift
@@ -795,32 +724,134 @@ def test_layer1_constants_cross_module_static_imports_stay_native():
         if "layer1_constants" in line and "@py_cpy_" in line
     ]
     assert layer1_constant_fallbacks == []
-    # Follow the expected imported literal into the live class namespace.
-    # A declaration of the retired fast-slot alone does not publish its value.
+    provider_name = "pcc.frontends.python.codegen.layer1_constants"
+    consumer_name = "pcc.frontends.python.codegen.layer1"
+    provider = src.with_name("layer1_constants.py")
+    provider_typed = infer_module(parse_and_lift(
+        provider.read_text(encoding="utf-8"), str(provider), provider_name,
+    ))
+    provider_ir = str(L1CodeGen(
+        provider_typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on",
+    ).generate(provider_typed))
     from pcc.frontends.python.codegen.layer1_constants import IR_RUNTIME_COMPAT_MODULE
 
-    encoded = "".join(chr(92) + format(byte, "02X")
-                      for byte in IR_RUNTIME_COMPAT_MODULE.encode() + bytes((0,)))
-    literals = {
-        line.split(" =", 1)[0]
-        for line in ir_text.splitlines()
-        if line.startswith("@.pystr.obj.") and 'c"' + encoded + '"' in line
-    }
-    names = re.findall(
-        r"(?m)^  (%[^ ]+) = getelementptr[^\n]*"
-        r"@\.class_name\._IR_RUNTIME_COMPAT_MODULE\.\d+,", ir_text,
+    def encoded(value):
+        return "".join(chr(92) + format(byte, "02X")
+                       for byte in value.encode() + bytes((0,)))
+
+    def strings(ir, value, prefix=""):
+        return {
+            line.split(" =", 1)[0]
+            for line in ir.splitlines()
+            if line.startswith("@" + prefix) and 'c"' + encoded(value) + '"' in line
+        }
+
+    def main(ir):
+        return re.search(r"(?ms)^define i32 @main\([^\n]*\) \{\n(.*?)^\}", ir).group(1)
+
+    def alternatives(values):
+        assert values
+        return "(?:" + "|".join(map(re.escape, sorted(values))) + ")"
+
+    provider_main = main(provider_ir)
+    key = "IR_RUNTIME_COMPAT_MODULE"
+    provider_root = "@.modvar." + provider_name.replace(".", "_") + "." + key
+    consumer_root = "@.modvar." + consumer_name.replace(".", "_") + "." + key
+    # Prove the literal is actually published by the native provider, not
+    # merely present in its IR as a declaration or unrelated constant.
+    literal = alternatives(strings(provider_ir, IR_RUNTIME_COMPAT_MODULE, ".pystr.obj."))
+    provider_module = alternatives(strings(provider_ir, provider_name))
+    provider_key = alternatives(strings(provider_ir, key))
+    provider_publish = (
+        r"@pcc_gc_frame_enter\(ptr [^,\n]+, ptr " + re.escape(provider_root) + r"\).*?"
+        r"@pcc_gc_store_root\(ptr " + re.escape(provider_root) + r", ptr (?P<literal>"
+        + literal + r")\).*?"
+        r"@py_module_attr_set\(ptr " + provider_module
+        + r", ptr getelementptr[^\n]*" + provider_key + r",[^\n]*\), ptr (?P=literal)\)"
     )
-    published = False
-    for literal in literals:
-        slots = re.findall(r"store ptr " + re.escape(literal) + r", ptr (%[^,\n]+)", ir_text)
-        for slot in slots:
-            values = re.findall(r"(?m)^  (%[^ ]+) = load ptr, ptr " + re.escape(slot) + r"$", ir_text)
-            for name in names:
-                for value in values:
-                    if re.search(r"@py_class_setattr_raw\(ptr [^,]+, ptr " + re.escape(name)
-                                 + r", ptr " + re.escape(value) + r"\)", ir_text):
-                        published = True
+    assert re.search(provider_publish, provider_main, re.S), "provider did not publish the literal"
+
+    # Follow a live native import and its registered operand roots into the
+    # authoritative consumer module table, then into L1CodeGen's class body.
+    # The old standalone literal-in-consumer expectation incorrectly rejected
+    # this native dynamic namespace route.
+    consumer_main = main(ir_text)
+    provider_names = alternatives(strings(ir_text, provider_name))
+    consumer_names = alternatives(strings(ir_text, consumer_name))
+    consumer_keys = alternatives(strings(ir_text, key))
+    class_keys = alternatives(strings(ir_text, "_" + key))
+    class_names = alternatives(strings(ir_text, "L1CodeGen", ".class_name."))
+    ssa = r"%[^,\s()]+"
+    def capture(name):
+        return "(?P<" + name + ">" + ssa + ")"
+    def ref(name):
+        return "(?P=" + name + ")"
+    def enter(slot):
+        # The local frame entry may carry its frame map (_mapped).
+        return r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr [^,\n]+, ptr " + capture(slot) + r"\)"
+    def call(result, name, args):
+        return capture(result) + r" = call [^\n]*@" + name + r"\(" + args + r"\)"
+    def store(value, slot):
+        return r"store ptr " + ref(value) + ", ptr " + ref(slot) + r"\n"
+    def load(value, slot):
+        return capture(value) + r" = load ptr, ptr " + ref(slot) + r"\n"
+    def gep(value, names):
+        return capture(value) + r" = getelementptr[^\n]*ptr " + names + r",[^\n]*\n"
+
+    import_pattern = ".*?".join((
+        gep("provider_name", provider_names),
+        enter("module_slot"),
+        call("module", "py_compiled_module_import_by_name", "ptr " + ref("provider_name")),
+        store("module", "module_slot"),
+        enter("member_slot"),
+        load("current_module", "module_slot"),
+        call("member", "py_obj_getattr", "ptr " + ref("current_module")
+             + r", ptr getelementptr[^\n]*" + consumer_keys + r",[^\n]*\)"),
+        store("member", "member_slot"),
+        load("current_member", "member_slot"),
+        r"@pcc_gc_store_root\(ptr " + re.escape(consumer_root) + ", ptr " + ref("current_member") + r"\)",
+        r"@py_module_attr_set\(ptr " + consumer_names + r", ptr getelementptr[^\n]*"
+        + consumer_keys + r",[^\n]*\), ptr " + ref("current_member") + r"\)",
+    ))
+    imported = re.search(import_pattern, consumer_main, re.S)
+    assert imported, "native import did not publish the provider member"
+
+    class_pattern = ".*?".join((
+        gep("class_name", class_names),
+        call("class_object", "py_class_new", "ptr " + ref("class_name") + r",[^\n]*"),
+        r"@pcc_gc_store_root\(ptr " + capture("class_slot") + ", ptr " + ref("class_object") + r"\)",
+        r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr [^,\n]+, ptr " + ref("class_slot") + r"\)",
+        enter("value_slot"),
+        gep("consumer_name", consumer_names),
+        call("current_value", "py_module_attr_get(?:_site)?",
+             r"(?:ptr @[^,\n]+, )?ptr " + ref("consumer_name") + ", ptr " + consumer_keys),
+        store("current_value", "value_slot"),
+        gep("class_key", class_keys),
+        load("class_receiver", "class_slot"),
+        load("class_value", "value_slot"),
+        r"@py_class_setattr_raw\(ptr " + ref("class_receiver") + ", ptr " + ref("class_key")
+        + ", ptr " + ref("class_value") + r"\)",
+    ))
+    published = re.search(class_pattern, consumer_main[imported.end():], re.S)
     assert published, "imported native constant did not reach the class namespace"
+
+    # Negative witnesses: unrelated provider/key/root/value cannot satisfy the
+    # same native data-flow assertions just by leaving declarations intact.
+    assert not re.search(provider_publish, provider_main.replace(
+        "ptr " + provider_root + ", ptr ", "ptr @unrelated.root, ptr ",
+    ), re.S)
+    assert not re.search(import_pattern, consumer_main.replace(
+        "ptr " + imported["provider_name"] + ")", "ptr null)",
+    ), re.S)
+    assert not re.search(import_pattern, consumer_main.replace(
+        "ptr " + imported["current_member"] + ")", "ptr null)",
+    ), re.S)
+    assert not re.search(class_pattern, consumer_main[imported.end():].replace(
+        "ptr " + published["class_value"] + ")", "ptr null)",
+    ), re.S)
+    assert not re.search(class_pattern, consumer_main[imported.end():].replace(
+        "ptr " + published["class_key"] + ",", "ptr null,",
+    ), re.S)
 
 
 def test_native_module_constant_bindings_are_contextual_host_state():
@@ -838,48 +869,85 @@ def test_native_module_constant_bindings_are_contextual_host_state():
     assert hasattr(L1CodeGen, "_init_l1_state")
 
 
-def _per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
-    """Compile only the independent modules, preserving action classification."""
+def _standalone_module_counts(src, mod, ir_scaffold_mode):
+    """Codegen one module alone: (total, actions, plumbing), or None."""
     from pcc.frontends.python import type_infer as _type_infer
     from pcc.frontends.python.codegen import layer1 as _layer1
     from pcc.frontends.python.py_lift import parse_and_lift
+
+    try:
+        with open(src, "r", encoding="utf-8") as f:
+            source = f.read()
+        ast_mod = parse_and_lift(source, src, mod)
+        typed = _type_infer.infer_module(ast_mod)
+        cg = _layer1.L1CodeGen(
+            typed,
+            emit_cpy_main_exitcode=False,
+            ir_scaffold_mode=ir_scaffold_mode,
+        )
+        ir = cg.generate(typed)
+        classified = _classify_py_cpy_calls(str(ir))
+    except Exception:
+        return None
+    return classified["total"], classified["actions"], classified["plumbing"]
+
+
+def _per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
+    """Compile only the independent modules, preserving action classification."""
+    live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"
+    module_count = len(srcs)
+    jobs = _phase_jobs(module_count)
+    done = 0
+
+    def progress(mod):
+        nonlocal done
+        done += 1
+        if live_progress:
+            print(
+                f"[fallback:{ir_scaffold_mode}] per-module "
+                f"{done}/{module_count} {mod}",
+                flush=True,
+            )
+
+    counts = {}
+    if jobs == 1:
+        for src, mod in zip(srcs, mods):
+            counts[mod] = _standalone_module_counts(src, mod, ir_scaffold_mode)
+            progress(mod)
+    else:
+        from concurrent.futures import as_completed
+
+        # Largest sources first, so no big module starts last.
+        order = sorted(
+            range(module_count), key=lambda index: -os.path.getsize(srcs[index])
+        )
+        with _spawn_pool(jobs) as pool:
+            futures = {
+                pool.submit(
+                    _standalone_module_counts,
+                    srcs[index],
+                    mods[index],
+                    ir_scaffold_mode,
+                ): mods[index]
+                for index in order
+            }
+            for future in as_completed(futures):
+                counts[futures[future]] = future.result()
+                progress(futures[future])
 
     per_module: dict[str, int] = {}
     per_module_actions: dict[str, int] = {}
     per_module_plumbing: dict[str, int] = {}
     per_module_ok = 0
-    live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"
-    module_count = len(srcs)
-    module_index = 0
-    for src, mod in zip(srcs, mods):
-        module_index += 1
-        if live_progress:
-            print(
-                f"[fallback:{ir_scaffold_mode}] per-module "
-                f"{module_index}/{module_count} {mod}",
-                flush=True,
-            )
-        try:
-            with open(src, "r", encoding="utf-8") as f:
-                source = f.read()
-            ast_mod = parse_and_lift(source, src, mod)
-            typed = _type_infer.infer_module(ast_mod)
-            cg = _layer1.L1CodeGen(
-                typed,
-                emit_cpy_main_exitcode=False,
-                ir_scaffold_mode=ir_scaffold_mode,
-            )
-            ir = cg.generate(typed)
-            ir_text = str(ir)
-            classified = _classify_py_cpy_calls(ir_text)
-            per_module[mod] = classified["total"]
-            per_module_actions[mod] = classified["actions"]
-            per_module_plumbing[mod] = classified["plumbing"]
-            per_module_ok += 1
-        except Exception:
+    for mod in mods:
+        row = counts[mod]
+        if row is None:
             per_module[mod] = -1
             per_module_actions[mod] = -1
             per_module_plumbing[mod] = -1
+            continue
+        per_module[mod], per_module_actions[mod], per_module_plumbing[mod] = row
+        per_module_ok += 1
     if live_progress:
         print(f"[fallback:{ir_scaffold_mode}] per-module complete", flush=True)
     return {
@@ -928,7 +996,7 @@ def _multi_file_counts(srcs, mods, *, ir_scaffold_mode: str):
                 f"{module_count} modules",
                 flush=True,
             )
-        multi_ok, ir_text, _ = probe_mod._try_full_multi_compile(srcs, mods)
+        multi_ok, ir_text, multi_error = probe_mod._try_full_multi_compile(srcs, mods)
     finally:
         if saved is None:
             os.environ.pop("PCC_IR_SCAFFOLD", None)
@@ -938,15 +1006,20 @@ def _multi_file_counts(srcs, mods, *, ir_scaffold_mode: str):
             os.environ.pop("PCC_PYTHON_IR_PASSES", None)
         else:
             os.environ["PCC_PYTHON_IR_PASSES"] = saved_passes
-    split = (
-        _split_py_cpy_calls(ir_text)
-        if multi_ok
-        else {"total": None, "bridge": None, "non_bridge": None}
-    )
+    split = {"total": None, "bridge": None, "non_bridge": None}
+    if multi_ok:
+        from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
+
+        # A function that needed CPython compiles to its fail-closed stub
+        # rather than keeping its py_cpy_* calls: count both.
+        bridge = _split_py_cpy_calls(ir_text)["bridge"]
+        total = count_py_cpy_fallback_calls(ir_text)
+        split = {"total": total, "bridge": bridge, "non_bridge": total - bridge}
     if live_progress:
         print(f"[fallback:{ir_scaffold_mode}] multi-file complete", flush=True)
     return {
         "multi_ok": multi_ok,
+        "multi_error": multi_error,
         "total_fallbacks": split["total"],
         "bridge_calls": split["bridge"],
         "non_bridge_fallbacks": split["non_bridge"],
@@ -966,7 +1039,7 @@ class _ClosureCompileResults(dict):
     def __missing__(self, key):
         if key in ("per_module_ok", "per_module", "per_module_actions", "per_module_plumbing"):
             phase = _per_module_counts(self._srcs, self._mods, ir_scaffold_mode=self._mode)
-        elif key in ("multi_ok", "total_fallbacks", "bridge_calls", "non_bridge_fallbacks", "ir_lines"):
+        elif key in ("multi_ok", "multi_error", "total_fallbacks", "bridge_calls", "non_bridge_fallbacks", "ir_lines"):
             phase = _multi_file_counts(self._srcs, self._mods, ir_scaffold_mode=self._mode)
         elif key == "contextual_per_module":
             live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"
@@ -984,104 +1057,99 @@ class _ClosureCompileResults(dict):
         return self[key]
 
 
+_CLOSURE_SOURCES = None
+
+
+def _closure_sources():
+    """Discover the closure once; the OFF and ON fixtures share it."""
+    global _CLOSURE_SOURCES
+    sys.path.insert(0, str(_REPO_ROOT))
+    sys.path.insert(0, str(_REPO_ROOT / "scripts"))
+    if _CLOSURE_SOURCES is None:
+        probe_mod = _load_closure_probe()
+        entry = str(_REPO_ROOT / "pcc" / "__main__.py")
+        srcs, mods = probe_mod._tightened_closure(entry)
+        _CLOSURE_SOURCES = (tuple(srcs), tuple(mods))
+    return list(_CLOSURE_SOURCES[0]), list(_CLOSURE_SOURCES[1])
+
+
 @pytest.fixture(scope="module")
 def closure_compile():
     """Cache independently requested tight-closure phases in OFF mode."""
-    sys.path.insert(0, str(_REPO_ROOT))
-    sys.path.insert(0, str(_REPO_ROOT / "scripts"))
-    probe_mod = _load_closure_probe()
-
-    entry = str(_REPO_ROOT / "pcc" / "__main__.py")
-    srcs, mods = probe_mod._tightened_closure(entry)
-
+    srcs, mods = _closure_sources()
     return _ClosureCompileResults(srcs, mods, ir_scaffold_mode="off")
 
 
 @pytest.fixture(scope="module")
 def closure_compile_on():
     """Same as ``closure_compile`` but with ir_scaffold_mode='on'."""
-    sys.path.insert(0, str(_REPO_ROOT))
-    sys.path.insert(0, str(_REPO_ROOT / "scripts"))
-    probe_mod = _load_closure_probe()
-
-    entry = str(_REPO_ROOT / "pcc" / "__main__.py")
-    srcs, mods = probe_mod._tightened_closure(entry)
-
+    srcs, mods = _closure_sources()
     return _ClosureCompileResults(srcs, mods, ir_scaffold_mode="on")
 
 
-def test_closure_per_module_codegen_passes(closure_compile):
-    """Every module in the tight closure must still independently
-    codegen. A regression here means we broke the frontend's
-    self-compile path — fix immediately."""
-    baseline = _load_baseline()
-    expected = baseline["closure"]["per_module_pass"]
-    assert closure_compile["per_module_ok"] >= expected, (
-        f"per-module codegen regressed: "
-        f"{closure_compile['per_module_ok']}/{closure_compile['files']} "
-        f"vs baseline {expected}"
+def _assert_every_module_compiles_standalone(results, label):
+    failed = sorted(mod for mod, count in results["per_module"].items() if count == -1)
+    assert results["per_module_ok"] == results["files"] and not failed, (
+        f"{label} standalone codegen failed for "
+        f"{results['files'] - results['per_module_ok']}/{results['files']} "
+        f"modules:\n  " + "\n  ".join(failed)
     )
+
+
+def test_closure_per_module_codegen_passes(closure_compile):
+    """Every module in the closure must compile alone, without the other
+    modules as context. Its fallbacks are not counted; a failure here is a
+    frontend gap in the self-compile path -- fix immediately."""
+    _assert_every_module_compiles_standalone(closure_compile, "OFF-mode")
+
+
+def test_on_mode_closure_per_module_codegen_passes(closure_compile_on):
+    _assert_every_module_compiles_standalone(closure_compile_on, "ON-mode")
 
 
 def test_closure_multi_file_compile_succeeds(closure_compile):
     """The closure must still combine into one IR module."""
     assert closure_compile[
         "multi_ok"
-    ], "multi-file compile regressed; closure no longer assembles"
+    ], ("multi-file compile regressed; closure no longer assembles\n"
+        + closure_compile["multi_error"])
 
 
-def test_total_fallbacks_under_ratchet(closure_compile):
-    """Aggregate ``py_cpy_*`` count must not exceed baseline + ratchet.
-
-    This is the headline metric Path A drives toward zero.
-    """
-    baseline = _load_baseline()
-    expected = baseline["totals"]["fallbacks_total"]
+def test_closure_compiles_with_zero_fallbacks(closure_compile):
+    """The self-compile leaves nothing to CPython: no ``py_cpy_*`` call and
+    no function compiled to its no-libpython stub."""
     actual = closure_compile["total_fallbacks"]
     assert actual is not None, "no IR produced; cannot count fallbacks"
-    assert _within_ratchet(actual, expected), (
-        f"fallback total grew past ratchet: "
-        f"{actual} vs baseline {expected} (+{_RATCHET_PERCENT}%); "
-        f"if this is intentional reduction, recapture baseline JSON"
+    assert actual == 0, (
+        f"the closure compiled with {actual} py_cpy calls or no-libpython "
+        f"stubs; expected 0"
     )
 
 
-def test_per_module_fallbacks_under_ratchet(closure_compile):
-    """No module's semantic fallback actions grow past the ratchet.
-
-    Ownership/conversion plumbing remains visible in ``closure_compile`` but
-    is not a dynamic Python idiom.  The strict multi-file tests below still
-    require every action and plumbing call together to remain exactly zero.
-    """
-    baseline = _load_baseline()
-    baseline_per_module = baseline["per_module_actions"]
-    contextual_modules = _contextual_policy_modules(
-        closure_compile["per_module"].keys()
-    )
-
-    failures = _per_module_action_failures(
-        closure_compile["per_module_actions"],
-        baseline_per_module,
-        contextual_modules=contextual_modules,
-        label="",
-    )
-
-    assert not failures, "per-module fallback regressions:\n  " + "\n  ".join(failures)
-
-
-def test_contextual_per_module_fallbacks_under_ratchet(closure_compile):
-    baseline = _load_baseline()
-    contextual_modules = _contextual_policy_modules(
-        closure_compile["module_names"]
-    )
+def test_every_module_compiles_in_context_with_zero_fallbacks(closure_compile):
     _check_contextual_per_module(
         closure_compile["contextual_per_module"],
-        baseline.get("contextual_per_module", {}),
-        contextual_modules=contextual_modules,
+        closure_compile["module_names"],
         label="OFF-mode",
-        enforce_ratchet=False,
-        require_zero=False,
     )
+
+
+def test_fallback_gate_file_states_zero_tolerance():
+    """The gate file records the requirement, never a tolerance to
+    re-record: every count is 0 and no module has an entry."""
+    gate = _load_baseline()
+
+    def numbers(value):
+        if isinstance(value, dict):
+            for item in value.values():
+                yield from numbers(item)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            yield value
+
+    for key in ("totals", "on_mode_totals"):
+        assert gate[key] and set(numbers(gate[key])) == {0}, (key, gate[key])
+    for key in ("per_module", "contextual_per_module", "on_mode_contextual_per_module"):
+        assert gate[key] == {}, key
 
 
 def test_contextual_for_target_domain_join_cleanup_names_compile():
@@ -1121,14 +1189,12 @@ def test_contextual_for_target_domain_join_cleanup_names_compile():
         mods,
         targets,
         ir_scaffold_mode="off",
-        strict_no_libpython=False,
     )
     on_counts = compile_contextual_per_module_fallback_counts(
         srcs,
         mods,
         targets,
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
     )
 
     assert set(off_counts) == targets
@@ -1163,7 +1229,6 @@ def test_contextual_valueclass_arity_projection_remains_native():
         mods,
         targets,
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
     )
 
     assert counts == {module_name: 0 for module_name in targets}
@@ -1207,91 +1272,49 @@ def test_contextual_frontend_type_tag_aliases_remain_native():
         mods,
         targets,
         ir_scaffold_mode="on",
-        strict_no_libpython=True,
     )
 
     assert counts == {module_name: 0 for module_name in targets}
 
 
-# ---- ON-mode ratchets (closed-world Path A) ---------------------------
+# ---- ON-mode gates -----------------------------------------------------
 #
-# These mirror the OFF ratchets above but for ir_scaffold_mode='on'. ON
-# is the path Issue 1 pushes toward zero; the baseline locks our
-# accumulated wins so future codegen / runtime work can't quietly undo
-# them. Per-module entries not in the baseline must stay 0 (same shape
-# as the OFF gate).
+# These mirror the OFF gates above for ir_scaffold_mode='on'.
 
 
-def test_on_mode_total_fallbacks_under_ratchet(closure_compile_on):
-    baseline = _load_baseline()
-    expected = baseline["on_mode_totals"]["fallbacks_total_multi"]
+def test_on_mode_closure_compiles_with_zero_fallbacks(closure_compile_on):
     actual = closure_compile_on["total_fallbacks"]
     assert actual is not None, "no IR produced; cannot count fallbacks"
-    assert _within_ratchet(actual, expected), (
-        f"ON-mode fallback total grew past ratchet: "
-        f"{actual} vs baseline {expected} (+{_RATCHET_PERCENT}%); "
-        f"if this is intentional reduction, recapture baseline JSON"
+    assert actual == 0, (
+        f"the ON-mode closure compiled with {actual} py_cpy calls or "
+        f"no-libpython stubs; expected 0"
     )
 
 
-def test_on_mode_bridge_calls_do_not_regress(closure_compile_on):
-    baseline = _load_baseline()
-    expected = baseline["on_mode_totals"]["bridge_calls_multi"]
+def test_on_mode_bridge_calls_are_zero(closure_compile_on):
     actual = closure_compile_on["bridge_calls"]
     assert actual is not None, "no IR produced; cannot count bridge calls"
-    assert actual <= expected, (
-        f"ON-mode CPython bridge calls regressed: {actual} > "
-        f"baseline {expected}. Bridge calls still require libpython, so "
-        f"reducing non-bridge py_cpy_* by adding more bridge calls is not "
-        f"Issue 1 progress."
+    assert actual == 0, (
+        f"ON-mode CPython bridge calls: {actual}. Bridge calls still require "
+        f"libpython, so trading other py_cpy_* calls for them is no progress."
     )
 
 
-def test_on_mode_non_bridge_fallbacks_do_not_regress(closure_compile_on):
-    baseline = _load_baseline()
-    expected = baseline["on_mode_totals"]["non_bridge_fallbacks_multi"]
+def test_on_mode_non_bridge_fallbacks_are_zero(closure_compile_on):
     actual = closure_compile_on["non_bridge_fallbacks"]
     assert actual is not None, "no IR produced; cannot count non-bridge fallbacks"
-    assert actual <= expected, (
-        f"ON-mode non-bridge py_cpy_* calls regressed: {actual} > "
-        f"baseline {expected}. This tracks the original dynamic CPython "
-        f"surface separately from temporary CPython->pcc bridge calls."
+    assert actual == 0, (
+        f"ON-mode dynamic CPython operations or stubs: {actual}; expected 0"
     )
 
 
-def test_on_mode_per_module_fallbacks_under_ratchet(closure_compile_on):
-    baseline = _load_baseline()
-    baseline_per_module = baseline["on_mode_per_module_actions"]
-    contextual_modules = _contextual_policy_modules(
-        closure_compile_on["per_module"].keys()
-    )
-
-    failures = _per_module_action_failures(
-        closure_compile_on["per_module_actions"],
-        baseline_per_module,
-        contextual_modules=contextual_modules,
-        label="ON ",
-    )
-
-    assert not failures, "ON-mode per-module fallback regressions:\n  " + "\n  ".join(
-        failures
-    )
-
-
-def test_on_mode_contextual_per_module_fallbacks_under_ratchet(
+def test_on_mode_every_module_compiles_in_context_with_zero_fallbacks(
     closure_compile_on,
 ):
-    baseline = _load_baseline()
-    contextual_modules = _contextual_policy_modules(
-        closure_compile_on["module_names"]
-    )
     _check_contextual_per_module(
         closure_compile_on["contextual_per_module"],
-        baseline.get("on_mode_contextual_per_module", {}),
-        contextual_modules=contextual_modules,
+        closure_compile_on["module_names"],
         label="ON-mode",
-        enforce_ratchet=False,
-        require_zero=True,
     )
 
 
@@ -1345,8 +1368,9 @@ def test_on_mode_assignment_statement_contextual_fallback_zero():
     assert counts[target] == 0
 
 
-def test_marshal_raw_per_module_fallbacks_stay_under_ratchet():
-    """Keep the legacy scaffold-off marshal helper under its hard ratchet."""
+def test_marshal_raw_per_module_fallbacks_are_zero():
+    """The legacy scaffold-off marshal helper keeps no dynamic action even
+    compiled alone."""
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
@@ -1361,11 +1385,8 @@ def test_marshal_raw_per_module_fallbacks_stay_under_ratchet():
         ir_scaffold_mode="off",
     )
     actual = _classify_py_cpy_calls(str(codegen.generate(typed)))["actions"]
-    expected = _load_baseline()["per_module_actions"][target]
 
-    assert _within_ratchet(
-        actual, expected
-    ), f"{target}: {actual} vs baseline {expected} (+{_RATCHET_PERCENT}%)"
+    assert actual == 0, f"{target}: {actual} dynamic actions; expected 0"
 
 
 def test_on_mode_user_function_low_ir_helpers_contextual_fallback_zero(

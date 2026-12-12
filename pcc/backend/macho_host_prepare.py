@@ -351,6 +351,7 @@ def _read_descriptor(path, ledger):
         metadata, scratch = _pco_allocation_bounds(raw, ledger)
         ledger.check(ledger.immutable(len(raw)) + metadata + scratch, label="Mach-O PCO decode owners")
         packed = native.decode_packed_native_object(raw)
+        link._validate_weak_definition_object(packed)
         stack_functions, row_counts, target_counts = [], [], []
         for index, section in enumerate(packed.sections):
             rows = targets = 0
@@ -466,10 +467,20 @@ def _initialize_checked_compact_view_inner(view, sections, undefined, weak_undef
     row_counts = [_row_storage.row_count(index) for index in range(len(sections))] if staged else [len(data) // 12 for data in rows]
     section_rows = native._final_section_rows(source_sections, payloads, addrs, row_counts)
     symbol_rows = native._final_symbol_rows(source_sections, undefined_names, weak_names, addrs)
+    # With no local renames every in-range symbol resolves to its row name;
+    # resolve each once instead of once per relocation (out-of-range indices
+    # still take _relocation_symbol_name and its error). Charged as in the
+    # staged payload view.
+    ledger.check(
+        ledger.sequence(len(symbol_rows)), label="Mach-O compact symbol-name cache",
+    )
+    symbol_names = tuple(symbol["name"] for symbol in symbol_rows)
+    ledger.retained += ledger.rounded(sys.getsizeof(symbol_names))
 
     def logical(index):
         return link._iter_folded_relocation_rows(
             _raw_row_dicts(rows[index]), section_rows, symbol_rows, {},
+            symbol_names=symbol_names,
         )
 
     if staged:
@@ -481,7 +492,9 @@ def _initialize_checked_compact_view_inner(view, sections, undefined, weak_undef
                 raw = folded = None
                 try:
                     raw = _raw_row_dicts(data)
-                    folded = link._iter_folded_relocation_rows(raw, section_rows, symbol_rows, {})
+                    folded = link._iter_folded_relocation_rows(
+                        raw, section_rows, symbol_rows, {}, symbol_names=symbol_names,
+                    )
                     yield from folded
                 finally:
                     if folded is not None:
@@ -490,16 +503,47 @@ def _initialize_checked_compact_view_inner(view, sections, undefined, weak_undef
                         raw.close()
                     folded = raw = data = None
 
+    def logical_count(index):
+        # The counting fold resolves and rejects exactly what the eager fold
+        # does, without building a Relocation per row.
+        if staged:
+            with _row_storage.window(index, check=lambda: budget.check_peak(
+                    scratch, label="Mach-O compact row validation replay")) as data:
+                try:
+                    return _count_logical_staged_rows(data, section_rows, symbol_rows, symbol_names)
+                finally:
+                    # The window rejects aliases that outlive it.
+                    data = None
+        return _count_logical_staged_rows(rows[index], section_rows, symbol_rows, symbol_names)
+
+    def section_targets(index):
+        # (offset, width, target key) of every section-target row: the
+        # non-extern rows other than ADDEND (whose symbol field carries the
+        # addend). They never pair with an ADDEND or SUBTRACTOR, and the
+        # validation pass already folded every row.
+        addend = spec.ARM64_RELOC_ADDEND
+        if staged:
+            with _row_storage.window(index, check=lambda: budget.check_peak(
+                    scratch, label="Mach-O compact row validation replay")) as data:
+                try:
+                    found = [(address, length, symbol) for address, symbol, _pcrel, length, external, kind
+                             in native._FINAL_LINK_RELOCATION.iter_unpack(data) if not external and kind != addend]
+                finally:
+                    data = None
+        else:
+            found = [(address, length, symbol) for address, symbol, _pcrel, length, external, kind
+                     in native._FINAL_LINK_RELOCATION.iter_unpack(rows[index]) if not external and kind != addend]
+        for address, length, symbol in found:
+            target = section_rows[symbol - 1]
+            yield address, 1 << length, (target["segname_str"], target["sectname_str"])
+
     logical_counts = []
     previous = budget.retained_bytes
     if staged:
         budget.retained_bytes = previous + ledger.retained
     try:
         for index in range(len(source_sections)):
-            count = 0
-            for relocation in logical(index):
-                count += 1
-            logical_counts.append(count)
+            logical_counts.append(logical_count(index))
         if not staged:
             budget.retained_bytes = previous + ledger.retained
         try:
@@ -511,18 +555,15 @@ def _initialize_checked_compact_view_inner(view, sections, undefined, weak_undef
             if not staged:
                 budget.retained_bytes = previous
         for index in range(len(source_sections)):
-            for relocation in logical(index):
-                if relocation.section is not None:
-                    target_index = next(i for i, sec in enumerate(source_sections) if (sec.segname, sec.sectname) == relocation.section)
-                    width = 1 << relocation.length
-                    start = relocation.offset
-                    stored = int.from_bytes(payloads[index][start:start + width], "little")
-                    normalized = link._normalized_section_target_value(
-                        stored, None, addrs[target_index], source_sections[target_index].vm_size,
-                        width, target_index + 1,
-                    )
-                    if normalized != stored:
-                        raise native.NativeObjectError("compact section target is not object-relative")
+            for start, width, target_key in section_targets(index):
+                target_index = next(i for i, sec in enumerate(source_sections) if (sec.segname, sec.sectname) == target_key)
+                stored = int.from_bytes(payloads[index][start:start + width], "little")
+                normalized = link._normalized_section_target_value(
+                    stored, None, addrs[target_index], source_sections[target_index].vm_size,
+                    width, target_index + 1,
+                )
+                if normalized != stored:
+                    raise native.NativeObjectError("compact section target is not object-relative")
         view._source_sections = ()
         view._payloads = payloads
         view._section_index = {(section.segname, section.sectname): index for index, section in enumerate(source_sections, 1)}
@@ -1103,6 +1144,7 @@ def _archive_descriptor(raw, index, ledger):
     from .macho_exec import _validate_input_load_commands
 
     obj = link._coerce_link_object(raw, index)
+    link._validate_weak_definition_object(obj)
     _validate_input_load_commands([obj])
     if obj.header["filetype"] != spec.MH_OBJECT or obj.header["cputype"] != spec.CPU_TYPE_ARM64 or obj.header["cpusubtype"] != spec.CPU_SUBTYPE_ARM64_ALL:
         raise link.LinkError("archive input is not an arm64-all MH_OBJECT")
@@ -1180,11 +1222,31 @@ def _input_relocations(descriptor, packed, section_index, local_rename, base):
             descriptor.symbols, local_rename, offset_bias=base,
         )
         return
+    # Resolve each symbol name and section key once per section rather than
+    # once per relocation. In-range symbol indices never fail to resolve, so
+    # out-of-range ones alone keep the per-row resolver and its error, and
+    # section keys keep list indexing.
+    symbols = descriptor.symbols
+    names = [link._relocation_symbol_name(symbols, symbol_index, local_rename, context="packed native relocation")
+             for symbol_index in range(len(symbols))]
+    keys = [link._section_key(source_section) for source_section in descriptor.sections]
+    none_index = native._NONE_INDEX
+    symbol_count = len(names)
     for fields in packed.relocation_fields(section_index):
         offset, symbol, kind, pcrel, length, addend, target, minuend, target_offset = fields
-        section_key = None if target == native._NONE_INDEX else link._section_key(descriptor.sections[target - 1])
-        symbol_name = "" if symbol == native._NONE_INDEX else link._relocation_symbol_name(descriptor.symbols, symbol, local_rename, context="packed native relocation")
-        minuend_name = None if minuend == native._NONE_INDEX else link._relocation_symbol_name(descriptor.symbols, minuend, local_rename, context="packed native SUBTRACTOR minuend relocation")
+        section_key = None if target == none_index else keys[target - 1]
+        if symbol == none_index:
+            symbol_name = ""
+        elif 0 <= symbol < symbol_count:
+            symbol_name = names[symbol]
+        else:
+            symbol_name = link._relocation_symbol_name(symbols, symbol, local_rename, context="packed native relocation")
+        if minuend == none_index:
+            minuend_name = None
+        elif 0 <= minuend < symbol_count:
+            minuend_name = names[minuend]
+        else:
+            minuend_name = link._relocation_symbol_name(symbols, minuend, local_rename, context="packed native SUBTRACTOR minuend relocation")
         yield Relocation(offset + base, symbol_name, kind, bool(pcrel), length, addend,
                          section_key, minuend_name, None if target_offset == -1 else target_offset)
 
@@ -1266,7 +1328,8 @@ def _section_target_symbol_index(merged, ledger):
     result = {}
     for key, target in merged.items():
         for symbol in target.symbols:
-            result.setdefault((key, symbol.offset), symbol.name)
+            if not symbol.weak_definition:
+                result.setdefault((key, symbol.offset), symbol.name)
     # The completed table owns only its storage and one two-element key
     # tuple per distinct address. Its section keys, offsets and names are
     # borrowed from order/merged, which stay charged and live until it retires.
@@ -1332,7 +1395,10 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                 members = read_archive(raw)
             except (ArchiveError, spec.MachOFormatError) as exc:
                 raise link.LinkError(f"archive {archive_index} is outside the proven subset: {exc}") from exc
-            pulled, _pending = select_members(members, undefined - already_defined, already_defined=already_defined)
+            pulled, _pending = select_members(
+                members, undefined - already_defined, already_defined=already_defined,
+                runtime_main=True,
+            )
             for member in pulled:
                 descriptor = _archive_descriptor(member, len(descriptors), ledger)
                 descriptors.append(descriptor)
@@ -1367,13 +1433,61 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         # definitions need symbol-count mappings. Canonical rows are never
         # constructed here; final-index/address lookups start after the
         # provenance and duplicate/reference owners have actually retired.
-        symbol_metadata = 3 * ledger.mapping(symbol_count) + 5 * ledger.budget._set_bytes(symbol_count)
-        symbol_metadata += ledger.sequence(symbol_count) + symbol_count * 256
+        symbol_metadata = ledger.sequence(symbol_count) + symbol_count * 256
+        external_count = external_definitions_count = local_count = max_input_locals = 0
+        weak_count = strong_count = 0
         # Every occurrence can get a distinct collision suffix. Do not use
         # a distinct-name census to charge repeated source name ownership.
         for item in descriptors:
+            input_locals = 0
             for symbol in item.symbols:
                 symbol_metadata += ledger.rounded(_STRING + len(link._symbol_name(symbol)) + 64)
+                sym_type = link._symbol_type(symbol)
+                if sym_type & spec.N_EXT:
+                    external_count += 1
+                    if sym_type & spec.N_TYPE == spec.N_SECT:
+                        external_definitions_count += 1
+                elif sym_type & spec.N_TYPE == spec.N_SECT:
+                    input_locals += 1
+                if sym_type & spec.N_TYPE == spec.N_UNDF:
+                    if link._symbol_is_weak_reference(symbol):
+                        weak_count += 1
+                    else:
+                        strong_count += 1
+            local_count += input_locals
+            max_input_locals = max(max_input_locals, input_locals)
+        # Each mapping has a different insertion owner. Undefined occurrences
+        # enter the reference sets below, never the definition provenance,
+        # placed-definition map, or per-input local collision maps. Bound those
+        # maps by their exact occurrence classes, not the much larger complete
+        # symbol table. Duplicated definitions still count separately; no
+        # unique-name census or allocation of an extra measuring graph.
+        symbol_metadata += ledger.mapping(external_definitions_count)
+        symbol_metadata += ledger.mapping(external_definitions_count + local_count)
+        symbol_metadata += ledger.mapping(local_count)
+        # Include the fixed shard dictionaries/locks and both pointer arrays,
+        # plus independent empty per-input rename maps. Each shard can own
+        # at most the already charged total entry inventory across all shards.
+        shard_count = ShardedSymbolDefinitions._SHARD_COUNT
+        symbol_metadata += (shard_count - 1) * ledger.mapping(0)
+        symbol_metadata += 2 * ledger.sequence(shard_count) + shard_count * 128
+        symbol_metadata += max(0, len(descriptors) - 1) * ledger.mapping(0)
+        # Rename scratch retires before the placement reference sets exist.
+        # Reserve all source names plus at most one new collision name per
+        # local occurrence, used externals plus locals, and one-input duplicate
+        # detector. The per-input and final scratch owners explicitly retire.
+        # Placement can reference at most one resolved spelling per source
+        # symbol occurrence; each undefined occurrence enters one binding set.
+        # Both final unresolved outputs filter by membership, not temporary sets.
+        set_bytes = ledger.budget._set_bytes
+        rename_sets = 0
+        if local_count:
+            rename_sets = (set_bytes(symbol_count + local_count)
+                           + set_bytes(external_count + local_count)
+                           + set_bytes(max_input_locals))
+        placement_sets = (set_bytes(symbol_count)
+                          + set_bytes(weak_count) + set_bytes(strong_count))
+        symbol_metadata += max(rename_sets, placement_sets)
         plan_metadata = 6 * ledger.sequence(section_count) + ledger.integers(6 * section_count)
         plan_metadata += ledger.mapping(section_count) + 4096 * len(descriptors)
         plan_metadata += ledger.mapping(function_count) + ledger.sequence(function_count)
@@ -1383,9 +1497,20 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         for index, descriptor in enumerate(descriptors):
             for symbol_index, symbol in enumerate(descriptor.symbols):
                 if link._symbol_type(symbol) & spec.N_TYPE == spec.N_SECT and link._symbol_type(symbol) & spec.N_EXT:
-                    definitions.add(link._symbol_name(symbol), SymbolDefinition(index, symbol_index))
+                    definitions.add(link._symbol_name(symbol), SymbolDefinition(
+                        index, symbol_index, link._symbol_is_weak_definition(symbol),
+                    ))
         definitions.freeze()
-        local_renames = link._local_symbol_renames([item.symbols for item in descriptors])
+        # The occurrence census above uses the same non-external N_SECT
+        # predicate as _local_symbol_renames. With no local definitions, no
+        # collision or duplicate-local check can match; its result would be
+        # one independent empty mapping per input. Avoid both full name sets
+        # rather than just discounting their reservation. Symbol names/types
+        # were already visited, and the ordinary placement validation remains.
+        if local_count:
+            local_renames = link._local_symbol_renames([item.symbols for item in descriptors])
+        else:
+            local_renames = [{} for _item in descriptors]
         defined, referenced = {}, set()
         weak_references, strong_references = set(), set()
         stack_symbols = {}
@@ -1427,8 +1552,11 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                    for section, functions in zip(item.sections, item.stack_functions)) for item in descriptors):
             merged[_STACK_KEY] = link._MergedSection(_STACK_KEY[0], _STACK_KEY[1], spec.S_REGULAR, align_log2=3)
             order.append(_STACK_KEY)
-        unresolved = sorted(referenced - set(defined))
-        weak_unresolved = tuple(sorted(set(unresolved) & (weak_references - strong_references)))
+        unresolved = sorted(name for name in referenced if name not in defined)
+        # Already sorted, unique unresolved names. Retain no duplicate
+        # set/difference/intersection tables during weak binding selection.
+        weak_unresolved = tuple(name for name in unresolved
+                                if name in weak_references and name not in strong_references)
         appearance = {key: index for index, key in enumerate(order)}
         rank = {"__TEXT": 0, "__DATA_CONST": 1, "__DATA": 2}
         order.sort(key=lambda key: (rank.get(key[0], 3), bool(merged[key].zerofill_size and not merged[key].data_size), appearance[key]))

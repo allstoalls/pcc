@@ -1,7 +1,7 @@
 """pcc-Python owners for the no-libpython PyUnicode search/read surface.
 
 Replaces the PyUnicode_Count / PyUnicode_Find / PyUnicode_FindChar /
-PyUnicode_ReadChar block of py_capi_shim.c.  The UTF-8 decode helper
+PyUnicode_ReadChar block of the removed py_capi_shim.c.  The UTF-8 decode helper
 (_utf8_next_u4) is duplicated here — pcc-Python runtime modules cannot import
 each other's private helpers; each module compiles standalone.
 
@@ -22,7 +22,6 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
-    is_tagged_int,
     load_i32,
     load_i64,
     load_i8,
@@ -37,6 +36,10 @@ from pcc.unsafe import (
     strlen,
 )
 
+# A str subclass instance holds its exact str in a payload slot;
+# py_str_payload borrows that str (the str itself for an exact one), which
+# the calls below read.
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
@@ -50,15 +53,6 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 PyUnicode_Substring = extern("PyUnicode_Substring", (c_ptr, c_int64, c_int64), c_ptr)
 PyUnicode_GetLength = extern("PyUnicode_GetLength", (c_ptr,), c_int64)
-
-
-def _is_str(obj) -> int:
-    if ptr_is_null(obj) or is_tagged_int(obj):
-        return 0
-    tag: int = load_i32(obj, 8)
-    if tag == PY_TYPE_STR:
-        return 1
-    return 0
 
 
 def _type_error(message) -> None:
@@ -151,7 +145,9 @@ def _clamp_index(index: int, length: int) -> int:
 
 @c_abi_typed_export("PyUnicode_Count", "i64", ("ptr", "ptr", "i64", "i64"))
 def PyUnicode_Count(text, substr, start: int, end: int) -> int:
-    if _is_str(text) == 0 or _is_str(substr) == 0:
+    text = py_str_payload(text)
+    substr = py_str_payload(substr)
+    if ptr_is_null(text) or ptr_is_null(substr):
         _type_error(cstr("expected str"))
         return -1
     length = _ucs4_len(text)
@@ -174,7 +170,9 @@ def PyUnicode_Count(text, substr, start: int, end: int) -> int:
 
 @c_abi_typed_export("PyUnicode_Find", "i64", ("ptr", "ptr", "i64", "i64", "i32"))
 def PyUnicode_Find(text, substr, start: int, end: int, direction: int) -> int:
-    if _is_str(text) == 0 or _is_str(substr) == 0:
+    text = py_str_payload(text)
+    substr = py_str_payload(substr)
+    if ptr_is_null(text) or ptr_is_null(substr):
         _type_error(cstr("expected str"))
         return -2
     length = _ucs4_len(text)
@@ -199,7 +197,8 @@ def PyUnicode_Find(text, substr, start: int, end: int, direction: int) -> int:
 
 @c_abi_typed_export("PyUnicode_FindChar", "i64", ("ptr", "i32", "i64", "i64", "i32"))
 def PyUnicode_FindChar(text, ch: int, start: int, end: int, direction: int) -> int:
-    if _is_str(text) == 0:
+    text = py_str_payload(text)
+    if ptr_is_null(text):
         _type_error(cstr("expected str"))
         return -2
     if ch > 0x10FFFF:
@@ -237,7 +236,8 @@ def PyUnicode_FindChar(text, ch: int, start: int, end: int, direction: int) -> i
 
 @c_abi_typed_export("PyUnicode_ReadChar", "i64", ("ptr", "i64"))
 def PyUnicode_ReadChar(unicode_obj, index: int) -> int:
-    if _is_str(unicode_obj) == 0:
+    unicode_obj = py_str_payload(unicode_obj)
+    if ptr_is_null(unicode_obj):
         _type_error(cstr("expected str"))
         return -1
     if index < 0:

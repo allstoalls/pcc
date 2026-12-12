@@ -6,10 +6,15 @@ import re
 
 from . import BackendUnavailable
 from .self_backend_ir import GlobalDef, TypeDesc, _align_to
-from .self_backend_literals import fp_bitcast_initializer_bits, wide_int_quad_lines
+from .self_backend_literals import (
+    emit_byte_data,
+    fp_bitcast_initializer_bits,
+    wide_int_quad_lines,
+)
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .wide_float import encode_float_bits, float_bytes
 from .self_backend_parse import (
+    RAW_SYMBOL_PREFIX,
     decode_global_name,
     decode_value_token,
     decode_llvm_c_string,
@@ -84,6 +89,11 @@ _THREAD_LOCAL_PREFIX_RE = re.compile(r"\bthread_local(?:\([^()]*\))?")
 
 
 def asm_symbol(name: str, module_symbols: PreparedModuleSymbols) -> str:
+    if name.startswith(RAW_SYMBOL_PREFIX):
+        raw = name[len(RAW_SYMBOL_PREFIX):]
+        if not raw or name in module_symbols.internal_symbols:
+            raise BackendUnavailable("raw assembler symbol " + repr(raw) + " is only an external reference")
+        return raw
     if name in module_symbols.internal_symbols:
         return f"{module_symbols.internal_prefix}{name}"
     if (name in module_symbols.defined_symbols or name in module_symbols.thread_local_symbols) and name.lower() in _RESERVED_ASM_SYMBOLS:
@@ -133,6 +143,19 @@ def emit_scalar_initializer(
             )
         return [f"  .quad {int(init)}"]
     if ty.is_int:
+        if init.startswith("ptrtoint"):
+            # An address in an integer field: the C frontend writes it for a
+            # static union whose initialized member is a pointer.  Only a
+            # field as wide as a pointer can hold the relocation.
+            decoded = decode_value_token(init, type_context=module_symbols.type_context)
+            if ty.width != 64 or not decoded.startswith("ptrtointconst:"):
+                raise BackendUnavailable(
+                    "x86_64 self backend does not support this ptrtoint global "
+                    f"initializer for {global_name!r}: {init!r}"
+                )
+            return emit_scalar_initializer(
+                TypeDesc("ptr"), decoded.split(":", 1)[1], global_name, module_symbols
+            )
         if ty.width <= 8:
             return [f"  .byte {int(init)}"]
         if ty.width <= 16:
@@ -171,16 +194,6 @@ def emit_zero_fill(size: int) -> list[str]:
     if size <= 0:
         return []
     return [f"  .zero {size}"]
-
-
-def emit_byte_data(data: bytes) -> list[str]:
-    if not data:
-        return []
-    lines: list[str] = []
-    for start in range(0, len(data), 16):
-        chunk = ", ".join(str(byte) for byte in data[start : start + 16])
-        lines.append(f"  .byte {chunk}")
-    return lines
 
 
 def emit_typed_initializer(
@@ -224,6 +237,24 @@ def emit_typed_initializer(
             )
         lines: list[str] = []
         stride = _align_to(ty.elem.slot_size, ty.elem.align)
+        if ty.elem.is_ptr and len(items) >= 1024:
+            # Static descriptors often repeat the same typed pointer operand
+            # thousands of times. Reuse only successful renderings within
+            # this array's fixed type and symbol/layout context. Keep the
+            # memo bounded even for arrays containing only unique operands.
+            rendered_items: dict[str, list[str]] = {}
+            for item in items:
+                rendered = rendered_items.get(item)
+                if rendered is None:
+                    rendered = emit_typed_initializer(
+                        ty.elem, strip_typed_initializer(item, type_context=module_symbols.type_context),
+                        global_name, module_symbols,
+                    )
+                    if len(rendered_items) < 4096:
+                        rendered_items[item] = rendered
+                lines.extend(rendered)
+                lines.extend(emit_zero_fill(stride - ty.elem.slot_size))
+            return lines
         for item in items:
             lines.extend(emit_typed_initializer(ty.elem, strip_typed_initializer(item, type_context=module_symbols.type_context), global_name, module_symbols))
             lines.extend(emit_zero_fill(stride - ty.elem.slot_size))
@@ -365,7 +396,9 @@ def emit_globals(
     globals_: list[GlobalDef], module_symbols: PreparedModuleSymbols
 ) -> list[str]:
     lines: list[str] = []
+    from .definition_linkage import checked_external_odr_data
     for global_ in globals_:
+        weak_odr = checked_external_odr_data(global_, module_symbols.target_triple)
         if not global_.initializer:
             validate_x86_tls_global(global_)
             symbol = asm_symbol(global_.name, module_symbols)
@@ -397,17 +430,25 @@ def emit_globals(
                 else '.section .tdata,"awT",@progbits'
             )
         else:
+            # TLS and external_odr data reject their own attributes above.
+            if any(attribute.startswith("section") for attribute in global_.trailing_attributes):
+                raise BackendUnavailable(
+                    f"x86_64 self backend does not place a section attribute yet for {global_.name!r}"
+                )
             section = ".section .rodata" if global_.is_constant else ".data"
         lines.append(section)
         alignment = (
             global_.alignment or global_.type.align
             if global_.tls_model
-            else global_.type.align
+            # An explicit IR `align N` (C _Alignas, GNU aligned) may exceed the type's.
+            else max(global_.alignment or 0, global_.type.align)
         )
         lines.append(f".p2align {max(alignment.bit_length() - 1, 0)}")
         symbol = asm_symbol(global_.name, module_symbols)
         if not global_.is_internal:
             lines.append(f".globl {symbol}")
+        if weak_odr:
+            lines.append(f".weak {symbol}")
         lines.append(f".type {symbol}, @object")
         lines.append(f".size {symbol}, {global_.type.slot_size}")
         lines.append(f"{symbol}:")

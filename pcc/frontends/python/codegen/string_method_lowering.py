@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
 
 from pcc.frontends.python.py_ast import (
     Attr,
@@ -21,6 +22,9 @@ from pcc.frontends.python.py_ast import (
     StrType,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.text_method_contract import (
+    text_method_operands_proven,
+)
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -91,6 +95,20 @@ _BYTES_METHOD_NATIVE = frozenset(
         "replace",
     }
 )
+# ASCII predicates whose py_str_* helpers read str, bytes and bytearray
+# payloads alike; the bytes methods of these names are the same tests.
+_STRINGLIKE_PREDICATES = frozenset(
+    {
+        "isdigit",
+        "isalpha",
+        "isspace",
+        "isalnum",
+        "isupper",
+        "islower",
+        "isascii",
+        "istitle",
+    }
+)
 
 
 def _str_method_arg(host, e: Expr) -> ir.Value:
@@ -139,10 +157,8 @@ class StringMethodLoweringMixin:
         # overlapping alias clears the object's legacy Boolean pin flag.
         acquired_leases = list(leases)
         for root in roots[start:]:
-            acquired = self.builder.call(
-                self.runtime["pcc_gc_foreign_lease_acquire"],
-                [self._as_gc_ptr(root[0])], name=self._fresh("encode.lease.acquire"),
-            )
+            # One collector: an address lease is token 0 and its release answers 0.
+            acquired = ir.Constant(_I64, 0)
             failed = self.builder.icmp_signed("<", acquired, ir.Constant(_I64, 0))
             error = self.current_function.append_basic_block(self._fresh("encode.lease.error"))
             ready = self.current_function.append_basic_block(self._fresh("encode.lease.ready"))
@@ -171,23 +187,16 @@ class StringMethodLoweringMixin:
         self._cpy_operand_cleanup_block = cleanup
         return acquired_leases
 
-    def _encode_capture_result_root(self, result, roots, label):
-        result_root = self._extern_enter_root(result, True, label)
-        # Preserve the earliest caller pin lease if a runtime result aliases an
-        # operand; never let our temporary acquisitions become the prior state.
-        prior = result_root[2]
-        for root in reversed(roots):
-            alias = self.builder.icmp_unsigned(
-                "==", self._extern_load_root(result_root), self._extern_load_root(root)
-            )
-            prior = self.builder.select(alias, root[2], prior)
-        return (result_root[0], True, prior)
+    def _encode_capture_result_root(self, result, label):
+        # The one collector pins nothing, so an aliased result needs no prior
+        # pin state from its operands (item 2 (d)).
+        return self._extern_enter_root(result, True, label)
 
     def _emit_str_encode_call(self, expr: Call, recv: ir.Value):
         # Source-order evaluation and conversion are separate. Reloadable roots
-        # retain borrowed values and preserve pre-existing pin leases when an
-        # argument runs user code, mutates the receiver binding, or aliases an
-        # earlier argument. The shared root helper owns exactly one transfer.
+        # retain borrowed values when an argument runs user code, mutates the
+        # receiver binding, or aliases an earlier argument. The shared root
+        # helper owns exactly one transfer.
         receiver = self._extern_enter_root(
             recv, self._owned_release_needed(recv, expr.func.obj), "encode.receiver"
         )
@@ -198,9 +207,10 @@ class StringMethodLoweringMixin:
         for index, operand in enumerate(expr.args):
             operands.append(("encoding" if index == 0 else "errors", operand))
         operands.extend(expr.kwargs)
-        binding_error = ""
-        if len(expr.args) > 2:
-            binding_error = "encode() takes at most 2 positional arguments"
+        binding_error = clinic_keywords_error(
+            "encode", ("encoding", "errors"), (), 0, 0, len(expr.args),
+            [keyword for keyword, _operand in expr.kwargs],
+        )
         previous = self._current_try_err_block()
         previous_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -218,15 +228,9 @@ class StringMethodLoweringMixin:
                 )
                 roots.append(root)
                 if key == "encoding":
-                    if encoding_root is not None:
-                        binding_error = "encode() got multiple values for argument 'encoding'"
                     encoding_root = root
                 elif key == "errors":
-                    if errors_root is not None:
-                        binding_error = "encode() got multiple values for argument 'errors'"
                     errors_root = root
-                else:
-                    binding_error = "encode() got an unexpected keyword argument '" + key + "'"
             self._try_err_block = self._extern_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             if binding_error:
@@ -253,7 +257,7 @@ class StringMethodLoweringMixin:
                 name=self._fresh("str.encode"),
             )
             self._emit_post_call_err_check(expr.span)
-            result_root = self._encode_capture_result_root(result, roots, "encode.result")
+            result_root = self._encode_capture_result_root(result, "encode.result")
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = previous_cpy
@@ -352,34 +356,11 @@ class StringMethodLoweringMixin:
                 self.builder.position_at_end(generic_block)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                method = self._new_slot_call_root("decode.method")
-                branch_roots = list(roots) + [method]
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr("decode"),), span=expr.span,
-                )
-                current = self.builder.load(method, name=self._fresh("decode.callable"))
-                self._emit_attribute_error_if_null(current, "decode", expr.func.span)
                 positional, keywords = self._slot_call_split_operands(expr)
-                args = self._emit_slot_call_args_tuple(positional, "decode.args")
-                branch_roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "decode.kwargs", method)
-                branch_roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                status = self.builder.call(
-                    self.runtime["py_obj_call_slots"],
-                    [self._as_gc_ptr(method), self._as_gc_ptr(args), self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                    name=self._fresh("decode.invoke"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "decode method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
-                self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+                self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                    receiver, "decode", expr.func.span, positional, keywords, output,
+                    roots, target, "decode", expr.span,
+                ))
                 self.builder.branch(done_block)
                 self.builder.position_at_end(done_block)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -396,7 +377,6 @@ class StringMethodLoweringMixin:
     def _emit_bytes_decode_call(self, recv, receiver_expr, operands, span):
         if not self._owned_release_needed(recv, receiver_expr):
             recv = self._gc_retain(recv, name=self._fresh("decode.receiver.retain"))
-        self._gc_pin(recv)
         pinned = [(recv, True)]
         encoding = self._emit_str_literal("utf-8")
         errors = self._emit_str_literal("strict")
@@ -406,7 +386,6 @@ class StringMethodLoweringMixin:
             )
             if not self._owned_release_needed(value, operand):
                 value = self._gc_retain(value, name=self._fresh("decode.argument.retain"))
-            self._gc_pin(value)
             pinned.append((value, True))
             if key == "encoding":
                 encoding = value
@@ -426,11 +405,8 @@ class StringMethodLoweringMixin:
         finally:
             self._try_err_block = old_target
         self._note_owned_object_value(result)
-        self._gc_pin(result)
         for value, _owned in pinned:
-            self._gc_unpin(value)
             self._gc_release(value)
-        self._gc_unpin(result)
         return result
 
     def _emit_str_tailmatch_range(self, expr: Call, recv: ir.Value):
@@ -443,7 +419,6 @@ class StringMethodLoweringMixin:
             )
             if not self._owned_release_needed(value, arg):
                 value = self._gc_retain(value, name=self._fresh("str.tailmatch.retain"))
-            self._gc_pin(value)
             arguments.append(value)
             pinned.append((value, True))
         old_target = self._current_try_err_block()
@@ -474,7 +449,6 @@ class StringMethodLoweringMixin:
         finally:
             self._try_err_block = old_target
         for value in arguments:
-            self._gc_unpin(value)
             self._gc_release(value)
         return self.builder.icmp_signed("!=", result, ir.Constant(_I64, 0),
                                         name=self._fresh("str.tailmatch.bit"))
@@ -500,14 +474,24 @@ class StringMethodLoweringMixin:
             roots.append(separator)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            guard = None
+            if not binary and not isinstance(expr.func.obj.ty, StrType):
+                guard = self._slot_call_receiver_guard(
+                    separator, (PY_TYPE_STR,), label, expr.span,
+                )
             items = self._emit_slot_call_operand(expr.args[0], label + ".items")
-            roots.append(items)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (items,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call(
                 runtime_name, (separator, items), result_slot=output, span=expr.span,
             )
-            self._release_slot_call_roots((separator, items))
+            self._release_slot_call_roots((items,))
+            if guard is not None:
+                self._slot_call_receiver_generic_arm(
+                    expr, guard, separator, output, roots, target, label,
+                )
+                self._slot_call_note_published(output)
+            self._release_slot_call_roots((separator,))
             if sink is None:
                 return self._take_slot_call_root(output, source_expr=expr)
             return self.builder.load(output, name=self._fresh(label + ".current"))
@@ -525,17 +509,13 @@ class StringMethodLoweringMixin:
         owned argument is released.
         """
         items = _str_method_arg(self, arg_expr)
-        self._gc_pin(items)
         result = self.builder.call(
             self.runtime["py_str_join"],
             [recv, items],
             name=self._fresh(prefix + ".join"),
         )
         self._note_owned_object_value(result)
-        self._gc_pin(result)
-        self._gc_unpin(items)
         self._gc_release_if_owned(items, arg_expr)
-        self._gc_unpin(result)
         return result
 
     def _emit_native_bytes_join(self, recv: ir.Value, arg_expr: Expr, prefix: str):
@@ -546,19 +526,87 @@ class StringMethodLoweringMixin:
         overlap and a runtime tag split is not owned here.
         """
         items = _str_method_arg(self, arg_expr)
-        self._gc_pin(items)
         result = self.builder.call(
             self.runtime["py_bytes_join"],
             [recv, items],
             name=self._fresh(prefix + ".join"),
         )
         self._note_owned_object_value(result)
-        self._gc_pin(result)
-        self._gc_unpin(items)
         self._gc_release_if_owned(items, arg_expr)
-        self._gc_unpin(result)
         self._emit_post_call_err_check(getattr(arg_expr, "span", None))
         return result
+
+    def _native_dynamic_splitlines_operand(self, expr: Call):
+        """A single native keepends argument which actually needs evaluation."""
+        if expr.func.name != "splitlines" or self._has_unpacked_operands(expr.args, expr.kwargs):
+            return None
+        if len(expr.args) == 1 and not expr.kwargs:
+            operand = expr.args[0]
+        elif not expr.args and len(expr.kwargs) == 1 and expr.kwargs[0][0] == "keepends":
+            operand = expr.kwargs[0][1]
+        else:
+            return None
+        if (isinstance(operand, (BoolLit, IntLit))
+                or self._expr_looks_cpython(expr.func.obj)
+                or self._expr_looks_cpython(operand)):
+            return None
+        return operand
+
+    def _emit_owned_splitlines_keepends(self, expr: Call, operand):
+        """Capture receiver then argument once, and check its Python truth.
+
+        Truth conversion can run arbitrary user code or raise. Retain both
+        authoritative roots through conversion and the real splitlines call,
+        publish the result before cleanup, and keep the selecting exception
+        through error-path retirement. Constant/no-argument forms retain
+        their existing fast lowering.
+        """
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("str.splitlines.result")
+            roots.append(output)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(expr.func.obj, "str.splitlines.receiver")
+            roots.append(receiver)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            guard = None
+            if not isinstance(expr.func.obj.ty, StrType):
+                guard = self._slot_call_receiver_guard(
+                    receiver, (PY_TYPE_STR,), "str.splitlines", expr.span,
+                )
+            keepends = self._emit_slot_call_operand(operand, "str.splitlines.keepends")
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (keepends,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            truth = self._slot_call_runtime_call("py_obj_truthy", (keepends,), span=operand.span)
+            flag = self.builder.zext(
+                self.builder.icmp_signed("!=", truth, ir.Constant(_I64, 0)),
+                _I32, name=self._fresh("str.splitlines.flag"),
+            )
+            self._slot_call_runtime_call(
+                "py_str_splitlines_keepends", (receiver,), result_slot=output,
+                suffix_args=(flag,), span=expr.span,
+            )
+            self._release_slot_call_roots((keepends,))
+            if guard is not None:
+                self._slot_call_receiver_generic_arm(
+                    expr, guard, receiver, output, roots, target, "str.splitlines",
+                )
+                self._slot_call_note_published(output)
+            self._release_slot_call_roots(tuple(roots[1:] if sink is None else roots))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh("str.splitlines.output"))
+        return self._take_slot_call_root(output, source_expr=expr)
 
     def _extract_splitlines_keepends(self, expr: Call):
         """Return the ``keepends`` constant bool for a
@@ -571,7 +619,8 @@ class StringMethodLoweringMixin:
                 return bool(v.value)
             if isinstance(v, IntLit):
                 return bool(v.value)
-            # Non-constant — treat as True (preserves line endings) to be safe.
+            # Valid single native nonconstant arguments were handled by the
+            # owned evaluator before entering this legacy fallback.
             return True
         for key, v in expr.kwargs or ():
             if key == "keepends":
@@ -579,8 +628,8 @@ class StringMethodLoweringMixin:
                     return bool(v.value)
                 if isinstance(v, IntLit):
                     return bool(v.value)
-                # Non-constant keepends — treat as ``True`` to be
-                # safe; produced output preserves line endings.
+                # Valid single native nonconstant arguments use the owned
+                # evaluator before this legacy fallback.
                 return True
         return None
 
@@ -623,6 +672,11 @@ class StringMethodLoweringMixin:
                 byte_family = self.builder.or_(is_bytes, is_bytearray)
                 is_string = self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_STR))
                 is_native = self.builder.or_(byte_family, is_string)
+                if len(expr.args) == 2:
+                    # py_bytes_ljust/rjust do not validate a fill byte; the
+                    # bytes type's own member does (py_bytes_members).
+                    is_native = is_string
+                    byte_family = ir.Constant(ir.IntType(1), 0)
                 native_block = self.current_function.append_basic_block(self._fresh("padding.native"))
                 generic_block = self.current_function.append_basic_block(self._fresh("padding.generic"))
                 done_block = self.current_function.append_basic_block(self._fresh("padding.done"))
@@ -681,34 +735,11 @@ class StringMethodLoweringMixin:
                 self.builder.position_at_end(generic_block)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                method = self._new_slot_call_root("padding.method")
-                branch_roots = list(roots) + [method]
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-                )
-                current = self.builder.load(method, name=self._fresh("padding.callable"))
-                self._emit_attribute_error_if_null(current, attr.name, attr.span)
                 positional, keywords = self._slot_call_split_operands(expr)
-                args = self._emit_slot_call_args_tuple(positional, "padding.args")
-                branch_roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "padding.kwargs", method)
-                branch_roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                status = self.builder.call(
-                    self.runtime["py_obj_call_slots"],
-                    [self._as_gc_ptr(method), self._as_gc_ptr(args), self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                    name=self._fresh("padding.invoke"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "padding method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
-                self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+                self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                    receiver, attr.name, attr.span, positional, keywords, output,
+                    roots, target, "padding", expr.span,
+                ))
                 self.builder.branch(done_block)
                 self.builder.position_at_end(done_block)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -760,6 +791,12 @@ class StringMethodLoweringMixin:
                 is_bytearray = self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_BYTEARRAY))
                 byte_family = self.builder.or_(is_bytes, is_bytearray)
                 is_string = self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_STR))
+                # Each family's helper runs only for operands its contract
+                # proves; any other receiver binds its own member.
+                if not text_method_operands_proven(expr, "bytes"):
+                    byte_family = ir.Constant(_I1, 0)
+                if not text_method_operands_proven(expr, "str"):
+                    is_string = ir.Constant(_I1, 0)
                 is_native = self.builder.or_(byte_family, is_string)
                 native_block = self.current_function.append_basic_block(self._fresh("strip.native"))
                 generic_block = self.current_function.append_basic_block(self._fresh("strip.generic"))
@@ -835,34 +872,11 @@ class StringMethodLoweringMixin:
                 self.builder.position_at_end(generic_block)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                method = self._new_slot_call_root("strip.method")
-                branch_roots = list(roots) + [method]
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_obj_getattr", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(attr.name),), span=expr.span,
-                )
-                current = self.builder.load(method, name=self._fresh("strip.callable"))
-                self._emit_attribute_error_if_null(current, attr.name, attr.span)
                 positional, keywords = self._slot_call_split_operands(expr)
-                args = self._emit_slot_call_args_tuple(positional, "strip.args")
-                branch_roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "strip.kwargs", method)
-                branch_roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                status = self.builder.call(
-                    self.runtime["py_obj_call_slots"],
-                    [self._as_gc_ptr(method), self._as_gc_ptr(args), self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                    name=self._fresh("strip.invoke"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "strip method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
-                self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+                self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                    receiver, attr.name, attr.span, positional, keywords, output,
+                    roots, target, "strip", expr.span,
+                ))
                 self.builder.branch(done_block)
                 self.builder.position_at_end(done_block)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -924,7 +938,7 @@ class StringMethodLoweringMixin:
                 runtime_name += "_count"
                 scalar_index = 2
                 object_count = 2
-        elif name in ("partition", "rpartition", "removeprefix", "removesuffix"):
+        elif name in ("partition", "rpartition", "removeprefix", "removesuffix", "translate"):
             if len(expr.args) != 1:
                 return None
             runtime_name = "py_str_" + name
@@ -947,11 +961,17 @@ class StringMethodLoweringMixin:
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            guard = None
+            if not isinstance(attr.obj.ty, StrType):
+                guard = self._slot_call_receiver_guard(
+                    receiver, (PY_TYPE_STR,), "str.method", expr.span,
+                )
+            branch_roots = list(roots)
             arguments = [receiver]
             for index, argument in enumerate(expr.args):
                 operand = self._emit_slot_call_operand(argument, "str.method.argument")
-                roots.append(operand)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                branch_roots.append(operand)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 if index < object_count:
                     arguments.append(operand)
@@ -963,7 +983,7 @@ class StringMethodLoweringMixin:
                 # slot. Other arguments stay rooted while __index__ executes.
                 scalar = self.builder.call(
                     self.runtime["py_index_i64_checked_slots"],
-                    [self._as_gc_ptr(roots[-1])],
+                    [self._as_gc_ptr(branch_roots[-1])],
                     name=self._fresh("str.method.index"),
                 )
                 self._emit_post_call_err_check(expr.span)
@@ -972,6 +992,12 @@ class StringMethodLoweringMixin:
                 runtime_name, tuple(arguments), result_slot=output,
                 suffix_args=suffix, span=expr.span,
             )
+            self._release_slot_call_roots(tuple(branch_roots[len(roots):]))
+            if guard is not None:
+                self._slot_call_receiver_generic_arm(
+                    expr, guard, receiver, output, roots, target, "str.method",
+                )
+                self._slot_call_note_published(output)
             self._release_slot_call_roots(tuple(roots[1:] if sink is None else roots))
         finally:
             self._try_err_block = previous
@@ -980,11 +1006,19 @@ class StringMethodLoweringMixin:
             return self.builder.load(output, name=self._fresh("str.method.output"))
         return self._take_slot_call_root(output, source_expr=expr)
 
-    def _emit_str_method_with_receiver(self, expr: Call, recv: ir.Value, dynamic: bool):
+    def _emit_str_method_with_receiver(
+        self, expr: Call, recv: ir.Value, dynamic: bool, keep_receiver_on_decline=False,
+    ):
+        """Call the native str method on an evaluated receiver, consuming it.
+
+        Returns None for a call shape the native helpers do not take; no
+        argument has been evaluated then. With ``keep_receiver_on_decline``
+        the caller keeps the receiver's ownership for its own call."""
         if expr.func.name == "encode":
             return self._emit_str_encode_call(expr, recv)
         receiver_expr = expr.func.obj
         owned = self._owned_release_needed(recv, receiver_expr)
+        retained = False
         # Borrowed locals need an independent owner when a later argument can
         # run user code and replace the original binding.
         if not owned and any(
@@ -993,12 +1027,12 @@ class StringMethodLoweringMixin:
         ):
             recv = self._gc_retain(recv, name=self._fresh("str.receiver.retain"))
             owned = True
+            retained = True
         if not self._pcc_pointer_source_needs_pin(receiver_expr):
             owned = False
         old_pcc = self._current_try_err_block()
         old_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
         if owned:
-            self._gc_pin(recv)
             pcc_target = old_pcc if old_pcc is not None else self._ensure_fn_err_exit()
             cpy_target = old_cpy if old_cpy is not None else pcc_target
             pcc_cleanup = self._make_cpy_operand_cleanup_block(
@@ -1019,6 +1053,10 @@ class StringMethodLoweringMixin:
         finally:
             self._try_err_block = old_pcc
             self._cpy_operand_cleanup_block = old_cpy
+        if result is None and keep_receiver_on_decline:
+            if retained and owned:
+                self._gc_release(recv)
+            return None
         result_is_object = result is not None and isinstance(result.type, ir.PointerType)
         root = None
         if result_is_object:
@@ -1026,7 +1064,6 @@ class StringMethodLoweringMixin:
             if owned:
                 root = self._enter_container_temp_root(result, self._fresh("str.result"))
         if owned:
-            self._gc_unpin(recv)
             self._gc_release(recv)
         if root is not None:
             result = self.builder.call(
@@ -1044,10 +1081,10 @@ class StringMethodLoweringMixin:
     ) -> Optional[ir.Value]:
         """DynType receiver whose method name matches one of the
         pcc-native str helpers — dispatch through the same runtime
-        entries used by the StrType fast path. If the runtime value
-        isn't actually a str, the helper crashes cleanly, matching
-        Python's AttributeError behaviour in the spirit of 'no
-        libpython'."""
+        entries used by the StrType fast path when the receiver is a str
+        at run time. The name is no evidence of the type: a user class
+        defines ``encode`` or ``join`` too, so every other receiver calls
+        its own attribute."""
         attr = expr.func
         assert isinstance(attr, Attr)
         if attr.name not in _STR_METHOD_NATIVE:
@@ -1060,6 +1097,10 @@ class StringMethodLoweringMixin:
         if self._has_unpacked_operands(expr.args, expr.kwargs):
             # The helpers take fixed operands; the generic method call binds
             # an unpacked argument list (``module.join(*parts)``).
+            return None
+        if not text_method_operands_proven(expr, "str"):
+            # The helpers trust their operands. A call whose operands are not
+            # proven binds the receiver's own member, which validates them.
             return None
         if isinstance(attr.obj.ty, (BytesType, ByteArrayType)):
             # A statically bytes/bytearray receiver must NOT be forced onto the
@@ -1075,6 +1116,9 @@ class StringMethodLoweringMixin:
             or attr.name == "encode"
         ):
             return None
+        dynamic_keepends = self._native_dynamic_splitlines_operand(expr)
+        if dynamic_keepends is not None:
+            return self._emit_owned_splitlines_keepends(expr, dynamic_keepends)
         owned_result = self._maybe_emit_owned_str_result(expr)
         if owned_result is not None:
             return owned_result
@@ -1091,7 +1135,7 @@ class StringMethodLoweringMixin:
         # the same implementation inlined here.
         name = attr.name
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             recv = self.builder.call(
                 self.runtime["py_cpy_to_pcc_obj"],
                 [recv],
@@ -1111,7 +1155,19 @@ class StringMethodLoweringMixin:
                 attr.obj.ty,
             )
 
-        return self._emit_str_method_with_receiver(expr, recv, True)
+        if isinstance(attr.obj.ty, StrType):
+            return self._emit_str_method_with_receiver(expr, recv, True)
+        receiver_tags = (PY_TYPE_STR,)
+        if name in _STRINGLIKE_PREDICATES and not expr.args:
+            # These runtime helpers read bytes and bytearray payloads too.
+            # startswith/endswith do not check a bytes receiver's prefix
+            # type; its type's own member does (py_bytes_members).
+            receiver_tags = (PY_TYPE_STR, PY_TYPE_BYTES, PY_TYPE_BYTEARRAY)
+        return self._emit_dyn_method_with_receiver_guard(
+            expr, recv, receiver_tags,
+            lambda value: self._emit_str_method_with_receiver(expr, value, True, True),
+            "dyn.str." + name,
+        )
 
     def _emit_dyn_str_method_body(self, expr: Call, recv: ir.Value):
         attr = expr.func
@@ -1445,6 +1501,9 @@ class StringMethodLoweringMixin:
         if self._has_unpacked_operands(expr.args, expr.kwargs):
             # As for str: an unpacked argument list needs the generic call.
             return None
+        if not text_method_operands_proven(expr, "bytes"):
+            # As for str: unproven operands bind the receiver's own member.
+            return None
         if name in ("replace", "translate", "upper"):
             # These names overlap with str helpers. With a DynType
             # receiver, choosing the bytes helper first sends ordinary
@@ -1454,14 +1513,32 @@ class StringMethodLoweringMixin:
             # calls still use the precise bytes branch in
             # method_call_expression_lowering.
             return None
+        if name == "decode":
+            # bytes.decode binds encoding and errors. Any other call shape on
+            # a receiver of unknown type is that receiver's own method, such
+            # as ``tokenizer.decode(prev, token)`` with three arguments.
+            bound = len(expr.args) <= 2
+            seen = ("encoding", "errors")[:len(expr.args)]
+            for key, _value in expr.kwargs:
+                if key not in ("encoding", "errors") or key in seen:
+                    bound = False
+                seen = seen + (key,)
+            if not bound:
+                return None
+        if name == "hex" and (expr.args or expr.kwargs or self._expr_looks_cpython(attr.obj)):
+            # Nothing is evaluated yet; the receiver's own attribute answers.
+            return None
         if name == "decode" and not self._expr_looks_cpython(attr.obj):
             owned = self._emit_owned_bytes_decode(expr, True)
             if owned is not None:
                 return owned
-        if name == "hex" and not expr.args and not expr.kwargs and not self._expr_looks_cpython(attr.obj):
-            return self._emit_owned_unary_runtime_call(expr, "py_bytes_hex")
+        if name == "hex":
+            receiver_tags = ()
+            if not isinstance(attr.obj.ty, (BytesType, ByteArrayType)):
+                receiver_tags = (PY_TYPE_BYTES, PY_TYPE_BYTEARRAY)
+            return self._emit_owned_unary_runtime_call(expr, "py_bytes_hex", receiver_tags)
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             recv = self.builder.call(
                 self.runtime["py_cpy_to_pcc_obj"],
                 [recv],
@@ -1547,32 +1624,12 @@ class StringMethodLoweringMixin:
             bytes_exit = self.builder.block
 
             self.builder.position_at_end(object_bb)
-            callable_obj = self.builder.call(
-                self.runtime["py_obj_getattr"],
-                [recv, self._attr_name_ptr("decode")],
-                name=self._fresh("dyn.decode.callable"),
+            # Any other receiver takes the attribute protocol: a missing
+            # attribute raises AttributeError, and a plain class function is
+            # loaded with the receiver as its self rather than bound.
+            object_result = self._emit_generic_dyn_method_call_on_value(
+                recv, "decode", expr,
             )
-            kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
-            arg_exprs = expr.args
-            kwargs_expr = None
-            if kwdict_unpack is not None:
-                arg_exprs, kwargs_expr = kwdict_unpack
-            args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-            kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                expr.kwargs,
-                kwargs_expr,
-                expr.span,
-            )
-            object_result = self.builder.call(
-                self.runtime["py_obj_call"],
-                [callable_obj, args_tuple, kwargs_obj],
-                name=self._fresh("dyn.decode.call"),
-            )
-            self._gc_release(args_tuple)
-            if expr.kwargs:
-                self._gc_release(kwargs_obj)
-            self._gc_release(callable_obj)
-            self._emit_post_call_err_check(expr.span)
             self.builder.branch(end_bb)
             object_exit = self.builder.block
 
@@ -1632,6 +1689,9 @@ class StringMethodLoweringMixin:
             or attr.name in ("format", "encode")
         ):
             return None
+        dynamic_keepends = self._native_dynamic_splitlines_operand(expr)
+        if dynamic_keepends is not None:
+            return self._emit_owned_splitlines_keepends(expr, dynamic_keepends)
         owned_result = self._maybe_emit_owned_str_result(expr)
         if owned_result is not None:
             return owned_result
@@ -1640,7 +1700,7 @@ class StringMethodLoweringMixin:
             return self._emit_owned_native_join_call(expr)
         name = attr.name
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             recv = self.builder.call(
                 self.runtime["py_cpy_to_pcc_obj"],
                 [recv],
@@ -1664,10 +1724,8 @@ class StringMethodLoweringMixin:
     def _emit_str_method_body(self, expr: Call, recv: ir.Value):
         attr = expr.func
         name = attr.name
-        if name == "format":
+        if name in ("format", "format_map"):
             return self._maybe_emit_literal_str_format(expr)
-        if name == "format_map":
-            return self._maybe_emit_literal_str_format_map(expr)
         if (
             name
             in (

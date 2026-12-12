@@ -194,7 +194,6 @@ def _compile_host(
         str(output),
         emit_llvm_only=emit_llvm_only,
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     return output
 
@@ -364,14 +363,28 @@ def _assert_dynamic_callback_continuation_ir(ir_text: str) -> None:
     assert releases, "args operand release is missing"
     args_release = min(releases)
     marker_check = body.index("@py_gen_is_continuation(", args_release)
-    inspect_reload = body.rindex("@pcc_gc_load_ptr(", args_release, marker_check)
+    # The root reread: a pcc_gc_load_ptr call before the fused-protocol pass,
+    # a load of the root through its NULL-word select after it.
+    rereads = [match.start() for match in re.finditer(
+        r"@pcc_gc_load_ptr\(|= load ptr, ptr %[-\w.]+\.pcc\.slot\b", body[:marker_check])
+        if match.start() > args_release]
+    assert rereads, "root reread before the continuation check is missing"
+    inspect_reload = rereads[-1]
     assert call_result < result_root < args_release < inspect_reload < marker_check
 
     direct = re.search(r"^vthread\.call\.direct[^\n]*:\n(.*?)(?=^\S|\Z)", body, re.M | re.S)
     assert direct is not None, "direct callback result block is missing"
     # The non-continuation branch copies the authoritative child cell into a
-    # leased consumer owner. A raw reload/retain is no longer this contract.
-    assert re.search(r"\bcall\b[^\n]*@pcc_gc_root_copy_lease\(", direct.group(1)), "direct result owner lease is missing"
+    # consumer owner. A raw reload/retain is no longer this contract. The
+    # copy is the one collector's status-only pcc_gc_root_copy (or its
+    # borrowed form), or pcc_gc_root_copy_local when the source is this
+    # frame's private root; its status is checked either way.
+    copy = re.search(
+        r"(%[-\w.]+) = call[^\n]*@pcc_gc_root_copy(?:_borrowed|_local)?\(", direct.group(1)
+    )
+    assert copy is not None, "direct result owner copy is missing"
+    assert re.search(r"icmp slt i64 " + re.escape(copy.group(1)) + r", 0", direct.group(1)), \
+        "direct result owner copy status is unchecked"
     assert "@py_gen_next(" not in direct.group(1)
 
 
@@ -400,8 +413,11 @@ def test_dynamic_callback_ir_uses_distinct_may_park_generator_marker(
     changed = resume.replace("@py_gen_is_continuation(", "@py_gen_is_may_park(")
     with pytest.raises(AssertionError, match="continuation predicate"):
         _assert_dynamic_callback_continuation_ir(ir_text.replace(resume, changed))
-    changed = resume.replace("@pcc_gc_root_copy_lease(", "@pcc_gc_root_copy(")
-    with pytest.raises(AssertionError, match="direct result owner lease"):
+    changed = resume
+    for spelling in ("@pcc_gc_root_copy_borrowed(", "@pcc_gc_root_copy_local(",
+                     "@pcc_gc_root_copy("):
+        changed = changed.replace(spelling, "@pcc_gc_root_copy_absent(")
+    with pytest.raises(AssertionError, match="direct result owner copy"):
         _assert_dynamic_callback_continuation_ir(ir_text.replace(resume, changed))
 
 
@@ -1145,6 +1161,51 @@ def test_transitive_park_resume_routes_exception_through_parent_handler(
     assert ran.stdout.strip().splitlines() == ["CAUGHT_FINALLY", "42"]
 
 
+def test_compiled_virtual_thread_facade_preserves_native_alias_lowering(tmp_path: Path) -> None:
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    source = tmp_path / "facade_probe.py"
+    output = tmp_path / "facade_probe.ll"
+    source.write_text(
+        """import pcc.virtual_thread as vt
+import sys
+
+def child():
+    return 7
+
+def shadowed(vt):
+    return vt.result(0)
+
+def main():
+    t = vt.spawn(child)
+    vt.run(1, 32)
+    print(vt.result(t))
+
+main()
+""",
+        encoding="utf-8",
+    )
+    # The executable's normal closure can include the public host facade.
+    # Its functions intentionally trap; a proven intrinsic must win over
+    # generic compiled-sibling method dispatch, including the imported alias.
+    compile_python_multi(
+        [str(source), str(REPO / "pcc" / "virtual_thread.py")],
+        str(output),
+        module_names=["facade_probe", "pcc.virtual_thread"],
+        entry_module="facade_probe",
+        ir_scaffold_mode="on",
+        emit_llvm_only=True,
+    )
+    text = output.read_text(encoding="utf-8")
+    main = text.split("@user_facade_probe_main() {", 1)[1].split("\n}", 1)[0]
+    shadowed = text.split("@user_facade_probe_shadowed(ptr", 1)[1].split("\n}", 1)[0]
+    assert "@py_continuation_new_typed(" in main
+    assert "@py_virtual_thread_run_carrier_pool(" in main
+    assert "@py_virtual_thread_result(" in main
+    assert "import.method.spawn" not in main
+    assert "@py_virtual_thread_result(" not in shadowed
+
+
 def test_cross_module_may_park_uses_generator_abi_and_resumes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1162,7 +1223,6 @@ def test_cross_module_may_park_uses_generator_abi_and_resumes(
         module_names=["park_effect_leaf", "park_effect_main"],
         entry_module="park_effect_main",
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     ran = subprocess.run(
         [str(executable)],
@@ -1191,7 +1251,6 @@ def test_cross_module_may_park_method_uses_generator_abi_and_resumes(
         module_names=["park_method_leaf", "park_method_main"],
         entry_module="park_method_main",
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     ran = subprocess.run(
         [str(executable)],
@@ -1324,7 +1383,6 @@ def test_cross_module_may_park_import_keeps_call_semantics(tmp_path: Path) -> No
         module_names=["park_shapes_leaf", "park_shapes_main"],
         entry_module="park_shapes_main",
         ir_scaffold_mode="on",
-        libpython_mode="off",
     )
     expected = [
         "43",
@@ -1336,7 +1394,7 @@ def test_cross_module_may_park_import_keeps_call_semantics(tmp_path: Path) -> No
         "4001",
         "40001",
     ]
-    for backend in ("0", "1", "2", "3", "4"):
+    for backend in ("0",):
         ran = subprocess.run(
             [str(executable)],
             text=True,
@@ -1423,7 +1481,6 @@ def test_parallel_cross_shard_two_init_reexports_preserve_function_and_method_ab
         ],
         entry_module="entry",
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
         emit_llvm_only=True,
         profile=profile,
@@ -1443,7 +1500,6 @@ def test_parallel_cross_shard_two_init_reexports_preserve_function_and_method_ab
         ],
         entry_module="entry",
         ir_scaffold_mode="on",
-        libpython_mode="off",
         backend="self",
     )
     ran = subprocess.run(
@@ -1477,7 +1533,6 @@ def test_current_pcc1_self_no_libpython_transitive_park_resume(
             str(pcc1),
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(source),
             "-o",
@@ -1525,7 +1580,6 @@ def test_current_pcc1_self_no_libpython_method_park_resume(
             str(pcc1),
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(source),
             "-o",
@@ -1604,3 +1658,55 @@ def test_native_alias_and_call_proofs_share_one_binding_walk(monkeypatch):
     assert NativeModuleAliasMixin._native_builtin_module_for_name(host, "vt") is None
     assert NativeModuleAliasMixin._native_builtin_value_for_name(host, "pause") is None
     assert scans == {"module": 1, "function": 1}
+
+
+def test_module_import_only_walk_preserves_order_without_visiting_expressions(monkeypatch):
+    from pcc.frontends.python.parser import parse
+    from pcc.frontends.python.py_ast import Expr
+    from pcc.frontends.python.codegen import vthread_effect_analysis as analysis
+
+    module = parse(
+        """import first
+values = [1, {"key": (2, 3)}]
+if flag:
+    import branch
+else:
+    from pcc.virtual_thread import yield_now as pause
+for value in values:
+    import loop
+try:
+    import protected
+except ValueError:
+    import handler
+finally:
+    import ending
+with resource:
+    import context
+def helper():
+    import hidden_function
+class Hidden:
+    import hidden_class
+import last
+""", "imports_only.py",
+    )
+    original_fields = analysis._dataclass_field_names
+
+    def syntax_fields(node):
+        assert not isinstance(node, Expr), "import-only traversal entered an expression"
+        return original_fields(node)
+
+    monkeypatch.setattr(analysis, "_dataclass_field_names", syntax_fields)
+    imports = analysis._module_scope_imports(module)
+    # Preserve the historical breadth-first order, including handler depth,
+    # while ignoring function/class scopes and all expression subtrees.
+    assert [(getattr(node, "module", None), node.names) for node in imports] == [
+        (None, (("first", None),)),
+        (None, (("last", None),)),
+        (None, (("branch", None),)),
+        ("pcc.virtual_thread", (("yield_now", "pause"),)),
+        (None, (("loop", None),)),
+        (None, (("protected", None),)),
+        (None, (("ending", None),)),
+        (None, (("context", None),)),
+        (None, (("handler", None),)),
+    ]

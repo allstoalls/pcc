@@ -12,7 +12,6 @@ import time
 from pcc.extern import c_int64, extern
 
 
-_pcc_gc_backend: "extern" = extern("pcc_gc_backend", (), c_int64)
 _pcc_gc_telemetry: "extern" = extern("pcc_gc_telemetry", (c_int64,), c_int64)
 
 # These are existing O(1) scalar getters, never heap/root inventories. The
@@ -51,8 +50,45 @@ _PHASE_NAMES = (
 )
 
 
+# Receipt-only children: keep the sixteen aggregate indices and report schema.
+_BACKEND_FINALIZE_PHASES = (
+    "prepare", "layout", "stackmaps", "unwind", "dwarf", "sections",
+)
+
+# Fixed children of prepare, outside every function/instruction loop. These
+# wall-clock receipts overlap prepare and aggregate 7; never add them to either.
+_AARCH64_TYPED_PHASES = (
+    "typed_validate",
+    "typed_peephole_validate",
+    "typed_forward_adjacent_stack_store_load",
+    "typed_forward_one_intervening_stack_store_load",
+    "typed_fold_zero_store_source",
+    "typed_fold_mov_store_source",
+    "typed_fold_zero_compare_immediate",
+    "typed_fold_mov_compare_source",
+    "typed_fold_mov_zero_branch_source",
+    "typed_fold_mov_arith_self_update",
+    "typed_fold_scratch_def_into_move",
+    "typed_fold_mov_mov_chain",
+    "typed_fold_zero_test_branch",
+    "typed_fold_forwarded_cset_branch",
+    "typed_fold_cset_zero_branch",
+    "typed_drop_dead_cset_branch_stores",
+    "typed_fold_sign_extending_load",
+    "typed_cfg_proofs",
+    "typed_thread_trampoline_branches",
+    "typed_fold_cond_branch_to_fallthrough",
+    "typed_drop_fallthrough_uncond_branches",
+    "typed_drop_unreferenced_empty_local_labels",
+    "typed_elide_dead_tlv_resolver_saves",
+    "typed_pair_adjacent_aarch64_64bit_memory_ops",
+    "typed_drop_loop_separator_nops",
+    "typed_publish",
+)
+
+
 class ModulePhaseTiming:
-    """Sixteen scalar aggregates and three coarse assembly boundary pairs."""
+    """Sixteen scalar aggregates and bounded assembly/finalization receipts."""
 
     def __init__(self, module_name: str):
         self.module_name = module_name
@@ -118,6 +154,49 @@ class ModulePhaseTiming:
         except BaseException:
             pass
 
+    def begin_backend_finalize(self, phase: str) -> int:
+        # Fixed coarse boundaries only, never per function or instruction.
+        try:
+            parent = "backend_finalize"
+            if phase in _AARCH64_TYPED_PHASES:
+                parent = "prepare"
+            elif phase not in _BACKEND_FINALIZE_PHASES:
+                return 0
+            started_ns = self.start()
+            _write_event(
+                "backend_finalize", phase, parent,
+                "begin", not self.failed, 0,
+                _bounded_module_name(self.module_name),
+            )
+            return started_ns
+        except BaseException:
+            return 0
+
+    def complete_backend_finalize(self, phase: str, started_ns: int) -> None:
+        # Children overlap aggregate 7 and include diagnostic overhead. They
+        # are wall-clock receipts, not additional totals or pure helper CPU.
+        try:
+            parent = "backend_finalize"
+            if phase in _AARCH64_TYPED_PHASES:
+                parent = "prepare"
+            elif phase not in _BACKEND_FINALIZE_PHASES:
+                return
+            elapsed_ns = 0
+            if not self.failed and started_ns > 0:
+                try:
+                    elapsed_ns = time.perf_counter_ns() - started_ns
+                    if elapsed_ns < 0:
+                        self.failed = True
+                except BaseException:
+                    self.failed = True
+            _write_event(
+                "backend_finalize", phase, parent,
+                "complete", not self.failed and started_ns > 0, elapsed_ns,
+                _bounded_module_name(self.module_name),
+            )
+        except BaseException:
+            pass
+
     def report(self, stream, complete: bool) -> None:
         # Reporting happens after the worker's existing codegen timer stops,
         # including on its normal exception path.  A killed process may emit no
@@ -142,6 +221,62 @@ class ModulePhaseTiming:
         except BaseException:
             # Optional diagnostics must not replace a compiler result/error.
             pass
+
+
+# A worker-created timer has no user observer in its function loop. Keep
+# the original observer route whenever an exact timer/class/clock was
+# replaced, or an instance's scalar storage could invoke custom callbacks.
+_ORIGINAL_MODULE_PHASE_TIMING = ModulePhaseTiming
+_ORIGINAL_MODULE_PHASE_START = getattr(ModulePhaseTiming, "start", None)
+_ORIGINAL_MODULE_PHASE_ADD = getattr(ModulePhaseTiming, "add", None)
+# Native time.perf_counter_ns() has a statically owned clock lowering. Only
+# CPython exposes the mutable first-class host callable to this observer.
+if sys.implementation.name == "cpython":
+    _ORIGINAL_MODULE_PHASE_CLOCK = time.perf_counter_ns
+else:
+    _ORIGINAL_MODULE_PHASE_CLOCK = None
+
+
+def mark_worker_owned_phase_timing(timer) -> None:
+    """Private opt-in at the isolated frontend worker's creation site."""
+    if type(timer) is _ORIGINAL_MODULE_PHASE_TIMING:
+        timer._worker_owned_globals_index = True
+
+
+def worker_owned_phase_timing_is_stable(timer) -> bool:
+    """Only a worker's unchanged built-in observer permits index reuse."""
+    if (type(timer) is not _ORIGINAL_MODULE_PHASE_TIMING
+            or ModulePhaseTiming is not _ORIGINAL_MODULE_PHASE_TIMING):
+        return False
+    # Host objects can shadow even an ordinary method on one instance.
+    # Check descriptors before reading the private marker or fields.
+    if sys.implementation.name == "cpython" and (
+        ModulePhaseTiming.__getattribute__ is not object.__getattribute__
+        or ModulePhaseTiming.__setattr__ is not object.__setattr__
+    ):
+        return False
+    if getattr(timer, "_worker_owned_globals_index", False) is not True:
+        return False
+    if (_ORIGINAL_MODULE_PHASE_START is None
+            or getattr(ModulePhaseTiming, "start", None) is not _ORIGINAL_MODULE_PHASE_START
+            or _ORIGINAL_MODULE_PHASE_ADD is None
+            or getattr(ModulePhaseTiming, "add", None) is not _ORIGINAL_MODULE_PHASE_ADD):
+        return False
+    if sys.implementation.name == "cpython":
+        if time.perf_counter_ns is not _ORIGINAL_MODULE_PHASE_CLOCK:
+            return False
+    attributes = getattr(timer, "__dict__", None)
+    if type(attributes) is not dict or "start" in attributes or "add" in attributes:
+        return False
+    if (type(timer.totals_ns) is not list or len(timer.totals_ns) != 16
+            or type(timer.failed) is not bool or type(timer.reported) is not bool
+            or type(timer.module_name) is not str or type(timer.target) is not str
+            or type(timer.route) is not str):
+        return False
+    for total in timer.totals_ns:
+        if type(total) is not int:
+            return False
+    return True
 
 
 # A fixed vocabulary keeps coordinator receipts bounded and prevents accidental
@@ -224,6 +359,164 @@ def _write_event(scope, phase, parent, event, clock_ok, duration_ns, module_name
         pass
 
 
+# Separate ownership from the x86 globals-index marker. Split backend workers
+# are entitled to the canonical finalize observer, but not other optimizations.
+_ORIGINAL_FINALIZE_BEGIN = getattr(ModulePhaseTiming, "begin_backend_finalize", None)
+_ORIGINAL_FINALIZE_COMPLETE = getattr(ModulePhaseTiming, "complete_backend_finalize", None)
+_ORIGINAL_FINALIZE_LOG = _write_event
+_ORIGINAL_FINALIZE_NAME = _bounded_module_name
+if sys.implementation.name == "cpython":
+    import io
+    # The stream seen at import may already be a public observer. Anchor to
+    # CPython's actual stdio object and exact implementation class instead.
+    _ORIGINAL_FINALIZE_STREAM = sys.__stderr__
+    _ORIGINAL_FINALIZE_STREAM_TYPE = io.TextIOWrapper
+    _ORIGINAL_FINALIZE_STREAM_WRITE = getattr(_ORIGINAL_FINALIZE_STREAM_TYPE, "write", None)
+    _ORIGINAL_FINALIZE_STREAM_FLUSH = getattr(_ORIGINAL_FINALIZE_STREAM_TYPE, "flush", None)
+else:
+    _ORIGINAL_FINALIZE_STREAM = sys.stderr
+    _ORIGINAL_FINALIZE_STREAM_TYPE = type(sys.stderr)
+    _ORIGINAL_FINALIZE_STREAM_WRITE = None
+    _ORIGINAL_FINALIZE_STREAM_FLUSH = None
+
+
+def mark_worker_owned_finalize_timing(timer) -> None:
+    if type(timer) is _ORIGINAL_MODULE_PHASE_TIMING:
+        timer._worker_owned_finalize = True
+
+
+def worker_owned_finalize_timing_is_stable(timer) -> bool:
+    if (type(timer) is not _ORIGINAL_MODULE_PHASE_TIMING
+            or ModulePhaseTiming is not _ORIGINAL_MODULE_PHASE_TIMING):
+        return False
+    if sys.implementation.name == "cpython":
+        if (ModulePhaseTiming.__getattribute__ is not object.__getattribute__
+                or ModulePhaseTiming.__setattr__ is not object.__setattr__):
+            return False
+    if getattr(timer, "_worker_owned_finalize", False) is not True:
+        return False
+    if (_ORIGINAL_FINALIZE_BEGIN is None or _ORIGINAL_FINALIZE_COMPLETE is None
+            or _ORIGINAL_MODULE_PHASE_START is None
+            or getattr(ModulePhaseTiming, "begin_backend_finalize", None) is not _ORIGINAL_FINALIZE_BEGIN
+            or getattr(ModulePhaseTiming, "complete_backend_finalize", None) is not _ORIGINAL_FINALIZE_COMPLETE
+            or getattr(ModulePhaseTiming, "start", None) is not _ORIGINAL_MODULE_PHASE_START
+            or _write_event is not _ORIGINAL_FINALIZE_LOG
+            or _bounded_module_name is not _ORIGINAL_FINALIZE_NAME):
+        return False
+    if sys.implementation.name == "cpython":
+        if time.perf_counter_ns is not _ORIGINAL_MODULE_PHASE_CLOCK:
+            return False
+    attrs = getattr(timer, "__dict__", None)
+    if (type(attrs) is not dict or "begin_backend_finalize" in attrs
+            or "complete_backend_finalize" in attrs or "start" in attrs
+            or type(timer.failed) is not bool or type(timer.module_name) is not str):
+        return False
+    stream = sys.stderr
+    if (stream is not _ORIGINAL_FINALIZE_STREAM
+            or type(stream) is not _ORIGINAL_FINALIZE_STREAM_TYPE):
+        return False
+    if sys.implementation.name == "cpython":
+        if (stream is not sys.__stderr__
+                or _ORIGINAL_FINALIZE_STREAM_WRITE is None
+                or _ORIGINAL_FINALIZE_STREAM_FLUSH is None
+                or getattr(type(stream), "write", None) is not _ORIGINAL_FINALIZE_STREAM_WRITE
+                or getattr(type(stream), "flush", None) is not _ORIGINAL_FINALIZE_STREAM_FLUSH):
+            return False
+        attrs = getattr(stream, "__dict__", None)
+        if type(attrs) is dict and ("write" in attrs or "flush" in attrs):
+            return False
+    # Native builtin sys.stderr.write in the unchanged logger lowers to the
+    # fixed fd2 py_sys_stderr_write helper; flush is a native no-op. Neither
+    # dispatches through the file object, and that builtin has no instance
+    # attribute override or string name. The cached stream identity/type and
+    # unchanged logger/method/clock checks above retain the native authority.
+    return True
+
+
+# Fixed x86 module boundaries: receipt-only, overlapping aggregate 2.
+_X86_BACKEND_PROGRESS_PHASES = (
+    "prepare_verify", "prepare_layout", "target_memory_passes",
+    "module_setup", "function_loop", "finalize",
+)
+
+
+def begin_x86_backend_progress(timer, phase: str) -> int:
+    # Public emitter callers may supply their own aggregate-only timer. Do not
+    # add methods to that protocol or invoke arbitrary observer callbacks.
+    try:
+        if type(timer) is not ModulePhaseTiming or phase not in _X86_BACKEND_PROGRESS_PHASES:
+            return 0
+        started = timer.start()
+        _write_event("x86_backend", phase, "backend_call", "begin",
+                     not timer.failed and started > 0, 0,
+                     _bounded_module_name(timer.module_name))
+        return started
+    except BaseException:
+        return 0
+
+
+def complete_x86_backend_progress(timer, phase: str, started: int) -> None:
+    try:
+        if type(timer) is not ModulePhaseTiming or phase not in _X86_BACKEND_PROGRESS_PHASES:
+            return
+        elapsed = 0
+        if not timer.failed and started > 0:
+            try:
+                elapsed = time.perf_counter_ns() - started
+                if elapsed < 0:
+                    timer.failed = True
+            except BaseException:
+                timer.failed = True
+        _write_event("x86_backend", phase, "backend_call", "complete",
+                     not timer.failed and started > 0, elapsed,
+                     _bounded_module_name(timer.module_name))
+    except BaseException:
+        pass
+
+
+# Additional private worker-only boundaries for the ARM64 finalization prepare
+# gap. No public timer method or aggregate slot is changed. A diagnostic clock
+# failure must not mutate the existing timer's failure state.
+_AARCH64_PREPARE_PROGRESS_PHASES = ("retire_emission", "metadata_labels", "typed_prepare")
+
+
+def begin_aarch64_prepare_progress(timer, phase: str) -> int:
+    try:
+        if (type(timer) is not ModulePhaseTiming
+                or getattr(timer, "_worker_owned_finalize", False) is not True
+                or phase not in _AARCH64_PREPARE_PROGRESS_PHASES):
+            return 0
+        started = 0
+        try:
+            started = time.perf_counter_ns()
+        except BaseException:
+            pass
+        _write_event("aarch64_prepare", phase, "prepare", "begin",
+                     started > 0, 0, _bounded_module_name(timer.module_name))
+        return started
+    except BaseException:
+        return 0
+
+
+def complete_aarch64_prepare_progress(timer, phase: str, started: int) -> None:
+    try:
+        if (type(timer) is not ModulePhaseTiming
+                or getattr(timer, "_worker_owned_finalize", False) is not True
+                or phase not in _AARCH64_PREPARE_PROGRESS_PHASES):
+            return
+        elapsed = -1
+        if started > 0:
+            try:
+                elapsed = time.perf_counter_ns() - started
+            except BaseException:
+                pass
+        _write_event("aarch64_prepare", phase, "prepare", "complete",
+                     started > 0 and elapsed >= 0, elapsed,
+                     _bounded_module_name(timer.module_name))
+    except BaseException:
+        pass
+
+
 class CoarsePhaseTiming:
     """Fixed coordinator boundary labels in the direct build path.
 
@@ -247,12 +540,9 @@ class CoarsePhaseTiming:
             if sys.implementation.name != "pcc":
                 self.gc_unavailable = True
                 return []
-            # Annotated externs lower to direct native runtime calls.
-            backend = _pcc_gc_backend()
-            if backend < 0 or backend > 4:
-                self.gc_unavailable = True
-                return []
-            values = [backend]
+            # Annotated externs lower to direct native runtime calls. The
+            # record keeps its collector field: pcc has one collector, 0.
+            values = [0]
             for metric in _GC_COUNTER_IDS:
                 values.append(_pcc_gc_telemetry(metric))
             return values

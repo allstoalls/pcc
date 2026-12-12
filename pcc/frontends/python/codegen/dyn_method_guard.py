@@ -21,9 +21,18 @@ from typing import Callable, Optional, Sequence
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call
+from pcc.frontends.python.py_ast import (
+    Attr,
+    BoolLit,
+    Call,
+    IntLit,
+    NoneLit,
+    StrLit,
+)
 
 
+_I1 = ir.IntType(1)
+_I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 
@@ -35,8 +44,12 @@ class DynMethodGuardMixin:
         type_tags: Sequence[int],
         emit_native: Callable[[ir.Value], Optional[ir.Value]],
         label: str,
+        mutable_set_only: bool = False,
     ) -> Optional[ir.Value]:
         """Run ``emit_native`` only when the receiver really is that container.
+
+        ``mutable_set_only`` also sends a frozenset (a set object with the
+        frozen bit) to generic dispatch, for the mutators it lacks.
 
         Everything else -- a user class that happens to define the same
         method name included -- goes to generic dispatch, which finds the
@@ -48,7 +61,7 @@ class DynMethodGuardMixin:
             return None
 
         recv = self._emit_expr(attr.obj)
-        if recv in getattr(self, "_cpy_values", ()):
+        if recv in self._cpy_values:
             return self._emit_cpy_method_call_src(
                 recv,
                 attr.name,
@@ -77,6 +90,20 @@ class DynMethodGuardMixin:
                 )
             )
         assert matches is not None
+        if mutable_set_only:
+            frozen = self.builder.call(
+                self.runtime["py_set_is_frozen"],
+                [recv],
+                name=self._fresh(f"{label}.recv.frozen"),
+            )
+            matches = self.builder.and_(
+                matches,
+                self.builder.icmp_signed(
+                    "==", frozen, ir.Constant(_I64, 0),
+                    name=self._fresh(f"{label}.recv.mutable"),
+                ),
+                name=self._fresh(f"{label}.recv.native"),
+            )
 
         fn = self.current_function
         native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
@@ -97,6 +124,25 @@ class DynMethodGuardMixin:
                 attr.name,
                 expr,
             )
+        else:
+            if native_result.type == _I1:
+                # Predicates (issubset, issuperset, isdisjoint) answer a
+                # native bit; generic dispatch answers the bool object. Join
+                # as objects: py_bool_from_bit returns an immortal singleton.
+                native_result = self.builder.call(
+                    self.runtime["py_bool_from_bit"],
+                    [self.builder.zext(native_result, _I32,
+                                       name=self._fresh(f"{label}.bit"))],
+                    name=self._fresh(f"{label}.bool"),
+                )
+            # The join carries one owner on both edges: generic dispatch
+            # returns py_obj_call's new reference, so a borrowed native
+            # result (set.add's None, a predicate's bool) takes its own
+            # reference here, before a temporary receiver is released.
+            if not self._owned_release_needed(native_result, expr):
+                native_result = self._gc_retain(
+                    native_result, name=self._fresh(f"{label}.native.owned"),
+                )
         native_exit = self.builder.block
         self._gc_release_if_owned(recv, attr.obj)
         self.builder.branch(done_bb)
@@ -115,4 +161,136 @@ class DynMethodGuardMixin:
         result = self.builder.phi(_CSTR, name=self._fresh(f"{label}.result"))
         result.add_incoming(native_result, native_exit)
         result.add_incoming(generic_result, generic_exit)
+        # Consumers transfer or release this owner; the call expression's
+        # shape cannot tell them which edge produced it.
+        self._note_owned_object_value(result)
+        return result
+
+    def _emit_dyn_method_with_receiver_guard(
+        self,
+        expr: Call,
+        recv: ir.Value,
+        type_tags: Sequence[int],
+        emit_native: Callable[[ir.Value], Optional[ir.Value]],
+        label: str,
+    ) -> ir.Value:
+        """Run a native str/bytes route only on an exact receiver.
+
+        ``recv`` is ``expr``'s evaluated receiver, owned or borrowed as its
+        source says. ``emit_native(recv)`` consumes it like the unguarded
+        route, or returns None before it evaluates any argument and leaves
+        the receiver to this helper. Every other receiver -- a user class
+        defining ``encode``, ``join`` or ``upper`` -- calls its own
+        attribute. Both edges join as one owned object.
+        """
+        attr = expr.func
+        assert isinstance(attr, Attr)
+        tag = self.builder.call(
+            self.runtime["py_obj_type_tag"],
+            [recv],
+            name=self._fresh(f"{label}.recv.tag"),
+        )
+        matches = None
+        for type_tag in type_tags:
+            is_tag = self.builder.icmp_signed(
+                "==", tag, ir.Constant(_I64, type_tag),
+                name=self._fresh(f"{label}.recv.is{type_tag}"),
+            )
+            matches = is_tag if matches is None else self.builder.or_(
+                matches, is_tag, name=self._fresh(f"{label}.recv.any"),
+            )
+        assert matches is not None
+        fn = self.current_function
+        native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
+        generic_bb = fn.append_basic_block(name=self._fresh(f"{label}.generic"))
+        done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
+        self.builder.cbranch(matches, native_bb, generic_bb)
+
+        self.builder.position_at_end(native_bb)
+        native_result = emit_native(recv)
+        if native_result is None:
+            # A shape the native helpers do not take, such as
+            # ``"x".upper(1)``: the receiver's own attribute answers it.
+            native_result = self._emit_generic_method_call_holding_receiver(
+                recv, expr, label,
+            )
+        elif native_result.type == _I1:
+            # Predicates answer a native bit; the joined value is the bool
+            # object, which takes its own reference like every other edge.
+            native_result = self._gc_retain(
+                self.builder.call(
+                    self.runtime["py_bool_from_bit"],
+                    [self.builder.zext(native_result, _I32,
+                                       name=self._fresh(f"{label}.bit"))],
+                    name=self._fresh(f"{label}.bool"),
+                ),
+                name=self._fresh(f"{label}.bool.owned"),
+            )
+        elif isinstance(native_result.type, ir.IntType):
+            # count/find/index positions: a new int object.
+            value = native_result
+            if value.type.width < 64:
+                value = self.builder.sext(value, _I64, name=self._fresh(f"{label}.i64"))
+            native_result = self.builder.call(
+                self.runtime["py_int_from_i64"], [value],
+                name=self._fresh(f"{label}.int"),
+            )
+        elif not self._owned_release_needed(native_result, expr):
+            native_result = self._gc_retain(
+                native_result, name=self._fresh(f"{label}.native.owned"),
+            )
+        native_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(generic_bb)
+        generic_result = self._emit_generic_method_call_holding_receiver(
+            recv, expr, label,
+        )
+        generic_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(done_bb)
+        result = self.builder.phi(_CSTR, name=self._fresh(f"{label}.result"))
+        result.add_incoming(native_result, native_exit)
+        result.add_incoming(generic_result, generic_exit)
+        self._note_owned_object_value(result)
+        return result
+
+    def _emit_generic_method_call_holding_receiver(self, recv, expr, label):
+        """``recv.name(args)`` by attribute lookup; consumes an owned ``recv``.
+
+        A borrowed local receiver takes its own reference while an argument
+        can run user code and rebind it; an error in an argument releases
+        what this call holds."""
+        attr = expr.func
+        owned = self._owned_release_needed(recv, attr.obj)
+        held = recv
+        if not owned and any(
+            not isinstance(arg, (StrLit, IntLit, BoolLit, NoneLit))
+            for arg in tuple(expr.args) + tuple(value for _key, value in expr.kwargs)
+        ):
+            held = self._gc_retain(recv, name=self._fresh(f"{label}.recv.retain"))
+            owned = True
+        old_pcc = self._current_try_err_block()
+        old_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
+        if owned:
+            pcc_target = old_pcc if old_pcc is not None else self._ensure_fn_err_exit()
+            cpy_target = old_cpy if old_cpy is not None else pcc_target
+            pcc_cleanup = self._make_cpy_operand_cleanup_block(
+                (), (), pcc_target, f"{label}.generic.pcc.cleanup", ((held, True),),
+            )
+            cpy_cleanup = pcc_cleanup
+            if cpy_target is not pcc_target:
+                cpy_cleanup = self._make_cpy_operand_cleanup_block(
+                    (), (), cpy_target, f"{label}.generic.cpy.cleanup", ((held, True),),
+                )
+            self._try_err_block = pcc_cleanup
+            self._cpy_operand_cleanup_block = cpy_cleanup
+        try:
+            result = self._emit_generic_dyn_method_call_on_value(held, attr.name, expr)
+        finally:
+            self._try_err_block = old_pcc
+            self._cpy_operand_cleanup_block = old_cpy
+        if owned:
+            self._gc_release(held)
         return result

@@ -208,6 +208,11 @@ def test_frontend_worker_routes_use_the_same_optimizer(
         calls.append(("text", optimize))
         return assembly
 
+    def self_asm(text_arg, triple=None, *, aarch64_optimize=None):
+        # emit_self_asm's signature: the validation route requests the
+        # AArch64 optimizer explicitly.
+        return text_emitter(text_arg, optimize=aarch64_optimize)
+
     for name in (
         "PCC_HOST_CODEGEN_BATCH", "PCC_INDEXED_HANDOFF_REQUEST",
         "PCC_DIRECT_INDEXED_SIDECAR", "PCC_DIRECT_INDEXED_KERNEL_VALIDATE",
@@ -232,7 +237,7 @@ def test_frontend_worker_routes_use_the_same_optimizer(
     monkeypatch.setattr(arm, "emit_aarch64_darwin_indexed_transport", transport)
     monkeypatch.setattr(arm, "emit_aarch64_darwin_asm", text_emitter)
     monkeypatch.setattr(target_objects, "emit_indexed_assembly", indexed)
-    monkeypatch.setattr(self_backend_dispatch, "emit_self_asm", text_emitter)
+    monkeypatch.setattr(self_backend_dispatch, "emit_self_asm", self_asm)
     monkeypatch.setattr(native_object, "encode_native_object_from_sections", lambda *_a, **_k: b"mock-owned-object")
     monkeypatch.setattr(arm64_elf_driver, "from_sections", lambda *_a, **_k: object())
     monkeypatch.setattr(elf_x86_64, "emit_relocatable", lambda *_a, **_k: b"mock-owned-elf")
@@ -240,7 +245,7 @@ def test_frontend_worker_routes_use_the_same_optimizer(
     manifest = {
         "result_path": str(result), "src_paths": [str(tmp_path / "app.py")],
         "module_names": ["app"], "entry_module": "app", "sibling_inits": (),
-        "libpython_mode": "off", "ir_scaffold_mode": "on", "verbose": False,
+        "ir_scaffold_mode": "on", "verbose": False,
         "assigned_indices": [0], "ir_dir": str(tmp_path),
     }
     status = worker.run_codegen_worker(
@@ -252,7 +257,8 @@ def test_frontend_worker_routes_use_the_same_optimizer(
         read_native_exports_wire=lambda _p: ({}, {}),
         read_native_exports_wire_for_module=lambda *_a: ({}, {}, None, False),
         read_ast_wire=lambda _p: object(),
-        build_closed_world_context=lambda *_a, **_k: ([object()], {}, {}),
+        # The worker scans module statements for source-mode directives.
+        build_closed_world_context=lambda *_a, **_k: ([SimpleNamespace(body=[])], {}, {}),
         module_imports_native_extension=lambda *_a, **_k: False,
         contextual_host_params_for_module=lambda *_a: {},
         module_uses_default_native_exports=lambda _m: False,

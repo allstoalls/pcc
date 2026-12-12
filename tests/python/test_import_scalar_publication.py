@@ -51,7 +51,6 @@ def test_import_publication_respects_physical_global_storage(
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
     codegen._native_module_exports = external
     codegen._sibling_module_inits = ("provider",)
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(typed))
     (tmp_path / "consumer.ll").write_text(text)
@@ -64,7 +63,8 @@ def test_import_publication_respects_physical_global_storage(
         assert isinstance(slot.value_type, ir.IntType) and slot.value_type.width == 64
     if isinstance(slot.value_type, ir.PointerType):
         assert re.search(r"load ptr, ptr " + re.escape(symbol), text)
-        assert "import.publish.current" in text
+        # Retirement clears the object staging root (item 2 (d): no unpin).
+        assert re.search(r"call [^\n]*@pcc_gc_store_root\(ptr " + re.escape(symbol) + r", ptr null\)", text)
     else:
         # A scalar projection is an exported ABI value, never a GC root.
         assert re.search(r"store (?:i64|i1|double) [^\n]*, ptr " + re.escape(symbol), text)
@@ -164,10 +164,10 @@ main()
     compile_python_multi(
         [str(path) for path, _name, _source in sources], str(binary),
         module_names=[name for _path, name, _source in sources], entry_module="entry",
-        backend="self", libpython_mode="off", ir_scaffold_mode="on",
+        backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent")
         environment.pop("LC_ALL", None)
         result = subprocess.run(

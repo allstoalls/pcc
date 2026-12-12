@@ -60,6 +60,15 @@ def _runtime_error(host, output, message, span):
     )
 
 
+def _record_frame(host, span):
+    """Record this frame on the exception now in TLS: a parked error left
+    its runtime call without it."""
+    current = host.builder.call(
+        host.runtime["py_current_exception"], [], name=host._fresh("contextmanager.frame.exc"),
+    )
+    host._emit_exception_frame(current, span)
+
+
 def emit_generator_context_enter(host, stmt):
     previous = host._current_try_err_block()
     target = previous if previous is not None else host._ensure_fn_err_exit()
@@ -90,6 +99,7 @@ def emit_generator_context_enter(host, stmt):
         host.builder.position_at_end(propagate)
         host.builder.call(host.runtime["py_clear_exception"], [])
         _swap(host, pending)
+        _record_frame(host, stmt.span)
         host.builder.branch(host._try_err_block)
         host.builder.position_at_end(ready)
         host._guard_cpy_value_not_null(host.builder.load(entered))
@@ -206,6 +216,8 @@ def emit_generator_context_exit(host, context_target, clear_context, exceptional
         clear_context()
         host.builder.call(host.runtime["py_clear_exception"], [])
         _swap(host, outcome)
+        # No outcome is no exception, which records nothing.
+        _record_frame(host, span)
         host.builder.branch(host._slot_call_cleanup_block(tuple(roots), done))
         host.builder.position_at_end(done)
         result = host.builder.load(suppressed)

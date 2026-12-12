@@ -3,6 +3,7 @@ from __future__ import annotations
 from . import BackendUnavailable
 from .self_backend_aarch64_darwin_abi import (
     aggregate_fits_reg_abi,
+    fp_register_number,
     reg_name,
     reg_name_indexed,
 )
@@ -13,6 +14,9 @@ from .self_backend_aarch64_darwin_materialize import (
     store_large_aggregate_literal_to_address,
 )
 from .self_backend_aarch64_darwin_mem import (
+    emitted_vector_instruction_line,
+    emitted_scalar_register_line,
+    emitted_scalar_immediate_line,
     emitted_memory_instruction_line,
     emitted_move_register_line,
 )
@@ -33,6 +37,8 @@ from .self_backend_aarch64_darwin_slots import (
     zero_address,
 )
 from .self_backend_ir import (
+    PARSED_INSTRUCTION_KIND_BR,
+    PARSED_INSTRUCTION_KIND_BR_COND,
     PARSED_INSTRUCTION_KINDS,
     ParsedBlock,
     ParsedFunction,
@@ -228,12 +234,177 @@ def _canonical_post_call_error_edge(
     return error_target, success_target
 
 
+def _rotate_top_tested_loops(kernel: IndexedFunctionKernel, order: list[int]) -> bool:
+    """Lay each top-tested loop out as its other blocks, header, then exit.
+
+    LLVM's MachineBlockPlacement rotation: the latch falls through into the
+    header, whose conditional branch returns to the loop (one taken branch
+    per iteration instead of a not-taken exit test plus ``b header``). A
+    header qualifies when it ends in a conditional branch with exactly one
+    successor in its natural loop, every backedge comes from a block laid
+    out after it, and the loop's blocks all lie between the header and its
+    last backedge. The latch is the last unconditional backedge, or a
+    conditional one whose other successor is a slow block entered only from
+    it that branches straight back (the safepoint poll on pcc-Python
+    backedges: ``br %need, %slow, %head``). Blocks in that range outside the
+    loop and the slow block move before it; then the loop's blocks with the
+    latch last, the header, and the header's exit when in the range (an
+    exit right after the range follows the header as it is). Inner
+    loops rotate first. Only the layout changes: every terminator still
+    names its targets, so this is never a correctness question, only a
+    branch count one. ``order`` is updated in place; the entry block stays
+    first.
+    """
+    block_count = len(order)
+    predecessors: list[list[int]] = []
+    block = 0
+    while block < block_count:
+        predecessors.append([])
+        block += 1
+    block = 0
+    while block < block_count:
+        successor_count = kernel.cfg_successor_count(block)
+        successor_index = 0
+        while successor_index < successor_count:
+            target = kernel.cfg_successor_id(block, successor_index)
+            if 0 <= target < block_count:
+                predecessors[target].append(block)
+            successor_index += 1
+        block += 1
+    position: list[int] = [0] * block_count
+    index = 0
+    while index < block_count:
+        position[order[index]] = index
+        index += 1
+    candidates: list[int] = []
+    index = 0
+    while index < block_count:
+        candidates.append(order[index])
+        index += 1
+    in_loop: list[int] = [0] * block_count
+    stamp = 0
+    changed = False
+    candidate_index = block_count - 1
+    while candidate_index > 0:
+        header = candidates[candidate_index]
+        candidate_index -= 1
+        if header == order[0]:
+            continue
+        header_record: CompilerInt4 = kernel.terminator_header(header)
+        if header_record.first != PARSED_INSTRUCTION_KIND_BR_COND:
+            continue
+        header_position = position[header]
+        latch = -1
+        conditional_latch = -1
+        slow_block = -1
+        range_end = -1
+        valid = True
+        for predecessor in predecessors[header]:
+            if position[predecessor] < header_position:
+                continue
+            if predecessor == header:
+                valid = False
+                break
+            if position[predecessor] > range_end:
+                range_end = position[predecessor]
+            predecessor_record: CompilerInt4 = kernel.terminator_header(predecessor)
+            kind = predecessor_record.first
+            successors = kernel.cfg_successor_count(predecessor)
+            if kind == PARSED_INSTRUCTION_KIND_BR and successors == 1:
+                if latch < 0 or position[predecessor] > position[latch]:
+                    latch = predecessor
+            elif kind == PARSED_INSTRUCTION_KIND_BR_COND and successors == 2 and conditional_latch < 0:
+                conditional_latch = predecessor
+            else:
+                valid = False
+                break
+        if not valid or (latch < 0 and conditional_latch < 0):
+            continue
+        if conditional_latch >= 0:
+            latch_record: CompilerInt4 = kernel.terminator_header(conditional_latch)
+            other = latch_record.fourth
+            if other == header:
+                latch_span: CompilerInt4 = kernel.terminator_span(conditional_latch)
+                other = latch_span.first
+            if other == header:
+                continue
+            if latch >= 0:
+                # The unconditional backedge must be the slow block: entered
+                # only from the conditional latch, branching straight back.
+                if (other != latch or len(predecessors[latch]) != 1
+                        or predecessors[latch][0] != conditional_latch):
+                    continue
+                slow_block = latch
+            latch = conditional_latch
+        latch_position = range_end
+        # The natural loop: blocks reaching a backedge without the header.
+        stamp += 1
+        in_loop[header] = stamp
+        pending: list[int] = []
+        for predecessor in predecessors[header]:
+            if position[predecessor] >= header_position and in_loop[predecessor] != stamp:
+                in_loop[predecessor] = stamp
+                pending.append(predecessor)
+        while valid and pending:
+            member = pending.pop()
+            if not header_position < position[member] <= latch_position:
+                valid = False
+                break
+            for predecessor in predecessors[member]:
+                if in_loop[predecessor] != stamp:
+                    in_loop[predecessor] = stamp
+                    pending.append(predecessor)
+        if not valid:
+            continue
+        target_header: CompilerInt4 = kernel.terminator_header(header)
+        true_target = target_header.fourth
+        target_span: CompilerInt4 = kernel.terminator_span(header)
+        false_target = target_span.first
+        if not (0 <= true_target < block_count and 0 <= false_target < block_count):
+            continue
+        true_inside = in_loop[true_target] == stamp
+        if true_inside == (in_loop[false_target] == stamp):
+            continue
+        exit_block = false_target if true_inside else true_target
+        rotated: list[int] = []
+        index = header_position + 1
+        while index <= latch_position:
+            member = order[index]
+            if in_loop[member] != stamp and member != exit_block:
+                rotated.append(member)
+            index += 1
+        if slow_block >= 0:
+            rotated.append(slow_block)
+        loop_start = len(rotated)
+        index = header_position + 1
+        while index <= latch_position:
+            member = order[index]
+            if in_loop[member] == stamp and member != slow_block:
+                rotated.append(member)
+            index += 1
+        # The latch must end the loop's blocks to fall into the header.
+        if rotated[len(rotated) - 1] != latch or len(rotated) == loop_start:
+            continue
+        rotated.append(header)
+        if header_position < position[exit_block] <= latch_position:
+            rotated.append(exit_block)
+        index = 0
+        while index < len(rotated):
+            member = rotated[index]
+            order[header_position + index] = member
+            position[member] = header_position + index
+            index += 1
+        changed = True
+    return changed
+
+
 def plan_aarch64_canonical_error_fallthroughs(
     func: ParsedFunction,
     *,
     enabled: bool,
 ) -> None:
-    """Place only canonical post-call success blocks after their checks."""
+    """Rotate top-tested loops, then place canonical post-call success
+    blocks after their checks."""
     func.aarch64_block_layout = []
     func.aarch64_cold_fallthrough_edges = []
     if not enabled:
@@ -245,15 +416,21 @@ def plan_aarch64_canonical_error_fallthroughs(
     if block_count == 0:
         return
 
-    next_indices: list[int] = []
-    previous_indices: list[int] = []
+    order: list[int] = []
+    block_index = 0
+    while block_index < block_count:
+        order.append(block_index)
+        block_index += 1
+    rotated = _rotate_top_tested_loops(kernel, order)
+    next_indices: list[int] = [-1] * block_count
+    previous_indices: list[int] = [-1] * block_count
     processed: list[int] = [0] * block_count
     block_index = 0
     while block_index < block_count:
-        next_indices.append(
-            block_index + 1 if block_index + 1 < block_count else -1
-        )
-        previous_indices.append(block_index - 1)
+        if block_index + 1 < block_count:
+            next_indices[order[block_index]] = order[block_index + 1]
+        if block_index > 0:
+            previous_indices[order[block_index]] = order[block_index - 1]
         block_index += 1
 
     current_index = 0
@@ -301,7 +478,7 @@ def plan_aarch64_canonical_error_fallthroughs(
         processed[current_index] = 1
         current_index = next_indices[current_index]
 
-    if func.aarch64_cold_fallthrough_edges:
+    if rotated or func.aarch64_cold_fallthrough_edges:
         block_index = 0
         while block_index >= 0:
             kernel.block_layout_ids.append(block_index)
@@ -340,19 +517,20 @@ def emit_bit_count_intrinsic_call(
     src = reg_name(arg_type, 9)
     dst = reg_name(ret_type, 11)
     if callee.startswith("llvm.ctlz."):
-        lines.append(f"  clz {dst}, {src}")
+        lines.append(emitted_scalar_register_line('clz', dst, src))
     elif callee.startswith("llvm.cttz."):
-        lines.append(f"  rbit {dst}, {src}")
-        lines.append(f"  clz {dst}, {dst}")
+        lines.append(emitted_scalar_register_line('rbit', dst, src))
+        lines.append(emitted_scalar_register_line('clz', dst, dst))
     elif callee.startswith("llvm.ctpop."):
+        scratch = fp_register_number(10)
+        source = "x9"
         if arg_type.width == 32:
             lines.append(emitted_move_register_line("w10", "w9"))
-            lines.append("  fmov d10, x10")
-        else:
-            lines.append("  fmov d10, x9")
-        lines.append("  cnt v10.8b, v10.8b")
-        lines.append("  addv b10, v10.8b")
-        lines.append("  umov w11, v10.b[0]")
+            source = "x10"
+        lines.append(emitted_scalar_register_line("fmov", f"d{scratch}", source))
+        lines.append(emitted_vector_instruction_line("cnt", scratch, scratch))
+        lines.append(emitted_vector_instruction_line("addv", scratch, scratch))
+        lines.append(emitted_vector_instruction_line("umov", 11, scratch))
     else:
         raise BackendUnavailable(f"self backend does not support intrinsic {callee!r}")
     lines.extend(store_reg_to_value_slot(dst, func, dest))
@@ -467,7 +645,7 @@ def _phi_copy_to_register(
         # commits one with the same mask); a constant is materialised at
         # 32 bits.
         mask = 0xFF if header.second <= 8 else 0xFFFF
-        lines.append(f"  and {dest}, {dest}, #0x{mask:x}")
+        lines.append(emitted_scalar_immediate_line("and", dest, dest, mask, radix=16))
     return lines
 
 
@@ -576,52 +754,28 @@ def _emit_phi_assignments_indexed(
     if not phi_ids:
         return []
 
-    pending: list[int] = []
-    index = 0
-    while index < len(phi_ids):
-        if src_keys[index] != dest_keys[index]:
-            pending.append(index)
-        index += 1
+    # Plan the whole copy order before emitting any instruction: direct
+    # instruction capture records each instruction when its helper runs, so a
+    # copy generated and then dropped for the buffered path would leave its
+    # record behind (an FP cycle met after ready copies or an integer park).
+    steps = _phi_copy_schedule(kernel, phi_ids, src_keys, dest_keys)
+    if steps is None:
+        return _emit_phi_assignments_buffered(
+            func,
+            kernel,
+            phi_ids,
+            incoming_refs,
+            temp_offsets,
+            temp_offset,
+            dest_slot_ids,
+            dest_regs,
+            module_symbols,
+        )
     lines: list[str] = []
-    while pending:
-        ready: list[int] = []
-        for candidate in pending:
-            blocked = False
-            for other in pending:
-                if other != candidate and src_keys[other] == dest_keys[candidate]:
-                    blocked = True
-                    break
-            if not blocked:
-                ready.append(candidate)
-        if not ready:
-            victim = pending[0]
+    for step in steps:
+        if step < 0:
+            victim = -1 - step
             victim_phi: CompilerInt4 = kernel.phi_record(phi_ids[victim])
-            victim_header_is_scalar = False
-            if type(kernel) is IndexedFunctionKernel:
-                victim_header_scalar_id = victim_phi.second
-                victim_header_is_scalar = _scalar_window_is_complete(
-                    kernel.type_scalars, victim_header_scalar_id, 12, 0
-                )
-                if victim_header_is_scalar:
-                    victim_header_scalar = kernel.type_scalars.get_unchecked(
-                        victim_header_scalar_id * 12 + 0
-                    )
-                else:
-                    victim_header: CompilerInt4 = kernel.type_header(victim_header_scalar_id)
-            else:
-                victim_header: CompilerInt4 = kernel.type_header(victim_phi.second)
-            if (victim_header_scalar if victim_header_is_scalar else victim_header.first) == TYPE_KIND_FP:
-                return _emit_phi_assignments_buffered(
-                    func,
-                    kernel,
-                    phi_ids,
-                    incoming_refs,
-                    temp_offsets,
-                    temp_offset,
-                    dest_slot_ids,
-                    dest_regs,
-                    module_symbols,
-                )
             lines.extend(
                 _phi_copy_to_register(
                     func,
@@ -634,36 +788,92 @@ def _emit_phi_assignments_indexed(
                 )
             )
             src_regs[victim] = _PHI_CYCLE_REGISTER
-            src_keys[victim] = _PHI_REGISTER_KEY_BASE + _PHI_CYCLE_REGISTER
+            continue
+        candidate = step
+        phi = kernel.phi_record(phi_ids[candidate])
+        if dest_regs[candidate] >= 0:
+            lines.extend(
+                _phi_copy_to_register(
+                    func,
+                    kernel,
+                    phi.second,
+                    dest_regs[candidate],
+                    src_regs[candidate],
+                    incoming_refs[candidate],
+                    module_symbols,
+                )
+            )
+        else:
+            lines.extend(
+                _phi_copy_to_slot(
+                    func,
+                    kernel,
+                    phi.second,
+                    dest_slot_ids[candidate],
+                    src_regs[candidate],
+                    incoming_refs[candidate],
+                    module_symbols,
+                )
+            )
+    return lines
+
+
+def _phi_type_is_fp(kernel: IndexedFunctionKernel, phi_id: int) -> bool:
+    phi: CompilerInt4 = kernel.phi_record(phi_id)
+    if type(kernel) is IndexedFunctionKernel:
+        scalar_id = phi.second
+        if _scalar_window_is_complete(kernel.type_scalars, scalar_id, 12, 0):
+            return kernel.type_scalars.get_unchecked(scalar_id * 12 + 0) == TYPE_KIND_FP
+        header: CompilerInt4 = kernel.type_header(scalar_id)
+        return header.first == TYPE_KIND_FP
+    header = kernel.type_header(phi.second)
+    return header.first == TYPE_KIND_FP
+
+
+def _phi_copy_schedule(
+    kernel: IndexedFunctionKernel,
+    phi_ids: list[int],
+    src_keys: list[int],
+    dest_keys: list[int],
+) -> list[int] | None:
+    """The parallel copy's order: ``i`` copies phi ``i``; ``-1 - i`` parks
+    phi ``i``'s source in the cycle register first.
+
+    A copy is ready once no other pending copy still reads the location it
+    writes. A cycle parks one integer source; ``None`` when a cycle can only
+    be broken through a floating-point copy, which takes the buffered path
+    for the whole edge.
+    """
+    keys: list[int] = []
+    pending: list[int] = []
+    index = 0
+    while index < len(phi_ids):
+        keys.append(src_keys[index])
+        if src_keys[index] != dest_keys[index]:
+            pending.append(index)
+        index += 1
+    steps: list[int] = []
+    while pending:
+        ready: list[int] = []
+        for candidate in pending:
+            blocked = False
+            for other in pending:
+                if other != candidate and keys[other] == dest_keys[candidate]:
+                    blocked = True
+                    break
+            if not blocked:
+                ready.append(candidate)
+        if not ready:
+            victim = pending[0]
+            if _phi_type_is_fp(kernel, phi_ids[victim]):
+                return None
+            steps.append(-1 - victim)
+            keys[victim] = _PHI_REGISTER_KEY_BASE + _PHI_CYCLE_REGISTER
             continue
         for candidate in ready:
-            phi = kernel.phi_record(phi_ids[candidate])
-            if dest_regs[candidate] >= 0:
-                lines.extend(
-                    _phi_copy_to_register(
-                        func,
-                        kernel,
-                        phi.second,
-                        dest_regs[candidate],
-                        src_regs[candidate],
-                        incoming_refs[candidate],
-                        module_symbols,
-                    )
-                )
-            else:
-                lines.extend(
-                    _phi_copy_to_slot(
-                        func,
-                        kernel,
-                        phi.second,
-                        dest_slot_ids[candidate],
-                        src_regs[candidate],
-                        incoming_refs[candidate],
-                        module_symbols,
-                    )
-                )
+            steps.append(candidate)
             pending.remove(candidate)
-    return lines
+    return steps
 
 
 def _emit_phi_assignments_buffered(
@@ -698,8 +908,10 @@ def _emit_phi_assignments_buffered(
         )
         type_header: CompilerInt4 = kernel.type_header(phi.second)
         lines.append(
-            f"  {_indexed_phi_mem_op(type_header, load=False)} "
-            f"{reg_name_indexed(kernel, phi.second, 9)}, [x13]"
+            emitted_memory_instruction_line(
+                _indexed_phi_mem_op(type_header, load=False),
+                reg_name_indexed(kernel, phi.second, 9), "x13",
+            )
         )
         index += 1
     index = 0
@@ -709,8 +921,10 @@ def _emit_phi_assignments_buffered(
         type_header = kernel.type_header(phi.second)
         load_reg = dest_regs[index] if dest_regs[index] >= 0 else 9
         lines.append(
-            f"  {_indexed_phi_mem_op(type_header, load=True)} "
-            f"{reg_name_indexed(kernel, phi.second, load_reg)}, [x13]"
+            emitted_memory_instruction_line(
+                _indexed_phi_mem_op(type_header, load=True),
+                reg_name_indexed(kernel, phi.second, load_reg), "x13",
+            )
         )
         if dest_regs[index] < 0:
             lines.extend(

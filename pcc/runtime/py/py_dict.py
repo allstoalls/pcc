@@ -1,4 +1,4 @@
-"""Phase 4c.12: pcc-Python port of py_dict.c.
+"""pcc-Python runtime ported from the removed C file py_dict.c.
 
 Compact-dict: indices[] is the open-addressing probe table holding
 i64 slots that are either PY_DICT_EMPTY (-1), PY_DICT_TOMBSTONE (-2),
@@ -39,9 +39,10 @@ from pcc.runtime.py.py_abi_constants import (
     PYDICTOBJECT_INDICES_OFFSET,
     PYDICTOBJECT_ITEM_COUNT_OFFSET,
     PYDICTOBJECT_SIZE,
+    PYSTROBJECT_BYTE_LEN_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -58,7 +59,9 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     int_to_ptr,
+    atomic_load_i32,
     atomic_load_i64,
+    atomic_rmw_i32,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -91,29 +94,16 @@ py_class_namespace_commit_locked = extern(
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
-pcc_gc_backend4_zpage_register_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_register_owner_payload_span",
-    (c_ptr, c_ptr, c_int64),
-    c_int64,
-)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
-pcc_gc_publish_initialized = extern(
-    "pcc_gc_publish_initialized", (c_ptr,), c_void
-)
-pcc_gc_scheduler_root_register_handle = extern(
-    "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
-)
-pcc_gc_scheduler_root_unregister_handle = extern(
-    "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
-)
 pcc_py_gc_minor_graph_lock = extern(
     "pcc_py_gc_minor_graph_lock", (), c_void
 )
 pcc_py_gc_minor_graph_unlock = extern(
     "pcc_py_gc_minor_graph_unlock", (), c_void
 )
+pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
+pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
 pcc_gc_store_ptr_plan_init = extern(
     "pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void
 )
@@ -125,23 +115,14 @@ pcc_gc_store_ptr_plan_commit_locked = extern(
 pcc_gc_store_ptr_plan_finish = extern(
     "pcc_gc_store_ptr_plan_finish", (c_ptr,), c_void
 )
-pcc_gc_backend4_retarget_mutator_payload_locked = extern(
-    "pcc_gc_backend4_retarget_mutator_payload_locked",
-    (c_ptr, c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64),
-    c_int64,
-)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_str_hash = extern("py_str_hash", (c_ptr,), c_int64)
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_note_slot_write_barrier = extern(
-    "pcc_gc_note_slot_write_barrier",
-    (c_ptr, c_ptr, c_ptr),
-    c_void,
-)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
@@ -151,7 +132,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-pcc_tuple_from_owned_roots_lease = extern("pcc_tuple_from_owned_roots_lease", (c_ptr, c_int64, c_ptr), c_int64)
+py_tuple_from_owned_roots = extern("py_tuple_from_owned_roots", (c_ptr, c_int64, c_ptr), c_int64)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -162,6 +143,10 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_conversion_result_error = extern(
+    "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -169,6 +154,7 @@ py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+py_hash_key_error = extern("py_hash_key_error", (c_ptr, c_int64), c_void)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
@@ -180,6 +166,16 @@ pcc_gc_pointer_is_managed = extern(
 
 
 def _ptr_can_have_header(o) -> bool:
+    """Whether the Python value ``o`` has a readable header.
+
+    Every caller passes a value it holds (a dict operand or one read from a
+    rooted slot), so ``o`` is NULL, a tagged integer or an object: once the
+    debug cache is known off, that is the answer, as pcc_gc_store_root
+    reads headers. PCC_DEBUG_RUNTIME validates a value before reading its
+    header, so it keeps the provenance probe (45 instructions a call).
+    """
+    if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) == 0:
+        return ptr_is_null(o) == 0 and is_tagged_int(o) == 0
     return pcc_gc_pointer_is_managed(o) != 0
 
 
@@ -187,41 +183,6 @@ def _ptr_is_dict(o) -> bool:
     if not _ptr_can_have_header(o):
         return False
     return load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
-
-
-def _dict_read_prepare_root(slot, value, backend: int):
-    store_ptr(slot, 0, value)
-    if (
-        (backend == 3 or backend == 4)
-        and ptr_is_null(value) == 0
-        and is_tagged_int(value) == 0
-    ):
-        handle = pcc_gc_scheduler_root_register_handle(slot)
-        if ptr_is_null(handle) == 0:
-            store_ptr(slot, 0, pcc_gc_load_ptr(null(), slot))
-        return handle
-    return null()
-
-
-def _dict_read_root_failed(value, backend: int, handle) -> int:
-    if backend != 3 and backend != 4:
-        return 0
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return 0
-    return ptr_is_null(handle)
-
-
-def _dict_read_reload_root(slot, handle):
-    value = load_ptr(slot, 0)
-    if ptr_is_null(handle) == 0:
-        value = pcc_gc_load_ptr(null(), slot)
-        store_ptr(slot, 0, value)
-    return value
-
-
-def _dict_read_finish_root(handle) -> None:
-    if ptr_is_null(handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(handle)
 
 
 def _alloc_tables(d, capacity: int) -> int:
@@ -244,7 +205,6 @@ def _alloc_tables(d, capacity: int) -> int:
     store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
     store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)  # item count
     store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)  # entries_used
-    pcc_gc_backend4_zpage_register_owner_payload_span(d, entries, capacity * DICTENTRY_SIZE)
     return 0
 
 
@@ -294,7 +254,7 @@ def _dict_fast0_hash(key, kind: int) -> int:
     return py_str_hash(key)
 
 
-def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot) -> int:
+def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot, raw_length: int) -> int:
     """Refcount-backend (GC0) probe for a str or tagged-int key.
 
     Nothing here allocates, runs user code or collects, so no root, lock,
@@ -336,7 +296,7 @@ def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot) -> int:
                 ptr_is_null(entry_key) == 0
                 and load_i64(entries, entry_off + DICTENTRY_HASH_OFFSET) == hash_val
             ):
-                if ptr_eq(entry_key, key) != 0:
+                if kind != 3 and ptr_eq(entry_key, key) != 0:
                     return ix
                 entry_tagged: int = is_tagged_int(entry_key)
                 if kind == 1:
@@ -345,7 +305,11 @@ def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot) -> int:
                     # Two distinct tagged ints sharing a hash (-1/-2) differ.
                 elif entry_tagged == 0:
                     if load_i32(entry_key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-                        if py_str_eq(entry_key, key) != 0:
+                        if kind == 3:
+                            if load_i64(entry_key, PYSTROBJECT_BYTE_LEN_OFFSET) == raw_length:
+                                if raw_length == 0 or _memcmp(ptr_add(entry_key, PYSTROBJECT_DATA_OFFSET), key, raw_length) == 0:
+                                    return ix
+                        elif py_str_eq(entry_key, key) != 0:
                             return ix
                     else:
                         return -3
@@ -383,6 +347,85 @@ def _dict_insert_fast0(d, key, value, slot: int, hash_val: int) -> int:
 
 
 
+def _dict_table_lock(d) -> None:
+    """Lock ``d``'s tables in container mode (no-op otherwise).
+
+    In container mode (GC0 and the count-free tracers, without the
+    provenance probe) every transaction on ``d``'s indices, entries or
+    counts holds this lock, readers and writers alike. A lookup, an eager
+    keys/values/items copy and a str/tagged-int set of an ordinary dict hold
+    it alone (_dict_read_lock, _dict_set_gc0_locked), so carriers working on
+    different dicts do not queue on the graph lock. Every other transaction
+    takes the graph lock outside it, as before, which keeps a class
+    namespace (_DICT_CLASS_NAMESPACE_FLAG) and a table replacement (_rehash)
+    excluded from the graph-lock readers outside this module. The holder
+    takes no other lock, runs no user code and allocates nothing.
+    """
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(d)
+
+
+def _dict_table_unlock(d) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(d)
+
+
+def _dict_read_lock(d) -> None:
+    """Lock ``d`` for a transaction that only reads its tables."""
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(d)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _dict_read_unlock(d) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock(d)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
+# Header flag of a dict installed as a class namespace (a type-specific bit:
+# classes use the same value for PY_FLAG_CLASS_SLOTS_ONLY). Attribute lookup
+# reads a namespace's entry slots under the graph lock alone and copies the
+# selected value there (py_class _special_lookup_locked), so every writer of
+# a namespace keeps the graph lock even where an ordinary dict's set holds
+# only its container lock.
+_DICT_CLASS_NAMESPACE_FLAG = 2097152
+
+# Optimistic attempts of one rooted operation before it reports a failure;
+# each failed attempt means another writer committed meanwhile.
+_DICT_OPERATION_ATTEMPT_LIMIT = 1048576
+
+
+@c_abi_export("py_dict_mark_class_namespace")
+def py_dict_mark_class_namespace(d) -> None:
+    """Mark ``d`` before it is published as a class namespace."""
+    if _ptr_is_dict(d):
+        atomic_rmw_i32("or", d, PYOBJECTHEADER_FLAGS_OFFSET, _DICT_CLASS_NAMESPACE_FLAG, "release")
+
+
+def _dict_set_needs_graph_lock(d) -> int:
+    """1 when a set of ``d`` must take the graph lock outside its table lock."""
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
+        return 1
+    if (atomic_load_i32(d, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & _DICT_CLASS_NAMESPACE_FLAG) != 0:
+        return 1
+    return 0
+
+
+def _dict_graph_table_lock(d) -> None:
+    """The graph lock, then ``d``'s table lock: a graph-locked transaction
+    that reads or writes ``d``'s tables."""
+    pcc_py_gc_minor_graph_lock()
+    _dict_table_lock(d)
+
+
+def _dict_graph_table_unlock(d) -> None:
+    _dict_table_unlock(d)
+    pcc_py_gc_minor_graph_unlock()
+
+
 def _dict_insert_rooted_slot(
     dict_slot,
     dict_handle,
@@ -402,16 +445,17 @@ def _dict_insert_rooted_slot(
     # commits exactly one slot, so key and value need one plan each; both are
     # initialized before the lock and finished after it, keeping every
     # incref/decref finalizer outside the locked transaction.
-    d = _dict_read_reload_root(dict_slot, dict_handle)
+    d = load_ptr(dict_slot, 0)
     key_plan = stack_alloc(128)
     value_plan = stack_alloc(128)
     backend: int = pcc_gc_backend()
     pcc_gc_store_ptr_plan_init(key_plan, d, backend)
     pcc_gc_store_ptr_plan_init(value_plan, d, backend)
     pcc_py_gc_minor_graph_lock()
-    d = _dict_read_reload_root(dict_slot, dict_handle)
-    key = _dict_read_reload_root(key_slot, key_handle)
-    value = _dict_read_reload_root(value_slot, value_handle)
+    d = load_ptr(dict_slot, 0)
+    key = load_ptr(key_slot, 0)
+    value = load_ptr(value_slot, 0)
+    _dict_table_lock(d)
     committed: int = 0
     namespace_valid: int = 1
     if namespace_commit_context != 0:
@@ -459,11 +503,12 @@ def _dict_insert_rooted_slot(
                 # The entry was never indexed, so it stays unreachable; plan
                 # finish still balances any partial store.
                 store_i64(entries, entry_off + DICTENTRY_HASH_OFFSET, 0)
+    _dict_table_unlock(d)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(key_plan)
     pcc_gc_store_ptr_plan_finish(value_plan)
     if committed > 0:
-        d = _dict_read_reload_root(dict_slot, dict_handle)
+        d = load_ptr(dict_slot, 0)
         if _ptr_is_dict(d):
             _maybe_grow(d)
     return committed
@@ -484,12 +529,13 @@ def _dict_replace_value_rooted_slot(
 ) -> int:
     # `d[k] = v` keeps the original stored key object, so this never writes the
     # key slot.  The displaced value is released in plan finish, after unlock.
-    d = _dict_read_reload_root(dict_slot, dict_handle)
+    d = load_ptr(dict_slot, 0)
     plan = stack_alloc(128)
     pcc_gc_store_ptr_plan_init(plan, d, pcc_gc_backend())
     pcc_py_gc_minor_graph_lock()
-    d = _dict_read_reload_root(dict_slot, dict_handle)
-    value = _dict_read_reload_root(value_slot, value_handle)
+    d = load_ptr(dict_slot, 0)
+    value = load_ptr(value_slot, 0)
+    _dict_table_lock(d)
     committed: int = 0
     namespace_valid: int = 1
     if namespace_commit_context != 0:
@@ -519,6 +565,7 @@ def _dict_replace_value_rooted_slot(
     if committed > 0:
         if namespace_commit_context != 0:
             py_class_namespace_commit_locked(int_to_ptr(namespace_commit_context), d)
+    _dict_table_unlock(d)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(plan)
     return committed
@@ -538,14 +585,15 @@ def _dict_del_rooted_slot(
     # both releases run in plan finish after unlock.  The legacy path decref'd
     # key and value first, so a finalizer re-entering the dict could observe a
     # freed key behind a still-live index.
-    d = _dict_read_reload_root(dict_slot, dict_handle)
+    d = load_ptr(dict_slot, 0)
     key_plan = stack_alloc(128)
     value_plan = stack_alloc(128)
     backend: int = pcc_gc_backend()
     pcc_gc_store_ptr_plan_init(key_plan, d, backend)
     pcc_gc_store_ptr_plan_init(value_plan, d, backend)
     pcc_py_gc_minor_graph_lock()
-    d = _dict_read_reload_root(dict_slot, dict_handle)
+    d = load_ptr(dict_slot, 0)
+    _dict_table_lock(d)
     committed: int = 0
     namespace_valid: int = 1
     if namespace_commit_context != 0:
@@ -584,6 +632,7 @@ def _dict_del_rooted_slot(
                 committed = 1
                 if namespace_commit_context != 0:
                     py_class_namespace_commit_locked(int_to_ptr(namespace_commit_context), d)
+    _dict_table_unlock(d)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(key_plan)
     pcc_gc_store_ptr_plan_finish(value_plan)
@@ -596,40 +645,39 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
     # report through status_slot when it is non-null.
     if ptr_is_null(status_slot) == 0:
         store_i64(status_slot, 0, 0)
-    backend: int = pcc_gc_backend()
     dict_slot = stack_alloc(8)
     key_slot = stack_alloc(8)
     value_slot = stack_alloc(8)
     candidate_slot = stack_alloc(8)
-    dict_handle = _dict_read_prepare_root(dict_slot, d, backend)
-    if _dict_read_root_failed(d, backend, dict_handle) != 0:
-        return null()
-    key_handle = _dict_read_prepare_root(key_slot, key, backend)
-    if _dict_read_root_failed(key, backend, key_handle) != 0:
-        _dict_read_finish_root(dict_handle)
-        return null()
-    value_handle = _dict_read_prepare_root(value_slot, value, backend)
-    if _dict_read_root_failed(value, backend, value_handle) != 0:
-        _dict_read_finish_root(key_handle)
-        _dict_read_finish_root(dict_handle)
-        return null()
-    key = _dict_read_reload_root(key_slot, key_handle)
+    store_ptr(dict_slot, 0, d)
+    store_ptr(key_slot, 0, key)
+    store_ptr(value_slot, 0, value)
+    key = load_ptr(key_slot, 0)
     hash_val: int = py_obj_hash(key)
-    d = _dict_read_reload_root(dict_slot, dict_handle)
-    key = _dict_read_reload_root(key_slot, key_handle)
+    d = load_ptr(dict_slot, 0)
+    key = load_ptr(key_slot, 0)
     if py_err_occurred() != 0:
-        _dict_read_finish_root(value_handle)
-        _dict_read_finish_root(key_handle)
-        _dict_read_finish_root(dict_handle)
+        py_hash_key_error(key, 1)
         return null()
 
     result = null()
     done: int = 0
     attempts: int = 0
-    while done == 0 and attempts < 16:
+    # The probe reads the tables without a lock and the commit revalidates
+    # them under it, so an attempt fails only when another writer changed
+    # the dict meanwhile: retry until the operation completes. Giving up
+    # after a few attempts dropped a set (or reported a present key missing)
+    # with no error while other carriers kept inserting.
+    while done == 0:
         attempts = attempts + 1
-        d = _dict_read_reload_root(dict_slot, dict_handle)
-        key = _dict_read_reload_root(key_slot, key_handle)
+        if attempts > _DICT_OPERATION_ATTEMPT_LIMIT:
+            py_runtime_error_if_unset(
+                cstr("dictionary operation"),
+                cstr("the dictionary changed during every attempt of the operation"),
+            )
+            return null()
+        d = load_ptr(dict_slot, 0)
+        key = load_ptr(key_slot, 0)
         if not _ptr_is_dict(d):
             done = 1
             continue
@@ -685,59 +733,45 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
                     else:
                         callback = 1
                         py_incref(entry_key)
-                        candidate_handle = _dict_read_prepare_root(
-                            candidate_slot, entry_key, backend
-                        )
-                        if _dict_read_root_failed(
-                            entry_key, backend, candidate_handle
-                        ) != 0:
-                            py_decref(entry_key)
-                            done = 1
-                        else:
-                            before_d = d
-                            equal = py_obj_eq(entry_key, key)
-                            d = _dict_read_reload_root(dict_slot, dict_handle)
-                            key = _dict_read_reload_root(key_slot, key_handle)
-                            candidate = _dict_read_reload_root(
-                                candidate_slot, candidate_handle
-                            )
-                            _dict_read_finish_root(candidate_handle)
-                            stable: int = 0
-                            if ptr_eq(d, before_d) != 0 and _ptr_is_dict(d):
-                                if (
-                                    load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
-                                        == capacity
-                                    and ptr_eq(
-                                        load_ptr(d, PYDICTOBJECT_INDICES_OFFSET),
-                                        indices,
-                                    ) != 0
-                                    and ptr_eq(
-                                        load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET),
-                                        entries,
-                                    ) != 0
-                                    and load_i64(indices, j * 8) == ix
-                                ):
-                                    current = _entry_key(d, entries, entry_off)
-                                    if ptr_eq(current, candidate) != 0:
-                                        stable = 1
-                            py_decref(candidate)
-                            if py_err_occurred() != 0:
-                                # A raising __eq__ leaves py_obj_eq returning
-                                # 0.  Treating that as "not equal" would keep
-                                # probing and, in set mode, insert -- mutating
-                                # the dict even though the statement raises.
-                                _dict_read_finish_root(value_handle)
-                                _dict_read_finish_root(key_handle)
-                                _dict_read_finish_root(dict_handle)
-                                return null()
-                            if stable == 0:
-                                restart = 1
+                        store_ptr(candidate_slot, 0, entry_key)
+                        before_d = d
+                        equal = py_obj_eq(entry_key, key)
+                        d = load_ptr(dict_slot, 0)
+                        key = load_ptr(key_slot, 0)
+                        candidate = load_ptr(candidate_slot, 0)
+                        stable: int = 0
+                        if ptr_eq(d, before_d) != 0 and _ptr_is_dict(d):
+                            if (
+                                load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+                                    == capacity
+                                and ptr_eq(
+                                    load_ptr(d, PYDICTOBJECT_INDICES_OFFSET),
+                                    indices,
+                                ) != 0
+                                and ptr_eq(
+                                    load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET),
+                                    entries,
+                                ) != 0
+                                and load_i64(indices, j * 8) == ix
+                            ):
+                                current = _entry_key(d, entries, entry_off)
+                                if ptr_eq(current, candidate) != 0:
+                                    stable = 1
+                        py_decref(candidate)
+                        if py_err_occurred() != 0:
+                            # A raising __eq__ leaves py_obj_eq returning
+                            # 0.  Treating that as "not equal" would keep
+                            # probing and, in set mode, insert -- mutating
+                            # the dict even though the statement raises.
+                            return null()
+                        if stable == 0:
+                            restart = 1
                     if callback == 0 or restart == 0:
                         if equal != 0 and restart == 0 and done == 0:
                             if mode == 1:
                                 removed: int = _dict_del_rooted_slot(
                                     dict_slot,
-                                    dict_handle,
+                                    null(),
                                     indices,
                                     entries,
                                     capacity,
@@ -760,9 +794,9 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
                             elif mode == 2:
                                 replaced: int = _dict_replace_value_rooted_slot(
                                     dict_slot,
-                                    dict_handle,
+                                    null(),
                                     value_slot,
-                                    value_handle,
+                                    null(),
                                     indices,
                                     entries,
                                     capacity,
@@ -793,18 +827,28 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
                 perturb = _perturb_shift5(perturb)
                 j = (j * 5 + perturb + 1) & mask
                 probes = probes + 1
+        if mode != 2 and restart == 0 and done == 0:
+            # Every slot was probed and none was empty: the key is absent.
+            done = 1
         if mode == 2 and restart == 0 and mutated == 0:
             target: int = insert_slot
             if target < 0:
                 target = first_tombstone
-            if target >= 0:
+            if target < 0 or entries_used >= capacity:
+                # No free index or entry slot: grow the table (a concurrent
+                # grower may already have), then probe the new one.
+                done = 0
+                if _maybe_grow(d) < 0:
+                    py_raise_owned(py_exc_new(19, cstr("dictionary entry storage allocation failed")))
+                    return null()
+            else:
                 inserted: int = _dict_insert_rooted_slot(
                     dict_slot,
-                    dict_handle,
+                    null(),
                     key_slot,
-                    key_handle,
+                    null(),
                     value_slot,
-                    value_handle,
+                    null(),
                     indices,
                     entries,
                     capacity,
@@ -822,9 +866,6 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
                     restart = 1
                 elif ptr_is_null(status_slot) == 0:
                     store_i64(status_slot, 0, 1)
-    _dict_read_finish_root(value_handle)
-    _dict_read_finish_root(key_handle)
-    _dict_read_finish_root(dict_handle)
     return result
 
 
@@ -842,86 +883,22 @@ def _rehash_find_empty_slot(indices, capacity: int, hash_val: int) -> int:
     return -1
 
 
-def _rehash_refcount_fast(d, new_capacity: int) -> int:
-    old_entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-    old_indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
-    old_entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-    new_indices = malloc(new_capacity * 8)
-    new_entries = malloc(new_capacity * DICTENTRY_SIZE)
-    if ptr_is_null(new_indices) != 0 or ptr_is_null(new_entries) != 0:
-        free(new_entries)
-        free(new_indices)
-        return -1
-    memset(new_entries, 0, new_capacity * DICTENTRY_SIZE)
-    init_index: int = 0
-    while init_index < new_capacity:
-        store_i64(new_indices, init_index * 8, -1)
-        init_index = init_index + 1
-    new_entries_used: int = 0
-    old_index: int = 0
-    while old_index < old_entries_used:
-        old_off: int = old_index * DICTENTRY_SIZE
-        key = load_ptr(old_entries, old_off + DICTENTRY_KEY_OFFSET)
-        if ptr_is_null(key) == 0:
-            hash_value: int = load_i64(
-                old_entries, old_off + DICTENTRY_HASH_OFFSET
-            )
-            target_slot: int = _rehash_find_empty_slot(
-                new_indices, new_capacity, hash_value
-            )
-            if target_slot < 0:
-                free(new_entries)
-                free(new_indices)
-                return -1
-            new_off: int = new_entries_used * DICTENTRY_SIZE
-            store_i64(
-                new_entries, new_off + DICTENTRY_HASH_OFFSET, hash_value
-            )
-            store_ptr(new_entries, new_off + DICTENTRY_KEY_OFFSET, key)
-            store_ptr(
-                new_entries,
-                new_off + DICTENTRY_VALUE_OFFSET,
-                load_ptr(old_entries, old_off + DICTENTRY_VALUE_OFFSET),
-            )
-            store_i64(new_indices, target_slot * 8, new_entries_used)
-            new_entries_used = new_entries_used + 1
-        old_index = old_index + 1
-    store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, new_indices)
-    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, new_entries)
-    store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, new_capacity)
-    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, new_entries_used)
-    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, new_entries_used)
-    free(old_indices)
-    free(old_entries)
-    return 0
-
-
 def _rehash(d, new_capacity: int) -> int:
     if ptr_is_null(d) != 0 or new_capacity <= 0:
         return -1
-    initial_backend: int = pcc_gc_backend()
-    # The unlocked table swap is single-threaded only: another carrier may
-    # be reading the old table under the graph lock.
-    if initial_backend == 0 and pcc_threads_enabled() == 0:
-        return _rehash_refcount_fast(d, new_capacity)
     owner_slot = stack_alloc(8)
     store_ptr(owner_slot, 0, d)
-    owner_handle = null()
-    if initial_backend == 3 or initial_backend == 4:
-        owner_handle = pcc_gc_scheduler_root_register_handle(owner_slot)
-        if ptr_is_null(owner_handle) != 0:
-            return -1
 
+    # The new tables are allocated outside the locks and the snapshot is
+    # revalidated under them, so an attempt fails only when another writer
+    # changed the tables meanwhile. Inserts stop once the table is full, so
+    # retrying converges; giving up after eight attempts left a full table
+    # that every later insert failed on.
     attempt: int = 0
-    while attempt < 8:
+    while attempt < _DICT_OPERATION_ATTEMPT_LIMIT:
         attempt = attempt + 1
         pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            break
-        if ptr_is_null(owner_handle) == 0:
-            d = pcc_gc_load_ptr(null(), owner_slot)
-            store_ptr(owner_slot, 0, d)
+        _dict_table_lock(d)
         old_entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
         old_indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
         old_capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
@@ -929,11 +906,15 @@ def _rehash(d, new_capacity: int) -> int:
             d, PYDICTOBJECT_ENTRIES_USED_OFFSET
         )
         old_size: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        _dict_graph_table_unlock(d)
         if ptr_is_null(old_entries) != 0 or ptr_is_null(old_indices) != 0:
             break
-        if old_capacity <= 0 or new_capacity < old_capacity:
+        if old_capacity <= 0:
             break
+        if new_capacity < old_capacity or old_entries_used <= (old_capacity * 2) // 3:
+            # Another grower already replaced the tables (_maybe_grow, the
+            # only caller, asks only above two thirds of the entries).
+            return 0
         if old_entries_used < 0 or old_entries_used > old_capacity:
             break
         if old_size < 0 or old_size > new_capacity:
@@ -962,15 +943,10 @@ def _rehash(d, new_capacity: int) -> int:
             init_index = init_index + 1
 
         pcc_py_gc_minor_graph_lock()
-        if pcc_gc_backend() != initial_backend:
-            pcc_py_gc_minor_graph_unlock()
-            free(slot_pairs)
-            free(new_entries)
-            free(new_indices)
-            break
-        if ptr_is_null(owner_handle) == 0:
-            d = pcc_gc_load_ptr(null(), owner_slot)
-            store_ptr(owner_slot, 0, d)
+        # The copy and the installation are one table transaction: a set
+        # holding only the table lock cannot change an old entry after it
+        # was copied, nor release a value the new tables still name.
+        _dict_table_lock(d)
         if (
             ptr_eq(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), old_entries) == 0
             or ptr_eq(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), old_indices) == 0
@@ -978,7 +954,7 @@ def _rehash(d, new_capacity: int) -> int:
             or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) != old_entries_used
             or load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) != old_size
         ):
-            pcc_py_gc_minor_graph_unlock()
+            _dict_graph_table_unlock(d)
             free(slot_pairs)
             free(new_entries)
             free(new_indices)
@@ -1040,17 +1016,9 @@ def _rehash(d, new_capacity: int) -> int:
 
         retargeted: int = 0
         if copy_valid != 0:
-            retargeted = pcc_gc_backend4_retarget_mutator_payload_locked(
-                d,
-                old_entries,
-                old_capacity * DICTENTRY_SIZE,
-                new_entries,
-                new_capacity * DICTENTRY_SIZE,
-                slot_pairs,
-                pair_count,
-            )
+            retargeted = 1
         if copy_valid == 0 or retargeted == 0:
-            pcc_py_gc_minor_graph_unlock()
+            _dict_graph_table_unlock(d)
             free(slot_pairs)
             free(new_entries)
             free(new_indices)
@@ -1058,10 +1026,9 @@ def _rehash(d, new_capacity: int) -> int:
         pair_index: int = 0
         while pair_index < pair_count:
             new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
-            pcc_gc_note_slot_write_barrier(
-                d, new_slot, load_ptr(new_slot, 0)
-            )
             pair_index = pair_index + 1
+        # A reader under the container lock sees the old tables or the new
+        # ones; the old ones are freed below, after it has left.
         store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, new_indices)
         store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, new_entries)
         store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, new_capacity)
@@ -1069,20 +1036,13 @@ def _rehash(d, new_capacity: int) -> int:
         store_i64(
             d, PYDICTOBJECT_ENTRIES_USED_OFFSET, new_entries_used
         )
-        if retargeted == 2:
-            pcc_gc_backend4_zpage_register_owner_payload_span(
-                d, new_entries, new_capacity * DICTENTRY_SIZE
-            )
+        _dict_table_unlock(d)
         pcc_py_gc_minor_graph_unlock()
         free(old_indices)
         free(old_entries)
         free(slot_pairs)
-        if ptr_is_null(owner_handle) == 0:
-            pcc_gc_scheduler_root_unregister_handle(owner_handle)
         return 0
 
-    if ptr_is_null(owner_handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(owner_handle)
     return -1
 
 
@@ -1112,7 +1072,6 @@ def _dict_new_with_capacity(capacity: int):
         py_decref(d)
         return null()
     py_gc_track(d)
-    pcc_gc_publish_initialized(d)
     return d
 
 
@@ -1143,15 +1102,10 @@ def py_dict_set(d, key, value) -> None:
         return
     if ptr_is_null(key) != 0:
         return
-    if pcc_gc_backend() == 0:
-        kind: int = _dict_fast0_key_kind(key)
-        if kind != 0:
-            # The unlocked probe and insert are single-threaded only.
-            if pcc_threads_enabled() == 0:
-                if _dict_set_fast0(d, key, value, kind) != 0:
-                    return
-            elif _dict_set_gc0_locked(d, key, value, kind) != 0:
-                return
+    kind: int = _dict_fast0_key_kind(key)
+    if kind != 0:
+        if _dict_set_gc0_locked(d, key, value, kind) != 0:
+            return
     _dict_rooted_op(d, key, value, 2, null())
 
 
@@ -1159,7 +1113,7 @@ def _dict_set_fast0(d, key, value, kind: int) -> int:
     """Single-threaded GC0 set for a str or tagged-int key; 0 if unhandled."""
     insert_slot = stack_alloc(8)
     hash_val: int = _dict_fast0_hash(key, kind)
-    ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot)
+    ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot, 0)
     if ix >= 0:
         # ``d[k] = v`` keeps the stored key object; replace the value.
         entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
@@ -1177,23 +1131,27 @@ def _dict_set_fast0(d, key, value, kind: int) -> int:
 
 
 def _dict_gc0_admitted_locked() -> int:
-    """The graph-locked GC0 retain applies: no switch, probe or log."""
-    if (load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0
-            or atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0
-            or load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
+    """The graph-locked GC0 retain applies: no switch, probe or log.
+
+    The nonmoving count-free GC1/GC2 share it: their retain is reachability
+    and pcc_gc_try_init_ptr_locked shades a first store during a cycle.
+    """
+    if (atomic_load_i64(global_addr('pcc_gc_foreign_lease_active'), 0, 'acquire') < 0 or load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0 or load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0):
         return 0
     return 1
 
 
 def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
-    """Threaded GC0 set for a str or tagged-int key in one graph transaction.
+    """Threaded GC0 set for a str or tagged-int key in one transaction.
 
     The probe runs no callback; the new value (and on insert the key) is
     retained under the lock, and a replaced value is released after it,
     where its finalizer may run. Returns 0 with the dict unchanged when the
     rooted operation must decide (equality callbacks, no room, a refused
-    retain).
+    retain). In container mode an ordinary dict holds only its table lock:
+    the transaction neither replaces the tables (growth runs after it, in
+    _rehash) nor touches another object's memory, and every reader of the
+    tables holds that lock too. A class namespace keeps the graph lock.
     """
     hash_val: int = _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
@@ -1203,9 +1161,12 @@ def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
     retained = stack_alloc(C_POINTER_SIZE)
     released = null()
     done: int = 0
-    pcc_py_gc_minor_graph_lock()
+    graph_locked: int = _dict_set_needs_graph_lock(d)
+    if graph_locked != 0:
+        pcc_py_gc_minor_graph_lock()
+    _dict_table_lock(d)
     if _dict_gc0_admitted_locked() != 0:
-        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot)
+        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot, 0)
         entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
         if ix >= 0:
             field = ptr_add(entries, ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
@@ -1238,7 +1199,9 @@ def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
                         # Unpublished: take the retained key back out.
                         released = load_ptr(key_field, 0)
                         store_ptr(key_field, 0, null())
-    pcc_py_gc_minor_graph_unlock()
+    _dict_table_unlock(d)
+    if graph_locked != 0:
+        pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(released) == 0:
         py_decref(released)
     if done == 2:
@@ -1257,9 +1220,9 @@ def _dict_get_gc0_locked(d, key, kind: int, result_slot) -> int:
     hash_val: int = _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
     status: int = -1
-    pcc_py_gc_minor_graph_lock()
+    _dict_read_lock(d)
     if _dict_gc0_admitted_locked() != 0:
-        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot)
+        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot, 0)
         if ix >= 0:
             field = ptr_add(
                 load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET),
@@ -1270,7 +1233,68 @@ def _dict_get_gc0_locked(d, key, kind: int, result_slot) -> int:
                     status = 1
         elif ix == -1:
             status = 0
-    pcc_py_gc_minor_graph_unlock()
+    _dict_read_unlock(d)
+    return status
+
+
+def _dict_get_default_gc0_locked(d, key, kind: int, default_slot, result_slot) -> int:
+    """Threaded GC0 ``d.get(key, default)`` for a str or tagged-int key in
+    one lookup transaction.
+
+    Retains the found value, or the default when the key is absent, into the
+    caller's empty result owner and returns 1. Returns -1 with nothing
+    published when the rooted operation must decide: an equality callback,
+    an exhausted probe budget, a refused retain or an unadmitted state.
+    """
+    hash_val: int = _dict_fast0_hash(key, kind)
+    insert_slot = stack_alloc(8)
+    status: int = -1
+    _dict_read_lock(d)
+    if _dict_gc0_admitted_locked() != 0:
+        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot, 0)
+        source = null()
+        if ix >= 0:
+            field = ptr_add(
+                load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET),
+                ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET,
+            )
+            if ptr_is_null(load_ptr(field, 0)) == 0:
+                source = field
+        elif ix == -1 and load_i64(insert_slot, 0) >= 0:
+            source = default_slot
+        if ptr_is_null(source) == 0:
+            if pcc_gc_try_init_ptr_locked(result_slot, source) != 0:
+                status = 1
+    _dict_read_unlock(d)
+    return status
+
+
+@c_abi_export("pcc_dict_get_name_bytes")
+def pcc_dict_get_name_bytes(d, text, length: int, result_slot) -> int:
+    """Exact byte lookup. Negative means caller must construct its original
+    owned key and use the full rooted path; no callback runs here."""
+    if not _ptr_is_dict(d) or ptr_is_null(text) != 0 or length < 0:
+        return -1
+    h: int = -3750763034362895579
+    i: int = 0
+    while i < length:
+        h = (h ^ (load_i8(text, i) & 255)) * 1099511628211
+        i = i + 1
+    if h == -1:
+        h = -2
+    insert_slot = stack_alloc(8)
+    status: int = -1
+    _dict_read_lock(d)
+    if _dict_gc0_admitted_locked() != 0:
+        ix: int = _dict_probe_fast0(d, text, 3, h, insert_slot, length)
+        if ix >= 0:
+            field = ptr_add(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
+            if ptr_is_null(load_ptr(field, 0)) == 0:
+                if pcc_gc_try_init_ptr_locked(result_slot, field) != 0:
+                    status = 1
+        elif ix == -1 and load_i64(insert_slot, 0) >= 0:
+            status = 0
+    _dict_read_unlock(d)
     return status
 
 
@@ -1303,8 +1327,7 @@ def py_dict_from_static_pairs(pairs, count: int):
     # not in rehashing.
     # The new dict is private until it is returned: GC0 inserts unlocked.
     private0: int = 0
-    if pcc_gc_backend() == 0:
-        private0 = 1
+    private0 = 1
     index: int = 0
     while index < count:
         key = load_ptr(pairs, index * 16)
@@ -1355,37 +1378,37 @@ def _static_agg_element(desc, cursor, owned_slot):
 
 
 def _static_agg_dict(desc, cursor, count: int):
-    backend: int = pcc_gc_backend()
+    # Keep empty literal allocation identical to the ordinary lowering.
+    # No immutable/singleton shortcut: each entry remains independently mutable.
+    if count == 0:
+        return py_dict_new_presized(0)
     dict_slot = stack_alloc(8)
     owned_slot = stack_alloc(8)
     d = py_dict_new()
     if ptr_is_null(d) != 0:
         return null()
-    dict_handle = _dict_read_prepare_root(dict_slot, d, backend)
-    if _dict_read_root_failed(d, backend, dict_handle) != 0:
-        py_decref(d)
-        return null()
+    store_ptr(dict_slot, 0, d)
     index: int = 0
     while index < count:
         key = _static_agg_element(desc, cursor, owned_slot)
         value = _static_agg_element(desc, cursor, owned_slot)
         value_owned: int = load_i64(owned_slot, 0)
         if ptr_is_null(value) != 0:
-            _dict_read_finish_root(dict_handle)
+            # Discard the partial parent; nested owners already stored in it
+            # retire through its ordinary destruction path.
+            py_decref(load_ptr(dict_slot, 0))
             return null()
         # The nested build above may have allocated and moved the container.
-        d = _dict_read_reload_root(dict_slot, dict_handle)
+        d = load_ptr(dict_slot, 0)
         py_dict_set(d, key, value)
         if value_owned != 0:
             py_decref(value)
         index = index + 1
-    d = _dict_read_reload_root(dict_slot, dict_handle)
-    _dict_read_finish_root(dict_handle)
+    d = load_ptr(dict_slot, 0)
     return d
 
 
 def _static_agg_sequence(desc, cursor, count: int, is_tuple: int):
-    backend: int = pcc_gc_backend()
     seq_slot = stack_alloc(8)
     owned_slot = stack_alloc(8)
     if is_tuple != 0:
@@ -1394,18 +1417,15 @@ def _static_agg_sequence(desc, cursor, count: int, is_tuple: int):
         seq = py_list_new(count)
     if ptr_is_null(seq) != 0:
         return null()
-    seq_handle = _dict_read_prepare_root(seq_slot, seq, backend)
-    if _dict_read_root_failed(seq, backend, seq_handle) != 0:
-        py_decref(seq)
-        return null()
+    store_ptr(seq_slot, 0, seq)
     index: int = 0
     while index < count:
         value = _static_agg_element(desc, cursor, owned_slot)
         value_owned: int = load_i64(owned_slot, 0)
         if ptr_is_null(value) != 0:
-            _dict_read_finish_root(seq_handle)
+            py_decref(load_ptr(seq_slot, 0))
             return null()
-        seq = _dict_read_reload_root(seq_slot, seq_handle)
+        seq = load_ptr(seq_slot, 0)
         if is_tuple != 0:
             py_tuple_set_item(seq, index, value)
         else:
@@ -1413,8 +1433,7 @@ def _static_agg_sequence(desc, cursor, count: int, is_tuple: int):
         if value_owned != 0:
             py_decref(value)
         index = index + 1
-    seq = _dict_read_reload_root(seq_slot, seq_handle)
-    _dict_read_finish_root(seq_handle)
+    seq = load_ptr(seq_slot, 0)
     return seq
 
 
@@ -1457,31 +1476,15 @@ def py_dict_get(d, key):
         return null()
     if ptr_is_null(key) != 0:
         return null()
-    if pcc_gc_backend() == 0:
-        kind: int = _dict_fast0_key_kind(key)
-        if kind != 0:
-            # The unlocked probe is single-threaded only.
-            if pcc_threads_enabled() == 0:
-                insert_slot = stack_alloc(8)
-                ix: int = _dict_probe_fast0(
-                    d, key, kind, _dict_fast0_hash(key, kind), insert_slot
-                )
-                if ix >= 0:
-                    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-                    found = load_ptr(entries, ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
-                    if ptr_is_null(found) == 0:
-                        py_incref(found)
-                        return found
-                elif ix == -1:
-                    return null()
-            else:
-                result_slot = stack_alloc(8)
-                store_ptr(result_slot, 0, null())
-                status: int = _dict_get_gc0_locked(d, key, kind, result_slot)
-                if status > 0:
-                    return load_ptr(result_slot, 0)
-                if status == 0:
-                    return null()
+    kind: int = _dict_fast0_key_kind(key)
+    if kind != 0:
+        result_slot = stack_alloc(8)
+        store_ptr(result_slot, 0, null())
+        status: int = _dict_get_gc0_locked(d, key, kind, result_slot)
+        if status > 0:
+            return load_ptr(result_slot, 0)
+        if status == 0:
+            return null()
     return _dict_rooted_op(d, key, null(), 0, null())
 
 
@@ -1499,8 +1502,8 @@ def py_dict_get_default(d, key, default_value):
 @c_abi_export("py_dict_getitem")
 def py_dict_getitem(d, key):
     # d[key] subscript: like py_dict_get but raises KeyError (carrying the key)
-    # when absent, so try/except can catch it. Mirrors py_dict_getitem in
-    # py_dict.c; py_dict_get stays non-raising for dict.get()/setdefault().
+    # when absent, so try/except can catch it. py_dict_get stays non-raising
+    # for dict.get()/setdefault().
     v = py_dict_get(d, key)
     if ptr_is_null(v) == 0:
         return v
@@ -1515,8 +1518,7 @@ def py_dict_getitem(d, key):
 def py_dict_fromkeys(iterable, value):
     # dict.fromkeys(iterable, value): new dict, each element -> value (caller
     # passes None when omitted). Iterator protocol; clears a terminal
-    # StopIteration. Mirrors py_dict_fromkeys in py_dict.c. No break -> use a
-    # done flag.
+    # StopIteration. No break -> use a done flag.
     d = py_dict_new()
     if ptr_is_null(d) != 0:
         return null()
@@ -1732,19 +1734,11 @@ def py_dict_update(dst, src) -> None:
     # Legacy raw entry, retaining its existing borrowed-root admission. Slot
     # callers never use this adapter; raw callers must keep their operands
     # stable through admission. Both routes share the update implementation.
-    backend: int = pcc_gc_backend()
     dst_slot = stack_alloc(C_POINTER_SIZE)
     src_slot = stack_alloc(C_POINTER_SIZE)
-    dst_handle = _dict_read_prepare_root(dst_slot, dst, backend)
-    if _dict_read_root_failed(dst, backend, dst_handle) != 0:
-        return
-    src_handle = _dict_read_prepare_root(src_slot, src, backend)
-    if _dict_read_root_failed(src, backend, src_handle) != 0:
-        _dict_read_finish_root(dst_handle)
-        return
-    _dict_slot_update_bound(dst_slot, src_slot, 1)
-    _dict_read_finish_root(src_handle)
-    _dict_read_finish_root(dst_handle)
+    store_ptr(dst_slot, 0, dst)
+    store_ptr(src_slot, 0, src)
+    _dict_slot_update_bound(dst_slot, src_slot, 1, 0)
 
 
 # Authoritative slot entries. Raw APIs below remain compatibility boundaries;
@@ -1814,9 +1808,6 @@ def _dict_slot_adopt(slots, tokens, index: int) -> int:
     if token < 0:
         return _dict_slot_error(cstr("dictionary result lease failed"))
     store_i64(tokens, index * C_POINTER_SIZE, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if py_err_occurred() != 0:
         return -1
     return 0
@@ -1870,18 +1861,20 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
         return _dict_slot_error(cstr("dictionary key is NULL"))
     if known_hash == 0:
         hash_value = py_obj_hash(load_ptr(slots, 2 * C_POINTER_SIZE))
+        if py_err_occurred() != 0:
+            py_hash_key_error(load_ptr(slots, 2 * C_POINTER_SIZE), 1)
     if py_err_occurred() != 0:
         return -1
     plan = stack_alloc(256)
     write_plan = stack_alloc(256)
     while True:
-        pcc_py_gc_minor_graph_lock()
         owner = load_ptr(slots, C_POINTER_SIZE)
+        _dict_graph_table_lock(owner)
         capacity: int = load_i64(owner, PYDICTOBJECT_CAPACITY_OFFSET)
         entries = load_ptr(owner, PYDICTOBJECT_ENTRIES_OFFSET)
         indices = load_ptr(owner, PYDICTOBJECT_INDICES_OFFSET)
         used: int = load_i64(owner, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        _dict_graph_table_unlock(owner)
         if capacity <= 0:
             return _dict_slot_error(cstr("dictionary has no hash table"))
         mask: int = capacity - 1
@@ -1894,8 +1887,8 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
             prepared: int = 0
             token: int = 0
             entry: int = -3
-            pcc_py_gc_minor_graph_lock()
             owner = load_ptr(slots, C_POINTER_SIZE)
+            _dict_graph_table_lock(owner)
             if (ptr_eq(load_ptr(owner, PYDICTOBJECT_ENTRIES_OFFSET), entries) == 0
                 or ptr_eq(load_ptr(owner, PYDICTOBJECT_INDICES_OFFSET), indices) == 0
                 or load_i64(owner, PYDICTOBJECT_CAPACITY_OFFSET) != capacity
@@ -1912,7 +1905,7 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
                         prepared = 1
                         if token >= 0:
                             store_i64(tokens, 4 * C_POINTER_SIZE, token)
-            pcc_py_gc_minor_graph_unlock()
+            _dict_graph_table_unlock(owner)
             if prepared != 0:
                 pcc_gc_root_copy_lease_finish(plan)
                 if token < 0:
@@ -1953,8 +1946,8 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
                 pcc_gc_store_ptr_plan_init(write_plan, load_ptr(slots, C_POINTER_SIZE), pcc_gc_backend())
                 copied: int = 0
                 committed: int = 0
-                pcc_py_gc_minor_graph_lock()
                 owner = load_ptr(slots, C_POINTER_SIZE)
+                _dict_graph_table_lock(owner)
                 namespace_valid: int = 1
                 if namespace_commit_context != 0:
                     namespace_valid = py_class_namespace_validate_locked(int_to_ptr(namespace_commit_context), owner)
@@ -1986,7 +1979,7 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
                         restart = 1
                 if committed > 0 and keep_existing == 0 and namespace_commit_context != 0:
                     py_class_namespace_commit_locked(int_to_ptr(namespace_commit_context), owner)
-                pcc_py_gc_minor_graph_unlock()
+                _dict_graph_table_unlock(owner)
                 if copied != 0:
                     pcc_gc_root_copy_lease_finish(write_plan)
                 else:
@@ -2051,47 +2044,52 @@ def py_dict_get_default_slots(dict_slot, key_slot, default_slot, result_slot) ->
     Get-only mode never inserts, replaces, grows or notifies namespace writers.
     The legacy set/setdefault namespace context and -2 retry paths are unchanged.
     """
-    # py_incref's gate (one thread on backend 0, no probe, no log): for a
-    # str or tagged-int key, py_dict_get's GC0 probe runs no Python code and
+    # For a str or tagged-int key the GC0 probe runs no Python code and
     # nothing moves, so the scratch root frame, the leases and the exception
-    # swap of the transaction below protect nothing. Publish the found value
-    # or the default into the empty result owner directly; a probe that needs
-    # __eq__ (or a dict that is not exact) still takes the transaction.
+    # swap of the transaction below protect nothing: publish the found value
+    # or the default into the empty result owner directly. On the threaded
+    # runtime (py_incref's fast gate closed) the probe and the retain are one
+    # transaction under the dict's read lock (_dict_get_default_gc0_locked).
+    # With one thread on backend 0 and no runtime log they need no lock. A
+    # probe that needs __eq__, a dict that is not exact, or a state the
+    # locked lookup does not admit takes the rooted transaction.
     if (
-        load_i32(global_addr("pcc_gc_refcount_fast"), 0) != 0
-        and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0
-        and ptr_is_null(dict_slot) == 0 and ptr_is_null(key_slot) == 0
+        ptr_is_null(dict_slot) == 0 and ptr_is_null(key_slot) == 0
         and ptr_is_null(default_slot) == 0 and ptr_is_null(result_slot) == 0
         and ptr_is_null(load_ptr(result_slot, 0)) != 0
     ):
         fast_dict = load_ptr(dict_slot, 0)
         fast_key = load_ptr(key_slot, 0)
+        kind: int = 0
         if (
             ptr_is_null(fast_key) == 0
             and ptr_is_null(fast_dict) == 0
             and is_tagged_int(fast_dict) == 0
             and load_i32(fast_dict, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
         ):
-            kind: int = _dict_fast0_key_kind(fast_key)
-            if kind != 0:
-                insert_slot = stack_alloc(8)
-                ix: int = _dict_probe_fast0(
-                    fast_dict, fast_key, kind, _dict_fast0_hash(fast_key, kind), insert_slot
-                )
-                fast_value = null()
-                decided: int = 0
-                if ix >= 0:
-                    entries = load_ptr(fast_dict, PYDICTOBJECT_ENTRIES_OFFSET)
-                    fast_value = load_ptr(entries, ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
-                    if ptr_is_null(fast_value) == 0:
-                        decided = 1
-                elif ix == -1:
-                    fast_value = load_ptr(default_slot, 0)
+            kind = _dict_fast0_key_kind(fast_key)
+        if kind != 0 and load_i32(global_addr("pcc_gc_refcount_fast"), 0) == 0:
+            if _dict_get_default_gc0_locked(fast_dict, fast_key, kind, default_slot, result_slot) > 0:
+                return 0
+        elif kind != 0 and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0:
+            insert_slot = stack_alloc(8)
+            ix: int = _dict_probe_fast0(
+                fast_dict, fast_key, kind, _dict_fast0_hash(fast_key, kind), insert_slot, 0
+            )
+            fast_value = null()
+            decided: int = 0
+            if ix >= 0:
+                entries = load_ptr(fast_dict, PYDICTOBJECT_ENTRIES_OFFSET)
+                fast_value = load_ptr(entries, ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
+                if ptr_is_null(fast_value) == 0:
                     decided = 1
-                if decided != 0:
-                    py_incref(fast_value)
-                    store_ptr(result_slot, 0, fast_value)
-                    return 0
+            elif ix == -1:
+                fast_value = load_ptr(default_slot, 0)
+                decided = 1
+            if decided != 0:
+                py_incref(fast_value)
+                store_ptr(result_slot, 0, fast_value)
+                return 0
     return _dict_slot_set_bound(
         dict_slot, key_slot, default_slot, 0, 0, _DICT_SLOT_GET_ONLY, result_slot,
     )
@@ -2233,7 +2231,7 @@ def _dict_slot_pair(slots, tokens, element: int) -> int:
     return 0
 
 
-def _dict_slot_update_protocol(slots, tokens) -> int:
+def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
     # Ordinary keys attribute lookup intentionally honors properties,
     # instance attributes and __getattr__; it is not special-method lookup.
     store_ptr(slots, 3 * C_POINTER_SIZE,
@@ -2244,18 +2242,22 @@ def _dict_slot_update_protocol(slots, tokens) -> int:
             if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
                 return -1
             py_clear_exception()
+        if mapping_only != 0:
+            py_raise_type_named_error(
+                cstr("'"), load_ptr(slots, 2 * C_POINTER_SIZE), cstr("' object is not a mapping"))
+            return -1
     else:
         mapping = 1
         if _dict_slot_adopt(slots, tokens, 3) != 0:
             return -1
-        # dict.__init__/update first tests for keys, then PyMapping_Keys
-        # performs a fresh ordinary lookup. A descriptor can change or fail
-        # between these two observable accesses.
-        _dict_slot_drop(slots, tokens, 3)
-        store_ptr(slots, 3 * C_POINTER_SIZE,
-                  py_obj_getattr(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("keys")))
-        if _dict_slot_adopt(slots, tokens, 3) != 0:
-            return -1
+        # Only dict.__init__/update probe before PyMapping_Keys. A display
+        # calls the first result directly and propagates errors from keys().
+        if mapping_only == 0:
+            _dict_slot_drop(slots, tokens, 3)
+            store_ptr(slots, 3 * C_POINTER_SIZE,
+                      py_obj_getattr(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("keys")))
+            if _dict_slot_adopt(slots, tokens, 3) != 0:
+                return -1
         store_ptr(slots, 4 * C_POINTER_SIZE, py_tuple_new(0))
         if _dict_slot_adopt(slots, tokens, 4) != 0:
             return -1
@@ -2274,6 +2276,18 @@ def _dict_slot_update_protocol(slots, tokens) -> int:
         if _dict_slot_adopt(slots, tokens, 9) != 0:
             return -1
         store_ptr(slots, 7 * C_POINTER_SIZE, py_obj_iter(load_ptr(slots, 10 * C_POINTER_SIZE)))
+        # PyMapping_Keys translates only a TypeError obtaining the iterator.
+        # Exceptions raised by keys() or while advancing it keep their identity.
+        if (ptr_is_null(load_ptr(slots, 7 * C_POINTER_SIZE)) != 0
+                and py_err_occurred() != 0
+                and py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0):
+            py_clear_exception()
+            py_raise_conversion_result_error(
+                load_ptr(slots, 2 * C_POINTER_SIZE),
+                cstr(".keys() must return an iterable, not "),
+                load_ptr(slots, 10 * C_POINTER_SIZE),
+            )
+            return -1
         if _dict_slot_adopt(slots, tokens, 7) != 0:
             return -1
         while True:
@@ -2347,8 +2361,8 @@ def _dict_slot_update_root_snapshot(slots, tokens, count: int) -> int:
         prepared: int = 0
         key_token: int = 0
         value_token: int = 0
-        pcc_py_gc_minor_graph_lock()
         source = load_ptr(slots, _DICT_SLOT_UPDATE_SOURCE * C_POINTER_SIZE)
+        _dict_graph_table_lock(source)
         used: int = load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
         if index >= used:
             status = -1
@@ -2368,7 +2382,7 @@ def _dict_slot_update_root_snapshot(slots, tokens, count: int) -> int:
                 if value_token >= 0:
                     store_i64(tokens, value_index * C_POINTER_SIZE, value_token)
                 store_i64(hashes, output * C_POINTER_SIZE, load_i64(entries, offset + DICTENTRY_HASH_OFFSET))
-        pcc_py_gc_minor_graph_unlock()
+        _dict_graph_table_unlock(source)
         if prepared != 0:
             pcc_gc_root_copy_lease_finish(key_plan)
             pcc_gc_root_copy_lease_finish(value_plan)
@@ -2411,9 +2425,10 @@ def _dict_slot_update_exact(slots, tokens) -> int:
     # equality callbacks. This also handles updating a dictionary from itself.
     if ptr_eq(load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE)) != 0:
         return 0
-    pcc_py_gc_minor_graph_lock()
-    count: int = load_i64(load_ptr(slots, 2 * C_POINTER_SIZE), PYDICTOBJECT_ITEM_COUNT_OFFSET)
-    pcc_py_gc_minor_graph_unlock()
+    count_source = load_ptr(slots, 2 * C_POINTER_SIZE)
+    _dict_graph_table_lock(count_source)
+    count: int = load_i64(count_source, PYDICTOBJECT_ITEM_COUNT_OFFSET)
+    _dict_graph_table_unlock(count_source)
     if count == 0:
         return 0
     if count > 0 and count <= _DICT_SLOT_UPDATE_SNAPSHOT_PAIRS:
@@ -2432,8 +2447,8 @@ def _dict_slot_update_exact(slots, tokens) -> int:
         prepared: int = 0
         key_token: int = 0
         value_token: int = 0
-        pcc_py_gc_minor_graph_lock()
         source = load_ptr(slots, 2 * C_POINTER_SIZE)
+        _dict_graph_table_lock(source)
         used: int = load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
         if index >= used:
             status = -1
@@ -2453,7 +2468,7 @@ def _dict_slot_update_exact(slots, tokens) -> int:
                 if value_token >= 0:
                     store_i64(tokens, 6 * C_POINTER_SIZE, value_token)
                 store_i64(hashes, output * 8, load_i64(entries, offset + DICTENTRY_HASH_OFFSET))
-        pcc_py_gc_minor_graph_unlock()
+        _dict_graph_table_unlock(source)
         if prepared != 0:
             pcc_gc_root_copy_lease_finish(key_plan)
             pcc_gc_root_copy_lease_finish(value_plan)
@@ -2492,7 +2507,7 @@ def _dict_slot_update_exact(slots, tokens) -> int:
     return 0
 
 
-def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int) -> int:
+def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only: int) -> int:
     slots = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     tokens = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     handles = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
@@ -2521,7 +2536,7 @@ def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int) -> int:
             elif _ptr_is_dict(load_ptr(slots, 2 * C_POINTER_SIZE)):
                 status = _dict_slot_update_exact(slots, tokens)
             else:
-                status = _dict_slot_update_protocol(slots, tokens)
+                status = _dict_slot_update_protocol(slots, tokens, mapping_only)
     if status != 0:
         _dict_slot_error(cstr("dictionary update failed without an exception"))
     _dict_slot_close(slots, tokens, handles, count, suspended, _DICT_SLOT_UPDATE_COUNT)
@@ -2530,7 +2545,13 @@ def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int) -> int:
 
 @c_abi_export("py_dict_update_slots")
 def py_dict_update_slots(dict_slot, source_slot) -> int:
-    return _dict_slot_update_bound(dict_slot, source_slot, 0)
+    return _dict_slot_update_bound(dict_slot, source_slot, 0, 0)
+
+
+@c_abi_export("py_dict_merge_mapping_slots")
+def py_dict_merge_mapping_slots(dict_slot, source_slot) -> int:
+    """Dictionary display **source: overwrite, never iterate pairs."""
+    return _dict_slot_update_bound(dict_slot, source_slot, 0, 1)
 
 
 @c_abi_export("py_dict_setdefault_slots")
@@ -2552,8 +2573,7 @@ _DICT_MATERIALIZE_SLOT_COUNT = 16
 
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_mode_lease_shard_index = extern("pcc_gc_mode_lease_shard_index", (c_ptr,), c_int64)
 pcc_gc_mode_lease_reserve_shard = extern("pcc_gc_mode_lease_reserve_shard", (c_int64,), c_int64)
 pcc_gc_mode_lease_release_shard = extern("pcc_gc_mode_lease_release_shard", (c_int64,), c_int64)
@@ -2569,31 +2589,34 @@ def _dict_gc0_materialize(receiver, kind: int, output) -> int:
 
     GC0 never relocates and its cycle collector derives roots from reference
     counts, so the counted references held here keep the private partial
-    list and pairs alive across allocation. One mode-lease reservation keeps
-    a backend switch out until return. Each entry is retained inside one
+    list and pairs alive across allocation. Until the collector is fixed,
+    one mode-lease reservation keeps a backend switch out until return. Each
+    entry is retained inside one
     graph transaction by pcc_gc_try_init_ptr_locked, as a GC0 list append
     retains its item. A retain it refuses releases everything built so far
     and returns 0, and the caller runs the general protocol from the start.
     Returns 1 with the new list in output, 0 when this path does not apply,
     -1 with an exception after an allocation failure.
     """
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0
-            or load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0):
+    if (load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0 or load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0):
         return 0
+    # The reservation only fences a collector switch, which no thread can
+    # start once an object exists (pcc_gc_set_backend refuses it).
     shard: int = pcc_gc_mode_lease_shard_index(receiver)
-    if pcc_gc_mode_lease_reserve_shard(shard) != 0:
-        return 0
+    reserved: int = 0
+    if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
+        if pcc_gc_mode_lease_reserve_shard(shard) != 0:
+            return 0
+        reserved = 1
     status: int = 1
     # A switch may have completed between the gate and the reservation.
-    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
-            or load_i32(global_addr("pcc_gc_backend_selected"), 0) != 0):
+    if load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0:
         status = 0
     limit: int = 0
     if status == 1:
-        pcc_py_gc_minor_graph_lock()
+        _dict_read_lock(receiver)
         limit = load_i64(receiver, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-        pcc_py_gc_minor_graph_unlock()
+        _dict_read_unlock(receiver)
     out = null()
     if status == 1:
         # Capacity for every used entry: appends never grow the private list.
@@ -2609,7 +2632,7 @@ def _dict_gc0_materialize(receiver, kind: int, output) -> int:
                 status = -1
         if status == 1:
             selected: int = 0
-            pcc_py_gc_minor_graph_lock()
+            _dict_read_lock(receiver)
             # Reload the current table: it may have been replaced or shrunk.
             if index < load_i64(receiver, PYDICTOBJECT_ENTRIES_USED_OFFSET):
                 entry = ptr_add(load_ptr(receiver, PYDICTOBJECT_ENTRIES_OFFSET), index * DICTENTRY_SIZE)
@@ -2635,7 +2658,7 @@ def _dict_gc0_materialize(receiver, kind: int, output) -> int:
                             selected = -1
                     if selected == 1:
                         store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
-            pcc_py_gc_minor_graph_unlock()
+            _dict_read_unlock(receiver)
             if selected < 0:
                 status = 0
             elif selected == 1 and kind == _DICT_MATERIALIZE_ITEMS:
@@ -2644,7 +2667,6 @@ def _dict_gc0_materialize(receiver, kind: int, output) -> int:
                         or pcc_tuple_item_can_participate_in_cycle(
                             load_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE)) != 0):
                     py_gc_track(pair)
-                pcc_gc_publish_initialized(pair)
                 pair = null()
         index = index + 1
     # An unused or partly retained pair releases what it holds.
@@ -2656,7 +2678,7 @@ def _dict_gc0_materialize(receiver, kind: int, output) -> int:
         py_decref(out)
     if status < 0 and py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("dictionary materialization: out of memory")))
-    if pcc_gc_mode_lease_release_shard(shard) != 0:
+    if reserved != 0 and pcc_gc_mode_lease_release_shard(shard) != 0:
         pcc_platform_abort()
         return -1
     return status
@@ -2672,8 +2694,8 @@ def _dict_materialize_entry(slots, tokens, index: int, kind: int, key_plan, valu
     prepared: int = 0
     key_token: int = 0
     value_token: int = 0
-    pcc_py_gc_minor_graph_lock()
     receiver = load_ptr(slots, _DICT_MATERIALIZE_RECEIVER * C_POINTER_SIZE)
+    _dict_graph_table_lock(receiver)
     if index < load_i64(receiver, PYDICTOBJECT_ENTRIES_USED_OFFSET):
         entries = load_ptr(receiver, PYDICTOBJECT_ENTRIES_OFFSET)
         offset: int = index * DICTENTRY_SIZE
@@ -2690,7 +2712,7 @@ def _dict_materialize_entry(slots, tokens, index: int, kind: int, key_plan, valu
                 prepared = prepared | 2
                 if value_token >= 0:
                     store_i64(tokens, _DICT_MATERIALIZE_VALUE * C_POINTER_SIZE, value_token)
-    pcc_py_gc_minor_graph_unlock()
+    _dict_graph_table_unlock(receiver)
     if prepared & 1:
         pcc_gc_store_root_plan_finish(key_plan)
     if prepared & 2:
@@ -2711,9 +2733,10 @@ def _dict_materialize_body(slots, tokens, kind: int) -> int:
     # Preserve the existing eager materialization's bounded entry count. Each
     # later selection reloads the current table instead of retaining a stale
     # payload pointer across list/tuple allocation or an append callback.
-    pcc_py_gc_minor_graph_lock()
-    limit: int = load_i64(load_ptr(slots, _DICT_MATERIALIZE_RECEIVER * C_POINTER_SIZE), PYDICTOBJECT_ENTRIES_USED_OFFSET)
-    pcc_py_gc_minor_graph_unlock()
+    limit_source = load_ptr(slots, _DICT_MATERIALIZE_RECEIVER * C_POINTER_SIZE)
+    _dict_graph_table_lock(limit_source)
+    limit: int = load_i64(limit_source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    _dict_graph_table_unlock(limit_source)
     key_plan = stack_alloc(128)
     value_plan = stack_alloc(128)
     slot_stride: i64 = i64(C_POINTER_SIZE)
@@ -2743,13 +2766,12 @@ def _dict_materialize_body(slots, tokens, kind: int) -> int:
                         return -1
                     store_i64(tokens, selected_index * slot_stride, 0)
                     selected_index -= 1
-                pair_token: int = pcc_tuple_from_owned_roots_lease(pair_sources, 2,
-                    ptr_add(slots, _DICT_MATERIALIZE_PAIR * C_POINTER_SIZE))
-                if pair_token < 0:
+                if py_tuple_from_owned_roots(pair_sources, 2,
+                        ptr_add(slots, _DICT_MATERIALIZE_PAIR * C_POINTER_SIZE)) < 0:
                     return -1
-                # Keep the constructor's protection through the retaining
-                # append; do not release and reacquire the same output lease.
-                store_i64(tokens, _DICT_MATERIALIZE_PAIR * C_POINTER_SIZE, pair_token)
+                # The pair's slot owns it through the retaining append; the
+                # one collector's constructor takes no lease (token 0).
+                store_i64(tokens, _DICT_MATERIALIZE_PAIR * C_POINTER_SIZE, 0)
                 if py_err_occurred() != 0:
                     return -1
                 item = _DICT_MATERIALIZE_PAIR
@@ -2828,14 +2850,9 @@ def _dict_materialize_raw(receiver, kind: int):
         py_clear_exception()
         py_tls_exc_swap_slot(error_slot)
         token = 0
-    prior: int = 0
-    result = load_ptr(result_slot, 0)
-    if ptr_is_null(result) == 0:
-        prior = load_i32(result, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
-        pcc_gc_pin(result)
     pcc_gc_frame_leave(result_slot)
     pcc_gc_frame_leave(borrowed)
     if pcc_gc_foreign_lease_release(result_slot, token) != 0:
         pcc_platform_abort()
         return null()
-    return pcc_gc_take_pinned_slot(result_slot, prior)
+    return pcc_gc_take_slot(result_slot)

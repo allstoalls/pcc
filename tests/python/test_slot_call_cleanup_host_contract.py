@@ -96,7 +96,6 @@ def test_cleanup_cache_fields_have_matching_host_export_and_ir_slots(tmp_path):
     modules, exports, _ = build_closed_world_context(paths, names)
     typed = infer_module(modules[0])
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     (tmp_path / "host-layout.ll").write_text(str(codegen.generate(typed)))
     layout = codegen.class_lowering.classes["L1CodeGen"].field_names
     exported = exports[host_name]["L1CodeGen"]["field_names"]
@@ -109,8 +108,7 @@ def test_cleanup_cache_fields_have_matching_host_export_and_ir_slots(tmp_path):
         assert layout.index(field) == exported.index(field) == inferred.index(field)
 
     counts = compile_contextual_per_module_fallback_counts(
-        paths, names, [mixin_name], ir_scaffold_mode="on",
-        strict_no_libpython=True, emit_ir_dir=str(tmp_path),
+        paths, names, [mixin_name], ir_scaffold_mode="on", emit_ir_dir=str(tmp_path),
     )
     assert counts == {mixin_name: 0}
     text = (tmp_path / (mixin_name.replace(".", "_") + ".ll")).read_text()

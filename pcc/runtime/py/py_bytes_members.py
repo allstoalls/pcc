@@ -1,0 +1,1240 @@
+"""bytes and bytearray methods as members of their type objects.
+
+py_class installs one native function per operation below in the bytes and
+in the bytearray type object's namespace. The native function binder binds
+each call to the method's CPython 3.15 signature (py_bytes_member_signature),
+so getattr, bound methods, ``bytes.upper(b)`` and receivers of unknown
+static type reach one implementation. The installing entry has already
+checked that the receiver is exactly the type owning the member; results
+that CPython types after the receiver (``bytearray(b"a").upper()``) take its
+family. Every argument conversion that can run user code (``__index__``,
+truthiness) happens before the receiver's payload is read.
+
+``find`` and bytearray's mutators keep their bound-method operations in
+py_obj_ops_dispatch.
+"""
+
+__pcc_runtime_port__ = True
+
+from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
+from pcc.runtime.py.py_abi_constants import (
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYSTROBJECT_BYTE_LEN_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
+    PY_TYPE_LIST,
+    PY_TYPE_TUPLE,
+)
+from pcc.unsafe import (
+    cstr,
+    define_global_ptr_null,
+    global_load_ptr,
+    global_store_ptr,
+    is_tagged_int,
+    load_i8,
+    load_i32,
+    load_i64,
+    null,
+    ptr_add,
+    ptr_eq,
+    ptr_is_null,
+    stack_alloc,
+    store_i8,
+    strlen,
+)
+
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
+py_bytes_family_new = extern("py_bytes_family_new", (c_ptr, c_ptr, c_int64), c_ptr)
+py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_upper = extern("py_bytes_upper", (c_ptr,), c_ptr)
+py_bytes_lower = extern("py_bytes_lower", (c_ptr,), c_ptr)
+py_bytes_strip = extern("py_bytes_strip", (c_ptr,), c_ptr)
+py_bytes_lstrip = extern("py_bytes_lstrip", (c_ptr,), c_ptr)
+py_bytes_rstrip = extern("py_bytes_rstrip", (c_ptr,), c_ptr)
+py_bytes_strip_chars = extern("py_bytes_strip_chars", (c_ptr, c_ptr), c_ptr)
+py_bytes_lstrip_chars = extern("py_bytes_lstrip_chars", (c_ptr, c_ptr), c_ptr)
+py_bytes_rstrip_chars = extern("py_bytes_rstrip_chars", (c_ptr, c_ptr), c_ptr)
+py_bytes_split_full = extern("py_bytes_split_full", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
+py_bytes_decode_with_encoding = extern("py_bytes_decode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_isdigit = extern("py_str_isdigit", (c_ptr,), c_int64)
+py_str_isalpha = extern("py_str_isalpha", (c_ptr,), c_int64)
+py_str_isspace = extern("py_str_isspace", (c_ptr,), c_int64)
+py_str_isalnum = extern("py_str_isalnum", (c_ptr,), c_int64)
+py_str_isupper = extern("py_str_isupper", (c_ptr,), c_int64)
+py_str_islower = extern("py_str_islower", (c_ptr,), c_int64)
+py_str_isascii = extern("py_str_isascii", (c_ptr,), c_int64)
+py_str_istitle = extern("py_str_istitle", (c_ptr,), c_int64)
+py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
+py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
+py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_join_items = extern("py_join_items", (c_ptr,), c_ptr)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
+py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_incref = extern("py_incref", (c_ptr,), c_void)
+py_decref = extern("py_decref", (c_ptr,), c_void)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+
+_EXC_VALUE_ERROR = 2
+_EXC_TYPE_ERROR = 3
+_MAX_INDEX = 9223372036854775807
+
+# Native binder parameter kinds (py_func signature v1).
+_SIG_POSITIONAL = 0
+_SIG_POSITIONAL_ONLY = 1
+
+_BYTES_MEMBER_CAPITALIZE = 1
+_BYTES_MEMBER_CENTER = 2
+_BYTES_MEMBER_COUNT = 3
+_BYTES_MEMBER_DECODE = 4
+_BYTES_MEMBER_ENDSWITH = 5
+_BYTES_MEMBER_EXPANDTABS = 6
+_BYTES_MEMBER_HEX = 7
+_BYTES_MEMBER_INDEX = 8
+_BYTES_MEMBER_ISALNUM = 9
+_BYTES_MEMBER_ISALPHA = 10
+_BYTES_MEMBER_ISASCII = 11
+_BYTES_MEMBER_ISDIGIT = 12
+_BYTES_MEMBER_ISLOWER = 13
+_BYTES_MEMBER_ISSPACE = 14
+_BYTES_MEMBER_ISTITLE = 15
+_BYTES_MEMBER_ISUPPER = 16
+_BYTES_MEMBER_JOIN = 17
+_BYTES_MEMBER_LJUST = 18
+_BYTES_MEMBER_LOWER = 19
+_BYTES_MEMBER_LSTRIP = 20
+_BYTES_MEMBER_PARTITION = 21
+_BYTES_MEMBER_REMOVEPREFIX = 22
+_BYTES_MEMBER_REMOVESUFFIX = 23
+_BYTES_MEMBER_REPLACE = 24
+_BYTES_MEMBER_RFIND = 25
+_BYTES_MEMBER_RINDEX = 26
+_BYTES_MEMBER_RJUST = 27
+_BYTES_MEMBER_RPARTITION = 28
+_BYTES_MEMBER_RSPLIT = 29
+_BYTES_MEMBER_RSTRIP = 30
+_BYTES_MEMBER_SPLIT = 31
+_BYTES_MEMBER_SPLITLINES = 32
+_BYTES_MEMBER_STARTSWITH = 33
+_BYTES_MEMBER_STRIP = 34
+_BYTES_MEMBER_SWAPCASE = 35
+_BYTES_MEMBER_TITLE = 36
+_BYTES_MEMBER_TRANSLATE = 37
+_BYTES_MEMBER_UPPER = 38
+_BYTES_MEMBER_ZFILL = 39
+
+# bytes.hex's ``sep`` has no representable default: an omitted separator
+# differs from every passed value, None included (which has no len()). The
+# binder default is this private object, made once and never released.
+define_global_ptr_null("pcc_bytes_hex_no_separator")
+
+
+@c_abi_export("py_bytes_member_name")
+def py_bytes_member_name(operation: int):
+    """The method name of bytes member ``operation`` (a static C string)."""
+    if operation == _BYTES_MEMBER_CAPITALIZE:
+        return cstr("capitalize")
+    if operation == _BYTES_MEMBER_CENTER:
+        return cstr("center")
+    if operation == _BYTES_MEMBER_COUNT:
+        return cstr("count")
+    if operation == _BYTES_MEMBER_DECODE:
+        return cstr("decode")
+    if operation == _BYTES_MEMBER_ENDSWITH:
+        return cstr("endswith")
+    if operation == _BYTES_MEMBER_EXPANDTABS:
+        return cstr("expandtabs")
+    if operation == _BYTES_MEMBER_HEX:
+        return cstr("hex")
+    if operation == _BYTES_MEMBER_INDEX:
+        return cstr("index")
+    if operation == _BYTES_MEMBER_ISALNUM:
+        return cstr("isalnum")
+    if operation == _BYTES_MEMBER_ISALPHA:
+        return cstr("isalpha")
+    if operation == _BYTES_MEMBER_ISASCII:
+        return cstr("isascii")
+    if operation == _BYTES_MEMBER_ISDIGIT:
+        return cstr("isdigit")
+    if operation == _BYTES_MEMBER_ISLOWER:
+        return cstr("islower")
+    if operation == _BYTES_MEMBER_ISSPACE:
+        return cstr("isspace")
+    if operation == _BYTES_MEMBER_ISTITLE:
+        return cstr("istitle")
+    if operation == _BYTES_MEMBER_ISUPPER:
+        return cstr("isupper")
+    if operation == _BYTES_MEMBER_JOIN:
+        return cstr("join")
+    if operation == _BYTES_MEMBER_LJUST:
+        return cstr("ljust")
+    if operation == _BYTES_MEMBER_LOWER:
+        return cstr("lower")
+    if operation == _BYTES_MEMBER_LSTRIP:
+        return cstr("lstrip")
+    if operation == _BYTES_MEMBER_PARTITION:
+        return cstr("partition")
+    if operation == _BYTES_MEMBER_REMOVEPREFIX:
+        return cstr("removeprefix")
+    if operation == _BYTES_MEMBER_REMOVESUFFIX:
+        return cstr("removesuffix")
+    if operation == _BYTES_MEMBER_REPLACE:
+        return cstr("replace")
+    if operation == _BYTES_MEMBER_RFIND:
+        return cstr("rfind")
+    if operation == _BYTES_MEMBER_RINDEX:
+        return cstr("rindex")
+    if operation == _BYTES_MEMBER_RJUST:
+        return cstr("rjust")
+    if operation == _BYTES_MEMBER_RPARTITION:
+        return cstr("rpartition")
+    if operation == _BYTES_MEMBER_RSPLIT:
+        return cstr("rsplit")
+    if operation == _BYTES_MEMBER_RSTRIP:
+        return cstr("rstrip")
+    if operation == _BYTES_MEMBER_SPLIT:
+        return cstr("split")
+    if operation == _BYTES_MEMBER_SPLITLINES:
+        return cstr("splitlines")
+    if operation == _BYTES_MEMBER_STARTSWITH:
+        return cstr("startswith")
+    if operation == _BYTES_MEMBER_STRIP:
+        return cstr("strip")
+    if operation == _BYTES_MEMBER_SWAPCASE:
+        return cstr("swapcase")
+    if operation == _BYTES_MEMBER_TITLE:
+        return cstr("title")
+    if operation == _BYTES_MEMBER_TRANSLATE:
+        return cstr("translate")
+    if operation == _BYTES_MEMBER_UPPER:
+        return cstr("upper")
+    return cstr("zfill")
+
+
+def _is_search(operation: int) -> int:
+    if (operation == _BYTES_MEMBER_COUNT or operation == _BYTES_MEMBER_INDEX
+            or operation == _BYTES_MEMBER_RFIND or operation == _BYTES_MEMBER_RINDEX):
+        return 1
+    return 0
+
+
+def _is_affix_test(operation: int) -> int:
+    if operation == _BYTES_MEMBER_STARTSWITH or operation == _BYTES_MEMBER_ENDSWITH:
+        return 1
+    return 0
+
+
+def _is_strip(operation: int) -> int:
+    if (operation == _BYTES_MEMBER_STRIP or operation == _BYTES_MEMBER_LSTRIP
+            or operation == _BYTES_MEMBER_RSTRIP):
+        return 1
+    return 0
+
+
+def _is_justify(operation: int) -> int:
+    if (operation == _BYTES_MEMBER_CENTER or operation == _BYTES_MEMBER_LJUST
+            or operation == _BYTES_MEMBER_RJUST):
+        return 1
+    return 0
+
+
+def _member_formal_count(operation: int) -> int:
+    if _is_search(operation) != 0 or _is_affix_test(operation) != 0:
+        return 4
+    if operation == _BYTES_MEMBER_REPLACE:
+        return 4
+    if (_is_justify(operation) != 0 or operation == _BYTES_MEMBER_DECODE
+            or operation == _BYTES_MEMBER_HEX or operation == _BYTES_MEMBER_SPLIT
+            or operation == _BYTES_MEMBER_RSPLIT or operation == _BYTES_MEMBER_TRANSLATE):
+        return 3
+    if (_is_strip(operation) != 0 or operation == _BYTES_MEMBER_JOIN
+            or operation == _BYTES_MEMBER_PARTITION or operation == _BYTES_MEMBER_RPARTITION
+            or operation == _BYTES_MEMBER_REMOVEPREFIX or operation == _BYTES_MEMBER_REMOVESUFFIX
+            or operation == _BYTES_MEMBER_ZFILL or operation == _BYTES_MEMBER_EXPANDTABS
+            or operation == _BYTES_MEMBER_SPLITLINES):
+        return 2
+    return 1
+
+
+def _int_formal(signature, index: int, name, kind: int, value: int) -> int:
+    default = py_int_from_i64(value)
+    if ptr_is_null(default) != 0:
+        return -1
+    status: int = py_member_formal(signature, index, name, kind, default)
+    py_decref(default)
+    return status
+
+
+def _text_formal(signature, index: int, name, kind: int, text) -> int:
+    default = py_str_new(text, strlen(text))
+    if ptr_is_null(default) != 0:
+        return -1
+    status: int = py_member_formal(signature, index, name, kind, default)
+    py_decref(default)
+    return status
+
+
+def _bytes_formal(signature, index: int, name, kind: int, text) -> int:
+    default = py_bytes_new(text, strlen(text))
+    if ptr_is_null(default) != 0:
+        return -1
+    status: int = py_member_formal(signature, index, name, kind, default)
+    py_decref(default)
+    return status
+
+
+def _hex_no_separator():
+    """The private default of bytes.hex's ``sep`` (borrowed)."""
+    marker = global_load_ptr("pcc_bytes_hex_no_separator")
+    if ptr_is_null(marker) == 0:
+        return marker
+    # Type construction runs under the builtin-type mutex: one writer.
+    marker = py_tuple_new(1)
+    if ptr_is_null(marker) != 0:
+        return null()
+    py_tuple_set_item(marker, 0, global_load_ptr("py_None"))
+    global_store_ptr("pcc_bytes_hex_no_separator", marker)
+    return marker
+
+
+@c_abi_export("py_bytes_member_signature")
+def py_bytes_member_signature(operation: int):
+    """CPython's signature of bytes member ``operation`` for the native binder, NEW."""
+    signature = py_member_signature_new(_member_formal_count(operation))
+    if ptr_is_null(signature) != 0:
+        return null()
+    none = global_load_ptr("py_None")
+    status: int = py_member_formal(signature, 0, cstr("self"), _SIG_POSITIONAL_ONLY, null())
+    if _is_search(operation) != 0:
+        status = status | py_member_formal(signature, 1, cstr("sub"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_STARTSWITH:
+        status = status | py_member_formal(signature, 1, cstr("prefix"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_ENDSWITH:
+        status = status | py_member_formal(signature, 1, cstr("suffix"), _SIG_POSITIONAL_ONLY, null())
+    if _is_search(operation) != 0 or _is_affix_test(operation) != 0:
+        status = status | py_member_formal(signature, 2, cstr("start"), _SIG_POSITIONAL_ONLY, none)
+        status = status | py_member_formal(signature, 3, cstr("end"), _SIG_POSITIONAL_ONLY, none)
+    elif _is_justify(operation) != 0:
+        status = status | py_member_formal(signature, 1, cstr("width"), _SIG_POSITIONAL_ONLY, null())
+        status = status | _bytes_formal(signature, 2, cstr("fillchar"), _SIG_POSITIONAL_ONLY, cstr(" "))
+    elif operation == _BYTES_MEMBER_DECODE:
+        status = status | _text_formal(signature, 1, cstr("encoding"), _SIG_POSITIONAL, cstr("utf-8"))
+        status = status | _text_formal(signature, 2, cstr("errors"), _SIG_POSITIONAL, cstr("strict"))
+    elif operation == _BYTES_MEMBER_HEX:
+        marker = _hex_no_separator()
+        if ptr_is_null(marker) != 0:
+            py_decref(signature)
+            return null()
+        status = status | py_member_formal(signature, 1, cstr("sep"), _SIG_POSITIONAL, marker)
+        status = status | _int_formal(signature, 2, cstr("bytes_per_sep"), _SIG_POSITIONAL, 1)
+    elif operation == _BYTES_MEMBER_SPLIT or operation == _BYTES_MEMBER_RSPLIT:
+        status = status | py_member_formal(signature, 1, cstr("sep"), _SIG_POSITIONAL, none)
+        status = status | _int_formal(signature, 2, cstr("maxsplit"), _SIG_POSITIONAL, -1)
+    elif operation == _BYTES_MEMBER_TRANSLATE:
+        status = status | py_member_formal(signature, 1, cstr("table"), _SIG_POSITIONAL_ONLY, null())
+        status = status | _bytes_formal(signature, 2, cstr("delete"), _SIG_POSITIONAL, cstr(""))
+    elif operation == _BYTES_MEMBER_REPLACE:
+        status = status | py_member_formal(signature, 1, cstr("old"), _SIG_POSITIONAL_ONLY, null())
+        status = status | py_member_formal(signature, 2, cstr("new"), _SIG_POSITIONAL_ONLY, null())
+        status = status | _int_formal(signature, 3, cstr("count"), _SIG_POSITIONAL, -1)
+    elif _is_strip(operation) != 0:
+        status = status | py_member_formal(signature, 1, cstr("bytes"), _SIG_POSITIONAL_ONLY, none)
+    elif operation == _BYTES_MEMBER_JOIN:
+        status = status | py_member_formal(signature, 1, cstr("iterable_of_bytes"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_PARTITION or operation == _BYTES_MEMBER_RPARTITION:
+        status = status | py_member_formal(signature, 1, cstr("sep"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_REMOVEPREFIX:
+        status = status | py_member_formal(signature, 1, cstr("prefix"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_REMOVESUFFIX:
+        status = status | py_member_formal(signature, 1, cstr("suffix"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_ZFILL:
+        status = status | py_member_formal(signature, 1, cstr("width"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_EXPANDTABS:
+        status = status | _int_formal(signature, 1, cstr("tabsize"), _SIG_POSITIONAL, 8)
+    elif operation == _BYTES_MEMBER_SPLITLINES:
+        status = status | py_member_formal(signature, 1, cstr("keepends"), _SIG_POSITIONAL,
+                                           global_load_ptr("py_False"))
+    if status != 0:
+        py_decref(signature)
+        return null()
+    return signature
+
+
+# ---- argument helpers --------------------------------------------------------
+
+
+def _arg(args, index: int):
+    """Bound argument ``index``, borrowed from the live argument tuple."""
+    value = py_tuple_get(args, index)
+    if ptr_is_null(value) == 0:
+        py_decref(value)
+    return value
+
+
+def _tag(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return -1
+    return load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+
+
+def _bytes_like(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    return 0 if ptr_is_null(py_bytes_data_ptr(value)) != 0 else 1
+
+
+def _require_bytes_like(value) -> int:
+    """0 for a bytes-like ``value``; else CPython's TypeError and -1."""
+    if _bytes_like(value) != 0:
+        return 0
+    py_raise_type_named_error(cstr("a bytes-like object is required, not '"), value, cstr("'"))
+    return -1
+
+
+def _raise(kind: int, message):
+    py_raise_owned(py_exc_new(kind, message))
+    return null()
+
+
+def _bool(bit: int):
+    result = py_bool_from_bit(bit)
+    py_incref(result)
+    return result
+
+
+def _is_none(value) -> int:
+    if ptr_is_null(value) != 0:
+        return 1
+    return 1 if ptr_eq(value, global_load_ptr("py_None")) != 0 else 0
+
+
+def _append_text(buffer, position: int, text) -> int:
+    length: int = strlen(text)
+    index: int = 0
+    while index < length:
+        store_i8(buffer, position + index, load_i8(text, index))
+        index = index + 1
+    store_i8(buffer, position + length, 0)
+    return position + length
+
+
+def _append_decimal(buffer, position: int, value: int) -> int:
+    digits = stack_alloc(24)
+    count: int = 0
+    remaining: int = value
+    if remaining < 0:
+        store_i8(buffer, position, 45)
+        position = position + 1
+        remaining = 0 - remaining
+    while count == 0 or remaining > 0:
+        store_i8(digits, count, 48 + remaining % 10)
+        remaining = remaining // 10
+        count = count + 1
+    while count > 0:
+        count = count - 1
+        store_i8(buffer, position, load_i8(digits, count))
+        position = position + 1
+    store_i8(buffer, position, 0)
+    return position
+
+
+def _same_bytes(left, right, length: int) -> int:
+    index: int = 0
+    while index < length:
+        if load_i8(left, index) != load_i8(right, index):
+            return 0
+        index = index + 1
+    return 1
+
+
+def _ascii_lower(byte: int) -> int:
+    return byte + 32 if byte >= 65 and byte <= 90 else byte
+
+
+def _ascii_upper(byte: int) -> int:
+    return byte - 32 if byte >= 97 and byte <= 122 else byte
+
+
+# ---- search ------------------------------------------------------------------
+# CPython's ADJUST_INDICES, then stringlib find/rfind/count over [start, end).
+_SEARCH_FIND = 0
+_SEARCH_RFIND = 1
+_SEARCH_COUNT = 2
+
+
+def _clamp_end(end: int, length: int) -> int:
+    if end > length:
+        return length
+    if end < 0:
+        end = end + length
+        if end < 0:
+            return 0
+    return end
+
+
+def _clamp_start(start: int, length: int) -> int:
+    if start < 0:
+        start = start + length
+        if start < 0:
+            return 0
+    return start
+
+
+def _search(data, length: int, sub, sub_length: int, start: int, end: int, mode: int) -> int:
+    end = _clamp_end(end, length)
+    start = _clamp_start(start, length)
+    if mode == _SEARCH_COUNT:
+        if end - start < sub_length:
+            return 0
+        if sub_length == 0:
+            return end - start + 1
+        count: int = 0
+        index: int = start
+        while index <= end - sub_length:
+            if _same_bytes(ptr_add(data, index), sub, sub_length) != 0:
+                count = count + 1
+                index = index + sub_length
+            else:
+                index = index + 1
+        return count
+    if end - start < sub_length:
+        return -1
+    if sub_length == 0:
+        return start if mode == _SEARCH_FIND else end
+    if mode == _SEARCH_FIND:
+        position: int = start
+        while position <= end - sub_length:
+            if _same_bytes(ptr_add(data, position), sub, sub_length) != 0:
+                return position
+            position = position + 1
+        return -1
+    position = end - sub_length
+    while position >= start:
+        if _same_bytes(ptr_add(data, position), sub, sub_length) != 0:
+            return position
+        position = position - 1
+    return -1
+
+
+def _bound(value, default: int) -> int:
+    """A method's optional slice bound: None or an ``__index__`` value."""
+    return py_method_bound_i64(value, default)
+
+
+def _search_member(operation: int, receiver, args):
+    # The slice bounds convert first; the subsection is checked afterwards.
+    start: int = _bound(_arg(args, 2), 0)
+    if py_err_occurred() != 0:
+        return null()
+    end: int = _bound(_arg(args, 3), _MAX_INDEX)
+    if py_err_occurred() != 0:
+        return null()
+    sub_arg = _arg(args, 1)
+    single = stack_alloc(8)
+    sub = single
+    sub_length: int = 1
+    if _bytes_like(sub_arg) != 0:
+        sub = py_bytes_data_ptr(sub_arg)
+        sub_length = py_bytes_len(sub_arg)
+    else:
+        indexed: int = py_obj_has_index(sub_arg)
+        if py_err_occurred() != 0:
+            return null()
+        if indexed == 0:
+            py_raise_type_named_error(
+                cstr("argument should be integer or bytes-like object, not '"), sub_arg, cstr("'"))
+            return null()
+        byte: int = py_slice_index_i64(sub_arg, 0)
+        if py_err_occurred() != 0:
+            return null()
+        if byte < 0 or byte > 255:
+            return _raise(_EXC_VALUE_ERROR, cstr("byte must be in range(0, 256)"))
+        store_i8(single, 0, byte)
+    mode: int = _SEARCH_FIND
+    if operation == _BYTES_MEMBER_COUNT:
+        mode = _SEARCH_COUNT
+    elif operation == _BYTES_MEMBER_RFIND or operation == _BYTES_MEMBER_RINDEX:
+        mode = _SEARCH_RFIND
+    found: int = _search(py_bytes_data_ptr(receiver), py_bytes_len(receiver), sub, sub_length,
+                         start, end, mode)
+    if found < 0 and (operation == _BYTES_MEMBER_INDEX or operation == _BYTES_MEMBER_RINDEX):
+        return _raise(_EXC_VALUE_ERROR, cstr("subsection not found"))
+    return py_int_from_i64(found)
+
+
+def _tail_match(receiver, affix, start: int, end: int, at_end: int) -> int:
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    affix_data = py_bytes_data_ptr(affix)
+    affix_length: int = py_bytes_len(affix)
+    end = _clamp_end(end, length)
+    start = _clamp_start(start, length)
+    if at_end == 0:
+        if start > length - affix_length:
+            return 0
+    else:
+        if end - start < affix_length or start > length:
+            return 0
+        if end - affix_length > start:
+            start = end - affix_length
+    if end - start < affix_length:
+        return 0
+    return _same_bytes(ptr_add(data, start), affix_data, affix_length)
+
+
+def _affix_member(operation: int, receiver, args):
+    start: int = _bound(_arg(args, 2), 0)
+    if py_err_occurred() != 0:
+        return null()
+    end: int = _bound(_arg(args, 3), _MAX_INDEX)
+    if py_err_occurred() != 0:
+        return null()
+    at_end: int = 1 if operation == _BYTES_MEMBER_ENDSWITH else 0
+    affix = _arg(args, 1)
+    if _tag(affix) == PY_TYPE_TUPLE:
+        count: int = py_tuple_len(affix)
+        index: int = 0
+        while index < count:
+            item = _arg(affix, index)
+            if _require_bytes_like(item) != 0:
+                return null()
+            if _tail_match(receiver, item, start, end, at_end) != 0:
+                return _bool(1)
+            index = index + 1
+        return _bool(0)
+    if _bytes_like(affix) == 0:
+        prefix = cstr("startswith first arg must be bytes or a tuple of bytes, not ")
+        if at_end != 0:
+            prefix = cstr("endswith first arg must be bytes or a tuple of bytes, not ")
+        py_raise_type_named_error(prefix, affix, cstr(""))
+        return null()
+    return _bool(_tail_match(receiver, affix, start, end, at_end))
+
+
+# ---- transforms ----------------------------------------------------------------
+_CASE_CAPITALIZE = 0
+_CASE_SWAPCASE = 1
+_CASE_TITLE = 2
+
+
+def _case_member(receiver, mode: int):
+    length: int = py_bytes_len(receiver)
+    out = py_bytes_family_new(receiver, null(), length)
+    if ptr_is_null(out) != 0:
+        return null()
+    source = py_bytes_data_ptr(receiver)
+    target = py_bytes_data_ptr(out)
+    previous_cased: int = 0
+    index: int = 0
+    while index < length:
+        byte: int = load_i8(source, index) & 255
+        lower: int = 1 if byte >= 97 and byte <= 122 else 0
+        upper: int = 1 if byte >= 65 and byte <= 90 else 0
+        if mode == _CASE_CAPITALIZE:
+            byte = _ascii_upper(byte) if index == 0 else _ascii_lower(byte)
+        elif mode == _CASE_SWAPCASE:
+            if lower != 0:
+                byte = byte - 32
+            elif upper != 0:
+                byte = byte + 32
+        else:
+            if lower != 0:
+                if previous_cased == 0:
+                    byte = byte - 32
+                previous_cased = 1
+            elif upper != 0:
+                if previous_cased != 0:
+                    byte = byte + 32
+                previous_cased = 1
+            else:
+                previous_cased = 0
+        store_i8(target, index, byte)
+        index = index + 1
+    return out
+
+
+def _predicate_member(operation: int, receiver):
+    result: int = 0
+    if operation == _BYTES_MEMBER_ISALNUM:
+        result = py_str_isalnum(receiver)
+    elif operation == _BYTES_MEMBER_ISALPHA:
+        result = py_str_isalpha(receiver)
+    elif operation == _BYTES_MEMBER_ISASCII:
+        result = py_str_isascii(receiver)
+    elif operation == _BYTES_MEMBER_ISDIGIT:
+        result = py_str_isdigit(receiver)
+    elif operation == _BYTES_MEMBER_ISLOWER:
+        result = py_str_islower(receiver)
+    elif operation == _BYTES_MEMBER_ISSPACE:
+        result = py_str_isspace(receiver)
+    elif operation == _BYTES_MEMBER_ISTITLE:
+        result = py_str_istitle(receiver)
+    else:
+        result = py_str_isupper(receiver)
+    return _bool(1 if result != 0 else 0)
+
+
+def _fill_error(operation: int, fill):
+    message = stack_alloc(160)
+    position: int = _append_text(message, 0, py_bytes_member_name(operation))
+    tag: int = _tag(fill)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        position = _append_text(message, position,
+                                cstr("(): argument 2 must be a byte string of length 1, not a "))
+        position = _append_text(message, position,
+                                cstr("bytes") if tag == PY_TYPE_BYTES else cstr("bytearray"))
+        position = _append_text(message, position, cstr(" object of length "))
+        _append_decimal(message, position, py_bytes_len(fill))
+        return _raise(_EXC_TYPE_ERROR, message)
+    _append_text(message, position, cstr("() argument 2 must be a byte string of length 1, not "))
+    py_raise_type_named_error(message, fill, cstr(""))
+    return null()
+
+
+def _pad(receiver, left: int, right: int, fill: int):
+    length: int = py_bytes_len(receiver)
+    out = py_bytes_family_new(receiver, null(), left + length + right)
+    if ptr_is_null(out) != 0:
+        return null()
+    source = py_bytes_data_ptr(receiver)
+    target = py_bytes_data_ptr(out)
+    index: int = 0
+    while index < left:
+        store_i8(target, index, fill)
+        index = index + 1
+    index = 0
+    while index < length:
+        store_i8(target, left + index, load_i8(source, index))
+        index = index + 1
+    index = 0
+    while index < right:
+        store_i8(target, left + length + index, fill)
+        index = index + 1
+    return out
+
+
+def _justify_member(operation: int, receiver, args):
+    width: int = py_obj_index_i64(_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    fill = _arg(args, 2)
+    tag: int = _tag(fill)
+    if (tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY) or py_bytes_len(fill) != 1:
+        return _fill_error(operation, fill)
+    byte: int = load_i8(py_bytes_data_ptr(fill), 0) & 255
+    margin: int = width - py_bytes_len(receiver)
+    if margin < 0:
+        margin = 0
+    if operation == _BYTES_MEMBER_LJUST:
+        return _pad(receiver, 0, margin, byte)
+    if operation == _BYTES_MEMBER_RJUST:
+        return _pad(receiver, margin, 0, byte)
+    left: int = margin // 2 + (margin & width & 1)
+    return _pad(receiver, left, margin - left, byte)
+
+
+def _zfill_member(receiver, args):
+    width: int = py_obj_index_i64(_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    length: int = py_bytes_len(receiver)
+    margin: int = width - length
+    if margin < 0:
+        margin = 0
+    out = _pad(receiver, margin, 0, 48)
+    if ptr_is_null(out) != 0 or margin == 0 or length == 0:
+        return out
+    target = py_bytes_data_ptr(out)
+    sign: int = load_i8(target, margin) & 255
+    if sign == 43 or sign == 45:
+        store_i8(target, 0, sign)
+        store_i8(target, margin, 48)
+    return out
+
+
+def _expandtabs_member(receiver, args):
+    tabsize: int = py_obj_index_i64(_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    size: int = 0
+    column: int = 0
+    index: int = 0
+    while index < length:
+        byte: int = load_i8(data, index) & 255
+        if byte == 9:
+            if tabsize > 0:
+                step: int = tabsize - column % tabsize
+                column = column + step
+                size = size + step
+        else:
+            column = column + 1
+            size = size + 1
+            if byte == 10 or byte == 13:
+                column = 0
+        index = index + 1
+    out = py_bytes_family_new(receiver, null(), size)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    target = py_bytes_data_ptr(out)
+    position: int = 0
+    column = 0
+    index = 0
+    while index < length:
+        byte = load_i8(data, index) & 255
+        if byte == 9:
+            if tabsize > 0:
+                spaces: int = tabsize - column % tabsize
+                column = column + spaces
+                while spaces > 0:
+                    store_i8(target, position, 32)
+                    position = position + 1
+                    spaces = spaces - 1
+        else:
+            store_i8(target, position, byte)
+            position = position + 1
+            column = column + 1
+            if byte == 10 or byte == 13:
+                column = 0
+        index = index + 1
+    return out
+
+
+def _hex_digit(value: int) -> int:
+    return 48 + value if value < 10 else 87 + value
+
+
+def _hex_text_separator(sep) -> int:
+    """The ASCII byte of a one-character str separator, or -1 with CPython's error."""
+    text = py_str_payload(sep)
+    data = ptr_add(text, PYSTROBJECT_DATA_OFFSET)
+    size: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+    characters: int = 0
+    index: int = 0
+    while index < size:
+        if (load_i8(data, index) & 192) != 128:
+            characters = characters + 1
+        index = index + 1
+    if characters != 1:
+        _raise(_EXC_VALUE_ERROR, cstr("sep must be length 1."))
+        return -1
+    if size != 1:
+        _raise(_EXC_VALUE_ERROR, cstr("sep must be ASCII."))
+        return -1
+    return load_i8(data, 0) & 255
+
+
+def _hex_member(receiver, args):
+    # bytes_per_sep converts before the separator is examined.
+    group: int = py_obj_index_i64(_arg(args, 2))
+    if py_err_occurred() != 0:
+        return null()
+    sep = _arg(args, 1)
+    separator: int = 0
+    if ptr_eq(sep, _hex_no_separator()) != 0:
+        group = 0
+    elif ptr_is_null(py_str_payload(sep)) == 0:
+        separator = _hex_text_separator(sep)
+        if separator < 0:
+            return null()
+    elif _tag(sep) == PY_TYPE_BYTES:
+        if py_bytes_len(sep) != 1:
+            return _raise(_EXC_VALUE_ERROR, cstr("sep must be length 1."))
+        separator = load_i8(py_bytes_data_ptr(sep), 0) & 255
+    else:
+        size: int = py_builtin_len(sep)
+        if py_err_occurred() != 0:
+            return null()
+        if size != 1:
+            return _raise(_EXC_VALUE_ERROR, cstr("sep must be length 1."))
+        return _raise(_EXC_TYPE_ERROR, cstr("sep must be str or bytes."))
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    width: int = group if group >= 0 else 0 - group
+    if width >= length:
+        group = 0
+    total: int = length * 2
+    if group != 0:
+        total = total + (length - 1) // width
+    # A bytes object is the scratch buffer for the ASCII digits.
+    scratch = py_bytes_family_new(receiver, null(), total)
+    if ptr_is_null(scratch) != 0:
+        return null()
+    buffer = py_bytes_data_ptr(scratch)
+    position: int = 0
+    index: int = 0
+    while index < length:
+        # Positive groups count from the right end, negative from the left.
+        if group != 0 and index > 0:
+            boundary: int = (length - index) % width if group > 0 else index % width
+            if boundary == 0:
+                store_i8(buffer, position, separator)
+                position = position + 1
+        byte: int = load_i8(data, index) & 255
+        store_i8(buffer, position, _hex_digit(byte >> 4))
+        store_i8(buffer, position + 1, _hex_digit(byte & 15))
+        position = position + 2
+        index = index + 1
+    out = py_str_new(buffer, position)
+    py_decref(scratch)
+    return out
+
+
+def _partition_member(operation: int, receiver, args):
+    sep = _arg(args, 1)
+    if _require_bytes_like(sep) != 0:
+        return null()
+    sep_length: int = py_bytes_len(sep)
+    if sep_length == 0:
+        return _raise(_EXC_VALUE_ERROR, cstr("empty separator"))
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    reverse: int = 1 if operation == _BYTES_MEMBER_RPARTITION else 0
+    found: int = _search(data, length, py_bytes_data_ptr(sep), sep_length, 0, length,
+                         _SEARCH_RFIND if reverse != 0 else _SEARCH_FIND)
+    result = py_tuple_new(3)
+    if ptr_is_null(result) != 0:
+        return null()
+    index: int = 0
+    while index < 3:
+        offset: int = 0
+        size: int = 0
+        if found >= 0:
+            if index == 1:
+                offset = found
+                size = sep_length
+            elif index == 2:
+                offset = found + sep_length
+                size = length - offset
+            else:
+                size = found
+        elif (index == 0 and reverse == 0) or (index == 2 and reverse != 0):
+            size = length
+        # Allocation may run the collector; reread the receiver's payload.
+        part = py_bytes_family_new(receiver, ptr_add(py_bytes_data_ptr(receiver), offset), size)
+        if ptr_is_null(part) != 0:
+            py_decref(result)
+            return null()
+        py_tuple_set_item(result, index, part)
+        py_decref(part)
+        index = index + 1
+    return result
+
+
+def _remove_affix_member(operation: int, receiver, args):
+    affix = _arg(args, 1)
+    if _require_bytes_like(affix) != 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    affix_length: int = py_bytes_len(affix)
+    offset: int = 0
+    size: int = length
+    if affix_length > 0 and affix_length <= length:
+        if operation == _BYTES_MEMBER_REMOVEPREFIX:
+            if _same_bytes(data, py_bytes_data_ptr(affix), affix_length) != 0:
+                offset = affix_length
+                size = length - affix_length
+        elif _same_bytes(ptr_add(data, length - affix_length), py_bytes_data_ptr(affix),
+                         affix_length) != 0:
+            size = length - affix_length
+    return py_bytes_family_new(receiver, ptr_add(data, offset), size)
+
+
+def _replace_member(receiver, args):
+    old = _arg(args, 1)
+    if _require_bytes_like(old) != 0:
+        return null()
+    new_value = _arg(args, 2)
+    if _require_bytes_like(new_value) != 0:
+        return null()
+    limit: int = py_obj_index_i64(_arg(args, 3))
+    if py_err_occurred() != 0:
+        return null()
+    if limit < 0:
+        limit = _MAX_INDEX
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    old_data = py_bytes_data_ptr(old)
+    old_length: int = py_bytes_len(old)
+    new_length: int = py_bytes_len(new_value)
+    matches: int = 0
+    if old_length == 0:
+        matches = length + 1
+        if matches > limit:
+            matches = limit
+    else:
+        position: int = 0
+        while matches < limit and position <= length - old_length:
+            if _same_bytes(ptr_add(data, position), old_data, old_length) != 0:
+                matches = matches + 1
+                position = position + old_length
+            else:
+                position = position + 1
+    out = py_bytes_family_new(receiver, null(), length + matches * (new_length - old_length))
+    if ptr_is_null(out) != 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    old_data = py_bytes_data_ptr(old)
+    new_data = py_bytes_data_ptr(new_value)
+    target = py_bytes_data_ptr(out)
+    written: int = 0
+    source: int = 0
+    done: int = 0
+    while source <= length:
+        replace_here: int = 0
+        if done < matches:
+            if old_length == 0:
+                replace_here = 1
+            elif source <= length - old_length and _same_bytes(ptr_add(data, source), old_data,
+                                                                 old_length) != 0:
+                replace_here = 1
+        if replace_here != 0:
+            copied: int = 0
+            while copied < new_length:
+                store_i8(target, written + copied, load_i8(new_data, copied))
+                copied = copied + 1
+            written = written + new_length
+            done = done + 1
+            if old_length > 0:
+                source = source + old_length
+                continue
+        if source < length:
+            store_i8(target, written, load_i8(data, source))
+            written = written + 1
+        source = source + 1
+    return out
+
+
+def _join_member(receiver, args):
+    items = py_join_items(_arg(args, 1))
+    if ptr_is_null(items) != 0:
+        return null()
+    tag: int = _tag(items)
+    count: int = py_tuple_len(items) if tag == PY_TYPE_TUPLE else py_list_len(items)
+    separator_length: int = py_bytes_len(receiver)
+    total: int = 0
+    index: int = 0
+    while index < count:
+        item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
+        if _bytes_like(item) == 0:
+            message = stack_alloc(64)
+            position: int = _append_text(message, 0, cstr("sequence item "))
+            position = _append_decimal(message, position, index)
+            _append_text(message, position, cstr(": expected a bytes-like object, "))
+            py_raise_type_named_error(message, item, cstr(" found"))
+            py_decref(item)
+            py_decref(items)
+            return null()
+        total = total + py_bytes_len(item)
+        if index > 0:
+            total = total + separator_length
+        py_decref(item)
+        index = index + 1
+    out = py_bytes_family_new(receiver, null(), total)
+    if ptr_is_null(out) == 0:
+        target = py_bytes_data_ptr(out)
+        separator = py_bytes_data_ptr(receiver)
+        written: int = 0
+        index = 0
+        while index < count:
+            if index > 0:
+                copied: int = 0
+                while copied < separator_length:
+                    store_i8(target, written + copied, load_i8(separator, copied))
+                    copied = copied + 1
+                written = written + separator_length
+            item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
+            source = py_bytes_data_ptr(item)
+            size: int = py_bytes_len(item)
+            copied = 0
+            while copied < size:
+                store_i8(target, written + copied, load_i8(source, copied))
+                copied = copied + 1
+            written = written + size
+            py_decref(item)
+            index = index + 1
+    py_decref(items)
+    return out
+
+
+def _strip_member(operation: int, receiver, args):
+    chars = _arg(args, 1)
+    if _is_none(chars) != 0:
+        if operation == _BYTES_MEMBER_STRIP:
+            return py_bytes_strip(receiver)
+        if operation == _BYTES_MEMBER_LSTRIP:
+            return py_bytes_lstrip(receiver)
+        return py_bytes_rstrip(receiver)
+    if _require_bytes_like(chars) != 0:
+        return null()
+    if operation == _BYTES_MEMBER_STRIP:
+        return py_bytes_strip_chars(receiver, chars)
+    if operation == _BYTES_MEMBER_LSTRIP:
+        return py_bytes_lstrip_chars(receiver, chars)
+    return py_bytes_rstrip_chars(receiver, chars)
+
+
+def _splitlines_member(receiver, args):
+    keepends: int = py_obj_truthy(_arg(args, 1))
+    if py_err_occurred() != 0:
+        return null()
+    result = py_list_new(0)
+    if ptr_is_null(result) != 0:
+        return null()
+    length: int = py_bytes_len(receiver)
+    start: int = 0
+    while start < length:
+        data = py_bytes_data_ptr(receiver)
+        stop: int = start
+        while stop < length and (load_i8(data, stop) & 255) != 10 and (load_i8(data, stop) & 255) != 13:
+            stop = stop + 1
+        following: int = stop
+        if stop < length:
+            following = stop + 1
+            if (load_i8(data, stop) & 255) == 13 and following < length and (load_i8(data, following) & 255) == 10:
+                following = following + 1
+        line = py_bytes_family_new(receiver, ptr_add(data, start),
+                                   (following if keepends != 0 else stop) - start)
+        if ptr_is_null(line) != 0:
+            py_decref(result)
+            return null()
+        py_list_append(result, line)
+        py_decref(line)
+        start = following
+    return result
+
+
+def _translate_member(receiver, args):
+    # ``delete`` converts before the table is examined, as in CPython.
+    delete = _arg(args, 2)
+    if _require_bytes_like(delete) != 0:
+        return null()
+    table = _arg(args, 1)
+    if _is_none(table) == 0:
+        if _require_bytes_like(table) != 0:
+            return null()
+        if py_bytes_len(table) != 256:
+            return _raise(_EXC_VALUE_ERROR, cstr("translation table must be 256 characters long"))
+    removed = stack_alloc(256)
+    index: int = 0
+    while index < 256:
+        store_i8(removed, index, 0)
+        index = index + 1
+    delete_data = py_bytes_data_ptr(delete)
+    delete_length: int = py_bytes_len(delete)
+    index = 0
+    while index < delete_length:
+        store_i8(removed, load_i8(delete_data, index) & 255, 1)
+        index = index + 1
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    kept: int = 0
+    index = 0
+    while index < length:
+        if load_i8(removed, load_i8(data, index) & 255) == 0:
+            kept = kept + 1
+        index = index + 1
+    out = py_bytes_family_new(receiver, null(), kept)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    target = py_bytes_data_ptr(out)
+    mapping = null()
+    if _is_none(table) == 0:
+        mapping = py_bytes_data_ptr(table)
+    written: int = 0
+    index = 0
+    while index < length:
+        byte: int = load_i8(data, index) & 255
+        if load_i8(removed, byte) == 0:
+            if ptr_is_null(mapping) == 0:
+                byte = load_i8(mapping, byte) & 255
+            store_i8(target, written, byte)
+            written = written + 1
+        index = index + 1
+    return out
+
+
+def _decode_member(receiver, args):
+    encoding = py_str_payload(_arg(args, 1))
+    if ptr_is_null(encoding) != 0:
+        py_raise_type_named_error(cstr("decode() argument 'encoding' must be str, not "),
+                                  _arg(args, 1), cstr(""))
+        return null()
+    errors = py_str_payload(_arg(args, 2))
+    if ptr_is_null(errors) != 0:
+        py_raise_type_named_error(cstr("decode() argument 'errors' must be str, not "),
+                                  _arg(args, 2), cstr(""))
+        return null()
+    return py_bytes_decode_with_encoding(receiver, encoding, errors)
+
+
+@c_abi_export("py_bytes_member_call")
+def py_bytes_member_call(operation: int, receiver, args):
+    """Bytes member ``operation`` on exact bytes/bytearray ``receiver``, NEW."""
+    if operation == _BYTES_MEMBER_UPPER:
+        return py_bytes_upper(receiver)
+    if operation == _BYTES_MEMBER_LOWER:
+        return py_bytes_lower(receiver)
+    if operation == _BYTES_MEMBER_CAPITALIZE:
+        return _case_member(receiver, _CASE_CAPITALIZE)
+    if operation == _BYTES_MEMBER_SWAPCASE:
+        return _case_member(receiver, _CASE_SWAPCASE)
+    if operation == _BYTES_MEMBER_TITLE:
+        return _case_member(receiver, _CASE_TITLE)
+    if operation >= _BYTES_MEMBER_ISALNUM and operation <= _BYTES_MEMBER_ISUPPER:
+        return _predicate_member(operation, receiver)
+    if _is_search(operation) != 0:
+        return _search_member(operation, receiver, args)
+    if _is_affix_test(operation) != 0:
+        return _affix_member(operation, receiver, args)
+    if _is_justify(operation) != 0:
+        return _justify_member(operation, receiver, args)
+    if _is_strip(operation) != 0:
+        return _strip_member(operation, receiver, args)
+    if operation == _BYTES_MEMBER_SPLIT or operation == _BYTES_MEMBER_RSPLIT:
+        return py_bytes_split_full(receiver, _arg(args, 1), _arg(args, 2),
+                                   1 if operation == _BYTES_MEMBER_RSPLIT else 0)
+    if operation == _BYTES_MEMBER_PARTITION or operation == _BYTES_MEMBER_RPARTITION:
+        return _partition_member(operation, receiver, args)
+    if operation == _BYTES_MEMBER_REMOVEPREFIX or operation == _BYTES_MEMBER_REMOVESUFFIX:
+        return _remove_affix_member(operation, receiver, args)
+    if operation == _BYTES_MEMBER_REPLACE:
+        return _replace_member(receiver, args)
+    if operation == _BYTES_MEMBER_JOIN:
+        return _join_member(receiver, args)
+    if operation == _BYTES_MEMBER_ZFILL:
+        return _zfill_member(receiver, args)
+    if operation == _BYTES_MEMBER_EXPANDTABS:
+        return _expandtabs_member(receiver, args)
+    if operation == _BYTES_MEMBER_HEX:
+        return _hex_member(receiver, args)
+    if operation == _BYTES_MEMBER_SPLITLINES:
+        return _splitlines_member(receiver, args)
+    if operation == _BYTES_MEMBER_TRANSLATE:
+        return _translate_member(receiver, args)
+    if operation == _BYTES_MEMBER_DECODE:
+        return _decode_member(receiver, args)
+    return _raise(_EXC_TYPE_ERROR, cstr("unknown bytes member"))

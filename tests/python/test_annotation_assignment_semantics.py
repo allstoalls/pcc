@@ -345,9 +345,9 @@ def test_annotation_assignment_native(source, expected, tmp_path, pcc_runtime_ar
     assert reference.returncode == 0, reference.stderr
     assert reference.stdout == expected
     python_program_compiler(str(path), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, (gc, result.stdout, result.stderr)
@@ -380,9 +380,9 @@ main()
     compile_python_multi([str(consumer), str(provider)], str(output),
                          module_names=['annotation_consumer', 'annotation_provider'],
                          entry_module='annotation_consumer', backend='self',
-                         libpython_mode='off', ir_scaffold_mode='on',
+                         ir_scaffold_mode='on',
                          runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, (gc, result.stderr)
@@ -398,7 +398,7 @@ def test_annotation_assignment_owned_object(source, tmp_path):
     path = tmp_path / 'annotation_object.py'
     output = tmp_path / 'annotation_object.ll'
     path.write_text(source)
-    compile_python(str(path), str(output), backend='self', libpython_mode='off',
+    compile_python(str(path), str(output), backend='self',
                    ir_scaffold_mode='on', emit_llvm_only=True,
                    target_triple='x86_64-unknown-linux-gnu')
     assert emit_owned_object(output.read_text(), 'x86_64-unknown-linux-gnu')[:4] == b'\x7fELF'
@@ -442,7 +442,11 @@ def test_dataclass_default_values_publish_once_and_capture_class_names(tmp_path)
     definition = next(item for item in module.body if isinstance(item, ClassDef) and item.name == 'Shared')
     expanded = codegen.class_lowering._maybe_expand_dataclass(definition)
     assignments = {item.targets[0].ident: item for item in expanded.body if isinstance(item, Assign)}
-    assert set(assignments) == {'optional', 'token', 'wrapped'}
+    # CPython's @dataclass also defines __match_args__ as the init fields in order.
+    assert set(assignments) == {'optional', 'token', 'wrapped', '__match_args__'}
+    assert [item.value for item in assignments['__match_args__'].value.elems] == [
+        'required', 'optional', 'token', 'wrapped', 'factory', 'custom_factory',
+    ]
     assert isinstance(assignments['optional'].value, NoneLit)
     assert assignments['token'].value.func.ident == 'make'
     assert assignments['wrapped'].value.func.ident == 'make'
@@ -497,14 +501,14 @@ def test_imported_dataclass_defaults_reach_owned_objects(tmp_path):
     compile_python_multi([str(consumer), str(provider)], str(output),
                          module_names=['defaults_consumer', 'defaults_provider'],
                          entry_module='defaults_consumer', emit_llvm_only=True,
-                         backend='self', libpython_mode='off', ir_scaffold_mode='on',
+                         backend='self', ir_scaffold_mode='on',
                          target_triple='x86_64-unknown-linux-gnu')
     text = output.read_text()
     caller = re.search(r'define[^\n]*@user_defaults_consumer_main\([^\n]*\) \{(.*?)\n\}', text, re.S).group(1)
     assert '@user_defaults_provider_make(' not in caller
     assert '@user_defaults_provider_Shared___init__(' not in caller
     assert 'name.dynamic.__pcc_dataclass_factory_default' not in caller
-    for name in ('_pcc_py_module_init_defaults_provider', '_pcc_py_module_top_defaults_provider'):
+    for name in ('_pcc_py_module_top_defaults_provider',):
         body = re.search(r'define[^\n]*@' + name + r'\([^\n]*\) \{(.*?)\n\}', text, re.S).group(1)
         assert len(re.findall(r'call [^\n]*@user_defaults_provider_make\(', body)) == 2
         assert '@user_defaults_provider_make_factory(' not in body
@@ -526,9 +530,9 @@ def test_imported_dataclass_defaults_native(tmp_path, pcc_runtime_archive, pytho
     assert reference.stdout == 'ANNOTATION_IMPORTED_DEFAULTS_OK\n'
     output = tmp_path / 'imported_defaults'
     python_program_compiler(str(consumer), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, (gc, result.stdout, result.stderr)

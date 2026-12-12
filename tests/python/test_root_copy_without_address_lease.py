@@ -13,8 +13,7 @@ PROBE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 extern int64_t pcc_gc_foreign_lease_count_quiescent(void);
-int main(int argc, char **argv) {
-    if (argc != 2 || pcc_gc_set_backend(atoi(argv[1])) != 0) return 1;
+int main(void) {
     PyObject *roots[2] = {NULL, NULL};
     int32_t map = 2;
     pcc_gc_frame_enter(&map, roots);
@@ -56,10 +55,9 @@ def test_owned_c_root_copy_retains_without_an_address_lease(tmp_path, pcc_runtim
     source.write_text(PROBE)
     binary = tmp_path / "copy"
     compile_owned_c_with_runtime(source, binary, runtime_archive=pcc_runtime_archive)
-    for gc in range(5):
-        result = subprocess.run([str(binary), str(gc)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PATH="/nonexistent"))
-        assert (result.returncode, result.stdout, result.stderr) == (0, "OWNED_COPY_NO_LEASE_OK\n", ""), gc
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "OWNED_COPY_NO_LEASE_OK\n", "")
 
 
 PROGRAM = '''import gc
@@ -104,9 +102,8 @@ def test_native_dict_snapshots_keep_identity_and_finalizers_five_gc(tmp_path, pc
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)
     assert reference.returncode == 0, reference.stderr
     binary = tmp_path / "snapshot"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc)))
-        assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), gc
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, "")

@@ -112,7 +112,8 @@ def test_interceptor_graph_is_cached_per_context(tmp_path, monkeypatch):
         calls.append(exports)
         return original(exports)
 
-    monkeypatch.setattr(class_override_index, "build_export_attribute_interceptors", counted)
+    # Type inference calls the graph builder through its own import binding.
+    monkeypatch.setattr(type_infer, "build_export_attribute_interceptors", counted)
     _typed(tmp_path, "direct", suffix="def repeated(receiver: Receiver):\n"
            + "    receiver.target()\n" * 64)
     assert len(calls) == 1
@@ -151,7 +152,6 @@ def test_attribute_interceptor_helpers_emit_without_cpython():
         path.read_text(), str(path), "class_override_index",
     ))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     assert "strict.nolib.stub" not in text
@@ -194,7 +194,6 @@ def test_interceptor_bootstrap_exports_include_new_scope_and_helper_metadata():
 def test_imported_intercepted_result_ir_stays_boxed(tmp_path, shape, annotation, literal):
     typed, exports = _typed(tmp_path, shape, annotation, literal)
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = exports
     text = str(codegen.generate(typed))
@@ -235,9 +234,9 @@ def test_imported_intercepted_result_pcc0_emitted_five_gc(tmp_path, explicit_own
     executable = tmp_path / "entry.out"
     compile_python_multi([str(path) for path in paths], str(executable),
                          module_names=["hook_provider", "entry"], entry_module="entry",
-                         backend="self", libpython_mode="off", ir_scaffold_mode="on",
+                         backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(explicit_owned_runtime))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=20,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend),
                                          PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))

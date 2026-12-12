@@ -9,7 +9,7 @@ The AST nodes are ``frozen=True`` dataclasses, so this pass never
 mutates in place; instead it produces fresh nodes via
 :func:`dataclasses.replace`.
 
-Phase 1 scope (see ``docs/plans/python-frontend-plan.md`` section
+Original scope (``docs/plans/python-frontend-plan.md``, section
 "Phase 1"):
 
 * Every ``FuncDef`` argument with an ``annotation`` gets that type;
@@ -23,7 +23,10 @@ Phase 1 scope (see ``docs/plans/python-frontend-plan.md`` section
 * Arithmetic ``BinOp`` uses :func:`pcc.frontends.python.types.common_type`.
   ``str + str`` stays ``str``; everything else that is not numeric or
   string falls back to ``DynType`` for Phase 1.
-* ``Compare`` and ``BoolExpr`` always produce ``BoolType``.
+* ``Compare`` produces ``BoolType``, except a rich comparison that may
+  select a user method (a dynamic or class-typed operand outside the
+  pointer lane), which is the method's object (``DynType``). ``BoolExpr``
+  joins its operand types.
 * ``Call`` returns the callee's annotated return type when the callee
   is a known :class:`FuncDef`; otherwise ``DynType``.
 * ``ListExpr`` uses the common type of its elements; empty list →
@@ -39,6 +42,8 @@ from pcc.frontends.python.unsafe_intrinsic_policy import (
     UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS,
 )
 
+from pcc.frontends.python.codegen.class_override_index import build_export_attribute_interceptors
+from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name, module_bound_builtin_names
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CONTEXTUAL_MIXIN, per_module_probe_policy
 from pcc.frontends.python.export_meta import decode_type, encode_type, encode_type_memo
 from pcc.frontends.python.py_ast import (
@@ -431,7 +436,6 @@ _CLASS_LOWERING_HOST_METHODS = (
     "emit_isinstance",
     "emit_local_class_statement_init",
     "emit_methods",
-    "emit_module_init",
     "emit_self_attr_load",
     "emit_self_attr_store",
     "emit_super_lookup",
@@ -631,7 +635,8 @@ _BUILTIN_TYPES: dict[str, Type] = {
 # ``tag_int`` is excluded: it produces an object representation on purpose.
 _POINTER_INTRINSICS: frozenset[str] = frozenset({
     "malloc", "calloc", "realloc", "cstr", "global_addr", "function_addr",
-    "global_load_ptr", "ptr_add", "int_to_ptr", "null", "frame_address", "load_ptr", "memset",
+    "global_load_ptr", "ptr_add", "int_to_ptr", "null", "frame_address",
+    "capture_gc_registers", "load_ptr", "memset",
     "memcpy", "memmove", "getcwd", "stack_alloc", "dynamic_library_open",
     "dynamic_library_open_global", "dynamic_library_symbol",
     "darwin_libsystem_symbol", "page_alloc", "va_arg_ptr", "va_cursor",
@@ -697,6 +702,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "float_to_i64": TYPE_INT,
     "i64_to_float": TYPE_FLOAT,
     "f64_div": TYPE_FLOAT,
+    "f64_sqrt": TYPE_FLOAT,
     "f64_signbit": TYPE_INT,
     "f64_bits": TYPE_INT,
     "call_c_abi": TYPE_NONE,
@@ -738,7 +744,13 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "rename_file": TYPE_INT,
     "chmod_file": TYPE_INT,
     "utime_file": TYPE_INT,
+    "symlink_file": TYPE_INT,
+    "utimens_file": TYPE_INT,
     "sync_file": TYPE_INT,
+    "fstat_fields": TYPE_INT,
+    "stat_fields": TYPE_INT,
+    "lstat_fields": TYPE_INT,
+    "stat_path_basic": TYPE_INT,
     "socket_open": TYPE_INT,
     "socket_connect": TYPE_INT,
     "socket_bind": TYPE_INT,
@@ -848,6 +860,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "linux_set_thread_pointer": TYPE_INT,
     "page_alloc": TYPE_DYN,
     "page_free": TYPE_INT,
+    "page_discard": TYPE_INT,
     "va_arg_i64": TYPE_INT,
     "va_arg_i32": TYPE_INT,
     "va_arg_u32": TYPE_INT,
@@ -882,11 +895,14 @@ class _Scope:
     globals → builtins (builtins live as a fallback in ``_lookup``).
     """
 
-    __slots__ = ("bindings", "parent", "class_objects")
+    __slots__ = ("bindings", "parent", "class_objects", "kind")
 
-    def __init__(self, parent: Optional["_Scope"] = None) -> None:
+    def __init__(self, parent: Optional["_Scope"] = None, kind: str = "") -> None:
         self.bindings: dict[str, Type] = {}
         self.class_objects: set[str] = set()
+        # "class", "function" or "comprehension" for the scope that owns
+        # its names; "" for the module and a narrowing child.
+        self.kind = kind
         if parent:
             self.parent: Optional[_Scope] = parent
         else:
@@ -952,6 +968,7 @@ class _InferCtx:
     unsafe_intrinsic_aliases: set[str]
     pcc_guarded_i64_dot_aliases: set[str]
     pcc_guarded_loop_counter_aliases: set[str]
+    loop_exit_frames: list
     class_types: dict[str, ClassType]
     module_attr_types: dict[str, Type]
     annotation_module_bindings: dict[str, str]
@@ -959,6 +976,7 @@ class _InferCtx:
     _preload_dependency_modules: list[str]
     _record_preload_dependencies: bool
     _attribute_interceptors: Optional[set[str]]
+    module_bound_builtin_names: frozenset
 
     def __init__(
         self,
@@ -967,6 +985,7 @@ class _InferCtx:
         derived_class_map: Optional[dict] = None,
         unique_external_class_preload=None,
         contextual_host_params: Optional[dict] = None,
+        own_exports: Optional[dict] = None,
     ) -> None:
         self.module = module
         try:
@@ -989,6 +1008,11 @@ class _InferCtx:
         # raw pointers as pointer values; application modules type raw
         # addresses as ``int`` so they can never enter the object protocol.
         self.pointer_lane = self.freestanding or self.runtime_port
+        # Builtins' names a module binding hides while it is bound. Pointer-lane
+        # modules call their intrinsics by those names.
+        self.module_bound_builtin_names = frozenset()
+        if not self.pointer_lane:
+            self.module_bound_builtin_names = module_bound_builtin_names(module)
         # Module-level globals (functions, top-level vars).
         self.globals: _Scope = _Scope(parent=None)
         # Map from function name to its (possibly refined) ``FuncType``.
@@ -1000,6 +1024,15 @@ class _InferCtx:
         # flow into this module's scope at inference time rather than
         # collapsing to DynType.
         self.external_exports = external_exports or {}
+        # Multi-file compile: this module's own unannotated top-level names
+        # whose closed-world export publishes a ``PyObject*`` slot. Importers
+        # read ``.modvar.<module>.<name>`` with that published type, so the
+        # binding here must not take an unboxed bool or float slot
+        # (``_infer_assign``).
+        self.published_object_globals: set = _published_object_module_globals(
+            own_exports,
+            self.module_name,
+        )
         # Multi-file compile: ``{base_class_name: (derived_module,
         # derived_class_name)}``. When a class C in this module is the
         # sole base of some derived class D anywhere in the closure,
@@ -1056,6 +1089,10 @@ class _InferCtx:
         self.unsafe_intrinsic_aliases: set[str] = set()
         self.pcc_guarded_i64_dot_aliases: set[str] = set()
         self.pcc_guarded_loop_counter_aliases: set[str] = set()
+        # One frame per loop being inferred, innermost last: the locals the
+        # loop body assigns, and the types they have at each ``break`` and
+        # ``continue`` of that loop (see ``_infer_loop_to_fixed_point``).
+        self.loop_exit_frames: list = []
         # Locals of the function currently being inferred that receive a
         # 1-arg ``d.setdefault(k)`` call somewhere in its body. CPython
         # inserts ``None`` for a missing key, so an *inferred* scalar-valued
@@ -1063,12 +1100,24 @@ class _InferCtx:
         # (annotated bindings are the user's contract and stay untouched).
         # Set/restored per-FuncDef in ``_infer_funcdef``.
         self.setdefault_none_widen_names: set = set()
+        # class name -> {field name -> T} for fields of this module's classes
+        # whose schema is ``dyn`` while their annotation is ``T | None`` with
+        # a class ``T``. Filled by ``_class_fields_from_def``.
+        self.nullable_field_payloads: dict = {}
+        # local name -> (receiver parameter, field name) for locals bound once
+        # in the current function, by ``local = receiver.field``.
+        # Set/restored per-FuncDef in ``_infer_funcdef``.
+        self.field_read_locals: dict = {}
         self.class_types: dict[str, ClassType] = {}
         # ``alias.NAME`` -> type of a provider's str global, as
         # ``from module import NAME`` already binds it.
         self.module_attr_types: dict[str, Type] = {}
-        from pcc.frontends.python.pipeline_exports import annotation_module_bindings
+        from pcc.frontends.python.pipeline_exports import (
+            annotation_module_bindings,
+            protocol_class_names,
+        )
         self.annotation_module_bindings = annotation_module_bindings(module)
+        self.protocol_class_names = protocol_class_names(module, self.annotation_module_bindings)
         self._l1_codegen_host_type: Optional[ClassType] = None
         self._preload_dependency_modules = []
         self._record_preload_dependencies = False
@@ -1170,13 +1219,72 @@ class _InferCtx:
             # dynamic rather than a hard annotation failure.
             if isinstance(resolved, Type) and not resolved.name:
                 return TYPE_DYN
-            return _validate_value_array_type(resolved, None)
+            return self.structural_annotation(_validate_value_array_type(resolved, None))
         if isinstance(ann, Expr):
-            return _validate_value_array_type(
+            return self.structural_annotation(_validate_value_array_type(
                 self.resolve_type_refs(parse_annotation(ann)), ann.span
-            )
+            ))
         # Unknown annotation payload — be defensive, don't crash.
         return TYPE_DYN
+
+    def annotation_bound_module(self, qualifier: str) -> str:
+        """The module path an annotation qualifier names through this module's
+        imports (``ir`` -> ``pcc.ir.ir``), or the qualifier itself."""
+        root, separator, suffix = qualifier.partition(".")
+        imported = self.annotation_module_bindings.get(root)
+        if imported is None:
+            return qualifier
+        if separator:
+            return imported + "." + suffix
+        return imported
+
+    def is_protocol_class_type(self, ty: ClassType) -> bool:
+        """``ty`` names a class that lists typing.Protocol among its bases."""
+        module = _class_type_module(ty)
+        if (not module or module == _ctx_module_name(self)) and ty.name in self.protocol_class_names:
+            return True
+        if not module or not self.external_exports:
+            return False
+        exported = self.external_exports.get(module)
+        if not isinstance(exported, dict):
+            return False
+        info = exported.get(ty.name)
+        return isinstance(info, dict) and info.get("protocol", False) is True
+
+    def structural_annotation(self, ty: Type) -> Type:
+        """Erase protocol classes from a resolved annotation.
+
+        PEP 544: any object with a protocol's members satisfies an annotation
+        naming it, so such a value has no nominal class for assignability
+        checks or for static method dispatch; it is ``dyn``.
+        """
+        if isinstance(ty, ClassType):
+            if self.is_protocol_class_type(ty):
+                return TYPE_DYN
+            return ty
+        if isinstance(ty, ListType):
+            elem = self.structural_annotation(ty.elem)
+            if elem == ty.elem:
+                return ty
+            return _make_list_type(elem)
+        if isinstance(ty, DictType):
+            key = self.structural_annotation(ty.key)
+            value = self.structural_annotation(ty.value)
+            if key == ty.key and value == ty.value:
+                return ty
+            return _make_dict_type(key, value)
+        if isinstance(ty, TupleType):
+            elems = tuple(self.structural_annotation(e) for e in ty.elems)
+            if elems == ty.elems:
+                return ty
+            return _make_tuple_type(ty.name, elems)
+        if isinstance(ty, FuncType):
+            params = tuple(self.structural_annotation(p) for p in ty.params)
+            ret = self.structural_annotation(ty.ret)
+            if params == ty.params and ret == ty.ret:
+                return ty
+            return _make_func_type(params, ret)
+        return ty
 
     def resolve_type_refs(self, ty: Type) -> Type:
         """Resolve ``ClassType`` refs inside annotations.
@@ -1216,6 +1324,7 @@ class _InferCtx:
                     return TYPE_SET
                 if ty.name == "frozenset":
                     return TYPE_FROZENSET
+            qualifier_bound = False
             if ty_module:
                 found = self.class_types.get(f"{ty_module}.{ty.name}")
                 if found is not None and (
@@ -1223,6 +1332,17 @@ class _InferCtx:
                     or ty_module.split(".", 1)[0] in self.annotation_module_bindings
                 ):
                     return found
+                # The qualifier is the local name of an import (ir for
+                # pcc.ir.ir, ma for pkg.m_a): the annotation names the module
+                # it binds, as an exported signature does
+                # (pipeline_exports._qualify_export_type_descriptor).
+                bound_module = self.annotation_bound_module(ty_module)
+                if bound_module != ty_module:
+                    found = self.class_types.get(f"{bound_module}.{ty.name}")
+                    if found is not None and _class_type_module(found) == bound_module:
+                        return found
+                    ty_module = bound_module
+                    qualifier_bound = True
             else:
                 # A qualified annotation identifies its owner. A missing
                 # module alias cannot be repaired by an unrelated local or
@@ -1242,7 +1362,7 @@ class _InferCtx:
                 (name, self.resolve_type_refs(field_ty)) for name, field_ty in ty_fields
             )
             bases = tuple(self.resolve_type_refs(base) for base in ty_bases)
-            if fields == ty_fields and bases == ty_bases:
+            if fields == ty_fields and bases == ty_bases and not qualifier_bound:
                 return ty
             return _make_class_type(ty.name, ty_module, fields, bases)
         if isinstance(ty, ListType):
@@ -1333,6 +1453,23 @@ def _flatten_bool_expr(expr: BoolExpr) -> tuple[Expr, ...]:
     return tuple(values)
 
 
+_RICH_COMPARE_OPS = frozenset(("==", "!=", "<", "<=", ">", ">="))
+
+
+def _compare_operand_may_select_method(ctx: "_InferCtx", ty: Type) -> bool:
+    """An operand of this type may select a user rich comparison method.
+
+    Builtin scalars, strings and containers compare with builtin methods,
+    which answer a bool; a dynamic value or a user class instance may
+    answer any object. A valueclass payload compares by value."""
+    resolved = ctx.resolve_type_refs(ty)
+    if isinstance(resolved, DynType):
+        return True
+    if isinstance(resolved, ClassType):
+        return not (isinstance(resolved, ValueClassType) or resolved.valueclass)
+    return False
+
+
 def _bool_result_type(left_ty: Type, right_ty: Type) -> Type:
     result_ty = value_join_type(left_ty, right_ty)
     if isinstance(left_ty, BoolType) and isinstance(right_ty, BoolType):
@@ -1366,6 +1503,44 @@ def _is_walrus_sentinel_call(expr: Expr) -> bool:
         and _name_ident(expr.func) in ("_walrus", "__walrus__")
         and len(expr.args) == 2
     )
+
+
+def _scope_binds_visibly(scope: _Scope, name: str) -> bool:
+    """Code running in ``scope`` reads a binding of ``name``.
+
+    A class body's names are not visible in its methods or comprehensions
+    (Language Reference 4.2.2), though the scope chain links them.
+    """
+    current: Optional[_Scope] = scope
+    crossed_function = False
+    while current is not None:
+        if current.bindings.get(name) is not None and not (
+            crossed_function and current.kind == "class"
+        ):
+            return True
+        if current.kind == "function" or current.kind == "comprehension":
+            crossed_function = True
+        current = current.parent
+    return False
+
+
+def _call_reaches_rebound_builtin(ctx: "_InferCtx", scope: _Scope, call: Expr) -> bool:
+    """``call`` calls a binding of the program named like a builtin.
+
+    Codegen calls that binding (builtin_call_is_rebound), so none of the
+    builtin's own typing applies. A module binding calls the builtin only
+    while it is unbound. The compiler's own calls of a builtin
+    (``Call.builtin_callee``) always reach it.
+    """
+    if ctx.pointer_lane or not isinstance(call, Call) or call.builtin_callee:
+        return False
+    func = call.func
+    if not isinstance(func, Name):
+        return False
+    ident = _name_ident(func)
+    if ident is None or not is_builtin_name(ident):
+        return False
+    return ident in ctx.module_bound_builtin_names or _scope_binds_visibly(scope, ident)
 
 
 def _infer_walrus_assignment_target(
@@ -1483,7 +1658,20 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 "identity comparison is not supported for valueclass payloads in strict mode",
                 "compare valueclass fields with == or explicitly box before observing identity",
             )
-        return replace(expr, lhs=lhs, rhs=rhs, ty=TYPE_BOOL)
+        result_ty: Type = TYPE_BOOL
+        if (
+            op in _RICH_COMPARE_OPS
+            and not ctx.pointer_lane
+            and (
+                _compare_operand_may_select_method(ctx, lhs.ty)
+                or _compare_operand_may_select_method(ctx, rhs.ty)
+            )
+        ):
+            # A rich comparison is the object its selected method returned
+            # (Language Reference 6.10.1): ``a == b`` with an ``__eq__``
+            # returning a list is that list. Boolean contexts take its truth.
+            result_ty = TYPE_DYN
+        return replace(expr, lhs=lhs, rhs=rhs, ty=result_ty)
     if isinstance(expr, BoolExpr):
         raw_values = _flatten_bool_expr(expr)
         typed_values = tuple(_infer_expr(ctx, scope, v) for v in raw_values)
@@ -1520,7 +1708,13 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 args=(target, value),
                 ty=value.ty,
             )
-        callee = _infer_expr(ctx, scope, expr.func)
+        if expr.builtin_callee and isinstance(expr.func, Name):
+            # The compiler's own call of a builtin: no binding resolves it.
+            callee = _with_ty(
+                expr.func, _BUILTIN_TYPES.get(_name_ident(expr.func) or "", TYPE_DYN),
+            )
+        else:
+            callee = _infer_expr(ctx, scope, expr.func)
         comprehension_args = _infer_comprehension_args(ctx, scope, expr)
         if comprehension_args is not None:
             new_args = comprehension_args
@@ -1764,7 +1958,20 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     "call target missing identifier",
                     "upgrade the parser/frontend AST to use Name-style identifiers",
                 )
-            builtin_unshadowed = scope.lookup(bname) is None
+            if _call_reaches_rebound_builtin(ctx, scope, expr):
+                # A module binding calls the builtin while it is unbound
+                # (Language Reference 4.2.2), so the result is whatever
+                # either one answers.
+                return replace(
+                    expr,
+                    func=callee,
+                    args=new_args,
+                    kwargs=new_kwargs,
+                    ty=TYPE_DYN,
+                )
+            builtin_unshadowed = (
+                expr.builtin_callee or not _scope_binds_visibly(scope, bname)
+            )
             if builtin_unshadowed and new_args and _is_valueclass_type(new_args[0].ty):
                 if bname == "vars":
                     _raise_frontend_error(
@@ -1935,7 +2142,9 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_COMPLEX,
                 )
-            if bname == "__pcc_format_spec":
+            if bname in ("__pcc_format_spec", "__pcc_fstring_concat"):
+                # ``__pcc_fstring_concat`` joins two f-string parts the
+                # lift produced; CPython's BUILD_STRING answers an exact str.
                 return replace(
                     expr,
                     func=callee,
@@ -1997,7 +2206,17 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=ty,
                 )
-            if bname in ("sorted", "reversed"):
+            if bname == "reversed":
+                # A reverse iterator, not a list: its items' type reaches a
+                # for loop through _iteration_element_type.
+                return replace(
+                    expr,
+                    func=callee,
+                    args=new_args,
+                    kwargs=new_kwargs,
+                    ty=TYPE_DYN,
+                )
+            if bname == "sorted":
                 elem_ty: Type = TYPE_DYN
                 if new_args:
                     src_ty = ctx.resolve_type_refs(new_args[0].ty)
@@ -2169,7 +2388,10 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_DYN,
                 )
-        ret_ty = _call_result_type(ctx, callee)
+        if expr.builtin_callee:
+            ret_ty = callee.ty.ret if isinstance(callee.ty, FuncType) else TYPE_DYN
+        else:
+            ret_ty = _call_result_type(ctx, callee)
         return replace(
             expr,
             func=callee,
@@ -2481,10 +2703,6 @@ def _external_attribute_interceptors(ctx: _InferCtx) -> set[str]:
     cached = ctx._attribute_interceptors
     if cached is not None:
         return cached
-    from pcc.frontends.python.codegen.class_override_index import (
-        build_export_attribute_interceptors,
-    )
-
     exports = dict(ctx.external_exports)
     local_exports = dict(exports.get(ctx.module_name, {}))
     for stmt in ctx.module.body:
@@ -3033,31 +3251,80 @@ def _typeconf_retarget_arm(body: tuple, widen: dict) -> tuple:
     changed = False
     new_body: list = []
     for s in body:
-        if isinstance(s, Assign):
-            new_targets: list = []
-            tgt_changed = False
-            for tgt in s.targets:
-                if isinstance(tgt, Name):
-                    ident = _name_ident(tgt)
-                    if (
-                        ident is not None
-                        and widen.get(ident)
-                        and not isinstance(tgt.ty, DynType)
-                    ):
-                        new_targets.append(_with_ty(tgt, TYPE_DYN))
-                        tgt_changed = True
-                        continue
-                new_targets.append(tgt)
-            if tgt_changed:
-                new_body.append(replace(s, targets=tuple(new_targets)))
-                changed = True
-            else:
-                new_body.append(s)
-        else:
-            new_body.append(s)
+        new_s = _typeconf_retarget_stmt(s, widen)
+        if new_s is not s:
+            changed = True
+        new_body.append(new_s)
     if not changed:
         return body
     return tuple(new_body)
+
+
+def _typeconf_retarget_stmt(s, widen: dict):
+    """Retarget one statement, descending into blocks that share its scope.
+
+    The widened local has one object slot for the whole function, so every
+    assignment to it inside the arm must store there, including those nested
+    in ``if``/``elif``, loops, ``try`` and ``with`` blocks. A nested ``def``
+    or ``class`` body is a different scope and is left alone.
+    """
+    if isinstance(s, Assign):
+        new_targets: list = []
+        tgt_changed = False
+        for tgt in s.targets:
+            if isinstance(tgt, Name):
+                ident = _name_ident(tgt)
+                if (
+                    ident is not None
+                    and widen.get(ident)
+                    and not isinstance(tgt.ty, DynType)
+                ):
+                    new_targets.append(_with_ty(tgt, TYPE_DYN))
+                    tgt_changed = True
+                    continue
+            new_targets.append(tgt)
+        if tgt_changed:
+            return replace(s, targets=tuple(new_targets))
+        return s
+    if isinstance(s, If) or isinstance(s, While) or isinstance(s, For):
+        body = _typeconf_retarget_arm(s.body, widen)
+        else_body = _typeconf_retarget_arm(s.else_body, widen)
+        if body is s.body and else_body is s.else_body:
+            return s
+        return replace(s, body=body, else_body=else_body)
+    if isinstance(s, With):
+        body = _typeconf_retarget_arm(s.body, widen)
+        if body is s.body:
+            return s
+        return replace(s, body=body)
+    if isinstance(s, Try):
+        body = _typeconf_retarget_arm(s.body, widen)
+        else_body = _typeconf_retarget_arm(s.else_body, widen)
+        finally_body = _typeconf_retarget_arm(s.finally_body, widen)
+        handlers: list = []
+        handlers_changed = False
+        for handler in s.handlers:
+            handler_body = _typeconf_retarget_arm(handler.body, widen)
+            if handler_body is not handler.body:
+                handlers_changed = True
+                handlers.append(replace(handler, body=handler_body))
+            else:
+                handlers.append(handler)
+        if (
+            body is s.body
+            and else_body is s.else_body
+            and finally_body is s.finally_body
+            and not handlers_changed
+        ):
+            return s
+        return replace(
+            s,
+            body=body,
+            handlers=tuple(handlers),
+            else_body=else_body,
+            finally_body=finally_body,
+        )
+    return s
 
 
 def _typeconf_widen_if_join(
@@ -3136,6 +3403,92 @@ def _typeconf_widen_if_join(
     return (new_body, new_else)
 
 
+def _typeconf_collect_target_names(target, names: list) -> None:
+    """Add the plain names an assignment or ``for`` target binds."""
+    if isinstance(target, Name):
+        ident = _name_ident(target)
+        if ident is not None and ident not in names:
+            names.append(ident)
+    elif isinstance(target, TupleExpr):
+        for element in target.elems:
+            _typeconf_collect_target_names(element, names)
+
+
+def _typeconf_collect_loop_bindings(body: tuple, names: list, annotated: dict) -> None:
+    """Record every simple local a loop body binds, at any depth of its scope.
+
+    Nested ``if``/loop/``try``/``with`` blocks run in the loop's scope, so a
+    binding there can reach the loop's back edge or exit. A nested ``def``
+    binds its own name here but its body is another scope.
+    """
+    for s in body:
+        if isinstance(s, Assign):
+            has_ann = _annotation_or_none(s) is not None
+            for tgt in s.targets:
+                _typeconf_collect_target_names(tgt, names)
+                if has_ann and isinstance(tgt, Name):
+                    ident = _name_ident(tgt)
+                    if ident is not None:
+                        annotated[ident] = True
+        elif isinstance(s, AugAssign):
+            _typeconf_collect_target_names(s.target, names)
+        elif isinstance(s, FuncDef):
+            if s.name not in names:
+                names.append(s.name)
+        elif isinstance(s, If) or isinstance(s, While):
+            _typeconf_collect_loop_bindings(s.body, names, annotated)
+            _typeconf_collect_loop_bindings(s.else_body, names, annotated)
+        elif isinstance(s, For):
+            _typeconf_collect_target_names(s.target, names)
+            _typeconf_collect_loop_bindings(s.body, names, annotated)
+            _typeconf_collect_loop_bindings(s.else_body, names, annotated)
+        elif isinstance(s, With):
+            _typeconf_collect_loop_bindings(s.body, names, annotated)
+        elif isinstance(s, Try):
+            _typeconf_collect_loop_bindings(s.body, names, annotated)
+            for handler in s.handlers:
+                _typeconf_collect_loop_bindings(handler.body, names, annotated)
+            _typeconf_collect_loop_bindings(s.else_body, names, annotated)
+            _typeconf_collect_loop_bindings(s.finally_body, names, annotated)
+
+
+# Results of joining the types a loop local can carry around the loop.
+_LOOP_JOIN_NONE = 0
+_LOOP_JOIN_READ_DYN = 1
+_LOOP_JOIN_OBJECT_SLOT = 2
+
+
+def _typeconf_loop_join_kind(candidates: list) -> int:
+    """Join every type a loop local can hold at the loop top or exit.
+
+    ``_LOOP_JOIN_OBJECT_SLOT`` when two of them need different storage (the
+    ``if`` join's slot rule), ``_LOOP_JOIN_READ_DYN`` when a container type
+    meets an unknown one in the shared object slot (reads must not assume the
+    container layout), else ``_LOOP_JOIN_NONE``.
+    """
+    kind = _LOOP_JOIN_NONE
+    i = 0
+    while i < len(candidates):
+        j = i + 1
+        while j < len(candidates):
+            if _typeconf_join_type(candidates[i], candidates[j]) is not None:
+                return _LOOP_JOIN_OBJECT_SLOT
+            if _typeconf_container_joined_with_unknown(candidates[i], candidates[j]):
+                kind = _LOOP_JOIN_READ_DYN
+            j += 1
+        i += 1
+    return kind
+
+
+def _record_loop_exit(ctx: "_InferCtx", scope: _Scope) -> None:
+    """Snapshot the innermost loop's locals at a ``break`` or ``continue``."""
+    frame = ctx.loop_exit_frames[-1]
+    snapshot: dict = {}
+    for name in frame[0]:
+        snapshot[name] = scope.lookup(name)
+    frame[1].append(snapshot)
+
+
 # ---------------------------------------------------------------------------
 # Statement inference
 # ---------------------------------------------------------------------------
@@ -3195,6 +3548,197 @@ def _bind_for_tuple_target(
     return replace(target, elems=tuple(new_elems), ty=resolved)
 
 
+def _scope_restore(scope: _Scope, bindings: dict, class_objects: set) -> None:
+    """Put a scope's own bindings back to an earlier snapshot."""
+    scope.bindings.clear()
+    scope.bindings.update(bindings)
+    scope.class_objects.clear()
+    scope.class_objects.update(class_objects)
+
+
+def _scope_merge_arm_changes(
+    scope: _Scope,
+    pre_bindings: dict,
+    pre_class_objects: set,
+    then_bindings: dict,
+    then_class_objects: set,
+) -> None:
+    """Apply the then arm's binding changes under the else arm's.
+
+    ``scope`` holds the pre-``if`` bindings plus the else arm's changes. The
+    result is what inferring both arms one after the other in one scope gave:
+    every name the then arm changed takes its then-arm binding unless the
+    else arm changed the same name, in which case the else arm's stays.
+    """
+    for name in then_bindings:
+        then_ty = then_bindings[name]
+        if name in pre_bindings and pre_bindings[name] is then_ty:
+            continue
+        else_changed = (
+            name not in pre_bindings and name in scope.bindings
+        ) or (
+            name in pre_bindings and scope.bindings.get(name) is not pre_bindings[name]
+        )
+        if not else_changed:
+            scope.bindings[name] = then_ty
+    else_added = scope.class_objects - pre_class_objects
+    else_removed = pre_class_objects - scope.class_objects
+    merged = (pre_class_objects - (pre_class_objects - then_class_objects)) | (
+        then_class_objects - pre_class_objects
+    )
+    merged = (merged - else_removed) | else_added
+    scope.class_objects.clear()
+    scope.class_objects.update(merged)
+
+
+def _infer_while_pass(ctx: _InferCtx, scope: _Scope, stmt: While) -> tuple:
+    """Infer a ``while`` condition and body once, from the current bindings."""
+    cond = _infer_expr(ctx, scope, stmt.cond)
+    body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
+    return (cond, body)
+
+
+def _infer_for_pass(ctx: _InferCtx, scope: _Scope, stmt: For, elem_ty: Type) -> tuple:
+    """Bind a ``for`` target and infer the body once, from the current bindings."""
+    target = _infer_expr(ctx, scope, stmt.target)
+    if isinstance(stmt.target, Name):
+        target_ident = _name_ident(stmt.target)
+        if target_ident is not None:
+            pre_loop_ty = scope.lookup(target_ident)
+            target_ty = elem_ty
+            if pre_loop_ty is not None and not type_eq(pre_loop_ty, elem_ty):
+                # A Python for-target is unchanged when the iterable is
+                # empty and rebound on every non-empty iteration.  Those
+                # two control-flow edges therefore need one representation
+                # join.  Dyn is the honest boxed projection when the
+                # incoming value and element type differ; lowering must
+                # migrate the pre-loop value into that slot rather than
+                # replacing it with NULL or storing a pointer into the old
+                # scalar alloca.
+                target_ty = TYPE_DYN
+            scope.update(target_ident, target_ty)
+        else:
+            target_ty = elem_ty
+        target = _with_ty(stmt.target, target_ty)
+    elif isinstance(stmt.target, TupleExpr):
+        # Tuple-unpack targets were never bound into the scope at all, so
+        # each element name resolved through the enclosing chain.  Mostly
+        # that fell through to dyn and accidentally worked -- but a method
+        # whose OWN name matches an element found the recursion seed
+        # (`param_scope.define(fn.name, ft)` in `_infer_funcdef`) and
+        # inferred 'callable', rejecting legal Python:
+        #     def value_id(self, name):
+        #         for existing, value_id in self.rows: return value_id
+        # Bind every element like the single-name branch above: per-slot
+        # types when the element type is a tuple of matching arity, dyn
+        # otherwise, with the same pre-loop representation join.
+        target = _bind_for_tuple_target(ctx, scope, stmt.target, elem_ty)
+    body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
+    return (target, body)
+
+
+def _infer_loop_to_fixed_point(
+    ctx: _InferCtx,
+    scope: _Scope,
+    stmt: Stmt,
+    elem_ty: Optional[Type],
+) -> tuple:
+    """Infer a loop's header and body with the types its back edge brings.
+
+    Language reference 8.2/8.3: the body runs again from the top after it
+    completes or reaches ``continue``, the loop may run zero times, and
+    ``break`` leaves from the middle. So the type a local has at the loop top
+    and after the loop joins its pre-loop type with its type at the end of the
+    body and at every ``break``/``continue``. One pass from the pre-loop
+    bindings sees only the first of those; a local bound to ``int`` before the
+    loop and to ``str`` in it was read as ``int`` on the next iteration.
+
+    A local whose candidates need different storage gets one object slot: it
+    is ``dyn`` at the loop top and after the loop, and the caller retargets its
+    stores in the loop. A container type meeting an unknown one is read as
+    ``dyn`` without moving storage, as at an ``if`` join. The header and body
+    are inferred again from the widened bindings until nothing new widens;
+    without a conflict the single pass stands.
+
+    Returns ``(header, body, widen, read_dyn)``: the inferred condition (or
+    ``for`` target), the inferred body, the locals given an object slot and
+    every local read as ``dyn`` at the loop top.
+    """
+    names: list = []
+    annotated: dict = {}
+    _typeconf_collect_loop_bindings(stmt.body, names, annotated)
+    if isinstance(stmt, For):
+        _typeconf_collect_target_names(stmt.target, names)
+    pre_bindings = dict(scope.bindings)
+    pre_class_objects = set(scope.class_objects)
+    pre_types: dict = {}
+    for name in names:
+        pre_types[name] = scope.lookup(name)
+    widen: dict = {}
+    read_dyn: dict = {}
+    while True:
+        frame = (names, [])
+        ctx.loop_exit_frames.append(frame)
+        try:
+            if isinstance(stmt, While):
+                header, body = _infer_while_pass(ctx, scope, stmt)
+            else:
+                header, body = _infer_for_pass(ctx, scope, stmt, elem_ty)
+        finally:
+            ctx.loop_exit_frames.pop()
+        grew = False
+        for name in names:
+            if annotated.get(name) or widen.get(name):
+                continue
+            candidates: list = []
+            pre_ty = pre_types[name]
+            if pre_ty is not None:
+                candidates.append(pre_ty)
+            end_ty = scope.lookup(name)
+            if end_ty is not None:
+                candidates.append(end_ty)
+            for snapshot in frame[1]:
+                exit_ty = snapshot.get(name)
+                if exit_ty is not None:
+                    candidates.append(exit_ty)
+            kind = _typeconf_loop_join_kind(candidates)
+            if kind == _LOOP_JOIN_OBJECT_SLOT:
+                widen[name] = True
+                read_dyn[name] = True
+                grew = True
+            elif kind == _LOOP_JOIN_READ_DYN and not read_dyn.get(name):
+                read_dyn[name] = True
+                grew = True
+        if not grew:
+            break
+        _scope_restore(scope, pre_bindings, pre_class_objects)
+        for name in read_dyn:
+            scope.update(name, TYPE_DYN)
+    for name in read_dyn:
+        scope.update(name, TYPE_DYN)
+    return (header, body, widen, read_dyn)
+
+
+def _finish_loop_join(
+    scope: _Scope,
+    widen: dict,
+    read_dyn: dict,
+    body: tuple,
+    else_body: tuple,
+) -> tuple:
+    """Retarget a loop's widened stores and leave its joined locals ``dyn``.
+
+    The ``else`` clause runs on the normal exit, which joins with every
+    ``break``; a joined local stays ``dyn`` after the loop whatever it binds.
+    """
+    if widen:
+        body = _typeconf_retarget_arm(body, widen)
+        else_body = _typeconf_retarget_arm(else_body, widen)
+    for name in read_dyn:
+        scope.update(name, TYPE_DYN)
+    return (body, else_body)
+
+
 def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
     if isinstance(stmt, FuncDef):
         return _infer_funcdef(ctx, scope, stmt)
@@ -3213,7 +3757,13 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         # Re-bind the target's type to the promoted result so subsequent
         # statements see the refined type.
         if isinstance(stmt.target, Name):
-            new_ty = _binop_result(stmt.op[:-1], target.ty, value.ty, stmt.span)
+            if (stmt.op == "+=" and isinstance(target.ty, ByteArrayType)
+                    and isinstance(value.ty, (BytesType, ByteArrayType))):
+                # bytearray.__iadd__ extends the receiver in place and keeps
+                # it a bytearray (Python Library Reference, bytearray).
+                new_ty = target.ty
+            else:
+                new_ty = _binop_result(stmt.op[:-1], target.ty, value.ty, stmt.span)
             target_ident = _name_ident(stmt.target)
             if target_ident is not None:
                 scope.update(target_ident, new_ty)
@@ -3245,8 +3795,21 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
             pre_names.append(name)
         for name in pre_names:
             pre_types[name] = scope.lookup(name)
+        # The else arm starts from the bindings before the ``if``, not from
+        # what the then arm left behind; otherwise a read in the else arm
+        # takes the then arm's type (``int(r)`` after ``r = 0`` in the then
+        # arm folded to a no-op on the original str). The bindings after the
+        # ``if`` are unchanged: the then arm's changes, then the else arm's.
+        pre_bindings = dict(scope.bindings)
+        pre_class_objects = set(scope.class_objects)
         body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
+        then_bindings = dict(scope.bindings)
+        then_class_objects = set(scope.class_objects)
+        _scope_restore(scope, pre_bindings, pre_class_objects)
         else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+        _scope_merge_arm_changes(
+            scope, pre_bindings, pre_class_objects, then_bindings, then_class_objects,
+        )
         # Forced-object widening (SEC-P1-TYPECONF): if the two arms leave a
         # shared local in incompatible storage slots, rebind it to a boxed
         # object slot so the control-flow join reads a real value, not a
@@ -3256,9 +3819,9 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         return replace(stmt, cond=cond, body=body, else_body=else_body)
 
     if isinstance(stmt, While):
-        cond = _infer_expr(ctx, scope, stmt.cond)
-        body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
+        cond, body, widen, read_dyn = _infer_loop_to_fixed_point(ctx, scope, stmt, None)
         else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+        body, else_body = _finish_loop_join(scope, widen, read_dyn, body, else_body)
         return replace(stmt, cond=cond, body=body, else_body=else_body)
 
     if isinstance(stmt, For):
@@ -3282,47 +3845,18 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
             isinstance(iter_e, Call)
             and isinstance(iter_e.func, Name)
             and _name_ident(iter_e.func) in ("range", "xrange")
+            and not _call_reaches_rebound_builtin(ctx, scope, iter_e)
         ):
             # ``range`` is represented as Dyn at the builtin-call boundary,
             # but its iteration value is always a Python int.  Preserve that
             # semantic fact here so an ordinary pre-bound int target keeps
             # the native-i64 loop lane.
             elem_ty = TYPE_INT
-        target = _infer_expr(ctx, scope, stmt.target)
-        if isinstance(stmt.target, Name):
-            target_ident = _name_ident(stmt.target)
-            if target_ident is not None:
-                pre_loop_ty = scope.lookup(target_ident)
-                target_ty = elem_ty
-                if pre_loop_ty is not None and not type_eq(pre_loop_ty, elem_ty):
-                    # A Python for-target is unchanged when the iterable is
-                    # empty and rebound on every non-empty iteration.  Those
-                    # two control-flow edges therefore need one representation
-                    # join.  Dyn is the honest boxed projection when the
-                    # incoming value and element type differ; lowering must
-                    # migrate the pre-loop value into that slot rather than
-                    # replacing it with NULL or storing a pointer into the old
-                    # scalar alloca.
-                    target_ty = TYPE_DYN
-                scope.update(target_ident, target_ty)
-            else:
-                target_ty = elem_ty
-            target = _with_ty(stmt.target, target_ty)
-        elif isinstance(stmt.target, TupleExpr):
-            # Tuple-unpack targets were never bound into the scope at all, so
-            # each element name resolved through the enclosing chain.  Mostly
-            # that fell through to dyn and accidentally worked -- but a method
-            # whose OWN name matches an element found the recursion seed
-            # (`param_scope.define(fn.name, ft)` in `_infer_funcdef`) and
-            # inferred 'callable', rejecting legal Python:
-            #     def value_id(self, name):
-            #         for existing, value_id in self.rows: return value_id
-            # Bind every element like the single-name branch above: per-slot
-            # types when the element type is a tuple of matching arity, dyn
-            # otherwise, with the same pre-loop representation join.
-            target = _bind_for_tuple_target(ctx, scope, stmt.target, elem_ty)
-        body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
+        target, body, widen, read_dyn = _infer_loop_to_fixed_point(
+            ctx, scope, stmt, elem_ty,
+        )
         else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+        body, else_body = _finish_loop_join(scope, widen, read_dyn, body, else_body)
         return replace(
             stmt,
             target=target,
@@ -3387,80 +3921,82 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         return replace(stmt, targets=targets)
 
     if isinstance(stmt, ClassDef):
-        # Phase 1 does not type the body of classes; leave the class
-        # node alone but still walk the body so nested funcs get typed.
+        # Infer each class body in its own scope.
         # Annotation declarations retain type metadata without binding a
         # class-body name. Initializer presence is a separate syntax fact.
-        method_arg_overrides: dict[str, dict[int, Type]] = {}
-        final_body: tuple[Stmt, ...] = ()
-        forwardable = _class_forwardable_params(stmt.body)
-        for _round in range(4):
-            class_scope = _Scope(parent=scope)
-            new_body: list = []
-            for s in stmt.body:
-                if (
-                    isinstance(s, Assign)
-                    and not s.has_value
-                    and len(s.targets) == 1
-                    and isinstance(s.targets[0], Name)
-                ):
-                    new_body.append(_infer_assign(ctx, class_scope, s))
-                    continue
-                if (isinstance(s, Assign) and s.has_value
-                        and _annotation_or_none(s) is not None
-                        and isinstance(s.value, NoneLit)):
-                    # Class annotations do not enforce a runtime type. Keep
-                    # explicit None initializers as real class assignments,
-                    # including annotations naming scalar types.
-                    new_body.append(s)
-                    continue
-                if isinstance(s, FuncDef):
-                    self_ty = ctx.class_types.get(stmt.name)
-                    # Mixin self_ty propagation: if the current class is a
-                    # base of exactly one derived class anywhere in the
-                    # multi-file closure, type-infer the mixin's method
-                    # bodies with ``self_ty=derived_class`` so cross-module
-                    # ``self.X`` resolves against the derived class's full
-                    # field schema. The mixin's IR still lives in the mixin
-                    # module — only the type used for resolution changes.
-                    derived_entry = ctx.derived_class_map.get(stmt.name)
-                    if derived_entry is not None:
-                        derived_mod, derived_name = derived_entry
-                        derived_ty = ctx.class_types.get(
-                            f"{derived_mod}.{derived_name}"
-                        )
-                        if derived_ty is None:
-                            derived_ty = ctx.class_types.get(derived_name)
-                        if derived_ty is not None:
-                            self_ty = derived_ty
-                    if (
-                        self_ty is not None
-                        and per_module_probe_policy(_ctx_module_name(ctx))
-                        == PROBE_POLICY_CONTEXTUAL_MIXIN
-                        and self_ty.name != "L1CodeGen"
-                    ):
-                        self_ty = ctx.l1_codegen_host_type()
-                    new_body.append(
-                        _infer_funcdef(
-                            ctx,
-                            class_scope,
-                            s,
-                            self_ty=self_ty,
-                            arg_overrides=method_arg_overrides.get(s.name),
-                        )
+        # A class-local self-call is not an exhaustive call graph: callers
+        # in other modules, subclasses, bound method aliases, or ordinary
+        # external calls can pass different object types. Unannotated method
+        # parameters must keep their dynamic semantics unless a fully guarded
+        # specialization is available. In particular a list-only observation
+        # must not lower iteration over a real tuple to py_list_get.
+        saved_field_read_locals = ctx.field_read_locals
+        ctx.field_read_locals = {}
+        class_scope = _Scope(parent=scope, kind="class")
+        new_body: list = []
+        for s in stmt.body:
+            if (
+                isinstance(s, Assign)
+                and not s.has_value
+                and len(s.targets) == 1
+                and isinstance(s.targets[0], Name)
+            ):
+                new_body.append(_infer_assign(ctx, class_scope, s))
+                continue
+            if (isinstance(s, Assign) and s.has_value
+                    and _annotation_or_none(s) is not None
+                    and isinstance(s.value, NoneLit)):
+                # Class annotations do not enforce a runtime type. Keep
+                # explicit None initializers as real class assignments,
+                # including annotations naming scalar types.
+                new_body.append(s)
+                continue
+            if isinstance(s, FuncDef):
+                self_ty = ctx.class_types.get(stmt.name)
+                # Mixin self_ty propagation: if the current class is a
+                # base of exactly one derived class anywhere in the
+                # multi-file closure, type-infer the mixin's method
+                # bodies with ``self_ty=derived_class`` so cross-module
+                # ``self.X`` resolves against the derived class's full
+                # field schema. The mixin's IR still lives in the mixin
+                # module — only the type used for resolution changes.
+                # That is sound only when the derived layout extends this
+                # class's own: a class with its own fields that is also
+                # instantiated directly (SourceProject builds the Java
+                # SourceAnalyzer from a class parameter, ClassAnalyzer
+                # puts its mixins' fields first) would have its own
+                # instances read and written at the derived class's slots.
+                derived_entry = ctx.derived_class_map.get(stmt.name)
+                if derived_entry is not None:
+                    derived_mod, derived_name = derived_entry
+                    derived_ty = ctx.class_types.get(
+                        f"{derived_mod}.{derived_name}"
                     )
-                    continue
-                new_body.append(_infer_stmt(ctx, class_scope, s))
-            final_body = tuple(new_body)
-            collected = _collect_self_method_arg_overrides(
-                ctx, final_body, forwardable, method_arg_overrides,
-            )
-            method_arg_overrides, changed = _merge_method_arg_overrides(
-                method_arg_overrides,
-                collected,
-            )
-            if not changed:
-                break
+                    if derived_ty is None:
+                        derived_ty = ctx.class_types.get(derived_name)
+                    if derived_ty is not None and _derived_layout_extends(
+                        ctx, stmt.name, self_ty, derived_mod, derived_name, derived_ty,
+                    ):
+                        self_ty = derived_ty
+                if (
+                    self_ty is not None
+                    and per_module_probe_policy(_ctx_module_name(ctx))
+                    == PROBE_POLICY_CONTEXTUAL_MIXIN
+                    and self_ty.name != "L1CodeGen"
+                ):
+                    self_ty = ctx.l1_codegen_host_type()
+                new_body.append(
+                    _infer_funcdef(
+                        ctx,
+                        class_scope,
+                        s,
+                        self_ty=self_ty,
+                    )
+                )
+                continue
+            new_body.append(_infer_stmt(ctx, class_scope, s))
+        final_body = tuple(new_body)
+        ctx.field_read_locals = saved_field_read_locals
         return replace(stmt, body=final_body)
 
     # Import/Global/Nonlocal/Pass/Break/Continue — mostly pass through.
@@ -3614,7 +4150,12 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 scope.update(local_name, ft)
                 ctx.func_types[local_name] = ft
         return stmt
-    if isinstance(stmt, (Import, Global, Nonlocal, Pass, Break, Continue)):
+    if isinstance(stmt, (Break, Continue)):
+        # The innermost loop joins the types at this exit or back edge.
+        if ctx.loop_exit_frames:
+            _record_loop_exit(ctx, scope)
+        return stmt
+    if isinstance(stmt, (Import, Global, Nonlocal, Pass)):
         return stmt
 
     # Anything unhandled: return unchanged rather than crash.
@@ -3683,7 +4224,7 @@ def _iteration_element_type(ctx: "_InferCtx", scope: "_Scope", iter_e: Expr) -> 
     func = iter_e.func
     if isinstance(func, Name):
         name = _name_ident(func)
-        if name is None or scope.lookup(name) is not None:
+        if name is None or _call_reaches_rebound_builtin(ctx, scope, iter_e):
             return base
         args = iter_e.args
         if name == "enumerate" and 1 <= len(args) <= 2:
@@ -3748,7 +4289,7 @@ def _infer_comprehension_args(
     sentinel = _name_ident(expr.func)
     if sentinel is None or scope.lookup(sentinel) is not None:
         return None
-    comp_scope = _Scope(parent=scope)
+    comp_scope = _Scope(parent=scope, kind="comprehension")
     if sentinel in _CPY_COMPREHENSION_SENTINELS:
         element_count = 2 if sentinel == "__dictcomp__" else 1
         if len(expr.args) != element_count + 1:
@@ -3851,7 +4392,131 @@ def _narrow_scope_for_cond(ctx: _InferCtx, scope: _Scope, cond: Expr) -> _Scope:
     if isinstance(cond, BoolExpr) and cond.op == "and":
         narrowed_left = _narrow_scope_for_cond(ctx, scope, cond.left)
         return _narrow_scope_for_cond(ctx, narrowed_left, cond.right)
+    if (
+        isinstance(cond, Compare)
+        and cond.op == "is not"
+        and isinstance(cond.lhs, Name)
+        and isinstance(cond.rhs, NoneLit)
+    ):
+        return _narrow_scope_for_not_none(ctx, scope, cond.lhs)
     return _narrow_scope_for_isinstance(ctx, scope, cond)
+
+
+def _narrow_scope_for_not_none(ctx: _InferCtx, scope: _Scope, name: Name) -> _Scope:
+    """Type a once-bound field local by the field's payload where it is not None.
+
+    ``ctx.field_read_locals`` lists locals whose only binding in the function
+    is ``local = receiver.field`` with an unrebound receiver parameter, so
+    wherever the local is not None it holds a non-None value of that field:
+    an instance of the class its ``T | None`` annotation names.
+    """
+    var_name = _name_ident(name)
+    if var_name is None:
+        return scope
+    site = ctx.field_read_locals.get(var_name)
+    if site is None:
+        return scope
+    current = scope.lookup(var_name)
+    if not isinstance(current, DynType):
+        return scope
+    receiver_ty = scope.lookup(site[0])
+    if not isinstance(receiver_ty, ClassType):
+        return scope
+    receiver_module = _class_type_module(receiver_ty)
+    if receiver_module and receiver_module != _ctx_module_name(ctx):
+        return scope
+    payloads = ctx.nullable_field_payloads.get(_class_type_name(receiver_ty))
+    if payloads is None:
+        return scope
+    payload = payloads.get(site[1])
+    if payload is None:
+        return scope
+    narrowed = _Scope(parent=scope)
+    narrowed.update(var_name, payload)
+    return narrowed
+
+
+def _field_read_locals(fn: FuncDef) -> dict:
+    """Locals bound exactly once in ``fn``, by ``local = parameter.field``.
+
+    The receiver must be a parameter with no binding in the body. A name a
+    nested scope declares ``nonlocal`` can be rebound there, and a name
+    declared ``global`` or ``nonlocal`` here is not this function's local.
+    """
+    from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings, scope_declared_names
+    from pcc.frontends.python.codegen.definite_assignment import _nested_nonlocal_names
+
+    candidates: dict = {}
+    candidate_counts: dict = {}
+    _collect_field_read_candidates(fn.body, candidates, candidate_counts)
+    if not candidates:
+        return {}
+    params: set = set()
+    for arg in fn.args:
+        if arg.name:
+            params.add(arg.name)
+    # A loop/local receiver can never prove the parameter's declared field
+    # type. Do not analyze or reconstruct its unrelated function body.
+    eligible = False
+    for local, receiver, _field_name in candidates.values():
+        if (receiver in params and receiver not in candidate_counts
+                and local not in params and candidate_counts[local] == 1):
+            eligible = True
+            break
+    if not eligible:
+        return {}
+    # Skip only the candidate assignment's target binding on the original
+    # AST. Rebuilding nested If/For/Try nodes with dataclasses.replace
+    # is unnecessary and introduces a second AST ownership boundary.
+    # Headers/RHS and every other binding still participate in the analysis.
+    others: set = set(collect_scope_bindings(fn.body, candidates))
+    for declared in scope_declared_names(fn.body, True, True):
+        others.add(declared)
+    for declared in _nested_nonlocal_names(fn.body):
+        others.add(declared)
+    found: dict = {}
+    for local, receiver, field_name in candidates.values():
+        if (
+            candidate_counts[local] == 1
+            and local not in others
+            and local not in params
+            and receiver in params
+            and receiver not in others
+            and receiver not in candidate_counts
+        ):
+            found[local] = (receiver, field_name)
+    return found
+
+
+def _collect_field_read_candidates(stmts: tuple, candidates: dict, counts: dict) -> None:
+    """Record ``local = name.field`` statements of this function's own blocks."""
+    for stmt in stmts:
+        if isinstance(stmt, (If, While, For, With)):
+            _collect_field_read_candidates(stmt.body, candidates, counts)
+            _collect_field_read_candidates(getattr(stmt, "else_body", ()) or (), candidates, counts)
+            continue
+        if isinstance(stmt, Try):
+            _collect_field_read_candidates(stmt.body, candidates, counts)
+            for handler in stmt.handlers:
+                _collect_field_read_candidates(handler.body, candidates, counts)
+            _collect_field_read_candidates(stmt.else_body, candidates, counts)
+            _collect_field_read_candidates(stmt.finally_body, candidates, counts)
+            continue
+        if not (
+            isinstance(stmt, Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], Name)
+            and _annotation_or_none(stmt) is None
+            and isinstance(stmt.value, Attr)
+            and isinstance(stmt.value.obj, Name)
+        ):
+            continue
+        local = _name_ident(stmt.targets[0])
+        receiver = _name_ident(stmt.value.obj)
+        if local is None or receiver is None:
+            continue
+        candidates[id(stmt)] = (local, receiver, stmt.value.name)
+        counts[local] = counts.get(local, 0) + 1
 
 
 def _narrow_scope_for_isinstance(
@@ -3866,11 +4531,12 @@ def _narrow_scope_for_isinstance(
         and len(cond.args) == 2
         and not cond.kwargs
         and isinstance(cond.args[0], Name)
+        and not _call_reaches_rebound_builtin(ctx, scope, cond)
     ):
         return scope
     candidate = _type_from_isinstance_arg(ctx, cond.args[1])
     if candidate is None:
-        return scope
+        return _narrow_scope_for_excluded_builtin(ctx, scope, cond)
     var_name = _name_ident(cond.args[0])
     if var_name is None:
         return scope
@@ -3881,15 +4547,69 @@ def _narrow_scope_for_isinstance(
         narrowed = _Scope(parent=scope)
         narrowed.update(var_name, candidate)
         return narrowed
-    if not (
+    if (
         isinstance(current, ClassType)
         and isinstance(candidate, ClassType)
         and _class_type_assignable(current, candidate)
     ):
+        narrowed = _Scope(parent=scope)
+        narrowed.update(var_name, candidate)
+        return narrowed
+    if _isinstance_contradicts_static_type(ctx, current, candidate):
+        # ``text: str`` tested with ``isinstance(text, bytes)``: the static
+        # type says the branch never runs, CPython still compiles it, and the
+        # annotation may be wrong (protobuf's MessageToBytes guards a str
+        # return this way).  Inside the branch the value is whatever passed
+        # the test, so it is dynamic there.
+        narrowed = _Scope(parent=scope)
+        narrowed.update(var_name, TYPE_DYN)
+        return narrowed
+    return scope
+
+
+def _narrow_scope_for_excluded_builtin(ctx: _InferCtx, scope: _Scope, cond: Call) -> _Scope:
+    """``isinstance(x, bytes)`` (or ``bytearray``) with ``x`` statically
+    typed as something else.  These classes are not narrowing candidates,
+    so only the contradiction rule applies: ``x`` is dynamic in the branch."""
+    classinfo = cond.args[1]
+    if not isinstance(classinfo, Name):
+        return scope
+    ident = _name_ident(classinfo)
+    if ident == "bytes":
+        excluded: Type = TYPE_BYTES
+    elif ident == "bytearray":
+        excluded = TYPE_BYTEARRAY
+    else:
+        return scope
+    var_name = _name_ident(cond.args[0])
+    if var_name is None:
+        return scope
+    current = scope.lookup(var_name)
+    if current is None or not _isinstance_contradicts_static_type(ctx, current, excluded):
         return scope
     narrowed = _Scope(parent=scope)
-    narrowed.update(var_name, candidate)
+    narrowed.update(var_name, TYPE_DYN)
     return narrowed
+
+
+def _isinstance_contradicts_static_type(ctx: _InferCtx, current, candidate) -> bool:
+    """True when a value of static type ``current`` can never be an
+    instance of ``candidate``: neither is assignable to the other.  Only
+    object references qualify; an unboxed int, float or bool keeps its
+    type, since its storage cannot hold another object."""
+    if isinstance(current, (DynType, IntType, FloatType, BoolType)):
+        return False
+    if isinstance(candidate, DynType):
+        return False
+    if type_eq(current, candidate):
+        return False
+    if _is_assignable(current, candidate) or _is_assignable(candidate, current):
+        return False
+    if _class_relation_unknown(ctx, current, candidate) or _class_relation_unknown(
+        ctx, candidate, current
+    ):
+        return False
+    return True
 
 
 def _import_from_module_or_empty(stmt) -> str:
@@ -4520,6 +5240,41 @@ def _init_field_rhs_type(ctx: _InferCtx, scope: _Scope, value: Expr) -> Optional
     return None
 
 
+def _class_layout_field_names(ctx: _InferCtx, module_name: str, class_name: str, cls_ty) -> tuple:
+    """A class's instance layout: its bases' layouts in order, then its own.
+
+    The closed-world export records the complete layout; a local ClassType
+    carries only the class's own fields, so it is completed from its bases.
+    """
+    exports = ctx.external_exports.get(module_name, {}) if ctx.external_exports else {}
+    exported = exports.get(class_name)
+    if (isinstance(exported, dict) and exported.get("kind") == "class"
+            and exported.get("owning_module", module_name) == module_name):
+        return tuple(exported.get("field_names", ()))
+    names: list = []
+    if isinstance(cls_ty, ClassType):
+        _append_class_layout_names(cls_ty, names)
+    return tuple(names)
+
+
+def _append_class_layout_names(cls_ty, names: list) -> None:
+    for base in cls_ty.bases:
+        if isinstance(base, ClassType):
+            _append_class_layout_names(base, names)
+    for field_name, _field_ty in cls_ty.fields:
+        if field_name not in names:
+            names.append(field_name)
+
+
+def _derived_layout_extends(
+    ctx: _InferCtx, class_name: str, cls_ty, derived_module: str, derived_name: str, derived_ty,
+) -> bool:
+    """True when the derived class keeps every field of ``class_name`` in place."""
+    own = _class_layout_field_names(ctx, _ctx_module_name(ctx), class_name, cls_ty)
+    derived = _class_layout_field_names(ctx, derived_module, derived_name, derived_ty)
+    return derived[:len(own)] == own
+
+
 def _class_fields_from_def(
     ctx: _InferCtx, stmt: ClassDef
 ) -> tuple[tuple[str, Type], ...]:
@@ -4534,6 +5289,10 @@ def _class_fields_from_def(
 
     fields: list[tuple[str, Type]] = []
     nullable_scalar_fields: set[str] = set()
+    # field name -> its annotated class, or None once annotations disagree
+    annotated_object_fields: dict = {}
+    # field name -> the ordinary class a class-body declaration names
+    declared_object_fields: dict = {}
     constructor_none_fields: set[str] = set()
     constructor_value_fields: set[str] = set()
     for body_stmt in stmt.body:
@@ -4544,6 +5303,12 @@ def _class_fields_from_def(
             if body_annotation is None:
                 continue
             field_ty = ctx.resolve_annotation(body_annotation)
+            for target in body_stmt.targets:
+                target_ident = _name_ident(target) if isinstance(target, Name) else None
+                if target_ident is not None:
+                    _note_annotated_object_field(annotated_object_fields, target_ident, field_ty)
+                    if _declared_ordinary_class(ctx, field_ty):
+                        declared_object_fields[target_ident] = field_ty
             if not _class_has_valueclass_decorator(stmt):
                 default = body_stmt.value
                 if _class_is_dataclass(stmt) and body_stmt.has_value:
@@ -4572,7 +5337,7 @@ def _class_fields_from_def(
                 for arg in body_stmt.args
                 if arg.name not in ("", "self", "cls")
             }
-            init_scope = _Scope(parent=ctx.globals)
+            init_scope = _Scope(parent=ctx.globals, kind="function")
             for arg_name, arg_ty in arg_types.items():
                 init_scope.define(arg_name, arg_ty)
             for init_stmt in instance_field_assignment_statements(body_stmt.body):
@@ -4586,11 +5351,23 @@ def _class_fields_from_def(
                     init_stmt.targets if isinstance(init_stmt, Assign)
                     else (init_stmt.target,)
                 )
-                pending_targets = list(reversed(init_targets))
+                # Each target is paired with the value it receives. Unpacking
+                # a literal tuple or list of the same length pairs element
+                # with element (`self.a, self.b = [], []`); any other value
+                # leaves the element's value unknown, never the whole tuple.
+                pending_targets = [(target, init_stmt.value) for target in reversed(init_targets)]
                 while pending_targets:
-                    target = pending_targets.pop()
+                    target, target_value = pending_targets.pop()
                     if isinstance(target, (TupleExpr, ListExpr)):
-                        pending_targets.extend(reversed(target.elems))
+                        values = getattr(target_value, "elems", None)
+                        if (isinstance(target_value, (TupleExpr, ListExpr))
+                                and len(values) == len(target.elems)
+                                and not any(isinstance(item, Call) and isinstance(item.func, Name)
+                                            and item.func.ident in ("*", "**") for item in values)):
+                            pairs = list(zip(target.elems, values))
+                        else:
+                            pairs = [(item, None) for item in target.elems]
+                        pending_targets.extend(reversed(pairs))
                         continue
                     if (
                         not isinstance(target, Attr)
@@ -4600,8 +5377,10 @@ def _class_fields_from_def(
                         continue
                     if trace_fields:
                         print("FIELD target", body_stmt.name, target.name, file=sys.stderr)
+                    if explicit_ty is not None:
+                        _note_annotated_object_field(annotated_object_fields, target.name, explicit_ty)
                     if body_stmt.name == "__init__":
-                        if isinstance(init_stmt.value, NoneLit):
+                        if isinstance(target_value, NoneLit):
                             constructor_none_fields.add(target.name)
                         else:
                             constructor_value_fields.add(target.name)
@@ -4637,11 +5416,11 @@ def _class_fields_from_def(
                             continue
                         widen_from_none = field_known
                     field_ty = explicit_ty
-                    if field_ty is None and isinstance(init_stmt.value, Name):
-                        field_ty = arg_types.get(_name_ident(init_stmt.value))
-                    if field_ty is None:
+                    if field_ty is None and isinstance(target_value, Name):
+                        field_ty = arg_types.get(_name_ident(target_value))
+                    if field_ty is None and target_value is not None:
                         field_ty = _init_field_rhs_type(
-                            ctx, init_scope, init_stmt.value
+                            ctx, init_scope, target_value
                         )
                     if field_ty is None:
                         # An unrecognized RHS (such as an if-expression or
@@ -4653,6 +5432,17 @@ def _class_fields_from_def(
                                 break
                         if field_ty is None:
                             field_ty = DynType(name="dyn")
+                    if (
+                        explicit_ty is None
+                        and isinstance(field_ty, DynType)
+                        and not isinstance(target_value, NoneLit)
+                    ):
+                        # A class-body declaration of an ordinary class names
+                        # the field's type when the written value's type is
+                        # unknown here (the closed-world export keeps it too).
+                        declared_object = declared_object_fields.get(target.name)
+                        if declared_object is not None:
+                            field_ty = declared_object
                     if widen_from_none:
                         # A field the constructor only initialises to None and
                         # that some other method writes is, by construction, a
@@ -4679,7 +5469,41 @@ def _class_fields_from_def(
         for field_name in constructor_none_fields:
             if field_name in constructor_value_fields:
                 _append_field(fields, field_name, TYPE_DYN)
+    # A field kept ``dyn`` because it may hold None still declares the class
+    # of every other value it holds; ``_narrow_scope_for_not_none`` uses it.
+    payloads: dict = {}
+    for field_name, field_ty in fields:
+        payload = annotated_object_fields.get(field_name)
+        if (payload is not None and isinstance(field_ty, DynType)
+                and _declared_ordinary_class(ctx, payload)):
+            payloads[field_name] = payload
+    ctx.nullable_field_payloads[stmt.name] = payloads
     return tuple(fields)
+
+
+def _declared_ordinary_class(ctx: _InferCtx, ty: Type) -> bool:
+    """``ty`` is a known non-value class, stored as an object pointer like dyn.
+
+    A class of this module counts only once its own definition is known, so
+    a forward reference cannot stand in for a value class.
+    """
+    if not isinstance(ty, ClassType) or isinstance(ty, ValueClassType) or ty.valueclass:
+        return False
+    module = _class_type_module(ty)
+    if module and module != _ctx_module_name(ctx):
+        return True
+    known = ctx.class_types.get(_class_type_name(ty))
+    return known is not None and not isinstance(known, ValueClassType) and not known.valueclass
+
+
+def _note_annotated_object_field(annotated: dict, field_name: str, ty: Type) -> None:
+    """Record a field's annotated class; disagreeing annotations record none."""
+    if field_name in annotated:
+        known = annotated[field_name]
+        if known is not None and not (isinstance(ty, ClassType) and ty == known):
+            annotated[field_name] = None
+        return
+    annotated[field_name] = ty if isinstance(ty, ClassType) else None
 
 
 def _class_type_from_export(
@@ -4688,6 +5512,8 @@ def _class_type_from_export(
     info: dict,
     module_exports: dict,
     memo: dict[tuple[str, str], ClassType],
+    bind_unique_preload_name: bool = False,
+    replay_step=None,
 ) -> ClassType:
     from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 
@@ -4695,6 +5521,9 @@ def _class_type_from_export(
     owning_module = info.get("owning_module", module_name)
     if not owning_module:
         owning_module = module_name
+    if replay_step is not None:
+        replay_step.modules.add(module_name)
+        replay_step.modules.add(owning_module)
     if ctx._record_preload_dependencies:
         if module_name not in ctx._preload_dependency_modules:
             ctx._preload_dependency_modules.append(module_name)
@@ -4707,7 +5536,13 @@ def _class_type_from_export(
             owner_exports = maybe_owner_exports
     key = (owning_module, class_name)
     cached = memo.get(key)
+    if replay_step is not None:
+        replay_step.read_memo(key, cached)
     if cached is not None:
+        if bind_unique_preload_name:
+            ctx.register_class_type(class_name, cached)
+            if replay_step is not None:
+                replay_step.register(class_name, cached)
         return cached
 
     is_valueclass = bool(info.get("valueclass", False))
@@ -4719,12 +5554,18 @@ def _class_type_from_export(
         valueclass=is_valueclass,
     )
     memo[key] = placeholder
+    if replay_step is not None:
+        replay_step.write_memo(key, placeholder)
 
     base_names = _py_ast_static_base_names_for_export(owning_module, class_name)
     if not base_names:
         base_names = tuple(info.get("base_names", ()))
     bases: list[ClassType] = []
     for base_name in base_names:
+        if replay_step is not None:
+            base_owner, separator, _leaf = base_name.rpartition(".")
+            if separator:
+                replay_step.modules.add(base_owner)
         resolved_base = resolve_class_base_export(ctx.external_exports, owning_module, base_name)
         if resolved_base is not None:
             base_module, base_info = resolved_base
@@ -4735,6 +5576,7 @@ def _class_type_from_export(
                     base_info,
                     ctx.external_exports[base_module],
                     memo,
+                    replay_step=replay_step,
                 )
             )
         else:
@@ -4753,6 +5595,7 @@ def _class_type_from_export(
                 owner_exports,
                 memo,
                 field_ty,
+                replay_step,
             )
             for fname, field_ty in static_fields
         }
@@ -4764,6 +5607,7 @@ def _class_type_from_export(
                 owner_exports,
                 memo,
                 _annotation_to_type(decode_type(field_ty)),
+                replay_step,
             )
             for fname, field_ty in info.get("field_types", ())
         }
@@ -4782,10 +5626,22 @@ def _class_type_from_export(
         valueclass=is_valueclass,
     )
     memo[key] = cls_ty
+    if replay_step is not None:
+        replay_step.write_memo(key, cls_ty)
     # Resolving a qualified export does not execute an unqualified import.
-    # Explicit from-imports and unique-class preloads bind their own aliases;
-    # the recursive resolver must not overwrite a same-named local class.
-    ctx.class_types[owning_module + "." + class_name] = cls_ty
+    # Only the unique preload's top-level binding may introduce a bare
+    # name here. It must use register_class_type's bare-then-qualified order
+    # for newly resolved classes, while recursive dependencies stay qualified
+    # and do not overwrite an ambiguous or same-named local class.
+    if bind_unique_preload_name:
+        ctx.register_class_type(class_name, cls_ty)
+        if replay_step is not None:
+            replay_step.register(class_name, cls_ty)
+    else:
+        class_key = owning_module + "." + class_name
+        ctx.class_types[class_key] = cls_ty
+        if replay_step is not None:
+            replay_step.write_class(class_key, cls_ty)
     return cls_ty
 
 
@@ -5070,6 +5926,7 @@ def _py_ast_static_fields_for_export(
             ("kwargs", _py_ast_tuple_of(_make_tuple_type("tuple", (TYPE_STR, expr)))),
             ("operand_order", _py_ast_tuple_of(_make_tuple_type("tuple", (TYPE_STR, TYPE_INT)))),
             ("is_set_literal", TYPE_BOOL),
+            ("builtin_callee", TYPE_BOOL),
         )
     if class_name == "Attr":
         return (("span", span), ("ty", ty), ("obj", expr), ("name", TYPE_STR))
@@ -5277,18 +6134,22 @@ def _resolve_export_type_refs(
     module_exports: dict,
     memo: dict[tuple[str, str], ClassType],
     ty: Type,
+    replay_step=None,
 ) -> Type:
     if isinstance(ty, ClassType):
         ty_module = _class_type_module(ty)
         ty_fields = _class_type_fields(ty)
         ty_bases = _class_type_bases(ty)
         if ty_module and not ty_fields and not ty_bases:
+            if replay_step is not None:
+                replay_step.modules.add(ty_module)
             qualified_exports = ctx.external_exports.get(ty_module)
             if qualified_exports is not None:
                 ref_info = qualified_exports.get(ty.name)
                 if isinstance(ref_info, dict) and ref_info.get("kind") == "class":
                     return _class_type_from_export(
                         ctx, ty_module, ref_info, qualified_exports, memo,
+                        replay_step=replay_step,
                     )
         if (
             (not ty_module or ty_module == module_name)
@@ -5303,38 +6164,45 @@ def _resolve_export_type_refs(
                     ref_info,
                     module_exports,
                     memo,
+                    replay_step=replay_step,
                 )
         # An imported signature belongs to its defining module. Resolve its
         # lexical class binding before looking at the consumer's type table.
         if ty_module:
-            found = ctx.class_types.get(ty_module + "." + ty.name)
+            class_key = ty_module + "." + ty.name
+            found = ctx.class_types.get(class_key)
+            if replay_step is not None:
+                replay_step.read_class(class_key, found)
             if found is not None and _class_type_module(found) == ty_module:
                 return found
             # A provider's unresolved prefix is never a consumer import alias.
             return ty
+        if replay_step is not None:
+            replay_step.safe = False
         return ctx.resolve_type_refs(ty)
     if isinstance(ty, ListType):
         elem = _resolve_export_type_refs(
-            ctx, module_name, module_exports, memo, ty.elem
+            ctx, module_name, module_exports, memo, ty.elem, replay_step
         )
         if elem == ty.elem:
             return ty
         return _make_list_type(elem)
     if isinstance(ty, DictType):
-        key = _resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.key)
+        key = _resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.key, replay_step)
         value = _resolve_export_type_refs(
             ctx,
             module_name,
             module_exports,
             memo,
             ty.value,
+            replay_step,
         )
         if key == ty.key and value == ty.value:
             return ty
         return _make_dict_type(key, value)
     if isinstance(ty, TupleType):
         elems = tuple(
-            _resolve_export_type_refs(ctx, module_name, module_exports, memo, elem)
+            _resolve_export_type_refs(ctx, module_name, module_exports, memo, elem, replay_step)
             for elem in ty.elems
         )
         if elems == ty.elems:
@@ -5342,10 +6210,10 @@ def _resolve_export_type_refs(
         return _make_tuple_type(ty.name, elems)
     if isinstance(ty, FuncType):
         params = tuple(
-            _resolve_export_type_refs(ctx, module_name, module_exports, memo, param)
+            _resolve_export_type_refs(ctx, module_name, module_exports, memo, param, replay_step)
             for param in ty.params
         )
-        ret = _resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.ret)
+        ret = _resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.ret, replay_step)
         if params == ty.params and ret == ty.ret:
             return ty
         return _make_func_type(params, ret)
@@ -5547,7 +6415,758 @@ def _bind_ir_compat_module_alias(
         scope.update(local_name, DynType(name="module:pcc.ir.ir"))
 
 
-def _preload_unique_external_classes(ctx: _InferCtx) -> None:
+def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=None) -> Type:
+    """Resolve ``ClassType`` refs inside annotations.
+
+    Both parsers can preserve an unknown annotation name as
+    ``ClassType(name, fields=())`` before inference has seen the
+    corresponding class body. Once the module class table exists,
+    replace those shells with the schema-bearing class type and
+    recurse through container annotations.
+    """
+    if isinstance(ty, ClassType):
+        pointer_ty = resolve_raw_pointer_annotation(ty, self.raw_pointer_annotation_names)
+        if isinstance(pointer_ty, RawPointerType):
+            return pointer_ty
+        ty_module = _class_type_module(ty)
+        ty_fields = _class_type_fields(ty)
+        ty_bases = _class_type_bases(ty)
+        if not ty_module and not ty_fields and not ty_bases:
+            if (
+                ty.name == "L1CodeGen"
+                and _ctx_module_name(self) == "pcc.frontends.python.codegen.class_gen"
+            ):
+                return self.l1_codegen_host_type()
+            if ty.name == "list":
+                return _make_list_type(TYPE_DYN)
+            if ty.name == "dict":
+                return _make_dict_type(TYPE_DYN, TYPE_DYN)
+            if ty.name == "tuple":
+                return _make_tuple_type("tuple_variadic", (TYPE_DYN,))
+            if ty.name == "bytes":
+                return TYPE_BYTES
+            if ty.name == "bytearray":
+                return TYPE_BYTEARRAY
+            if ty.name == "memoryview":
+                return TYPE_MEMORYVIEW
+            if ty.name == "set":
+                return TYPE_SET
+            if ty.name == "frozenset":
+                return TYPE_FROZENSET
+        if ty_module:
+            key = f"{ty_module}.{ty.name}"
+            found = _preload_class_get(self, key, sparse_state)
+            if replay_step is not None:
+                replay_step.read_class(key, found)
+            if found is not None and (
+                _class_type_module(found) == ty_module
+                or ty_module.split(".", 1)[0] in self.annotation_module_bindings
+            ):
+                return found
+        else:
+            # A qualified annotation identifies its owner. A missing
+            # module alias cannot be repaired by an unrelated local or
+            # uniquely preloaded class with the same leaf name.
+            found = _preload_class_get(self, ty.name, sparse_state)
+            if replay_step is not None:
+                replay_step.read_class(ty.name, found)
+            if found is not None:
+                return found
+        if not ty_module and not ty_fields and not ty_bases:
+            alias = self.type_aliases.get(ty.name)
+            if alias is not None and ty.name not in self._alias_resolving:
+                self._alias_resolving.add(ty.name)
+                try:
+                    return _resolve_preload_type_refs(self, alias, replay_step, sparse_state)
+                finally:
+                    self._alias_resolving.discard(ty.name)
+        fields = tuple(
+            (name, _resolve_preload_type_refs(self, field_ty, replay_step, sparse_state)) for name, field_ty in ty_fields
+        )
+        bases = tuple(_resolve_preload_type_refs(self, base, replay_step, sparse_state) for base in ty_bases)
+        if fields == ty_fields and bases == ty_bases:
+            return ty
+        return _make_class_type(ty.name, ty_module, fields, bases)
+    if isinstance(ty, ListType):
+        elem = _resolve_preload_type_refs(self, ty.elem, replay_step, sparse_state)
+        if elem == ty.elem:
+            return ty
+        return _make_list_type(elem)
+    if isinstance(ty, ValueArrayType):
+        elem = _resolve_preload_type_refs(self, ty.elem, replay_step, sparse_state)
+        if elem == ty.elem:
+            return ty
+        return ValueArrayType(name=ty.name, elem=elem, length=ty.length)
+    if isinstance(ty, DictType):
+        key = _resolve_preload_type_refs(self, ty.key, replay_step, sparse_state)
+        value = _resolve_preload_type_refs(self, ty.value, replay_step, sparse_state)
+        if key == ty.key and value == ty.value:
+            return ty
+        return _make_dict_type(key, value)
+    if isinstance(ty, TupleType):
+        elems = tuple(_resolve_preload_type_refs(self, e, replay_step, sparse_state) for e in ty.elems)
+        if elems == ty.elems:
+            return ty
+        return _make_tuple_type(ty.name, elems)
+    if isinstance(ty, FuncType):
+        params = tuple(_resolve_preload_type_refs(self, p, replay_step, sparse_state) for p in ty.params)
+        ret = _resolve_preload_type_refs(self, ty.ret, replay_step, sparse_state)
+        if params == ty.params and ret == ty.ret:
+            return ty
+        return _make_func_type(params, ret)
+    return ty
+
+
+def _preload_resolve_base_export(native_exports, owner: str, name: str, excluded_root: str = ""):
+    """Look up a local/re-exported or canonical qualified class identity."""
+    exported = None if excluded_root and owner == excluded_root else native_exports.get(owner, {}).get(name)
+    if isinstance(exported, dict) and exported.get("kind") == "class":
+        return owner, exported
+    module, separator, leaf = name.rpartition(".")
+    if separator and (not excluded_root or module != excluded_root):
+        exported = native_exports.get(module, {}).get(leaf)
+        if isinstance(exported, dict) and exported.get("kind") == "class":
+            return module, exported
+    return None
+
+
+def _preload_class_type_from_export(
+    ctx: _InferCtx,
+    module_name: str,
+    info: dict,
+    module_exports: dict,
+    memo: dict[tuple[str, str], ClassType],
+    bind_unique_preload_name: bool = False,
+    replay_step=None,
+    sparse_state=None,
+) -> ClassType:
+    class_name = info["class_name"]
+    owning_module = info.get("owning_module", module_name)
+    if not owning_module:
+        owning_module = module_name
+    if replay_step is not None:
+        replay_step.modules.add(module_name)
+        replay_step.modules.add(owning_module)
+    if ctx._record_preload_dependencies:
+        if module_name not in ctx._preload_dependency_modules:
+            ctx._preload_dependency_modules.append(module_name)
+        if owning_module not in ctx._preload_dependency_modules:
+            ctx._preload_dependency_modules.append(owning_module)
+    owner_exports = module_exports
+    if owning_module != module_name:
+        maybe_owner_exports = _preload_external_get(ctx, owning_module, sparse_state)
+        if maybe_owner_exports is not None:
+            owner_exports = maybe_owner_exports
+    key = (owning_module, class_name)
+    cached = memo.get(key) if sparse_state is None else sparse_state.get_memo(key)
+    if replay_step is not None:
+        replay_step.read_memo(key, cached)
+    if cached is not None:
+        if bind_unique_preload_name:
+            if sparse_state is None:
+                ctx.register_class_type(class_name, cached)
+            else:
+                sparse_state.register(class_name, cached)
+            if replay_step is not None:
+                replay_step.register(class_name, cached)
+        return cached
+
+    is_valueclass = bool(info.get("valueclass", False))
+    placeholder = _make_class_type(
+        class_name,
+        owning_module,
+        (),
+        (),
+        valueclass=is_valueclass,
+    )
+    if sparse_state is None:
+        memo[key] = placeholder
+    else:
+        sparse_state.set_memo(key, placeholder)
+    if replay_step is not None:
+        replay_step.write_memo(key, placeholder)
+
+    base_names = _py_ast_static_base_names_for_export(owning_module, class_name)
+    if not base_names:
+        base_names = tuple(info.get("base_names", ()))
+    bases: list[ClassType] = []
+    for base_name in base_names:
+        if replay_step is not None:
+            base_owner, separator, _leaf = base_name.rpartition(".")
+            if separator:
+                replay_step.modules.add(base_owner)
+        excluded_root = "" if sparse_state is None else sparse_state.root
+        resolved_base = _preload_resolve_base_export(ctx.external_exports, owning_module, base_name, excluded_root)
+        if resolved_base is not None:
+            base_module, base_info = resolved_base
+            bases.append(
+                _preload_class_type_from_export(
+                    ctx,
+                    base_module,
+                    base_info,
+                    ctx.external_exports[base_module],
+                    memo,
+                    replay_step=replay_step, sparse_state=sparse_state,
+                )
+            )
+        else:
+            bases.append(_make_class_type(base_name, owning_module, (), ()))
+
+    static_fields = _py_ast_static_fields_for_export(owning_module, class_name)
+    if not static_fields:
+        static_fields = _llvm_ir_static_fields_for_export(
+            owning_module, class_name
+        )
+    if static_fields:
+        field_type_map = {
+            fname: _preload_resolve_export_type_refs(
+                ctx,
+                owning_module,
+                owner_exports,
+                memo,
+                field_ty,
+                replay_step, sparse_state,
+            )
+            for fname, field_ty in static_fields
+        }
+    else:
+        field_type_map = {
+            fname: _preload_resolve_export_type_refs(
+                ctx,
+                owning_module,
+                owner_exports,
+                memo,
+                _annotation_to_type(decode_type(field_ty)),
+                replay_step, sparse_state,
+            )
+            for fname, field_ty in info.get("field_types", ())
+        }
+    field_names = tuple(info.get("field_names", ()))
+    if field_names:
+        fields = tuple(
+            (fname, field_type_map.get(fname, TYPE_DYN)) for fname in field_names
+        )
+    else:
+        fields = tuple(field_type_map.items())
+    cls_ty = _make_class_type(
+        class_name,
+        owning_module,
+        fields,
+        tuple(bases),
+        valueclass=is_valueclass,
+    )
+    if sparse_state is None:
+        memo[key] = cls_ty
+    else:
+        sparse_state.set_memo(key, cls_ty)
+    if replay_step is not None:
+        replay_step.write_memo(key, cls_ty)
+    # Resolving a qualified export does not execute an unqualified import.
+    # Only the unique preload's top-level binding may introduce a bare
+    # name here. It must use register_class_type's bare-then-qualified order
+    # for newly resolved classes, while recursive dependencies stay qualified
+    # and do not overwrite an ambiguous or same-named local class.
+    if bind_unique_preload_name:
+        if sparse_state is None:
+            ctx.register_class_type(class_name, cls_ty)
+        else:
+            sparse_state.register(class_name, cls_ty)
+        if replay_step is not None:
+            replay_step.register(class_name, cls_ty)
+    else:
+        class_key = owning_module + "." + class_name
+        if sparse_state is None:
+            ctx.class_types[class_key] = cls_ty
+        else:
+            sparse_state.set_class(class_key, cls_ty)
+        if replay_step is not None:
+            replay_step.write_class(class_key, cls_ty)
+    return cls_ty
+
+
+def _preload_resolve_export_type_refs(
+    ctx: _InferCtx,
+    module_name: str,
+    module_exports: dict,
+    memo: dict[tuple[str, str], ClassType],
+    ty: Type,
+    replay_step=None,
+    sparse_state=None,
+) -> Type:
+    if isinstance(ty, ClassType):
+        ty_module = _class_type_module(ty)
+        ty_fields = _class_type_fields(ty)
+        ty_bases = _class_type_bases(ty)
+        if ty_module and not ty_fields and not ty_bases:
+            if replay_step is not None:
+                replay_step.modules.add(ty_module)
+            qualified_exports = _preload_external_get(ctx, ty_module, sparse_state)
+            if qualified_exports is not None:
+                ref_info = qualified_exports.get(ty.name)
+                if isinstance(ref_info, dict) and ref_info.get("kind") == "class":
+                    return _preload_class_type_from_export(
+                        ctx, ty_module, ref_info, qualified_exports, memo,
+                        replay_step=replay_step, sparse_state=sparse_state,
+                    )
+        if (
+            (not ty_module or ty_module == module_name)
+            and not ty_fields
+            and not ty_bases
+        ):
+            ref_info = module_exports.get(ty.name)
+            if isinstance(ref_info, dict) and ref_info.get("kind") == "class":
+                return _preload_class_type_from_export(
+                    ctx,
+                    module_name,
+                    ref_info,
+                    module_exports,
+                    memo,
+                    replay_step=replay_step, sparse_state=sparse_state,
+                )
+        # An imported signature belongs to its defining module. Resolve its
+        # lexical class binding before looking at the consumer's type table.
+        if ty_module:
+            class_key = ty_module + "." + ty.name
+            found = _preload_class_get(ctx, class_key, sparse_state)
+            if replay_step is not None:
+                replay_step.read_class(class_key, found)
+            if found is not None and _class_type_module(found) == ty_module:
+                return found
+            # A provider's unresolved prefix is never a consumer import alias.
+            return ty
+        if replay_step is not None:
+            replay_step.safe = False
+        return _resolve_preload_type_refs(ctx, ty, replay_step, sparse_state)
+    if isinstance(ty, ListType):
+        elem = _preload_resolve_export_type_refs(
+            ctx, module_name, module_exports, memo, ty.elem, replay_step, sparse_state
+        )
+        if elem == ty.elem:
+            return ty
+        return _make_list_type(elem)
+    if isinstance(ty, DictType):
+        key = _preload_resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.key, replay_step, sparse_state)
+        value = _preload_resolve_export_type_refs(
+            ctx,
+            module_name,
+            module_exports,
+            memo,
+            ty.value,
+            replay_step, sparse_state,
+        )
+        if key == ty.key and value == ty.value:
+            return ty
+        return _make_dict_type(key, value)
+    if isinstance(ty, TupleType):
+        elems = tuple(
+            _preload_resolve_export_type_refs(ctx, module_name, module_exports, memo, elem, replay_step, sparse_state)
+            for elem in ty.elems
+        )
+        if elems == ty.elems:
+            return ty
+        return _make_tuple_type(ty.name, elems)
+    if isinstance(ty, FuncType):
+        params = tuple(
+            _preload_resolve_export_type_refs(ctx, module_name, module_exports, memo, param, replay_step, sparse_state)
+            for param in ty.params
+        )
+        ret = _preload_resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.ret, replay_step, sparse_state)
+        if params == ty.params and ret == ty.ret:
+            return ty
+        return _make_func_type(params, ret)
+    return ty
+
+
+def _preload_external_get(ctx, key, sparse_state):
+    if sparse_state is not None and key == sparse_state.root:
+        return None
+    return ctx.external_exports.get(key)
+
+
+def _preload_class_get(ctx, key, sparse_state):
+    if sparse_state is not None:
+        return sparse_state.get_class(key)
+    return ctx.class_types.get(key)
+
+
+class _PreloadReplayStep:
+    """An exact global top-level resolver action, reusable under checked inputs."""
+
+    def __init__(self, module_name, info):
+        self.module_name = module_name
+        self.info = info
+        self.modules = set()
+        self.memo_reads = {}
+        self.class_reads = {}
+        self.memo_writes = {}
+        self.class_writes = {}
+        self.safe = True
+
+    def read_memo(self, key, value):
+        if key not in self.memo_writes:
+            self.memo_reads[key] = value
+
+    def write_memo(self, key, value):
+        self.memo_writes[key] = value
+
+    def read_class(self, key, value):
+        if key not in self.class_writes:
+            self.class_reads[key] = value
+
+    def write_class(self, key, value):
+        self.class_writes[key] = value
+
+    def register(self, local_name, ty):
+        self.write_class(local_name, ty)
+        self.write_class(ty.name, ty)
+        module = _class_type_module(ty)
+        if module:
+            self.write_class(module + "." + ty.name, ty)
+
+    def apply(self, ctx, memo, root, module_name, info):
+        if (not self.safe or root in self.modules
+                or self.module_name != module_name or self.info is not info):
+            return False
+        for key, value in self.memo_reads.items():
+            if memo.get(key) is not value:
+                return False
+        for key, value in self.class_reads.items():
+            if ctx.class_types.get(key) is not value:
+                return False
+        # Exact insertion order, including overwrites of existing slots.
+        for key, value in self.memo_writes.items():
+            memo[key] = value
+        for key, value in self.class_writes.items():
+            ctx.class_types[key] = value
+        return True
+
+
+class _PreloadSparsePlan:
+    """Worker-local immutable baseline history; integer IDs, managed values."""
+    def __init__(self, replay_plan, global_by_key):
+        self.owner = replay_plan["owner"]
+        self.memo_ids = {}
+        self.class_ids = {}
+        self.names = []
+        self.namespaces = []
+        self.histories = []
+        self.readers = []
+        self.actions = {}
+        self.action_keys = {}
+        self.module_steps = {}
+        self.global_order = {}
+        self.end_ordinal: int = 0
+        self.global_by_key = global_by_key
+        self.encoded_types = replay_plan["encoded_types"]
+        self.extras = replay_plan["actions"][1]
+        position = 0
+        for key in global_by_key:
+            self.global_order[key] = position
+            position += 1
+        for extra_rows in self.extras.values():
+            for row in extra_rows:
+                self.end_ordinal = max(self.end_ordinal, row[0] + 1)
+        for row in replay_plan["actions"][0]:
+            index, name, module_name, info, module_exports = row
+            self.end_ordinal = max(self.end_ordinal, index + 1)
+            self.actions[index] = row
+            step = replay_plan["steps"][name]
+            for owner in step.modules:
+                self.module_steps.setdefault(owner, []).append(index)
+            for key in step.memo_reads:
+                self.readers[self.key_id(0, key)].append(index)
+            for key in step.class_reads:
+                self.readers[self.key_id(1, key)].append(index)
+            keys = []
+            pos = 0
+            for key, value in step.memo_writes.items():
+                key_id = self.key_id(0, key)
+                self.histories[key_id].append((index, pos, value))
+                keys.append(key_id)
+                pos += 1
+            pos = 0
+            for key, value in step.class_writes.items():
+                key_id = self.key_id(1, key)
+                self.histories[key_id].append((index, pos, value))
+                keys.append(key_id)
+                pos += 1
+            self.action_keys[index] = keys
+
+    def key_id(self, namespace: int, key) -> int:
+        ids = self.memo_ids if namespace == 0 else self.class_ids
+        found = ids.get(key)
+        if found is not None:
+            return found
+        key_id = len(self.names)
+        ids[key] = key_id
+        self.names.append(key)
+        self.namespaces.append(namespace)
+        self.histories.append([])
+        self.readers.append([])
+        return key_id
+
+
+class _PreloadSparseRun:
+    def __init__(self, plan, root: str):
+        self.plan = plan
+        self.root = root
+        self.current: int = -1
+        self.processed = set()
+        self.queued = set()
+        self.pending: list[int] = []
+        self.changed = {}
+        self.touched = set()
+        self.writes = {}
+        self.positions = {}
+        self.memo_pos: int = 0
+        self.class_pos: int = 0
+
+    def schedule(self, index: int) -> None:
+        if index in self.queued:
+            return
+        self.queued.add(index)
+        # Reverse ordered small worklist; pop the smallest ordinal.
+        lo = 0
+        hi = len(self.pending)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.pending[mid] > index:
+                lo = mid + 1
+            else:
+                hi = mid
+        self.pending.insert(lo, index)
+
+    def latest_baseline(self, key_id: int, skip_processed: bool):
+        history = self.plan.histories[key_id]
+        lo = 0
+        hi = len(history)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if history[mid][0] < self.current:
+                lo = mid + 1
+            else:
+                hi = mid
+        pos = lo - 1
+        while pos >= 0:
+            row = history[pos]
+            if not skip_processed or row[0] not in self.processed:
+                return row
+            pos -= 1
+        return None
+
+    def latest(self, key_id: int):
+        baseline = self.latest_baseline(key_id, True)
+        changed = self.changed.get(key_id)
+        if changed and (baseline is None or changed[-1][0] > baseline[0]):
+            return changed[-1][2]
+        if baseline is not None:
+            return baseline[2]
+        return None
+
+    def read(self, namespace: int, key):
+        key_id = self.plan.key_id(namespace, key)
+        value = self.writes.get(key_id)
+        if value is not None:
+            return value
+        return self.latest(key_id)
+
+    def write(self, namespace: int, key, value) -> None:
+        key_id = self.plan.key_id(namespace, key)
+        if key_id not in self.writes:
+            if namespace == 0:
+                self.positions[key_id] = self.memo_pos
+                self.memo_pos += 1
+            else:
+                self.positions[key_id] = self.class_pos
+                self.class_pos += 1
+        self.writes[key_id] = value
+
+    def get_memo(self, key):
+        return self.read(0, key)
+
+    def set_memo(self, key, value) -> None:
+        self.write(0, key, value)
+
+    def get_class(self, key):
+        return self.read(1, key)
+
+    def set_class(self, key, value) -> None:
+        self.write(1, key, value)
+
+    def register(self, key, ty) -> None:
+        self.set_class(key, ty)
+        self.set_class(ty.name, ty)
+        module = _class_type_module(ty)
+        if module:
+            self.set_class(module + "." + ty.name, ty)
+
+    def begin(self, index: int) -> None:
+        self.current = index
+        self.writes = {}
+        self.positions = {}
+        self.memo_pos = 0
+        self.class_pos = 0
+
+    def finish(self) -> None:
+        index = self.current
+        old_keys = self.plan.action_keys.get(index, ())
+        for key_id, value in self.writes.items():
+            self.changed.setdefault(key_id, []).append((index, self.positions[key_id], value))
+        self.processed.add(index)
+        all_keys = set(old_keys)
+        all_keys.update(self.writes)
+        for key_id in all_keys:
+            self.touched.add(key_id)
+            # Compare the action's final old write, not earlier prefix state.
+            old = None
+            history = self.plan.histories[key_id]
+            for row in history:
+                if row[0] == index:
+                    old = row[2]
+                    break
+            new = self.writes.get(key_id)
+            if old is new:
+                continue
+            for reader in self.plan.readers[key_id]:
+                if reader > index:
+                    self.schedule(reader)
+
+    def result(self):
+        self.current = self.plan.end_ordinal
+        drops = []
+        sets = []
+        encode_memo = {}
+        for key_id in self.touched:
+            if self.plan.namespaces[key_id] != 1:
+                continue
+            key = self.plan.names[key_id]
+            value = self.latest(key_id)
+            order = self.plan.global_order.get(key)
+            if value is None:
+                if order is not None:
+                    drops.append((order, key))
+                continue
+            cached = self.plan.encoded_types.get(id(value))
+            if cached is not None and cached[0] is value:
+                descriptor = cached[1]
+            else:
+                descriptor = encode_type_memo(value, encode_memo)
+            if self.plan.global_by_key.get(key) == descriptor:
+                continue
+            first = None
+            for row in self.plan.histories[key_id]:
+                if row[0] not in self.processed:
+                    first = (row[0], row[1])
+                    break
+            added = self.changed.get(key_id)
+            if added:
+                candidate = (added[0][0], added[0][1])
+                if first is None or candidate < first:
+                    first = candidate
+            if first is None:
+                raise ValueError("missing sparse preload insertion position")
+            sets.append((first, key, descriptor))
+        drops.sort()
+        sets.sort()
+        return tuple(row[1] for row in drops), tuple((row[1], row[2]) for row in sets)
+
+
+def _sparse_preload_root_delta(external_exports, root, plan):
+    if plan.owner is not external_exports:
+        return None
+    state = _PreloadSparseRun(plan, root)
+    extra = {}
+    for row in plan.extras.get(root, ()):
+        extra[row[0]] = row
+        state.schedule(row[0])
+    for index in plan.module_steps.get(root, ()):
+        state.schedule(index)
+    if not state.pending:
+        return (), ()
+    ctx = _InferCtx(Module(name="", body=()), external_exports=external_exports)
+    memo = {}
+    while state.pending:
+        index = state.pending.pop()
+        row = extra.get(index)
+        if row is None:
+            row = plan.actions[index]
+        state.begin(index)
+        if row[2] != root:
+            _preload_class_type_from_export(ctx, row[2], row[3], row[4], memo,
+                                    bind_unique_preload_name=True, sparse_state=state)
+        state.finish()
+    if ctx.class_types or memo:
+        # Future unsupported direct mutations must take the existing dense path.
+        return None
+    return state.result()
+
+
+def _preload_replay_actions(external_exports):
+    """Freeze unique-action order and the roots that expose one extra entry.
+
+    Once a name has exactly one surviving record, its insertion position is
+    that record's original ordinal. No sort or rebuild of all class buckets
+    is needed for each excluded root.
+    """
+    ordered = []
+    by_name = {}
+    for module_name, module_exports in external_exports.items():
+        for info in module_exports.values():
+            if not isinstance(info, dict) or info.get("kind") != "class":
+                continue
+            name = info["class_name"]
+            row = (len(ordered), name, module_name, info, module_exports)
+            ordered.append(row)
+            by_name.setdefault(name, []).append(row)
+    base_ids = set()
+    extra_roots = {}
+    for entries in by_name.values():
+        if len(entries) == 1:
+            base_ids.add(entries[0][0])
+            continue
+        counts = {}
+        for row in entries:
+            owner = row[2]
+            counts[owner] = counts.get(owner, 0) + 1
+        for owner, count in counts.items():
+            if len(entries) - count != 1:
+                continue
+            for row in entries:
+                if row[2] != owner:
+                    extra_roots[row[0]] = owner
+                    break
+    base = []
+    extras = {}
+    for row in ordered:
+        if row[0] in base_ids:
+            base.append(row)
+        else:
+            root = extra_roots.get(row[0])
+            if root is not None:
+                extras.setdefault(root, []).append(row)
+    return base, extras
+
+
+def _preload_actions_for_root(actions, root):
+    base, extras = actions
+    extra = extras.get(root, ())
+    result = []
+    i = 0
+    j = 0
+    while i < len(base) or j < len(extra):
+        if j < len(extra) and (i >= len(base) or extra[j][0] < base[i][0]):
+            row = extra[j]
+            j += 1
+        else:
+            row = base[i]
+            i += 1
+        if row[2] != root:
+            result.append((row[1], row[2], row[3], row[4]))
+    return result
+
+
+def _preload_unique_external_classes(ctx: _InferCtx, replay_steps=None,
+                                     record_replay=False, excluded_root="", replay_actions=None) -> None:
     indexed_preload = ctx.unique_external_class_preload
     if indexed_preload is not None:
         if not isinstance(indexed_preload, dict):
@@ -5598,35 +7217,110 @@ def _preload_unique_external_classes(ctx: _InferCtx) -> None:
                 raise ValueError("invalid indexed external class preload key")
             ctx.class_types[row[0]] = decoded_types[row[1]]
         return
-    by_name: dict[str, list[tuple[str, dict, dict]]] = {}
-    for module_name, module_exports in ctx.external_exports.items():
-        for info in module_exports.values():
-            if not isinstance(info, dict) or info.get("kind") != "class":
-                continue
-            by_name.setdefault(info["class_name"], []).append(
-                (module_name, info, module_exports)
-            )
+    if replay_actions is None:
+        by_name: dict[str, list[tuple[str, dict, dict]]] = {}
+        for module_name, module_exports in ctx.external_exports.items():
+            for info in module_exports.values():
+                if not isinstance(info, dict) or info.get("kind") != "class":
+                    continue
+                by_name.setdefault(info["class_name"], []).append(
+                    (module_name, info, module_exports)
+                )
+        selected = []
+        for class_name, entries in by_name.items():
+            if len(entries) == 1:
+                module_name, info, module_exports = entries[0]
+                selected.append((class_name, module_name, info, module_exports))
+    else:
+        selected = _preload_actions_for_root(replay_actions, excluded_root)
     memo: dict[tuple[str, str], ClassType] = {}
-    for class_name, entries in by_name.items():
-        if len(entries) != 1:
-            continue
-        module_name, info, module_exports = entries[0]
-        cls_ty = _class_type_from_export(
+    for class_name, module_name, info, module_exports in selected:
+        step = None
+        if replay_steps is not None:
+            if record_replay:
+                step = _PreloadReplayStep(module_name, info)
+                replay_steps[class_name] = step
+            else:
+                previous = replay_steps.get(class_name)
+                if previous is not None and previous.apply(
+                    ctx, memo, excluded_root, module_name, info
+                ):
+                    continue
+        _class_type_from_export(
             ctx,
             module_name,
             info,
             module_exports,
             memo,
+            bind_unique_preload_name=True,
+            replay_step=step,
         )
-        ctx.register_class_type(class_name, cls_ty)
 
 
-def build_unique_external_class_preload(external_exports):
+def preload_class_export_surface(external_exports):
+    """Transport precisely the class resolver's complete export graph.
+
+    The unique-class scan and recursive qualified/base lookups only admit
+    class records. Preserve every module (even a classless owner), visible
+    export name, record and insertion order; this is not a dependency slice
+    or a field-schema truncation. Other export consumers still use the
+    original table.
+    """
+    surface = {}
+    for module_name, module_exports in external_exports.items():
+        class_exports = {}
+        for export_name, info in module_exports.items():
+            if isinstance(info, dict) and info.get("kind") == "class":
+                class_exports[export_name] = info
+        surface[module_name] = class_exports
+    return surface
+
+
+def _preload_worker_class_export_surface(external_exports):
+    """Project only fields consumed by the owned class-preload worker.
+
+    The resolver still sees every module, class binding and original order,
+    including aliases and classless owner modules. Public export consumers
+    and the full-record preload_class_export_surface retain their metadata.
+    """
+    fields = (
+        "kind", "class_name", "owning_module", "valueclass", "base_names",
+        "field_types", "field_names",
+    )
+    surface = {}
+    for module_name, module_exports in external_exports.items():
+        class_exports = {}
+        for export_name, info in module_exports.items():
+            if not isinstance(info, dict) or info.get("kind") != "class":
+                continue
+            projected = {}
+            for field, value in info.items():
+                if field in fields:
+                    projected[field] = value
+            class_exports[export_name] = projected
+        surface[module_name] = class_exports
+    return surface
+
+
+def build_unique_external_class_preload(external_exports, replay_plan=None):
     """Freeze the repeated unique-class scan into dense type IDs once."""
 
     ctx = _InferCtx(Module(name="", body=()), external_exports=external_exports)
     ctx._record_preload_dependencies = True
-    _preload_unique_external_classes(ctx)
+    replay_steps = None
+    if replay_plan is not None:
+        replay_steps = {}
+        replay_plan["owner"] = external_exports
+        replay_plan["steps"] = replay_steps
+        replay_plan["actions"] = _preload_replay_actions(external_exports)
+    if replay_plan is None:
+        _preload_unique_external_classes(ctx)
+    else:
+        _preload_unique_external_classes(ctx, replay_steps, True)
+    return _encode_preload_context(ctx, replay_plan)
+
+
+def _encode_preload_context(ctx, replay_plan):
     descriptors = []
     descriptor_ids = {}
     identity_ids = {}
@@ -5649,11 +7343,36 @@ def build_unique_external_class_preload(external_exports):
             # frozen preload, never across root-dependent reconstruction.
             identity_ids[identity] = (ty, type_id)
         key_rows.append((key, type_id))
+    if replay_plan is not None:
+        encoded_types = {}
+        for identity, item in identity_ids.items():
+            encoded_types[identity] = (item[0], descriptors[item[1]])
+        replay_plan["encoded_types"] = encoded_types
     return {
         "types": tuple(descriptors),
         "keys": tuple(key_rows),
         "dependencies": tuple(sorted(ctx._preload_dependency_modules)),
     }
+
+
+def _build_worker_sparse_preload(external_exports):
+    """Only the owned fresh empty-module worker may use private replay."""
+    ctx = _InferCtx(Module(name="", body=()), external_exports=external_exports)
+    ctx._record_preload_dependencies = True
+    steps = {}
+    actions = _preload_replay_actions(external_exports)
+    replay_plan = {"owner": external_exports, "steps": steps, "actions": actions}
+    memo = {}
+    for row in actions[0]:
+        ordinal, name, module_name, info, module_exports = row
+        step = _PreloadReplayStep(module_name, info)
+        steps[name] = step
+        _preload_class_type_from_export(
+            ctx, module_name, info, module_exports, memo,
+            bind_unique_preload_name=True, replay_step=step,
+        )
+    global_by_key = preload_global_by_key(_encode_preload_context(ctx, replay_plan))
+    return global_by_key, replay_plan, _PreloadSparsePlan(replay_plan, global_by_key)
 
 
 def build_unique_external_class_preload_index(external_exports, root_deltas=None):
@@ -5665,14 +7384,15 @@ def build_unique_external_class_preload_index(external_exports, root_deltas=None
     way, so the index is identical to the serial build.
     """
 
+    replay_plan = {} if root_deltas is None else None
     global_preload, sensitive_roots, global_by_key = _preload_index_plan(
-        external_exports
+        external_exports, replay_plan
     )
     if root_deltas is None:
         deltas = {}
         for root_module in sensitive_roots:
             deltas[root_module] = preload_root_delta(
-                external_exports, root_module, global_by_key
+                external_exports, root_module, global_by_key, replay_plan
             )
     else:
         deltas = root_deltas(sensitive_roots, global_by_key)
@@ -5688,25 +7408,43 @@ def preload_global_by_key(global_preload):
     return global_by_key
 
 
-def preload_root_delta(external_exports, root_module, global_by_key):
+def preload_root_delta(external_exports, root_module, global_by_key, replay_plan=None):
     """``(drop_keys, ((key, descriptor), ...))`` for one sensitive root."""
+    if replay_plan is not None and replay_plan["owner"] is not external_exports:
+        raise ValueError("preload replay plan belongs to different exports")
     external_for_root = {}
     for module_name, module_exports in external_exports.items():
         if module_name != root_module:
             external_for_root[module_name] = module_exports
-    preload = build_unique_external_class_preload(external_for_root)
-    root_by_key = {}
-    for key, local_type_id in preload["keys"]:
-        root_by_key[key] = preload["types"][local_type_id]
+    # This root needs only its sparse difference, not another dense type-ID
+    # table or dependency inventory. Reconstruct in a fresh context in the
+    # same order: recursive placeholder and bare-name resolution remain
+    # root-local and unchanged.
+    ctx = _InferCtx(Module(name="", body=()), external_exports=external_for_root)
+    if replay_plan is None:
+        _preload_unique_external_classes(ctx)
+    else:
+        _preload_unique_external_classes(
+            ctx, replay_plan["steps"], False, root_module, replay_plan["actions"]
+        )
     drop_keys = []
     for key in global_by_key:
-        if key not in root_by_key:
+        if key not in ctx.class_types:
             drop_keys.append(key)
     set_rows = []
-    for key, local_type_id in preload["keys"]:
-        descriptor = preload["types"][local_type_id]
+    encode_memo = {}
+    changed_descriptors = {}
+    for key, ty in ctx.class_types.items():
+        cached = None if replay_plan is None else replay_plan["encoded_types"].get(id(ty))
+        if cached is not None and cached[0] is ty:
+            descriptor = cached[1]
+        else:
+            descriptor = encode_type_memo(ty, encode_memo)
         if global_by_key.get(key) == descriptor:
             continue
+        # Retain structural descriptor sharing among emitted rows, but avoid
+        # interning every unchanged descriptor just to discard its dense ID.
+        descriptor = changed_descriptors.setdefault(descriptor, descriptor)
         set_rows.append((key, descriptor))
     return tuple(drop_keys), tuple(set_rows)
 
@@ -5739,10 +7477,13 @@ def assemble_preload_index(external_exports, global_preload, sensitive_roots, de
     }
 
 
-def _preload_index_plan(external_exports):
+def _preload_index_plan(external_exports, replay_plan=None):
     """The global preload, the roots (in export order) whose preload may
     differ from it, and its key -> descriptor map."""
-    global_preload = build_unique_external_class_preload(external_exports)
+    if replay_plan is None:
+        global_preload = build_unique_external_class_preload(external_exports)
+    else:
+        global_preload = build_unique_external_class_preload(external_exports, replay_plan)
     global_by_key = preload_global_by_key(global_preload)
 
     class_counts = {}
@@ -5856,7 +7597,8 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         # annotation-compat branch and erasing the RHS type.
         bind_ty = value.ty
     else:
-        _check_assign_compatible(ann_ty, value.ty, stmt.span)
+        if not _class_relation_unknown(ctx, ann_ty, value.ty):
+            _check_assign_compatible(ann_ty, value.ty, stmt.span)
         bind_ty = ann_ty
         if (
             scope is not ctx.globals
@@ -5890,13 +7632,17 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         bind_ty = replace(bind_ty, value=TYPE_DYN)
         value = replace(value, ty=bind_ty)
 
+    published_scope = scope is ctx.globals and stmt.annotation is None
     new_targets = []
     for tgt in stmt.targets:
         if isinstance(tgt, Name):
             tgt_ident = _name_ident(tgt)
+            target_ty = bind_ty
+            if published_scope:
+                target_ty = _published_module_binding_type(ctx, tgt_ident, bind_ty)
             if tgt_ident is not None:
-                scope.update(tgt_ident, bind_ty)
-            new_targets.append(_with_ty(tgt, bind_ty))
+                scope.update(tgt_ident, target_ty)
+            new_targets.append(_with_ty(tgt, target_ty))
         elif (
             isinstance(tgt, TupleExpr)
             and isinstance(bind_ty, TupleType)
@@ -5913,6 +7659,8 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
             sub_targets = []
             for sub, elem_ty in zip(tgt.elems, bind_ty.elems):
                 sub_ident = _name_ident(sub)
+                if published_scope:
+                    elem_ty = _published_module_binding_type(ctx, sub_ident, elem_ty)
                 if sub_ident is not None:
                     scope.update(sub_ident, elem_ty)
                 sub_targets.append(_with_ty(sub, elem_ty))
@@ -5944,6 +7692,31 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         value=value,
         annotation=new_annotation,
     )
+
+
+def _class_schema_unavailable(ctx, ty) -> bool:
+    """A class type that this compile knows by name and module only.
+
+    A one-module compile that annotates with another module's classes has
+    neither class's fields nor its bases: the --python-library compile of
+    parser.py sees pa.Expr and pa.Compare so. Such a type cannot show that
+    it does not derive from another class. A class of the module being
+    compiled, or of a module whose exports this compile reads, is known
+    even when it declares no fields and no bases.
+    """
+    if not isinstance(ty, ClassType):
+        return False
+    if _class_type_fields(ty) or _class_type_bases(ty):
+        return False
+    module = _class_type_module(ty)
+    if not module or module == ctx.module_name:
+        return False
+    return module not in (ctx.external_exports or {})
+
+
+def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:
+    """Whether compatibility of two class types cannot be decided here."""
+    return _class_schema_unavailable(ctx, declared) or _class_schema_unavailable(ctx, got)
 
 
 def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan) -> None:
@@ -6861,11 +8634,10 @@ def _infer_funcdef(
     fn: FuncDef,
     *,
     self_ty: Optional[ClassType] = None,
-    arg_overrides: Optional[dict[int, Type]] = None,
 ) -> FuncDef:
     # Resolve argument annotations up-front.
     new_args: list[Arg] = []
-    param_scope = _Scope(parent=scope)
+    param_scope = _Scope(parent=scope, kind="function")
     host_param_names = ctx.contextual_host_params.get(fn.name, ())
     for index, a in enumerate(fn.args):
         ty = ctx.resolve_annotation(a.annotation)
@@ -6895,16 +8667,6 @@ def _infer_funcdef(
                 ty = ctx.l1_codegen_host_type()
         if a.annotation is None and a.name in host_param_names:
             ty = ctx.l1_codegen_host_type()
-        if (
-            arg_overrides is not None
-            and a.annotation is None
-            and index in arg_overrides
-            and -1 not in arg_overrides
-            and not isinstance(arg_overrides[index], DynType)
-        ):
-            inferred_arg = ctx.resolve_type_refs(arg_overrides[index])
-            if _method_override_preserves_object_abi(inferred_arg):
-                ty = inferred_arg
         default = (
             _infer_expr(ctx, param_scope, a.default)
             if a.default is not None
@@ -6958,17 +8720,20 @@ def _infer_funcdef(
 
     saved_widen_names = ctx.setdefault_none_widen_names
     ctx.setdefault_none_widen_names = _collect_setdefault_none_receivers(fn.body)
+    saved_field_read_locals = ctx.field_read_locals
+    ctx.field_read_locals = _field_read_locals(fn)
     new_body_items: list[Stmt] = []
     for body_stmt in fn.body:
         new_body_items.append(_infer_stmt(ctx, param_scope, body_stmt))
     new_body = tuple(new_body_items)
     ctx.setdefault_none_widen_names = saved_widen_names
+    ctx.field_read_locals = saved_field_read_locals
 
     new_body = _contextualize_raw_int_returns(new_body, ret_ty)
 
     # Type-check ``return`` against ``ret_ty``.
     if not fn.is_async and not isinstance(ret_ty, DynType):
-        _check_returns(new_body, ret_ty)
+        _check_returns(new_body, ret_ty, ctx)
 
     return FuncDef(
         span=fn.span,
@@ -6981,6 +8746,7 @@ def _infer_funcdef(
         is_async=fn.is_async,
         has_return_annotation=fn.has_return_annotation,
         manual_pointer_abi=ctx.pointer_lane,
+        source_name=fn.source_name,
     )
 
 
@@ -7359,7 +9125,7 @@ def _contextualize_raw_int_returns(
     return tuple(out)
 
 
-def _check_returns(body: tuple[Stmt, ...], ret_ty: Type) -> None:
+def _check_returns(body: tuple[Stmt, ...], ret_ty: Type, ctx) -> None:
     for s in body:
         if isinstance(s, Return):
             if s.value is None:
@@ -7390,7 +9156,7 @@ def _check_returns(body: tuple[Stmt, ...], ret_ty: Type) -> None:
                     continue
                 if isinstance(ret_ty, IntType) and isinstance(vty, BoolType):
                     continue
-                if _is_assignable(ret_ty, vty):
+                if _is_assignable(ret_ty, vty) or _class_relation_unknown(ctx, ret_ty, vty):
                     continue
                 _raise_frontend_error(
                     s.span,
@@ -7398,22 +9164,22 @@ def _check_returns(body: tuple[Stmt, ...], ret_ty: Type) -> None:
                     "change the annotation or convert the value",
                 )
         elif isinstance(s, If):
-            _check_returns(s.body, ret_ty)
-            _check_returns(s.else_body, ret_ty)
+            _check_returns(s.body, ret_ty, ctx)
+            _check_returns(s.else_body, ret_ty, ctx)
         elif isinstance(s, While):
-            _check_returns(s.body, ret_ty)
-            _check_returns(s.else_body, ret_ty)
+            _check_returns(s.body, ret_ty, ctx)
+            _check_returns(s.else_body, ret_ty, ctx)
         elif isinstance(s, For):
-            _check_returns(s.body, ret_ty)
-            _check_returns(s.else_body, ret_ty)
+            _check_returns(s.body, ret_ty, ctx)
+            _check_returns(s.else_body, ret_ty, ctx)
         elif isinstance(s, Try):
-            _check_returns(s.body, ret_ty)
+            _check_returns(s.body, ret_ty, ctx)
             for h in s.handlers:
-                _check_returns(h.body, ret_ty)
-            _check_returns(s.else_body, ret_ty)
-            _check_returns(s.finally_body, ret_ty)
+                _check_returns(h.body, ret_ty, ctx)
+            _check_returns(s.else_body, ret_ty, ctx)
+            _check_returns(s.finally_body, ret_ty, ctx)
         elif isinstance(s, With):
-            _check_returns(s.body, ret_ty)
+            _check_returns(s.body, ret_ty, ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -7564,6 +9330,41 @@ def _resolve_relative_module(
     return ".".join(base_parts)
 
 
+def _published_module_binding_type(ctx: _InferCtx, ident, ty: Type) -> Type:
+    """The type of an unannotated module-scope binding of ``ident``.
+
+    The export table publishes a computed binding as an object
+    (``FLAG = sys.implementation.name == "cpython"``), and importers load
+    ``.modvar.<module>.FLAG`` as that object, so an unboxed bool or float
+    slot here would be read as a pointer. Ints negotiate their slot through
+    ``box_int_abi`` and keep their inferred type.
+    """
+    if ident not in ctx.published_object_globals or isinstance(ty, IntType):
+        return ty
+    if _typeconf_storage_class(ty) == "object":
+        return ty
+    return TYPE_DYN
+
+
+def _published_object_module_globals(own_exports, module_name: str) -> set:
+    """Names this module exports as ``module_global`` in a ``PyObject*`` slot.
+
+    A re-exported entry names another module's slot and is skipped.
+    """
+    names = set()
+    if not isinstance(own_exports, dict):
+        return names
+    for export_name, info in own_exports.items():
+        if not isinstance(info, dict) or info.get("kind") != "module_global":
+            continue
+        if info.get("owning_module", module_name) != module_name:
+            continue
+        value_ty = _annotation_to_type(decode_type(info.get("value_ty", ("dyn",))))
+        if _typeconf_storage_class(value_ty) == "object":
+            names.add(export_name)
+    return names
+
+
 def _annotation_to_type(value) -> Type:
     """Normalize an annotation field (already-resolved Type or raw
     Expr) into a Type. Mirrors ``_InferCtx.resolve_annotation``."""
@@ -7583,6 +9384,7 @@ def infer_module(
     derived_class_map=None,
     unique_external_class_preload=None,
     contextual_host_params=None,
+    own_exports=None,
 ) -> Module:
     """Run type inference over an entire module and return a new ``Module``.
 
@@ -7610,6 +9412,10 @@ def infer_module(
     the synthetic ``L1CodeGen`` host type so helper modules can type
     ``host._fresh`` / ``host.builder`` without immediately falling to
     ``DynType``.
+
+    ``own_exports`` is this module's own entry of that table. A computed
+    top-level binding it publishes as an object keeps an object slot here
+    instead of an unboxed bool/float one, so importers' reads agree.
     """
 
     from pcc.frontends.python.async_context_lowering import lower_async_contexts
@@ -7620,6 +9426,7 @@ def infer_module(
         derived_class_map=derived_class_map,
         unique_external_class_preload=unique_external_class_preload,
         contextual_host_params=contextual_host_params,
+        own_exports=own_exports,
     )
     _prepopulate_module_scope(ctx, m)
     new_body = []
@@ -7629,6 +9436,13 @@ def infer_module(
     new_body = tuple(new_body)
     if ctx.freestanding:
         _validate_freestanding_plain_int_stmts(new_body)
+    else:
+        # Function-local tuples that never escape keep their elements in
+        # hidden locals instead of a tuple (tuple_scalar_replacement).
+        from pcc.frontends.python.tuple_scalar_replacement import (
+            scalar_replace_local_tuples,
+        )
+        new_body = scalar_replace_local_tuples(new_body)
     return replace(m, body=new_body)
 
 

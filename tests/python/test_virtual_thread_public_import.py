@@ -146,7 +146,7 @@ def _compile_ir(tmp_path, source):
     path.write_text(source, encoding="utf-8")
     compile_python(
         str(path), str(output), emit_llvm_only=True, backend="self",
-        libpython_mode="off", ir_scaffold_mode="on",
+        ir_scaffold_mode="on",
     )
     return output.read_text(encoding="utf-8")
 
@@ -175,7 +175,10 @@ def test_mixed_unknown_pcc_import_still_emits_import_error(tmp_path):
 def worker() -> None:
     vt.yield_now()
 ''')
-    assert "\\4E\\6F\\20\\6D\\6F\\64\\75\\6C\\65\\20\\6E\\61\\6D\\65\\64\\20\\27\\70\\63\\63\\27" in emitted
+    # pcc defines no such name, so CPython raises ImportError where the
+    # import runs; it is not the compiler-module error.
+    message = "cannot import name 'no_such_export' from 'pcc'"
+    assert "".join("\\" + format(byte, "02X") for byte in message.encode()) in emitted
 
 
 @pytest.mark.parametrize("statement, alias", _IMPORTS[:3])
@@ -205,7 +208,7 @@ def test_public_import_continuation_runs_natively(
     )
     path.write_text(source, encoding="utf-8")
     compile_python(
-        str(path), str(executable), backend="self", libpython_mode="off",
+        str(path), str(executable), backend="self",
         ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive),
     )
     run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)

@@ -395,3 +395,124 @@ def test_cyclic_forwarding_matches_reference_with_flags_and_barriers(monkeypatch
             expected = forward_register_copies(lines)
         assert actual == expected
     assert forward_register_copies(fixtures[0]) == [".Lloop:", "  jmp .Lloop"]
+
+
+@pytest.mark.parametrize("lines", [
+    [],
+    ["  mov r10, rdi", "  mov rax, r10", "  ret"],
+    ["  mov r10, rdi", "  mov r11, r10", "  mov rax, r11", "  ret"],
+    ["  lea r11, [r11 + rcx*8]", "  mov rbx, r11", "  ret"],
+    ["  movzx r10, WORD PTR [r11]", "  mov r12, r10", "  mov r10, 7",
+     "  mov r11, r10", "  mov rax, r11", "  ret"],
+    ["  mov r10, rdi", "  mov ebx, r10d", "  mov r11, rsp", "  mov rbp, r11", "  ret"],
+    ["  mov r10, rdi", "  mov rax, r10", ".Lnext:", "  add rax, r10", "  ret"],
+    [".Lloop:", "  mov r10, rbx", "  mov r12, r10", "  mov r10, 0",
+     "  test r12, r12", "  jne .Lloop", "  ret"],
+    ["  mov r10, rbx", "  mov rax, r10", "  mov r10, 0", "  jmp .Lunknown"],
+    ["  mov r10, rbx", "  mov rax, r10", "  mov r10, 0", "  jmp rax"],
+    ["  mov r10, rbx", "  mov rax, r10", "  lock xadd QWORD PTR [r13], r10", "  ret"],
+    ["  mov r10, rbx", "  mov rax, r10", "  pcc_retire_pointer_register r10", "  ret"],
+    ["  mov r10, rbx", "  mov rdi, r10", "  .loc 1 2 3", "  call g", "  ret"],
+])
+def test_shared_scan_matches_sequential_passes(lines):
+    original = list(lines)
+    expected = forward_register_copies(copies.retarget_scratch_definitions(lines))
+    assert copies.retarget_and_forward_register_copies(lines) == expected
+    assert lines == original
+
+
+def test_shared_scan_matches_sequential_passes_for_mixed_blocks():
+    rng = Random(37)
+    chunks = [
+        ["  mov r10, rbx", "  mov r11, r10"],
+        ["  mov r11, r10", "  mov rax, r11"],
+        ["  mov r10, 0", "  mov rax, r10"],
+        ["  mov eax, r10d"],
+        ["  movsx r11, BYTE PTR [r10]", "  mov rbx, r11"],
+        ["  lea r10, [r12 + r11*8]", "  mov r12, r10"],
+        ["  mov r10, r10"],
+        ["  mov r11, r11"],
+        ["  cmp rbx, 0", "  jne .Lloop"],
+        ["  call g"],
+        ["  jmp .Ldone"],
+        ["  pcc_retire_pointer_register r12"],
+        ["  mov QWORD PTR [r10 + 4], r11"],
+        ["  .loc 1 2 3"],
+        ["  xor r10, r10"],
+        ["  xor r11, r11"],
+    ]
+    for _ in range(250):
+        lines = [".Lloop:"]
+        for _ in range(rng.randint(1, 18)):
+            lines.extend(rng.choice(chunks))
+        lines.extend([".Ldone:", "  ret"])
+        expected = forward_register_copies(copies.retarget_scratch_definitions(lines))
+        assert copies.retarget_and_forward_register_copies(lines) == expected, lines
+
+
+def test_active_copy_dependencies_expire_independently_of_other_facts():
+    # Writing one source expires its dependent address copy, but a live
+    # independent index copy and immediate still forward in the same block.
+    lines = [
+        "  mov r10, r12", "  mov r11, r13", "  mov r8, 91",
+        "  add r12, 1", "  mov rdi, QWORD PTR [r10 + r11*8]",
+        "  mov rsi, r8", "  call g", "  ret",
+    ]
+    assert copies.retarget_and_forward_register_copies(lines) == [
+        "  mov r10, r12", "  mov r8, 91", "  add r12, 1",
+        "  mov rdi, QWORD PTR [r10 + r13*8]", "  mov rsi, 91",
+        "  call g", "  ret",
+    ]
+
+
+@pytest.mark.parametrize("barrier", [
+    [".Lnext:"],
+    ["  pcc_retire_pointer_register r12"],
+    ["  mov r10b, 4", "  mov r11b, 7"],
+])
+def test_stale_copy_and_constant_rows_never_forward(barrier):
+    # Invalidation must cover memory operands and constants, even after
+    # a partial-register overwrite or an unknown lifetime marker.
+    lines = [
+        "  mov r10, rbx", "  mov r11, 91", *barrier,
+        "  mov rdi, QWORD PTR [r10]", "  mov rsi, r11",
+        "  call g", "  ret",
+    ]
+    assert copies.retarget_and_forward_register_copies(lines) == lines
+
+
+def test_written_destination_expires_without_killing_other_index_copy():
+    lines = [
+        "  mov r10, r12", "  mov r11, r13", "  add r10, 1",
+        "  mov rdi, QWORD PTR [r10 + r11*8]", "  call g", "  ret",
+    ]
+    assert copies.retarget_and_forward_register_copies(lines) == [
+        "  mov r10, r12", "  add r10, 1",
+        "  mov rdi, QWORD PTR [r10 + r13*8]", "  call g", "  ret",
+    ]
+
+
+def test_sparse_owner_coordinates_match_dense_reference_for_gaps_and_aliases():
+    # Empty text blocks between adjacent labels, sparse terminators and
+    # targets reached by more than one label. Include the EOF terminator.
+    count = 37
+    reads = [0] * count
+    writes = [0] * count
+    kinds = [0] * count
+    reads[31] = copies._RAX
+    writes[2] = copies._RAX
+    kinds[2] = 1
+    writes[21] = copies._RCX
+    kinds[21] = 1
+    labels = {"entry": 0, "a": 9, "alias": 9, "adjacent": 10, "last": 31}
+    ends = [5, 15, 24, 36]
+    targets = ["alias", "last", "entry", ""]
+    falls = [1, 0, 1, 0]
+    args = (count, reads, writes, kinds, labels, ends, targets, falls)
+    assert copies._dead_moves(*args) == reference_dead_moves(*args)
+    # Owner lookup is not sensitive to terminator metadata iteration order.
+    order = [2, 0, 3, 1]
+    reordered = (count, reads, writes, kinds, labels,
+                 [ends[i] for i in order], [targets[i] for i in order],
+                 [falls[i] for i in order])
+    assert copies._dead_moves(*reordered) == reference_dead_moves(*reordered)

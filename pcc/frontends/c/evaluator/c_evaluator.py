@@ -22,6 +22,9 @@ from pcc.backend.self_backend_parse import parse_self_backend_target_triple
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.preprocessor import preprocess
+from pcc.frontends.c.preprocessor_compat import (
+    _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES,
+)
 from pcc.driver.project import TranslationUnit
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 
@@ -107,6 +110,8 @@ _LINUX_FREESTANDING_NON_EXEC_LINK_OPTIONS = frozenset(
 )
 FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_mem_str",
+    "freestanding_strtoint",
+    "freestanding_libc_numeric",
     "freestanding_allocator",
     "freestanding_platform_io",
     "freestanding_platform_fs",
@@ -120,6 +125,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_errno",
     "freestanding_gc_state",
     "freestanding_runtime_traps",
+    "freestanding_process_main",
 )
 def _optional_find_library(name):
     """``ctypes.util.find_library`` when the host has it, else ``None``.
@@ -313,7 +319,7 @@ def _compiler_cache_tracked_files():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pcc_dir = resolve_pcc_dir_from_environment(__file__)
     tracked_files = [os.path.abspath(__file__)]
-    roots = [base_dir] + [os.path.join(pcc_dir, dirname) for dirname in ("ir", "backend", "driver", "support")]
+    roots = [base_dir, os.path.join(pcc_dir, "frontends", "cpp")] + [os.path.join(pcc_dir, dirname) for dirname in ("ir", "backend", "driver", "support")]
     for package_dir in roots:
         try:
             for root, dirs, files in os.walk(package_dir):
@@ -802,13 +808,16 @@ def _expand_simple_gnu_range_designators(codestr):
     return _SIMPLE_RANGE_DESIGNATOR.sub(repl, codestr)
 
 
-def _normalize_preprocessed_source(codestr, target_triple=None):
+def _normalize_preprocessed_source(codestr, target_triple=None, strip_asm=True):
     from pcc.frontends.c.c_builtin_compat import normalize_builtin_type_compat
 
     codestr = normalize_builtin_type_compat(codestr, target_triple)
     codestr = _normalize_simple_typeof_identifiers(codestr)
     codestr = _normalize_typeof_declaration_fallbacks(codestr)
-    codestr = _strip_gnu_asm_statements(codestr)
+    if strip_asm:
+        # Legacy host-cpp path only: the owned parser reads asm statements and
+        # codegen_AsmStatement decides them instead of erasing real templates.
+        codestr = _strip_gnu_asm_statements(codestr)
     codestr = _FIXED_WIDTH_ENUM_BASE.sub("enum", codestr)
     codestr = _CPP11_ATTRIBUTE.sub("", codestr)
     codestr = _expand_simple_gnu_range_designators(codestr)
@@ -835,82 +844,6 @@ def _rewrite_missing_clang_test_headers(source):
     return _CLANG_TEST_SIMULATOR_INCLUDE.sub(repl, source)
 
 
-# GCC/Clang extensions pycparser does not understand, mapped to plain C.
-# Both preprocessors apply them: the host ``cc -E`` path for the LLVM
-# backend and the owned preprocessor for the self backend.  The owned path
-# ran without them after the self backend stopped using ``cc -E``, so
-# ``__attribute__``/``__builtin_*`` sources stopped parsing there.
-_C_EXTENSION_COMPAT_DEFINES = (
-    "-D__attribute(x)=",
-    "-D__attribute__(x)=",
-    "-D__extension__=",
-    "-D__FUNCTION__=__func__",
-    "-D__inline=inline",
-    "-D__inline__=inline",
-    "-D__restrict=restrict",
-    "-D__restrict__=restrict",
-    "-D_Atomic(x)=x",
-    "-Dasm(...)=",
-    "-D__asm__(...)=",
-    "-D__asm(...)=",
-    "-D_Nonnull=",
-    "-D_Nullable=",
-    "-D_Null_unspecified=",
-    # __nonnull is a header-owned macro, not a nullability keyword.  In
-    # glibc it takes an argument list; predefining it as an empty object-like
-    # macro suppresses that definition and leaves stray ((1, 2)) suffixes on
-    # ordinary function declarations.  __attribute__ above handles its result.
-    "-D__nullable=",
-    "-D__null_unspecified=",
-    "-D__int128_t=__int128",
-    "-D__uint128_t=unsigned __int128",
-    "-D__builtin_memcpy=memcpy",
-    "-D__builtin_memmove=memmove",
-    "-D__builtin_memcmp=memcmp",
-    "-D__builtin_memchr=memchr",
-    "-D__builtin_memset=memset",
-    "-D__builtin_malloc=malloc",
-    "-D__builtin_free=free",
-    "-D__builtin_abs=abs",
-    "-D__builtin_bzero(p,n)=memset(p,0,n)",
-    "-D__builtin___memcpy_chk(a,b,c,d)=memcpy(a,b,c)",
-    "-D__builtin___memmove_chk(a,b,c,d)=memmove(a,b,c)",
-    "-D__builtin___memset_chk(a,b,c,d)=memset(a,b,c)",
-    "-D__builtin___strcpy_chk(a,b,c)=strcpy(a,b)",
-    "-D__builtin___strcat_chk(a,b,c)=strcat(a,b)",
-    "-D__builtin___strncpy_chk(a,b,c,d)=strncpy(a,b,c)",
-    "-D__builtin___strncat_chk(a,b,c,d)=strncat(a,b,c)",
-    "-D__builtin___strlcpy_chk(a,b,c,d)=strlcpy(a,b,c)",
-    "-D__builtin___strlcat_chk(a,b,c,d)=strlcat(a,b,c)",
-    "-D__builtin___printf_chk(flag,fmt,...)=printf(fmt,##__VA_ARGS__)",
-    "-D__builtin___fprintf_chk(stream,flag,fmt,...)=fprintf(stream,fmt,##__VA_ARGS__)",
-    "-D__builtin___sprintf_chk(buf,flag,obj,fmt,...)=sprintf(buf,fmt,##__VA_ARGS__)",
-    "-D__builtin___snprintf_chk(buf,size,flag,obj,fmt,...)=snprintf(buf,size,fmt,##__VA_ARGS__)",
-    "-D__builtin___vsprintf_chk(buf,flag,obj,fmt,ap)=vsprintf(buf,fmt,ap)",
-    "-D__builtin___vsnprintf_chk(buf,size,flag,obj,fmt,ap)=vsnprintf(buf,size,fmt,ap)",
-    "-D__builtin_printf=printf",
-    "-D__builtin_fprintf=fprintf",
-    "-D__builtin_abort()=abort()",
-    "-D__builtin_return_address(level)=((void*)0)",
-    "-D__builtin_choose_expr(cond,a,b)=((cond)?(a):(b))",
-    "-D__builtin_strlen(x)=strlen(x)",
-    "-D__builtin_strcmp(a,b)=strcmp(a,b)",
-    "-D__sync_add_and_fetch(ptr,val)=(*(ptr)+=(val))",
-    "-D__builtin_object_size(ptr,type)=((size_t)-1)",
-    "-D__builtin_fabsf=fabsf",
-    "-D__builtin_fabs=fabs",
-    "-D__builtin_fabsl=fabsl",
-    "-D__builtin_inff()=(1e39f)",
-    "-D__builtin_inf()=(1e309)",
-    "-D__builtin_infl()=((long double)1e309)",
-    "-D__builtin_huge_val()=(1e309)",
-    "-D__builtin_huge_valf()=(1e39f)",
-    "-D__builtin_huge_vall()=((long double)1e309)",
-    "-D_Alignas(x)=_Alignas(x)",
-    "-Dalignas(x)=_Alignas(x)",
-)
-
-
 def _preprocess_translation_unit_source(
     source, base_dir, use_system_cpp, include_dirs=None, cpp_args=None, target_triple=None
 ):
@@ -931,10 +864,10 @@ def _preprocess_translation_unit_source(
             codestr,
             base_dir=base_dir,
             include_dirs=include_dirs,
-            cpp_args=list(_C_EXTENSION_COMPAT_DEFINES) + list(cpp_args or []),
+            cpp_args=list(_OWNED_C_EXTENSION_COMPAT_DEFINES) + list(cpp_args or []),
             target_triple=target_triple,
         )
-    return _normalize_preprocessed_source(codestr, target_triple)
+    return _normalize_preprocessed_source(codestr, target_triple, strip_asm=bool(use_system_cpp))
 
 
 def _compile_preprocessed_translation_unit_artifact(
@@ -951,13 +884,70 @@ def _compile_preprocessed_translation_unit_artifact(
     from pcc.frontends.c.passes import PassContext, PassPipeline
     from pcc.frontends.c.c_abi_layout import c_target_triple
 
-    from pcc.frontends.c.parse import make_c_parser
-    ast = make_c_parser().parse(codestr)
+    selected_target = c_target_triple(target_triple or (pass_ctx.target_triple if pass_ctx is not None else None))
+    from pcc.frontends.cpp.driver import is_cpp_path
+    admitted_volatile = ()
+    if is_cpp_path(unit_name):
+        from pcc.frontends.cpp import CppParser
+        ast = CppParser(target_triple=selected_target).parse(codestr, unit_name)
+    else:
+        from pcc.frontends.c.parse import make_c_parser
+        ast = make_c_parser().parse(codestr)
+        # Decide every GNU attribute before AST passes may drop unused nodes.
+        from pcc.frontends.c.codegen.c_gnu_attributes import check_translation_unit
+        admitted_complex = check_translation_unit(ast, selected_target)
+        if admitted_complex:
+            if evaluation_entry in admitted_complex:
+                from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+                raise CodegenError("direct complex ABI evaluation requires an owned C caller")
+            if pass_pipeline is not None:
+                from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+                raise CodegenError("direct complex ABI requires the analysis-only AST pipeline")
+            # The bounded type/value proof is for the original AST. Existing
+            # scalar SSA rewrites do not model complex pairs as source values.
+            pass_pipeline = PassPipeline.minimal()
+        # Empty-template asm becomes the C it means before any AST pass.
+        from pcc.frontends.c.codegen.c_asm import rewrite_empty_templates
+        rewrite_empty_templates(ast)
+        # Scan qualified source only; ordinary TUs keep the exact old pass
+        # path. Do not silently override an explicitly supplied pipeline.
+        if "volatile" in codestr and pass_pipeline is None:
+            from pcc.frontends.c.codegen.c_direct_volatile import admit_direct_volatile_unit
+            admitted_volatile = admit_direct_volatile_unit(ast)
+            if admitted_volatile:
+                # The existing AST SSA/constant and DCE passes do not model
+                # observable volatile access. Keep the exact safe analysis
+                # passes and semantic/codegen path, then ordinary owned IR
+                # optimization with real volatile effects.
+                pass_pipeline = PassPipeline.minimal()
+
+    # The parsed unit, and later its IR module, live until this unit is
+    # done; CPython's cycle collector re-traversed them in every collection
+    # (about 9% of a sqlite3.c compile). Exclude them while this call owns
+    # the process's frozen set. pcc's runtime records the calls.
+    import gc
+    owns_frozen_heap = gc.isenabled() and gc.get_freeze_count() == 0
+    if owns_frozen_heap:
+        gc.freeze()
+    try:
+        return _compile_parsed_translation_unit(
+            unit_name, ast, selected_target, emit_debug, pass_pipeline, pass_ctx,
+            frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, admitted_volatile,
+        )
+    finally:
+        if owns_frozen_heap:
+            gc.unfreeze()
+
+
+def _compile_parsed_translation_unit(
+    unit_name, ast, selected_target, emit_debug, pass_pipeline, pass_ctx,
+    frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, admitted_volatile=(),
+):
+    from pcc.frontends.c.passes import PassContext, PassPipeline
 
     # --- Pass Framework Integration ---
     if pass_pipeline is None:
         pass_pipeline = PassPipeline.default()
-    selected_target = c_target_triple(target_triple or (pass_ctx.target_triple if pass_ctx is not None else None))
     if pass_ctx is None:
         pass_ctx = PassContext(opt_level=frontend_opt_level, target_triple=selected_target)
     else:
@@ -979,11 +969,17 @@ def _compile_preprocessed_translation_unit_artifact(
         pass_ctx=pass_ctx,
     )
     codegen.set_target_text(selected_target, "")
+    if admitted_volatile:
+        codegen._admitted_volatile_declarations = {id(decl): decl for decl in admitted_volatile}
+        codegen._volatile_local_slots = {}
     # SEC-P1-UBSAN: opt-in `-fsanitize=undefined`-style trapping. OFF unless a
     # non-empty check set is threaded down from evaluate()/build().
     if fsanitize:
         codegen.configure_ubsan(fsanitize, mode="trap")
     codegen.generate_code(ast)
+    if owns_frozen_heap:
+        import gc
+        gc.freeze()
 
     ir_text = postprocess_ir_text(str(codegen.module))
 
@@ -1044,14 +1040,23 @@ def _compile_translation_unit_artifact_job(
     evaluation_entry=None,
 ):
     unit_base_dir = os.path.dirname(unit.path) if unit.path else base_dir
-    codestr = _preprocess_translation_unit_source(
-        unit.source,
-        unit_base_dir,
-        use_system_cpp,
-        include_dirs=include_dirs,
-        cpp_args=cpp_args,
-        target_triple=target_triple,
-    )
+    from pcc.frontends.cpp.driver import is_cpp_path, preprocess_cpp
+    if is_cpp_path(unit.name):
+        if use_system_cpp:
+            raise ValueError("owned C++ input does not support the system preprocessor")
+        codestr = preprocess_cpp(
+            unit.source, base_dir=unit_base_dir, include_dirs=include_dirs,
+            cpp_args=cpp_args, target_triple=target_triple, source_name=unit.name,
+        )
+    else:
+        codestr = _preprocess_translation_unit_source(
+            unit.source,
+            unit_base_dir,
+            use_system_cpp,
+            include_dirs=include_dirs,
+            cpp_args=cpp_args,
+            target_triple=target_triple,
+        )
 
     # SEC-P1-UBSAN: when opt-in trapping is active the emitted IR differs from
     # the cached un-instrumented artifact, so bypass the on-disk artifact cache
@@ -1110,10 +1115,30 @@ def _invoke_compile_preprocessed_translation_unit_artifact(
     )
 
 
+_CXX_ALLOCATION_SUPPORT = """
+void *malloc(unsigned long);
+void free(void *);
+void abort(void);
+__attribute__((weak)) void *_Znwm(unsigned long size) {
+    void *p = malloc(size ? size : 1);
+    if (!p) abort();
+    return p;
+}
+__attribute__((weak)) void *_Znam(unsigned long size) { return _Znwm(size); }
+__attribute__((weak)) void _ZdlPv(void *p) { free(p); }
+__attribute__((weak)) void _ZdlPvm(void *p, unsigned long size) { (void)size; _ZdlPv(p); }
+__attribute__((weak)) void _ZdaPv(void *p) { _ZdlPv(p); }
+__attribute__((weak)) void _ZdaPvm(void *p, unsigned long size) { (void)size; _ZdaPv(p); }
+"""
+
+
 def _raise_if_duplicate_external_definitions(compiled_units):
+    """Reject two strong definitions of one symbol; a weak function definition yields to any other."""
     seen = {}
     for unit_name, _, _, external_defs in compiled_units:
         for kind, symbol_name, display_name in external_defs:
+            if kind in ("weak function", "weak object"):
+                continue
             previous = seen.get(symbol_name)
             if previous is None:
                 seen[symbol_name] = (unit_name, kind, display_name)
@@ -1448,7 +1473,22 @@ class CEvaluator(object):
         # This checks actual archive/member/source/compiler/target/configuration
         # identities and honors the no-provisioning guard. Never create a second
         # archive view or interpret absent member configuration as defaults.
-        return _ensure_runtime(False, needs_libpython=False, target_triple=self.target_triple)
+        return _ensure_runtime(False, target_triple=self.target_triple)
+
+    def _cxx_allocation_support_units(self, compiled_units):
+        """Owned default global allocation functions for a C++ program.
+
+        N4659 [new.delete.single]/[new.delete.array] and [replacement.functions]:
+        the defaults are weak, so a program's own replacement wins at link.
+        Allocation failure terminates (no exception support); the array and
+        sized forms forward to the single unsized ones as the defaults do.
+        """
+        from pcc.frontends.cpp.driver import is_cpp_path
+        if not any(is_cpp_path(unit[0]) for unit in compiled_units):
+            return []
+        artifact = _compile_preprocessed_translation_unit_artifact(
+            "__pcc_cxx_allocation.c", _CXX_ALLOCATION_SUPPORT, target_triple=self.target_triple)
+        return [_artifact_to_compiled_unit(artifact)]
 
     def emit_executable(self, compiled_units, output: str, *, optimize=True,
                         link_args=None, freestanding_libc=False):
@@ -1488,6 +1528,7 @@ class CEvaluator(object):
                    for candidate in (map_path, map_path + ".pcc-link.tmp")
                    for path in protected):
                 raise BackendUnavailable("link map output aliases an input or executable")
+        compiled_units = list(compiled_units) + self._cxx_allocation_support_units(compiled_units)
         prepared = self._prepare_self_backend_units(compiled_units, optimize=optimize) if self._normalize_opt_level(optimize) > 0 else compiled_units
         target_id = self._self_link_target_identity(prepared)
         if target_id in ("self-aarch64-linux-v0", "self-x86_64-linux-v0", "self-x86_64-windows-v0"):
@@ -1504,7 +1545,7 @@ class CEvaluator(object):
                     paths.append(path)
                 if runtime is None:
                     if self.target_triple == host_target_triple():
-                        runtime = _ensure_runtime(False, needs_libpython=False)
+                        runtime = _ensure_runtime(False)
                     else:
                         runtime_root = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
                         runtime = ensure_target_runtime(runtime_root, self.target_triple)
@@ -1610,6 +1651,16 @@ class CEvaluator(object):
             asm_text = self._self_backend_asm_text(prepared_units)
 
         if emit_llvm:
+            # Separate objects may legitimately come from same-named inputs,
+            # but this public combined-text boundary cannot distinguish their
+            # nominal types without a real module/type merger. Fail before
+            # opening the destination instead of writing conflicting records.
+            unit_names = [unit[0] for unit in prepared_units]
+            if len(set(unit_names)) != len(unit_names):
+                raise BackendUnavailable(
+                    "combined C IR emission requires distinct translation-unit names; "
+                    "same-name module merging is not implemented"
+                )
             with open(emit_llvm, "w") as f:
                 f.write("\n\n".join(ir_texts))
 
@@ -1636,7 +1687,13 @@ class CEvaluator(object):
                     # Assemble units independently, then use the semantic
                     # relocatable linker to merge/re-encode their tables and
                     # resolve cross-TU symbols deterministically.
+                    from pcc.backend.macho_obj import (
+                        emit_object as emit_macho_object,
+                        is_empty_module_object,
+                    )
+
                     native_objects = []
+                    empty_module_sections = None
                     for (
                         _unit_name,
                         ir_text,
@@ -1644,18 +1701,30 @@ class CEvaluator(object):
                         _external_defs,
                     ) in prepared_units:
                         sections, undefined = assemble_file(emit_self_asm(ir_text))
+                        if not undefined and is_empty_module_object(sections):
+                            # An empty translation unit (C allows one in
+                            # practice; protobuf ships descriptor.upb.c as a
+                            # bare newline) defines and references nothing,
+                            # so it has nothing to merge.
+                            empty_module_sections = sections
+                            continue
                         native_objects.append(
                             NativeObject.from_sections(
                                 sections,
                                 undefined=undefined,
                             )
                         )
-                    native_object = (
-                        native_objects[0]
-                        if len(native_objects) == 1
-                        else link_relocatable_native(native_objects)
-                    )
-                    object_bytes = native_object.to_macho()
+                    if not native_objects:
+                        # Every unit was empty: write as(1)'s object for an
+                        # empty module, one empty __TEXT,__text section.
+                        object_bytes = emit_macho_object(empty_module_sections)
+                    else:
+                        native_object = (
+                            native_objects[0]
+                            if len(native_objects) == 1
+                            else link_relocatable_native(native_objects)
+                        )
+                        object_bytes = native_object.to_macho()
                 elif target_identity in ("self-x86_64-linux-v0", "self-aarch64-linux-v0"):
                     from pcc.backend.elf_x86_64 import emit_relocatable
                     from pcc.backend.owned_elf_link import assemble
@@ -1679,6 +1748,12 @@ class CEvaluator(object):
                     f.write(object_bytes)
                 return
             cc = self._system_cc()
+            if target_identity == "self-aarch64-darwin-v0":
+                from pcc.backend.self_backend_aarch64_darwin import (
+                    relax_far_branches_for_system_assembler,
+                )
+
+                asm_text = relax_far_branches_for_system_assembler(asm_text)
             with tempfile.TemporaryDirectory(prefix="pcc_self_obj_") as tmpdir:
                 asm_path = os.path.join(tmpdir, "self_backend.s")
                 with open(asm_path, "w") as f:
@@ -1719,10 +1794,7 @@ class CEvaluator(object):
         pass_names = list(PYTHON_IR_PASS_DEFAULT_TIER)
         prepared_units = []
         for unit_name, ir_text, unit_return_type, external_defs in compiled_units:
-            # C IR carries no `py_cpy_*` calls, so the strict-no-libpython
-            # bailout cannot apply here; pass it off rather than leave the
-            # decision to a value that means something else on this path.
-            optimized = run_owned_passes(str(ir_text), pass_names, False)
+            optimized = run_owned_passes(str(ir_text), pass_names)
             prepared_units.append(
                 (unit_name, optimized, unit_return_type, external_defs)
             )
@@ -1776,7 +1848,7 @@ class CEvaluator(object):
         """Return startup inputs and platform flags for one final C link.
 
         Darwin deliberately keeps clang's normal crt/libSystem machine
-        boundary. Linux x86_64 replaces crt and libc with a process entry
+        boundary. Linux x86_64/AArch64 replace crt and libc with a process entry
         authored in strict pcc-Python and a static, no-interpreter link.
         """
         if not enabled:
@@ -1786,7 +1858,7 @@ class CEvaluator(object):
         if "darwin" in triple or "apple" in triple:
             from pcc.frontends.python.pipeline import _ensure_runtime
 
-            runtime_archive = _ensure_runtime(False, needs_libpython=False)
+            runtime_archive = _ensure_runtime(False)
             if not runtime_archive:
                 raise RuntimeError(
                     "--freestanding-libc could not build the shared "
@@ -1799,21 +1871,22 @@ class CEvaluator(object):
                     + os.path.basename(runtime_archive)
                 )
             return [], self._platform_link_flags(), [runtime_archive]
-        if "linux" not in triple:
+        from pcc.backend.self_backend_target_match import (
+            is_aarch64_linux_triple, is_x86_64_linux_triple,
+        )
+        arm = is_aarch64_linux_triple(triple)
+        x86 = is_x86_64_linux_triple(triple)
+        if not (x86 or arm):
             raise RuntimeError(
-                "--freestanding-libc supports Darwin and Linux x86_64"
+                "--freestanding-libc supports Darwin and Linux x86_64/AArch64"
             )
-        if not (triple.startswith("x86_64") or triple.startswith("amd64")):
-            raise RuntimeError(
-                "--freestanding-libc Linux startup currently requires x86_64"
-            )
-        if not sys.platform.startswith("linux") or platform.machine() not in (
-            "x86_64",
-            "AMD64",
-        ):
+        host_machine = platform.machine().lower()
+        same_arch = (host_machine in ("aarch64", "arm64") if arm
+                     else host_machine in ("x86_64", "amd64"))
+        if not sys.platform.startswith("linux") or not same_arch:
             raise RuntimeError(
                 "--freestanding-libc cannot cross-link the Linux startup with "
-                "the host C linker; run it on Linux x86_64"
+                "the host C linker; use the selected Linux target architecture"
             )
 
         from pcc.frontends.python.pipeline import compile_python
@@ -1828,15 +1901,31 @@ class CEvaluator(object):
             source,
             ir_path,
             emit_llvm_only=True,
-            libpython_mode="off",
             python_library=True,
             backend="self",
             target_triple=self.target_triple,
         )
         with open(ir_path, "r", encoding="utf-8") as f:
             startup_ir = f.read()
-        with open(asm_path, "w", encoding="utf-8") as f:
-            f.write(emit_self_asm(startup_ir, self.target_triple))
+        if arm:
+            # The AArch64 transport is PCC-owned section/relocation syntax,
+            # not GNU as input. Use the same real object writer as ordinary
+            # AArch64 C units and the existing Linux thread-pointer owner.
+            from pcc.backend.owned_object_emit import emit_owned_object
+            from pcc.backend.owned_elf_link import _thread_pointer_object
+            from pcc.backend.elf_x86_64 import emit_relocatable
+
+            startup_obj = os.path.join(tmpdir, "freestanding_c_linux_start.o")
+            tp_obj = os.path.join(tmpdir, "freestanding_thread_pointer.o")
+            with open(startup_obj, "wb") as f:
+                f.write(emit_owned_object(startup_ir, self.target_triple))
+            with open(tp_obj, "wb") as f:
+                f.write(emit_relocatable(_thread_pointer_object(self.target_triple)))
+            startup_inputs = [startup_obj, tp_obj]
+        else:
+            with open(asm_path, "w", encoding="utf-8") as f:
+                f.write(emit_self_asm(startup_ir, self.target_triple))
+            startup_inputs = [asm_path]
 
         libc_objects = []
         for module_name in FREESTANDING_C_LIBC_PY_MODULES:
@@ -1848,31 +1937,36 @@ class CEvaluator(object):
                 module_source,
                 module_ir_path,
                 emit_llvm_only=True,
-                libpython_mode="off",
                 python_library=True,
                 backend="self",
                 target_triple=self.target_triple,
             )
             with open(module_ir_path, "r", encoding="utf-8") as f:
                 module_ir = f.read()
-            with open(module_asm_path, "w", encoding="utf-8") as f:
-                f.write(emit_self_asm(module_ir, self.target_triple))
-            assemble_run = subprocess.run(
-                [self._system_cc(), "-c", module_asm_path, "-o", module_obj_path],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-            if assemble_run.returncode != 0:
-                detail = (
-                    assemble_run.stderr
-                    or assemble_run.stdout
-                    or "unknown assembler error"
-                )[:400]
-                raise RuntimeError(
-                    "freestanding pcc-Python libc object assembly failed: "
-                    + detail
+            if arm:
+                from pcc.backend.owned_object_emit import emit_owned_object
+
+                with open(module_obj_path, "wb") as f:
+                    f.write(emit_owned_object(module_ir, self.target_triple))
+            else:
+                with open(module_asm_path, "w", encoding="utf-8") as f:
+                    f.write(emit_self_asm(module_ir, self.target_triple))
+                assemble_run = subprocess.run(
+                    [self._system_cc(), "-c", module_asm_path, "-o", module_obj_path],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
                 )
+                if assemble_run.returncode != 0:
+                    detail = (
+                        assemble_run.stderr
+                        or assemble_run.stdout
+                        or "unknown assembler error"
+                    )[:400]
+                    raise RuntimeError(
+                        "freestanding pcc-Python libc object assembly failed: "
+                        + detail
+                    )
             libc_objects.append(module_obj_path)
 
         ar = shutil.which("ar")
@@ -1895,7 +1989,7 @@ class CEvaluator(object):
                 "freestanding pcc-Python libc archive failed: " + detail
             )
         return (
-            [asm_path],
+            startup_inputs,
             ["-nostdlib", "-static", "-no-pie", "-Wl,-e,_start"],
             [archive_path],
         )

@@ -31,31 +31,26 @@ OWNERSHIP_NODE = (
     "tests/python/test_valueclass_aggregate_ownership_native.py::"
     "test_aggregate_ownership_native_five_gc"
 )
-GC_SWEEP_MODES = (
-    "live-transitive", "dead-self-cycle", "self-resurrection",
-    "resurrected-finalizer-batch", "gc-start-callback", "nonpositive-budget",
-    "partial-budget-finalizer-once",
-)
+# The single collector's actual graph and callback contracts, not a replay of
+# retired tracing backends. Keep native execution and model coverage distinct.
 GC_SWEEP_NATIVE_NODES = (
-    "tests/python/test_gc_relocation_sweep_verdict.py::"
-    "test_relocation_copy_clears_stale_sweep_verdict_backend4[pcc_python]",
-    *("tests/python/test_gc_tracing_sweep_verdict_native.py::"
-      f"test_pending_verdict_native[gc{backend}-{mode}]"
-      for backend in (2, 1, 3, 4) for mode in GC_SWEEP_MODES),
+    "tests/python/test_gc0_candidate_revalidation.py::"
+    "test_native_candidate_revalidation_preserves_current_roots_and_resurrection",
+    "tests/python/test_gc_cycle_weakref_sync_native.py::test_gc_cycle_weakref_sync_native[pcc0]",
+    "tests/python/test_gc0_late_weakref_native.py::"
+    "test_gc0_late_weakref_owned_native[host-pcc0-probe0]",
 )
-GC_SWEEP_HOST_NODES = tuple(
-    "tests/python/test_gc_tracing_sweep_verdict.py::" + name for name in (
-        "test_live_pending_candidate_is_rechecked_before_finalizer_or_weakref",
-        "test_dead_cycle_finalizes_before_clear_and_reclaims_once",
-        "test_post_finalizer_recheck_preserves_resurrected_graph_and_weakref",
-        "test_finalizers_keep_isolated_batch_semantics_when_one_resurrects_peer",
-        "test_nonpositive_budget_does_not_mark_finalize_or_clear[0]",
-        "test_nonpositive_budget_does_not_mark_finalize_or_clear[-1]",
-        "test_budget_limits_reclamation_without_repeating_finalizers",
-        "test_pinned_and_cext_finalizer_exclusions_are_preserved",
-        "test_gc4_forwarding_shell_is_excluded_while_unrelated_dead_object_is_swept",
-        "test_gc4_selected_but_unforwarded_candidate_still_finalizes_and_reclaims",
-    )
+GC_SWEEP_HOST_NODES = (
+    *("tests/python/test_gc0_weakref_batch.py::" + name for name in (
+        "test_directory_invalidation_visits_only_the_dying_targets_refs",
+        "test_directory_stays_exact_through_callback_reentry_and_ref_deaths",
+        "test_batch_and_late_clear_leave_only_records_a_later_death_retires",
+        "test_gc0_batch_requires_stopped_world_before_touching_refs",
+    )),
+    "tests/python/test_gc0_weakref_batch.py::"
+    "test_all_candidate_targets_clear_before_callback_and_dead_weakref_is_silent",
+    "tests/python/test_gc0_weakref_batch.py::"
+    "test_counted_queue_holds_survive_callbacks_dropping_refs_and_mutating_chain",
 )
 GATES = (
     ("gc-sweep", GC_SWEEP_NATIVE_NODES + GC_SWEEP_HOST_NODES),
@@ -100,7 +95,9 @@ GATES = (
         "tests/python/test_worker_resource_plan.py::"
         "test_failure_retires_running_peers_and_does_not_launch_tail",
         "tests/python/test_worker_resource_plan.py::"
-        "test_progressive_retry_drains_peers_then_restores_concurrency",
+        "test_progressive_retry_drains_peers_then_restores_concurrency[fresh-parent]",
+        "tests/python/test_worker_resource_plan.py::"
+        "test_progressive_retry_drains_peers_then_restores_concurrency[retired-parent-rss]",
         "tests/python/test_worker_resource_plan.py::"
         "test_ready_unknown_head_drains_peer_before_exclusive_calibration",
     )),
@@ -120,9 +117,9 @@ GATES = (
         "tests/python/test_native_class_docstrings.py::"
         "test_class_docstrings_native_five_gc[pcc0]",
     )),
-    ("float-callback-movement", (
+    ("float-callback-cleanup", (
         "tests/python/test_native_float_callback_movement.py::"
-        "test_canonical_float_callback_movement_gc4[pcc0]",
+        "test_canonical_float_callback_cleanup[pcc0]",
     )),
 )
 PROFILES = {
@@ -134,16 +131,16 @@ PROFILES = {
         "indexed-worker-lifetime", "indexed-split", "indexed-handoff-closure",
     ),
     "float-doc": (
-        "runtime-build", "float-protocol", "class-docstrings", "float-callback-movement",
+        "runtime-build", "float-protocol", "class-docstrings", "float-callback-cleanup",
     ),
 }
 EVIDENCE_LIMIT = 16 * 1024 * 1024
 RECEIPT_NAMES = {
     "qualification.json", "command.json", "result.json", "runtime-identity.json",
-    "live.jsonl", "junit.xml", "ownership-regression.json", "execution.json",
+    "live.jsonl", "junit.xml", "ownership-regression.json", "execution.json", "native.json",
     "darwin-resource-handles.json", "native-worker-clock.json", "reference.json",
-    "float-callback-movement.json", "build.json",
-    *(f"gc{backend}-{mode}.json" for backend in (2, 1, 3, 4) for mode in GC_SWEEP_MODES),
+    "float-callback-cleanup.json", "build.json",
+    "gc0-late-weakref-owned.json", "candidate-revalidation.json",
     "indexed-process-split.json", "indexed-handoff-closed-world.json",
     *(f"gc{backend}.json" for backend in range(5)),
 }
@@ -213,7 +210,7 @@ def verify_gc_sweep_xdist(directory, expected):
 def _pytest_gate(name, nodes, out, environment):
     directory = out / "work" / name
     if name == "gc-sweep":
-        # Admit the unmarked host models/relocation probe and integration matrix,
+        # Admit both the unmarked host models and the native integration nodes,
         # without overriding the project's six-worker/loadgroup defaults.
         options = ["-x", "-m", "integration or not integration", "--color=no"]
         environment = dict(environment, PYTEST_ADDOPTS="", PCC_PYTEST_AUTO_CLEAN="0")
@@ -242,7 +239,7 @@ def _handoff_expected_nodes():
               if isinstance(node, ast.ClassDef) and node.name == "HandoffContractTests"]
     names = sorted(node.name for node in owner.body
                    if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
-    assert len(names) == 29, "update the explicit handoff xdist gate census"
+    assert len(names) == 31, "update the explicit handoff xdist gate census"
     return [HANDOFF_TEST + "::HandoffContractTests::" + name for name in names]
 
 
@@ -353,9 +350,8 @@ def run(out, profile="default"):
         )
     else:
         receipt["collector_scope"] = (
-            "float protocol and class docstrings request GC0-4 without collector-selection telemetry; "
-            "float callback movement asserts actual GC4 and positive selection/relocation "
-            "in both callback and cleanup"
+            "float protocol and class docstrings retain legacy labels without collector-selection telemetry; "
+            "float callback cleanup compares direct and threaded single-collector execution with CPython"
         )
     receipt_path = out / "work" / "qualification.json"
     _save(receipt_path, receipt)

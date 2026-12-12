@@ -5,10 +5,16 @@ import subprocess
 
 import pytest
 
-from pcc.backend.owned_object_emit import emit_owned_object
+from tests.owned_ir_validation import emits_declared_target_object
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline_context import build_closed_world_context
 from pcc.frontends.python.type_infer import infer_module
+from tests.python.test_shared_call_binding import _emit, _function
+from tests.python.owned_regression_support import (
+    assert_owned_program,
+    explicit_owned_runtime,
+)
+
 
 
 def _body(text, symbol):
@@ -33,11 +39,10 @@ def _generate_modules(tmp_path, monkeypatch, sources):
         typed = infer_module(module, external_exports=exports, derived_class_map=derived)
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
         codegen._native_module_exports = exports
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         text = str(codegen.generate(typed))
         (tmp_path / (module.name + ".ll")).write_text(text)
-        assert emit_owned_object(text, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
+        assert emits_declared_target_object(text)
         texts[module.name] = text
         codegens[module.name] = codegen
     return exports, texts, codegens
@@ -66,9 +71,9 @@ class Triple:
         "pcc.backend.consumer": "from pcc import i64\n"
         "from pcc.backend.records import Triple as Span\n"
         "from pcc.backend.provider import identity\n"
-        f"def forward(span: Span, number: {integer_type}) -> int:\n"
+        f"def forward(span: Span, number: {integer_type}) -> {integer_type}:\n"
         "    return identity(span, number)\n"
-        "def literal(span: Span) -> int:\n"
+        f"def literal(span: Span) -> {integer_type}:\n"
         "    return identity(span, "
         + ("1267650600228229401496703205376" if integer_type == "int" else "7") + ")\n",
     }
@@ -89,7 +94,10 @@ class Triple:
         assert "@py_obj_call" not in body
     if integer_type == "int":
         assert info["box_int_abi"] is True
-        assert "@py_int_from_cstr" in _body(caller, "user_pcc_backend_consumer_literal")
+        # The arbitrary-precision literal is a static int object.
+        literal = _body(caller, "user_pcc_backend_consumer_literal")
+        assert "@.pyint.obj." in literal
+        assert "@py_int_from_cstr" not in literal
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -188,11 +196,11 @@ main()
         [str(consumer), str(tmp_path / "records.py")], str(executable),
         entry_module="pcc.backend.consumer",
         module_names=["pcc.backend.consumer", "pcc.backend.records"],
-        backend="self", libpython_mode="off", ir_scaffold_mode="on",
+        backend="self", ir_scaffold_mode="on",
         recursive_stdlib=False, target_triple=host_target_triple(),
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         ran = subprocess.run(
             [str(executable)], text=True, capture_output=True, timeout=30,
             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
@@ -202,3 +210,205 @@ main()
         assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
         assert ran.stdout == f"VALUECLASS_ARGUMENT_ABI_OK\n{backend}\n"
         assert ran.stderr == ""
+
+
+
+CONDITIONAL_PREFIX = '''import pcc
+
+@pcc.valueclass
+class CompilerInt2:
+    first: int
+    second: int
+'''
+
+
+def _initializer(expression, extra=""):
+    return CONDITIONAL_PREFIX + extra + '''
+class Fragments:
+    def new_fragment(self) -> CompilerInt2:
+        return CompilerInt2(7, 9)
+    def close(self):
+        pass
+class Emission:
+    def __init__(self, fragments: Fragments, optimize: bool):
+        self.fragments: Fragments = fragments
+        try:
+            self.module_span: CompilerInt2 = ''' + expression + '''
+        except Exception:
+            self.close()
+            raise
+    def close(self):
+        self.fragments.close()
+'''
+
+
+@pytest.mark.parametrize("expression", [
+    "self.fragments.new_fragment() if optimize else CompilerInt2(-1, 0)",
+    "CompilerInt2(-1, 0) if optimize else self.fragments.new_fragment()",
+    "self.fragments.new_fragment() if True else CompilerInt2(-1, 0)",
+    "CompilerInt2(-1, 0) if False else self.fragments.new_fragment()",
+    "(self.fragments.new_fragment() if optimize else CompilerInt2(3, 4)) if optimize else CompilerInt2(-1, 0)",
+])
+def test_original_initializer_shape_calls_the_native_method_branch(expression):
+    # The method branch is a direct call of the native method, which returns
+    # the payload; no branch is a boxed value that the join must project, and
+    # the one collector takes no lease.
+    body = _function(_emit(_initializer(expression)), "user_binding_Emission___init__")
+    assert "strict.nolib.stub" not in body
+    assert re.search(r"\bcall [^\n]*@user_binding_Fragments_new_fragment\(", body)
+    assert not re.search(r"\bcall [^\n]*@py_obj_(?:load_method|call\w*)\(", body)
+    assert "@py_valuebox_get_field(" not in body
+    assert not re.search(r"\bcall [^\n]*@pcc_gc_\w*lease_(?:acquire|release)\(", body)
+
+
+@pytest.mark.parametrize("expression", [
+    "CompilerInt2(1, 2) if optimize else CompilerInt2(3, 4)",
+    "(CompilerInt2(1, 2) if optimize else CompilerInt2(3, 4)) if optimize else CompilerInt2(5, 6)",
+])
+def test_inline_scalar_branches_are_not_boxed_for_the_join(expression):
+    body = _function(_emit(_initializer(expression)), "user_binding_Emission___init__")
+    # The final object attribute store may box once; the branch join must not
+    # round-trip an already-native aggregate through object field projection.
+    assert "@py_valuebox_get_field(" not in body
+    assert "phi {i64, i64}" in body or "phi { i64, i64 }" in body
+
+
+CONDITIONAL_PROGRAM = CONDITIONAL_PREFIX + '''
+import gc
+
+events = []
+class Fragments:
+    def new_fragment(self) -> CompilerInt2:
+        events.append('produce')
+        return CompilerInt2(7, 9)
+    def close(self):
+        events.append('close')
+class Emission:
+    def __init__(self, fragments: Fragments, optimize: bool):
+        self.fragments: Fragments = fragments
+        try:
+            self.module_span: CompilerInt2 = self.fragments.new_fragment() if optimize else CompilerInt2(-1, 0)
+            # CPython models the explicit value projection's checked boundary.
+            if not isinstance(self.module_span, CompilerInt2):
+                raise TypeError('wrong boxed valueclass')
+        except Exception:
+            self.close()
+            raise
+    def close(self):
+        self.fragments.close()
+class Broken(Fragments):
+    def new_fragment(self) -> CompilerInt2:
+        events.append('fail')
+        raise ValueError('producer failed')
+    def close(self):
+        events.append('close')
+@pcc.valueclass
+class Other:
+    first: int
+    second: int
+class Wrong(Fragments):
+    def new_fragment(self):
+        events.append('wrong')
+        return Other(1, 2)
+class WrongScalar(Fragments):
+    def new_fragment(self):
+        events.append('scalar')
+        return 7
+@pcc.valueclass
+class Managed:
+    values: list[int]
+    flag: int
+class ManagedSource:
+    def make(self) -> Managed:
+        events.append('managed')
+        return Managed([11], 13)
+class ManagedHolder:
+    def __init__(self, source: ManagedSource, choose: bool):
+        self.value: Managed = source.make() if choose else Managed([17], 19)
+def main():
+    first = Emission(Fragments(), True)
+    second = Emission(Fragments(), False)
+    assert first.module_span.first == 7
+    assert first.module_span.second == 9
+    assert second.module_span.first == -1
+    assert second.module_span.second == 0
+    assert events == ['produce']
+    try:
+        Emission(Broken(), True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('producer exception lost')
+    assert events == ['produce', 'fail', 'close']
+    Emission(Broken(), False)
+    assert events == ['produce', 'fail', 'close']
+    try:
+        Emission(Wrong(), True)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError('different valueclass accepted')
+    try:
+        Emission(WrongScalar(), True)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError('non-valueclass accepted')
+    assert events == ['produce', 'fail', 'close', 'wrong', 'close', 'scalar', 'close']
+    managed = ManagedHolder(ManagedSource(), True)
+    fallback = ManagedHolder(ManagedSource(), False)
+    gc.collect()
+    assert managed.value.values == [11]
+    assert fallback.value.values == [17]
+    assert events == ['produce', 'fail', 'close', 'wrong', 'close', 'scalar', 'close', 'managed']
+    print('CONDITIONAL_PROJECTION_OK')
+main()
+'''
+
+
+def test_scalar_and_managed_original_shapes_lower_without_foreign_fallback():
+    text = _emit(CONDITIONAL_PROGRAM)
+    assert "strict.nolib.stub" not in text
+
+
+@pytest.mark.parametrize("branch_kind", ["different", "unknown", "raw"])
+def test_nonmatching_branch_preserves_original_expression_route(branch_kind):
+    from types import SimpleNamespace
+    from pcc.frontends.python.codegen.control_flow_lowering import (
+        _emit_scalar_valueclass_conditional_branch,
+    )
+
+    target = SimpleNamespace(name="CompilerInt2")
+    other = SimpleNamespace(name="Other" if branch_kind == "different" else branch_kind)
+    branch = SimpleNamespace(ty=other)
+    calls = []
+    class Host:
+        def _is_valueclass_payload_type(self, ty):
+            return ty.name in ("CompilerInt2", "Other")
+        def _emit_expr(self, value):
+            calls.append(value)
+            return "original"
+        def _emit_valueclass_payload_expr(self, value, ty):
+            raise AssertionError("incompatible branch entered target constructor")
+    assert _emit_scalar_valueclass_conditional_branch(Host(), branch, target) == "original"
+    assert calls == [branch]
+
+
+@pytest.mark.integration
+class TestConditionalProjectionNative:
+    @pytest.fixture(autouse=True)
+    def _explicit_inputs_before_compiler(self, explicit_owned_runtime, monkeypatch):
+        # Establish explicit inputs before pytest resolves either compiler.
+        # This prerequisite applies only to this integration class.
+        monkeypatch.setenv("PCC_TEST_COMPILER_STRICT", "1")
+
+    @pytest.mark.parametrize("python_program_compiler", ["pcc0", "pcc1"], indirect=True)
+    def test_conditional_projection_branch_selection_and_errors_on_five_collectors(
+        self, tmp_path, python_program_compiler, explicit_owned_runtime, capfd, request,
+    ):
+        assert_owned_program(
+            CONDITIONAL_PROGRAM, "CONDITIONAL_PROJECTION_OK\n", tmp_path,
+            python_program_compiler,
+            request.node.callspec.params["python_program_compiler"],
+            explicit_owned_runtime, capfd,
+        )

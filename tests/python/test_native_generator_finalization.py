@@ -3,10 +3,16 @@ import os
 import subprocess
 import sys
 
-from pcc.frontends.python.pipeline import compile_python
+import pytest
 
 
-def test_generator_finalization_under_every_gc(tmp_path, pcc_runtime_archive):
+@pytest.mark.parametrize("inline_frames", ("0", "1"))
+def test_generator_finalization_under_every_gc(
+    tmp_path, monkeypatch, pcc_runtime_archive, inline_frames,
+):
+    from pcc.frontends.python.pipeline import compile_python
+
+    monkeypatch.setenv("PCC_INLINE_GENERATOR_FRAMES", inline_frames)
     source = tmp_path / "gen_finalize.py"
     source.write_text('''import gc
 events = []
@@ -53,6 +59,9 @@ def main():
     try:
         discard_with_error(original)
     except KeyError as found:
+        # Count-free collectors finalize at a collection boundary. Keep the
+        # original exception handler active while exercising that cleanup.
+        gc.collect()
         print(found is original)
     print(events)
     make_cycle(False)
@@ -74,9 +83,9 @@ main()
                               text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "gen_finalize"
-    compile_python(str(source), str(binary), backend="self", libpython_mode="off",
+    compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in range(5):
+    for gc in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
         assert result.returncode == 0, f"GC{gc}: {result.stderr}; {result.stdout}"

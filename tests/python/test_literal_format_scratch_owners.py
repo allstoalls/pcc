@@ -24,7 +24,6 @@ def _emit_counted(count, distinct=False):
     source = 'def probe(' + parameters + '):\n    ' + repr(template) + '.format(' + parameters + ')\n    return 0\n'
     module = infer_module(parse_and_lift(source, 'scratch.py', 'scratch'))
     codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     roots, cleanup_sizes = [], []
     new_root = codegen._new_slot_call_root

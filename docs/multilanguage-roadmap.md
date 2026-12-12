@@ -1,0 +1,256 @@
+# Multi-language architecture and acceptance roadmap
+
+This is the maintained implementation plan, not a claim of implemented features.
+Start with [current status](multilanguage-status.md), then inspect current source.
+The project remains PCC; unrelated repositories are outside this work.
+
+## Outcome and priority
+
+1. The C++, Rust, Java and Go frontends and their required shared infrastructure are the current highest implementation priority. C++17 remains general; NumPy is one consumer, not its specification.
+2. Second priority: build and import unmodified NumPy 2.4.4 with the owned PCC toolchain. Close the pure-C extension chain first on Linux; macOS arm64 remains required. User-reported Mac results are external evidence; separately authorized cloud macOS CI is a distinct source-labeled lane. Do not access or run on the user's Mac.
+3. Develop Go, Java and Rust frontends in parallel toward the same conformance and real-project standard as C. Initial subsets are milestones, not completion.
+4. Common infrastructure and correctness work must support these outcomes. Do not replace language implementation with unrelated cleanup or benchmark tuning.
+
+All four language mainlines compile source through owned parsing/Sema to PCC IR. Each owns parsing, name lookup, typing and language-specific semantics under `pcc/frontends/`. All reuse public IR, the self backend and owned object/link/archive/sign machinery. External compilers are explicitly labeled development oracles, never fallback implementations.
+
+## Convergence contracts
+
+Sharing an IR is necessary but insufficient. Agree and test these boundaries before introducing language-specific runtimes:
+
+- **Code generation:** frontend output has an explicit target triple, data layout, value representation and calling convention. Existing backend ownership checks apply. No external compiler or LLVM in the final pcc1 chain.
+- **Interop:** use C ABI entrypoints with explicit scalar/aggregate layouts and ownership. GC references cross through rooted handles, not untracked moving addresses. First test different frontends in one owned-linked process; then add shared-object, GC and exception boundaries. A scalar link test does not qualify the latter.
+- **Memory:** one owned allocator and shared GC/root machinery. Rust-owned ordinary allocations are not tracing-GC objects. Language-specific object layouts remain valid; do not impose a universal object header that breaks Itanium layout or Java/Go dispatch semantics.
+- **GC metadata:** compiled frames need exact roots and aggregate pointer maps. State when roots become visible and when values are initialized/retired. Moving, concurrent and finalization behavior require actual collector-specific tests, not merely five launches.
+- **Scheduling:** use shared blocking/wakeup mechanisms. Define OS/platform threads separately from logical virtual threads. Carrier-local state is not automatically virtual-thread-local. Explicitly specify errno, TLS, exception state, callbacks, pinning and suspension boundaries.
+- **Exceptions:** shared unwind-table decoding and frame walking, with language-specific personalities and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
+- **Generics:** reuse instantiation identity, memoization, work queues and cycle handling where correct. C++ overload/SFINAE, Rust traits and Go constraints retain their own rules.
+- **Tests:** reuse project materialization, source/manifest integrity, compile/link/run ownership and exact-output checks. Unsupported source is a capability failure, never a semantic pass just because a reference accepts it.
+
+A frontend needing a missing shared capability must state the required contract and tests before creating an alternative allocator, scheduler, handle table or unwinder.
+
+## Language tracks and exit criteria
+
+### C++17
+
+Complete domains rather than rewriting source tokens: namespaces/name lookup; nominal classes and access; constructors/destructors and lifetimes; references/value categories; operators and overload resolution; class/function templates, partial specialization, SFINAE and packs; lambdas; RTTI and exceptions.
+
+Preserve Itanium object layout, mangling, virtual dispatch and RTTI. Implement owned table-driven unwinding and backend CFI/.eh_frame/compact-unwind support. External unwind libraries can be interoperability references, not final dependencies.
+
+The standard library is PCC-owned: template headers shipped by PCC, non-template runtime operations implemented in pcc-Python over shared intrinsics. Do not substitute system or self-built libc++/libstdc++ as the final owned implementation. Their tests may be licensed acceptance inputs.
+
+Order: type_traits/utility/limits/new; string/vector/array/smart pointers/algorithms; associative containers/functional; iostream; threads/atomics/chrono; locale/regex/filesystem. `format` is C++20 work, excluded from C++17 completion.
+
+Conformance: GCC g++ execution tests, LLVM C++ SingleSource, standard-library tests and YARPGen differential programs. Projects, unmodified with own tests: TinyXML2/pugixml/Ninja; Snappy/LevelDB/yaml-cpp/googletest; fmt/nlohmann-json/Eigen; DuckDB. Compile-only compiler diagnostics are a separate layer, not executable project qualification.
+
+### Go
+
+Owned frontend and package graph; preserve Go constants, evaluation order, interfaces, maps, channel/select, defer/panic/recover and goroutine semantics. Use shared scheduling/GC mechanisms with Go-specific runtime contracts. Runtime-coupled packages require owned implementations; compile other standard packages from their original licensed Go sources.
+
+Accept against official go/test, standard-package tests and a pinned project ladder. An integer package-main program does not establish strings/fmt, a standard library or goroutines. Do not replace panic with abort to make an upstream test compile.
+
+### Java
+
+Compile Java **source** through an owned parser, name/type analysis and direct lowering to public PCC IR. Libraries are built from verified sources; inspect source archives and licenses rather than assuming every artifact has a usable sources JAR. Do not introduce JVM bytecode, javac or another compiler's IR as a required production stage.
+
+The existing class-file/JAR reader and static-bytecode AOT work is frozen historical compatibility, excluded from source-language acceptance and not the implementation mainline. Do not extend that track. Reuse its verified integer wrap, shift and narrowing semantics in source-independent IR emission helpers; do not force Java source through a JVM operand-stack representation.
+
+Implement source classes, objects, strings and arrays, then the runtime contracts they require: class initialization, monitors, platform/virtual thread distinctions, configured reflection and native interfaces. Runtime-bound Object/Class/Thread/String internals and native operations are owned pcc-Python implementations over the shared allocator/GC/scheduler. Other class-library functionality must come from suitable original sources or independent implementations. OpenJDK behavior/specifications may be studied, but GPL implementation code is not translated into PCC.
+
+Accept with source-level conformance inputs, relevant licensed tests and unmodified real applications with their own tests. Bytecode-reader tests or one method selected from a library do not qualify Java source compilation or that library. No source availability gap may silently select an external-bytecode fallback.
+
+### Rust
+
+Preserve Rust lexical rules, scopes, typing, moves, references, traits, macro_rules, monomorphization and a suitable typed intermediate form. Without borrow checking, an experimental gate cannot claim to be a safe primary Rust compiler; require independently rustc-checked input and disclose missing proof.
+
+Compile original core/alloc and later std with owned intrinsics/lang items and platform operations. Add owned procedural-macro compilation/execution later. Do not label a no_std integer function as core/alloc support.
+
+Rust-owned Box/Vec/Rc memory uses ordinary allocation and language Drop rules. GC interop needs rooted handles, scoped borrows, pinning for exposed raw pointers, write barriers, native/managed thread transitions and explicit finalizer/Drop behavior. Document cross-runtime cycles; test all five collectors and multithreading.
+
+Use rustc run-pass/UI subsets and unmodified crate projects. Keep arithmetic profile and panic strategy explicit. Research such as Flow Typing can suggest analysis invariants and counterexamples; it is not a replacement for Rust semantics or borrow checking.
+
+## Command-line entry: plan (the user, 2026-11-30: "Plan CLI support first")
+
+Goal: `pcc FILE -o OUT` (and `python -m pcc`, `pcc1`, with one command
+semantics) compiles one C++, Go, Rust or Java source file that has its
+language's program entry and prints, and OUT runs. The README gets a
+"Compile <language>" example only after that language's CLI test passes on
+the named platform.
+
+Where things stand (local Mac, host pcc0, 2026-11-30, `ad2c61db7`):
+- C++: the CLI already dispatches `.cc/.cpp/.cxx/.c++` (`_native_source_language`
+  in `pcc/driver/cli_bootstrap.py`); a `main` that calls a declared
+  `extern "C" int puts(const char *)` compiles, links and prints. `<cstdio>`
+  stops at the owned preprocessor's `#error owned C++ va_list currently
+  requires the Linux x86_64 ABI`.
+- Rust, Java and Go: the CLI does not know `.rs`, `.java` or `.go`; such a
+  file is parsed as C and fails with a C syntax error. The frontends are
+  library entries only (`compile_rust`, `compile_go_packages`,
+  `compile_source`); native tests compile a scalar function and call it
+  from an assembled observer `main` that writes its 8-byte result.
+- Output: Go's checker admits the `print`/`println` builtins; Rust's
+  `println!` expands (`pcc/frontends/rust/print_macros.py`) to std's
+  `_print` with no owned I/O behind it; Java has no `System.out` and its
+  `compile_source` export is a static method, not `main(String[])` startup.
+
+Milestones, in order; each is one unit with focused tests, an executed
+program and a labeled reference comparison, host pcc0 and native pcc1
+recorded separately, and a ledger entry:
+1. Dispatch. Host and native CLIs recognize `.rs`, `.java` and `.go` and
+   route them to their frontend; until a language's entry exists, the CLI
+   fails with an explicit diagnostic that names the language and its
+   missing entry (never a C parse error). One test per extension, run
+   through `pcc`, `python -m pcc` and `pcc1`.
+   Done for the boundary (Claude, 2026-11-30, local Mac, host pcc0):
+   `pcc/driver/cli_language_entry.py`, called by `cli_core` before the
+   Python and C routes, so `pcc`, `python -m pcc` and `pcc1` share it;
+   `tests/python/test_cli_language_entry.py` runs the host CLI and
+   `python -m pcc`; its pcc1 lane needs `PCC1` (unrun until a Stage1 of this
+   source). Ledger rows `rust.cli.program-entry`, `go.cli.program-entry`
+   and `java.cli.program-entry` are `missing`.
+2. C++ `<cstdio>` on arm64 Darwin and Linux aarch64: the owned C++
+   `va_list` for those ABIs (AAPCS64; Darwin's char-pointer va_list), so a
+   `printf` hello world compiles on the Mac; then the README's
+   "Compile C++" example.
+   arm64 Darwin done (Claude, 2026-11-30, local Mac, host pcc0): Apple's
+   va_list is the platform's `char *` cursor (`__pcc_va_list.h`), checked
+   by `pcc/frontends/cpp/varargs.py` and lowered by the existing C va owner;
+   `tests/cpp/test_cpp_darwin_varargs.py` runs the 14 `<cstdarg>` originals
+   and a `<cstdio>` printf program through the CLI, each printing its
+   expected output. A clang++ reference is unrun on this Mac (its SDK has
+   no libc++ headers); pcc1 lowering waits for the next Stage1. Linux
+   aarch64 (AAPCS64's record va_list) remains.
+3. Go `package main`: process startup that runs package initialization and
+   calls `main.main`, exit status 0, and the `print`/`println` builtins
+   lowered to an owned write to stderr (Go's builtin destination) for
+   integers, bools and strings; `fmt.Println` follows the pinned `fmt`
+   closure (interfaces, slices, `defer`), not this milestone.
+   Done on the host (Claude, 2026-11-30, local Mac, host pcc0): `pcc
+   FILE.go -o OUT` compiles package main through
+   `pcc/driver/cli_go_program.py` and links it with pcc's own linker
+   (arm64 Darwin Mach-O; x86_64 Linux static ELF). On Apple arm64,
+   print/println and terminal panics use libSystem (`write`,
+   `pthread_sigmask`, `sigpending`, `sigwait`, `_exit`) with the Linux
+   helper's SIGPIPE contract, since macOS has no stable system-call ABI;
+   dynamic signed-shift panics stay Linux-only. Six programs match go1.23.6
+   (exit status, stdout, stderr; the first line of a panic). Native pcc1
+   does not contain the Go frontend yet and reports it; bringing a frontend
+   into pcc1 is its own unit (today's pcc1 also stubs the C++ parser:
+   `no-libpython function unavailable: pcc.frontends.cpp.parser.parse`).
+4. Rust `fn main()`: a crate-root entry wrapper and exit status, and an
+   owned `_print` provider for the expanded format plan of integer, bool
+   and `&str` Display captures (stdout, then `eprintln!` to stderr), under
+   the existing owned admission (no rustc).
+   Done on the host (Claude, 2026-11-30, local Mac, host pcc0): `pcc
+   FILE.rs -o OUT` compiles a crate root with `fn main()` through
+   `pcc/driver/cli_rust_program.py`; println!/eprintln! lower through
+   `pcc/frontends/rust/std_output.py` (integers up to 64 bits, bool, &str;
+   libSystem on Apple arm64, raw system calls on Linux; a failed write exits
+   101 without std's panic text). Six programs match rustc 1.92.0 (exit
+   status, stdout, stderr). Not yet: other Display types, format
+   specifications, panics with std's message, `u64::MAX`-style associated
+   constants, and native pcc1 (the Rust frontend is not in its closure).
+5. Java `public static void main(String[] args)`: startup with an empty
+   managed `String[]`, class initialization in JLS 12.4 order, and an owned
+   minimal `System.out.println` for `int`, `long`, `boolean` and `String`
+   on the shared managed runtime.
+   Done on the host (Claude, 2026-11-30, local Mac, host pcc0; the user
+   chose the compiler-owned entry over compiling OpenJDK's System and
+   PrintStream first, by answering "continue"): `pcc FILE.java -o OUT`
+   through `pcc/driver/cli_java_program.py`. The parser admits main's
+   `String[] args` (also `String args[]`, `String...`) as an unmodeled
+   startup array that main may not use; `System.out.print/println` on the
+   implicit java.lang.System (never a source class, import, field or local
+   named System) prints int, long, short, byte, boolean and String literals
+   through `pcc/frontends/platform_output.py` (shared with Rust); the
+   startup ignores SIGPIPE as the JVM does. Four programs match Temurin
+   21.0.13.1+2. Not yet: String values, char and floating output, using
+   args, other PrintStream members, and native pcc1.
+6. README: one "Compile <language>" section per language that passed its
+   CLI test, naming the platforms it ran on.
+   Done (Claude, 2026-11-30): README "Compile C++, Go, Rust and Java", each
+   example run exactly as written on macOS arm64 and printing 42; the
+   README names that platform and pcc1's missing frontends.
+
+pcc1 carries all four (the user, 2026-11-30: "pcc1 也要支持 4 语言"): each
+language's frontend enters pcc1's static closure through `cli_core` when its
+entry lands, like the C and C++ frontends today (C++ is 73 Stage1 modules).
+That grows Stage1: Rust, Go and Java are about 34k source lines, at about 65
+IR lines per source line about 2.2M IR lines, about 6% of today's 35.5M
+(an estimate, not a measurement), growing with each frontend. Step 1 alone
+adds one module of about 5k IR lines.
+
+## Immediate source dependencies
+
+The current published/candidate boundary and exact tests live in the fixed
+[status page](multilanguage-status.md), not in dated plans. Continue actual
+frontend code independently of legacy cleanup; only heavy gates and shared
+runtime/backend publication are serialized.
+
+- C++: pointer/implicit-this members are published; dot-receiver calls and
+  construction/destruction remain open. Close the original TinyXML2 header/class
+  frontier and continue generic lookup, lifetime and template semantics.
+  External G++ running TinyXML2 is not a PCC project pass.
+- Rust: bounded inherent impl methods now join the published move correction
+  and generic functions. Prioritize references, arrays, for loops and broader
+  generics, extending impl coverage without implying complete methods or traits.
+  Do not claim a complete borrow checker from these bounded checks.
+- Java: class/initializer semantic models and raw static-source comparisons are
+  published; actual allocated-object/member execution remains open. Keep model,
+  typecheck and native-instance evidence distinct.
+- Go: value methods, expression switch and fixed-array range are published;
+  continue remaining source control flow, method/type and managed-value forms. The unchanged original math/bits closure
+  still needs error/panic/linkname support. Its table component
+  alone is not the complete package or upstream tests.
+- Common raw storage: the first experimental batch is published, but production
+  integration requires the user's Mac arm64 validation under all five GC modes
+  and multithreading. That validation is not established here. Next local work
+  is managed-allocation/GC design for Go slices/strings and Java objects/arrays;
+  these managed capabilities are not implemented. Production archive integration,
+  EH and concurrency remain open. Further shared runtime/backend batches,
+  including CFI/C-API, still wait for the user's Mac QPS assessment.
+
+## NumPy chain
+
+First execute a small real C extension using native pcc1: executable C-API exports; extension symbols bound to the host; public loading through the owned mapper; package build/link wiring; load, call and release under all five GC modes. The process must have one runtime/heap/GC, without cc or host Python in the target chain.
+
+Then close Python subclassing of C extension types, generation scripts run by PCC, PCC execution of the supplied Meson, Cython and a per-option compiler support inventory. Start with bundled lapack_lite/allow-noblas, no external BLAS/Accelerate. Mixed experiments compiling C++ with an external oracle may expose runtime gaps but never count as owned builds.
+
+Final gate: build extensions and package from unmodified NumPy 2.4.4; native import and core tests agree with CPython plus official NumPy under five collectors without crashes/leaks. Missing capabilities fail explicitly; no package-name special cases.
+
+## Shared optimization track
+
+First audit existing escape/scalar-replacement, ownership/RC and thread-escape analyses. Independently implement generic improvements with semantics preserved. Unknown calls and dynamic loading are conservative; AOT does not automatically imply complete program knowledge.
+
+Identity, weak references, finalizers, resurrection, GC introspection, exceptions and suspension enter the effect/escape model. Prove RC removal and storage reuse across all relevant exits. Logical-thread-private is not carrier-private. Sampling percentages do not establish call counts or predicted end-to-end speedups.
+
+Later directions: local allocation buffers/generations, request arenas, checked owned/borrowed annotations in pcc-Python and Rust hot libraries. Do not turn these into package-specific shortcuts or assume a single collector's behavior applies to all five.
+
+## Source and license discipline
+
+Pin upstream repository, commit, path, file hash and actual license/notice for every adapted input. GraalVM is an architectural reference, not a blanket source license. Graal compiler/SubstrateVM/Espresso implementations are not ported into PCC; use papers/specifications for independent implementations. Audit GraalPy per file: UPL Java files and CPython-derived C files can differ. Retain notices for permitted adaptations. Do not copy Truffle AST-specialization/JIT structure into an AOT compiler merely because it exists upstream.
+
+## Specification inventory and feature acceptance
+
+The published feature/conformance checker and four language maps are the first
+partial inventory, not full-spec coverage or a complete official test suite.
+Every new feature needs specification-chapter-linked unit tests, at least one
+actually run program and an actual same-original-source reference comparison,
+then a ledger update. Use only supported, explicitly_unimplemented or missing;
+map each unimplemented diagnostic code to a feature. Missing tools stay visibly
+unrun, and host pcc0/native pcc1 evidence stays separate. Verified baseline
+exports are local only; their files are not published.
+
+Future fast-subset versus nightly CI selection is a separate implementation
+step, not a workflow change made here. Until that fast CI exists, the current
+whole-affected-language local pre-push gate remains in force.
+
+## Validation and release discipline
+
+- Root publisher alone updates master; integrate fresh complete remote tree and exact path preimages/modes. Never overwrite peers, force-push, rewrite history or create empty progress commits.
+- Save independently reviewable real code/test batches promptly with a subject, blank line and accurate body. Before every future push, finish the complete affected-language tests on the final candidate, with ordinary, integration and reference results separate. Focused checks alone are insufficient; known failures, unavailable prerequisites and unfinished work stay visible. Retain `[skip ci]`; do not change CI/workflows or perform old C/legacy-CI cleanup in this task.
+- Shared runtime/backend/codegen batches are serialized: after the root publisher publishes the selected validated batch, wait for the user's relayed Mac QPS assessment before stacking another shared batch. Independent frontend work, including frontend-specific IR lowering, and tests continue. Preserve candidates; do not revert correct behavior for a score.
+- Preserve the original 90-second/1-GiB language-gate limits, default six-worker pytest execution and thread/five-GC requirements. Only complete bounded whole-language enumeration may use `-x --maxfail=0` to retain all failure outcomes; other pytest invocations remain fail-fast with `-x`. Use actual shared performance locks; no fake lock-held claims or retries that conceal resource failures.
+- Include focused tests for every changed contract and finish whole affected-language validation before push. The latest work split leaves legacy CI/bootstrap/whole-project cleanup to the maintainer; do not let it displace frontend implementation. Preserve earlier full-group results and failures honestly. Shared runtime/backend/linker/GC changes are handed to the maintainer for platform validation. Separate host checks, AST/IR, cross objects, native execution and full bootstrap.
+- Missing prerequisites are not selected under the existing collection policy, not pytest.skip or simulated success. Genuine unsupported semantics remain visible failures. Existing failures need fixes or explicit issue tracking.
+- macOS arm64 is required, as are Linux x86-64/arm64 results. Access to and execution on the user's Mac are forbidden. Existing user-reported Mac results are external; separately authorized cloud macOS arm64 CI remains a distinct source-labeled lane, currently unrun here. This does not revoke its existing authorization or permit workflow changes, which remain maintainer-owned. Cloud Linux or Darwin cross-object results cannot substitute for Mac execution or qualify a later source snapshot.
+- Keep raw logs, receipts, recovery materials and credentials outside Git. These pages contain source-oriented status and reproducible commands, not machine-specific recovery inventories.

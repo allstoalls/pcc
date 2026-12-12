@@ -14,7 +14,6 @@ from pcc.frontends.python.type_infer import infer_module
 def _emit(source, tmp_path):
     module = infer_module(parse_and_lift(source, 'tuple_base.py', 'tuple_base'))
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    generator._strict_no_libpython = True
     text = str(generator.generate())
     (tmp_path / 'tuple_base.ll').write_text(text)
     assert not re.search(r'call[^\n]*@py_cpy_', text)
@@ -82,8 +81,6 @@ def test_existing_string_base_keeps_its_provider(tmp_path):
 
 
 @pytest.mark.parametrize('binding', [
-    'tuple = 1',
-    'tuple = object',
     'def tuple():\n    return object',
     'from builtins import list as tuple',
 ])
@@ -92,6 +89,22 @@ def test_rebound_tuple_name_is_an_explicit_boundary(tmp_path, binding):
 
     with pytest.raises(ClassLoweringError, match="base 'tuple' is rebound"):
         _emit(binding + '\nclass Child(tuple):\n    pass\n', tmp_path)
+
+
+@pytest.mark.parametrize('binding', ['tuple = 1', 'tuple = object'])
+def test_module_value_named_tuple_is_read_when_the_class_statement_runs(tmp_path, binding):
+    # A module value binding: the class statement reads the module's binding
+    # when it runs (``object``, or an int base that raises TypeError, as in
+    # CPython). The builtin tuple is read only while the binding is unbound.
+    text = _emit(binding + '\nclass Child(tuple):\n    pass\n', tmp_path)
+    main = re.search(r'^define i32 @main\([^\n]*\{\n(.*?)^\}', text, re.M | re.S)
+    assert main is not None
+    lookup = re.search(r'@py_module_attr_get(?:_site\(ptr [^,]+, |\()ptr [^,]+, ptr [^)]*\.name\.dynamic\.attr', main[1])
+    assert lookup is not None, main[1]
+    assert '@py_class_new_runtime_layout(' in main[1]
+    # The builtin is the unbound-binding fallback, after the lookup.
+    fallback = main[1].find('@py_builtin_type_for_tag(i64 7)')
+    assert fallback == -1 or fallback > lookup.start()
 
 
 def test_imported_class_named_tuple_keeps_its_registered_base(tmp_path):
@@ -106,7 +119,6 @@ def test_imported_class_named_tuple_keeps_its_registered_base(tmp_path):
     module = next(module for module in modules if module.name == 'entry')
     typed = infer_module(module, external_exports={key: value for key, value in exports.items() if key != 'entry'})
     generator = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
-    generator._strict_no_libpython = True
     generator._native_module_exports = exports
     text = str(generator.generate())
     (tmp_path / 'entry.ll').write_text(text)
@@ -126,7 +138,7 @@ def test_tuple_structseq_reaches_owned_object(tmp_path, monkeypatch):
     source.write_text('class Record(tuple):\n    __slots__ = ()\n    __pcc_struct_sequence__ = True\ndef main():\n    print("entered")\nmain()\n')
     output = tmp_path / 'tuple_base.ll'
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend='self', libpython_mode='off', ir_scaffold_mode='on',
+                   backend='self', ir_scaffold_mode='on',
                    target_triple='x86_64-unknown-linux-gnu')
     text = output.read_text()
     _assert_physical_tuple_base(text, 'Record')

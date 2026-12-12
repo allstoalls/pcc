@@ -257,8 +257,11 @@ def test_owned_format_and_sleep_wrappers_preserve_abi_protocol():
     assert ns['sleep'](0) is None
     with pytest.raises(ValueError, match='^sleep length must be non-negative$'):
         ns['sleep'](-1)
-    with pytest.raises(NotImplementedError, match='explicit-tuple formatting'):
-        ns['strftime']('%Y', tuple(range(9)))
+    # Argument errors come before any formatter call, as CPython's do.
+    with pytest.raises(TypeError, match=r'^strftime\(\) takes at most 2 arguments \(3 given\)$'):
+        ns['strftime']('%Y', (), ())
+    with pytest.raises(TypeError, match=r'^strftime\(\) argument 1 must be str, not int$'):
+        ns['strftime'](5)
     assert calls == [('format', 'owned-clock'), ('sleep', 0), ('sleep', -1)]
 
 
@@ -280,7 +283,6 @@ def test_owned_time_provider_context_emits_owned_calls_without_recursion(tmp_pat
     module = infer_module(modules[0], external_exports=external, derived_class_map=derived)
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
     generator._target_triple = target
-    generator._strict_no_libpython = True
     generator._prefer_native_callable_values = True
     generator._skip_program_main = True
     generator._sibling_module_inits = names
@@ -296,7 +298,7 @@ def test_owned_time_provider_context_emits_owned_calls_without_recursion(tmp_pat
                          text, re.M | re.S).group()
         assert re.search(r'call ptr[^\n]*@py_time_' + name + r'\(', body)
         assert not re.search(r'call[^\n]*@py_obj_call_slots\(', body)
-        assert not re.search(r'call[^\n]*@py_module_attr_get\(', body)
+        assert not re.search(r'call[^\n]*@py_module_attr_get(?:_site)?\(', body)
         if name in ('time', 'monotonic', 'perf_counter'):
             finish = re.search(r'^err.finish:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
             assert 'ret double 0x0000000000000000' in finish
@@ -331,7 +333,6 @@ def test_owned_nanosecond_consumers_use_real_compiled_time_bindings(tmp_path, ta
     module = infer_module(modules[0], external_exports=external, derived_class_map=derived)
     generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode='on')
     generator._target_triple = target
-    generator._strict_no_libpython = True
     generator._prefer_native_callable_values = True
     generator._skip_program_main = True
     generator._sibling_module_inits = names
@@ -344,7 +345,7 @@ def test_owned_nanosecond_consumers_use_real_compiled_time_bindings(tmp_path, ta
     for name in ('direct', 'imported', 'callbacks'):
         body = re.search(r'^define [^\n]*@user_ns_consumer_' + name + r'\([^\n]*\n.*?^}',
                          text, re.M | re.S).group()
-        assert re.search(r'call[^\n]*@py_(?:obj_getattr|module_attr_get)\(', body)
+        assert re.search(r'call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(', body)
         if name != 'callbacks':
             assert len(re.findall(r'call[^\n]*@py_obj_call_slots\(', body)) == 3
         # A standalone builtin shortcut would miss the provider's namespace.
@@ -361,9 +362,9 @@ def test_native_owned_time_provider_callbacks(
     source = ROOT / 'tests/fixtures/owned_time_provider_callbacks.py'
     output = tmp_path / 'owned_time_provider_callbacks'
     python_program_compiler(str(source), str(output), backend='self',
-                            libpython_mode='off', ir_scaffold_mode='on',
+                            ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)
@@ -387,5 +388,5 @@ def test_owned_time_provider_preserves_plain_cpython_calls():
     assert owned_time.sleep(0) is None
     with pytest.raises(ValueError, match='^sleep length must be non-negative$'):
         owned_time.sleep(-1)
-    with pytest.raises(NotImplementedError, match='explicit-tuple formatting'):
-        owned_time.strftime('%Y', tuple(range(9)))
+    stamp = (2000, 1, 2, 3, 4, 5, 6, 2, 0)
+    assert owned_time.strftime('%Y-%m-%d %H:%M', stamp) == time.strftime('%Y-%m-%d %H:%M', stamp)

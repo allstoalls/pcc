@@ -51,12 +51,6 @@ PY_GC_BARRIER_DISPATCHER = (
     / "py"
     / "freestanding_gc_barrier_dispatcher.py"
 )
-PY_GC_GENERATIONAL_SCHEDULER = (
-    REPO_ROOT
-    / "pcc" / "runtime"
-    / "py"
-    / "freestanding_gc_generational_scheduler.py"
-)
 PY_GC_GENERATIONAL_PROMOTION = (
     REPO_ROOT
     / "pcc" / "runtime"
@@ -69,20 +63,8 @@ PY_GC_OBJECT_SLOTS = (
     / "py"
     / "freestanding_gc_object_slots.py"
 )
-PY_GC_RELOCATION_SELECTOR = (
-    REPO_ROOT
-    / "pcc" / "runtime"
-    / "py"
-    / "freestanding_gc_relocation_selector.py"
-)
 PY_GC_STATE = (
     REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_gc_state.py"
-)
-PY_GC_COMMON_MARK_CYCLE = (
-    REPO_ROOT
-    / "pcc" / "runtime"
-    / "py"
-    / "freestanding_gc_common_mark_cycle.py"
 )
 PY_GC_INCREMENTAL_CONCURRENT_SCHEDULER = (
     REPO_ROOT
@@ -195,7 +177,6 @@ __all__ = [
     "RUNTIME_SIGNATURES",
     "cached_pcc_python_runtime",
     "cached_threaded_pcc_python_runtime",
-    "cached_threaded_pcc_python_runtime",
     "REPO_ROOT",
     "RUNTIME_HEADER",
     "RUNTIME_DIR",
@@ -207,12 +188,9 @@ __all__ = [
     "PY_OBJ_GC_PORT",
     "PY_GC_BACKEND_PORT",
     "PY_GC_BARRIER_DISPATCHER",
-    "PY_GC_GENERATIONAL_SCHEDULER",
     "PY_GC_GENERATIONAL_PROMOTION",
     "PY_GC_OBJECT_SLOTS",
-    "PY_GC_RELOCATION_SELECTOR",
     "PY_GC_STATE",
-    "PY_GC_COMMON_MARK_CYCLE",
     "PY_GC_INCREMENTAL_CONCURRENT_SCHEDULER",
     "CORE_HELPERS",
     "CONTROL_FLOW_LOWERING",
@@ -222,20 +200,4 @@ __all__ = [
     "_runtime_variant",
     "_compile_runtime_probe",
     "THREADING_SURFACE",
-    "ALL_GC_KINDS",
-    "TRACER_RACE_GC_KINDS",
 ]
-
-ALL_GC_KINDS = (
-    "PCC_GC_KIND_REFCOUNT_CYCLE",
-    "PCC_GC_KIND_INCREMENTAL_TRICOLOR",
-    "PCC_GC_KIND_CONCURRENT_MARK_SWEEP",
-    "PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR",
-    "PCC_GC_KIND_COLORED_RELOCATING",
-)
-
-TRACER_RACE_GC_KINDS = tuple(
-    kind
-    for kind in ALL_GC_KINDS
-    if kind != "PCC_GC_KIND_COLORED_RELOCATING"
-)

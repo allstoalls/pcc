@@ -75,7 +75,6 @@ int main(void) {
 
 def _no_host_delegation_env() -> dict:
     env = os.environ.copy()
-    env.pop("LC_ALL", None)
     # Any attempt to hand the C input to a host driver has to fail: these two
     # are the only routes ``cli_bootstrap._run_c_cli`` has out of the process.
     env["PCC_HOST_PCC"] = str(REPO / "build" / "does-not-exist-host-pcc")
@@ -83,16 +82,12 @@ def _no_host_delegation_env() -> dict:
     return env
 
 
-@pytest.fixture(scope="module")
-def cc_reference(tmp_path_factory) -> str:
+def _cc_reference(src: Path) -> str:
     """What the program prints when built by the system C compiler."""
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     if cc is None:
         pytest.fail("no system C compiler found to act as the oracle")
-    work = tmp_path_factory.mktemp("cc_oracle")
-    src = work / "program.c"
-    src.write_text(_PROGRAM, encoding="utf-8")
-    exe = work / "program.cc.out"
+    exe = src.with_suffix(".cc.out")
     build = subprocess.run(
         [cc, str(src), "-o", str(exe)],
         capture_output=True,
@@ -106,21 +101,19 @@ def cc_reference(tmp_path_factory) -> str:
     return run.stdout
 
 
-def test_pcc1_compiles_and_links_c_without_a_host_pcc(tmp_path, cc_reference):
+def _pcc1_output(src: Path) -> str:
     assert PCC1 is not None, (
         "no pcc1 binary found; the session provisions one with "
         "scripts/bootstrap.py --stage 1"
     )
-    src = tmp_path / "program.c"
-    src.write_text(_PROGRAM, encoding="utf-8")
-    exe = tmp_path / "program.pcc1.out"
+    exe = src.with_suffix(".pcc1.out")
     build = subprocess.run(
         [str(PCC1), str(src), "-o", str(exe)],
         capture_output=True,
         text=True,
         timeout=900,
         env=_no_host_delegation_env(),
-        cwd=str(tmp_path),
+        cwd=str(src.parent),
     )
     assert build.returncode == 0, (
         "pcc1 failed to compile C:\n" + build.stdout + build.stderr
@@ -132,8 +125,41 @@ def test_pcc1_compiles_and_links_c_without_a_host_pcc(tmp_path, cc_reference):
     run = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=120, check=True
     )
-    assert run.stdout == cc_reference
-    assert run.stdout.splitlines() == ["42", "12", "v0=20", "v1=22", "v2=42"]
+    return run.stdout
+
+
+def test_pcc1_compiles_and_links_c_without_a_host_pcc(tmp_path):
+    src = tmp_path / "program.c"
+    src.write_text(_PROGRAM, encoding="utf-8")
+    output = _pcc1_output(src)
+    assert output == _cc_reference(src)
+    assert output.splitlines() == ["42", "12", "v0=20", "v1=22", "v2=42"]
+
+
+def test_pcc1_generated_header_line_control_and_pragma(tmp_path):
+    # C17 6.10.4 and 6.10.9. Generated headers can reset just the line
+    # number after naming the template, then restore a saved macro.
+    (tmp_path / "generated.h").write_text(r'''#line 1 "/build/template.h.src"
+_Pragma("push_macro(\"VALUE\")")
+#undef VALUE
+#define VALUE 9
+#line 20
+static void report(void) { printf("%s:%d %d\n", __FILE__, __LINE__, VALUE); }
+_Pragma("pop_macro(\"VALUE\")")
+''', encoding="utf-8")
+    src = tmp_path / "generated.c"
+    src.write_text(r'''#include <stdio.h>
+#define VALUE 7
+#include "generated.h"
+int main(void) {
+    report();
+    printf("%d\n", VALUE);
+    return 0;
+}
+''', encoding="utf-8")
+    output = _pcc1_output(src)
+    assert output == _cc_reference(src)
+    assert output.splitlines() == ["/build/template.h.src:20 9", "7"]
 
 
 def test_pcc1_reports_a_c_syntax_error_instead_of_delegating(tmp_path):

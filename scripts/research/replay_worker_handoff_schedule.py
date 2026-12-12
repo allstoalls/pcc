@@ -10,6 +10,8 @@ NOT reconstructed: the result cannot establish a production speedup.
 import argparse
 from collections import Counter
 import heapq
+import hashlib
+import sys
 import json
 import math
 from pathlib import Path
@@ -222,6 +224,101 @@ def compare(model):
             "model_delta_s": rows[0]["model_wall_s"] - rows[1]["model_wall_s"]}
 
 
+def observed_timeline(raw, receipt):
+    """Receipt-bound observed event intervals; not causal policy replay."""
+    # Reuse the existing dedicated controller gate unchanged; import only in
+    # this explicit offline mode, not the legacy frozen research model.
+    root = Path(__file__).resolve().parents[2]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from scripts.ci_worker_size_prior_gate import admission_metrics
+    try:
+        evidence = receipt["admission_evidence"]
+        source = receipt["source"]
+        metrics = receipt["metrics"]
+        if (receipt["status"] != "PASS" or receipt["phase"] != "stage1"
+                or receipt["returncode"] != 0 or source["clean_commit"] is not True
+                or not re.fullmatch(r"[0-9a-f]{40}", source["commit"])
+                or not re.fullmatch(r"[0-9a-f]{64}", source["source_sha256"])
+                or not raw or not raw.endswith(b"\n") or b"\r" in raw
+                or len(raw) != evidence["size_bytes"]
+                or hashlib.sha256(raw).hexdigest() != evidence["sha256"]):
+            raise ValueError("receipt/log identity mismatch")
+        text = raw.decode("utf-8")
+        observed = admission_metrics(text, metrics["compile_wall_s"], dedicated=True)
+        if observed != metrics or observed["open_attempts"] or (
+                observed["completed_modules"] != observed["planned_modules"]):
+            raise ValueError("receipt metrics mismatch or incomplete work")
+        if int(text.splitlines()[0].rsplit(" owner_pid=", 1)[1].split()[0]) != evidence["owner_pid"]:
+            raise ValueError("receipt owner mismatch")
+    except (AssertionError, KeyError, TypeError, IndexError, UnicodeError) as exc:
+        raise ValueError("invalid dedicated admission evidence") from exc
+
+    active, attempts = {}, []
+    for line in text.splitlines():
+        row = dict(_FIELD.findall(line))
+        if int(row["mapping_offset"]):
+            # Canonical validation already checked page identity and order.
+            continue
+        phase = row["phase"].strip("'")
+        if phase not in ("indexed-frontend", "indexed-backend"):
+            continue
+        indices = json.loads(row["indices"])
+        if len(indices) != 1:
+            raise ValueError("only singleton indexed tasks supported")
+        key = phase, int(row["task"]), int(row["pid"])
+        event, stamp = row["event"], float(row["monotonic_s"])
+        reservation = int(row["reservation_bytes"])
+        if event in ("start", "calibrate"):
+            active[key] = {"phase": phase, "task": key[1], "pid":key[2],
+                           "source_index":indices[0], "start_s":stamp,
+                           "launch_reservation_bytes":reservation,
+                           "available_bytes":int(row["available_bytes"]),
+                           "exclusive_start_s":stamp if event == "calibrate" else None}
+        elif event == "exclusive":
+            active[key]["exclusive_start_s"] = stamp
+        elif event in ("retire", "cancel", "failed", "unverified-retire"):
+            attempt = active.pop(key)
+            attempt.update(end_s=stamp, terminal_event=event,
+                           terminal_reservation_bytes=reservation,
+                           observed_peak_bytes=int(row["peak_bytes"]))
+            attempts.append(attempt)
+    if active or not attempts:
+        raise ValueError("no complete indexed attempt timeline")
+    attempts.sort(key=lambda r:(r["start_s"], r["task"], r["pid"]))
+    events = Counter()
+    exclusive = []
+    for a in attempts:
+        events[a["start_s"]] += 1
+        events[a["end_s"]] -= 1
+        if a["exclusive_start_s"] is not None:
+            exclusive.append((a["exclusive_start_s"],a["end_s"]))
+    occupancy = Counter()
+    last = min(events)
+    n = 0
+    for stamp, delta in sorted(events.items()):
+        occupancy[n] += stamp-last
+        n += delta
+        last = stamp
+    end = -1.
+    exclusive_s = 0.
+    for start, stop in sorted(exclusive):
+        exclusive_s += max(0., stop-max(start,end))
+        end=max(end,stop)
+    return {
+        "source_commit":source["commit"], "source_sha256":source["source_sha256"],
+        "admission_log_sha256":evidence["sha256"], "indexed_span_s":max(events)-min(events),
+        "occupancy_s":{n:t for n,t in sorted(occupancy.items()) if t},
+        "cancelled_attempts":sum(a["terminal_event"]=="cancel" for a in attempts),
+        "exclusive_s":exclusive_s, "attempts":attempts,
+        "causal_replay_ready":False,
+        "missing_telemetry":["launch_poll_seal_cleanup_spans","live_reservation_growth",
+                             "synchronized_worker_rss","ready_decision_state",
+                             "counterfactual_contention_and_retry_decisions"],
+        "scope":"Observed event intervals; launch/terminal reservations are not a live RSS history.",
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -230,13 +327,21 @@ def main(argv=None):
     parser.add_argument("--log-member", default="worker-prior-gate/stage1.log")
     parser.add_argument("--width", type=int, default=3)
     parser.add_argument("--slots", type=int, default=3)
+    parser.add_argument("--observed-timeline", action="store_true",
+                        help="strict receipt-bound timeline, not causal replay")
     args = parser.parse_args(argv)
+    if args.observed_timeline and not args.artifact:
+        parser.error("--observed-timeline requires --artifact")
     result = {"warning": "Frozen-work model only; not observed or predicted CI speedup."}
     if args.fixture:
         result["fixture"] = compare(json.loads(args.fixture.read_text()))
     else:
         with zipfile.ZipFile(args.artifact) as archive:
             report = json.loads(archive.read("worker-prior-gate/stage1.json"))
+            if args.observed_timeline:
+                raw = archive.read("worker-prior-gate/stage1.admission.log")
+                print(json.dumps(observed_timeline(raw, report), indent=2, sort_keys=True))
+                return
             log = archive.read(args.log_member).decode("utf-8")
         result["measured_source_commit"] = report["source"]["commit"]
         result["measured_compile_wall_s"] = report["metrics"]["compile_wall_s"]

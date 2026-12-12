@@ -21,8 +21,9 @@ def test_list_iterator_releases_owners_on_success_and_error(
     }
     source = tmp_path / "list_owners.py"
     source.write_text('''import gc
-from pcc.extern import extern, c_int64
+from pcc.extern import extern, c_int64, c_void
 heap = extern("pcc_os_heap_in_use_bytes", (), c_int64)
+drain_node_pool = extern("pcc_gc_tracked_node_pool_drain", (), c_void)
 destroyed = 0
 source_destroyed = 0
 class Item:
@@ -69,21 +70,28 @@ class Source:
         source_destroyed += 1
 def exercise(count):
     BODY
+# A collection that runs while the items are alive gives each a tracked
+# node; when they die the collector keeps up to 4096 such nodes for reuse.
+# That pool fills once, in whichever round the first such collection lands,
+# so drain it before reading the heap: only memory list() kept may remain.
+def settled_heap():
+    gc.collect()
+    drain_node_pool()
+    return heap()
 def main():
     exercise(2000)
-    gc.collect()
+    before = settled_heap()
     assert destroyed == 2000
-    before = heap()
     exercise(2000)
-    gc.collect()
+    after = settled_heap()
     assert destroyed == 4000
-    print(destroyed, heap() - before)
+    print(destroyed, after - before)
 main()
 '''.replace("BODY", bodies[shape]))
     binary = tmp_path / "list_owners"
-    python_program_compiler(str(source), str(binary), backend="self", libpython_mode="off",
+    python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in range(5):
+    for backend in (0,):
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)

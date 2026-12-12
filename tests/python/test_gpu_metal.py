@@ -1,6 +1,11 @@
-import pytest
+"""Annotated Metal kernels and separately labeled offline toolchain references."""
+
+import hashlib
+import os
 import subprocess
 import sys
+
+import pytest
 
 from pcc.kernel_ir.entry import (
     GpuKernelError,
@@ -32,9 +37,6 @@ kernel void pcc_empty(
 
 PCC_GPU_VECTOR_ADD = """\
 from pcc import gpu
-
-pytestmark = pytest.mark.pcc_gate(probe="metal")
-
 
 @gpu.kernel
 def add(a: gpu.ptr_f32, b: gpu.ptr_f32, out: gpu.ptr_f32, n: gpu.u32):
@@ -85,19 +87,11 @@ def test_find_metal_compiler_returns_path_or_none():
     assert metal is None or metal.endswith("metal")
 
 
-def _require_usable_metal_toolchain(tmp_path):
-    if find_metal_compiler() is None:
-        pytest.fail("Metal compiler unavailable")
-    try:
-        compile_metal_source_to_air(
-            MINIMAL_METAL_KERNEL,
-            tmp_path / "metal_toolchain_probe.air",
-        )
-    except (MetalToolchainUnavailable, MetalCompileError) as exc:
-        pytest.fail(f"Metal compiler unavailable: {exc}")
-
-
+@pytest.mark.pcc_gate(probe="metal")
 def test_compile_minimal_metal_kernel_when_toolchain_available(tmp_path):
+    # Offline external-toolchain reference, not the owned route. The "metal"
+    # gate deselects it where `xcrun --find metal` fails, for example when
+    # xcode-select names the Command Line Tools, which carry no Metal compiler.
     out = tmp_path / "pcc_empty.air"
 
     try:
@@ -118,9 +112,11 @@ def test_gpu_kernel_source_stripping_removes_device_only_surface():
     assert "@gpu.kernel" not in stripped
     assert "from pcc import gpu" not in stripped
     assert "def main" in stripped
-    assert "from pcc.extern import extern, c_int64" in stripped
-    assert "gpu.run_add_f32_demo()" not in stripped
-    assert "__pcc_gpu_run_add_f32_demo()" in stripped
+    # Extraction only removes device definitions. Launch rewriting is a
+    # separate step in prepare_gpu_kernels_for_source.
+    assert "pcc.extern" not in stripped
+    assert "gpu.run_add_f32_demo()" in stripped
+    assert "_pcc_gpu_run_add_f32_demo()" not in stripped
 
 
 def test_gpu_kernel_vector_add_imports_to_kernel_ir_before_metal():
@@ -133,21 +129,43 @@ def test_gpu_kernel_vector_add_imports_to_kernel_ir_before_metal():
 
     assert data["module"] == "add_gpu_kernel_ir"
     assert data["funcs"][0]["name"] == "add"
-    assert [param["kind"] for param in data["funcs"][0]["params"]] == [
-        "buffer",
-        "buffer",
-        "buffer",
-        "scalar",
+    # The launch supplies the thread count, whose guard runs exactly ``count``
+    # threads, the status word that reports an exception, and each indexed
+    # buffer's element count.
+    assert [
+        (param["kind"], param["name"]) for param in data["funcs"][0]["params"]
+    ] == [
+        ("buffer", "a"),
+        ("buffer", "b"),
+        ("buffer", "out"),
+        ("scalar", "n"),
+        ("scalar", "pcc_count"),
+        ("buffer", "pcc_status"),
+        ("scalar", "pcc_len_a"),
+        ("scalar", "pcc_len_b"),
+        ("scalar", "pcc_len_out"),
     ]
     assert [op["op"] for op in data["funcs"][0]["body"]] == [
-        "parallel",
-        "elementwise_add",
+        "launch_guard",
+        "fault_scope",
+        "scalar_assign",
+        "if_begin",
+        "indexed_store",
+        "if_end",
     ]
 
     metal_source = lower_function_to_metal(kernel)
     assert "pcc route: Kernel IR -> TIRx -> Metal" in metal_source
     assert "kernel void add" in metal_source
-    assert "out[i] = (a[i] + b[i]);" in metal_source
+    assert (
+        "const auto pcc_value = pcc_rt::add_f32("
+        "a[pcc_rt::item((long)(i), pcc_len_a, 23u, pcc_fault)], "
+        "b[pcc_rt::item((long)(i), pcc_len_b, 39u, pcc_fault)]);"
+    ) in metal_source
+    assert "const auto pcc_index = pcc_rt::item((long)(i), pcc_len_out, 56u, pcc_fault);" in (
+        metal_source
+    )
+    assert "out[pcc_index] = pcc_value;" in metal_source
 
 
 def test_gpu_kernel_structured_subset_has_no_direct_ast_to_metal_route():
@@ -159,6 +177,8 @@ def test_gpu_kernel_structured_subset_has_no_direct_ast_to_metal_route():
     ops = kernel_ir.to_dict()["funcs"][0]["body"]
 
     assert [op["op"] for op in ops] == [
+        "launch_guard",
+        "fault_scope",
         "scalar_assign",
         "if_begin",
         "scalar_assign",
@@ -169,15 +189,18 @@ def test_gpu_kernel_structured_subset_has_no_direct_ast_to_metal_route():
         "if_end",
         "if_end",
     ]
-    assert ops[0]["attrs"]["expr"] == {"kind": "thread_id_x"}
-    assert ops[2]["attrs"]["dtype"] == "f32"
+    assert ops[2]["attrs"]["expr"] == {"kind": "thread_id_x"}
+    assert ops[4]["attrs"]["dtype"] == "f32"
 
     metal_source = lower_function_to_metal(kernel)
     assert "pcc route: Kernel IR -> TIRx -> Metal" in metal_source
     assert "uint i = gid;" in metal_source
-    assert "float value = ((a[i] * alpha) + b[i]);" in metal_source
-    assert "out[i] = value;" in metal_source
-    assert "out[i] = (b[i] - alpha);" in metal_source
+    assert (
+        "float value = pcc_rt::add_f32(pcc_rt::mul_f32(a[pcc_rt::item((long)(i), pcc_len_a, "
+    ) in metal_source
+    assert "alpha), b[pcc_rt::item((long)(i), pcc_len_b, " in metal_source
+    assert "out[pcc_index] = pcc_value;" in metal_source
+    assert "pcc_rt::sub_f32(b[pcc_rt::item((long)(i), pcc_len_b, " in metal_source
 
 
 def test_gpu_kernel_unsupported_syntax_fails_closed_without_metal_fallback():
@@ -186,8 +209,8 @@ def test_gpu_kernel_unsupported_syntax_fails_closed_without_metal_fallback():
     module = ast.parse(
         "@gpu.kernel\n"
         "def bad(out: gpu.ptr_f32, n: gpu.u32):\n"
-        "    for i in range(n):\n"
-        "        out[i] = 0.0\n"
+        "    with n:\n"
+        "        out[0] = 0.0\n"
     )
     kernel = module.body[0]
     assert isinstance(kernel, ast.FunctionDef)
@@ -195,36 +218,35 @@ def test_gpu_kernel_unsupported_syntax_fails_closed_without_metal_fallback():
         lower_function_to_metal(kernel)
 
 
-def test_prepare_gpu_kernel_generates_metal_sidecar_artifacts(tmp_path):
-    try:
-        host_source, artifacts = prepare_gpu_kernels_for_source(
-            PCC_GPU_VECTOR_ADD,
-            "kernel_host.py",
-            backend="metal",
-            artifact_dir=tmp_path / "gpu",
-            metallib_path=tmp_path / "kernel_host.metallib",
-        )
-    except (MetalToolchainUnavailable, MetalCompileError) as exc:
-        pytest.fail(f"Metal compiler unavailable: {exc}")
+def test_prepare_gpu_kernel_embeds_source_and_keeps_inspectable_metal(tmp_path):
+    host_source, artifacts = prepare_gpu_kernels_for_source(
+        PCC_GPU_VECTOR_ADD_LAUNCH,
+        "kernel_host.py",
+        backend="metal",
+        artifact_dir=tmp_path / "gpu",
+    )
 
     assert "def main" in host_source
+    assert "gpu.run_add_f32_demo()" not in host_source
+    assert "_pcc_gpu_run_add_f32_demo()" in host_source
+    assert "pcc_metal_device_launch_packet" in host_source
     assert len(artifacts) == 1
     artifact = artifacts[0]
     assert artifact.name == "add"
-    assert artifact.metal_path.is_file()
-    assert artifact.air_path.is_file()
-    assert artifact.metallib_path.is_file()
     metal_text = artifact.metal_path.read_text(encoding="utf-8")
+    assert metal_text == artifact.launch.source
+    assert artifact.source_sha256 == hashlib.sha256(metal_text.encode()).hexdigest()
     assert "kernel void add" in metal_text
     assert "thread_position_in_grid" in metal_text
-    assert "out[i] = (a[i] + b[i]);" in metal_text
+    assert "out[pcc_index] = pcc_value;" in metal_text
+    assert sorted(path.name for path in (tmp_path / "gpu").iterdir()) == ["add.metal"]
+    assert not list(tmp_path.glob("*.metallib"))
 
 
-def test_pcc_emit_llvm_with_gpu_kernel_generates_metallib(tmp_path):
-    _require_usable_metal_toolchain(tmp_path)
+def test_pcc_emit_llvm_with_gpu_kernel_embeds_source_without_metal_toolchain(tmp_path):
     src = tmp_path / "kernel_host.py"
     ll = tmp_path / "kernel_host.ll"
-    src.write_text(PCC_GPU_VECTOR_ADD, encoding="utf-8")
+    src.write_text(PCC_GPU_VECTOR_ADD_LAUNCH, encoding="utf-8")
 
     result = subprocess.run(
         [
@@ -243,94 +265,81 @@ def test_pcc_emit_llvm_with_gpu_kernel_generates_metallib(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert ll.is_file()
-    assert (tmp_path / "kernel_host.ll.metallib").is_file()
+    assert "pcc_metal_device_launch_packet" in ll.read_text(encoding="utf-8")
     assert (tmp_path / "kernel_host.ll.gpu" / "add.metal").is_file()
+    assert not list(tmp_path.rglob("*.metallib"))
+    assert not list(tmp_path.rglob("*.air"))
+    assert not list(tmp_path.rglob("*.o"))
 
 
-def test_pcc_metal_gpu_kernel_binary_launches_embedded_metallib(tmp_path):
-    _require_usable_metal_toolchain(tmp_path)
+@pytest.mark.pcc_gate(
+    unavailable=None if sys.platform == "darwin" and os.uname().machine == "arm64"
+    else "needs Darwin arm64 Metal"
+)
+def test_pcc_metal_gpu_kernel_binary_launches_embedded_source(
+    tmp_path, pcc_runtime_archive,
+):
     src = tmp_path / "kernel_host.py"
     exe = tmp_path / "kernel_host"
     src.write_text(PCC_GPU_VECTOR_ADD_LAUNCH, encoding="utf-8")
 
     compile_result = subprocess.run(
         [
-            "uv",
-            "run",
-            "pcc",
-            "--gpu-backend=metal",
-            str(src),
-            "-o",
-            str(exe),
+            "uv", "run", "pcc", "--gpu-backend=metal",
+            str(src), "-o", str(exe),
         ],
-        text=True,
-        capture_output=True,
-        timeout=180,
+        text=True, capture_output=True, timeout=90,
+        env=dict(os.environ, PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive)),
     )
 
     assert compile_result.returncode == 0, compile_result.stderr
     assert exe.is_file()
-    sidecar = tmp_path / "kernel_host.metallib"
-    assert sidecar.is_file()
-    assert (tmp_path / "kernel_host.gpu" / "pcc_metal_runtime.o").is_file()
-    sidecar.rename(tmp_path / "kernel_host.hidden.metallib")
+    sidecars = tmp_path / "kernel_host.gpu"
+    assert (sidecars / "add.metal").is_file()
+    assert (sidecars / "metal_device.o").is_file()
+    assert not list(tmp_path.rglob("*.metallib"))
+    assert not list(tmp_path.rglob("*.air"))
+    sidecars.rename(tmp_path / "kernel_host.hidden.gpu")
 
     run_result = subprocess.run(
-        [str(exe)],
-        text=True,
-        capture_output=True,
-        timeout=60,
+        [str(exe)], text=True, capture_output=True, timeout=30,
     )
     combined = run_result.stdout + run_result.stderr
-    if "pcc metal: no Metal device available" in combined:
-        pytest.fail("Metal runtime device unavailable")
-
     assert run_result.returncode == 0, combined
-    assert "OK Metal add kernel via embedded metallib" in combined
-    assert combined.strip().endswith("0")
+    assert combined.strip() == "OK Metal add kernel via owned device runtime\n0"
 
 
-def test_pcc_metal_gpu_kernel_launches_with_self_backend(tmp_path):
-    if sys.platform != "darwin":
-        pytest.fail("self backend Metal launch is currently Darwin-only")
-    _require_usable_metal_toolchain(tmp_path)
+@pytest.mark.pcc_gate(
+    unavailable=None if sys.platform == "darwin" and os.uname().machine == "arm64"
+    else "needs Darwin arm64 Metal"
+)
+def test_pcc_metal_gpu_kernel_launches_with_self_backend(
+    tmp_path, pcc_runtime_archive,
+):
     src = tmp_path / "kernel_host.py"
     exe = tmp_path / "kernel_host_self"
     src.write_text(PCC_GPU_VECTOR_ADD_LAUNCH, encoding="utf-8")
 
     compile_result = subprocess.run(
         [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--gpu-backend=metal",
-            str(src),
-            "-o",
-            str(exe),
+            "uv", "run", "pcc", "--backend", "self", "--gpu-backend=metal",
+            str(src), "-o", str(exe),
         ],
-        text=True,
-        capture_output=True,
-        timeout=240,
+        text=True, capture_output=True, timeout=90,
+        env=dict(os.environ, PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive)),
     )
 
     assert compile_result.returncode == 0, compile_result.stderr
     assert exe.is_file()
-    sidecar = tmp_path / "kernel_host_self.metallib"
-    assert sidecar.is_file()
-    sidecar.rename(tmp_path / "kernel_host_self.hidden.metallib")
+    sidecars = tmp_path / "kernel_host_self.gpu"
+    assert (sidecars / "metal_device.o").is_file()
+    assert not list(tmp_path.rglob("*.metallib"))
+    assert not list(tmp_path.rglob("*.air"))
+    sidecars.rename(tmp_path / "kernel_host_self.hidden.gpu")
 
     run_result = subprocess.run(
-        [str(exe)],
-        text=True,
-        capture_output=True,
-        timeout=60,
+        [str(exe)], text=True, capture_output=True, timeout=30,
     )
     combined = run_result.stdout + run_result.stderr
-    if "pcc metal: no Metal device available" in combined:
-        pytest.fail("Metal runtime device unavailable")
-
     assert run_result.returncode == 0, combined
-    assert "OK Metal add kernel via embedded metallib" in combined
-    assert combined.strip().endswith("0")
+    assert combined.strip() == "OK Metal add kernel via owned device runtime\n0"

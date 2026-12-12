@@ -264,7 +264,7 @@ def _compile_typedemo_extension(tmp_path: Path) -> Path:
     # static PyTypeObject is registered via PyType_Ready, exposed on the module,
     # and instantiated through tp_new=PyType_GenericNew. This is the reduced
     # numpy type-registration pattern; it must import + instantiate under strict
-    # no-libpython (--python-libpython=off --backend self).
+    # no-libpython (--backend self).
     return _compile_extension(
         tmp_path,
         "typedemo",
@@ -616,7 +616,7 @@ def _compile_managed_dealloc_extension(tmp_path: Path) -> Path:
         "typedef struct { PyObject_HEAD long value; } DemoObj;\n"
         "static long dealloc_hits = 0;\n"
         "static void managed_dealloc(PyObject *self) { (void)self; dealloc_hits += 1; }\n"
-        "static void plain_dealloc(PyObject *self) { (void)self; dealloc_hits += 100; }\n"
+        "static void plain_dealloc(PyObject *self) { dealloc_hits += 100; PyObject_Del(self); }\n"
         "static PyTypeObject ManagedType = {\n"
         "    PyVarObject_HEAD_INIT(NULL, 0)\n"
         '    .tp_name = "mdemo.Managed", .tp_basicsize = sizeof(DemoObj),\n'
@@ -1262,7 +1262,7 @@ def _compile_type_number_slot_extension(tmp_path: Path) -> Path:
         "    else if (op == Py_NE) result = a != b;\n"
         "    else if (op == Py_GT) result = a > b;\n"
         "    else if (op == Py_GE) result = a >= b;\n"
-        "    return number_from_long(result);\n"
+        "    return PyBool_FromLong(result);\n"
         "}\n"
         "\n"
         "static PyNumberMethods NumberMethods = {\n"
@@ -1600,7 +1600,8 @@ def _compile_unicode_writer_extension(tmp_path: Path) -> Path:
         "    }\n"
         "    PyUnicodeWriter *stable = PyUnicodeWriter_Create(0);\n"
         '    if (stable != NULL && PyUnicodeWriter_WriteUTF8(stable, "ok", 2) == 0\n'
-        '        && PyUnicodeWriter_WriteUTF8(stable, "\\xff", 1) == -1) {\n'
+        '        && PyUnicodeWriter_WriteUTF8(stable, "\\xff", 1) == -1\n'
+        "        && PyErr_ExceptionMatches(PyExc_UnicodeDecodeError)) {\n"
         "        PyErr_Clear();\n"
         "        PyObject *text = PyUnicodeWriter_Finish(stable);\n"
         "        const char *raw = PyUnicode_AsUTF8(text);\n"
@@ -1664,6 +1665,11 @@ def _compile_decode_heaptype_extension(tmp_path: Path) -> Path:
         '    if (PyUnicode_DecodeUTF8("\\xff", 1, NULL) == NULL\n'
         "        && PyErr_ExceptionMatches(PyExc_UnicodeDecodeError)) {\n"
         "        score += 4;\n"
+        "        PyErr_Clear();\n"
+        "    }\n"
+        '    if (PyUnicode_Decode("a\\xff", 2, "ascii", NULL) == NULL\n'
+        "        && PyErr_ExceptionMatches(PyExc_UnicodeDecodeError)) {\n"
+        "        score += 16;\n"
         "        PyErr_Clear();\n"
         "    }\n"
         "    PyObject *dict = PyDict_New();\n"
@@ -1840,7 +1846,9 @@ def _compile_builtin_module_graph_extension(tmp_path: Path) -> Path:
 def _compile_batch22_extension(tmp_path: Path) -> Path:
     # Behavioral regression for batch 22 host symbols (PyLong_FromUnicodeObject,
     # PyFloat_FromString, PyLong_AsLongLongAndOverflow, PySlice_AdjustIndices) —
-    # introduced by numpy's now-compiling C++ umath layer. check()==15.
+    # introduced by numpy's now-compiling C++ umath layer. PyFloat_FromString
+    # parses as float(str): whitespace, PEP 515 underscores, correctly rounded
+    # digits, inf, and ValueError for bad text. check()==255.
     return _compile_extension(
         tmp_path,
         "b22demo",
@@ -1853,6 +1861,17 @@ def _compile_batch22_extension(tmp_path: Path) -> Path:
         "    if (li != NULL && PyLong_AsLong(li) == 42) r += 1;\n"
         '    PyObject *fl = PyFloat_FromString(PyUnicode_FromString("3.5"));\n'
         "    if (fl != NULL && PyFloat_AsDouble(fl) == 3.5) r += 2;\n"
+        '    PyObject *spaced = PyFloat_FromString(PyUnicode_FromString(" 1_000.25\\n"));\n'
+        "    if (spaced != NULL && PyFloat_AsDouble(spaced) == 1000.25) r += 16;\n"
+        '    PyObject *rounded = PyFloat_FromString(PyUnicode_FromString("0.3"));\n'
+        "    if (rounded != NULL && PyFloat_AsDouble(rounded) == 0.3) r += 32;\n"
+        '    PyObject *inf = PyFloat_FromString(PyUnicode_FromString("-inf"));\n'
+        "    if (inf != NULL && PyFloat_AsDouble(inf) < -1e308) r += 64;\n"
+        '    if (PyFloat_FromString(PyUnicode_FromString("1__0")) == NULL\n'
+        "        && PyErr_ExceptionMatches(PyExc_ValueError)) {\n"
+        "        r += 128;\n"
+        "        PyErr_Clear();\n"
+        "    }\n"
         "    int ov = 5;\n"
         "    long long v = PyLong_AsLongLongAndOverflow(PyLong_FromLong(7), &ov);\n"
         "    if (v == 7 && ov == 0) r += 4;\n"
@@ -2149,8930 +2168,12 @@ def _compile_numpy_capi_provider_extensions(tmp_path: Path) -> Path:
     _compile_extension(
         tmp_path,
         "pccnpcons",
-        "#define PY_SSIZE_T_CLEAN\n"
-        "#include <stdint.h>\n"
-        "#include <numpy/arrayobject.h>\n"
-        "#include <numpy/ufuncobject.h>\n"
-        "\n"
-        "static PyObject *pccnpcons_table_shape_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    if (PyArray_API == NULL || PyUFunc_API == NULL) {\n"
-        '        PyErr_SetString(PyExc_RuntimeError, "NumPy C API tables were not imported");\n'
-        "        return NULL;\n"
-        "    }\n"
-        "    long count = 0;\n"
-        "    for (int i = 0; i < 23; i++) {\n"
-        "        if (PyArray_API[i] != NULL) count++;\n"
-        "    }\n"
-        "    if (PyUFunc_API[0] != NULL) count += 100;\n"
-        "    return PyLong_FromLong(count);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_type_object_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyTypeObject *array_type = &PyArray_Type;\n"
-        "    PyTypeObject *descr_type = &PyArrayDescr_Type;\n"
-        "    long score = 0;\n"
-        "    if (array_type != NULL && descr_type != NULL && array_type != descr_type) score += 1;\n"
-        "    if (Py_TYPE((PyObject *)array_type) == &PyType_Type && Py_TYPE((PyObject *)descr_type) == &PyType_Type) score += 10;\n"
-        "    if ((PyType_GetFlags(array_type) & Py_TPFLAGS_READY) && (PyType_GetFlags(descr_type) & Py_TPFLAGS_READY)) score += 100;\n"
-        '    if (array_type->tp_name != NULL && strcmp(array_type->tp_name, "numpy.ndarray") == 0) score += 1000;\n'
-        '    if (descr_type->tp_name != NULL && strcmp(descr_type->tp_name, "numpy.dtype") == 0) score += 10000;\n'
-        "    if (PyType_IsSubtype(array_type, &PyBaseObject_Type) && PyType_IsSubtype(descr_type, &PyBaseObject_Type)) score += 100000;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    if (PyObject_TypeCheck(arr, array_type)) score += 1000000;\n"
-        "    if (Py_TYPE(arr) == array_type) score += 10000000;\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    if (descr != NULL && PyObject_TypeCheck((PyObject *)descr, descr_type)) score += 100000000;\n"
-        "    PyArray_Descr *arr_descr = PyArray_DESCR((PyArrayObject *)arr);\n"
-        "    if (arr_descr != NULL && Py_TYPE((PyObject *)arr_descr) == descr_type) score += 1000000000;\n"
-        "    Py_DECREF(arr);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_type_object_from_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *bool_type = PyArray_TypeObjectFromType(NPY_BOOL);\n"
-        "    PyObject *int_type = PyArray_TypeObjectFromType(NPY_INT);\n"
-        "    PyObject *uint_type = PyArray_TypeObjectFromType(NPY_UINT);\n"
-        "    PyObject *double_type = PyArray_TypeObjectFromType(NPY_DOUBLE);\n"
-        "    PyObject *complex_type = PyArray_TypeObjectFromType(NPY_CDOUBLE);\n"
-        "    PyObject *string_type = PyArray_TypeObjectFromType(NPY_STRING);\n"
-        "    PyObject *object_type = PyArray_TypeObjectFromType(NPY_OBJECT);\n"
-        "    long score = 0;\n"
-        "    if (bool_type == (PyObject *)&PyBool_Type) score += 1;\n"
-        "    if (int_type == (PyObject *)&PyLong_Type && uint_type == (PyObject *)&PyLong_Type) score += 10;\n"
-        "    if (double_type == (PyObject *)&PyFloat_Type) score += 100;\n"
-        "    if (complex_type == (PyObject *)&PyComplex_Type) score += 1000;\n"
-        "    if (string_type == (PyObject *)&PyBytes_Type) score += 10000;\n"
-        "    if (object_type == (PyObject *)&PyBaseObject_Type) score += 100000;\n"
-        "    PyObject *bad = PyArray_TypeObjectFromType(9999);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 1000000;\n"
-        "    Py_XDECREF(bad);\n"
-        "    PyErr_Clear();\n"
-        "    Py_XDECREF(bool_type);\n"
-        "    Py_XDECREF(int_type);\n"
-        "    Py_XDECREF(uint_type);\n"
-        "    Py_XDECREF(double_type);\n"
-        "    Py_XDECREF(complex_type);\n"
-        "    Py_XDECREF(string_type);\n"
-        "    Py_XDECREF(object_type);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_unsupported_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_VOID);\n"
-        "    if (descr != NULL) {\n"
-        '        PyErr_SetString(PyExc_RuntimeError, "PyArray_DescrFromType unexpectedly succeeded");\n'
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 1;\n"
-        "    PyErr_Clear();\n"
-        '    PyObject *result = PyUFunc_FromFuncAndData(NULL, NULL, NULL, 0, 1, 1, 0, "stub", "stub", 0);\n'
-        "    if (result != NULL) return result;\n"
-        "    if (PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 100;\n"
-        "    PyErr_Clear();\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static void pccnpcons_add_double_loop(char **args, const npy_intp *dimensions, const npy_intp *steps, void *data) {\n"
-        "    (void)data;\n"
-        "    char *lhs = args[0];\n"
-        "    char *rhs = args[1];\n"
-        "    char *out = args[2];\n"
-        "    for (npy_intp i = 0; i < dimensions[0]; i++) {\n"
-        "        *(double *)out = *(double *)lhs + *(double *)rhs;\n"
-        "        lhs += steps[0];\n"
-        "        rhs += steps[1];\n"
-        "        out += steps[2];\n"
-        "    }\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_ufunc_registration_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyUFuncGenericFunction funcs[1] = {pccnpcons_add_double_loop};\n"
-        "    void *loop_data[1] = {NULL};\n"
-        "    char types[3] = {NPY_DOUBLE, NPY_DOUBLE, NPY_DOUBLE};\n"
-        '    PyObject *ufunc = PyUFunc_FromFuncAndData(funcs, loop_data, types, 1, 2, 1, 0, "pccadd", "doc", 0);\n'
-        "    if (ufunc == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    if (!PyCapsule_CheckExact(ufunc)) score += 1;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *lhs_obj = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    PyObject *rhs_obj = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    if (lhs_obj == NULL || rhs_obj == NULL) {\n"
-        "        Py_XDECREF(lhs_obj);\n"
-        "        Py_XDECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *lhs = (double *)PyArray_DATA((PyArrayObject *)lhs_obj);\n"
-        "    double *rhs = (double *)PyArray_DATA((PyArrayObject *)rhs_obj);\n"
-        "    if (lhs != NULL && rhs != NULL) {\n"
-        "        lhs[0] = 1.5;\n"
-        "        lhs[1] = 2.5;\n"
-        "        lhs[2] = 3.5;\n"
-        "        rhs[0] = 10.0;\n"
-        "        rhs[1] = 20.0;\n"
-        "        rhs[2] = 30.0;\n"
-        "        score += 10;\n"
-        "    }\n"
-        "    PyObject *out_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, rhs_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_Check(out_obj) && PyArray_SIZE((PyArrayObject *)out_obj) == 3) score += 100;\n"
-        "    PyArray_Descr *out_descr = PyArray_DESCR((PyArrayObject *)out_obj);\n"
-        "    if (out_descr != NULL && out_descr->type_num == NPY_DOUBLE) score += 1000;\n"
-        "    double *out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 11.5 && out[1] == 22.5 && out[2] == 33.5) score += 10000;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    PyObject *scalar = PyFloat_FromDouble(7.25);\n"
-        "    if (scalar == NULL) {\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, scalar, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 8.75 && out[1] == 9.75 && out[2] == 10.75) score += 100000;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, scalar, rhs_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 17.25 && out[1] == 27.25 && out[2] == 37.25) score += 1000000;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    PyObject *scalar2 = PyFloat_FromDouble(0.75);\n"
-        "    if (scalar2 == NULL) {\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *scalar_result = PyObject_CallFunctionObjArgs(ufunc, scalar, scalar2, NULL);\n"
-        "    if (scalar_result == NULL) {\n"
-        "        Py_DECREF(scalar2);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyFloat_Check(scalar_result) && PyFloat_AsDouble(scalar_result) == 8.0 && PyErr_Occurred() == NULL) score += 10000000;\n"
-        "    Py_DECREF(scalar_result);\n"
-        "    Py_DECREF(scalar2);\n"
-        "    PyObject *int_scalar = PyLong_FromLong(4);\n"
-        "    if (int_scalar == NULL) {\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, int_scalar, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 5.5 && out[1] == 6.5 && out[2] == 7.5) score += 100000000;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    scalar_result = PyObject_CallFunctionObjArgs(ufunc, scalar, int_scalar, NULL);\n"
-        "    if (scalar_result == NULL) {\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyFloat_Check(scalar_result) && PyFloat_AsDouble(scalar_result) == 11.25 && PyErr_Occurred() == NULL) score += 1000000000;\n"
-        "    Py_DECREF(scalar_result);\n"
-        "    PyObject *int_arr_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (int_arr_obj == NULL) {\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *int_arr = (int *)PyArray_DATA((PyArrayObject *)int_arr_obj);\n"
-        "    if (int_arr != NULL) {\n"
-        "        int_arr[0] = 4;\n"
-        "        int_arr[1] = 5;\n"
-        "        int_arr[2] = 6;\n"
-        "    }\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, int_arr_obj, rhs_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 14.0 && out[1] == 25.0 && out[2] == 36.0) score += 10000000000L;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, int_arr_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 5.5 && out[1] == 7.5 && out[2] == 9.5) score += 100000000000L;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    npy_intp one_dim[1] = {1};\n"
-        "    PyObject *one_obj = PyArray_SimpleNew(1, one_dim, NPY_DOUBLE);\n"
-        "    if (one_obj == NULL) {\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *one = (double *)PyArray_DATA((PyArrayObject *)one_obj);\n"
-        "    if (one != NULL) one[0] = 100.0;\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, one_obj, rhs_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(one_obj);\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 110.0 && out[1] == 120.0 && out[2] == 130.0) score += 1000000000000L;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    out_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, one_obj, NULL);\n"
-        "    if (out_obj == NULL) {\n"
-        "        Py_DECREF(one_obj);\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = (double *)PyArray_DATA((PyArrayObject *)out_obj);\n"
-        "    if (out != NULL && out[0] == 101.5 && out[1] == 102.5 && out[2] == 103.5) score += 10000000000000L;\n"
-        "    Py_DECREF(out_obj);\n"
-        "    npy_intp two_dim[1] = {2};\n"
-        "    PyObject *two_obj = PyArray_SimpleNew(1, two_dim, NPY_DOUBLE);\n"
-        "    if (two_obj == NULL) {\n"
-        "        Py_DECREF(one_obj);\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *bad_obj = PyObject_CallFunctionObjArgs(ufunc, lhs_obj, two_obj, NULL);\n"
-        "    if (bad_obj == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 100000000000000L;\n"
-        "    } else {\n"
-        "        Py_XDECREF(bad_obj);\n"
-        "        Py_DECREF(two_obj);\n"
-        "        Py_DECREF(one_obj);\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        Py_DECREF(int_scalar);\n"
-        "        Py_DECREF(scalar);\n"
-        "        Py_DECREF(lhs_obj);\n"
-        "        Py_DECREF(rhs_obj);\n"
-        "        Py_DECREF(ufunc);\n"
-        '        PyErr_SetString(PyExc_AssertionError, "incompatible ufunc shapes should fail");\n'
-        "        return NULL;\n"
-        "    }\n"
-        "    Py_DECREF(two_obj);\n"
-        "    Py_DECREF(one_obj);\n"
-        "    Py_DECREF(int_arr_obj);\n"
-        "    Py_DECREF(int_scalar);\n"
-        "    Py_DECREF(scalar);\n"
-        "    Py_DECREF(lhs_obj);\n"
-        "    Py_DECREF(rhs_obj);\n"
-        "    Py_DECREF(ufunc);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_inferred_dtype_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *i0 = PyLong_FromLong(14);\n"
-        "    PyObject *i1 = PyLong_FromLong(15);\n"
-        "    PyObject *i2 = PyLong_FromLong(16);\n"
-        "    if (i0 == NULL || i1 == NULL || i2 == NULL) {\n"
-        "        Py_XDECREF(i0);\n"
-        "        Py_XDECREF(i1);\n"
-        "        Py_XDECREF(i2);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *int_seq = PyTuple_Pack(3, i0, i1, i2);\n"
-        "    Py_DECREF(i0);\n"
-        "    Py_DECREF(i1);\n"
-        "    Py_DECREF(i2);\n"
-        "    if (int_seq == NULL) return NULL;\n"
-        "    PyObject *int_arr_obj = PyArray_FromAny(int_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(int_seq);\n"
-        "    if (int_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *int_arr = (PyArrayObject *)int_arr_obj;\n"
-        "    npy_intp *int_dims = PyArray_DIMS(int_arr);\n"
-        "    PyArray_Descr *int_descr = PyArray_DESCR(int_arr);\n"
-        "    long *int_data = (long *)PyArray_DATA(int_arr);\n"
-        "    if (PyArray_NDIM(int_arr) == 1 && int_dims != NULL && int_dims[0] == 3) score += 1;\n"
-        "    if (int_descr != NULL && int_descr->type_num == NPY_LONG && int_descr->elsize == (int)sizeof(long)) score += 10;\n"
-        "    if (int_data != NULL && int_data[0] == 14 && int_data[2] == 16) score += 100;\n"
-        "    PyObject *int_item = int_data == NULL ? NULL : PyArray_GETITEM(int_arr, &int_data[2]);\n"
-        "    if (int_item == NULL) {\n"
-        "        Py_DECREF(int_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(int_item) == 16 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    Py_DECREF(int_item);\n"
-        "    Py_DECREF(int_arr_obj);\n"
-        "    unsigned long max_ulong = (unsigned long)-1;\n"
-        "    PyObject *u0 = PyLong_FromUnsignedLong(max_ulong);\n"
-        "    PyObject *u1 = PyLong_FromUnsignedLong(7UL);\n"
-        "    if (u0 == NULL || u1 == NULL) {\n"
-        "        Py_XDECREF(u0);\n"
-        "        Py_XDECREF(u1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *ulong_seq = PyTuple_Pack(2, u0, u1);\n"
-        "    Py_DECREF(u0);\n"
-        "    Py_DECREF(u1);\n"
-        "    if (ulong_seq == NULL) return NULL;\n"
-        "    PyObject *ulong_arr_obj = PyArray_FromAny(ulong_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(ulong_seq);\n"
-        "    if (ulong_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *ulong_arr = (PyArrayObject *)ulong_arr_obj;\n"
-        "    PyArray_Descr *ulong_descr = PyArray_DESCR(ulong_arr);\n"
-        "    unsigned long *ulong_data = (unsigned long *)PyArray_DATA(ulong_arr);\n"
-        "    if (ulong_descr != NULL && ulong_descr->type_num == NPY_ULONG && ulong_descr->elsize == (int)sizeof(unsigned long)) score += 100000000L;\n"
-        "    if (ulong_data != NULL && ulong_data[0] == max_ulong && ulong_data[1] == 7UL) score += 1000000000L;\n"
-        "    PyObject *ulong_item = ulong_data == NULL ? NULL : PyArray_GETITEM(ulong_arr, &ulong_data[0]);\n"
-        "    if (ulong_item == NULL) {\n"
-        "        Py_DECREF(ulong_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsUnsignedLong(ulong_item) == max_ulong && PyErr_Occurred() == NULL) score += 10000000000L;\n"
-        "    Py_DECREF(ulong_item);\n"
-        "    Py_DECREF(ulong_arr_obj);\n"
-        "    PyObject *n0 = PyLong_FromLong(-1);\n"
-        "    PyObject *n1 = PyLong_FromUnsignedLong(max_ulong);\n"
-        "    if (n0 == NULL || n1 == NULL) {\n"
-        "        Py_XDECREF(n0);\n"
-        "        Py_XDECREF(n1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *mixed_int_seq = PyTuple_Pack(2, n0, n1);\n"
-        "    Py_DECREF(n0);\n"
-        "    Py_DECREF(n1);\n"
-        "    if (mixed_int_seq == NULL) return NULL;\n"
-        "    PyObject *mixed_int_arr_obj = PyArray_FromAny(mixed_int_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(mixed_int_seq);\n"
-        "    if (mixed_int_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *mixed_int_arr = (PyArrayObject *)mixed_int_arr_obj;\n"
-        "    PyArray_Descr *mixed_int_descr = PyArray_DESCR(mixed_int_arr);\n"
-        "    PyObject **mixed_int_data = (PyObject **)PyArray_DATA(mixed_int_arr);\n"
-        "    if (mixed_int_descr != NULL && mixed_int_descr->type_num == NPY_OBJECT) score += 100000000000L;\n"
-        "    PyObject *mixed_neg_item = mixed_int_data == NULL ? NULL : PyArray_GETITEM(mixed_int_arr, &mixed_int_data[0]);\n"
-        "    if (mixed_neg_item == NULL) {\n"
-        "        Py_DECREF(mixed_int_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(mixed_neg_item) == -1 && PyErr_Occurred() == NULL) score += 1000000000000L;\n"
-        "    Py_DECREF(mixed_neg_item);\n"
-        "    PyObject *mixed_uint_item = mixed_int_data == NULL ? NULL : PyArray_GETITEM(mixed_int_arr, &mixed_int_data[1]);\n"
-        "    if (mixed_uint_item == NULL) {\n"
-        "        Py_DECREF(mixed_int_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsUnsignedLong(mixed_uint_item) == max_ulong && PyErr_Occurred() == NULL) score += 10000000000000L;\n"
-        "    Py_DECREF(mixed_uint_item);\n"
-        "    Py_DECREF(mixed_int_arr_obj);\n"
-        "    PyObject *z0 = PyComplex_FromDoubles(1.5, 2.5);\n"
-        "    PyObject *z1 = PyLong_FromLong(3);\n"
-        "    if (z0 == NULL || z1 == NULL) {\n"
-        "        Py_XDECREF(z0);\n"
-        "        Py_XDECREF(z1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *complex_seq = PyTuple_Pack(2, z0, z1);\n"
-        "    Py_DECREF(z0);\n"
-        "    Py_DECREF(z1);\n"
-        "    if (complex_seq == NULL) return NULL;\n"
-        "    PyObject *complex_arr_obj = PyArray_FromAny(complex_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(complex_seq);\n"
-        "    if (complex_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *complex_arr = (PyArrayObject *)complex_arr_obj;\n"
-        "    PyArray_Descr *complex_descr = PyArray_DESCR(complex_arr);\n"
-        "    Py_complex *complex_data = (Py_complex *)PyArray_DATA(complex_arr);\n"
-        "    if (complex_descr != NULL && complex_descr->type_num == NPY_CDOUBLE && complex_descr->elsize == (int)sizeof(Py_complex)) score += 100000000000000L;\n"
-        "    if (complex_data != NULL && complex_data[0].real == 1.5 && complex_data[0].imag == 2.5 && complex_data[1].real == 3.0 && complex_data[1].imag == 0.0) score += 1000000000000000L;\n"
-        "    PyObject *complex_item = complex_data == NULL ? NULL : PyArray_GETITEM(complex_arr, &complex_data[0]);\n"
-        "    if (complex_item == NULL) {\n"
-        "        Py_DECREF(complex_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyComplex_RealAsDouble(complex_item) == 1.5 && PyComplex_ImagAsDouble(complex_item) == 2.5 && PyErr_Occurred() == NULL) score += 10000000000000000L;\n"
-        "    Py_DECREF(complex_item);\n"
-        "    Py_DECREF(complex_arr_obj);\n"
-        "    PyObject *m0 = PyLong_FromLong(2);\n"
-        "    PyObject *m1 = PyFloat_FromDouble(2.5);\n"
-        "    if (m0 == NULL || m1 == NULL) {\n"
-        "        Py_XDECREF(m0);\n"
-        "        Py_XDECREF(m1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *mixed_seq = PyTuple_Pack(2, m0, m1);\n"
-        "    Py_DECREF(m0);\n"
-        "    Py_DECREF(m1);\n"
-        "    if (mixed_seq == NULL) return NULL;\n"
-        "    PyObject *mixed_arr_obj = PyArray_FromAny(mixed_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(mixed_seq);\n"
-        "    if (mixed_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *mixed_arr = (PyArrayObject *)mixed_arr_obj;\n"
-        "    PyArray_Descr *mixed_descr = PyArray_DESCR(mixed_arr);\n"
-        "    double *mixed_data = (double *)PyArray_DATA(mixed_arr);\n"
-        "    if (mixed_descr != NULL && mixed_descr->type_num == NPY_DOUBLE) score += 10000;\n"
-        "    if (mixed_data != NULL && mixed_data[0] == 2.0 && mixed_data[1] == 2.5) score += 100000;\n"
-        "    Py_DECREF(mixed_arr_obj);\n"
-        '    PyObject *s0 = PyUnicode_FromString("auto");\n'
-        '    PyObject *s1 = PyBytes_FromString("bytes");\n'
-        "    if (s0 == NULL || s1 == NULL) {\n"
-        "        Py_XDECREF(s0);\n"
-        "        Py_XDECREF(s1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *str_seq = PyTuple_Pack(2, s0, s1);\n"
-        "    Py_DECREF(s0);\n"
-        "    Py_DECREF(s1);\n"
-        "    if (str_seq == NULL) return NULL;\n"
-        "    PyObject *str_arr_obj = PyArray_FromAny(str_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(str_seq);\n"
-        "    if (str_arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *str_arr = (PyArrayObject *)str_arr_obj;\n"
-        "    PyArray_Descr *str_descr = PyArray_DESCR(str_arr);\n"
-        "    char *str_data = (char *)PyArray_DATA(str_arr);\n"
-        "    if (str_descr != NULL && str_descr->type_num == NPY_STRING && str_descr->elsize == 5 && PyArray_ITEMSIZE(str_arr) == 5) score += 1000000;\n"
-        "    PyObject *str_item = str_data == NULL ? NULL : PyArray_GETITEM(str_arr, &str_data[0]);\n"
-        "    if (str_item == NULL) {\n"
-        "        Py_DECREF(str_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    char *str_raw = NULL;\n"
-        "    Py_ssize_t str_len = 0;\n"
-        "    if (PyBytes_AsStringAndSize(str_item, &str_raw, &str_len) == 0 && str_len == 4 && str_raw[0] == 'a' && str_raw[1] == 'u' && str_raw[2] == 't' && str_raw[3] == 'o' && str_data[5] == 'b' && str_data[9] == 's') score += 10000000;\n"
-        "    Py_DECREF(str_item);\n"
-        "    Py_DECREF(str_arr_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    if (descr != NULL && descr->type_num == NPY_INT) score += 1;\n"
-        "    if (descr != NULL && descr->elsize == (int)sizeof(int)) score += 10;\n"
-        "    if (descr != NULL && descr->kind == 'i') score += 100;\n"
-        "    if (descr != NULL && descr->type == 'i') score += 1000;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    PyArray_Descr *arr_descr = PyArray_DESCR((PyArrayObject *)arr);\n"
-        "    if (arr_descr != NULL && arr_descr->type_num == NPY_DOUBLE) score += 10000;\n"
-        "    if (arr_descr != NULL && arr_descr->elsize == (int)sizeof(double)) score += 100000;\n"
-        "    if (arr_descr != NULL && arr_descr->kind == 'f' && arr_descr->type == 'd') score += 1000000;\n"
-        "    Py_DECREF(arr);\n"
-        "    PyArray_Descr *obj_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    if (obj_descr != NULL && obj_descr->type_num == NPY_OBJECT && obj_descr->kind == 'O' && obj_descr->type == 'O' && obj_descr->elsize == (int)sizeof(PyObject *)) score += 10000000;\n"
-        "    PyArray_Descr *cfloat_descr = PyArray_DescrFromType(NPY_CFLOAT);\n"
-        "    if (cfloat_descr != NULL && cfloat_descr->type_num == NPY_CFLOAT && cfloat_descr->kind == 'c' && cfloat_descr->type == 'F' && cfloat_descr->elsize == (int)sizeof(npy_cfloat)) score += 100000000L;\n"
-        "    PyArray_Descr *clongdouble_descr = PyArray_DescrFromType(NPY_CLONGDOUBLE);\n"
-        "    if (clongdouble_descr != NULL && clongdouble_descr->type_num == NPY_CLONGDOUBLE && clongdouble_descr->kind == 'c' && clongdouble_descr->type == 'G' && clongdouble_descr->elsize == (int)sizeof(npy_clongdouble)) score += 1000000000L;\n"
-        "    npy_intp complex_dims[1] = {1};\n"
-        "    PyObject *cfloat_arr_obj = PyArray_SimpleNew(1, complex_dims, NPY_CFLOAT);\n"
-        "    PyObject *clongdouble_arr_obj = PyArray_SimpleNew(1, complex_dims, NPY_CLONGDOUBLE);\n"
-        "    if (cfloat_arr_obj == NULL || clongdouble_arr_obj == NULL) {\n"
-        "        Py_XDECREF(cfloat_arr_obj);\n"
-        "        Py_XDECREF(clongdouble_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    npy_cfloat *cfloat_data = (npy_cfloat *)PyArray_DATA((PyArrayObject *)cfloat_arr_obj);\n"
-        "    npy_clongdouble *clongdouble_data = (npy_clongdouble *)PyArray_DATA((PyArrayObject *)clongdouble_arr_obj);\n"
-        "    PyObject *cfloat_value = PyComplex_FromDoubles(1.25, -2.5);\n"
-        "    PyObject *clongdouble_value = PyComplex_FromDoubles(4.5, -5.5);\n"
-        "    if (cfloat_data == NULL || clongdouble_data == NULL || cfloat_value == NULL || clongdouble_value == NULL) {\n"
-        "        Py_XDECREF(cfloat_value);\n"
-        "        Py_XDECREF(clongdouble_value);\n"
-        "        Py_DECREF(cfloat_arr_obj);\n"
-        "        Py_DECREF(clongdouble_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_SETITEM((PyArrayObject *)cfloat_arr_obj, cfloat_data, cfloat_value) == 0 && cfloat_data[0].real == 1.25f && cfloat_data[0].imag == -2.5f) score += 10000000000L;\n"
-        "    if (PyArray_SETITEM((PyArrayObject *)clongdouble_arr_obj, clongdouble_data, clongdouble_value) == 0 && clongdouble_data[0].real == (long double)4.5 && clongdouble_data[0].imag == (long double)-5.5) score += 100000000000L;\n"
-        "    Py_DECREF(cfloat_value);\n"
-        "    Py_DECREF(clongdouble_value);\n"
-        "    PyObject *cfloat_item = PyArray_GETITEM((PyArrayObject *)cfloat_arr_obj, cfloat_data);\n"
-        "    PyObject *clongdouble_item = PyArray_GETITEM((PyArrayObject *)clongdouble_arr_obj, clongdouble_data);\n"
-        "    if (cfloat_item == NULL || clongdouble_item == NULL) {\n"
-        "        Py_XDECREF(cfloat_item);\n"
-        "        Py_XDECREF(clongdouble_item);\n"
-        "        Py_DECREF(cfloat_arr_obj);\n"
-        "        Py_DECREF(clongdouble_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyComplex_RealAsDouble(cfloat_item) == 1.25 && PyComplex_ImagAsDouble(cfloat_item) == -2.5 && PyErr_Occurred() == NULL) score += 1000000000000L;\n"
-        "    if (PyComplex_RealAsDouble(clongdouble_item) == 4.5 && PyComplex_ImagAsDouble(clongdouble_item) == -5.5 && PyErr_Occurred() == NULL) score += 10000000000000L;\n"
-        "    Py_DECREF(cfloat_item);\n"
-        "    Py_DECREF(clongdouble_item);\n"
-        "    Py_DECREF(cfloat_arr_obj);\n"
-        "    Py_DECREF(clongdouble_arr_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_fromany_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    PyObject *same = PyArray_FromAny(arr, int_descr, 1, 2, 0, NULL);\n"
-        "    if (same == arr) score += 1;\n"
-        "    Py_XDECREF(same);\n"
-        "    same = PyArray_FromAny(arr, NULL, 0, 0, 0, NULL);\n"
-        "    if (same == arr) score += 10;\n"
-        "    Py_XDECREF(same);\n"
-        "    int *arr_data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (arr_data == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    arr_data[3] = 33;\n"
-        "    PyObject *casted = PyArray_FromAny(arr, double_descr, 0, 0, 0, NULL);\n"
-        "    if (casted == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *casted_arr = (PyArrayObject *)casted;\n"
-        "    npy_intp *casted_dims = PyArray_DIMS(casted_arr);\n"
-        "    double *casted_data = (double *)PyArray_DATA(casted_arr);\n"
-        "    if (casted != arr && PyArray_NDIM(casted_arr) == 2 && casted_dims != NULL && casted_dims[0] == 2 && casted_dims[1] == 2 && casted_data != NULL && casted_data[3] == 33.0) score += 100;\n"
-        "    Py_DECREF(casted);\n"
-        "    if (PyArray_FromAny(arr, int_descr, 3, 0, 0, NULL) == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 1000;\n"
-        "    PyErr_Clear();\n"
-        "    if (PyArray_FromAny(Py_None, int_descr, 0, 0, 0, NULL) == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 10000;\n"
-        "    PyErr_Clear();\n"
-        "    PyObject *v0 = PyLong_FromLong(4);\n"
-        "    PyObject *v1 = PyLong_FromLong(5);\n"
-        "    PyObject *v2 = PyLong_FromLong(6);\n"
-        "    if (v0 == NULL || v1 == NULL || v2 == NULL) {\n"
-        "        Py_XDECREF(v0);\n"
-        "        Py_XDECREF(v1);\n"
-        "        Py_XDECREF(v2);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *seq = PyTuple_Pack(3, v0, v1, v2);\n"
-        "    Py_DECREF(v0);\n"
-        "    Py_DECREF(v1);\n"
-        "    Py_DECREF(v2);\n"
-        "    if (seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *coerced = PyArray_FromAny(seq, int_descr, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(seq);\n"
-        "    if (coerced == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *coerced_arr = (PyArrayObject *)coerced;\n"
-        "    npy_intp *coerced_dims = PyArray_DIMS(coerced_arr);\n"
-        "    int *coerced_data = (int *)PyArray_DATA(coerced_arr);\n"
-        "    if (PyArray_NDIM(coerced_arr) == 1 && coerced_dims != NULL && coerced_dims[0] == 3) score += 100000;\n"
-        "    if (coerced_data == NULL) {\n"
-        "        Py_DECREF(coerced);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (coerced_data != NULL && coerced_data[0] == 4 && coerced_data[1] == 5 && coerced_data[2] == 6) score += 1000000;\n"
-        "    PyObject *coerced_item = PyArray_GETITEM(coerced_arr, &coerced_data[1]);\n"
-        "    if (coerced_item == NULL) {\n"
-        "        Py_DECREF(coerced);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(coerced_item) == 5 && PyErr_Occurred() == NULL) score += 10000000;\n"
-        "    Py_DECREF(coerced_item);\n"
-        "    Py_DECREF(coerced);\n"
-        "    PyObject *m00 = PyLong_FromLong(11);\n"
-        "    PyObject *m01 = PyLong_FromLong(12);\n"
-        "    PyObject *m10 = PyLong_FromLong(21);\n"
-        "    PyObject *m11 = PyLong_FromLong(22);\n"
-        "    if (m00 == NULL || m01 == NULL || m10 == NULL || m11 == NULL) {\n"
-        "        Py_XDECREF(m00);\n"
-        "        Py_XDECREF(m01);\n"
-        "        Py_XDECREF(m10);\n"
-        "        Py_XDECREF(m11);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *row0 = PyTuple_Pack(2, m00, m01);\n"
-        "    PyObject *row1 = PyTuple_Pack(2, m10, m11);\n"
-        "    Py_DECREF(m00);\n"
-        "    Py_DECREF(m01);\n"
-        "    Py_DECREF(m10);\n"
-        "    Py_DECREF(m11);\n"
-        "    if (row0 == NULL || row1 == NULL) {\n"
-        "        Py_XDECREF(row0);\n"
-        "        Py_XDECREF(row1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *matrix_seq = PyTuple_Pack(2, row0, row1);\n"
-        "    Py_DECREF(row0);\n"
-        "    Py_DECREF(row1);\n"
-        "    if (matrix_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *matrix = PyArray_FromAny(matrix_seq, int_descr, 2, 2, 0, NULL);\n"
-        "    Py_DECREF(matrix_seq);\n"
-        "    if (matrix == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *matrix_arr = (PyArrayObject *)matrix;\n"
-        "    npy_intp *matrix_dims = PyArray_DIMS(matrix_arr);\n"
-        "    int *matrix_data = (int *)PyArray_DATA(matrix_arr);\n"
-        "    if (matrix_data == NULL) {\n"
-        "        Py_DECREF(matrix);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_NDIM(matrix_arr) == 2 && matrix_dims != NULL && matrix_dims[0] == 2 && matrix_dims[1] == 2 && matrix_data[0] == 11 && matrix_data[3] == 22) score += 100000000;\n"
-        "    PyObject *matrix_item = PyArray_GETITEM(matrix_arr, &matrix_data[3]);\n"
-        "    if (matrix_item == NULL) {\n"
-        "        Py_DECREF(matrix);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(matrix_item) == 22 && PyErr_Occurred() == NULL) score += 1000000000;\n"
-        "    Py_DECREF(matrix_item);\n"
-        "    Py_DECREF(matrix);\n"
-        "    PyObject *c0 = PyLong_FromLong(31);\n"
-        "    PyObject *c1 = PyLong_FromLong(32);\n"
-        "    PyObject *c2 = PyLong_FromLong(41);\n"
-        "    PyObject *c3 = PyLong_FromLong(42);\n"
-        "    if (c0 == NULL || c1 == NULL || c2 == NULL || c3 == NULL) {\n"
-        "        Py_XDECREF(c0);\n"
-        "        Py_XDECREF(c1);\n"
-        "        Py_XDECREF(c2);\n"
-        "        Py_XDECREF(c3);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *cube_row0 = PyTuple_Pack(2, c0, c1);\n"
-        "    PyObject *cube_row1 = PyTuple_Pack(2, c2, c3);\n"
-        "    Py_DECREF(c0);\n"
-        "    Py_DECREF(c1);\n"
-        "    Py_DECREF(c2);\n"
-        "    Py_DECREF(c3);\n"
-        "    if (cube_row0 == NULL || cube_row1 == NULL) {\n"
-        "        Py_XDECREF(cube_row0);\n"
-        "        Py_XDECREF(cube_row1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *cube_plane0 = PyTuple_Pack(1, cube_row0);\n"
-        "    PyObject *cube_plane1 = PyTuple_Pack(1, cube_row1);\n"
-        "    Py_DECREF(cube_row0);\n"
-        "    Py_DECREF(cube_row1);\n"
-        "    if (cube_plane0 == NULL || cube_plane1 == NULL) {\n"
-        "        Py_XDECREF(cube_plane0);\n"
-        "        Py_XDECREF(cube_plane1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *cube_seq = PyTuple_Pack(2, cube_plane0, cube_plane1);\n"
-        "    Py_DECREF(cube_plane0);\n"
-        "    Py_DECREF(cube_plane1);\n"
-        "    if (cube_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *cube = PyArray_FromAny(cube_seq, int_descr, 3, 3, 0, NULL);\n"
-        "    Py_DECREF(cube_seq);\n"
-        "    if (cube == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *cube_arr = (PyArrayObject *)cube;\n"
-        "    npy_intp *cube_dims = PyArray_DIMS(cube_arr);\n"
-        "    int *cube_data = (int *)PyArray_DATA(cube_arr);\n"
-        "    if (cube_data == NULL) {\n"
-        "        Py_DECREF(cube);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *cube_item = PyArray_GETITEM(cube_arr, &cube_data[3]);\n"
-        "    if (cube_item == NULL) {\n"
-        "        Py_DECREF(cube);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_NDIM(cube_arr) == 3 && cube_dims != NULL && cube_dims[0] == 2 && cube_dims[1] == 1 && cube_dims[2] == 2 && cube_data[0] == 31 && cube_data[3] == 42 && PyLong_AsLong(cube_item) == 42 && PyErr_Occurred() == NULL) score += 10000000000L;\n"
-        "    Py_DECREF(cube_item);\n"
-        "    Py_DECREF(cube);\n"
-        "    PyObject *obj0 = PyLong_FromLong(123);\n"
-        "    PyObject *obj1 = PyLong_FromLong(456);\n"
-        "    if (obj0 == NULL || obj1 == NULL) {\n"
-        "        Py_XDECREF(obj0);\n"
-        "        Py_XDECREF(obj1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *obj_seq = PyTuple_Pack(2, obj0, obj1);\n"
-        "    Py_DECREF(obj0);\n"
-        "    Py_DECREF(obj1);\n"
-        "    if (obj_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *obj_arr_obj = PyArray_FromAny(obj_seq, object_descr, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(obj_seq);\n"
-        "    if (obj_arr_obj == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *obj_arr = (PyArrayObject *)obj_arr_obj;\n"
-        "    npy_intp *obj_dims = PyArray_DIMS(obj_arr);\n"
-        "    PyObject **obj_data = (PyObject **)PyArray_DATA(obj_arr);\n"
-        "    if (PyArray_NDIM(obj_arr) == 1 && obj_dims != NULL && obj_dims[0] == 2 && obj_data != NULL && obj_data[0] != NULL && obj_data[1] != NULL) score += 100000000000L;\n"
-        "    PyObject *obj_item = obj_data == NULL ? NULL : PyArray_GETITEM(obj_arr, &obj_data[1]);\n"
-        "    if (obj_item == NULL) {\n"
-        "        Py_DECREF(obj_arr_obj);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(obj_item) == 456 && PyErr_Occurred() == NULL) score += 1000000000000L;\n"
-        "    Py_DECREF(obj_item);\n"
-        "    Py_DECREF(obj_arr_obj);\n"
-        '    PyObject *str0 = PyUnicode_FromString("left");\n'
-        '    PyObject *str1 = PyUnicode_FromString("right");\n'
-        "    if (str0 == NULL || str1 == NULL) {\n"
-        "        Py_XDECREF(str0);\n"
-        "        Py_XDECREF(str1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *str_seq = PyTuple_Pack(2, str0, str1);\n"
-        "    Py_DECREF(str0);\n"
-        "    Py_DECREF(str1);\n"
-        "    if (str_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *str_arr_obj = PyArray_FromAny(str_seq, object_descr, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(str_seq);\n"
-        "    if (str_arr_obj == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *str_arr = (PyArrayObject *)str_arr_obj;\n"
-        "    npy_intp *str_dims = PyArray_DIMS(str_arr);\n"
-        "    PyObject **str_data = (PyObject **)PyArray_DATA(str_arr);\n"
-        "    if (PyArray_NDIM(str_arr) == 1 && str_dims != NULL && str_dims[0] == 2 && str_data != NULL && str_data[0] != NULL && str_data[1] != NULL) score += 10000000000000L;\n"
-        "    PyObject *str_item = str_data == NULL ? NULL : PyArray_GETITEM(str_arr, &str_data[1]);\n"
-        "    if (str_item == NULL) {\n"
-        "        Py_DECREF(str_arr_obj);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    const char *str_raw = PyUnicode_AsUTF8(str_item);\n"
-        "    if (str_raw != NULL && str_raw[0] == 'r' && str_raw[1] == 'i' && str_raw[2] == 'g' && str_raw[3] == 'h' && str_raw[4] == 't' && str_raw[5] == '\\0') score += 100000000000000L;\n"
-        "    Py_DECREF(str_item);\n"
-        "    Py_DECREF(str_arr_obj);\n"
-        "    PyObject *rg0 = PyLong_FromLong(7);\n"
-        "    PyObject *rg1 = PyLong_FromLong(8);\n"
-        "    PyObject *rg2 = PyLong_FromLong(9);\n"
-        "    if (rg0 == NULL || rg1 == NULL || rg2 == NULL) {\n"
-        "        Py_XDECREF(rg0);\n"
-        "        Py_XDECREF(rg1);\n"
-        "        Py_XDECREF(rg2);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *rag_row0 = PyTuple_Pack(2, rg0, rg1);\n"
-        "    PyObject *rag_row1 = PyTuple_Pack(1, rg2);\n"
-        "    Py_DECREF(rg0);\n"
-        "    Py_DECREF(rg1);\n"
-        "    Py_DECREF(rg2);\n"
-        "    if (rag_row0 == NULL || rag_row1 == NULL) {\n"
-        "        Py_XDECREF(rag_row0);\n"
-        "        Py_XDECREF(rag_row1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *rag_seq = PyTuple_Pack(2, rag_row0, rag_row1);\n"
-        "    Py_DECREF(rag_row0);\n"
-        "    Py_DECREF(rag_row1);\n"
-        "    if (rag_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *rag_arr_obj = PyArray_FromAny(rag_seq, object_descr, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(rag_seq);\n"
-        "    if (rag_arr_obj == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *rag_arr = (PyArrayObject *)rag_arr_obj;\n"
-        "    npy_intp *rag_dims = PyArray_DIMS(rag_arr);\n"
-        "    PyObject **rag_data = (PyObject **)PyArray_DATA(rag_arr);\n"
-        "    if (PyArray_NDIM(rag_arr) == 1 && rag_dims != NULL && rag_dims[0] == 2 && rag_data != NULL && rag_data[0] != NULL && rag_data[1] != NULL) score += 1000000000000000L;\n"
-        "    PyObject *rag_item = rag_data == NULL ? NULL : PyArray_GETITEM(rag_arr, &rag_data[1]);\n"
-        "    if (rag_item == NULL) {\n"
-        "        Py_DECREF(rag_arr_obj);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PySequence_Size(rag_item) == 1 && PyErr_Occurred() == NULL) score += 10000000000000000L;\n"
-        "    Py_DECREF(rag_item);\n"
-        "    Py_DECREF(rag_arr_obj);\n"
-        "    static char mv_raw[3] = {1, 2, 3};\n"
-        "    PyObject *mv = PyMemoryView_FromMemory(mv_raw, 3, PyBUF_READ);\n"
-        "    if (mv == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *mv_seq = PyTuple_Pack(1, mv);\n"
-        "    Py_DECREF(mv);\n"
-        "    if (mv_seq == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *mv_arr_obj = PyArray_FromAny(mv_seq, object_descr, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(mv_seq);\n"
-        "    if (mv_arr_obj == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *mv_arr = (PyArrayObject *)mv_arr_obj;\n"
-        "    npy_intp *mv_dims = PyArray_DIMS(mv_arr);\n"
-        "    PyObject **mv_data = (PyObject **)PyArray_DATA(mv_arr);\n"
-        "    if (PyArray_NDIM(mv_arr) == 1 && mv_dims != NULL && mv_dims[0] == 1 && mv_data != NULL && mv_data[0] != NULL) score += 100000000000000000L;\n"
-        "    PyObject *mv_item = mv_data == NULL ? NULL : PyArray_GETITEM(mv_arr, &mv_data[0]);\n"
-        "    if (mv_item == NULL) {\n"
-        "        Py_DECREF(mv_arr_obj);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyMemoryView_Check(mv_item) && PySequence_Size(mv_item) == 3 && PyErr_Occurred() == NULL) score += 1000000000000000000L;\n"
-        "    Py_DECREF(mv_item);\n"
-        "    Py_DECREF(mv_arr_obj);\n"
-        "    Py_DECREF(arr);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_array_metadata_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *owned = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (owned == NULL) return NULL;\n"
-        "    PyObject *value = NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)owned;\n"
-        "    long score = 0;\n"
-        "    npy_intp *owned_dims = PyArray_DIMS(arr);\n"
-        "    npy_intp *owned_strides = PyArray_STRIDES(arr);\n"
-        "    int *owned_data = (int *)PyArray_DATA(arr);\n"
-        "    if (PyArray_NDIM(arr) == 2) score += 1;\n"
-        "    if (owned_dims != NULL && owned_dims[0] == 2 && owned_dims[1] == 3) score += 10;\n"
-        "    if (PyArray_DIM(arr, 1) == 3) score += 10000000000L;\n"
-        "    if (owned_strides != NULL && owned_strides[0] == 3 * (npy_intp)sizeof(int) && owned_strides[1] == (npy_intp)sizeof(int)) score += 100;\n"
-        "    if (PyArray_SIZE(arr) == 6) score += 100000000000L;\n"
-        "    if (PyArray_ITEMSIZE(arr) == (int)sizeof(int)) score += 1000000000000L;\n"
-        "    if (PyArray_TYPE(arr) == NPY_INT) score += 1000000000000000L;\n"
-        "    if (PyArray_NBYTES(arr) == 6 * (npy_intp)sizeof(int)) score += 10000000000000000L;\n"
-        "    if ((PyArray_FLAGS(arr) & NPY_ARRAY_OWNDATA) && PyArray_CHKFLAGS(arr, NPY_ARRAY_CARRAY)) score += 100000000000000000L;\n"
-        "    if (PyArray_ISCONTIGUOUS(arr) && PyArray_IS_C_CONTIGUOUS(arr) && PyArray_ISCARRAY(arr) && PyArray_ISALIGNED(arr) && PyArray_ISWRITEABLE(arr)) score += 1000000000000000000L;\n"
-        "    if (PyArray_Check(owned) && PyArray_CheckExact(owned) && !PyArray_Check(Py_None)) score += 10000000000000L;\n"
-        "    if (owned_data != NULL) {\n"
-        "        owned_data[5] = 41;\n"
-        "        if (((int *)PyArray_DATA(arr))[5] == 41) score += 1000;\n"
-        "        if (PyArray_BYTES(arr) == owned_data) score += 100000000000000L;\n"
-        "        value = PyArray_GETITEM(arr, &owned_data[5]);\n"
-        "        if (value == NULL) {\n"
-        "            Py_DECREF(owned);\n"
-        "            return NULL;\n"
-        "        }\n"
-        "        if (PyLong_AsLong(value) == 41) score += 1000000;\n"
-        "        Py_DECREF(value);\n"
-        "        value = PyLong_FromLong(77);\n"
-        "        if (value == NULL) {\n"
-        "            Py_DECREF(owned);\n"
-        "            return NULL;\n"
-        "        }\n"
-        "        if (PyArray_SETITEM(arr, &owned_data[0], value) == 0 && owned_data[0] == 77) score += 10000000;\n"
-        "        Py_DECREF(value);\n"
-        "        if (PyErr_Occurred() != NULL) {\n"
-        "            Py_DECREF(owned);\n"
-        "            return NULL;\n"
-        "        }\n"
-        "    }\n"
-        "    int raw[6] = {1, 2, 3, 4, 5, 6};\n"
-        "    PyObject *borrowed = PyArray_SimpleNewFromData(2, dims, NPY_INT, raw);\n"
-        "    if (borrowed == NULL) {\n"
-        "        Py_DECREF(owned);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *borrowed_arr = (PyArrayObject *)borrowed;\n"
-        "    if (PyArray_DATA(borrowed_arr) == raw) score += 10000;\n"
-        "    if (((int *)PyArray_DATA(borrowed_arr))[4] == 5) score += 100000;\n"
-        "    value = PyLong_FromLong(99);\n"
-        "    if (value == NULL) {\n"
-        "        Py_DECREF(borrowed);\n"
-        "        Py_DECREF(owned);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_SETITEM(borrowed_arr, &raw[2], value) == 0 && raw[2] == 99) score += 100000000;\n"
-        "    Py_DECREF(value);\n"
-        "    if (PyErr_Occurred() != NULL) {\n"
-        "        Py_DECREF(borrowed);\n"
-        "        Py_DECREF(owned);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    value = PyArray_GETITEM(borrowed_arr, &raw[2]);\n"
-        "    if (value == NULL) {\n"
-        "        Py_DECREF(borrowed);\n"
-        "        Py_DECREF(owned);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyLong_AsLong(value) == 99) score += 1000000000;\n"
-        "    Py_DECREF(value);\n"
-        "    Py_DECREF(borrowed);\n"
-        "    Py_DECREF(owned);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_pointer_metadata_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *owned = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (owned == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)owned;\n"
-        "    int *owned_data = (int *)PyArray_DATA(arr);\n"
-        "    long score = 0;\n"
-        "    if (PyArray_STRIDE(arr, 0) == 3 * (npy_intp)sizeof(int)) score += 1;\n"
-        "    if (PyArray_STRIDE(arr, 1) == (npy_intp)sizeof(int)) score += 10;\n"
-        "    if (owned_data != NULL && PyArray_GETPTR1(arr, 5) == &owned_data[5]) score += 100;\n"
-        "    if (owned_data != NULL && PyArray_GETPTR2(arr, 1, 2) == &owned_data[5]) score += 1000;\n"
-        "    if (owned_data != NULL && PyArray_GETPTR2(arr, 0, 0) == &owned_data[0]) score += 10000;\n"
-        "    Py_DECREF(owned);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_dtype_field_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *owned = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    if (owned == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)owned;\n"
-        "    PyArray_Descr *descr = PyArray_DTYPE(arr);\n"
-        "    long score = 0;\n"
-        "    if (descr != NULL && descr == PyArray_DESCR(arr)) score += 1;\n"
-        "    if (descr != NULL && PyDataType_TYPE(descr) == NPY_DOUBLE) score += 10;\n"
-        "    if (descr != NULL && PyDataType_KIND(descr) == 'f') score += 100;\n"
-        "    if (descr != NULL && PyDataType_ELSIZE(descr) == (int)sizeof(double)) score += 1000;\n"
-        "    if (descr != NULL && PyDataType_ALIGNMENT(descr) == (int)sizeof(double)) score += 10000;\n"
-        "    Py_DECREF(owned);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_dtype_classification_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *double_obj = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    PyObject *int_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *obj_obj = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    PyArray_Descr *cdouble_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    PyArray_Descr *string_descr = PyArray_DescrFromType(NPY_STRING);\n"
-        "    PyArray_Descr *bool_descr = PyArray_DescrFromType(NPY_BOOL);\n"
-        "    if (double_obj == NULL || int_obj == NULL || obj_obj == NULL || cdouble_descr == NULL || string_descr == NULL || bool_descr == NULL) {\n"
-        "        Py_XDECREF(double_obj);\n"
-        "        Py_XDECREF(int_obj);\n"
-        "        Py_XDECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *double_arr = (PyArrayObject *)double_obj;\n"
-        "    PyArrayObject *int_arr = (PyArrayObject *)int_obj;\n"
-        "    PyArrayObject *obj_arr = (PyArrayObject *)obj_obj;\n"
-        "    PyArray_Descr *double_descr = PyArray_DTYPE(double_arr);\n"
-        "    PyArray_Descr *int_descr = PyArray_DTYPE(int_arr);\n"
-        "    PyArray_Descr *obj_descr = PyArray_DTYPE(obj_arr);\n"
-        "    long score = 0;\n"
-        "    if (PyTypeNum_ISFLOAT(NPY_DOUBLE) && PyDataType_ISFLOAT(double_descr) && PyArray_ISFLOAT(double_arr)) score += 1;\n"
-        "    if (PyTypeNum_ISNUMBER(NPY_DOUBLE) && PyDataType_ISNUMBER(double_descr) && PyArray_ISNUMBER(double_arr)) score += 10;\n"
-        "    if (PyTypeNum_ISINTEGER(NPY_INT) && PyDataType_ISINTEGER(int_descr) && PyArray_ISINTEGER(int_arr)) score += 100;\n"
-        "    if (PyTypeNum_ISSIGNED(NPY_INT) && PyDataType_ISSIGNED(int_descr) && PyArray_ISSIGNED(int_arr)) score += 1000;\n"
-        "    if (PyTypeNum_ISUNSIGNED(NPY_UINT) && !PyDataType_ISUNSIGNED(int_descr) && !PyArray_ISUNSIGNED(int_arr)) score += 10000;\n"
-        "    if (PyTypeNum_ISCOMPLEX(NPY_CDOUBLE) && PyDataType_ISCOMPLEX(cdouble_descr)) score += 100000;\n"
-        "    if (PyTypeNum_ISOBJECT(NPY_OBJECT) && PyDataType_ISOBJECT(obj_descr) && PyArray_ISOBJECT(obj_arr)) score += 1000000;\n"
-        "    if (PyTypeNum_ISSTRING(NPY_STRING) && PyDataType_ISSTRING(string_descr) && PyTypeNum_ISFLEXIBLE(NPY_STRING)) score += 10000000;\n"
-        "    if (PyTypeNum_ISBOOL(NPY_BOOL) && PyDataType_ISBOOL(bool_descr)) score += 100000000;\n"
-        "    Py_DECREF(double_obj);\n"
-        "    Py_DECREF(int_obj);\n"
-        "    Py_DECREF(obj_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_scalar_kind_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *pos_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    PyObject *neg_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (pos_obj == NULL || neg_obj == NULL) {\n"
-        "        Py_XDECREF(pos_obj);\n"
-        "        Py_XDECREF(neg_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *pos_data = (long *)PyArray_DATA((PyArrayObject *)pos_obj);\n"
-        "    long *neg_data = (long *)PyArray_DATA((PyArrayObject *)neg_obj);\n"
-        "    pos_data[0] = 7;\n"
-        "    neg_data[0] = -3;\n"
-        "    PyArrayObject *pos_arr = (PyArrayObject *)pos_obj;\n"
-        "    PyArrayObject *neg_arr = (PyArrayObject *)neg_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_ScalarKind(NPY_BOOL, NULL) == NPY_BOOL_SCALAR) score += 1;\n"
-        "    if (PyArray_ScalarKind(NPY_LONG, NULL) == NPY_INTPOS_SCALAR) score += 10;\n"
-        "    if (PyArray_ScalarKind(NPY_LONG, &pos_arr) == NPY_INTPOS_SCALAR) score += 100;\n"
-        "    if (PyArray_ScalarKind(NPY_LONG, &neg_arr) == NPY_INTNEG_SCALAR) score += 1000;\n"
-        "    if (PyArray_ScalarKind(NPY_DOUBLE, NULL) == NPY_FLOAT_SCALAR) score += 10000;\n"
-        "    if (PyArray_ScalarKind(NPY_CDOUBLE, NULL) == NPY_COMPLEX_SCALAR) score += 100000;\n"
-        "    if (PyArray_ScalarKind(NPY_OBJECT, NULL) == NPY_OBJECT_SCALAR) score += 1000000;\n"
-        "    if (PyArray_ScalarKind(9999, NULL) == NPY_NOSCALAR) score += 10000000;\n"
-        "    Py_DECREF(neg_obj);\n"
-        "    Py_DECREF(pos_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_check_any_scalar_exact_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *py_int = PyLong_FromLong(7);\n"
-        "    PyObject *py_float = PyFloat_FromDouble(2.5);\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    PyObject *zero_dim = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    if (py_int == NULL || py_float == NULL || arr == NULL || zero_dim == NULL) {\n"
-        "        Py_XDECREF(zero_dim);\n"
-        "        Py_XDECREF(arr);\n"
-        "        Py_XDECREF(py_float);\n"
-        "        Py_XDECREF(py_int);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_CheckAnyScalarExact(py_int) == 0 && PyErr_Occurred() == NULL) score += 1;\n"
-        "    if (PyArray_CheckAnyScalarExact(py_float) == 0 && PyErr_Occurred() == NULL) score += 10;\n"
-        "    if (PyArray_CheckAnyScalarExact(arr) == 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    if (PyArray_CheckAnyScalarExact(zero_dim) == 0 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    if (PyArray_CheckAnyScalarExact(NULL) == 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(zero_dim);\n"
-        "    Py_DECREF(arr);\n"
-        "    Py_DECREF(py_float);\n"
-        "    Py_DECREF(py_int);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_can_coerce_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CanCoerceScalar(NPY_INT, NPY_LONG, NPY_INTPOS_SCALAR)) score += 1;\n"
-        "    if (PyArray_CanCoerceScalar(NPY_INT, NPY_LONG, NPY_INTNEG_SCALAR)) score += 10;\n"
-        "    if (!PyArray_CanCoerceScalar(NPY_INT, NPY_UINT, NPY_INTNEG_SCALAR)) score += 100;\n"
-        "    if (PyArray_CanCoerceScalar(NPY_INT, NPY_DOUBLE, NPY_NOSCALAR)) score += 1000;\n"
-        "    if (!PyArray_CanCoerceScalar(NPY_DOUBLE, NPY_INT, NPY_NOSCALAR)) score += 10000;\n"
-        "    if (!PyArray_CanCoerceScalar(NPY_OBJECT, NPY_DOUBLE, NPY_OBJECT_SCALAR)) score += 100000;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_can_cast_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyTypeObject *bool_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_BOOL);\n"
-        "    PyTypeObject *long_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_LONG);\n"
-        "    PyTypeObject *double_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_DOUBLE);\n"
-        "    PyTypeObject *complex_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_CDOUBLE);\n"
-        "    PyTypeObject *string_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_STRING);\n"
-        "    PyTypeObject *object_type = (PyTypeObject *)PyArray_TypeObjectFromType(NPY_OBJECT);\n"
-        "    if (bool_type == NULL || long_type == NULL || double_type == NULL ||\n"
-        "        complex_type == NULL || string_type == NULL || object_type == NULL) {\n"
-        "        Py_XDECREF((PyObject *)object_type);\n"
-        "        Py_XDECREF((PyObject *)string_type);\n"
-        "        Py_XDECREF((PyObject *)complex_type);\n"
-        "        Py_XDECREF((PyObject *)double_type);\n"
-        "        Py_XDECREF((PyObject *)long_type);\n"
-        "        Py_XDECREF((PyObject *)bool_type);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CanCastScalar(bool_type, long_type)) score += 1;\n"
-        "    if (!PyArray_CanCastScalar(long_type, double_type)) score += 10;\n"
-        "    if (PyArray_CanCastScalar(double_type, complex_type)) score += 100;\n"
-        "    if (!PyArray_CanCastScalar(complex_type, double_type)) score += 1000;\n"
-        "    if (PyArray_CanCastScalar(string_type, object_type)) score += 10000;\n"
-        "    if (!PyArray_CanCastScalar(&PyList_Type, double_type) && PyErr_Occurred() == NULL) score += 100000;\n"
-        "    Py_DECREF((PyObject *)object_type);\n"
-        "    Py_DECREF((PyObject *)string_type);\n"
-        "    Py_DECREF((PyObject *)complex_type);\n"
-        "    Py_DECREF((PyObject *)double_type);\n"
-        "    Py_DECREF((PyObject *)long_type);\n"
-        "    Py_DECREF((PyObject *)bool_type);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_convert_common_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *int_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *double_obj = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    PyObject *seq = NULL;\n"
-        "    PyObject *empty = NULL;\n"
-        "    PyArrayObject **converted = NULL;\n"
-        "    PyArrayObject **empty_converted = NULL;\n"
-        "    if (int_obj == NULL || double_obj == NULL) goto fail;\n"
-        "    int *int_data = (int *)PyArray_DATA((PyArrayObject *)int_obj);\n"
-        "    double *double_data = (double *)PyArray_DATA((PyArrayObject *)double_obj);\n"
-        "    int_data[0] = 1;\n"
-        "    int_data[1] = 2;\n"
-        "    double_data[0] = 1.5;\n"
-        "    double_data[1] = 2.5;\n"
-        "    seq = PyTuple_Pack(2, int_obj, double_obj);\n"
-        "    if (seq == NULL) goto fail;\n"
-        "    int n = -1;\n"
-        "    converted = PyArray_ConvertToCommonType(seq, &n);\n"
-        "    if (converted == NULL) goto fail;\n"
-        "    long score = 0;\n"
-        "    if (n == 2 && converted[0] != NULL && converted[1] != NULL) score += 1;\n"
-        "    if (PyArray_TYPE(converted[0]) == NPY_DOUBLE && PyArray_TYPE(converted[1]) == NPY_DOUBLE) score += 10;\n"
-        "    if (PyArray_ISCARRAY(converted[0]) && PyArray_ISCARRAY(converted[1])) score += 100;\n"
-        "    double *conv0 = (double *)PyArray_DATA(converted[0]);\n"
-        "    double *conv1 = (double *)PyArray_DATA(converted[1]);\n"
-        "    if (conv0[0] == 1.0 && conv0[1] == 2.0) score += 1000;\n"
-        "    if (conv1[0] == 1.5 && conv1[1] == 2.5) score += 10000;\n"
-        "    empty = PyTuple_New(0);\n"
-        "    if (empty == NULL) goto fail;\n"
-        "    int empty_n = 123;\n"
-        "    empty_converted = PyArray_ConvertToCommonType(empty, &empty_n);\n"
-        "    if (empty_converted == NULL && empty_n == 0 && PyErr_ExceptionMatches(PyExc_ValueError)) {\n"
-        "        score += 100000;\n"
-        "        PyErr_Clear();\n"
-        "    } else {\n"
-        "        if (empty_converted != NULL) PyDataMem_FREE(empty_converted);\n"
-        '        PyErr_SetString(PyExc_AssertionError, "empty ConvertToCommonType should fail");\n'
-        "        goto fail;\n"
-        "    }\n"
-        "    Py_DECREF(converted[0]);\n"
-        "    Py_DECREF(converted[1]);\n"
-        "    PyDataMem_FREE(converted);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(seq);\n"
-        "    Py_DECREF(double_obj);\n"
-        "    Py_DECREF(int_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "fail:\n"
-        "    if (empty_converted != NULL) PyDataMem_FREE(empty_converted);\n"
-        "    if (converted != NULL) {\n"
-        "        if (converted[0] != NULL) Py_DECREF(converted[0]);\n"
-        "        if (converted[1] != NULL) Py_DECREF(converted[1]);\n"
-        "        PyDataMem_FREE(converted);\n"
-        "    }\n"
-        "    Py_XDECREF(empty);\n"
-        "    Py_XDECREF(seq);\n"
-        "    Py_XDECREF(double_obj);\n"
-        "    Py_XDECREF(int_obj);\n"
-        "    return NULL;\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_state_byteorder_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp two_dims[2] = {2, 3};\n"
-        "    npy_intp one_dim[1] = {3};\n"
-        "    PyObject *two_obj = PyArray_SimpleNew(2, two_dims, NPY_DOUBLE);\n"
-        "    PyObject *one_obj = PyArray_SimpleNew(1, one_dim, NPY_DOUBLE);\n"
-        '    PyObject *s0 = PyUnicode_FromString("abc");\n'
-        '    PyObject *s1 = PyBytes_FromString("de");\n'
-        "    if (two_obj == NULL || one_obj == NULL || s0 == NULL || s1 == NULL) {\n"
-        "        Py_XDECREF(two_obj);\n"
-        "        Py_XDECREF(one_obj);\n"
-        "        Py_XDECREF(s0);\n"
-        "        Py_XDECREF(s1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *str_seq = PyTuple_Pack(2, s0, s1);\n"
-        "    Py_DECREF(s0);\n"
-        "    Py_DECREF(s1);\n"
-        "    if (str_seq == NULL) {\n"
-        "        Py_DECREF(two_obj);\n"
-        "        Py_DECREF(one_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *str_obj = PyArray_FromAny(str_seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(str_seq);\n"
-        "    if (str_obj == NULL) {\n"
-        "        Py_DECREF(two_obj);\n"
-        "        Py_DECREF(one_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *two_arr = (PyArrayObject *)two_obj;\n"
-        "    PyArrayObject *one_arr = (PyArrayObject *)one_obj;\n"
-        "    PyArrayObject *str_arr = (PyArrayObject *)str_obj;\n"
-        "    PyArray_Descr *two_descr = PyArray_DESCR(two_arr);\n"
-        "    PyArray_Descr *str_descr = PyArray_DESCR(str_arr);\n"
-        "    long score = 0;\n"
-        "    if (PyArray_ISONESEGMENT(two_arr)) score += 1;\n"
-        "    if (!PyArray_ISFORTRAN(two_arr) && PyArray_FORTRAN_IF(two_arr) == 0) score += 10;\n"
-        "    if (PyArray_SAFEALIGNEDCOPY(two_arr)) score += 100;\n"
-        "    if (PyArray_IS_F_CONTIGUOUS(one_arr) && PyArray_ISFARRAY(one_arr) && PyArray_ISFARRAY_RO(one_arr)) score += 1000;\n"
-        "    if (PyArray_ISCARRAY_RO(two_arr) && PyArray_ISBEHAVED(two_arr) && PyArray_ISBEHAVED_RO(two_arr)) score += 10000;\n"
-        "    if (PyArray_ISNBO(two_descr->byteorder) && PyArray_IsNativeByteOrder('=')) score += 100000;\n"
-        "    if (PyArray_ISNOTSWAPPED(two_arr) && !PyArray_ISBYTESWAPPED(two_arr)) score += 1000000;\n"
-        "    if (PyDataType_ISNOTSWAPPED(two_descr) && !PyDataType_ISBYTESWAPPED(two_descr)) score += 10000000;\n"
-        "    if (PyArray_ISVARIABLE(str_arr) && !PyArray_SAFEALIGNEDCOPY(str_arr)) score += 100000000;\n"
-        "    if (PyDataType_ISNOTSWAPPED(str_descr) && !PyDataType_ISBYTESWAPPED(str_descr)) score += 1000000000L;\n"
-        "    Py_DECREF(str_obj);\n"
-        "    Py_DECREF(two_obj);\n"
-        "    Py_DECREF(one_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_macro_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *v0 = PyLong_FromLong(4);\n"
-        "    PyObject *v1 = PyLong_FromLong(5);\n"
-        "    PyObject *v2 = PyLong_FromLong(6);\n"
-        "    if (v0 == NULL || v1 == NULL || v2 == NULL) {\n"
-        "        Py_XDECREF(v0);\n"
-        "        Py_XDECREF(v1);\n"
-        "        Py_XDECREF(v2);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *seq = PyTuple_Pack(3, v0, v1, v2);\n"
-        "    Py_DECREF(v0);\n"
-        "    Py_DECREF(v1);\n"
-        "    Py_DECREF(v2);\n"
-        "    if (seq == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    PyObject *from_o = PyArray_FROM_O(seq);\n"
-        "    if (from_o != NULL && PyArray_NDIM((PyArrayObject *)from_o) == 1 && PyArray_TYPE((PyArrayObject *)from_o) == NPY_LONG) score += 1;\n"
-        "    Py_XDECREF(from_o);\n"
-        "    PyObject *from_of = PyArray_FROM_OF(seq, NPY_ARRAY_ENSUREARRAY);\n"
-        "    if (from_of != NULL && PyArray_NDIM((PyArrayObject *)from_of) == 1 && PyArray_TYPE((PyArrayObject *)from_of) == NPY_LONG) score += 10;\n"
-        "    Py_XDECREF(from_of);\n"
-        "    PyObject *from_ot = PyArray_FROM_OT(seq, NPY_DOUBLE);\n"
-        "    if (from_ot != NULL && PyArray_TYPE((PyArrayObject *)from_ot) == NPY_DOUBLE) score += 100;\n"
-        "    Py_XDECREF(from_ot);\n"
-        "    PyObject *from_otf = PyArray_FROM_OTF(seq, NPY_INT, NPY_ARRAY_ENSURECOPY);\n"
-        "    if (from_otf != NULL && PyArray_TYPE((PyArrayObject *)from_otf) == NPY_INT) score += 1000;\n"
-        "    Py_XDECREF(from_otf);\n"
-        "    PyObject *fromany = PyArray_FROMANY(seq, NPY_INT, 1, 1, 0);\n"
-        "    if (fromany != NULL && PyArray_NDIM((PyArrayObject *)fromany) == 1 && PyArray_SIZE((PyArrayObject *)fromany) == 3) score += 10000;\n"
-        "    Py_XDECREF(fromany);\n"
-        "    PyObject *contig_any = PyArray_ContiguousFromAny(seq, NPY_DOUBLE, 1, 1);\n"
-        "    if (contig_any != NULL && PyArray_TYPE((PyArrayObject *)contig_any) == NPY_DOUBLE && PyArray_ISCARRAY((PyArrayObject *)contig_any)) score += 100000;\n"
-        "    Py_XDECREF(contig_any);\n"
-        "    PyObject *from_object = PyArray_FromObject(seq, NPY_INT, 1, 1);\n"
-        "    if (from_object != NULL && PyArray_TYPE((PyArrayObject *)from_object) == NPY_INT) score += 1000000;\n"
-        "    Py_XDECREF(from_object);\n"
-        "    PyObject *contig_object = PyArray_ContiguousFromObject(seq, NPY_DOUBLE, 1, 1);\n"
-        "    if (contig_object != NULL && PyArray_TYPE((PyArrayObject *)contig_object) == NPY_DOUBLE) score += 10000000;\n"
-        "    Py_XDECREF(contig_object);\n"
-        "    PyObject *copy_object = PyArray_CopyFromObject(seq, NPY_INT, 1, 1);\n"
-        "    if (copy_object != NULL && PyArray_TYPE((PyArrayObject *)copy_object) == NPY_INT) score += 100000000;\n"
-        "    Py_XDECREF(copy_object);\n"
-        "    PyObject *check_any = PyArray_CheckFromAny(seq, PyArray_DescrFromType(NPY_DOUBLE), 1, 1, NPY_ARRAY_ALIGNED, NULL);\n"
-        "    if (check_any != NULL && PyArray_TYPE((PyArrayObject *)check_any) == NPY_DOUBLE && PyArray_NDIM((PyArrayObject *)check_any) == 1) score += 1000000000L;\n"
-        "    Py_XDECREF(check_any);\n"
-        "    Py_DECREF(seq);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_fill_byteorder_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(1, dims, NPY_BYTE);\n"
-        "    if (arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)arr_obj;\n"
-        "    signed char *data = (signed char *)PyArray_DATA(arr);\n"
-        "    PyArray_Descr *descr = PyArray_DESCR(arr);\n"
-        "    long score = 0;\n"
-        "    if (data != NULL) {\n"
-        "        PyArray_FILLWBYTE(arr, 0x7f);\n"
-        "        if (data[0] == 0x7f && data[1] == 0x7f && data[2] == 0x7f && data[3] == 0x7f) score += 1;\n"
-        "        PyArray_FILLWBYTE(arr, 0);\n"
-        "        if (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0) score += 10;\n"
-        "    }\n"
-        "    if (descr != NULL && PyArray_EquivByteorders(descr->byteorder, NPY_NATBYTE)) score += 100;\n"
-        "    if (PyArray_EquivByteorders('|', NPY_NATBYTE)) score += 1000;\n"
-        "    if (!PyArray_EquivByteorders(NPY_NATBYTE, NPY_OPPBYTE)) score += 10000;\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_shape_compare_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims_a[2] = {2, 3};\n"
-        "    npy_intp dims_b[2] = {2, 3};\n"
-        "    npy_intp dims_c[2] = {3, 2};\n"
-        "    npy_intp dims_d[1] = {6};\n"
-        "    PyObject *a_obj = PyArray_SimpleNew(2, dims_a, NPY_INT);\n"
-        "    PyObject *b_obj = PyArray_SimpleNew(2, dims_b, NPY_INT);\n"
-        "    PyObject *c_obj = PyArray_SimpleNew(2, dims_c, NPY_INT);\n"
-        "    PyObject *d_obj = PyArray_SimpleNew(1, dims_d, NPY_INT);\n"
-        "    if (a_obj == NULL || b_obj == NULL || c_obj == NULL || d_obj == NULL) {\n"
-        "        Py_XDECREF(a_obj);\n"
-        "        Py_XDECREF(b_obj);\n"
-        "        Py_XDECREF(c_obj);\n"
-        "        Py_XDECREF(d_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *a = (PyArrayObject *)a_obj;\n"
-        "    PyArrayObject *b = (PyArrayObject *)b_obj;\n"
-        "    PyArrayObject *c = (PyArrayObject *)c_obj;\n"
-        "    PyArrayObject *d = (PyArrayObject *)d_obj;\n"
-        "    npy_intp *shape = PyArray_SHAPE(a);\n"
-        "    long score = 0;\n"
-        "    if (shape != NULL && shape[0] == 2 && shape[1] == 3) score += 1;\n"
-        "    if (PyArray_CompareLists(PyArray_DIMS(a), PyArray_DIMS(b), PyArray_NDIM(a))) score += 10;\n"
-        "    if (!PyArray_CompareLists(PyArray_DIMS(a), PyArray_DIMS(c), PyArray_NDIM(a))) score += 100;\n"
-        "    if (PyArray_SAMESHAPE(a, b)) score += 1000;\n"
-        "    if (!PyArray_SAMESHAPE(a, c)) score += 10000;\n"
-        "    if (!PyArray_SAMESHAPE(a, d)) score += 100000;\n"
-        "    Py_DECREF(a_obj);\n"
-        "    Py_DECREF(b_obj);\n"
-        "    Py_DECREF(c_obj);\n"
-        "    Py_DECREF(d_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_empty_zeros_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 2};\n"
-        "    PyObject *empty_obj = PyArray_EMPTY(2, dims, NPY_INT, 0);\n"
-        "    PyObject *zeros_obj = PyArray_ZEROS(2, dims, NPY_BYTE, 0);\n"
-        "    if (empty_obj == NULL || zeros_obj == NULL) {\n"
-        "        Py_XDECREF(empty_obj);\n"
-        "        Py_XDECREF(zeros_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *empty_arr = (PyArrayObject *)empty_obj;\n"
-        "    PyArrayObject *zeros_arr = (PyArrayObject *)zeros_obj;\n"
-        "    signed char *zeros_data = (signed char *)PyArray_DATA(zeros_arr);\n"
-        "    long score = 0;\n"
-        "    if (PyArray_TYPE(empty_arr) == NPY_INT && PyArray_NDIM(empty_arr) == 2 && PyArray_SIZE(empty_arr) == 4) score += 1;\n"
-        "    if (PyArray_TYPE(zeros_arr) == NPY_BYTE && PyArray_NDIM(zeros_arr) == 2 && PyArray_SIZE(zeros_arr) == 4) score += 10;\n"
-        "    if (zeros_data != NULL && zeros_data[0] == 0 && zeros_data[1] == 0 && zeros_data[2] == 0 && zeros_data[3] == 0) score += 100;\n"
-        "    if (PyArray_SAMESHAPE(empty_arr, zeros_arr)) score += 1000;\n"
-        "    PyObject *fortran_obj = PyArray_EMPTY(2, dims, NPY_INT, 1);\n"
-        "    if (fortran_obj == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 10000;\n"
-        "    Py_XDECREF(fortran_obj);\n"
-        "    PyErr_Clear();\n"
-        "    if (PyArray_CompareLists(PyArray_SHAPE(empty_arr), dims, 2)) score += 100000;\n"
-        "    Py_DECREF(empty_obj);\n"
-        "    Py_DECREF(zeros_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_equiv_types_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *int_a_obj = PyArray_EMPTY(1, dims, NPY_INT, 0);\n"
-        "    PyObject *int_b_obj = PyArray_ZEROS(1, dims, NPY_INT, 0);\n"
-        "    PyObject *double_obj = PyArray_EMPTY(1, dims, NPY_DOUBLE, 0);\n"
-        "    if (int_a_obj == NULL || int_b_obj == NULL || double_obj == NULL) {\n"
-        "        Py_XDECREF(int_a_obj);\n"
-        "        Py_XDECREF(int_b_obj);\n"
-        "        Py_XDECREF(double_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *int_a = (PyArrayObject *)int_a_obj;\n"
-        "    PyArrayObject *int_b = (PyArrayObject *)int_b_obj;\n"
-        "    PyArrayObject *dbl = (PyArrayObject *)double_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_EquivTypes(PyArray_DESCR(int_a), PyArray_DESCR(int_b))) score += 1;\n"
-        "    if (!PyArray_EquivTypes(PyArray_DESCR(int_a), PyArray_DESCR(dbl))) score += 10;\n"
-        "    if (PyArray_EquivArrTypes(int_a, int_b)) score += 100;\n"
-        "    if (!PyArray_EquivArrTypes(int_a, dbl)) score += 1000;\n"
-        "    if (!PyArray_EquivTypes(PyArray_DESCR(int_a), NULL)) score += 10000;\n"
-        "    if (PyArray_EquivTypenums(NPY_INT, NPY_INT)) score += 100000;\n"
-        "    if (!PyArray_EquivTypenums(NPY_INT, NPY_DOUBLE)) score += 1000000;\n"
-        "    if (!PyArray_EquivTypenums(9999, NPY_INT) && PyErr_Occurred() == NULL) score += 10000000;\n"
-        "    Py_DECREF(int_a_obj);\n"
-        "    Py_DECREF(int_b_obj);\n"
-        "    Py_DECREF(double_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_new_from_descr_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *descr_obj = PyArray_SimpleNewFromDescr(1, dims, PyArray_DescrFromType(NPY_DOUBLE));\n"
-        "    if (descr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *descr_arr = (PyArrayObject *)descr_obj;\n"
-        "    signed char raw[3] = {4, 5, 6};\n"
-        "    PyObject *data_obj = PyArray_NewFromDescr((PyTypeObject *)PyArray_API[0], PyArray_DescrFromType(NPY_BYTE), 1, dims, NULL, raw, 0, NULL);\n"
-        "    if (data_obj == NULL) {\n"
-        "        Py_DECREF(descr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *data_arr = (PyArrayObject *)data_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_TYPE(descr_arr) == NPY_DOUBLE && PyArray_NDIM(descr_arr) == 1 && PyArray_SIZE(descr_arr) == 3) score += 1;\n"
-        "    if (PyArray_ITEMSIZE(descr_arr) == (int)sizeof(double)) score += 10;\n"
-        "    if (PyArray_TYPE(data_arr) == NPY_BYTE && PyArray_DATA(data_arr) == raw) score += 100;\n"
-        "    npy_intp strides[1] = {1};\n"
-        "    PyObject *strided_obj = PyArray_NewFromDescr((PyTypeObject *)PyArray_API[0], PyArray_DescrFromType(NPY_BYTE), 1, dims, strides, NULL, 0, NULL);\n"
-        "    if (strided_obj == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 1000;\n"
-        "    Py_XDECREF(strided_obj);\n"
-        "    PyErr_Clear();\n"
-        "    PyObject *null_descr_obj = PyArray_NewFromDescr((PyTypeObject *)PyArray_API[0], NULL, 1, dims, NULL, NULL, 0, NULL);\n"
-        "    if (null_descr_obj == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 10000;\n"
-        "    Py_XDECREF(null_descr_obj);\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(descr_obj);\n"
-        "    Py_DECREF(data_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_new_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 2};\n"
-        "    PyObject *owned_obj = PyArray_New(&PyArray_Type, 2, dims, NPY_INT, NULL, NULL, 0, 0, NULL);\n"
-        "    if (owned_obj == NULL) return NULL;\n"
-        "    PyArrayObject *owned = (PyArrayObject *)owned_obj;\n"
-        "    int *owned_data = (int *)PyArray_DATA(owned);\n"
-        "    signed char raw[3] = {1, 2, 3};\n"
-        "    npy_intp raw_dims[1] = {3};\n"
-        "    PyObject *external_obj = PyArray_New(&PyArray_Type, 1, raw_dims, NPY_BYTE, NULL, raw, 0, 0, NULL);\n"
-        "    if (external_obj == NULL) {\n"
-        "        Py_DECREF(owned_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *external = (PyArrayObject *)external_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_TYPE(owned) == NPY_INT && PyArray_NDIM(owned) == 2 && PyArray_SIZE(owned) == 4) score += 1;\n"
-        "    if (PyArray_ITEMSIZE(owned) == (int)sizeof(int) && owned_data != NULL) {\n"
-        "        owned_data[0] = 7;\n"
-        "        owned_data[3] = 10;\n"
-        "        if (owned_data[0] == 7 && owned_data[3] == 10) score += 10;\n"
-        "    }\n"
-        "    if (PyArray_TYPE(external) == NPY_BYTE && PyArray_DATA(external) == raw && PyArray_SIZE(external) == 3) score += 100;\n"
-        "    raw[1] = 9;\n"
-        "    if (((signed char *)PyArray_DATA(external))[1] == 9) score += 1000;\n"
-        "    npy_intp strides[1] = {1};\n"
-        "    PyObject *strided_obj = PyArray_New(&PyArray_Type, 1, raw_dims, NPY_BYTE, strides, NULL, 0, 0, NULL);\n"
-        "    if (strided_obj == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 10000;\n"
-        "    Py_XDECREF(strided_obj);\n"
-        "    PyErr_Clear();\n"
-        "    PyObject *null_subtype_obj = PyArray_New(NULL, 1, raw_dims, NPY_BYTE, NULL, NULL, 0, 0, NULL);\n"
-        "    if (null_subtype_obj == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 100000;\n"
-        "    Py_XDECREF(null_subtype_obj);\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(external_obj);\n"
-        "    Py_DECREF(owned_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_array_check_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *non_arr = PyLong_FromLong(7);\n"
-        "    if (arr_obj == NULL || non_arr == NULL) {\n"
-        "        Py_XDECREF(arr_obj);\n"
-        "        Py_XDECREF(non_arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long score = 0;\n"
-        "    if (PyArray_Check(arr_obj)) score += 1;\n"
-        "    if (PyArray_CheckExact(arr_obj)) score += 10;\n"
-        "    if (!PyArray_Check(non_arr)) score += 100;\n"
-        "    if (!PyArray_CheckExact(non_arr)) score += 1000;\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    Py_DECREF(non_arr);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_size_itemsize_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp int_dims[2] = {2, 3};\n"
-        "    npy_intp double_dims[1] = {4};\n"
-        "    PyObject *int_obj = PyArray_SimpleNew(2, int_dims, NPY_INT);\n"
-        "    PyObject *double_obj = PyArray_SimpleNew(1, double_dims, NPY_DOUBLE);\n"
-        "    if (int_obj == NULL || double_obj == NULL) {\n"
-        "        Py_XDECREF(int_obj);\n"
-        "        Py_XDECREF(double_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *int_arr = (PyArrayObject *)int_obj;\n"
-        "    PyArrayObject *double_arr = (PyArrayObject *)double_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_SIZE(int_arr) == 6) score += 1;\n"
-        "    if (PyArray_ITEMSIZE(int_arr) == (int)sizeof(int)) score += 10;\n"
-        "    if (PyArray_SIZE(double_arr) == 4) score += 100;\n"
-        "    if (PyArray_ITEMSIZE(double_arr) == (int)sizeof(double)) score += 1000;\n"
-        "    Py_DECREF(int_obj);\n"
-        "    Py_DECREF(double_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_array_size_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    PyObject *list = PyList_New(2);\n"
-        "    if (arr == NULL || list == NULL) {\n"
-        "        Py_XDECREF(arr);\n"
-        "        Py_XDECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long score = 0;\n"
-        "    if (PyArray_Size(arr) == 6) score += 1;\n"
-        "    if (PyArray_Size(Py_None) == 0) score += 10;\n"
-        "    if (PyArray_Size(list) == 0) score += 100;\n"
-        "    if (PyArray_Size(NULL) == 0) score += 1000;\n"
-        "    Py_DECREF(list);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_accessor_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *obj = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)obj;\n"
-        "    npy_intp *arr_dims = PyArray_DIMS(arr);\n"
-        "    npy_intp *arr_strides = PyArray_STRIDES(arr);\n"
-        "    int *arr_data = (int *)PyArray_DATA(arr);\n"
-        "    PyArray_Descr *descr = PyArray_DESCR(arr);\n"
-        "    long score = 0;\n"
-        "    if (PyArray_NDIM(arr) == 2) score += 1;\n"
-        "    if (arr_dims != NULL && arr_dims[0] == 2 && arr_dims[1] == 3) score += 10;\n"
-        "    if (arr_strides != NULL && arr_strides[0] == 3 * (npy_intp)sizeof(int) && arr_strides[1] == (npy_intp)sizeof(int)) score += 100;\n"
-        "    if (arr_data != NULL) score += 1000;\n"
-        "    if (descr != NULL && descr->type_num == NPY_INT) score += 10000;\n"
-        "    if (PyArray_DIM(arr, 0) == 2 && PyArray_DIM(arr, 1) == 3) score += 100000;\n"
-        "    if (PyArray_BYTES(arr) == (void *)arr_data) score += 1000000;\n"
-        "    Py_DECREF(obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_core_provider_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyObject *owned = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    int raw[3] = {1, 2, 3};\n"
-        "    PyObject *borrowed = PyArray_SimpleNewFromData(1, dims, NPY_INT, raw);\n"
-        "    PyObject *v0 = PyLong_FromLong(5);\n"
-        "    PyObject *v1 = PyLong_FromLong(6);\n"
-        "    PyObject *seq = NULL;\n"
-        "    PyObject *from_any = NULL;\n"
-        "    PyObject *item = NULL;\n"
-        "    PyObject *replacement = NULL;\n"
-        "    if (owned == NULL || borrowed == NULL || v0 == NULL || v1 == NULL) {\n"
-        "        Py_XDECREF(owned);\n"
-        "        Py_XDECREF(borrowed);\n"
-        "        Py_XDECREF(v0);\n"
-        "        Py_XDECREF(v1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    seq = PyTuple_Pack(2, v0, v1);\n"
-        "    Py_DECREF(v0);\n"
-        "    Py_DECREF(v1);\n"
-        "    if (seq == NULL) {\n"
-        "        Py_DECREF(owned);\n"
-        "        Py_DECREF(borrowed);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    from_any = PyArray_FromAny(seq, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(seq);\n"
-        "    if (from_any == NULL) {\n"
-        "        Py_DECREF(owned);\n"
-        "        Py_DECREF(borrowed);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *owned_arr = (PyArrayObject *)owned;\n"
-        "    PyArrayObject *borrowed_arr = (PyArrayObject *)borrowed;\n"
-        "    PyArrayObject *from_any_arr = (PyArrayObject *)from_any;\n"
-        "    long score = 0;\n"
-        "    if (descr != NULL && descr->type_num == NPY_INT) score += 1;\n"
-        "    if (PyArray_NDIM(owned_arr) == 1 && PyArray_SIZE(owned_arr) == 3 && PyArray_TYPE(owned_arr) == NPY_INT) score += 10;\n"
-        "    if (PyArray_DATA(borrowed_arr) == raw && PyArray_SIZE(borrowed_arr) == 3) score += 100;\n"
-        "    if (PyArray_NDIM(from_any_arr) == 1 && PyArray_SIZE(from_any_arr) == 2 && PyArray_TYPE(from_any_arr) == NPY_LONG) score += 1000;\n"
-        "    item = PyArray_GETITEM(borrowed_arr, &raw[1]);\n"
-        "    if (item != NULL && PyLong_AsLong(item) == 2) score += 10000;\n"
-        "    Py_XDECREF(item);\n"
-        "    replacement = PyLong_FromLong(9);\n"
-        "    if (replacement == NULL) {\n"
-        "        Py_DECREF(from_any);\n"
-        "        Py_DECREF(owned);\n"
-        "        Py_DECREF(borrowed);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_SETITEM(borrowed_arr, &raw[2], replacement) == 0 && raw[2] == 9) score += 100000;\n"
-        "    Py_DECREF(replacement);\n"
-        "    if (PyErr_Occurred() != NULL) {\n"
-        "        Py_DECREF(from_any);\n"
-        "        Py_DECREF(owned);\n"
-        "        Py_DECREF(borrowed);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    Py_DECREF(from_any);\n"
-        "    Py_DECREF(owned);\n"
-        "    Py_DECREF(borrowed);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_base_object_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    int raw[2] = {4, 5};\n"
-        "    PyObject *owned = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *borrowed = PyArray_SimpleNewFromData(1, dims, NPY_INT, raw);\n"
-        '    PyObject *base = PyBytes_FromString("owner");\n'
-        "    if (owned == NULL || borrowed == NULL || base == NULL) {\n"
-        "        Py_XDECREF(owned);\n"
-        "        Py_XDECREF(borrowed);\n"
-        "        Py_XDECREF(base);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *owned_arr = (PyArrayObject *)owned;\n"
-        "    PyArrayObject *borrowed_arr = (PyArrayObject *)borrowed;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_BASE(owned_arr) == NULL) score += 1;\n"
-        "    if (PyArray_SetBaseObject(borrowed_arr, base) == 0) score += 10;\n"
-        "    if (PyArray_BASE(borrowed_arr) == base) score += 100;\n"
-        "    if (Py_REFCNT(base) == 1) score += 1000;\n"
-        "    PyObject *base2 = PyLong_FromLong(99);\n"
-        "    PyObject *with_base = PyArray_NewFromDescr((PyTypeObject *)PyArray_API[0], PyArray_DescrFromType(NPY_BYTE), 1, dims, NULL, raw, 0, base2);\n"
-        "    if (with_base == NULL) {\n"
-        "        Py_DECREF(owned);\n"
-        "        Py_DECREF(borrowed);\n"
-        "        Py_XDECREF(base2);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_BASE((PyArrayObject *)with_base) == base2) score += 10000;\n"
-        "    Py_DECREF(with_base);\n"
-        "    Py_DECREF(owned);\n"
-        "    Py_DECREF(borrowed);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_return_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *scalar_arr_obj = PyArray_SimpleNew(0, NULL, NPY_INT);\n"
-        "    if (arr_obj == NULL || scalar_arr_obj == NULL) {\n"
-        "        Py_XDECREF(arr_obj);\n"
-        "        Py_XDECREF(scalar_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *arr = (PyArrayObject *)arr_obj;\n"
-        "    PyArrayObject *scalar_arr = (PyArrayObject *)scalar_arr_obj;\n"
-        "    int *arr_data = (int *)PyArray_DATA(arr);\n"
-        "    int *scalar_data = (int *)PyArray_DATA(scalar_arr);\n"
-        "    if (arr_data == NULL || scalar_data == NULL) {\n"
-        "        Py_DECREF(arr_obj);\n"
-        "        Py_DECREF(scalar_arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    arr_data[0] = 7;\n"
-        "    arr_data[1] = 8;\n"
-        "    scalar_data[0] = 42;\n"
-        "    long score = 0;\n"
-        "    PyObject *arr_ret = PyArray_Return(arr);\n"
-        "    if (arr_ret == arr_obj) score += 1;\n"
-        "    if (arr_ret != NULL && PyArray_Check(arr_ret) && PyArray_SIZE((PyArrayObject *)arr_ret) == 2) score += 10;\n"
-        "    Py_DECREF(arr_ret);\n"
-        "    PyObject *scalar_ret = PyArray_Return(scalar_arr);\n"
-        "    if (scalar_ret != scalar_arr_obj) score += 100;\n"
-        "    if (scalar_ret != NULL && PyLong_Check(scalar_ret) && PyLong_AsLong(scalar_ret) == 42) score += 1000;\n"
-        "    Py_DECREF(scalar_ret);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_flags_mutation_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_ISWRITEABLE(arr)) score += 1;\n"
-        "    PyArray_CLEARFLAGS(arr, NPY_ARRAY_WRITEABLE);\n"
-        "    if (!PyArray_ISWRITEABLE(arr)) score += 10;\n"
-        "    PyArray_ENABLEFLAGS(arr, NPY_ARRAY_WRITEABLE);\n"
-        "    if (PyArray_ISWRITEABLE(arr)) score += 100;\n"
-        "    PyArray_CLEARFLAGS(arr, NPY_ARRAY_ALIGNED);\n"
-        "    if (!PyArray_ISALIGNED(arr)) score += 1000;\n"
-        "    PyArray_UpdateFlags(arr, NPY_ARRAY_ALIGNED);\n"
-        "    if (PyArray_ISALIGNED(arr)) score += 10000;\n"
-        "    PyArray_CLEARFLAGS(arr, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_F_CONTIGUOUS);\n"
-        "    if (!PyArray_ISCONTIGUOUS(arr) && !PyArray_IS_F_CONTIGUOUS(arr)) score += 100000;\n"
-        "    PyArray_UpdateFlags(arr, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_F_CONTIGUOUS);\n"
-        "    if (PyArray_ISCONTIGUOUS(arr) && PyArray_IS_F_CONTIGUOUS(arr)) score += 1000000;\n"
-        "    Py_DECREF(obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_copy_into_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    npy_intp mismatch_dims[1] = {2};\n"
-        "    PyObject *src_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *dst_obj = PyArray_ZEROS(1, dims, NPY_INT, 0);\n"
-        "    PyObject *mismatch_obj = PyArray_ZEROS(1, mismatch_dims, NPY_INT, 0);\n"
-        "    if (src_obj == NULL || dst_obj == NULL || mismatch_obj == NULL) {\n"
-        "        Py_XDECREF(src_obj);\n"
-        "        Py_XDECREF(dst_obj);\n"
-        "        Py_XDECREF(mismatch_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *src = (PyArrayObject *)src_obj;\n"
-        "    PyArrayObject *dst = (PyArrayObject *)dst_obj;\n"
-        "    PyArrayObject *mismatch = (PyArrayObject *)mismatch_obj;\n"
-        "    int *src_data = (int *)PyArray_DATA(src);\n"
-        "    int *dst_data = (int *)PyArray_DATA(dst);\n"
-        "    if (src_data == NULL || dst_data == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(dst_obj);\n"
-        "        Py_DECREF(mismatch_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    src_data[0] = 3;\n"
-        "    src_data[1] = 4;\n"
-        "    src_data[2] = 5;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CopyInto(dst, src) == 0) score += 1;\n"
-        "    if (dst_data[0] == 3 && dst_data[1] == 4 && dst_data[2] == 5) score += 10;\n"
-        "    src_data[0] = 6;\n"
-        "    src_data[1] = 7;\n"
-        "    src_data[2] = 8;\n"
-        "    if (PyArray_CopyAnyInto(dst, src) == 0) score += 100;\n"
-        "    if (dst_data[0] == 6 && dst_data[1] == 7 && dst_data[2] == 8) score += 1000;\n"
-        "    if (PyArray_CopyInto(mismatch, src) != 0 && PyErr_ExceptionMatches(PyExc_ValueError)) score += 10000;\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(src_obj);\n"
-        "    Py_DECREF(dst_obj);\n"
-        "    Py_DECREF(mismatch_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_to_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)obj;\n"
-        "    int *data = (int *)PyArray_DATA(arr);\n"
-        "    if (data == NULL) {\n"
-        "        Py_DECREF(obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    data[0] = 11;\n"
-        "    data[1] = 12;\n"
-        "    PyObject *scalar0 = PyArray_ToScalar((void *)data, arr);\n"
-        "    PyObject *scalar1 = PyArray_ToScalar((void *)(data + 1), arr);\n"
-        "    if (scalar0 == NULL || scalar1 == NULL) {\n"
-        "        Py_XDECREF(scalar0);\n"
-        "        Py_XDECREF(scalar1);\n"
-        "        Py_DECREF(obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long score = 0;\n"
-        "    if (PyLong_Check(scalar0) && PyLong_AsLong(scalar0) == 11) score += 1;\n"
-        "    if (PyLong_Check(scalar1) && PyLong_AsLong(scalar1) == 12) score += 10;\n"
-        "    Py_DECREF(scalar0);\n"
-        "    Py_DECREF(scalar1);\n"
-        "    PyObject *bad = PyArray_ToScalar(NULL, arr);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 100;\n"
-        "    Py_XDECREF(bad);\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_copy_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *src_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *obj_obj = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (src_obj == NULL || obj_obj == NULL) {\n"
-        "        Py_XDECREF(src_obj);\n"
-        "        Py_XDECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *src = (PyArrayObject *)src_obj;\n"
-        "    int *src_data = (int *)PyArray_DATA(src);\n"
-        "    if (src_data == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    src_data[0] = 21;\n"
-        "    src_data[1] = 22;\n"
-        "    PyObject *copy_obj = PyArray_Copy(src);\n"
-        "    if (copy_obj == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *copy = (PyArrayObject *)copy_obj;\n"
-        "    int *copy_data = (int *)PyArray_DATA(copy);\n"
-        "    long score = 0;\n"
-        "    if (copy_obj != src_obj && PyArray_CheckExact(copy) && PyArray_SIZE(copy) == 2) score += 1;\n"
-        "    if (copy_data != NULL && copy_data[0] == 21 && copy_data[1] == 22) score += 10;\n"
-        "    src_data[0] = 99;\n"
-        "    if (copy_data != NULL && copy_data[0] == 21) score += 100;\n"
-        "    PyObject *obj_copy = PyArray_Copy((PyArrayObject *)obj_obj);\n"
-        "    if (obj_copy == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 1000;\n"
-        "    Py_XDECREF(obj_copy);\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(copy_obj);\n"
-        "    Py_DECREF(src_obj);\n"
-        "    Py_DECREF(obj_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_new_copy_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *src_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *obj_obj = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (src_obj == NULL || obj_obj == NULL) {\n"
-        "        Py_XDECREF(src_obj);\n"
-        "        Py_XDECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *src = (PyArrayObject *)src_obj;\n"
-        "    int *src_data = (int *)PyArray_DATA(src);\n"
-        "    if (src_data == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    src_data[0] = 41;\n"
-        "    src_data[1] = 42;\n"
-        "    PyObject *copy_obj = PyArray_NewCopy(src, NPY_KEEPORDER);\n"
-        "    if (copy_obj == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(obj_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *copy = (PyArrayObject *)copy_obj;\n"
-        "    int *copy_data = (int *)PyArray_DATA(copy);\n"
-        "    long score = 0;\n"
-        "    if (copy_obj != src_obj && PyArray_CheckExact(copy) && PyArray_SIZE(copy) == 2) score += 1;\n"
-        "    if (copy_data != NULL && copy_data[0] == 41 && copy_data[1] == 42) score += 10;\n"
-        "    src_data[0] = 99;\n"
-        "    if (copy_data != NULL && copy_data[0] == 41) score += 100;\n"
-        "    PyObject *obj_copy = PyArray_NewCopy((PyArrayObject *)obj_obj, NPY_KEEPORDER);\n"
-        "    if (obj_copy == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 1000;\n"
-        "    Py_XDECREF(obj_copy);\n"
-        "    PyErr_Clear();\n"
-        "    PyObject *null_copy = PyArray_NewCopy(NULL, NPY_CORDER);\n"
-        "    if (null_copy == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 10000;\n"
-        "    Py_XDECREF(null_copy);\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(copy_obj);\n"
-        "    Py_DECREF(src_obj);\n"
-        "    Py_DECREF(obj_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_copy_object_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *dest_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    PyObject *src_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (dest_obj == NULL || src_obj == NULL) {\n"
-        "        Py_XDECREF(dest_obj);\n"
-        "        Py_XDECREF(src_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *src = (long *)PyArray_DATA((PyArrayObject *)src_obj);\n"
-        "    long *dest = (long *)PyArray_DATA((PyArrayObject *)dest_obj);\n"
-        "    src[0] = 1; src[1] = 2; src[2] = 3;\n"
-        "    if (PyArray_CopyObject((PyArrayObject *)dest_obj, src_obj) == 0 && dest[0] == 1 && dest[1] == 2 && dest[2] == 3) score += 1;\n"
-        "    PyObject *list = PyList_New(3);\n"
-        "    if (list == NULL) { Py_DECREF(dest_obj); Py_DECREF(src_obj); return NULL; }\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(4)) != 0 ||\n"
-        "        PyList_SetItem(list, 1, PyLong_FromLong(5)) != 0 ||\n"
-        "        PyList_SetItem(list, 2, PyLong_FromLong(6)) != 0) {\n"
-        "        Py_DECREF(list);\n"
-        "        Py_DECREF(dest_obj);\n"
-        "        Py_DECREF(src_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_CopyObject((PyArrayObject *)dest_obj, list) == 0 && dest[0] == 4 && dest[1] == 5 && dest[2] == 6) score += 10;\n"
-        "    Py_DECREF(list);\n"
-        "    PyObject *scalar = PyLong_FromLong(9);\n"
-        "    if (scalar == NULL) { Py_DECREF(dest_obj); Py_DECREF(src_obj); return NULL; }\n"
-        "    if (PyArray_CopyObject((PyArrayObject *)dest_obj, scalar) == 0 && dest[0] == 9 && dest[1] == 9 && dest[2] == 9) score += 100;\n"
-        "    Py_DECREF(scalar);\n"
-        "    PyObject *short_list = PyList_New(2);\n"
-        "    if (short_list == NULL) { Py_DECREF(dest_obj); Py_DECREF(src_obj); return NULL; }\n"
-        "    if (PyList_SetItem(short_list, 0, PyLong_FromLong(7)) != 0 ||\n"
-        "        PyList_SetItem(short_list, 1, PyLong_FromLong(8)) != 0) {\n"
-        "        Py_DECREF(short_list);\n"
-        "        Py_DECREF(dest_obj);\n"
-        "        Py_DECREF(src_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_CopyObject((PyArrayObject *)dest_obj, short_list) != 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(short_list);\n"
-        "    Py_DECREF(dest_obj);\n"
-        "    Py_DECREF(src_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_resize_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3;\n"
-        "    npy_intp grow_dims[1] = {5};\n"
-        "    PyArray_Dims grow = {grow_dims, 1};\n"
-        "    PyObject *ret = PyArray_Resize((PyArrayObject *)arr, &grow, 0, NPY_CORDER);\n"
-        "    data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (ret == Py_None && PyArray_SIZE((PyArrayObject *)arr) == 5 && data[0] == 1 && data[1] == 2 && data[2] == 3 && data[3] == 0 && data[4] == 0) score += 1;\n"
-        "    Py_XDECREF(ret);\n"
-        "    npy_intp shrink_dims[1] = {2};\n"
-        "    PyArray_Dims shrink = {shrink_dims, 1};\n"
-        "    ret = PyArray_Resize((PyArrayObject *)arr, &shrink, 0, NPY_CORDER);\n"
-        "    data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (ret == Py_None && PyArray_SIZE((PyArrayObject *)arr) == 2 && data[0] == 1 && data[1] == 2) score += 10;\n"
-        "    Py_XDECREF(ret);\n"
-        "    npy_intp matrix_dims[2] = {2, 2};\n"
-        "    PyArray_Dims matrix = {matrix_dims, 2};\n"
-        "    ret = PyArray_Resize((PyArrayObject *)arr, &matrix, 0, NPY_CORDER);\n"
-        "    data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    npy_intp *shape = PyArray_DIMS((PyArrayObject *)arr);\n"
-        "    npy_intp *strides = PyArray_STRIDES((PyArrayObject *)arr);\n"
-        "    if (ret == Py_None && PyArray_NDIM((PyArrayObject *)arr) == 2 && shape[0] == 2 && shape[1] == 2 &&\n"
-        "        strides[0] == 2 * (npy_intp)sizeof(int) && strides[1] == (npy_intp)sizeof(int) &&\n"
-        "        data[0] == 1 && data[1] == 2 && data[2] == 0 && data[3] == 0) score += 100;\n"
-        "    Py_XDECREF(ret);\n"
-        "    int raw[2] = {7, 8};\n"
-        "    npy_intp view_dims[1] = {2};\n"
-        "    PyObject *view = PyArray_SimpleNewFromData(1, view_dims, NPY_INT, raw);\n"
-        "    if (view == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    npy_intp reject_dims[1] = {3};\n"
-        "    PyArray_Dims reject = {reject_dims, 1};\n"
-        "    ret = PyArray_Resize((PyArrayObject *)view, &reject, 0, NPY_CORDER);\n"
-        "    if (ret == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(ret);\n"
-        "    Py_DECREF(view);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_new_like_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *proto = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (proto == NULL) return NULL;\n"
-        "    PyObject *same = PyArray_NewLikeArray((PyArrayObject *)proto, NPY_CORDER, NULL, 0);\n"
-        "    if (same != NULL && same != proto && PyArray_NDIM((PyArrayObject *)same) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)same)[0] == 2 && PyArray_DIMS((PyArrayObject *)same)[1] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)same) == NPY_INT && PyArray_ITEMSIZE((PyArrayObject *)same) == (npy_intp)sizeof(int) &&\n"
-        "        PyArray_DATA((PyArrayObject *)same) != PyArray_DATA((PyArrayObject *)proto)) score += 1;\n"
-        "    Py_XDECREF(same);\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_DOUBLE);\n"
-        "    if (descr == NULL) { Py_DECREF(proto); return NULL; }\n"
-        "    PyObject *typed = PyArray_NewLikeArray((PyArrayObject *)proto, NPY_ANYORDER, descr, 0);\n"
-        "    if (typed != NULL && PyArray_NDIM((PyArrayObject *)typed) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)typed)[0] == 2 && PyArray_DIMS((PyArrayObject *)typed)[1] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)typed) == NPY_DOUBLE && PyArray_ITEMSIZE((PyArrayObject *)typed) == (npy_intp)sizeof(double)) score += 10;\n"
-        "    Py_XDECREF(typed);\n"
-        "    npy_intp one_dims[1] = {4};\n"
-        "    PyObject *one = PyArray_SimpleNew(1, one_dims, NPY_INT);\n"
-        "    if (one == NULL) { Py_DECREF(proto); return NULL; }\n"
-        "    PyObject *one_like = PyArray_NewLikeArray((PyArrayObject *)one, NPY_FORTRANORDER, NULL, 0);\n"
-        "    if (one_like != NULL && PyArray_NDIM((PyArrayObject *)one_like) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)one_like)[0] == 4 && PyArray_TYPE((PyArrayObject *)one_like) == NPY_INT) score += 100;\n"
-        "    Py_XDECREF(one_like);\n"
-        "    PyObject *fortran_reject = PyArray_NewLikeArray((PyArrayObject *)proto, NPY_FORTRANORDER, NULL, 0);\n"
-        "    if (fortran_reject == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(fortran_reject);\n"
-        "    Py_DECREF(one);\n"
-        "    Py_DECREF(proto);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_view_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 9;\n"
-        "    PyObject *view = PyArray_View((PyArrayObject *)arr, NULL, NULL);\n"
-        "    if (view != NULL && view != arr && PyArray_DATA((PyArrayObject *)view) == PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_BASE((PyArrayObject *)view) == arr && PyArray_NDIM((PyArrayObject *)view) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)view)[0] == 2 && PyArray_DIMS((PyArrayObject *)view)[1] == 2 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)view)[0] == 2 * (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)view)[1] == (npy_intp)sizeof(int) &&\n"
-        "        PyArray_TYPE((PyArrayObject *)view) == NPY_INT && ((int *)PyArray_DATA((PyArrayObject *)view))[0] == 9) score += 1;\n"
-        "    Py_XDECREF(view);\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_DOUBLE);\n"
-        "    if (descr == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    PyObject *typed = PyArray_View((PyArrayObject *)arr, descr, NULL);\n"
-        "    if (typed == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10; }\n"
-        "    Py_XDECREF(typed);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_squeeze_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[3] = {1, 2, 1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(3, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 4; data[1] = 5;\n"
-        "    PyObject *sq = PyArray_Squeeze((PyArrayObject *)arr);\n"
-        "    if (sq != NULL && sq != arr && PyArray_BASE((PyArrayObject *)sq) == arr &&\n"
-        "        PyArray_DATA((PyArrayObject *)sq) == PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_NDIM((PyArrayObject *)sq) == 1 && PyArray_DIMS((PyArrayObject *)sq)[0] == 2 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)sq)[0] == (npy_intp)sizeof(int) &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)sq))[1] == 5) score += 1;\n"
-        "    Py_XDECREF(sq);\n"
-        "    npy_intp scalar_dims[1] = {1};\n"
-        "    PyObject *scalar = PyArray_SimpleNew(1, scalar_dims, NPY_INT);\n"
-        "    if (scalar == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    ((int *)PyArray_DATA((PyArrayObject *)scalar))[0] = 7;\n"
-        "    PyObject *scalar_sq = PyArray_Squeeze((PyArrayObject *)scalar);\n"
-        "    if (scalar_sq != NULL && PyArray_NDIM((PyArrayObject *)scalar_sq) == 0 &&\n"
-        "        PyArray_BASE((PyArrayObject *)scalar_sq) == scalar &&\n"
-        "        PyArray_DATA((PyArrayObject *)scalar_sq) == PyArray_DATA((PyArrayObject *)scalar) &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)scalar_sq))[0] == 7) score += 10;\n"
-        "    Py_XDECREF(scalar_sq);\n"
-        "    npy_intp full_dims[2] = {2, 3};\n"
-        "    PyObject *full = PyArray_SimpleNew(2, full_dims, NPY_INT);\n"
-        "    if (full == NULL) { Py_DECREF(scalar); Py_DECREF(arr); return NULL; }\n"
-        "    PyObject *same = PyArray_Squeeze((PyArrayObject *)full);\n"
-        "    if (same == full) score += 100;\n"
-        "    Py_XDECREF(same);\n"
-        "    Py_DECREF(full);\n"
-        "    Py_DECREF(scalar);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_transpose_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *tr = PyArray_Transpose((PyArrayObject *)arr, NULL);\n"
-        "    if (tr != NULL && tr != arr && PyArray_BASE((PyArrayObject *)tr) == arr &&\n"
-        "        PyArray_DATA((PyArrayObject *)tr) == PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_NDIM((PyArrayObject *)tr) == 2 && PyArray_DIMS((PyArrayObject *)tr)[0] == 3 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)tr)[1] == 2 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)tr)[0] == (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)tr)[1] == 3 * (npy_intp)sizeof(int) &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)tr))[0] == 1) score += 1;\n"
-        "    Py_XDECREF(tr);\n"
-        "    npy_intp identity_axes[2] = {0, 1};\n"
-        "    PyArray_Dims identity = {identity_axes, 2};\n"
-        "    PyObject *same_order = PyArray_Transpose((PyArrayObject *)arr, &identity);\n"
-        "    if (same_order != NULL && same_order != arr && PyArray_BASE((PyArrayObject *)same_order) == arr &&\n"
-        "        PyArray_DIMS((PyArrayObject *)same_order)[0] == 2 && PyArray_DIMS((PyArrayObject *)same_order)[1] == 3 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)same_order)[0] == 3 * (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)same_order)[1] == (npy_intp)sizeof(int)) score += 10;\n"
-        "    Py_XDECREF(same_order);\n"
-        "    npy_intp repeated_axes[2] = {0, 0};\n"
-        "    PyArray_Dims repeated = {repeated_axes, 2};\n"
-        "    PyObject *bad = PyArray_Transpose((PyArrayObject *)arr, &repeated);\n"
-        "    if (bad == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(bad);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_swap_axes_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (data == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *swapped = PyArray_SwapAxes((PyArrayObject *)arr, 0, 1);\n"
-        "    if (swapped != NULL && swapped != arr && PyArray_BASE((PyArrayObject *)swapped) == arr &&\n"
-        "        PyArray_DATA((PyArrayObject *)swapped) == data && PyArray_NDIM((PyArrayObject *)swapped) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)swapped)[0] == 3 && PyArray_DIMS((PyArrayObject *)swapped)[1] == 2 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[0] == (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[1] == 3 * (npy_intp)sizeof(int)) score += 1;\n"
-        "    Py_XDECREF(swapped);\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)arr, -1, 0);\n"
-        "    if (swapped != NULL && PyArray_DIMS((PyArrayObject *)swapped)[0] == 3 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)swapped)[1] == 2 && PyArray_BASE((PyArrayObject *)swapped) == arr) score += 10;\n"
-        "    Py_XDECREF(swapped);\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)arr, 1, 1);\n"
-        "    if (swapped != NULL && swapped != arr && PyArray_BASE((PyArrayObject *)swapped) == arr &&\n"
-        "        PyArray_DIMS((PyArrayObject *)swapped)[0] == 2 && PyArray_DIMS((PyArrayObject *)swapped)[1] == 3 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[0] == 3 * (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[1] == (npy_intp)sizeof(int)) score += 100;\n"
-        "    Py_XDECREF(swapped);\n"
-        "    npy_intp dims3[3] = {2, 3, 4};\n"
-        "    PyObject *arr3 = PyArray_SimpleNew(3, dims3, NPY_INT);\n"
-        "    if (arr3 == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)arr3, 0, 2);\n"
-        "    if (swapped != NULL && PyArray_NDIM((PyArrayObject *)swapped) == 3 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)swapped)[0] == 4 && PyArray_DIMS((PyArrayObject *)swapped)[1] == 3 && PyArray_DIMS((PyArrayObject *)swapped)[2] == 2 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[0] == (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[1] == 4 * (npy_intp)sizeof(int) &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)swapped)[2] == 12 * (npy_intp)sizeof(int) &&\n"
-        "        PyArray_BASE((PyArrayObject *)swapped) == arr3) score += 1000;\n"
-        "    Py_XDECREF(swapped);\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)arr, 2, 0);\n"
-        "    if (swapped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(swapped);\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)Py_None, 0, 1);\n"
-        "    if (swapped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(swapped);\n"
-        "    PyObject *tr = PyArray_Transpose((PyArrayObject *)arr, NULL);\n"
-        "    if (tr == NULL) { Py_DECREF(arr3); Py_DECREF(arr); return NULL; }\n"
-        "    swapped = PyArray_SwapAxes((PyArrayObject *)tr, 0, 1);\n"
-        "    if (swapped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(swapped);\n"
-        "    Py_DECREF(tr);\n"
-        "    Py_DECREF(arr3);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_ravel_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *flat = PyArray_Ravel((PyArrayObject *)arr, NPY_CORDER);\n"
-        "    if (flat != NULL && flat != arr && PyArray_BASE((PyArrayObject *)flat) == arr &&\n"
-        "        PyArray_DATA((PyArrayObject *)flat) == PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_NDIM((PyArrayObject *)flat) == 1 && PyArray_DIMS((PyArrayObject *)flat)[0] == 6 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)flat)[0] == (npy_intp)sizeof(int) &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)flat))[5] == 6) score += 1;\n"
-        "    Py_XDECREF(flat);\n"
-        "    PyObject *any = PyArray_Ravel((PyArrayObject *)arr, NPY_ANYORDER);\n"
-        "    if (any != NULL && PyArray_BASE((PyArrayObject *)any) == arr &&\n"
-        "        PyArray_NDIM((PyArrayObject *)any) == 1 && PyArray_DIMS((PyArrayObject *)any)[0] == 6 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)any)[0] == (npy_intp)sizeof(int)) score += 10;\n"
-        "    Py_XDECREF(any);\n"
-        "    PyObject *bad = PyArray_Ravel((PyArrayObject *)arr, NPY_FORTRANORDER);\n"
-        "    if (bad == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(bad);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_flatten_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *flat = PyArray_Flatten((PyArrayObject *)arr, NPY_CORDER);\n"
-        "    if (flat != NULL && flat != arr && PyArray_BASE((PyArrayObject *)flat) == NULL &&\n"
-        "        PyArray_DATA((PyArrayObject *)flat) != PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_NDIM((PyArrayObject *)flat) == 1 && PyArray_DIMS((PyArrayObject *)flat)[0] == 6 &&\n"
-        "        PyArray_STRIDES((PyArrayObject *)flat)[0] == (npy_intp)sizeof(int) &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)flat))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)flat))[5] == 6) score += 1;\n"
-        "    data[0] = 99;\n"
-        "    if (flat != NULL && ((int *)PyArray_DATA((PyArrayObject *)flat))[0] == 1) score += 10;\n"
-        "    Py_XDECREF(flat);\n"
-        "    PyObject *any = PyArray_Flatten((PyArrayObject *)arr, NPY_ANYORDER);\n"
-        "    if (any != NULL && PyArray_BASE((PyArrayObject *)any) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)any) == 1 && PyArray_DIMS((PyArrayObject *)any)[0] == 6 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)any))[0] == 99) score += 100;\n"
-        "    Py_XDECREF(any);\n"
-        "    PyObject *bad = PyArray_Flatten((PyArrayObject *)arr, NPY_FORTRANORDER);\n"
-        "    if (bad == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(bad);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_take_from_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40;\n"
-        "    npy_intp idx_dims[1] = {3};\n"
-        "    PyObject *idx = PyArray_SimpleNew(1, idx_dims, NPY_LONG);\n"
-        "    if (idx == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    long *idx_data = (long *)PyArray_DATA((PyArrayObject *)idx);\n"
-        "    idx_data[0] = 2; idx_data[1] = 0; idx_data[2] = -1;\n"
-        "    PyObject *taken = PyArray_TakeFrom((PyArrayObject *)arr, idx, 0, NULL, NPY_RAISE);\n"
-        "    if (taken != NULL && taken != arr && PyArray_BASE((PyArrayObject *)taken) == NULL &&\n"
-        "        PyArray_DATA((PyArrayObject *)taken) != PyArray_DATA((PyArrayObject *)arr) &&\n"
-        "        PyArray_NDIM((PyArrayObject *)taken) == 1 && PyArray_DIMS((PyArrayObject *)taken)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)taken) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)taken))[0] == 30 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)taken))[1] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)taken))[2] == 40) score += 1;\n"
-        "    data[2] = 99;\n"
-        "    if (taken != NULL && ((int *)PyArray_DATA((PyArrayObject *)taken))[0] == 30) score += 10;\n"
-        "    Py_XDECREF(taken);\n"
-        "    idx_data[0] = 4; idx_data[1] = 0; idx_data[2] = 1;\n"
-        "    PyObject *bad = PyArray_TakeFrom((PyArrayObject *)arr, idx, 0, NULL, NPY_RAISE);\n"
-        "    if (bad == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(bad);\n"
-        "    idx_data[0] = 1; idx_data[1] = 2; idx_data[2] = 3;\n"
-        "    PyObject *clip = PyArray_TakeFrom((PyArrayObject *)arr, idx, 0, NULL, NPY_CLIP);\n"
-        "    if (clip == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(clip);\n"
-        "    Py_DECREF(idx);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_put_to_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40;\n"
-        "    npy_intp idx_dims[1] = {3};\n"
-        "    PyObject *idx = PyArray_SimpleNew(1, idx_dims, NPY_LONG);\n"
-        "    PyObject *vals = PyArray_SimpleNew(1, idx_dims, NPY_INT);\n"
-        "    if (idx == NULL || vals == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        Py_XDECREF(idx);\n"
-        "        Py_XDECREF(vals);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *idx_data = (long *)PyArray_DATA((PyArrayObject *)idx);\n"
-        "    int *val_data = (int *)PyArray_DATA((PyArrayObject *)vals);\n"
-        "    idx_data[0] = 2; idx_data[1] = 0; idx_data[2] = -1;\n"
-        "    val_data[0] = 300; val_data[1] = 100; val_data[2] = 400;\n"
-        "    PyObject *ret = PyArray_PutTo((PyArrayObject *)arr, vals, idx, NPY_RAISE);\n"
-        "    if (ret == Py_None && data[0] == 100 && data[1] == 20 && data[2] == 300 && data[3] == 400) score += 1;\n"
-        "    Py_XDECREF(ret);\n"
-        "    PyObject *scalar = PyLong_FromLong(7);\n"
-        "    if (scalar == NULL) {\n"
-        "        Py_DECREF(vals);\n"
-        "        Py_DECREF(idx);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ret = PyArray_PutTo((PyArrayObject *)arr, scalar, idx, NPY_RAISE);\n"
-        "    if (ret == Py_None && data[0] == 7 && data[2] == 7 && data[3] == 7) score += 10;\n"
-        "    Py_XDECREF(ret);\n"
-        "    Py_DECREF(scalar);\n"
-        "    idx_data[0] = 4; idx_data[1] = 0; idx_data[2] = 1;\n"
-        "    ret = PyArray_PutTo((PyArrayObject *)arr, vals, idx, NPY_RAISE);\n"
-        "    if (ret == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(ret);\n"
-        "    idx_data[0] = 1; idx_data[1] = 2; idx_data[2] = 3;\n"
-        "    ret = PyArray_PutTo((PyArrayObject *)arr, vals, idx, NPY_CLIP);\n"
-        "    if (ret == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(ret);\n"
-        "    Py_DECREF(vals);\n"
-        "    Py_DECREF(idx);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_put_mask_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *mask = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    npy_intp val_dims[1] = {2};\n"
-        "    PyObject *vals = PyArray_SimpleNew(1, val_dims, NPY_INT);\n"
-        "    if (arr == NULL || mask == NULL || vals == NULL) {\n"
-        "        Py_XDECREF(arr);\n"
-        "        Py_XDECREF(mask);\n"
-        "        Py_XDECREF(vals);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    unsigned char *mask_data = (unsigned char *)PyArray_DATA((PyArrayObject *)mask);\n"
-        "    int *val_data = (int *)PyArray_DATA((PyArrayObject *)vals);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5;\n"
-        "    mask_data[0] = 1; mask_data[1] = 1; mask_data[2] = 1; mask_data[3] = 0; mask_data[4] = 1;\n"
-        "    val_data[0] = 10; val_data[1] = 20;\n"
-        "    PyObject *ret = PyArray_PutMask((PyArrayObject *)arr, vals, mask);\n"
-        "    if (ret == Py_None && data[0] == 10 && data[1] == 20 && data[2] == 10 && data[3] == 4 && data[4] == 10) score += 1;\n"
-        "    Py_XDECREF(ret);\n"
-        "    mask_data[0] = 0; mask_data[1] = 1; mask_data[2] = 0; mask_data[3] = 1; mask_data[4] = 0;\n"
-        "    PyObject *scalar = PyLong_FromLong(7);\n"
-        "    if (scalar == NULL) {\n"
-        "        Py_DECREF(vals);\n"
-        "        Py_DECREF(mask);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ret = PyArray_PutMask((PyArrayObject *)arr, scalar, mask);\n"
-        "    if (ret == Py_None && data[0] == 10 && data[1] == 7 && data[2] == 10 && data[3] == 7 && data[4] == 10) score += 10;\n"
-        "    Py_XDECREF(ret);\n"
-        "    Py_DECREF(scalar);\n"
-        "    npy_intp bad_dims[1] = {4};\n"
-        "    PyObject *bad_mask = PyArray_SimpleNew(1, bad_dims, NPY_BOOL);\n"
-        "    ret = PyArray_PutMask((PyArrayObject *)arr, vals, bad_mask);\n"
-        "    if (ret == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(ret);\n"
-        "    Py_XDECREF(bad_mask);\n"
-        "    Py_DECREF(vals);\n"
-        "    Py_DECREF(mask);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_repeat_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *reps = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL || reps == NULL) {\n"
-        "        Py_XDECREF(arr);\n"
-        "        Py_XDECREF(reps);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    long *rep_data = (long *)PyArray_DATA((PyArrayObject *)reps);\n"
-        "    data[0] = 3; data[1] = 4; data[2] = 5;\n"
-        "    rep_data[0] = 1; rep_data[1] = 2; rep_data[2] = 0;\n"
-        "    PyObject *out = PyArray_Repeat((PyArrayObject *)arr, reps, 0);\n"
-        "    if (out != NULL && out != arr && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 4 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 4) score += 1;\n"
-        "    data[1] = 99;\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 4) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *scalar = PyLong_FromLong(2);\n"
-        "    if (scalar == NULL) {\n"
-        "        Py_DECREF(reps);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Repeat((PyArrayObject *)arr, scalar, -1);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 6 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 99 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 99 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 5 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[5] == 5) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(scalar);\n"
-        "    rep_data[0] = -1; rep_data[1] = 1; rep_data[2] = 1;\n"
-        "    out = PyArray_Repeat((PyArrayObject *)arr, reps, 0);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(reps);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_choose_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *idx = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    PyObject *left = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *right = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (idx == NULL || left == NULL || right == NULL) {\n"
-        "        Py_XDECREF(idx);\n"
-        "        Py_XDECREF(left);\n"
-        "        Py_XDECREF(right);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *idx_data = (long *)PyArray_DATA((PyArrayObject *)idx);\n"
-        "    int *left_data = (int *)PyArray_DATA((PyArrayObject *)left);\n"
-        "    int *right_data = (int *)PyArray_DATA((PyArrayObject *)right);\n"
-        "    idx_data[0] = 0; idx_data[1] = 1; idx_data[2] = 0; idx_data[3] = 1;\n"
-        "    left_data[0] = 10; left_data[1] = 20; left_data[2] = 30; left_data[3] = 40;\n"
-        "    right_data[0] = 100; right_data[1] = 200; right_data[2] = 300; right_data[3] = 400;\n"
-        "    PyObject *choices = PyTuple_Pack(2, left, right);\n"
-        "    if (choices == NULL) {\n"
-        "        Py_DECREF(right);\n"
-        "        Py_DECREF(left);\n"
-        "        Py_DECREF(idx);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *out = PyArray_Choose((PyArrayObject *)idx, choices, NULL, NPY_RAISE);\n"
-        "    if (out != NULL && out != left && out != right && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 200 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 30 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 400) score += 1;\n"
-        "    right_data[1] = 999;\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 200) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    idx_data[1] = 2;\n"
-        "    out = PyArray_Choose((PyArrayObject *)idx, choices, NULL, NPY_RAISE);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(out);\n"
-        "    idx_data[1] = 1;\n"
-        "    out = PyArray_Choose((PyArrayObject *)idx, choices, NULL, NPY_CLIP);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(choices);\n"
-        "    Py_DECREF(right);\n"
-        "    Py_DECREF(left);\n"
-        "    Py_DECREF(idx);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_concatenate_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2[1] = {2};\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *left = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    PyObject *right = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    if (left == NULL || right == NULL) {\n"
-        "        Py_XDECREF(left);\n"
-        "        Py_XDECREF(right);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *left_data = (int *)PyArray_DATA((PyArrayObject *)left);\n"
-        "    int *right_data = (int *)PyArray_DATA((PyArrayObject *)right);\n"
-        "    left_data[0] = 1; left_data[1] = 2;\n"
-        "    right_data[0] = 3; right_data[1] = 4; right_data[2] = 5;\n"
-        "    PyObject *seq = PyTuple_Pack(2, left, right);\n"
-        "    if (seq == NULL) {\n"
-        "        Py_DECREF(right);\n"
-        "        Py_DECREF(left);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *out = PyArray_Concatenate(seq, 0);\n"
-        "    if (out != NULL && out != left && out != right && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 5 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 4 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 5) score += 1;\n"
-        "    left_data[1] = 99;\n"
-        "    right_data[0] = 88;\n"
-        "    if (out != NULL &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 3) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(seq);\n"
-        "    Py_DECREF(right);\n"
-        "    Py_DECREF(left);\n"
-        "\n"
-        "    npy_intp row_dims[2] = {1, 2};\n"
-        "    npy_intp matrix_dims[2] = {2, 2};\n"
-        "    PyObject *top = PyArray_SimpleNew(2, row_dims, NPY_LONG);\n"
-        "    PyObject *bottom = PyArray_SimpleNew(2, matrix_dims, NPY_LONG);\n"
-        "    if (top == NULL || bottom == NULL) {\n"
-        "        Py_XDECREF(top);\n"
-        "        Py_XDECREF(bottom);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *top_data = (long *)PyArray_DATA((PyArrayObject *)top);\n"
-        "    long *bottom_data = (long *)PyArray_DATA((PyArrayObject *)bottom);\n"
-        "    top_data[0] = 1; top_data[1] = 2;\n"
-        "    bottom_data[0] = 3; bottom_data[1] = 4; bottom_data[2] = 5; bottom_data[3] = 6;\n"
-        "    seq = PyTuple_Pack(2, top, bottom);\n"
-        "    if (seq == NULL) {\n"
-        "        Py_DECREF(bottom);\n"
-        "        Py_DECREF(top);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Concatenate(seq, 0);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 3 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[1] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[3] == 4 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[4] == 5 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[5] == 6) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(seq);\n"
-        "    Py_DECREF(bottom);\n"
-        "    Py_DECREF(top);\n"
-        "\n"
-        "    npy_intp wide_dims[2] = {2, 2};\n"
-        "    npy_intp col_dims[2] = {2, 1};\n"
-        "    PyObject *wide = PyArray_SimpleNew(2, wide_dims, NPY_INT);\n"
-        "    PyObject *col = PyArray_SimpleNew(2, col_dims, NPY_INT);\n"
-        "    if (wide == NULL || col == NULL) {\n"
-        "        Py_XDECREF(wide);\n"
-        "        Py_XDECREF(col);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *wide_data = (int *)PyArray_DATA((PyArrayObject *)wide);\n"
-        "    int *col_data = (int *)PyArray_DATA((PyArrayObject *)col);\n"
-        "    wide_data[0] = 1; wide_data[1] = 2; wide_data[2] = 3; wide_data[3] = 4;\n"
-        "    col_data[0] = 10; col_data[1] = 20;\n"
-        "    seq = PyTuple_Pack(2, wide, col);\n"
-        "    if (seq == NULL) {\n"
-        "        Py_DECREF(col);\n"
-        "        Py_DECREF(wide);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Concatenate(seq, 1);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 4 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[5] == 20) score += 1000;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Concatenate(seq, -1);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[5] == 20) score += 10000;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Concatenate(seq, 0);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(seq);\n"
-        "\n"
-        "    PyObject *double_arr = PyArray_SimpleNew(2, wide_dims, NPY_DOUBLE);\n"
-        "    seq = PyTuple_Pack(2, wide, double_arr);\n"
-        "    out = PyArray_Concatenate(seq, 0);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(seq);\n"
-        "    Py_XDECREF(double_arr);\n"
-        "    PyObject *empty = PyTuple_New(0);\n"
-        "    out = PyArray_Concatenate(empty, 0);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(empty);\n"
-        "    Py_DECREF(col);\n"
-        "    Py_DECREF(wide);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_arange_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *out = PyArray_Arange(1.0, 6.0, 2.0, NPY_INT);\n"
-        "    if (out != NULL && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 5) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Arange(0.0, 1.0, 0.25, NPY_DOUBLE);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[0] == 0.0 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[1] == 0.25 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[2] == 0.5 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[3] == 0.75) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Arange(5.0, 1.0, -2.0, NPY_LONG);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[0] == 5 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[1] == 3) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Arange(5.0, 1.0, 1.0, NPY_INT);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 0 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT) score += 1000;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Arange(0.0, 1.0, 0.0, NPY_INT);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Arange(0.0, 2.0, 1.0, NPY_OBJECT);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_arange_obj_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *start = PyLong_FromLong(2);\n"
-        "    PyObject *stop = PyLong_FromLong(7);\n"
-        "    PyObject *step = PyLong_FromLong(2);\n"
-        "    if (start == NULL || stop == NULL || step == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        Py_XDECREF(step);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *out = PyArray_ArangeObj(start, stop, step, PyArray_DescrFromType(NPY_INT));\n"
-        "    if (out != NULL && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 4 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 6) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(step);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "\n"
-        "    start = PyLong_FromLong(2);\n"
-        "    stop = PyLong_FromLong(5);\n"
-        "    if (start == NULL || stop == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_ArangeObj(start, stop, NULL, PyArray_DescrFromType(NPY_LONG));\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[0] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[1] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[2] == 4) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "\n"
-        "    start = PyFloat_FromDouble(0.0);\n"
-        "    stop = PyFloat_FromDouble(1.0);\n"
-        "    step = PyFloat_FromDouble(0.5);\n"
-        "    if (start == NULL || stop == NULL || step == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        Py_XDECREF(step);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_ArangeObj(start, stop, step, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[0] == 0.0 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[1] == 0.5) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(step);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "\n"
-        "    start = PyLong_FromLong(5);\n"
-        "    stop = PyLong_FromLong(1);\n"
-        "    step = PyLong_FromLong(-2);\n"
-        "    if (start == NULL || stop == NULL || step == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        Py_XDECREF(step);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_ArangeObj(start, stop, step, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[0] == 5 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)out))[1] == 3) score += 1000;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(step);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "\n"
-        "    start = PyLong_FromLong(0);\n"
-        "    stop = PyLong_FromLong(3);\n"
-        "    step = PyLong_FromLong(0);\n"
-        "    if (start == NULL || stop == NULL || step == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        Py_XDECREF(step);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_ArangeObj(start, stop, step, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(step);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "\n"
-        "    start = PyLong_FromLong(0);\n"
-        "    stop = PyLong_FromLong(2);\n"
-        "    if (start == NULL || stop == NULL) {\n"
-        "        Py_XDECREF(start);\n"
-        "        Py_XDECREF(stop);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_ArangeObj(start, stop, NULL, PyArray_DescrFromType(NPY_OBJECT));\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(stop);\n"
-        "    Py_DECREF(start);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_inner_product_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *lhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *rhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    if (lhs == NULL || rhs == NULL) {\n"
-        "        Py_XDECREF(lhs);\n"
-        "        Py_XDECREF(rhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *lhs_i = (int *)PyArray_DATA((PyArrayObject *)lhs);\n"
-        "    int *rhs_i = (int *)PyArray_DATA((PyArrayObject *)rhs);\n"
-        "    lhs_i[0] = 1; lhs_i[1] = 2; lhs_i[2] = 3;\n"
-        "    rhs_i[0] = 4; rhs_i[1] = 5; rhs_i[2] = 6;\n"
-        "    PyObject *out = PyArray_InnerProduct(lhs, rhs);\n"
-        "    if (out != NULL && PyLong_AsLong(out) == 32) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *dlhs = PyArray_SimpleNew(1, dims3, NPY_DOUBLE);\n"
-        "    PyObject *drhs = PyArray_SimpleNew(1, dims3, NPY_DOUBLE);\n"
-        "    if (dlhs == NULL || drhs == NULL) {\n"
-        "        Py_XDECREF(dlhs);\n"
-        "        Py_XDECREF(drhs);\n"
-        "        Py_DECREF(rhs);\n"
-        "        Py_DECREF(lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *lhs_d = (double *)PyArray_DATA((PyArrayObject *)dlhs);\n"
-        "    double *rhs_d = (double *)PyArray_DATA((PyArrayObject *)drhs);\n"
-        "    lhs_d[0] = 1.5; lhs_d[1] = 2.0; lhs_d[2] = -1.0;\n"
-        "    rhs_d[0] = 2.0; rhs_d[1] = 3.0; rhs_d[2] = 4.0;\n"
-        "    out = PyArray_InnerProduct(dlhs, drhs);\n"
-        "    if (out != NULL && PyFloat_AsDouble(out) > 4.99 && PyFloat_AsDouble(out) < 5.01) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp dims2[1] = {2};\n"
-        "    PyObject *short_arr = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    out = short_arr != NULL ? PyArray_InnerProduct(lhs, short_arr) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(short_arr);\n"
-        "\n"
-        "    npy_intp dims2d[2] = {1, 3};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2d, NPY_INT);\n"
-        "    out = matrix != NULL ? PyArray_InnerProduct(matrix, rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(matrix);\n"
-        "\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims3, NPY_OBJECT);\n"
-        "    out = objarr != NULL ? PyArray_InnerProduct(objarr, rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(objarr);\n"
-        "\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, dims3, NPY_CDOUBLE);\n"
-        "    out = carr != NULL ? PyArray_InnerProduct(carr, rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(carr);\n"
-        "\n"
-        "    Py_DECREF(drhs);\n"
-        "    Py_DECREF(dlhs);\n"
-        "    Py_DECREF(rhs);\n"
-        "    Py_DECREF(lhs);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_matrix_product_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *vec_lhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *vec_rhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    if (vec_lhs == NULL || vec_rhs == NULL) {\n"
-        "        Py_XDECREF(vec_lhs);\n"
-        "        Py_XDECREF(vec_rhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *vec_lhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_lhs);\n"
-        "    int *vec_rhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_rhs);\n"
-        "    vec_lhs_i[0] = 1; vec_lhs_i[1] = 2; vec_lhs_i[2] = 3;\n"
-        "    vec_rhs_i[0] = 4; vec_rhs_i[1] = 5; vec_rhs_i[2] = 6;\n"
-        "    PyObject *out = PyArray_MatrixProduct(vec_lhs, vec_rhs);\n"
-        "    if (out != NULL && PyLong_AsLong(out) == 32) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp lhs_dims[2] = {2, 3};\n"
-        "    npy_intp rhs_dims[2] = {3, 2};\n"
-        "    PyObject *mat_lhs = PyArray_SimpleNew(2, lhs_dims, NPY_INT);\n"
-        "    PyObject *mat_rhs = PyArray_SimpleNew(2, rhs_dims, NPY_INT);\n"
-        "    if (mat_lhs == NULL || mat_rhs == NULL) {\n"
-        "        Py_XDECREF(mat_lhs);\n"
-        "        Py_XDECREF(mat_rhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *mat_lhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_lhs);\n"
-        "    int *mat_rhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_rhs);\n"
-        "    for (int i = 0; i < 6; i++) { mat_lhs_i[i] = i + 1; mat_rhs_i[i] = i + 7; }\n"
-        "    out = PyArray_MatrixProduct(mat_lhs, mat_rhs);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 58 && prod[1] == 64 && prod[2] == 139 && prod[3] == 154) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_MatrixProduct(vec_lhs, mat_rhs);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 58 && prod[1] == 64) score += 1000000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_MatrixProduct(mat_lhs, vec_rhs);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 32 && prod[1] == 77) score += 10000000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *mat_rhs_d = PyArray_SimpleNew(2, rhs_dims, NPY_DOUBLE);\n"
-        "    if (mat_rhs_d == NULL) {\n"
-        "        Py_DECREF(mat_rhs);\n"
-        "        Py_DECREF(mat_lhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *mat_rhs_double = (double *)PyArray_DATA((PyArrayObject *)mat_rhs_d);\n"
-        "    mat_rhs_double[0] = 0.5; mat_rhs_double[1] = 1.0; mat_rhs_double[2] = 1.5;\n"
-        "    mat_rhs_double[3] = 2.0; mat_rhs_double[4] = 2.5; mat_rhs_double[5] = 3.0;\n"
-        "    out = PyArray_MatrixProduct(mat_lhs, mat_rhs_d);\n"
-        "    if (out != NULL && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE) {\n"
-        "        double *prod_d = (double *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod_d[0] > 10.9 && prod_d[0] < 11.1 && prod_d[3] > 31.9 && prod_d[3] < 32.1) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp bad_rhs_dims[2] = {2, 2};\n"
-        "    PyObject *bad_rhs = PyArray_SimpleNew(2, bad_rhs_dims, NPY_INT);\n"
-        "    out = bad_rhs != NULL ? PyArray_MatrixProduct(mat_lhs, bad_rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(bad_rhs);\n"
-        "\n"
-        "    npy_intp dims3d[3] = {1, 1, 3};\n"
-        "    PyObject *tensor = PyArray_SimpleNew(3, dims3d, NPY_INT);\n"
-        "    out = tensor != NULL ? PyArray_MatrixProduct(tensor, vec_rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(tensor);\n"
-        "\n"
-        "    PyObject *objarr = PyArray_SimpleNew(2, lhs_dims, NPY_OBJECT);\n"
-        "    out = objarr != NULL ? PyArray_MatrixProduct(objarr, mat_rhs) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(objarr);\n"
-        "\n"
-        "    Py_DECREF(mat_rhs_d);\n"
-        "    Py_DECREF(mat_rhs);\n"
-        "    Py_DECREF(mat_lhs);\n"
-        "    Py_DECREF(vec_rhs);\n"
-        "    Py_DECREF(vec_lhs);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_matrix_product2_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *vec_lhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *vec_rhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    if (vec_lhs == NULL || vec_rhs == NULL) {\n"
-        "        Py_XDECREF(vec_lhs);\n"
-        "        Py_XDECREF(vec_rhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *vec_lhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_lhs);\n"
-        "    int *vec_rhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_rhs);\n"
-        "    vec_lhs_i[0] = 1; vec_lhs_i[1] = 2; vec_lhs_i[2] = 3;\n"
-        "    vec_rhs_i[0] = 4; vec_rhs_i[1] = 5; vec_rhs_i[2] = 6;\n"
-        "    PyObject *out = PyArray_MatrixProduct2(vec_lhs, vec_rhs, NULL);\n"
-        "    if (out != NULL && PyLong_AsLong(out) == 32) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp lhs_dims[2] = {2, 3};\n"
-        "    npy_intp rhs_dims[2] = {3, 2};\n"
-        "    PyObject *mat_lhs = PyArray_SimpleNew(2, lhs_dims, NPY_INT);\n"
-        "    PyObject *mat_rhs = PyArray_SimpleNew(2, rhs_dims, NPY_INT);\n"
-        "    if (mat_lhs == NULL || mat_rhs == NULL) {\n"
-        "        Py_XDECREF(mat_lhs);\n"
-        "        Py_XDECREF(mat_rhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *mat_lhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_lhs);\n"
-        "    int *mat_rhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_rhs);\n"
-        "    for (int i = 0; i < 6; i++) { mat_lhs_i[i] = i + 1; mat_rhs_i[i] = i + 7; }\n"
-        "    out = PyArray_MatrixProduct2(mat_lhs, mat_rhs, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 58 && prod[1] == 64 && prod[2] == 139 && prod[3] == 154) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_MatrixProduct2(vec_lhs, mat_rhs, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 58 && prod[1] == 64) score += 1000000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_MatrixProduct2(mat_lhs, vec_rhs, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 32 && prod[1] == 77) score += 10000000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *mat_rhs_d = PyArray_SimpleNew(2, rhs_dims, NPY_DOUBLE);\n"
-        "    if (mat_rhs_d == NULL) {\n"
-        "        Py_DECREF(mat_rhs);\n"
-        "        Py_DECREF(mat_lhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *mat_rhs_double = (double *)PyArray_DATA((PyArrayObject *)mat_rhs_d);\n"
-        "    mat_rhs_double[0] = 0.5; mat_rhs_double[1] = 1.0; mat_rhs_double[2] = 1.5;\n"
-        "    mat_rhs_double[3] = 2.0; mat_rhs_double[4] = 2.5; mat_rhs_double[5] = 3.0;\n"
-        "    out = PyArray_MatrixProduct2(mat_lhs, mat_rhs_d, NULL);\n"
-        "    if (out != NULL && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE) {\n"
-        "        double *prod_d = (double *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod_d[0] > 10.9 && prod_d[0] < 11.1 && prod_d[3] > 31.9 && prod_d[3] < 32.1) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp out_dims[2] = {2, 2};\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(2, out_dims, NPY_LONG);\n"
-        "    out = out_arr != NULL ? PyArray_MatrixProduct2(mat_lhs, mat_rhs, (PyArrayObject *)out_arr) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(out_arr);\n"
-        "\n"
-        "    npy_intp bad_rhs_dims[2] = {2, 2};\n"
-        "    PyObject *bad_rhs = PyArray_SimpleNew(2, bad_rhs_dims, NPY_INT);\n"
-        "    out = bad_rhs != NULL ? PyArray_MatrixProduct2(mat_lhs, bad_rhs, NULL) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(bad_rhs);\n"
-        "\n"
-        "    PyObject *objarr = PyArray_SimpleNew(2, lhs_dims, NPY_OBJECT);\n"
-        "    out = objarr != NULL ? PyArray_MatrixProduct2(objarr, mat_rhs, NULL) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(objarr);\n"
-        "\n"
-        "    Py_DECREF(mat_rhs_d);\n"
-        "    Py_DECREF(mat_rhs);\n"
-        "    Py_DECREF(mat_lhs);\n"
-        "    Py_DECREF(vec_rhs);\n"
-        "    Py_DECREF(vec_lhs);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_einstein_sum_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *vec_lhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *vec_rhs = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    if (vec_lhs == NULL || vec_rhs == NULL) {\n"
-        "        Py_XDECREF(vec_lhs);\n"
-        "        Py_XDECREF(vec_rhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *vec_lhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_lhs);\n"
-        "    int *vec_rhs_i = (int *)PyArray_DATA((PyArrayObject *)vec_rhs);\n"
-        "    vec_lhs_i[0] = 1; vec_lhs_i[1] = 2; vec_lhs_i[2] = 3;\n"
-        "    vec_rhs_i[0] = 10; vec_rhs_i[1] = 20; vec_rhs_i[2] = 30;\n"
-        "    PyArrayObject *ops[2] = {(PyArrayObject *)vec_lhs, (PyArrayObject *)vec_rhs};\n"
-        '    PyObject *out = (PyObject *)PyArray_EinsteinSum("i,i->", 2, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);\n'
-        "    if (out != NULL && PyLong_AsLong(out) == 140) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp lhs_dims[2] = {2, 2};\n"
-        "    npy_intp rhs_dims[2] = {2, 2};\n"
-        "    PyObject *mat_lhs = PyArray_SimpleNew(2, lhs_dims, NPY_INT);\n"
-        "    PyObject *mat_rhs = PyArray_SimpleNew(2, rhs_dims, NPY_INT);\n"
-        "    if (mat_lhs == NULL || mat_rhs == NULL) {\n"
-        "        Py_XDECREF(mat_lhs);\n"
-        "        Py_XDECREF(mat_rhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *mat_lhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_lhs);\n"
-        "    int *mat_rhs_i = (int *)PyArray_DATA((PyArrayObject *)mat_rhs);\n"
-        "    mat_lhs_i[0] = 1; mat_lhs_i[1] = 2; mat_lhs_i[2] = 3; mat_lhs_i[3] = 4;\n"
-        "    mat_rhs_i[0] = 5; mat_rhs_i[1] = 6; mat_rhs_i[2] = 7; mat_rhs_i[3] = 8;\n"
-        "    ops[0] = (PyArrayObject *)mat_lhs;\n"
-        "    ops[1] = (PyArrayObject *)mat_rhs;\n"
-        '    out = (PyObject *)PyArray_EinsteinSum("ij,jk->ik", 2, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);\n'
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 19 && prod[1] == 22 && prod[2] == 43 && prod[3] == 50) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp dims2[1] = {2};\n"
-        "    PyObject *vec2 = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    if (vec2 == NULL) {\n"
-        "        Py_DECREF(mat_rhs);\n"
-        "        Py_DECREF(mat_lhs);\n"
-        "        Py_DECREF(vec_rhs);\n"
-        "        Py_DECREF(vec_lhs);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *vec2_i = (int *)PyArray_DATA((PyArrayObject *)vec2);\n"
-        "    vec2_i[0] = 1; vec2_i[1] = 2;\n"
-        "    ops[0] = (PyArrayObject *)vec2;\n"
-        "    ops[1] = (PyArrayObject *)mat_rhs;\n"
-        '    out = (PyObject *)PyArray_EinsteinSum("i,ij->j", 2, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);\n'
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 19 && prod[1] == 22) score += 100000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    ops[0] = (PyArrayObject *)mat_lhs;\n"
-        "    ops[1] = (PyArrayObject *)vec2;\n"
-        '    out = (PyObject *)PyArray_EinsteinSum("ij,j->i", 2, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);\n'
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *prod = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (prod[0] == 5 && prod[1] == 11) score += 1000000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    ops[0] = (PyArrayObject *)vec_lhs;\n"
-        '    out = (PyObject *)PyArray_EinsteinSum("i->", 1, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);\n'
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(2, lhs_dims, NPY_LONG);\n"
-        "    ops[0] = (PyArrayObject *)mat_lhs;\n"
-        "    ops[1] = (PyArrayObject *)mat_rhs;\n"
-        '    out = out_arr != NULL ? (PyObject *)PyArray_EinsteinSum("ij,jk->ik", 2, ops, NULL, NPY_KEEPORDER, NPY_SAFE_CASTING, (PyArrayObject *)out_arr) : NULL;\n'
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(out_arr);\n"
-        "\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    ops[0] = (PyArrayObject *)vec_lhs;\n"
-        "    ops[1] = (PyArrayObject *)vec_rhs;\n"
-        '    out = descr != NULL ? (PyObject *)PyArray_EinsteinSum("i,i->", 2, ops, descr, NPY_KEEPORDER, NPY_SAFE_CASTING, NULL) : NULL;\n'
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(descr);\n"
-        "\n"
-        "    Py_DECREF(vec2);\n"
-        "    Py_DECREF(mat_rhs);\n"
-        "    Py_DECREF(mat_lhs);\n"
-        "    Py_DECREF(vec_rhs);\n"
-        "    Py_DECREF(vec_lhs);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_correlate_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    npy_intp dims2[1] = {2};\n"
-        "    PyObject *a = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *b = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    if (a == NULL || b == NULL) {\n"
-        "        Py_XDECREF(a);\n"
-        "        Py_XDECREF(b);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *ai = (int *)PyArray_DATA((PyArrayObject *)a);\n"
-        "    int *bi = (int *)PyArray_DATA((PyArrayObject *)b);\n"
-        "    ai[0] = 1; ai[1] = 2; ai[2] = 3;\n"
-        "    bi[0] = 4; bi[1] = 5;\n"
-        "    PyObject *out = PyArray_Correlate(a, b, NPY_VALID);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 14 && vals[1] == 23) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_Correlate(a, b, NPY_SAME);\n"
-        "    if (out != NULL && PyArray_DIMS((PyArrayObject *)out)[0] == 3) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 5 && vals[1] == 14 && vals[2] == 23) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_Correlate(a, b, NPY_FULL);\n"
-        "    if (out != NULL && PyArray_DIMS((PyArrayObject *)out)[0] == 4) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 5 && vals[1] == 14 && vals[2] == 23 && vals[3] == 12) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *short_a = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    if (short_a == NULL) {\n"
-        "        Py_DECREF(b);\n"
-        "        Py_DECREF(a);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *short_i = (int *)PyArray_DATA((PyArrayObject *)short_a);\n"
-        "    short_i[0] = 1; short_i[1] = 2;\n"
-        "    out = PyArray_Correlate(short_a, a, NPY_VALID);\n"
-        "    if (out != NULL && PyArray_DIMS((PyArrayObject *)out)[0] == 2) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 5 && vals[1] == 8) score += 1000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *da = PyArray_SimpleNew(1, dims2, NPY_DOUBLE);\n"
-        "    PyObject *db = PyArray_SimpleNew(1, dims2, NPY_DOUBLE);\n"
-        "    if (da == NULL || db == NULL) {\n"
-        "        Py_XDECREF(da);\n"
-        "        Py_XDECREF(db);\n"
-        "        Py_DECREF(short_a);\n"
-        "        Py_DECREF(b);\n"
-        "        Py_DECREF(a);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *dai = (double *)PyArray_DATA((PyArrayObject *)da);\n"
-        "    double *dbi = (double *)PyArray_DATA((PyArrayObject *)db);\n"
-        "    dai[0] = 1.5; dai[1] = -2.0;\n"
-        "    dbi[0] = 2.0; dbi[1] = 0.5;\n"
-        "    out = PyArray_Correlate(da, db, NPY_FULL);\n"
-        "    if (out != NULL && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE && PyArray_DIMS((PyArrayObject *)out)[0] == 3) {\n"
-        "        double *vals = (double *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] > 0.74 && vals[0] < 0.76 && vals[1] > 1.99 && vals[1] < 2.01 && vals[2] > -4.01 && vals[2] < -3.99) score += 10000;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp dim0[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, dim0, NPY_INT);\n"
-        "    out = empty != NULL ? PyArray_Correlate(empty, b, NPY_VALID) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(empty);\n"
-        "\n"
-        "    out = PyArray_Correlate(a, b, 99);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp dims2d[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2d, NPY_INT);\n"
-        "    out = matrix != NULL ? PyArray_Correlate(matrix, b, NPY_VALID) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(matrix);\n"
-        "\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims2, NPY_OBJECT);\n"
-        "    out = objarr != NULL ? PyArray_Correlate(objarr, b, NPY_VALID) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(objarr);\n"
-        "\n"
-        "    Py_DECREF(db);\n"
-        "    Py_DECREF(da);\n"
-        "    Py_DECREF(short_a);\n"
-        "    Py_DECREF(b);\n"
-        "    Py_DECREF(a);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_correlate2_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    npy_intp dims2[1] = {2};\n"
-        "    PyObject *a = PyArray_SimpleNew(1, dims3, NPY_INT);\n"
-        "    PyObject *b = PyArray_SimpleNew(1, dims2, NPY_INT);\n"
-        "    if (a == NULL || b == NULL) {\n"
-        "        Py_XDECREF(a);\n"
-        "        Py_XDECREF(b);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *ai = (int *)PyArray_DATA((PyArrayObject *)a);\n"
-        "    int *bi = (int *)PyArray_DATA((PyArrayObject *)b);\n"
-        "    ai[0] = 2; ai[1] = -1; ai[2] = 3;\n"
-        "    bi[0] = 4; bi[1] = 5;\n"
-        "    PyObject *out = PyArray_Correlate2(a, b, NPY_VALID);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_TYPE((PyArrayObject *)out) == NPY_LONG) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 3 && vals[1] == 11) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_Correlate2(a, b, NPY_FULL);\n"
-        "    if (out != NULL && PyArray_DIMS((PyArrayObject *)out)[0] == 4) {\n"
-        "        long *vals = (long *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] == 10 && vals[1] == 3 && vals[2] == 11 && vals[3] == 12) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    PyObject *da = PyArray_SimpleNew(1, dims2, NPY_DOUBLE);\n"
-        "    PyObject *db = PyArray_SimpleNew(1, dims2, NPY_DOUBLE);\n"
-        "    if (da == NULL || db == NULL) {\n"
-        "        Py_XDECREF(da);\n"
-        "        Py_XDECREF(db);\n"
-        "        Py_DECREF(b);\n"
-        "        Py_DECREF(a);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *dai = (double *)PyArray_DATA((PyArrayObject *)da);\n"
-        "    double *dbi = (double *)PyArray_DATA((PyArrayObject *)db);\n"
-        "    dai[0] = -1.0; dai[1] = 2.0;\n"
-        "    dbi[0] = 0.5; dbi[1] = 4.0;\n"
-        "    out = PyArray_Correlate2(da, db, NPY_SAME);\n"
-        "    if (out != NULL && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE && PyArray_DIMS((PyArrayObject *)out)[0] == 2) {\n"
-        "        double *vals = (double *)PyArray_DATA((PyArrayObject *)out);\n"
-        "        if (vals[0] > -4.01 && vals[0] < -3.99 && vals[1] > 7.49 && vals[1] < 7.51) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    out = PyArray_Correlate2(a, b, 99);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "\n"
-        "    npy_intp dims2d[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2d, NPY_INT);\n"
-        "    out = matrix != NULL ? PyArray_Correlate2(matrix, b, NPY_VALID) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(matrix);\n"
-        "\n"
-        "    PyObject *complex_arr = PyArray_SimpleNew(1, dims2, NPY_CDOUBLE);\n"
-        "    out = complex_arr != NULL ? PyArray_Correlate2(complex_arr, b, NPY_VALID) : NULL;\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_XDECREF(complex_arr);\n"
-        "\n"
-        "    Py_DECREF(db);\n"
-        "    Py_DECREF(da);\n"
-        "    Py_DECREF(b);\n"
-        "    Py_DECREF(a);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_lexsort_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims4[1] = {4};\n"
-        "    PyObject *key0 = PyArray_SimpleNew(1, dims4, NPY_INT);\n"
-        "    PyObject *key1 = PyArray_SimpleNew(1, dims4, NPY_INT);\n"
-        "    if (key0 == NULL || key1 == NULL) {\n"
-        "        Py_XDECREF(key0);\n"
-        "        Py_XDECREF(key1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *k0 = (int *)PyArray_DATA((PyArrayObject *)key0);\n"
-        "    int *k1 = (int *)PyArray_DATA((PyArrayObject *)key1);\n"
-        "    k0[0] = 2; k0[1] = 1; k0[2] = 2; k0[3] = 1;\n"
-        "    k1[0] = 0; k1[1] = 0; k1[2] = 1; k1[3] = 1;\n"
-        "    PyObject *keys = PyTuple_Pack(2, key0, key1);\n"
-        "    PyObject *idx = keys != NULL ? PyArray_LexSort(keys, 0) : NULL;\n"
-        "    if (idx != NULL && idx != key0 && idx != key1 && PyArray_BASE((PyArrayObject *)idx) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 2) score += 1;\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(keys);\n"
-        "\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *single = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (single == NULL) {\n"
-        "        Py_DECREF(key1);\n"
-        "        Py_DECREF(key0);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *sk = (long *)PyArray_DATA((PyArrayObject *)single);\n"
-        "    sk[0] = 3; sk[1] = 1; sk[2] = 2;\n"
-        "    keys = PyTuple_Pack(1, single);\n"
-        "    idx = keys != NULL ? PyArray_LexSort(keys, -1) : NULL;\n"
-        "    if (idx != NULL && PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 0) score += 10;\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(keys);\n"
-        "\n"
-        "    PyObject *empty_keys = PyTuple_New(0);\n"
-        "    idx = empty_keys != NULL ? PyArray_LexSort(empty_keys, 0) : NULL;\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(empty_keys);\n"
-        "\n"
-        "    keys = PyTuple_Pack(2, key0, single);\n"
-        "    idx = keys != NULL ? PyArray_LexSort(keys, 0) : NULL;\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(keys);\n"
-        "\n"
-        "    npy_intp dims2d[2] = {1, 4};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2d, NPY_INT);\n"
-        "    keys = matrix != NULL ? PyTuple_Pack(1, matrix) : NULL;\n"
-        "    idx = keys != NULL ? PyArray_LexSort(keys, 0) : NULL;\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(keys);\n"
-        "    Py_XDECREF(matrix);\n"
-        "\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims4, NPY_OBJECT);\n"
-        "    keys = objarr != NULL ? PyTuple_Pack(1, objarr) : NULL;\n"
-        "    idx = keys != NULL ? PyArray_LexSort(keys, 0) : NULL;\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_XDECREF(keys);\n"
-        "    Py_XDECREF(objarr);\n"
-        "\n"
-        "    Py_DECREF(single);\n"
-        "    Py_DECREF(key1);\n"
-        "    Py_DECREF(key0);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_sort_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 5; data[1] = 1; data[2] = 3; data[3] = 1; data[4] = 4;\n"
-        "    if (PyArray_Sort((PyArrayObject *)arr, 0, NPY_QUICKSORT) == 0 &&\n"
-        "        data[0] == 1 && data[1] == 1 && data[2] == 3 && data[3] == 4 && data[4] == 5) score += 1;\n"
-        "    data[0] = 2; data[1] = -1; data[2] = 7; data[3] = 2; data[4] = 0;\n"
-        "    if (PyArray_Sort((PyArrayObject *)arr, -1, NPY_STABLESORT) == 0 &&\n"
-        "        data[0] == -1 && data[1] == 0 && data[2] == 2 && data[3] == 2 && data[4] == 7) score += 10;\n"
-        "    if (PyArray_Sort((PyArrayObject *)arr, 0, NPY_SORT_DESCENDING) == -1 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 100;\n"
-        "    }\n"
-        "    npy_intp dims2[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (matrix == NULL || objarr == NULL) {\n"
-        "        Py_XDECREF(matrix);\n"
-        "        Py_XDECREF(objarr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_Sort((PyArrayObject *)matrix, 0, NPY_QUICKSORT) == -1 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 1000;\n"
-        "    }\n"
-        "    if (PyArray_Sort((PyArrayObject *)objarr, 0, NPY_QUICKSORT) == -1 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 10000;\n"
-        "    }\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_argsort_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 5; data[1] = 1; data[2] = 3; data[3] = 1; data[4] = 4;\n"
-        "    PyObject *idx = PyArray_ArgSort((PyArrayObject *)arr, 0, NPY_QUICKSORT);\n"
-        "    if (idx != NULL && idx != arr && PyArray_BASE((PyArrayObject *)idx) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 5 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 4 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[4] == 0) score += 1;\n"
-        "    if (data[0] == 5 && data[1] == 1 && data[2] == 3 && data[3] == 1 && data[4] == 4) score += 10;\n"
-        "    Py_XDECREF(idx);\n"
-        "    data[0] = 2; data[1] = -1; data[2] = 7; data[3] = 2; data[4] = 0;\n"
-        "    idx = PyArray_ArgSort((PyArrayObject *)arr, -1, NPY_STABLESORT);\n"
-        "    if (idx != NULL &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 4 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[4] == 2) score += 100;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgSort((PyArrayObject *)arr, 0, NPY_SORT_DESCENDING);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    npy_intp dims2[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (matrix == NULL || objarr == NULL) {\n"
-        "        Py_XDECREF(matrix);\n"
-        "        Py_XDECREF(objarr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgSort((PyArrayObject *)matrix, 0, NPY_QUICKSORT);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgSort((PyArrayObject *)objarr, 0, NPY_QUICKSORT);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_partition_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    npy_intp kth_dims[1] = {1};\n"
-        "    PyObject *kth = PyArray_SimpleNew(1, kth_dims, NPY_LONG);\n"
-        "    PyObject *scalar_kth = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    if (arr == NULL || kth == NULL || scalar_kth == NULL) {\n"
-        "        Py_XDECREF(scalar_kth);\n"
-        "        Py_XDECREF(kth);\n"
-        "        Py_XDECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    long *kth_data = (long *)PyArray_DATA((PyArrayObject *)kth);\n"
-        "    long *scalar_kth_data = (long *)PyArray_DATA((PyArrayObject *)scalar_kth);\n"
-        "    data[0] = 5; data[1] = 1; data[2] = 4; data[3] = 2; data[4] = 3;\n"
-        "    kth_data[0] = 2;\n"
-        "    if (PyArray_Partition((PyArrayObject *)arr, (PyArrayObject *)kth, 0, NPY_INTROSELECT) == 0 &&\n"
-        "        data[0] == 1 && data[1] == 2 && data[2] == 3 && data[3] == 4 && data[4] == 5) score += 1;\n"
-        "    data[0] = 9; data[1] = 7; data[2] = 8; data[3] = 6; data[4] = 5;\n"
-        "    kth_data[0] = -1;\n"
-        "    if (PyArray_Partition((PyArrayObject *)arr, (PyArrayObject *)kth, -1, NPY_INTROSELECT) == 0 &&\n"
-        "        data[0] == 5 && data[1] == 6 && data[2] == 7 && data[3] == 8 && data[4] == 9) score += 10;\n"
-        "    data[0] = 30; data[1] = 10; data[2] = 20; data[3] = 40; data[4] = 0;\n"
-        "    kth_data[0] = 1;\n"
-        "    PyObject *idx = PyArray_ArgPartition((PyArrayObject *)arr, (PyArrayObject *)kth, 0, NPY_INTROSELECT);\n"
-        "    if (idx != NULL && idx != arr && PyArray_BASE((PyArrayObject *)idx) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 5 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 4 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[4] == 3) score += 100;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgPartition((PyArrayObject *)arr, (PyArrayObject *)kth, 0, (NPY_SELECTKIND)99);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    kth_data[0] = 5;\n"
-        "    if (PyArray_Partition((PyArrayObject *)arr, (PyArrayObject *)kth, 0, NPY_INTROSELECT) == -1 &&\n"
-        "        PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    data[0] = 4; data[1] = 3; data[2] = 2; data[3] = 1; data[4] = 0;\n"
-        "    scalar_kth_data[0] = 3;\n"
-        "    if (PyArray_Partition((PyArrayObject *)arr, (PyArrayObject *)scalar_kth, 0, NPY_INTROSELECT) == 0 &&\n"
-        "        data[0] == 0 && data[1] == 1 && data[2] == 2 && data[3] == 3 && data[4] == 4) score += 100000;\n"
-        "    data[0] = 5; data[1] = 4; data[2] = 3; data[3] = 2; data[4] = 1;\n"
-        "    scalar_kth_data[0] = -2;\n"
-        "    idx = PyArray_ArgPartition((PyArrayObject *)arr, (PyArrayObject *)scalar_kth, 0, NPY_INTROSELECT);\n"
-        "    if (idx != NULL &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 4 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 2 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[4] == 0) score += 1000000;\n"
-        "    Py_XDECREF(idx);\n"
-        "    scalar_kth_data[0] = 5;\n"
-        "    if (PyArray_ArgPartition((PyArrayObject *)arr, (PyArrayObject *)scalar_kth, 0, NPY_INTROSELECT) == NULL &&\n"
-        "        PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_DECREF(kth);\n"
-        "    Py_DECREF(scalar_kth);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_searchsorted_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp hay_dims[1] = {4};\n"
-        "    npy_intp key_dims[1] = {4};\n"
-        "    PyObject *hay = PyArray_SimpleNew(1, hay_dims, NPY_INT);\n"
-        "    PyObject *keys = PyArray_SimpleNew(1, key_dims, NPY_INT);\n"
-        "    if (hay == NULL || keys == NULL) {\n"
-        "        Py_XDECREF(hay);\n"
-        "        Py_XDECREF(keys);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *hay_data = (int *)PyArray_DATA((PyArrayObject *)hay);\n"
-        "    int *key_data = (int *)PyArray_DATA((PyArrayObject *)keys);\n"
-        "    hay_data[0] = 1; hay_data[1] = 3; hay_data[2] = 3; hay_data[3] = 5;\n"
-        "    key_data[0] = 0; key_data[1] = 3; key_data[2] = 4; key_data[3] = 8;\n"
-        "    PyObject *idx = PyArray_SearchSorted((PyArrayObject *)hay, keys, NPY_SEARCHLEFT, NULL);\n"
-        "    if (idx != NULL && idx != hay && idx != keys && PyArray_BASE((PyArrayObject *)idx) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 4) score += 1;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)hay, keys, NPY_SEARCHRIGHT, NULL);\n"
-        "    if (idx != NULL &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 4) score += 10;\n"
-        "    Py_XDECREF(idx);\n"
-        "    if (hay_data[0] == 1 && hay_data[1] == 3 && hay_data[2] == 3 && hay_data[3] == 5) score += 100;\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)hay, keys, (NPY_SEARCHSIDE)7, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *unsorted = PyArray_SimpleNew(1, hay_dims, NPY_INT);\n"
-        "    PyObject *sorter = PyArray_SimpleNew(1, hay_dims, NPY_LONG);\n"
-        "    if (unsorted == NULL || sorter == NULL) {\n"
-        "        Py_XDECREF(unsorted);\n"
-        "        Py_XDECREF(sorter);\n"
-        "        Py_DECREF(keys);\n"
-        "        Py_DECREF(hay);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *unsorted_data = (int *)PyArray_DATA((PyArrayObject *)unsorted);\n"
-        "    long *sorter_data = (long *)PyArray_DATA((PyArrayObject *)sorter);\n"
-        "    unsorted_data[0] = 30; unsorted_data[1] = 10; unsorted_data[2] = 20; unsorted_data[3] = 20;\n"
-        "    sorter_data[0] = 1; sorter_data[1] = 2; sorter_data[2] = 3; sorter_data[3] = 0;\n"
-        "    key_data[0] = 5; key_data[1] = 20; key_data[2] = 25; key_data[3] = 40;\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)unsorted, keys, NPY_SEARCHLEFT, sorter);\n"
-        "    if (idx != NULL &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 1 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 4) score += 10000000;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)unsorted, keys, NPY_SEARCHRIGHT, sorter);\n"
-        "    if (idx != NULL &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 0 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 3 &&\n"
-        "        ((long *)PyArray_DATA((PyArrayObject *)idx))[3] == 4) score += 100000000;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)hay, keys, NPY_SEARCHLEFT, keys);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_DECREF(sorter);\n"
-        "    Py_DECREF(unsorted);\n"
-        "    npy_intp dims2[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, hay_dims, NPY_OBJECT);\n"
-        "    if (matrix == NULL || objarr == NULL) {\n"
-        "        Py_XDECREF(matrix);\n"
-        "        Py_XDECREF(objarr);\n"
-        "        Py_DECREF(keys);\n"
-        "        Py_DECREF(hay);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)matrix, keys, NPY_SEARCHLEFT, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_SearchSorted((PyArrayObject *)objarr, keys, NPY_SEARCHLEFT, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    Py_DECREF(keys);\n"
-        "    Py_DECREF(hay);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_nonzero_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {6};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 0; data[1] = 2; data[2] = 0; data[3] = -3; data[4] = 4; data[5] = 0;\n"
-        "    PyObject *tuple = PyArray_Nonzero((PyArrayObject *)arr);\n"
-        "    if (tuple != NULL && PyTuple_Check(tuple) && PyTuple_Size(tuple) == 1) {\n"
-        "        PyObject *idx = PyTuple_GetItem(tuple, 0);\n"
-        "        if (idx != NULL && PyArray_Check(idx) && PyArray_BASE((PyArrayObject *)idx) == NULL &&\n"
-        "            PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 3 &&\n"
-        "            PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 1 &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 3 &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)idx))[2] == 4) score += 1;\n"
-        "    }\n"
-        "    if (data[0] == 0 && data[1] == 2 && data[2] == 0 && data[3] == -3 && data[4] == 4 && data[5] == 0) score += 10;\n"
-        "    Py_XDECREF(tuple);\n"
-        "    data[1] = 0; data[3] = 0; data[4] = 0;\n"
-        "    tuple = PyArray_Nonzero((PyArrayObject *)arr);\n"
-        "    if (tuple != NULL && PyTuple_Check(tuple) && PyTuple_Size(tuple) == 1) {\n"
-        "        PyObject *idx = PyTuple_GetItem(tuple, 0);\n"
-        "        if (idx != NULL && PyArray_Check(idx) &&\n"
-        "            PyArray_NDIM((PyArrayObject *)idx) == 1 && PyArray_DIMS((PyArrayObject *)idx)[0] == 0 &&\n"
-        "            PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(tuple);\n"
-        "    npy_intp dims2[2] = {1, 2};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (matrix == NULL || objarr == NULL) {\n"
-        "        Py_XDECREF(matrix);\n"
-        "        Py_XDECREF(objarr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *matrix_data = (int *)PyArray_DATA((PyArrayObject *)matrix);\n"
-        "    matrix_data[0] = 0; matrix_data[1] = 7;\n"
-        "    tuple = PyArray_Nonzero((PyArrayObject *)matrix);\n"
-        "    if (tuple != NULL && PyTuple_Check(tuple) && PyTuple_Size(tuple) == 2) {\n"
-        "        PyObject *rows = PyTuple_GetItem(tuple, 0);\n"
-        "        PyObject *cols = PyTuple_GetItem(tuple, 1);\n"
-        "        if (rows != NULL && cols != NULL && PyArray_Check(rows) && PyArray_Check(cols) &&\n"
-        "            PyArray_NDIM((PyArrayObject *)rows) == 1 && PyArray_DIMS((PyArrayObject *)rows)[0] == 1 &&\n"
-        "            PyArray_NDIM((PyArrayObject *)cols) == 1 && PyArray_DIMS((PyArrayObject *)cols)[0] == 1 &&\n"
-        "            PyArray_TYPE((PyArrayObject *)rows) == NPY_LONG && PyArray_TYPE((PyArrayObject *)cols) == NPY_LONG &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)rows))[0] == 0 &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)cols))[0] == 1) score += 1000;\n"
-        "    } else if (PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "    }\n"
-        "    Py_XDECREF(tuple);\n"
-        "    tuple = PyArray_Nonzero((PyArrayObject *)objarr);\n"
-        "    if (tuple == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(tuple);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_count_nonzero_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 0; data[1] = -2; data[2] = 0; data[3] = 7; data[4] = 9;\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)arr) == 3) score += 1;\n"
-        "    npy_intp ddims[2] = {2, 3};\n"
-        "    PyObject *darr = PyArray_SimpleNew(2, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 0.0; ddata[1] = 1.5; ddata[2] = 0.0; ddata[3] = -2.0; ddata[4] = 3.25; ddata[5] = 0.0;\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)darr) == 3) score += 10;\n"
-        "    npy_intp bdims[1] = {4};\n"
-        "    PyObject *barr = PyArray_SimpleNew(1, bdims, NPY_BOOL);\n"
-        "    if (barr == NULL) { Py_DECREF(darr); Py_DECREF(arr); return NULL; }\n"
-        "    unsigned char *bdata = (unsigned char *)PyArray_DATA((PyArrayObject *)barr);\n"
-        "    bdata[0] = 1; bdata[1] = 0; bdata[2] = 1; bdata[3] = 1;\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)barr) == 3) score += 100;\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) { Py_DECREF(barr); Py_DECREF(darr); Py_DECREF(arr); return NULL; }\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)empty) == 0) score += 1000;\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)Py_None) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) { Py_DECREF(empty); Py_DECREF(barr); Py_DECREF(darr); Py_DECREF(arr); return NULL; }\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)objarr) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, dims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) { Py_DECREF(objarr); Py_DECREF(empty); Py_DECREF(barr); Py_DECREF(darr); Py_DECREF(arr); return NULL; }\n"
-        "    if (PyArray_CountNonzero((PyArrayObject *)carr) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    PyObject *strided = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (strided != NULL) {\n"
-        "        PyArray_STRIDES((PyArrayObject *)strided)[0] = 2 * (npy_intp)sizeof(int);\n"
-        "        if (PyArray_CountNonzero((PyArrayObject *)strided) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    }\n"
-        "    Py_XDECREF(strided);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(barr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_min_scalar_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    PyArray_Descr *descr = PyArray_MinScalarType((PyArrayObject *)arr);\n"
-        "    if (descr != NULL && descr->type_num == NPY_INT) score += 1;\n"
-        "    Py_XDECREF(descr);\n"
-        "    PyObject *pos = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    PyObject *neg = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    PyObject *uns = PyArray_SimpleNew(0, NULL, NPY_ULONGLONG);\n"
-        "    PyObject *flt = PyArray_SimpleNew(0, NULL, NPY_DOUBLE);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, dims, NPY_CDOUBLE);\n"
-        "    if (pos == NULL || neg == NULL || uns == NULL || flt == NULL || objarr == NULL || carr == NULL) {\n"
-        "        Py_XDECREF(carr);\n"
-        "        Py_XDECREF(objarr);\n"
-        "        Py_XDECREF(flt);\n"
-        "        Py_XDECREF(uns);\n"
-        "        Py_XDECREF(neg);\n"
-        "        Py_XDECREF(pos);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    *((long *)PyArray_DATA((PyArrayObject *)pos)) = 7;\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)pos);\n"
-        "    if (descr != NULL && descr->type_num == NPY_UBYTE) score += 10;\n"
-        "    Py_XDECREF(descr);\n"
-        "    *((long *)PyArray_DATA((PyArrayObject *)neg)) = -2;\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)neg);\n"
-        "    if (descr != NULL && descr->type_num == NPY_BYTE) score += 100;\n"
-        "    Py_XDECREF(descr);\n"
-        "    *((unsigned long long *)PyArray_DATA((PyArrayObject *)uns)) = 255ULL;\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)uns);\n"
-        "    if (descr != NULL && descr->type_num == NPY_UBYTE) score += 1000;\n"
-        "    Py_XDECREF(descr);\n"
-        "    *((double *)PyArray_DATA((PyArrayObject *)flt)) = 1.5;\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)flt);\n"
-        "    if (descr != NULL && descr->type_num == NPY_FLOAT) score += 10000;\n"
-        "    Py_XDECREF(descr);\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)objarr);\n"
-        "    if (descr != NULL && descr->type_num == NPY_OBJECT) score += 100000;\n"
-        "    Py_XDECREF(descr);\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)carr);\n"
-        "    if (descr != NULL && descr->type_num == NPY_CDOUBLE) score += 1000000;\n"
-        "    Py_XDECREF(descr);\n"
-        "    descr = PyArray_MinScalarType((PyArrayObject *)Py_None);\n"
-        "    if (descr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(descr);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(flt);\n"
-        "    Py_DECREF(uns);\n"
-        "    Py_DECREF(neg);\n"
-        "    Py_DECREF(pos);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_sorted_stride_perm_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp strides[3] = {4, -2, 12};\n"
-        "    npy_stride_sort_item items[3];\n"
-        "    PyArray_CreateSortedStridePerm(3, strides, items);\n"
-        "    if (items[0].perm == 2 && items[0].stride == 12 &&\n"
-        "        items[1].perm == 0 && items[1].stride == 4 &&\n"
-        "        items[2].perm == 1 && items[2].stride == -2) score += 1;\n"
-        "    npy_intp tied[4] = {8, -8, 4, 0};\n"
-        "    npy_stride_sort_item tied_items[4];\n"
-        "    PyArray_CreateSortedStridePerm(4, tied, tied_items);\n"
-        "    if (tied_items[0].perm == 0 && tied_items[0].stride == 8 &&\n"
-        "        tied_items[1].perm == 1 && tied_items[1].stride == -8 &&\n"
-        "        tied_items[2].perm == 2 && tied_items[2].stride == 4 &&\n"
-        "        tied_items[3].perm == 3 && tied_items[3].stride == 0) score += 10;\n"
-        "    npy_intp neg[3] = {-1, -9, 3};\n"
-        "    PyArray_CreateSortedStridePerm(3, neg, items);\n"
-        "    if (items[0].perm == 1 && items[0].stride == -9 &&\n"
-        "        items[1].perm == 2 && items[1].stride == 3 &&\n"
-        "        items[2].perm == 0 && items[2].stride == -1) score += 100;\n"
-        "    npy_stride_sort_item untouched[2];\n"
-        "    untouched[0].perm = 90; untouched[0].stride = 91;\n"
-        "    untouched[1].perm = 92; untouched[1].stride = 93;\n"
-        "    PyArray_CreateSortedStridePerm(0, NULL, untouched);\n"
-        "    if (untouched[0].perm == 90 && untouched[0].stride == 91 &&\n"
-        "        untouched[1].perm == 92 && untouched[1].stride == 93) score += 1000;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_remove_axes_in_place_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[3] = {2, 1, 3};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(3, dims, NPY_INT);\n"
-        "    if (arr_obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)arr_obj;\n"
-        "    void *data_before = PyArray_DATA(arr);\n"
-        "    npy_intp stride0 = PyArray_STRIDES(arr)[0];\n"
-        "    npy_intp stride2 = PyArray_STRIDES(arr)[2];\n"
-        "    npy_bool drop_middle[3] = {0, 1, 0};\n"
-        "    PyArray_RemoveAxesInPlace(arr, drop_middle);\n"
-        "    if (PyArray_NDIM(arr) == 2 && PyArray_DIMS(arr)[0] == 2 &&\n"
-        "        PyArray_DIMS(arr)[1] == 3 && PyArray_DATA(arr) == data_before &&\n"
-        "        PyArray_TYPE(arr) == NPY_INT) score += 1;\n"
-        "    if (PyArray_STRIDES(arr)[0] == stride0 && PyArray_STRIDES(arr)[1] == stride2) score += 10;\n"
-        "    npy_bool keep_all[2] = {0, 0};\n"
-        "    PyArray_RemoveAxesInPlace(arr, keep_all);\n"
-        "    if (PyArray_NDIM(arr) == 2 && PyArray_DIMS(arr)[0] == 2 &&\n"
-        "        PyArray_DIMS(arr)[1] == 3 && PyArray_DATA(arr) == data_before) score += 100;\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    npy_intp scalar_dims[2] = {1, 1};\n"
-        "    PyObject *scalar_obj = PyArray_SimpleNew(2, scalar_dims, NPY_INT);\n"
-        "    if (scalar_obj == NULL) return NULL;\n"
-        "    void *scalar_data = PyArray_DATA((PyArrayObject *)scalar_obj);\n"
-        "    npy_bool drop_all[2] = {1, 1};\n"
-        "    PyArray_RemoveAxesInPlace((PyArrayObject *)scalar_obj, drop_all);\n"
-        "    if (PyArray_NDIM((PyArrayObject *)scalar_obj) == 0 &&\n"
-        "        PyArray_DATA((PyArrayObject *)scalar_obj) == scalar_data) score += 1000;\n"
-        "    Py_DECREF(scalar_obj);\n"
-        "    PyArray_RemoveAxesInPlace((PyArrayObject *)Py_None, drop_all);\n"
-        "    if (PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_debug_print_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr_obj == NULL) return NULL;\n"
-        "    PyArray_DebugPrint((PyArrayObject *)arr_obj);\n"
-        "    if (PyErr_Occurred() == NULL) score += 1;\n"
-        "    PyArray_DebugPrint(NULL);\n"
-        "    if (PyErr_Occurred() == NULL) score += 10;\n"
-        "    PyArray_DebugPrint((PyArrayObject *)Py_None);\n"
-        "    if (PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_where_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *cond = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    PyObject *left = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *right = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (cond == NULL || left == NULL || right == NULL) {\n"
-        "        Py_XDECREF(cond);\n"
-        "        Py_XDECREF(left);\n"
-        "        Py_XDECREF(right);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    unsigned char *cond_data = (unsigned char *)PyArray_DATA((PyArrayObject *)cond);\n"
-        "    int *left_data = (int *)PyArray_DATA((PyArrayObject *)left);\n"
-        "    int *right_data = (int *)PyArray_DATA((PyArrayObject *)right);\n"
-        "    cond_data[0] = 1; cond_data[1] = 0; cond_data[2] = 1; cond_data[3] = 0;\n"
-        "    left_data[0] = 10; left_data[1] = 20; left_data[2] = 30; left_data[3] = 40;\n"
-        "    right_data[0] = 100; right_data[1] = 200; right_data[2] = 300; right_data[3] = 400;\n"
-        "    PyObject *out = PyArray_Where(cond, left, right);\n"
-        "    if (out != NULL && out != left && out != right && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 200 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 30 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 400) score += 1;\n"
-        "    right_data[1] = 999;\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 200) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *nz = PyArray_Where(cond, NULL, NULL);\n"
-        "    if (nz != NULL && PyTuple_Check(nz) && PyTuple_Size(nz) == 1) {\n"
-        "        PyObject *idx = PyTuple_GetItem(nz, 0);\n"
-        "        if (idx != NULL && PyArray_Check(idx) && PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG &&\n"
-        "            PyArray_DIMS((PyArrayObject *)idx)[0] == 2 &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)idx))[0] == 0 &&\n"
-        "            ((long *)PyArray_DATA((PyArrayObject *)idx))[1] == 2) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(nz);\n"
-        "    out = PyArray_Where(cond, left, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    npy_intp short_dims[1] = {2};\n"
-        "    PyObject *short_arr = PyArray_SimpleNew(1, short_dims, NPY_INT);\n"
-        "    if (short_arr == NULL) {\n"
-        "        Py_DECREF(right);\n"
-        "        Py_DECREF(left);\n"
-        "        Py_DECREF(cond);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Where(cond, left, short_arr);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    npy_intp dims2[2] = {2, 2};\n"
-        "    PyObject *cond2 = PyArray_SimpleNew(2, dims2, NPY_BOOL);\n"
-        "    PyObject *left2 = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    PyObject *right2 = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    if (cond2 == NULL || left2 == NULL || right2 == NULL) {\n"
-        "        Py_XDECREF(cond2);\n"
-        "        Py_XDECREF(left2);\n"
-        "        Py_XDECREF(right2);\n"
-        "        Py_DECREF(short_arr);\n"
-        "        Py_DECREF(right);\n"
-        "        Py_DECREF(left);\n"
-        "        Py_DECREF(cond);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    unsigned char *cond2_data = (unsigned char *)PyArray_DATA((PyArrayObject *)cond2);\n"
-        "    int *left2_data = (int *)PyArray_DATA((PyArrayObject *)left2);\n"
-        "    int *right2_data = (int *)PyArray_DATA((PyArrayObject *)right2);\n"
-        "    cond2_data[0] = 1; cond2_data[1] = 0; cond2_data[2] = 0; cond2_data[3] = 1;\n"
-        "    left2_data[0] = 1; left2_data[1] = 2; left2_data[2] = 3; left2_data[3] = 4;\n"
-        "    right2_data[0] = 10; right2_data[1] = 20; right2_data[2] = 30; right2_data[3] = 40;\n"
-        "    out = PyArray_Where(cond2, left2, right2);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 20 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 30 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 4) score += 1000000;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(right2);\n"
-        "        Py_DECREF(left2);\n"
-        "        Py_DECREF(cond2);\n"
-        "        Py_DECREF(short_arr);\n"
-        "        Py_DECREF(right);\n"
-        "        Py_DECREF(left);\n"
-        "        Py_DECREF(cond);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Where(cond, objarr, right);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(right2);\n"
-        "    Py_DECREF(left2);\n"
-        "    Py_DECREF(cond2);\n"
-        "    Py_DECREF(short_arr);\n"
-        "    Py_DECREF(right);\n"
-        "    Py_DECREF(left);\n"
-        "    Py_DECREF(cond);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_compress_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *cond = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    if (arr == NULL || cond == NULL) {\n"
-        "        Py_XDECREF(arr);\n"
-        "        Py_XDECREF(cond);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    unsigned char *cond_data = (unsigned char *)PyArray_DATA((PyArrayObject *)cond);\n"
-        "    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40; data[4] = 50;\n"
-        "    cond_data[0] = 1; cond_data[1] = 0; cond_data[2] = 1; cond_data[3] = 0; cond_data[4] = 1;\n"
-        "    PyObject *out = PyArray_Compress((PyArrayObject *)arr, cond, 0, NULL);\n"
-        "    if (out != NULL && out != arr && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 30 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 50) score += 1;\n"
-        "    data[2] = 99;\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 30) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    cond_data[0] = 0; cond_data[2] = 0; cond_data[4] = 0;\n"
-        "    out = PyArray_Compress((PyArrayObject *)arr, cond, -1, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 0 && PyArray_TYPE((PyArrayObject *)out) == NPY_INT) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(cond);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Compress((PyArrayObject *)arr, cond, 0, (PyArrayObject *)out_arr);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    npy_intp short_dims[1] = {3};\n"
-        "    PyObject *short_cond = PyArray_SimpleNew(1, short_dims, NPY_BOOL);\n"
-        "    if (short_cond == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(cond);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Compress((PyArrayObject *)arr, short_cond, 0, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    npy_intp matrix_dims[2] = {2, 3};\n"
-        "    npy_intp cond0_dims[1] = {2};\n"
-        "    npy_intp cond1_dims[1] = {3};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, matrix_dims, NPY_INT);\n"
-        "    PyObject *cond0 = PyArray_SimpleNew(1, cond0_dims, NPY_BOOL);\n"
-        "    PyObject *cond1 = PyArray_SimpleNew(1, cond1_dims, NPY_BOOL);\n"
-        "    if (matrix == NULL || cond0 == NULL || cond1 == NULL) {\n"
-        "        Py_XDECREF(cond1);\n"
-        "        Py_XDECREF(cond0);\n"
-        "        Py_XDECREF(matrix);\n"
-        "        Py_DECREF(short_cond);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(cond);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    int *matrix_data = (int *)PyArray_DATA((PyArrayObject *)matrix);\n"
-        "    unsigned char *cond0_data = (unsigned char *)PyArray_DATA((PyArrayObject *)cond0);\n"
-        "    unsigned char *cond1_data = (unsigned char *)PyArray_DATA((PyArrayObject *)cond1);\n"
-        "    matrix_data[0] = 1; matrix_data[1] = 2; matrix_data[2] = 3;\n"
-        "    matrix_data[3] = 4; matrix_data[4] = 5; matrix_data[5] = 6;\n"
-        "    cond0_data[0] = 1; cond0_data[1] = 0;\n"
-        "    cond1_data[0] = 0; cond1_data[1] = 1; cond1_data[2] = 1;\n"
-        "    out = PyArray_Compress((PyArrayObject *)matrix, cond0, 0, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 1 && PyArray_DIMS((PyArrayObject *)out)[1] == 3 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 3) score += 1000000;\n"
-        "    Py_XDECREF(out);\n"
-        "    out = PyArray_Compress((PyArrayObject *)matrix, cond1, 1, NULL);\n"
-        "    if (out != NULL && PyArray_NDIM((PyArrayObject *)out) == 2 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 2 && PyArray_DIMS((PyArrayObject *)out)[1] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 5 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 6) score += 10000000;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(cond1);\n"
-        "    Py_DECREF(cond0);\n"
-        "    Py_DECREF(matrix);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(short_cond);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(cond);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Compress((PyArrayObject *)objarr, cond, 0, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(short_cond);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(cond);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_diagonal_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (matrix == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)matrix);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *diag = PyArray_Diagonal((PyArrayObject *)matrix, 0, 0, 1);\n"
-        "    if (diag != NULL && diag != matrix && PyArray_BASE((PyArrayObject *)diag) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)diag) == 1 && PyArray_DIMS((PyArrayObject *)diag)[0] == 2 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)diag) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[1] == 5) score += 1;\n"
-        "    data[4] = 99;\n"
-        "    if (diag != NULL && ((int *)PyArray_DATA((PyArrayObject *)diag))[1] == 5) score += 10;\n"
-        "    Py_XDECREF(diag);\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)matrix, 1, 0, 1);\n"
-        "    if (diag != NULL && PyArray_NDIM((PyArrayObject *)diag) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)diag)[0] == 2 && PyArray_TYPE((PyArrayObject *)diag) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[0] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[1] == 6) score += 100;\n"
-        "    Py_XDECREF(diag);\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)matrix, -1, 0, 1);\n"
-        "    if (diag != NULL && PyArray_NDIM((PyArrayObject *)diag) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)diag)[0] == 1 && PyArray_TYPE((PyArrayObject *)diag) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[0] == 4) score += 1000;\n"
-        "    Py_XDECREF(diag);\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)matrix, 0, 1, 0);\n"
-        "    if (diag != NULL && PyArray_NDIM((PyArrayObject *)diag) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)diag)[0] == 2 && PyArray_TYPE((PyArrayObject *)diag) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[1] == 99) score += 10000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(diag);\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)matrix, 0, -1, -2);\n"
-        "    if (diag != NULL && PyArray_NDIM((PyArrayObject *)diag) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)diag)[0] == 2 && PyArray_TYPE((PyArrayObject *)diag) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)diag))[1] == 99) score += 1000000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(diag);\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)matrix, 0, 1, 1);\n"
-        "    if (diag == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(diag);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(2, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(matrix);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    diag = PyArray_Diagonal((PyArrayObject *)objarr, 0, 0, 1);\n"
-        "    if (diag == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(diag);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_trace_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *matrix = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (matrix == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)matrix);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    PyObject *trace = PyArray_Trace((PyArrayObject *)matrix, 0, 0, 1, NPY_NOTYPE, NULL);\n"
-        "    if (trace != NULL && PyLong_AsLong(trace) == 6) score += 1;\n"
-        "    Py_XDECREF(trace);\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, 1, 0, 1, NPY_NOTYPE, NULL);\n"
-        "    if (trace != NULL && PyLong_AsLong(trace) == 8) score += 10;\n"
-        "    Py_XDECREF(trace);\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, -1, 0, 1, NPY_NOTYPE, NULL);\n"
-        "    if (trace != NULL && PyLong_AsLong(trace) == 4) score += 100;\n"
-        "    Py_XDECREF(trace);\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, 0, 1, 0, NPY_NOTYPE, NULL);\n"
-        "    if (trace != NULL && PyLong_AsLong(trace) == 6) score += 1000000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(trace);\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, 0, -1, -2, NPY_NOTYPE, NULL);\n"
-        "    if (trace != NULL && PyLong_AsLong(trace) == 6) score += 10000000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(trace);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(matrix);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, 0, 0, 1, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (trace == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(trace);\n"
-        "    trace = PyArray_Trace((PyArrayObject *)matrix, 0, 0, 1, NPY_DOUBLE, NULL);\n"
-        "    if (trace != NULL && PyFloat_Check(trace) && PyFloat_AsDouble(trace) == 6.0) score += 10000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(trace);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(2, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(matrix);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    trace = PyArray_Trace((PyArrayObject *)objarr, 0, 0, 1, NPY_NOTYPE, NULL);\n"
-        "    if (trace == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(trace);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(matrix);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_clip_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {5};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -5; data[1] = 0; data[2] = 5; data[3] = 10; data[4] = 15;\n"
-        "    PyObject *lo = PyLong_FromLong(0);\n"
-        "    PyObject *hi = PyLong_FromLong(9);\n"
-        "    if (lo == NULL || hi == NULL) {\n"
-        "        Py_XDECREF(lo);\n"
-        "        Py_XDECREF(hi);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *out = PyArray_Clip((PyArrayObject *)arr, lo, hi, NULL);\n"
-        "    if (out != NULL && out != arr && PyArray_BASE((PyArrayObject *)out) == NULL &&\n"
-        "        PyArray_NDIM((PyArrayObject *)out) == 1 && PyArray_DIMS((PyArrayObject *)out)[0] == 5 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 0 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 0 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 5 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 9 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 9) score += 1;\n"
-        "    data[2] = 99;\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 5) score += 10;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(hi);\n"
-        "    hi = NULL;\n"
-        "    Py_DECREF(lo);\n"
-        "    lo = PyLong_FromLong(7);\n"
-        "    if (lo == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Clip((PyArrayObject *)arr, lo, NULL, NULL);\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 7 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 7 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 99 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 10 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 15) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(lo);\n"
-        "    hi = PyLong_FromLong(3);\n"
-        "    if (hi == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Clip((PyArrayObject *)arr, NULL, hi, NULL);\n"
-        "    if (out != NULL && ((int *)PyArray_DATA((PyArrayObject *)out))[0] == -5 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == 0 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[3] == 3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[4] == 3) score += 1000;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(hi);\n"
-        "    out = PyArray_Clip((PyArrayObject *)arr, NULL, NULL, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    lo = PyLong_FromLong(0);\n"
-        "    if (lo == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Clip((PyArrayObject *)arr, lo, NULL, (PyArrayObject *)out_arr);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(lo);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    hi = PyLong_FromLong(1);\n"
-        "    if (hi == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Clip((PyArrayObject *)objarr, NULL, hi, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(hi);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 3.5;\n"
-        "    lo = PyFloat_FromDouble(-1.0);\n"
-        "    hi = PyFloat_FromDouble(2.0);\n"
-        "    if (lo == NULL || hi == NULL) {\n"
-        "        Py_XDECREF(lo);\n"
-        "        Py_XDECREF(hi);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Clip((PyArrayObject *)darr, lo, hi, NULL);\n"
-        "    if (out != NULL && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[0] == -1.0 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[1] == 2.0) score += 10000000;\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(hi);\n"
-        "    Py_DECREF(lo);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_conjugate_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 2; data[1] = -3; data[2] = 5;\n"
-        "    PyObject *out = PyArray_Conjugate((PyArrayObject *)arr, NULL);\n"
-        "    if (out == arr && PyArray_NDIM((PyArrayObject *)out) == 1 &&\n"
-        "        PyArray_DIMS((PyArrayObject *)out)[0] == 3 && PyArray_TYPE((PyArrayObject *)out) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[0] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[1] == -3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out))[2] == 5) score += 1;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Conjugate((PyArrayObject *)arr, (PyArrayObject *)out_arr);\n"
-        "    if (out == out_arr && ((int *)PyArray_DATA((PyArrayObject *)out_arr))[0] == 2 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out_arr))[1] == -3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)out_arr))[2] == 5) score += 10;\n"
-        "    data[0] = 7;\n"
-        "    if (((int *)PyArray_DATA((PyArrayObject *)out_arr))[0] == 2) score += 100;\n"
-        "    Py_XDECREF(out);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.5;\n"
-        "    out = PyArray_Conjugate((PyArrayObject *)darr, NULL);\n"
-        "    if (out == darr && PyArray_TYPE((PyArrayObject *)out) == NPY_DOUBLE &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[0] == -1.5 &&\n"
-        "        ((double *)PyArray_DATA((PyArrayObject *)out))[1] == 2.5) score += 1000;\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *wrong_out = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    if (wrong_out == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Conjugate((PyArrayObject *)arr, (PyArrayObject *)wrong_out);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(wrong_out);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Conjugate((PyArrayObject *)objarr, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(wrong_out);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    out = PyArray_Conjugate((PyArrayObject *)carr, NULL);\n"
-        "    if (out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(out);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(wrong_out);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_std_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 3;\n"
-        "    PyObject *stdv = PyArray_Std((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv != NULL && PyFloat_AsDouble(stdv) == 1.0) score += 1;\n"
-        "    Py_XDECREF(stdv);\n"
-        "    stdv = PyArray_Std((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv != NULL && PyFloat_AsDouble(stdv) == 1.0) score += 10;\n"
-        "    Py_XDECREF(stdv);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 1.0; ddata[1] = 5.0;\n"
-        "    stdv = PyArray_Std((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv != NULL && PyFloat_AsDouble(stdv) == 2.0) score += 100;\n"
-        "    Py_XDECREF(stdv);\n"
-        "    stdv = PyArray_Std((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL, 1);\n"
-        "    if (stdv != NULL && PyFloat_AsDouble(stdv) == 4.0) score += 1000;\n"
-        "    Py_XDECREF(stdv);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_DOUBLE);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL || bad_out_arr == NULL) {\n"
-        "        Py_XDECREF(bad_out_arr);\n"
-        "        Py_XDECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    stdv = PyArray_Std((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr, 0);\n"
-        "    if (stdv == out_arr && ((double *)PyArray_DATA((PyArrayObject *)out_arr))[0] == 1.0) score += 10000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    stdv = PyArray_Std((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr, 0);\n"
-        "    if (stdv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000000; }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    stdv = PyArray_Std((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    stdv = PyArray_Std((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    stdv = PyArray_Std((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    stdv = PyArray_Std((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL, 0);\n"
-        "    if (stdv != NULL && PyFloat_AsDouble(stdv) == 1.0) score += 100000000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    stdv = PyArray_Std((PyArrayObject *)empty, 0, NPY_NOTYPE, NULL, 0);\n"
-        "    if (stdv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000; }\n"
-        "    Py_XDECREF(stdv);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_round_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = -3; data[2] = 5;\n"
-        "    PyObject *rounded = PyArray_Round((PyArrayObject *)arr, 3, NULL);\n"
-        "    if (rounded != NULL && rounded != arr && PyArray_TYPE((PyArrayObject *)rounded) == NPY_INT &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)rounded))[0] == 1 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)rounded))[1] == -3 &&\n"
-        "        ((int *)PyArray_DATA((PyArrayObject *)rounded))[2] == 5) score += 1;\n"
-        "    data[0] = 9;\n"
-        "    if (rounded != NULL && ((int *)PyArray_DATA((PyArrayObject *)rounded))[0] == 1) score += 10;\n"
-        "    Py_XDECREF(rounded);\n"
-        "    npy_intp ddims[1] = {3};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 1.2; ddata[1] = -2.7; ddata[2] = 3.0;\n"
-        "    rounded = PyArray_Round((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (rounded != NULL && PyArray_TYPE((PyArrayObject *)rounded) == NPY_DOUBLE) {\n"
-        "        double *out = (double *)PyArray_DATA((PyArrayObject *)rounded);\n"
-        "        if (out[0] == 1.0 && out[1] == -3.0 && out[2] == 3.0) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(rounded);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    rounded = PyArray_Round((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (rounded != NULL && PyArray_TYPE((PyArrayObject *)rounded) == NPY_INT && PyArray_SIZE((PyArrayObject *)rounded) == 0) score += 1000;\n"
-        "    Py_XDECREF(rounded);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    rounded = PyArray_Round((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (rounded == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(rounded);\n"
-        "    rounded = PyArray_Round((PyArrayObject *)darr, 1, NULL);\n"
-        "    if (rounded == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(rounded);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    rounded = PyArray_Round((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (rounded == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(rounded);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    rounded = PyArray_Round((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (rounded == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(rounded);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_sum_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 2; data[1] = -3; data[2] = 5;\n"
-        "    PyObject *sum = PyArray_Sum((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (sum != NULL && PyLong_AsLong(sum) == 4) score += 1;\n"
-        "    Py_XDECREF(sum);\n"
-        "    sum = PyArray_Sum((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL);\n"
-        "    if (sum != NULL && PyLong_AsLong(sum) == 4) score += 10;\n"
-        "    Py_XDECREF(sum);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.5;\n"
-        "    sum = PyArray_Sum((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (sum != NULL && PyFloat_AsDouble(sum) == 1.0) score += 100;\n"
-        "    Py_XDECREF(sum);\n"
-        "    sum = PyArray_Sum((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL);\n"
-        "    if (sum != NULL && PyFloat_AsDouble(sum) == 4.0) score += 1000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(sum);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_DOUBLE);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    sum = PyArray_Sum((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (sum == out_arr && PyArray_SIZE((PyArrayObject *)out_arr) == 1) {\n"
-        "        double *out_data = (double *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out_data != NULL && out_data[0] == 4.0) score += 10000;\n"
-        "    } else if (sum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(sum);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (bad_out_arr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    sum = PyArray_Sum((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr);\n"
-        "    if (sum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(sum);\n"
-        "    sum = PyArray_Sum((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL);\n"
-        "    if (sum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(sum);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    sum = PyArray_Sum((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (sum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(sum);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    sum = PyArray_Sum((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (sum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(sum);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_prod_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 2; data[1] = -3; data[2] = 5;\n"
-        "    PyObject *prod = PyArray_Prod((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (prod != NULL && PyLong_AsLong(prod) == -30) score += 1;\n"
-        "    Py_XDECREF(prod);\n"
-        "    prod = PyArray_Prod((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL);\n"
-        "    if (prod != NULL && PyLong_AsLong(prod) == -30) score += 10;\n"
-        "    Py_XDECREF(prod);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.0;\n"
-        "    prod = PyArray_Prod((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (prod != NULL && PyFloat_AsDouble(prod) == -3.0) score += 100;\n"
-        "    Py_XDECREF(prod);\n"
-        "    prod = PyArray_Prod((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL);\n"
-        "    if (prod != NULL && PyFloat_AsDouble(prod) == -30.0) score += 1000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(prod);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_DOUBLE);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (out_arr == NULL || bad_out_arr == NULL) {\n"
-        "        Py_XDECREF(bad_out_arr);\n"
-        "        Py_XDECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    prod = PyArray_Prod((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (prod == out_arr && ((double *)PyArray_DATA((PyArrayObject *)out_arr))[0] == -30.0) score += 10000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(prod);\n"
-        "    prod = PyArray_Prod((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr);\n"
-        "    if (prod == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(prod);\n"
-        "    prod = PyArray_Prod((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL);\n"
-        "    if (prod == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(prod);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    prod = PyArray_Prod((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (prod == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(prod);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    prod = PyArray_Prod((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (prod == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(prod);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_cumsum_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3;\n"
-        "    PyObject *cum = PyArray_CumSum((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_INT && PyArray_SIZE((PyArrayObject *)cum) == 3) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 1 && out[1] == 3 && out[2] == 6) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 1 && out[1] == 3 && out[2] == 6) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 0.5; ddata[1] = 1.5;\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_DOUBLE) {\n"
-        "        double *out = (double *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 0.5 && out[1] == 2.0) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)empty, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_INT && PyArray_SIZE((PyArrayObject *)cum) == 0) score += 1000;\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, ddims, NPY_INT);\n"
-        "    if (out_arr == NULL || bad_out_arr == NULL) {\n"
-        "        Py_XDECREF(bad_out_arr);\n"
-        "        Py_XDECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (cum == out_arr && PyArray_TYPE((PyArrayObject *)out_arr) == NPY_INT) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out[0] == 1 && out[1] == 3 && out[2] == 6) score += 10000;\n"
-        "    } else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumSum((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_DOUBLE && PyArray_SIZE((PyArrayObject *)cum) == 3) {\n"
-        "        double *out = (double *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 1.0 && out[1] == 3.0 && out[2] == 6.0) score += 100000000;\n"
-        "    } else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(cum);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_cumprod_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 2; data[1] = 3; data[2] = 4;\n"
-        "    PyObject *cum = PyArray_CumProd((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_INT && PyArray_SIZE((PyArrayObject *)cum) == 3) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 2 && out[1] == 6 && out[2] == 24) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 2 && out[1] == 6 && out[2] == 24) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 0.5; ddata[1] = 4.0;\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_DOUBLE) {\n"
-        "        double *out = (double *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 0.5 && out[1] == 2.0) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(cum);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)empty, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_INT && PyArray_SIZE((PyArrayObject *)cum) == 0) score += 1000;\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, ddims, NPY_INT);\n"
-        "    if (out_arr == NULL || bad_out_arr == NULL) {\n"
-        "        Py_XDECREF(bad_out_arr);\n"
-        "        Py_XDECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (cum == out_arr && PyArray_TYPE((PyArrayObject *)out_arr) == NPY_INT) {\n"
-        "        int *out = (int *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out[0] == 2 && out[1] == 6 && out[2] == 24) score += 10000;\n"
-        "    } else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(empty);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (cum == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(cum);\n"
-        "    cum = PyArray_CumProd((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL);\n"
-        "    if (cum != NULL && PyArray_TYPE((PyArrayObject *)cum) == NPY_DOUBLE && PyArray_SIZE((PyArrayObject *)cum) == 3) {\n"
-        "        double *out = (double *)PyArray_DATA((PyArrayObject *)cum);\n"
-        "        if (out[0] == 2.0 && out[1] == 6.0 && out[2] == 24.0) score += 100000000;\n"
-        "    } else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(cum);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_max_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -7; data[1] = 5; data[2] = 2;\n"
-        "    PyObject *maxv = PyArray_Max((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (maxv != NULL && PyLong_AsLong(maxv) == 5) score += 1;\n"
-        "    Py_XDECREF(maxv);\n"
-        "    maxv = PyArray_Max((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (maxv != NULL && PyLong_AsLong(maxv) == 5) score += 10;\n"
-        "    Py_XDECREF(maxv);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.0;\n"
-        "    maxv = PyArray_Max((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (maxv != NULL && PyFloat_AsDouble(maxv) == 2.0) score += 100;\n"
-        "    Py_XDECREF(maxv);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    maxv = PyArray_Max((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (maxv == out_arr && PyArray_SIZE((PyArrayObject *)out_arr) == 1) {\n"
-        "        int *out_data = (int *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out_data != NULL && out_data[0] == 5) score += 1000;\n"
-        "    } else if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (bad_out_arr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    maxv = PyArray_Max((PyArrayObject *)arr, 0, (PyArrayObject *)bad_out_arr);\n"
-        "    if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    maxv = PyArray_Max((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    maxv = PyArray_Max((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    maxv = PyArray_Max((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    maxv = PyArray_Max((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (maxv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(maxv);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_min_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -7; data[1] = 5; data[2] = 2;\n"
-        "    PyObject *minv = PyArray_Min((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (minv != NULL && PyLong_AsLong(minv) == -7) score += 1;\n"
-        "    Py_XDECREF(minv);\n"
-        "    minv = PyArray_Min((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (minv != NULL && PyLong_AsLong(minv) == -7) score += 10;\n"
-        "    Py_XDECREF(minv);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.0;\n"
-        "    minv = PyArray_Min((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (minv != NULL && PyFloat_AsDouble(minv) == -1.5) score += 100;\n"
-        "    Py_XDECREF(minv);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    minv = PyArray_Min((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (minv == out_arr && PyArray_SIZE((PyArrayObject *)out_arr) == 1) {\n"
-        "        int *out_data = (int *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out_data != NULL && out_data[0] == -7) score += 1000;\n"
-        "    } else if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(minv);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (bad_out_arr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    minv = PyArray_Min((PyArrayObject *)arr, 0, (PyArrayObject *)bad_out_arr);\n"
-        "    if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(minv);\n"
-        "    minv = PyArray_Min((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(minv);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    minv = PyArray_Min((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(minv);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    minv = PyArray_Min((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(minv);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    minv = PyArray_Min((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (minv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(minv);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_ptp_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -3; data[1] = 7; data[2] = 2; data[3] = -1;\n"
-        "    PyObject *ptp = PyArray_Ptp((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (ptp != NULL && PyLong_AsLong(ptp) == 10) score += 1;\n"
-        "    Py_XDECREF(ptp);\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (ptp != NULL && PyLong_AsLong(ptp) == 10) score += 10;\n"
-        "    Py_XDECREF(ptp);\n"
-        "    npy_intp ddims[1] = {3};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.25; ddata[2] = 0.25;\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (ptp != NULL) {\n"
-        "        double got = PyFloat_AsDouble(ptp);\n"
-        "        if (got > 3.749 && got < 3.751) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_INT);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (ptp == out_arr && PyArray_SIZE((PyArrayObject *)out_arr) == 1) {\n"
-        "        int *out_data = (int *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out_data != NULL && out_data[0] == 10) score += 1000;\n"
-        "    } else if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (bad_out_arr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)arr, 0, (PyArrayObject *)bad_out_arr);\n"
-        "    if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    ptp = PyArray_Ptp((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (ptp == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(ptp);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_mean_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -3; data[1] = 7; data[2] = 2; data[3] = -2;\n"
-        "    PyObject *mean = PyArray_Mean((PyArrayObject *)arr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (mean != NULL && PyFloat_AsDouble(mean) == 1.0) score += 1;\n"
-        "    Py_XDECREF(mean);\n"
-        "    mean = PyArray_Mean((PyArrayObject *)arr, -1, NPY_NOTYPE, NULL);\n"
-        "    if (mean != NULL && PyFloat_AsDouble(mean) == 1.0) score += 10;\n"
-        "    Py_XDECREF(mean);\n"
-        "    npy_intp ddims[1] = {3};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.25; ddata[2] = 0.75;\n"
-        "    mean = PyArray_Mean((PyArrayObject *)darr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (mean != NULL) {\n"
-        "        double got = PyFloat_AsDouble(mean);\n"
-        "        if (got > 0.499 && got < 0.501) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(mean);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(0, NULL, NPY_DOUBLE);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    mean = PyArray_Mean((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)out_arr);\n"
-        "    if (mean == out_arr && PyArray_SIZE((PyArrayObject *)out_arr) == 1) {\n"
-        "        double *out_data = (double *)PyArray_DATA((PyArrayObject *)out_arr);\n"
-        "        if (out_data != NULL && out_data[0] == 1.0) score += 1000;\n"
-        "    } else if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(mean);\n"
-        "    PyObject *bad_out_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (bad_out_arr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    mean = PyArray_Mean((PyArrayObject *)arr, 0, NPY_NOTYPE, (PyArrayObject *)bad_out_arr);\n"
-        "    if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000; }\n"
-        "    Py_XDECREF(mean);\n"
-        "    mean = PyArray_Mean((PyArrayObject *)arr, 1, NPY_NOTYPE, NULL);\n"
-        "    if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(mean);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    mean = PyArray_Mean((PyArrayObject *)objarr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(mean);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    mean = PyArray_Mean((PyArrayObject *)carr, 0, NPY_NOTYPE, NULL);\n"
-        "    if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(mean);\n"
-        "    mean = PyArray_Mean((PyArrayObject *)arr, 0, NPY_DOUBLE, NULL);\n"
-        "    if (mean != NULL && PyFloat_AsDouble(mean) == 1.0) score += 10000000;\n"
-        "    else if (PyErr_Occurred() != NULL) { PyErr_Clear(); }\n"
-        "    Py_XDECREF(mean);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(bad_out_arr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    mean = PyArray_Mean((PyArrayObject *)empty, 0, NPY_NOTYPE, NULL);\n"
-        "    if (mean == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(mean);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(bad_out_arr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_any_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 0; data[1] = 0; data[2] = 3;\n"
-        "    PyObject *anyv = PyArray_Any((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 1) score += 1;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    anyv = PyArray_Any((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 1) score += 10;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    data[2] = 0;\n"
-        "    anyv = PyArray_Any((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 0.0; ddata[1] = 0.25;\n"
-        "    anyv = PyArray_Any((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 1) score += 1000;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    npy_intp bdims[1] = {2};\n"
-        "    PyObject *barr = PyArray_SimpleNew(1, bdims, NPY_BOOL);\n"
-        "    if (barr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    unsigned char *bdata = (unsigned char *)PyArray_DATA((PyArrayObject *)barr);\n"
-        "    bdata[0] = 0; bdata[1] = 0;\n"
-        "    anyv = PyArray_Any((PyArrayObject *)barr, 0, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 0 && PyErr_Occurred() == NULL) score += 10000;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    anyv = PyArray_Any((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (anyv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(anyv);\n"
-        "    anyv = PyArray_Any((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (anyv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(anyv);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    anyv = PyArray_Any((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (anyv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(anyv);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    anyv = PyArray_Any((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (anyv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(anyv);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    anyv = PyArray_Any((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (anyv != NULL && PyObject_IsTrue(anyv) == 0 && PyErr_Occurred() == NULL) score += 1000000000;\n"
-        "    Py_XDECREF(anyv);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(barr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_all_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3;\n"
-        "    PyObject *allv = PyArray_All((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 1) score += 1;\n"
-        "    Py_XDECREF(allv);\n"
-        "    allv = PyArray_All((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 1) score += 10;\n"
-        "    Py_XDECREF(allv);\n"
-        "    data[1] = 0;\n"
-        "    allv = PyArray_All((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    Py_XDECREF(allv);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = 1.0; ddata[1] = 0.25;\n"
-        "    allv = PyArray_All((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 1) score += 1000;\n"
-        "    Py_XDECREF(allv);\n"
-        "    npy_intp bdims[1] = {2};\n"
-        "    PyObject *barr = PyArray_SimpleNew(1, bdims, NPY_BOOL);\n"
-        "    if (barr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    unsigned char *bdata = (unsigned char *)PyArray_DATA((PyArrayObject *)barr);\n"
-        "    bdata[0] = 1; bdata[1] = 0;\n"
-        "    allv = PyArray_All((PyArrayObject *)barr, 0, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 0 && PyErr_Occurred() == NULL) score += 10000;\n"
-        "    Py_XDECREF(allv);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    allv = PyArray_All((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (allv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(allv);\n"
-        "    allv = PyArray_All((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (allv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(allv);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    allv = PyArray_All((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (allv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(allv);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    allv = PyArray_All((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (allv == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(allv);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(barr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    allv = PyArray_All((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (allv != NULL && PyObject_IsTrue(allv) == 1) score += 1000000000;\n"
-        "    Py_XDECREF(allv);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(barr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_argmax_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -7; data[1] = 5; data[2] = 5;\n"
-        "    PyObject *idx = PyArray_ArgMax((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (idx != NULL && PyArray_NDIM((PyArrayObject *)idx) == 0 && PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 1) score += 1;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (idx != NULL && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 1) score += 10;\n"
-        "    Py_XDECREF(idx);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = 2.0;\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (idx != NULL && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 1) score += 100;\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMax((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_argmin_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = -7; data[1] = -7; data[2] = 2;\n"
-        "    PyObject *idx = PyArray_ArgMin((PyArrayObject *)arr, 0, NULL);\n"
-        "    if (idx != NULL && PyArray_NDIM((PyArrayObject *)idx) == 0 && PyArray_TYPE((PyArrayObject *)idx) == NPY_LONG && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 0) score += 1;\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)arr, -1, NULL);\n"
-        "    if (idx != NULL && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 0) score += 10;\n"
-        "    Py_XDECREF(idx);\n"
-        "    npy_intp ddims[1] = {2};\n"
-        "    PyObject *darr = PyArray_SimpleNew(1, ddims, NPY_DOUBLE);\n"
-        "    if (darr == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    double *ddata = (double *)PyArray_DATA((PyArrayObject *)darr);\n"
-        "    ddata[0] = -1.5; ddata[1] = -2.0;\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)darr, 0, NULL);\n"
-        "    if (idx != NULL && *((long *)PyArray_DATA((PyArrayObject *)idx)) == 1) score += 100;\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *out_arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (out_arr == NULL) {\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)arr, 0, (PyArrayObject *)out_arr);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)arr, 1, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *objarr = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    if (objarr == NULL) {\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)objarr, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    PyObject *carr = PyArray_SimpleNew(1, ddims, NPY_CDOUBLE);\n"
-        "    if (carr == NULL) {\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)carr, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    npy_intp edims[1] = {0};\n"
-        "    PyObject *empty = PyArray_SimpleNew(1, edims, NPY_INT);\n"
-        "    if (empty == NULL) {\n"
-        "        Py_DECREF(carr);\n"
-        "        Py_DECREF(objarr);\n"
-        "        Py_DECREF(out_arr);\n"
-        "        Py_DECREF(darr);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    idx = PyArray_ArgMin((PyArrayObject *)empty, 0, NULL);\n"
-        "    if (idx == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(idx);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(carr);\n"
-        "    Py_DECREF(objarr);\n"
-        "    Py_DECREF(out_arr);\n"
-        "    Py_DECREF(darr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_reshape_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (data == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    for (int i = 0; i < 6; i++) data[i] = i + 1;\n"
-        "    PyObject *shape0 = PyLong_FromLong(3);\n"
-        "    PyObject *shape1 = PyLong_FromLong(2);\n"
-        "    PyObject *shape = NULL;\n"
-        "    if (shape0 == NULL || shape1 == NULL) {\n"
-        "        Py_XDECREF(shape0);\n"
-        "        Py_XDECREF(shape1);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    shape = PyTuple_Pack(2, shape0, shape1);\n"
-        "    Py_DECREF(shape0);\n"
-        "    Py_DECREF(shape1);\n"
-        "    if (shape == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *reshaped = PyArray_Reshape((PyArrayObject *)arr, shape);\n"
-        "    if (reshaped != NULL) {\n"
-        "        PyArrayObject *reshaped_arr = (PyArrayObject *)reshaped;\n"
-        "        npy_intp *rdims = PyArray_DIMS(reshaped_arr);\n"
-        "        int *rdata = (int *)PyArray_DATA(reshaped_arr);\n"
-        "        if (PyArray_NDIM(reshaped_arr) == 2 && rdims != NULL && rdims[0] == 3 && rdims[1] == 2 && rdata == data && PyArray_BASE(reshaped_arr) == arr) score += 1;\n"
-        "        if (rdata != NULL) {\n"
-        "            rdata[3] = 44;\n"
-        "            if (data[3] == 44) score += 10;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    PyObject *flat_shape = PyLong_FromLong(6);\n"
-        "    if (flat_shape == NULL) {\n"
-        "        Py_DECREF(shape);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)arr, flat_shape);\n"
-        "    if (reshaped != NULL) {\n"
-        "        npy_intp *rdims = PyArray_DIMS((PyArrayObject *)reshaped);\n"
-        "        if (PyArray_NDIM((PyArrayObject *)reshaped) == 1 && rdims != NULL && rdims[0] == 6 && PyArray_DATA((PyArrayObject *)reshaped) == data) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    PyObject *list_shape = PyList_New(2);\n"
-        "    if (list_shape == NULL || PyList_SetItem(list_shape, 0, PyLong_FromLong(1)) != 0 || PyList_SetItem(list_shape, 1, PyLong_FromLong(6)) != 0) {\n"
-        "        Py_XDECREF(list_shape);\n"
-        "        Py_DECREF(flat_shape);\n"
-        "        Py_DECREF(shape);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)arr, list_shape);\n"
-        "    if (reshaped != NULL) {\n"
-        "        npy_intp *rdims = PyArray_DIMS((PyArrayObject *)reshaped);\n"
-        "        if (PyArray_NDIM((PyArrayObject *)reshaped) == 2 && rdims != NULL && rdims[0] == 1 && rdims[1] == 6 && PyArray_DATA((PyArrayObject *)reshaped) == data) score += 1000;\n"
-        "    }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    PyObject *bad0 = PyLong_FromLong(4);\n"
-        "    PyObject *bad1 = PyLong_FromLong(2);\n"
-        "    PyObject *bad_shape = bad0 == NULL || bad1 == NULL ? NULL : PyTuple_Pack(2, bad0, bad1);\n"
-        "    Py_XDECREF(bad0);\n"
-        "    Py_XDECREF(bad1);\n"
-        "    if (bad_shape == NULL) {\n"
-        "        Py_DECREF(list_shape);\n"
-        "        Py_DECREF(flat_shape);\n"
-        "        Py_DECREF(shape);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)arr, bad_shape);\n"
-        "    if (reshaped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    PyObject *neg0 = PyLong_FromLong(-1);\n"
-        "    PyObject *neg1 = PyLong_FromLong(6);\n"
-        "    PyObject *neg_shape = neg0 == NULL || neg1 == NULL ? NULL : PyTuple_Pack(2, neg0, neg1);\n"
-        "    Py_XDECREF(neg0);\n"
-        "    Py_XDECREF(neg1);\n"
-        "    if (neg_shape == NULL) {\n"
-        "        Py_DECREF(bad_shape);\n"
-        "        Py_DECREF(list_shape);\n"
-        "        Py_DECREF(flat_shape);\n"
-        "        Py_DECREF(shape);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)arr, neg_shape);\n"
-        "    if (reshaped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)arr, Py_None);\n"
-        "    if (reshaped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    npy_intp axes[2] = {1, 0};\n"
-        "    PyArray_Dims permute = {axes, 2};\n"
-        "    PyObject *transposed = PyArray_Transpose((PyArrayObject *)arr, &permute);\n"
-        "    if (transposed == NULL) {\n"
-        "        Py_DECREF(neg_shape);\n"
-        "        Py_DECREF(bad_shape);\n"
-        "        Py_DECREF(list_shape);\n"
-        "        Py_DECREF(flat_shape);\n"
-        "        Py_DECREF(shape);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)transposed, flat_shape);\n"
-        "    if (reshaped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    reshaped = PyArray_Reshape((PyArrayObject *)Py_None, shape);\n"
-        "    if (reshaped == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(reshaped);\n"
-        "    Py_DECREF(transposed);\n"
-        "    Py_DECREF(neg_shape);\n"
-        "    Py_DECREF(bad_shape);\n"
-        "    Py_DECREF(list_shape);\n"
-        "    Py_DECREF(flat_shape);\n"
-        "    Py_DECREF(shape);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_newshape_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int *data = (int *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    if (data == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    for (int i = 0; i < 6; i++) data[i] = i + 1;\n"
-        "    npy_intp view_dims[2] = {3, 2};\n"
-        "    PyArray_Dims newshape = {view_dims, 2};\n"
-        "    PyObject *view = PyArray_Newshape((PyArrayObject *)arr, &newshape, NPY_CORDER);\n"
-        "    if (view != NULL) {\n"
-        "        PyArrayObject *view_arr = (PyArrayObject *)view;\n"
-        "        npy_intp *rdims = PyArray_DIMS(view_arr);\n"
-        "        int *rdata = (int *)PyArray_DATA(view_arr);\n"
-        "        if (PyArray_NDIM(view_arr) == 2 && rdims != NULL && rdims[0] == 3 && rdims[1] == 2 && rdata == data && PyArray_BASE(view_arr) == arr) score += 1;\n"
-        "        if (rdata != NULL) {\n"
-        "            rdata[4] = 55;\n"
-        "            if (data[4] == 55) score += 10;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(view);\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &newshape, NPY_ANYORDER);\n"
-        "    if (view != NULL && PyArray_DATA((PyArrayObject *)view) == data) score += 100;\n"
-        "    Py_XDECREF(view);\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &newshape, NPY_KEEPORDER);\n"
-        "    if (view != NULL && PyArray_DATA((PyArrayObject *)view) == data) score += 1000;\n"
-        "    Py_XDECREF(view);\n"
-        "    npy_intp flat_dims[1] = {6};\n"
-        "    PyArray_Dims flatshape = {flat_dims, 1};\n"
-        "    PyObject *flat = PyArray_SimpleNew(1, flat_dims, NPY_INT);\n"
-        "    if (flat == NULL) {\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    view = PyArray_Newshape((PyArrayObject *)flat, &flatshape, NPY_FORTRANORDER);\n"
-        "    if (view != NULL && PyArray_NDIM((PyArrayObject *)view) == 1 && PyArray_DATA((PyArrayObject *)view) == PyArray_DATA((PyArrayObject *)flat)) score += 10000;\n"
-        "    Py_XDECREF(view);\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &newshape, NPY_FORTRANORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    npy_intp bad_dims[2] = {4, 2};\n"
-        "    PyArray_Dims badshape = {bad_dims, 2};\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &badshape, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    npy_intp neg_dims[2] = {-1, 6};\n"
-        "    PyArray_Dims negshape = {neg_dims, 2};\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &negshape, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    PyArray_Dims invalid_ptr = {NULL, 1};\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, &invalid_ptr, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    view = PyArray_Newshape((PyArrayObject *)arr, NULL, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    npy_intp axes[2] = {1, 0};\n"
-        "    PyArray_Dims permute = {axes, 2};\n"
-        "    PyObject *transposed = PyArray_Transpose((PyArrayObject *)arr, &permute);\n"
-        "    if (transposed == NULL) {\n"
-        "        Py_DECREF(flat);\n"
-        "        Py_DECREF(arr);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    view = PyArray_Newshape((PyArrayObject *)transposed, &newshape, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    view = PyArray_Newshape((PyArrayObject *)Py_None, &newshape, NPY_CORDER);\n"
-        "    if (view == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000000; }\n"
-        "    Py_XDECREF(view);\n"
-        "    Py_DECREF(transposed);\n"
-        "    Py_DECREF(flat);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_ensure_array_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *src_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *list = PyList_New(2);\n"
-        "    if (src_obj == NULL || list == NULL) {\n"
-        "        Py_XDECREF(src_obj);\n"
-        "        Py_XDECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *src = (PyArrayObject *)src_obj;\n"
-        "    int *src_data = (int *)PyArray_DATA(src);\n"
-        "    if (src_data == NULL) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    src_data[0] = 31;\n"
-        "    src_data[1] = 32;\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(41)) != 0) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyList_SetItem(list, 1, PyLong_FromLong(42)) != 0) {\n"
-        "        Py_DECREF(src_obj);\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    Py_INCREF(src_obj);\n"
-        "    PyObject *same_obj = PyArray_EnsureArray(src_obj);\n"
-        "    PyObject *from_list = PyArray_EnsureArray(list);\n"
-        "    Py_INCREF(src_obj);\n"
-        "    PyObject *any_obj = PyArray_EnsureAnyArray(src_obj);\n"
-        "    if (same_obj == NULL || from_list == NULL || any_obj == NULL) {\n"
-        "        Py_XDECREF(same_obj);\n"
-        "        Py_XDECREF(from_list);\n"
-        "        Py_XDECREF(any_obj);\n"
-        "        Py_DECREF(src_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *list_arr = (PyArrayObject *)from_list;\n"
-        "    long score = 0;\n"
-        "    if (same_obj == src_obj && PyArray_CheckExact((PyArrayObject *)same_obj)) score += 1;\n"
-        "    if (any_obj == src_obj && PyArray_Check((PyArrayObject *)any_obj)) score += 10;\n"
-        "    if (from_list != list && PyArray_CheckExact(list_arr) && PyArray_SIZE(list_arr) == 2) score += 100;\n"
-        "    PyObject *item = PyArray_ToScalar(PyArray_DATA(list_arr), list_arr);\n"
-        "    if (item != NULL && PyLong_Check(item) && PyLong_AsLong(item) == 41) score += 1000;\n"
-        "    Py_XDECREF(item);\n"
-        "    Py_DECREF(same_obj);\n"
-        "    Py_DECREF(from_list);\n"
-        "    Py_DECREF(any_obj);\n"
-        "    Py_DECREF(src_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_check_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyArray_Descr *descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (descr == NULL || arr_obj == NULL) {\n"
-        "        Py_XDECREF(arr_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *arr = (PyArrayObject *)arr_obj;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_DescrCheck((PyObject *)descr)) score += 1;\n"
-        "    if (PyArray_DescrCheck((PyObject *)PyArray_DESCR(arr))) score += 10;\n"
-        "    if (!PyArray_DescrCheck(arr_obj)) score += 100;\n"
-        "    if (!PyArray_DescrCheck(Py_None)) score += 1000;\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_new_from_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_DOUBLE);\n"
-        "    long score = 0;\n"
-        "    if (descr != NULL && PyArray_DescrCheck((PyObject *)descr)) score += 1;\n"
-        "    if (descr != NULL && PyDataType_TYPE(descr) == NPY_DOUBLE) score += 10;\n"
-        "    if (descr != NULL && PyDataType_KIND(descr) == 'f') score += 100;\n"
-        "    if (descr != NULL && PyDataType_ELSIZE(descr) == (int)sizeof(double)) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    PyArray_Descr *bad = PyArray_DescrNewFromType(9999);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_NotImplementedError)) score += 10000;\n"
-        "    Py_XDECREF((PyObject *)bad);\n"
-        "    PyErr_Clear();\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_new_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *base = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *copy = PyArray_DescrNew(base);\n"
-        "    long score = 0;\n"
-        "    if (copy != NULL && PyArray_DescrCheck((PyObject *)copy)) score += 1;\n"
-        "    if (copy != NULL && PyDataType_TYPE(copy) == NPY_DOUBLE) score += 10;\n"
-        "    if (copy != NULL && PyDataType_KIND(copy) == 'f') score += 100;\n"
-        "    if (copy != NULL && PyDataType_ELSIZE(copy) == (int)sizeof(double)) score += 1000;\n"
-        "    if (copy != NULL && copy != base) score += 10000;\n"
-        "    Py_XDECREF((PyObject *)copy);\n"
-        "    PyArray_Descr *bad = PyArray_DescrNew(NULL);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 100000;\n"
-        "    Py_XDECREF((PyObject *)bad);\n"
-        "    PyErr_Clear();\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_new_byteorder_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *base = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyArray_Descr *big = PyArray_DescrNewByteorder(base, NPY_BIG);\n"
-        "    PyArray_Descr *little = PyArray_DescrNewByteorder(base, NPY_LITTLE);\n"
-        "    PyArray_Descr *native = PyArray_DescrNewByteorder(base, NPY_NATBYTE);\n"
-        "    long score = 0;\n"
-        "    if (big != NULL && PyArray_DescrCheck((PyObject *)big)) score += 1;\n"
-        "    if (big != NULL && PyDataType_TYPE(big) == NPY_INT) score += 10;\n"
-        "    if (big != NULL && PyDataType_KIND(big) == 'i') score += 100;\n"
-        "    if (big != NULL && PyDataType_ELSIZE(big) == (int)sizeof(int)) score += 1000;\n"
-        "    if (big != NULL && big != base && big->byteorder == NPY_BIG) score += 10000;\n"
-        "    if (little != NULL && little != base && little->byteorder == NPY_LITTLE) score += 100000;\n"
-        "    if (native != NULL && native != base && native->byteorder == NPY_NATBYTE) score += 1000000;\n"
-        "    Py_XDECREF((PyObject *)big);\n"
-        "    Py_XDECREF((PyObject *)little);\n"
-        "    Py_XDECREF((PyObject *)native);\n"
-        "    PyArray_Descr *bad = PyArray_DescrNewByteorder(NULL, NPY_NATBYTE);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 10000000;\n"
-        "    Py_XDECREF((PyObject *)bad);\n"
-        "    PyErr_Clear();\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_can_cast_safely_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CanCastSafely(NPY_BOOL, NPY_INT)) score += 1;\n"
-        "    if (PyArray_CanCastSafely(NPY_SHORT, NPY_LONGLONG)) score += 10;\n"
-        "    if (PyArray_CanCastSafely(NPY_UBYTE, NPY_SHORT)) score += 100;\n"
-        "    if (PyArray_CanCastSafely(NPY_UINT, NPY_LONGLONG)) score += 1000;\n"
-        "    if (PyArray_CanCastSafely(NPY_INT, NPY_DOUBLE)) score += 10000;\n"
-        "    if (!PyArray_CanCastSafely(NPY_DOUBLE, NPY_INT)) score += 100000;\n"
-        "    if (!PyArray_CanCastSafely(NPY_DOUBLE, NPY_FLOAT)) score += 1000000;\n"
-        "    if (!PyArray_CanCastSafely(NPY_INT, NPY_UINT)) score += 10000000;\n"
-        "    if (!PyArray_CanCastSafely(9999, NPY_INT) && PyErr_Occurred() == NULL) score += 100000000;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_can_cast_to_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *bool_descr = PyArray_DescrFromType(NPY_BOOL);\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    if (bool_descr == NULL || int_descr == NULL || double_descr == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CanCastTo(bool_descr, int_descr)) score += 1;\n"
-        "    if (PyArray_CanCastTo(int_descr, double_descr)) score += 10;\n"
-        "    if (!PyArray_CanCastTo(double_descr, int_descr)) score += 100;\n"
-        "    if (!PyArray_CanCastTo(NULL, int_descr) && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_can_cast_type_array_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *int_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *double_arr = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    if (int_descr == NULL || double_descr == NULL || int_arr == NULL || double_arr == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_CanCastTypeTo(int_descr, double_descr, NPY_SAFE_CASTING)) score += 1;\n"
-        "    if (!PyArray_CanCastTypeTo(double_descr, int_descr, NPY_SAFE_CASTING)) score += 10;\n"
-        "    if (PyArray_CanCastTypeTo(int_descr, int_descr, NPY_NO_CASTING)) score += 100;\n"
-        "    if (!PyArray_CanCastTypeTo(int_descr, double_descr, NPY_NO_CASTING)) score += 1000;\n"
-        "    if (PyArray_CanCastArrayTo((PyArrayObject *)int_arr, double_descr, NPY_SAFE_CASTING)) score += 10000;\n"
-        "    if (!PyArray_CanCastArrayTo((PyArrayObject *)double_arr, int_descr, NPY_SAFE_CASTING)) score += 100000;\n"
-        "    if (PyArray_CanCastArrayTo((PyArrayObject *)double_arr, int_descr, NPY_UNSAFE_CASTING)) score += 1000000;\n"
-        "    Py_DECREF(int_arr);\n"
-        "    Py_DECREF(double_arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_casting_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_CASTING casting = NPY_UNSAFE_CASTING;\n"
-        '    PyObject *no_obj = PyUnicode_FromString("no");\n'
-        '    PyObject *equiv_obj = PyUnicode_FromString("equiv");\n'
-        '    PyObject *safe_obj = PyUnicode_FromString("safe");\n'
-        '    PyObject *same_kind_obj = PyUnicode_FromString("same_kind");\n'
-        '    PyObject *unsafe_obj = PyUnicode_FromString("unsafe");\n'
-        '    PyObject *safe_bytes = PyBytes_FromString("safe");\n'
-        '    PyObject *same_value_obj = PyUnicode_FromString("same_value");\n'
-        '    PyObject *bad_obj = PyUnicode_FromString("wild");\n'
-        "    if (no_obj == NULL || equiv_obj == NULL || safe_obj == NULL || same_kind_obj == NULL ||\n"
-        "        unsafe_obj == NULL || safe_bytes == NULL || same_value_obj == NULL || bad_obj == NULL) {\n"
-        "        goto done;\n"
-        "    }\n"
-        "    if (PyArray_CastingConverter(no_obj, &casting) == NPY_SUCCEED && casting == NPY_NO_CASTING) score += 1;\n"
-        "    if (PyArray_CastingConverter(equiv_obj, &casting) == NPY_SUCCEED && casting == NPY_EQUIV_CASTING) score += 10;\n"
-        "    if (PyArray_CastingConverter(safe_obj, &casting) == NPY_SUCCEED && casting == NPY_SAFE_CASTING) score += 100;\n"
-        "    if (PyArray_CastingConverter(same_kind_obj, &casting) == NPY_SUCCEED && casting == NPY_SAME_KIND_CASTING) score += 1000;\n"
-        "    if (PyArray_CastingConverter(unsafe_obj, &casting) == NPY_SUCCEED && casting == NPY_UNSAFE_CASTING) score += 10000;\n"
-        "    if (PyArray_CastingConverter(safe_bytes, &casting) == NPY_SUCCEED && casting == NPY_SAFE_CASTING) score += 100000;\n"
-        "    if (PyArray_CastingConverter(same_value_obj, &casting) == NPY_FAIL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 1000000;\n"
-        "    PyErr_Clear();\n"
-        "    if (PyArray_CastingConverter(bad_obj, &casting) == NPY_FAIL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 10000000;\n"
-        "    PyErr_Clear();\n"
-        "    if (PyArray_CastingConverter(Py_None, &casting) == NPY_FAIL && PyErr_ExceptionMatches(PyExc_TypeError)) score += 100000000;\n"
-        "    PyErr_Clear();\n"
-        "done:\n"
-        "    Py_XDECREF(no_obj);\n"
-        "    Py_XDECREF(equiv_obj);\n"
-        "    Py_XDECREF(safe_obj);\n"
-        "    Py_XDECREF(same_kind_obj);\n"
-        "    Py_XDECREF(unsafe_obj);\n"
-        "    Py_XDECREF(safe_bytes);\n"
-        "    Py_XDECREF(same_value_obj);\n"
-        "    Py_XDECREF(bad_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_zero_one_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *int_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *double_arr = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    PyObject *bool_arr = PyArray_SimpleNew(1, dims, NPY_BOOL);\n"
-        "    if (int_arr == NULL || double_arr == NULL || bool_arr == NULL) return NULL;\n"
-        "    char *int_zero = PyArray_Zero((PyArrayObject *)int_arr);\n"
-        "    char *int_one = PyArray_One((PyArrayObject *)int_arr);\n"
-        "    char *double_zero = PyArray_Zero((PyArrayObject *)double_arr);\n"
-        "    char *double_one = PyArray_One((PyArrayObject *)double_arr);\n"
-        "    char *bool_one = PyArray_One((PyArrayObject *)bool_arr);\n"
-        "    long score = 0;\n"
-        "    if (int_zero != NULL && *(int *)int_zero == 0) score += 1;\n"
-        "    if (int_one != NULL && *(int *)int_one == 1) score += 10;\n"
-        "    if (double_zero != NULL && *(double *)double_zero == 0.0) score += 100;\n"
-        "    if (double_one != NULL && *(double *)double_one == 1.0) score += 1000;\n"
-        "    PyObject *scalar = int_one != NULL ? PyArray_ToScalar(int_one, (PyArrayObject *)int_arr) : NULL;\n"
-        "    if (scalar != NULL && PyLong_AsLong(scalar) == 1) score += 10000;\n"
-        "    Py_XDECREF(scalar);\n"
-        "    if (bool_one != NULL && *(unsigned char *)bool_one == 1) score += 100000;\n"
-        "    PyArray_free(int_zero);\n"
-        "    PyArray_free(int_one);\n"
-        "    PyArray_free(double_zero);\n"
-        "    PyArray_free(double_one);\n"
-        "    PyArray_free(bool_one);\n"
-        "    Py_DECREF(bool_arr);\n"
-        "    Py_DECREF(double_arr);\n"
-        "    Py_DECREF(int_arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_object_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *cval = PyComplex_FromDoubles(1.0, 2.0);\n"
-        '    PyObject *sval = PyUnicode_FromString("abc");\n'
-        "    PyObject *seq = PyList_New(2);\n"
-        "    PyObject *seq0 = PyLong_FromLong(1);\n"
-        "    PyObject *seq1 = PyFloat_FromDouble(2.5);\n"
-        "    if (seq != NULL && seq0 != NULL && seq1 != NULL) {\n"
-        "        if (PyList_SetItem(seq, 0, seq0) == 0) seq0 = NULL;\n"
-        "        if (PyList_SetItem(seq, 1, seq1) == 0) seq1 = NULL;\n"
-        "    }\n"
-        "    long score = 0;\n"
-        "    if (ival != NULL && PyArray_ObjectType(ival, NPY_NOTYPE) == NPY_LONG) score += 1;\n"
-        "    if (fval != NULL && PyArray_ObjectType(fval, NPY_NOTYPE) == NPY_DOUBLE) score += 10;\n"
-        "    if (cval != NULL && PyArray_ObjectType(cval, NPY_NOTYPE) == NPY_CDOUBLE) score += 100;\n"
-        "    if (sval != NULL && PyArray_ObjectType(sval, NPY_NOTYPE) == NPY_STRING) score += 1000;\n"
-        "    if (arr != NULL && PyArray_ObjectType(arr, NPY_NOTYPE) == NPY_INT) score += 10000;\n"
-        "    if (arr != NULL && PyArray_ObjectType(arr, NPY_DOUBLE) == NPY_DOUBLE) score += 100000;\n"
-        "    if (ival != NULL && PyArray_ObjectType(ival, NPY_DOUBLE) == NPY_DOUBLE) score += 1000000;\n"
-        "    if (seq != NULL && PyArray_ObjectType(seq, NPY_NOTYPE) == NPY_DOUBLE) score += 10000000;\n"
-        "    if (PyArray_ObjectType(Py_None, NPY_NOTYPE) == NPY_OBJECT) score += 100000000;\n"
-        "    Py_XDECREF(arr);\n"
-        "    Py_XDECREF(ival);\n"
-        "    Py_XDECREF(fval);\n"
-        "    Py_XDECREF(cval);\n"
-        "    Py_XDECREF(sval);\n"
-        "    Py_XDECREF(seq);\n"
-        "    Py_XDECREF(seq0);\n"
-        "    Py_XDECREF(seq1);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_from_object_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    PyObject *seq = PyList_New(2);\n"
-        "    PyObject *seq0 = PyLong_FromLong(1);\n"
-        "    PyObject *seq1 = PyFloat_FromDouble(2.5);\n"
-        "    if (seq != NULL && seq0 != NULL && seq1 != NULL) {\n"
-        "        if (PyList_SetItem(seq, 0, seq0) == 0) seq0 = NULL;\n"
-        "        if (PyList_SetItem(seq, 1, seq1) == 0) seq1 = NULL;\n"
-        "    }\n"
-        "    PyArray_Descr *min_double = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *float_descr = fval != NULL ? PyArray_DescrFromObject(fval, NULL) : NULL;\n"
-        "    PyArray_Descr *int_min_descr = (ival != NULL && min_double != NULL) ? PyArray_DescrFromObject(ival, min_double) : NULL;\n"
-        "    PyArray_Descr *array_descr = arr != NULL ? PyArray_DescrFromObject(arr, NULL) : NULL;\n"
-        "    PyArray_Descr *seq_descr = seq != NULL ? PyArray_DescrFromObject(seq, NULL) : NULL;\n"
-        "    PyArray_Descr *none_descr = PyArray_DescrFromObject(Py_None, NULL);\n"
-        "    long score = 0;\n"
-        "    if (float_descr != NULL && PyArray_DescrCheck((PyObject *)float_descr) && PyDataType_TYPE(float_descr) == NPY_DOUBLE) score += 1;\n"
-        "    if (int_min_descr != NULL && PyDataType_TYPE(int_min_descr) == NPY_DOUBLE) score += 10;\n"
-        "    if (array_descr != NULL && PyDataType_TYPE(array_descr) == NPY_INT) score += 100;\n"
-        "    if (seq_descr != NULL && PyDataType_TYPE(seq_descr) == NPY_DOUBLE) score += 1000;\n"
-        "    if (none_descr != NULL && PyDataType_TYPE(none_descr) == NPY_OBJECT) score += 10000;\n"
-        "    PyArray_Descr *bad = PyArray_DescrFromObject(NULL, NULL);\n"
-        "    if (bad == NULL && PyErr_ExceptionMatches(PyExc_ValueError)) score += 100000;\n"
-        "    Py_XDECREF((PyObject *)bad);\n"
-        "    PyErr_Clear();\n"
-        "    Py_XDECREF((PyObject *)none_descr);\n"
-        "    Py_XDECREF((PyObject *)seq_descr);\n"
-        "    Py_XDECREF((PyObject *)array_descr);\n"
-        "    Py_XDECREF((PyObject *)int_min_descr);\n"
-        "    Py_XDECREF((PyObject *)float_descr);\n"
-        "    Py_XDECREF((PyObject *)min_double);\n"
-        "    Py_XDECREF(arr);\n"
-        "    Py_XDECREF(fval);\n"
-        "    Py_XDECREF(ival);\n"
-        "    Py_XDECREF(seq);\n"
-        "    Py_XDECREF(seq0);\n"
-        "    Py_XDECREF(seq1);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (fval == NULL || ival == NULL || arr == NULL) return NULL;\n"
-        "    PyArray_Descr *descr = NULL;\n"
-        "    if (PyArray_DescrConverter(fval, &descr) == NPY_SUCCEED && descr != NULL && PyDataType_TYPE(descr) == NPY_DOUBLE) score += 1;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrConverter2(Py_None, &descr) == NPY_SUCCEED && descr == NULL) score += 10;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrConverter2(ival, &descr) == NPY_SUCCEED && descr != NULL && PyDataType_TYPE(descr) == NPY_LONG) score += 100;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrConverter(arr, &descr) == NPY_SUCCEED && descr != NULL && PyDataType_TYPE(descr) == NPY_INT) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrConverter(NULL, &descr) == NPY_FAIL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    if (PyArray_DescrConverter(fval, NULL) == NPY_FAIL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_DECREF(arr);\n"
-        "    Py_DECREF(ival);\n"
-        "    Py_DECREF(fval);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_align_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        "    if (fval == NULL || ival == NULL || arr == NULL) return NULL;\n"
-        "    PyArray_Descr *descr = NULL;\n"
-        "    if (PyArray_DescrAlignConverter(fval, &descr) == NPY_SUCCEED && descr != NULL &&\n"
-        "        PyDataType_TYPE(descr) == NPY_DOUBLE && PyDataType_ALIGNMENT(descr) >= (int)sizeof(double)) score += 1;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrAlignConverter2(Py_None, &descr) == NPY_SUCCEED && descr == NULL) score += 10;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrAlignConverter2(ival, &descr) == NPY_SUCCEED && descr != NULL &&\n"
-        "        PyDataType_TYPE(descr) == NPY_LONG && PyDataType_ALIGNMENT(descr) >= (int)sizeof(long)) score += 100;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrAlignConverter(arr, &descr) == NPY_SUCCEED && descr != NULL &&\n"
-        "        PyDataType_TYPE(descr) == NPY_INT && PyDataType_ALIGNMENT(descr) >= (int)sizeof(int)) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    descr = NULL;\n"
-        "    if (PyArray_DescrAlignConverter(NULL, &descr) == NPY_FAIL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF((PyObject *)descr);\n"
-        "    Py_DECREF(arr);\n"
-        "    Py_DECREF(ival);\n"
-        "    Py_DECREF(fval);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_from_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *cval = PyComplex_FromDoubles(1.0, 2.0);\n"
-        '    PyObject *sval = PyUnicode_FromString("abc");\n'
-        "    if (ival == NULL || fval == NULL || cval == NULL || sval == NULL) return NULL;\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromScalar(ival);\n"
-        "    PyArray_Descr *float_descr = PyArray_DescrFromScalar(fval);\n"
-        "    PyArray_Descr *complex_descr = PyArray_DescrFromScalar(cval);\n"
-        "    PyArray_Descr *string_descr = PyArray_DescrFromScalar(sval);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromScalar(Py_None);\n"
-        "    long score = 0;\n"
-        "    if (int_descr != NULL && PyArray_DescrCheck((PyObject *)int_descr) && PyDataType_TYPE(int_descr) == NPY_LONG) score += 1;\n"
-        "    if (float_descr != NULL && PyDataType_TYPE(float_descr) == NPY_DOUBLE) score += 10;\n"
-        "    if (complex_descr != NULL && PyDataType_TYPE(complex_descr) == NPY_CDOUBLE) score += 100;\n"
-        "    if (string_descr != NULL && PyDataType_TYPE(string_descr) == NPY_STRING) score += 1000;\n"
-        "    if (object_descr != NULL && PyDataType_TYPE(object_descr) == NPY_OBJECT) score += 10000;\n"
-        "    Py_XDECREF((PyObject *)object_descr);\n"
-        "    Py_XDECREF((PyObject *)string_descr);\n"
-        "    Py_XDECREF((PyObject *)complex_descr);\n"
-        "    Py_XDECREF((PyObject *)float_descr);\n"
-        "    Py_XDECREF((PyObject *)int_descr);\n"
-        "    Py_DECREF(sval);\n"
-        "    Py_DECREF(cval);\n"
-        "    Py_DECREF(fval);\n"
-        "    Py_DECREF(ival);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_descr_from_type_object_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *bool_descr = PyArray_DescrFromTypeObject((PyObject *)&PyBool_Type);\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromTypeObject((PyObject *)&PyLong_Type);\n"
-        "    PyArray_Descr *float_descr = PyArray_DescrFromTypeObject((PyObject *)&PyFloat_Type);\n"
-        "    PyArray_Descr *complex_descr = PyArray_DescrFromTypeObject((PyObject *)&PyComplex_Type);\n"
-        "    PyArray_Descr *string_descr = PyArray_DescrFromTypeObject((PyObject *)&PyBytes_Type);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromTypeObject((PyObject *)&PyBaseObject_Type);\n"
-        "    long score = 0;\n"
-        "    if (bool_descr != NULL && PyArray_DescrCheck((PyObject *)bool_descr) && PyDataType_TYPE(bool_descr) == NPY_BOOL) score += 1;\n"
-        "    if (int_descr != NULL && PyDataType_TYPE(int_descr) == NPY_LONG) score += 10;\n"
-        "    if (float_descr != NULL && PyDataType_TYPE(float_descr) == NPY_DOUBLE) score += 100;\n"
-        "    if (complex_descr != NULL && PyDataType_TYPE(complex_descr) == NPY_CDOUBLE) score += 1000;\n"
-        "    if (string_descr != NULL && PyDataType_TYPE(string_descr) == NPY_STRING) score += 10000;\n"
-        "    if (object_descr != NULL && PyDataType_TYPE(object_descr) == NPY_OBJECT) score += 100000;\n"
-        "    Py_XDECREF((PyObject *)object_descr);\n"
-        "    Py_XDECREF((PyObject *)string_descr);\n"
-        "    Py_XDECREF((PyObject *)complex_descr);\n"
-        "    Py_XDECREF((PyObject *)float_descr);\n"
-        "    Py_XDECREF((PyObject *)int_descr);\n"
-        "    Py_XDECREF((PyObject *)bool_descr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromType(NPY_INT);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *complex_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    int iv = -7;\n"
-        "    double dv = 2.5;\n"
-        "    npy_cdouble cv;\n"
-        "    cv.real = 2.0;\n"
-        "    cv.imag = 3.0;\n"
-        "    PyObject *obj = PyLong_FromLong(42);\n"
-        "    if (obj == NULL) return NULL;\n"
-        "    PyObject *obj_slot = obj;\n"
-        "    PyObject *is = int_descr != NULL ? PyArray_Scalar(&iv, int_descr, NULL) : NULL;\n"
-        "    PyObject *ds = double_descr != NULL ? PyArray_Scalar(&dv, double_descr, NULL) : NULL;\n"
-        "    PyObject *cs = complex_descr != NULL ? PyArray_Scalar(&cv, complex_descr, NULL) : NULL;\n"
-        "    PyObject *os = object_descr != NULL ? PyArray_Scalar(&obj_slot, object_descr, NULL) : NULL;\n"
-        "    long score = 0;\n"
-        "    if (is != NULL && PyLong_AsLong(is) == -7) score += 1;\n"
-        "    if (ds != NULL && PyFloat_AsDouble(ds) > 2.49 && PyFloat_AsDouble(ds) < 2.51) score += 10;\n"
-        "    if (cs != NULL) {\n"
-        "        Py_complex got = PyComplex_AsCComplex(cs);\n"
-        "        if (got.real > 1.99 && got.real < 2.01 && got.imag > 2.99 && got.imag < 3.01) score += 100;\n"
-        "    }\n"
-        "    if (os != NULL && PyLong_AsLong(os) == 42) score += 1000;\n"
-        "    if (int_descr != NULL && PyArray_Scalar(NULL, int_descr, NULL) == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyArray_Scalar(&iv, NULL, NULL) == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(os);\n"
-        "    Py_XDECREF(cs);\n"
-        "    Py_XDECREF(ds);\n"
-        "    Py_XDECREF(is);\n"
-        "    Py_DECREF(obj);\n"
-        "    Py_XDECREF((PyObject *)object_descr);\n"
-        "    Py_XDECREF((PyObject *)complex_descr);\n"
-        "    Py_XDECREF((PyObject *)double_descr);\n"
-        "    Py_XDECREF((PyObject *)int_descr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_scalar_as_ctype_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *ival = PyLong_FromLong(-7);\n"
-        "    PyObject *fval = PyFloat_FromDouble(1.5);\n"
-        "    PyObject *cval = PyComplex_FromDoubles(2.0, 3.0);\n"
-        '    PyObject *sval = PyBytes_FromString("xy");\n'
-        "    if (ival == NULL || fval == NULL || cval == NULL || sval == NULL) return NULL;\n"
-        "    long out_i = 0;\n"
-        "    double out_d = 0.0;\n"
-        "    npy_cdouble out_c;\n"
-        "    char *out_s = NULL;\n"
-        "    out_c.real = 0.0;\n"
-        "    out_c.imag = 0.0;\n"
-        "    PyArray_ScalarAsCtype(ival, &out_i);\n"
-        "    PyArray_ScalarAsCtype(fval, &out_d);\n"
-        "    PyArray_ScalarAsCtype(cval, &out_c);\n"
-        "    PyArray_ScalarAsCtype(sval, &out_s);\n"
-        "    long score = 0;\n"
-        "    if (out_i == -7) score += 1;\n"
-        "    if (out_d > 1.49 && out_d < 1.51) score += 10;\n"
-        "    if (out_c.real > 1.99 && out_c.real < 2.01 && out_c.imag > 2.99 && out_c.imag < 3.01) score += 100;\n"
-        "    if (out_s != NULL && out_s[0] == 'x' && out_s[1] == 'y') score += 1000;\n"
-        "    Py_DECREF(sval);\n"
-        "    Py_DECREF(cval);\n"
-        "    Py_DECREF(fval);\n"
-        "    Py_DECREF(ival);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *ival = PyLong_FromLong(11);\n"
-        "    PyObject *fval = PyFloat_FromDouble(2.5);\n"
-        "    PyObject *int_arr_obj = NULL;\n"
-        "    PyObject *double_arr_obj = NULL;\n"
-        "    PyObject *int_item = NULL;\n"
-        "    PyObject *double_item = NULL;\n"
-        "    if (ival == NULL || fval == NULL) return NULL;\n"
-        "    int_arr_obj = PyArray_FromScalar(ival, NULL);\n"
-        "    double_arr_obj = PyArray_FromScalar(fval, PyArray_DescrFromType(NPY_DOUBLE));\n"
-        "    if (int_arr_obj != NULL) int_item = PyArray_GETITEM((PyArrayObject *)int_arr_obj, PyArray_DATA((PyArrayObject *)int_arr_obj));\n"
-        "    if (double_arr_obj != NULL) double_item = PyArray_GETITEM((PyArrayObject *)double_arr_obj, PyArray_DATA((PyArrayObject *)double_arr_obj));\n"
-        "    long score = 0;\n"
-        "    if (int_arr_obj != NULL && PyArray_NDIM((PyArrayObject *)int_arr_obj) == 0 && PyArray_SIZE((PyArrayObject *)int_arr_obj) == 1) score += 1;\n"
-        "    if (int_arr_obj != NULL && PyArray_TYPE((PyArrayObject *)int_arr_obj) == NPY_LONG) score += 10;\n"
-        "    if (int_item != NULL && PyLong_AsLong(int_item) == 11) score += 100;\n"
-        "    if (double_arr_obj != NULL && PyArray_NDIM((PyArrayObject *)double_arr_obj) == 0 && PyArray_TYPE((PyArrayObject *)double_arr_obj) == NPY_DOUBLE) score += 1000;\n"
-        "    if (double_item != NULL && PyFloat_AsDouble(double_item) > 2.49 && PyFloat_AsDouble(double_item) < 2.51) score += 10000;\n"
-        "    Py_XDECREF(double_item);\n"
-        "    Py_XDECREF(int_item);\n"
-        "    Py_XDECREF(double_arr_obj);\n"
-        "    Py_XDECREF(int_arr_obj);\n"
-        "    Py_DECREF(fval);\n"
-        "    Py_DECREF(ival);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_cast_scalar_to_ctype_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *ival = PyLong_FromLong(7);\n"
-        "    PyObject *fval = PyFloat_FromDouble(3.5);\n"
-        "    PyObject *cval = PyComplex_FromDoubles(4.0, 5.0);\n"
-        "    if (ival == NULL || fval == NULL || cval == NULL) return NULL;\n"
-        "    long out_l = 0;\n"
-        "    double out_d_from_int = 0.0;\n"
-        "    double out_d = 0.0;\n"
-        "    npy_cdouble out_c;\n"
-        "    out_c.real = 0.0;\n"
-        "    out_c.imag = 0.0;\n"
-        "    PyArray_Descr *long_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    PyArray_Descr *double_descr_a = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *double_descr_b = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *complex_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    int rc_l = long_descr != NULL ? PyArray_CastScalarToCtype(ival, &out_l, long_descr) : -1;\n"
-        "    int rc_di = double_descr_a != NULL ? PyArray_CastScalarToCtype(ival, &out_d_from_int, double_descr_a) : -1;\n"
-        "    int rc_d = double_descr_b != NULL ? PyArray_CastScalarToCtype(fval, &out_d, double_descr_b) : -1;\n"
-        "    int rc_c = complex_descr != NULL ? PyArray_CastScalarToCtype(cval, &out_c, complex_descr) : -1;\n"
-        "    long score = 0;\n"
-        "    if (rc_l == 0 && out_l == 7) score += 1;\n"
-        "    if (rc_di == 0 && out_d_from_int > 6.99 && out_d_from_int < 7.01) score += 10;\n"
-        "    if (rc_d == 0 && out_d > 3.49 && out_d < 3.51) score += 100;\n"
-        "    if (rc_c == 0 && out_c.real > 3.99 && out_c.real < 4.01 && out_c.imag > 4.99 && out_c.imag < 5.01) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)complex_descr);\n"
-        "    Py_XDECREF((PyObject *)double_descr_b);\n"
-        "    Py_XDECREF((PyObject *)double_descr_a);\n"
-        "    Py_XDECREF((PyObject *)long_descr);\n"
-        "    Py_DECREF(cval);\n"
-        "    Py_DECREF(fval);\n"
-        "    Py_DECREF(ival);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_cast_scalar_direct_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *ival = PyLong_FromLong(13);\n"
-        "    PyObject *fval = PyFloat_FromDouble(6.25);\n"
-        "    PyObject *cval = PyComplex_FromDoubles(2.0, -3.0);\n"
-        "    if (ival == NULL || fval == NULL || cval == NULL) return NULL;\n"
-        "    long out_l = 0;\n"
-        "    double out_d_from_int = 0.0;\n"
-        "    double out_d = 0.0;\n"
-        "    npy_cdouble out_c;\n"
-        "    out_c.real = 0.0;\n"
-        "    out_c.imag = 0.0;\n"
-        "    PyArray_Descr *long_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *complex_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    int rc_l = long_descr != NULL ? PyArray_CastScalarDirect(ival, long_descr, &out_l, NPY_LONG) : -1;\n"
-        "    int rc_di = long_descr != NULL ? PyArray_CastScalarDirect(ival, long_descr, &out_d_from_int, NPY_DOUBLE) : -1;\n"
-        "    int rc_d = double_descr != NULL ? PyArray_CastScalarDirect(fval, double_descr, &out_d, NPY_DOUBLE) : -1;\n"
-        "    int rc_c = complex_descr != NULL ? PyArray_CastScalarDirect(cval, complex_descr, &out_c, NPY_CDOUBLE) : -1;\n"
-        "    long score = 0;\n"
-        "    if (rc_l == 0 && out_l == 13) score += 1;\n"
-        "    if (rc_di == 0 && out_d_from_int > 12.99 && out_d_from_int < 13.01) score += 10;\n"
-        "    if (rc_d == 0 && out_d > 6.24 && out_d < 6.26) score += 100;\n"
-        "    if (rc_c == 0 && out_c.real > 1.99 && out_c.real < 2.01 && out_c.imag < -2.99 && out_c.imag > -3.01) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)complex_descr);\n"
-        "    Py_XDECREF((PyObject *)double_descr);\n"
-        "    Py_XDECREF((PyObject *)long_descr);\n"
-        "    Py_DECREF(cval);\n"
-        "    Py_DECREF(fval);\n"
-        "    Py_DECREF(ival);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_pack_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *long_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    PyObject *ival = PyLong_FromLong(9);\n"
-        "    PyObject *jval = PyLong_FromLong(5);\n"
-        '    PyObject *text = PyUnicode_FromString("packed");\n'
-        "    PyObject *seed = PyLong_FromLong(23);\n"
-        "    if (long_descr == NULL || double_descr == NULL || object_descr == NULL || ival == NULL || jval == NULL || text == NULL || seed == NULL) return NULL;\n"
-        "    long out_l = 0;\n"
-        "    double out_d = 0.0;\n"
-        "    PyObject *slot = NULL;\n"
-        "    PyObject *scalar_arr = PyArray_FromScalar(seed, NULL);\n"
-        "    Py_DECREF(seed);\n"
-        "    long out_from_array = 0;\n"
-        "    int rc_l = PyArray_Pack(long_descr, &out_l, ival);\n"
-        "    int rc_d = PyArray_Pack(double_descr, &out_d, jval);\n"
-        "    int rc_obj = PyArray_Pack(object_descr, &slot, text);\n"
-        "    Py_DECREF(text);\n"
-        "    int rc_arr = scalar_arr != NULL ? PyArray_Pack(long_descr, &out_from_array, scalar_arr) : -1;\n"
-        "    long score = 0;\n"
-        "    if (rc_l == 0 && out_l == 9) score += 1;\n"
-        "    if (rc_d == 0 && out_d > 4.99 && out_d < 5.01) score += 10;\n"
-        '    if (rc_obj == 0 && slot != NULL && strcmp(PyUnicode_AsUTF8(slot), "packed") == 0) score += 100;\n'
-        "    if (rc_arr == 0 && out_from_array == 23) score += 1000;\n"
-        "    Py_XDECREF(scalar_arr);\n"
-        "    Py_XDECREF(slot);\n"
-        "    Py_DECREF(jval);\n"
-        "    Py_DECREF(ival);\n"
-        "    Py_XDECREF((PyObject *)object_descr);\n"
-        "    Py_XDECREF((PyObject *)double_descr);\n"
-        "    Py_XDECREF((PyObject *)long_descr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_array_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 7; data[1] = 8; data[2] = 9;\n"
-        "    long score = 0;\n"
-        "    PyObject *same = PyArray_FromArray((PyArrayObject *)arr, NULL, 0);\n"
-        "    if (same == arr && PyArray_TYPE((PyArrayObject *)same) == NPY_LONG) score += 1;\n"
-        "    Py_XDECREF(same);\n"
-        "    PyObject *copy = PyArray_FromArray((PyArrayObject *)arr, NULL, NPY_ARRAY_ENSURECOPY);\n"
-        "    if (copy != NULL && copy != arr && PyArray_TYPE((PyArrayObject *)copy) == NPY_LONG && ((long *)PyArray_DATA((PyArrayObject *)copy))[1] == 8) score += 10;\n"
-        "    Py_XDECREF(copy);\n"
-        "    PyObject *cast = PyArray_FromArray((PyArrayObject *)arr, PyArray_DescrFromType(NPY_DOUBLE), 0);\n"
-        "    if (cast != NULL && PyArray_TYPE((PyArrayObject *)cast) == NPY_DOUBLE && ((double *)PyArray_DATA((PyArrayObject *)cast))[2] == 9.0) score += 100;\n"
-        "    Py_XDECREF(cast);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_cast_to_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 2; data[1] = 4; data[2] = 6;\n"
-        "    long score = 0;\n"
-        "    PyObject *cast_macro = PyArray_Cast((PyArrayObject *)arr, NPY_DOUBLE);\n"
-        "    if (cast_macro != NULL && cast_macro != arr && PyArray_TYPE((PyArrayObject *)cast_macro) == NPY_DOUBLE && ((double *)PyArray_DATA((PyArrayObject *)cast_macro))[1] == 4.0) score += 1;\n"
-        "    Py_XDECREF(cast_macro);\n"
-        "    PyObject *cast_direct = PyArray_CastToType((PyArrayObject *)arr, PyArray_DescrFromType(NPY_DOUBLE), 0);\n"
-        "    if (cast_direct != NULL && cast_direct != arr && PyArray_TYPE((PyArrayObject *)cast_direct) == NPY_DOUBLE && ((double *)PyArray_DATA((PyArrayObject *)cast_direct))[2] == 6.0) score += 10;\n"
-        "    Py_XDECREF(cast_direct);\n"
-        "    PyObject *same_type = PyArray_CastToType((PyArrayObject *)arr, PyArray_DescrFromType(NPY_LONG), 0);\n"
-        "    if (same_type != NULL && same_type != arr && PyArray_TYPE((PyArrayObject *)same_type) == NPY_LONG && ((long *)PyArray_DATA((PyArrayObject *)same_type))[0] == 2) score += 100;\n"
-        "    Py_XDECREF(same_type);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_fill_with_scalar_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {4};\n"
-        "    PyObject *long_arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    PyObject *double_arr = PyArray_SimpleNew(1, dims, NPY_DOUBLE);\n"
-        "    PyObject *seven = PyLong_FromLong(7);\n"
-        "    PyObject *two_half = PyFloat_FromDouble(2.5);\n"
-        "    if (long_arr == NULL || double_arr == NULL || seven == NULL || two_half == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_FillWithScalar((PyArrayObject *)long_arr, seven) == 0) {\n"
-        "        long *data = (long *)PyArray_DATA((PyArrayObject *)long_arr);\n"
-        "        if (data[0] == 7 && data[1] == 7 && data[2] == 7 && data[3] == 7) score += 1;\n"
-        "    }\n"
-        "    if (PyArray_FillWithScalar((PyArrayObject *)double_arr, two_half) == 0) {\n"
-        "        double *data = (double *)PyArray_DATA((PyArrayObject *)double_arr);\n"
-        "        if (data[0] == 2.5 && data[1] == 2.5 && data[2] == 2.5 && data[3] == 2.5) score += 10;\n"
-        "    }\n"
-        "    Py_DECREF(two_half);\n"
-        "    Py_DECREF(seven);\n"
-        "    Py_DECREF(double_arr);\n"
-        "    Py_DECREF(long_arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_to_list_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_LONG);\n"
-        "    PyObject *scalar_value = PyFloat_FromDouble(3.5);\n"
-        "    PyObject *scalar_arr = scalar_value != NULL ? PyArray_FromScalar(scalar_value, NULL) : NULL;\n"
-        "    Py_XDECREF(scalar_value);\n"
-        "    if (arr == NULL || scalar_arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4; data[4] = 5; data[5] = 6;\n"
-        "    long score = 0;\n"
-        "    PyObject *list = PyArray_ToList((PyArrayObject *)arr);\n"
-        "    if (list != NULL && PyList_Check(list) && PyList_Size(list) == 2) {\n"
-        "        PyObject *row0 = PyList_GetItem(list, 0);\n"
-        "        PyObject *row1 = PyList_GetItem(list, 1);\n"
-        "        if (PyList_Check(row0) && PyList_Check(row1) && PyList_Size(row0) == 3 && PyList_Size(row1) == 3 &&\n"
-        "            PyLong_AsLong(PyList_GetItem(row0, 0)) == 1 && PyLong_AsLong(PyList_GetItem(row0, 2)) == 3 &&\n"
-        "            PyLong_AsLong(PyList_GetItem(row1, 0)) == 4 && PyLong_AsLong(PyList_GetItem(row1, 2)) == 6) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(list);\n"
-        "    PyObject *scalar = PyArray_ToList((PyArrayObject *)scalar_arr);\n"
-        "    if (scalar != NULL && !PyList_Check(scalar) && PyFloat_AsDouble(scalar) == 3.5) score += 10;\n"
-        "    Py_XDECREF(scalar);\n"
-        "    Py_DECREF(scalar_arr);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_to_string_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 11; data[1] = 22; data[2] = 33;\n"
-        "    long score = 0;\n"
-        "    PyObject *bytes = PyArray_ToString((PyArrayObject *)arr, NPY_CORDER);\n"
-        "    if (bytes != NULL && PyBytes_Check(bytes) && PyBytes_Size(bytes) == (Py_ssize_t)(3 * sizeof(long))) {\n"
-        "        char *raw = PyBytes_AsString(bytes);\n"
-        "        if (raw != NULL && ((long *)raw)[0] == 11 && ((long *)raw)[1] == 22 && ((long *)raw)[2] == 33) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(bytes);\n"
-        "    bytes = PyArray_ToString((PyArrayObject *)arr, NPY_ANYORDER);\n"
-        "    if (bytes != NULL && PyBytes_Check(bytes) && PyBytes_Size(bytes) == (Py_ssize_t)(3 * sizeof(long))) {\n"
-        "        char *raw = PyBytes_AsString(bytes);\n"
-        "        if (raw != NULL && ((long *)raw)[0] == 11 && ((long *)raw)[1] == 22 && ((long *)raw)[2] == 33) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(bytes);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_byteswap_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_UINT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    uint32_t *data = (uint32_t *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 0x01020304u;\n"
-        "    data[1] = 0x0a0b0c0du;\n"
-        "    long score = 0;\n"
-        "    PyObject *copy = PyArray_Byteswap((PyArrayObject *)arr, 0);\n"
-        "    if (copy != NULL && copy != arr && PyArray_TYPE((PyArrayObject *)copy) == NPY_UINT) {\n"
-        "        uint32_t *copy_data = (uint32_t *)PyArray_DATA((PyArrayObject *)copy);\n"
-        "        if (copy_data[0] == 0x04030201u && copy_data[1] == 0x0d0c0b0au && data[0] == 0x01020304u) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(copy);\n"
-        "    PyObject *same = PyArray_Byteswap((PyArrayObject *)arr, 1);\n"
-        "    if (same == arr && data[0] == 0x04030201u && data[1] == 0x0d0c0b0au) score += 10;\n"
-        "    Py_XDECREF(same);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_string_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    uint32_t raw[3] = {0x11223344u, 0x55667788u, 0x99aabbccu};\n"
-        "    long score = 0;\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_UINT);\n"
-        "    if (descr == NULL) return NULL;\n"
-        "    PyObject *all = PyArray_FromString((char *)raw, (npy_intp)sizeof(raw), descr, -1, NULL);\n"
-        "    if (all != NULL && PyArray_NDIM((PyArrayObject *)all) == 1 && PyArray_SIZE((PyArrayObject *)all) == 3 && PyArray_TYPE((PyArrayObject *)all) == NPY_UINT) {\n"
-        "        uint32_t *data = (uint32_t *)PyArray_DATA((PyArrayObject *)all);\n"
-        "        if (data[0] == raw[0] && data[1] == raw[1] && data[2] == raw[2]) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(all);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_UINT);\n"
-        "    if (descr == NULL) return NULL;\n"
-        '    PyObject *two = PyArray_FromString((char *)raw, (npy_intp)sizeof(raw), descr, 2, "");\n'
-        "    if (two != NULL && PyArray_SIZE((PyArrayObject *)two) == 2) {\n"
-        "        uint32_t *data = (uint32_t *)PyArray_DATA((PyArrayObject *)two);\n"
-        "        if (data[0] == raw[0] && data[1] == raw[1]) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(two);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_OBJECT);\n"
-        "    if (descr == NULL) return NULL;\n"
-        "    PyObject *object_arr = PyArray_FromString((char *)raw, (npy_intp)sizeof(raw), descr, -1, NULL);\n"
-        "    if (object_arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(object_arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_UINT);\n"
-        "    if (descr == NULL) return NULL;\n"
-        '    PyObject *text_arr = PyArray_FromString((char *)raw, (npy_intp)sizeof(raw), descr, -1, ",");\n'
-        "    if (text_arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(text_arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_buffer_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    uint16_t raw[4] = {10, 20, 30, 40};\n"
-        "    long score = 0;\n"
-        "    PyObject *mv = PyMemoryView_FromMemory((char *)raw, (Py_ssize_t)sizeof(raw), PyBUF_WRITE);\n"
-        "    if (mv == NULL) return NULL;\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_USHORT);\n"
-        "    if (descr == NULL) { Py_DECREF(mv); return NULL; }\n"
-        "    PyObject *arr = PyArray_FromBuffer(mv, descr, -1, 0);\n"
-        "    if (arr != NULL && PyArray_NDIM((PyArrayObject *)arr) == 1 && PyArray_SIZE((PyArrayObject *)arr) == 4 &&\n"
-        "        PyArray_TYPE((PyArrayObject *)arr) == NPY_USHORT && PyArray_BASE((PyArrayObject *)arr) == mv &&\n"
-        "        !(PyArray_FLAGS((PyArrayObject *)arr) & NPY_ARRAY_OWNDATA) && PyArray_ISWRITEABLE((PyArrayObject *)arr)) {\n"
-        "        uint16_t *data = (uint16_t *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "        if (data[0] == 10 && data[3] == 40) score += 1;\n"
-        "        data[1] = 222;\n"
-        "        Py_buffer after;\n"
-        "        if (PyObject_GetBuffer(mv, &after, PyBUF_SIMPLE) == 0) {\n"
-        "            uint16_t *view_data = (uint16_t *)after.buf;\n"
-        "            if (view_data[1] == 222) score += 10;\n"
-        "            PyBuffer_Release(&after);\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(arr);\n"
-        "    Py_DECREF(mv);\n"
-        "    uint16_t raw_ro[4] = {10, 20, 30, 40};\n"
-        "    PyObject *bytes = PyBytes_FromStringAndSize((const char *)raw_ro, (Py_ssize_t)sizeof(raw_ro));\n"
-        "    if (bytes == NULL) return NULL;\n"
-        "    descr = PyArray_DescrNewFromType(NPY_USHORT);\n"
-        "    if (descr == NULL) { Py_DECREF(bytes); return NULL; }\n"
-        "    arr = PyArray_FromBuffer(bytes, descr, 2, (npy_intp)sizeof(uint16_t));\n"
-        "    if (arr != NULL && PyArray_SIZE((PyArrayObject *)arr) == 2 && PyArray_BASE((PyArrayObject *)arr) == bytes && !PyArray_ISWRITEABLE((PyArrayObject *)arr)) {\n"
-        "        uint16_t *data = (uint16_t *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "        if (data[0] == 20 && data[1] == 30) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_OBJECT);\n"
-        "    if (descr == NULL) { Py_DECREF(bytes); return NULL; }\n"
-        "    arr = PyArray_FromBuffer(bytes, descr, -1, 0);\n"
-        "    if (arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_USHORT);\n"
-        "    if (descr == NULL) { Py_DECREF(bytes); return NULL; }\n"
-        "    arr = PyArray_FromBuffer(bytes, descr, -1, 99);\n"
-        "    if (arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_USHORT);\n"
-        "    if (descr == NULL) { Py_DECREF(bytes); return NULL; }\n"
-        "    arr = PyArray_FromBuffer(bytes, descr, -1, 1);\n"
-        "    if (arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(arr);\n"
-        "    Py_DECREF(bytes);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_buffer_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Chunk chunk;\n"
-        "    memset(&chunk, 0, sizeof(chunk));\n"
-        "    if (PyArray_BufferConverter(Py_None, &chunk) == NPY_SUCCEED && chunk.ptr == NULL &&\n"
-        "        chunk.base == NULL && chunk.len == 0 && (chunk.flags & NPY_ARRAY_BEHAVED) == NPY_ARRAY_BEHAVED) score += 1;\n"
-        "    char raw[4] = {1, 2, 3, 4};\n"
-        "    PyObject *mv = PyMemoryView_FromMemory(raw, 4, PyBUF_WRITE);\n"
-        "    if (mv == NULL) return NULL;\n"
-        "    memset(&chunk, 0, sizeof(chunk));\n"
-        "    if (PyArray_BufferConverter(mv, &chunk) == NPY_SUCCEED && chunk.ptr != NULL &&\n"
-        "        chunk.len == 4 && chunk.base == mv && (chunk.flags & NPY_ARRAY_WRITEABLE)) score += 10;\n"
-        "    Py_DECREF(mv);\n"
-        "    PyObject *ro = PyMemoryView_FromMemory(raw, 4, PyBUF_READ);\n"
-        "    if (ro == NULL) return NULL;\n"
-        "    memset(&chunk, 0, sizeof(chunk));\n"
-        "    if (PyArray_BufferConverter(ro, &chunk) == NPY_SUCCEED && chunk.ptr != NULL &&\n"
-        "        chunk.len == 4 && chunk.base == ro && !(chunk.flags & NPY_ARRAY_WRITEABLE)) score += 100;\n"
-        "    Py_DECREF(ro);\n"
-        "    if (PyArray_BufferConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    PyObject *bad = PyLong_FromLong(5);\n"
-        "    if (bad == NULL) return NULL;\n"
-        "    memset(&chunk, 0, sizeof(chunk));\n"
-        "    if (PyArray_BufferConverter(bad, &chunk) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(bad);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_from_iter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *list = PyList_New(3);\n"
-        "    if (list == NULL) return NULL;\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(3)) != 0 ||\n"
-        "        PyList_SetItem(list, 1, PyLong_FromLong(4)) != 0 ||\n"
-        "        PyList_SetItem(list, 2, PyLong_FromLong(5)) != 0) {\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArray_Descr *descr = PyArray_DescrNewFromType(NPY_LONG);\n"
-        "    if (descr == NULL) { Py_DECREF(list); return NULL; }\n"
-        "    PyObject *arr = PyArray_FromIter(list, descr, -1);\n"
-        "    if (arr != NULL && PyArray_NDIM((PyArrayObject *)arr) == 1 && PyArray_SIZE((PyArrayObject *)arr) == 3 && PyArray_TYPE((PyArrayObject *)arr) == NPY_LONG) {\n"
-        "        long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "        if (data[0] == 3 && data[1] == 4 && data[2] == 5) score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(arr);\n"
-        "    PyObject *tuple = PyTuple_New(3);\n"
-        "    if (tuple == NULL) { Py_DECREF(list); return NULL; }\n"
-        "    if (PyTuple_SetItem(tuple, 0, PyLong_FromLong(7)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 1, PyLong_FromLong(8)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 2, PyLong_FromLong(9)) != 0) {\n"
-        "        Py_DECREF(tuple);\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    descr = PyArray_DescrNewFromType(NPY_LONG);\n"
-        "    if (descr == NULL) { Py_DECREF(tuple); Py_DECREF(list); return NULL; }\n"
-        "    arr = PyArray_FromIter(tuple, descr, 2);\n"
-        "    if (arr != NULL && PyArray_SIZE((PyArrayObject *)arr) == 2) {\n"
-        "        long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "        if (data[0] == 7 && data[1] == 8) score += 10;\n"
-        "    }\n"
-        "    Py_XDECREF(arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_LONG);\n"
-        "    if (descr == NULL) { Py_DECREF(tuple); Py_DECREF(list); return NULL; }\n"
-        "    arr = PyArray_FromIter(tuple, descr, 5);\n"
-        "    if (arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_XDECREF(arr);\n"
-        "    descr = PyArray_DescrNewFromType(NPY_STRING);\n"
-        "    if (descr == NULL) { Py_DECREF(tuple); Py_DECREF(list); return NULL; }\n"
-        "    arr = PyArray_FromIter(list, descr, -1);\n"
-        "    if (arr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(arr);\n"
-        "    Py_DECREF(tuple);\n"
-        "    Py_DECREF(list);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *list = PyList_New(2);\n"
-        "    if (list == NULL) return NULL;\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(3)) != 0 ||\n"
-        "        PyList_SetItem(list, 1, PyLong_FromLong(4)) != 0) {\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *converted = NULL;\n"
-        "    if (PyArray_Converter(list, &converted) == NPY_SUCCEED && converted != NULL && PyArray_Check(converted) && PyArray_SIZE((PyArrayObject *)converted) == 2) {\n"
-        "        score += 1;\n"
-        "    }\n"
-        "    Py_XDECREF(converted);\n"
-        "    Py_DECREF(list);\n"
-        "    PyObject *a = PyLong_FromLong(7);\n"
-        "    PyObject *b = PyLong_FromLong(8);\n"
-        "    if (a == NULL || b == NULL) { Py_XDECREF(a); Py_XDECREF(b); return NULL; }\n"
-        "    PyObject *tuple = PyTuple_Pack(2, a, b);\n"
-        "    Py_DECREF(a);\n"
-        "    Py_DECREF(b);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    PyObject *arr = PyArray_FromAny(tuple, NULL, 1, 1, 0, NULL);\n"
-        "    Py_DECREF(tuple);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    converted = NULL;\n"
-        "    if (PyArray_Converter(arr, &converted) == NPY_SUCCEED && converted == arr && PyArray_Check(converted)) score += 10;\n"
-        "    Py_XDECREF(converted);\n"
-        "    Py_DECREF(arr);\n"
-        "    converted = (PyObject *)1;\n"
-        "    if (PyArray_Converter(Py_None, &converted) != NPY_SUCCEED && converted == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    if (PyArray_Converter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_pyint_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *small = PyLong_FromLong(42);\n"
-        "    if (small == NULL) return NULL;\n"
-        "    if (PyArray_PyIntAsInt(small) == 42 && PyArray_PyIntAsIntp(small) == (npy_intp)42) score += 1;\n"
-        "    Py_DECREF(small);\n"
-        "    PyObject *negative = PyLong_FromLong(-7);\n"
-        "    if (negative == NULL) return NULL;\n"
-        "    if (PyArray_PyIntAsInt(negative) == -7 && PyArray_PyIntAsIntp(negative) == (npy_intp)-7) score += 10;\n"
-        "    Py_DECREF(negative);\n"
-        "    if (PyArray_PyIntAsInt(Py_True) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    if (PyArray_PyIntAsIntp(Py_False) == (npy_intp)-1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    PyObject *flt = PyFloat_FromDouble(3.0);\n"
-        "    if (flt == NULL) return NULL;\n"
-        "    if (PyArray_PyIntAsInt(flt) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(flt);\n"
-        "    PyObject *large = PyLong_FromLongLong(2147483648LL);\n"
-        "    if (large == NULL) return NULL;\n"
-        "    if (PyArray_PyIntAsInt(large) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyArray_PyIntAsIntp(large) == (npy_intp)2147483648LL && PyErr_Occurred() == NULL) score += 1000000;\n"
-        "    Py_DECREF(large);\n"
-        "    if (PyArray_PyIntAsInt(NULL) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    int parsed = 0;\n"
-        "    PyObject *arg_small = PyLong_FromLong(123);\n"
-        "    if (arg_small == NULL) return NULL;\n"
-        "    if (PyArray_PythonPyIntFromInt(arg_small, &parsed) && parsed == 123) score += 100000000L;\n"
-        "    Py_DECREF(arg_small);\n"
-        "    PyObject *arg_negative = PyLong_FromLong(-9);\n"
-        "    if (arg_negative == NULL) return NULL;\n"
-        "    parsed = 0;\n"
-        "    if (PyArray_PythonPyIntFromInt(arg_negative, &parsed) && parsed == -9) score += 1000000000L;\n"
-        "    Py_DECREF(arg_negative);\n"
-        "    parsed = 77;\n"
-        "    if (!PyArray_PythonPyIntFromInt(Py_True, &parsed) && parsed == 77 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000000L; }\n"
-        "    PyObject *arg_too_large = PyLong_FromLongLong(2147483648LL);\n"
-        "    if (arg_too_large == NULL) return NULL;\n"
-        "    parsed = 88;\n"
-        "    if (!PyArray_PythonPyIntFromInt(arg_too_large, &parsed) && parsed == 88 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000000000L; }\n"
-        "    Py_DECREF(arg_too_large);\n"
-        "    parsed = 99;\n"
-        "    if (!PyArray_PythonPyIntFromInt(NULL, &parsed) && parsed == 99 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000000000L; }\n"
-        "    if (!PyArray_PythonPyIntFromInt(Py_None, NULL) && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000000000L; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_intp_from_sequence_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp vals[4] = {-99, -99, -99, -99};\n"
-        "    PyObject *scalar = PyLong_FromLong(5);\n"
-        "    if (scalar == NULL) return NULL;\n"
-        "    int n = PyArray_IntpFromSequence(scalar, vals, 4);\n"
-        "    if (n == 1 && vals[0] == 5 && PyErr_Occurred() == NULL) score += 1;\n"
-        "    Py_DECREF(scalar);\n"
-        "    vals[0] = vals[1] = vals[2] = vals[3] = -99;\n"
-        "    PyObject *tuple = PyTuple_New(3);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    if (PyTuple_SetItem(tuple, 0, PyLong_FromLong(7)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 1, PyLong_FromLong(8)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 2, PyLong_FromLong(9)) != 0) {\n"
-        "        Py_DECREF(tuple);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    n = PyArray_IntpFromSequence(tuple, vals, 4);\n"
-        "    if (n == 3 && vals[0] == 7 && vals[1] == 8 && vals[2] == 9 && PyErr_Occurred() == NULL) score += 10;\n"
-        "    Py_DECREF(tuple);\n"
-        "    vals[0] = vals[1] = vals[2] = vals[3] = -99;\n"
-        "    PyObject *list = PyList_New(3);\n"
-        "    if (list == NULL) return NULL;\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(4)) != 0 ||\n"
-        "        PyList_SetItem(list, 1, PyLong_FromLong(5)) != 0 ||\n"
-        "        PyList_SetItem(list, 2, PyLong_FromLong(6)) != 0) {\n"
-        "        Py_DECREF(list);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    n = PyArray_IntpFromSequence(list, vals, 2);\n"
-        "    if (n == 3 && vals[0] == 4 && vals[1] == 5 && vals[2] == -99 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    Py_DECREF(list);\n"
-        "    if (PyArray_IntpFromSequence(Py_True, vals, 4) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    PyObject *flt = PyFloat_FromDouble(3.5);\n"
-        "    if (flt == NULL) return NULL;\n"
-        "    if (PyArray_IntpFromSequence(flt, vals, 4) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(flt);\n"
-        "    if (PyArray_IntpFromSequence(Py_None, NULL, 4) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_intp_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Dims dims = {NULL, 123};\n"
-        "    PyObject *scalar = PyLong_FromLong(5);\n"
-        "    if (scalar == NULL) return NULL;\n"
-        "    if (PyArray_IntpConverter(scalar, &dims) == NPY_SUCCEED && dims.len == 1 && dims.ptr != NULL && dims.ptr[0] == 5) score += 1;\n"
-        "    PyDimMem_FREE(dims.ptr);\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    Py_DECREF(scalar);\n"
-        "    PyObject *tuple = PyTuple_New(2);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    if (PyTuple_SetItem(tuple, 0, PyLong_FromLong(7)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 1, PyLong_FromLong(8)) != 0) {\n"
-        "        Py_DECREF(tuple);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_IntpConverter(tuple, &dims) == NPY_SUCCEED && dims.len == 2 && dims.ptr != NULL && dims.ptr[0] == 7 && dims.ptr[1] == 8) score += 10;\n"
-        "    PyDimMem_FREE(dims.ptr);\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    Py_DECREF(tuple);\n"
-        "    PyObject *empty = PyTuple_New(0);\n"
-        "    if (empty == NULL) return NULL;\n"
-        "    if (PyArray_IntpConverter(empty, &dims) == NPY_SUCCEED && dims.len == 0 && dims.ptr == NULL) score += 100;\n"
-        "    PyDimMem_FREE(dims.ptr);\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    Py_DECREF(empty);\n"
-        "    dims.ptr = (npy_intp *)1;\n"
-        "    dims.len = 99;\n"
-        "    if (PyArray_IntpConverter(Py_None, &dims) != NPY_SUCCEED && dims.ptr == NULL && dims.len == 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    dims.ptr = (npy_intp *)1;\n"
-        "    dims.len = 99;\n"
-        "    if (PyArray_IntpConverter(Py_True, &dims) != NPY_SUCCEED && dims.ptr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_optional_intp_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Dims dims;\n"
-        "    npy_intp sentinel[1] = {77};\n"
-        "    dims.ptr = sentinel;\n"
-        "    dims.len = 77;\n"
-        "    if (PyArray_OptionalIntpConverter(Py_None, &dims) == NPY_SUCCEED && dims.ptr == sentinel && dims.len == 77) score += 1;\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    PyObject *tuple = PyTuple_New(2);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    if (PyTuple_SetItem(tuple, 0, PyLong_FromLong(2)) != 0 ||\n"
-        "        PyTuple_SetItem(tuple, 1, PyLong_FromLong(4)) != 0) {\n"
-        "        Py_DECREF(tuple);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyArray_OptionalIntpConverter(tuple, &dims) == NPY_SUCCEED && dims.len == 2 && dims.ptr != NULL && dims.ptr[0] == 2 && dims.ptr[1] == 4) score += 10;\n"
-        "    PyDimMem_FREE(dims.ptr);\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    Py_DECREF(tuple);\n"
-        "    PyObject *scalar = PyLong_FromLong(9);\n"
-        "    if (scalar == NULL) return NULL;\n"
-        "    if (PyArray_OptionalIntpConverter(scalar, &dims) == NPY_SUCCEED && dims.len == 1 && dims.ptr != NULL && dims.ptr[0] == 9) score += 100;\n"
-        "    PyDimMem_FREE(dims.ptr);\n"
-        "    dims.ptr = NULL;\n"
-        "    dims.len = 0;\n"
-        "    Py_DECREF(scalar);\n"
-        "    dims.ptr = sentinel;\n"
-        "    dims.len = 77;\n"
-        "    if (PyArray_OptionalIntpConverter(Py_False, &dims) != NPY_SUCCEED && dims.ptr == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    if (PyArray_OptionalIntpConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_promote_types_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArray_Descr *bool_descr = PyArray_DescrFromType(NPY_BOOL);\n"
-        "    PyArray_Descr *long_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    PyArray_Descr *double_descr = PyArray_DescrFromType(NPY_DOUBLE);\n"
-        "    PyArray_Descr *cdouble_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    PyArray_Descr *object_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    if (bool_descr == NULL || long_descr == NULL || double_descr == NULL || cdouble_descr == NULL || object_descr == NULL) return NULL;\n"
-        "    PyArray_Descr *res = PyArray_PromoteTypes(bool_descr, long_descr);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_LONG) score += 1;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    res = PyArray_PromoteTypes(long_descr, double_descr);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_DOUBLE) score += 10;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    res = PyArray_PromoteTypes(double_descr, cdouble_descr);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_CDOUBLE) score += 100;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    res = PyArray_PromoteTypes(long_descr, object_descr);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_OBJECT) score += 1000;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    if (PyArray_PromoteTypes(NULL, long_descr) == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_result_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims1[1] = {2};\n"
-        "    PyObject *arr_long_obj = PyArray_SimpleNew(1, dims1, NPY_LONG);\n"
-        "    PyObject *arr_double_obj = PyArray_SimpleNew(1, dims1, NPY_DOUBLE);\n"
-        "    PyObject *arr_bool_obj = PyArray_SimpleNew(1, dims1, NPY_BOOL);\n"
-        "    if (arr_long_obj == NULL || arr_double_obj == NULL || arr_bool_obj == NULL) {\n"
-        "        Py_XDECREF(arr_long_obj);\n"
-        "        Py_XDECREF(arr_double_obj);\n"
-        "        Py_XDECREF(arr_bool_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayObject *arrays2[2] = {(PyArrayObject *)arr_long_obj, (PyArrayObject *)arr_double_obj};\n"
-        "    PyArray_Descr *res = PyArray_ResultType(2, arrays2, 0, NULL);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_DOUBLE) score += 1;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    PyArray_Descr *long_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    PyArray_Descr *cdouble_descr = PyArray_DescrFromType(NPY_CDOUBLE);\n"
-        "    if (long_descr == NULL || cdouble_descr == NULL) {\n"
-        "        Py_DECREF(arr_long_obj);\n"
-        "        Py_DECREF(arr_double_obj);\n"
-        "        Py_DECREF(arr_bool_obj);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArray_Descr *descrs2[2] = {long_descr, cdouble_descr};\n"
-        "    res = PyArray_ResultType(0, NULL, 2, descrs2);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_CDOUBLE) score += 10;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    PyArrayObject *arrays1[1] = {(PyArrayObject *)arr_bool_obj};\n"
-        "    res = PyArray_ResultType(1, arrays1, 1, &long_descr);\n"
-        "    if (res != NULL && PyDataType_TYPE(res) == NPY_LONG) score += 100;\n"
-        "    Py_XDECREF((PyObject *)res);\n"
-        "    if (PyArray_ResultType(0, NULL, 0, NULL) == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    if (PyArray_ResultType(1, NULL, 0, NULL) == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(arr_long_obj);\n"
-        "    Py_DECREF(arr_double_obj);\n"
-        "    Py_DECREF(arr_bool_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_priority_score(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    double got = 0.0;\n"
-        "    PyObject *plain = PyList_New(0);\n"
-        "    if (plain == NULL) return NULL;\n"
-        "    got = PyArray_GetPriority(plain, 4.25);\n"
-        "    if (got > 4.24 && got < 4.26 && PyErr_Occurred() == NULL) score += 1;\n"
-        "    Py_DECREF(plain);\n"
-        "    PyObject *flt = PyFloat_FromDouble(7.5);\n"
-        "    if (flt == NULL) return NULL;\n"
-        '    if (PyObject_SetAttrString(self, "__array_priority__", flt) != 0) { Py_DECREF(flt); return NULL; }\n'
-        "    Py_DECREF(flt);\n"
-        "    got = PyArray_GetPriority(self, 1.0);\n"
-        "    if (got > 7.49 && got < 7.51 && PyErr_Occurred() == NULL) score += 10;\n"
-        "    PyObject *ival = PyLong_FromLong(9);\n"
-        "    if (ival == NULL) return NULL;\n"
-        '    if (PyObject_SetAttrString(self, "__array_priority__", ival) != 0) { Py_DECREF(ival); return NULL; }\n'
-        "    Py_DECREF(ival);\n"
-        "    got = PyArray_GetPriority(self, 1.0);\n"
-        "    if (got > 8.99 && got < 9.01 && PyErr_Occurred() == NULL) score += 100;\n"
-        '    PyObject *bad = PyUnicode_FromString("bad");\n'
-        "    if (bad == NULL) return NULL;\n"
-        '    if (PyObject_SetAttrString(self, "__array_priority__", bad) != 0) { Py_DECREF(bad); return NULL; }\n'
-        "    Py_DECREF(bad);\n"
-        "    got = PyArray_GetPriority(self, 3.25);\n"
-        "    if (got > 3.24 && got < 3.26 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    npy_intp dims[1] = {1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    got = PyArray_GetPriority(arr, 5.5);\n"
-        "    if (got > -0.01 && got < 0.01 && PyErr_Occurred() == NULL) score += 10000;\n"
-        "    Py_DECREF(arr);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_check_strides_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    npy_intp cstrides[2] = {(npy_intp)(3 * sizeof(long)), (npy_intp)sizeof(long)};\n"
-        "    if (PyArray_CheckStrides((int)sizeof(long), 2, (npy_intp)(6 * sizeof(long)), 0, dims2x3, cstrides)) score += 1;\n"
-        "    npy_intp dims4[1] = {4};\n"
-        "    npy_intp reverse[1] = {-(npy_intp)sizeof(long)};\n"
-        "    if (PyArray_CheckStrides((int)sizeof(long), 1, (npy_intp)(4 * sizeof(long)), (npy_intp)(3 * sizeof(long)), dims4, reverse)) score += 10;\n"
-        "    npy_intp bad_forward[1] = {(npy_intp)sizeof(long)};\n"
-        "    if (!PyArray_CheckStrides((int)sizeof(long), 1, (npy_intp)(4 * sizeof(long)), (npy_intp)(2 * sizeof(long)), dims4, bad_forward)) score += 100;\n"
-        "    npy_intp zero_dim[1] = {0};\n"
-        "    if (PyArray_CheckStrides((int)sizeof(long), 1, 0, 0, zero_dim, bad_forward)) score += 1000;\n"
-        "    if (!PyArray_CheckStrides((int)sizeof(long), 1, 0, 99, zero_dim, bad_forward)) score += 10000;\n"
-        "    if (!PyArray_CheckStrides((int)sizeof(long), 2, (npy_intp)(6 * sizeof(long)), 0, dims2x3, NULL)) score += 100000;\n"
-        "    if (!PyArray_CheckStrides((int)sizeof(long), -1, (npy_intp)(6 * sizeof(long)), 0, dims2x3, cstrides)) score += 1000000;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_broadcast_to_shape_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x1[2] = {2, 1};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims2x1, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 11; data[1] = 22;\n"
-        "    PyObject *plain_iter_obj = PyArray_IterNew(arr);\n"
-        "    if (plain_iter_obj != NULL) {\n"
-        "        PyArrayIterObject *plain = (PyArrayIterObject *)plain_iter_obj;\n"
-        "        if (plain->size == 2 && plain->nd_m1 == 1 &&\n"
-        "            *(long *)PyArray_ITER_DATA(plain) == 11) {\n"
-        "            PyArray_ITER_NEXT(plain);\n"
-        "            if (plain->index == 1 && *(long *)PyArray_ITER_DATA(plain) == 22) score += 1;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(plain_iter_obj);\n"
-        "    npy_intp target2x3[2] = {2, 3};\n"
-        "    PyObject *iter_obj = PyArray_BroadcastToShape(arr, target2x3, 2);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (it->size == 6 && it->nd_m1 == 1 && it->dims_m1[0] == 1 &&\n"
-        "            it->dims_m1[1] == 2 && it->strides[0] == (npy_intp)sizeof(long) &&\n"
-        "            it->strides[1] == 0 && *(long *)PyArray_ITER_DATA(it) == 11) score += 10;\n"
-        "        PyArray_ITER_NEXT(it);\n"
-        "        if (it->index == 1 && it->coordinates[0] == 0 && it->coordinates[1] == 1 &&\n"
-        "            *(long *)PyArray_ITER_DATA(it) == 11) score += 100;\n"
-        "        PyArray_ITER_NEXT(it);\n"
-        "        PyArray_ITER_NEXT(it);\n"
-        "        if (it->index == 3 && it->coordinates[0] == 1 && it->coordinates[1] == 0 &&\n"
-        "            *(long *)PyArray_ITER_DATA(it) == 22) score += 1000;\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *row = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (row == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    long *row_data = (long *)PyArray_DATA((PyArrayObject *)row);\n"
-        "    row_data[0] = 3; row_data[1] = 4; row_data[2] = 5;\n"
-        "    iter_obj = PyArray_BroadcastToShape(row, target2x3, 2);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (it->size == 6 && it->strides[0] == 0 && it->strides[1] == (npy_intp)sizeof(long) &&\n"
-        "            *(long *)PyArray_ITER_DATA(it) == 3) {\n"
-        "            PyArray_ITER_NEXT(it);\n"
-        "            if (*(long *)PyArray_ITER_DATA(it) == 4) {\n"
-        "                PyArray_ITER_NEXT(it);\n"
-        "                if (*(long *)PyArray_ITER_DATA(it) == 5) {\n"
-        "                    PyArray_ITER_NEXT(it);\n"
-        "                    if (*(long *)PyArray_ITER_DATA(it) == 3) score += 10000;\n"
-        "                }\n"
-        "            }\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    npy_intp bad_target[2] = {3, 3};\n"
-        "    iter_obj = PyArray_BroadcastToShape(arr, bad_target, 2);\n"
-        "    if (iter_obj == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    Py_DECREF(row);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_broadcast_multi_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *grid = PyArray_SimpleNew(2, dims2x3, NPY_LONG);\n"
-        "    PyObject *row = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (grid == NULL || row == NULL) {\n"
-        "        Py_XDECREF(grid);\n"
-        "        Py_XDECREF(row);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *grid_data = (long *)PyArray_DATA((PyArrayObject *)grid);\n"
-        "    long *row_data = (long *)PyArray_DATA((PyArrayObject *)row);\n"
-        "    for (long i = 0; i < 6; i++) grid_data[i] = i + 1;\n"
-        "    row_data[0] = 10;\n"
-        "    row_data[1] = 20;\n"
-        "    row_data[2] = 30;\n"
-        "    PyObject *multi_obj = PyArray_MultiIterNew(2, grid, row);\n"
-        "    if (multi_obj == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayMultiIterObject *multi = (PyArrayMultiIterObject *)multi_obj;\n"
-        "    PyArray_MultiIter_GOTO1D(multi, 4);\n"
-        "    if (PyArray_Broadcast(multi) == NPY_SUCCEED && PyArray_MultiIter_NDIM(multi) == 2 &&\n"
-        "        PyArray_MultiIter_SIZE(multi) == 6 && PyArray_MultiIter_DIMS(multi)[0] == 2 &&\n"
-        "        PyArray_MultiIter_DIMS(multi)[1] == 3 && PyArray_MultiIter_INDEX(multi) == 0) score += 1;\n"
-        "    if (*(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 10;\n"
-        "    PyArray_MultiIter_GOTO1D(multi, 5);\n"
-        "    if (*(long *)PyArray_MultiIter_DATA(multi, 0) == 6 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 30) score += 100;\n"
-        "    if (PyArray_Broadcast(NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(multi_obj);\n"
-        "    npy_intp bad_dims[1] = {4};\n"
-        "    PyObject *bad = PyArray_SimpleNew(1, bad_dims, NPY_LONG);\n"
-        "    if (bad == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *bad_multi = PyArray_MultiIterNew(2, grid, bad);\n"
-        "    if (bad_multi == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(bad_multi);\n"
-        "    Py_DECREF(bad);\n"
-        "    Py_DECREF(row);\n"
-        "    Py_DECREF(grid);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_multi_iter_from_objects_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *grid = PyArray_SimpleNew(2, dims2x3, NPY_LONG);\n"
-        "    PyObject *row = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (grid == NULL || row == NULL) {\n"
-        "        Py_XDECREF(grid);\n"
-        "        Py_XDECREF(row);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *grid_data = (long *)PyArray_DATA((PyArrayObject *)grid);\n"
-        "    long *row_data = (long *)PyArray_DATA((PyArrayObject *)row);\n"
-        "    for (long i = 0; i < 6; i++) grid_data[i] = i + 1;\n"
-        "    row_data[0] = 10;\n"
-        "    row_data[1] = 20;\n"
-        "    row_data[2] = 30;\n"
-        "    PyObject *mps_one[1] = {grid};\n"
-        "    PyObject *multi_obj = PyArray_MultiIterFromObjects(mps_one, 1, 1, row);\n"
-        "    if (multi_obj != NULL) {\n"
-        "        PyArrayMultiIterObject *multi = (PyArrayMultiIterObject *)multi_obj;\n"
-        "        if (PyArray_MultiIter_NUMITER(multi) == 2 && PyArray_MultiIter_NDIM(multi) == 2 &&\n"
-        "            PyArray_MultiIter_SIZE(multi) == 6 && PyArray_MultiIter_DIMS(multi)[0] == 2 &&\n"
-        "            PyArray_MultiIter_DIMS(multi)[1] == 3) score += 1;\n"
-        "        if (*(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "            *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 10;\n"
-        "        PyArray_MultiIter_GOTO1D(multi, 5);\n"
-        "        if (*(long *)PyArray_MultiIter_DATA(multi, 0) == 6 &&\n"
-        "            *(long *)PyArray_MultiIter_DATA(multi, 1) == 30) score += 100;\n"
-        "    }\n"
-        "    Py_XDECREF(multi_obj);\n"
-        "    PyObject *mps_two[2] = {grid, row};\n"
-        "    multi_obj = PyArray_MultiIterFromObjects(mps_two, 2, 0);\n"
-        "    if (multi_obj != NULL) {\n"
-        "        PyArrayMultiIterObject *multi = (PyArrayMultiIterObject *)multi_obj;\n"
-        "        if (PyArray_MultiIter_NUMITER(multi) == 2 && PyArray_MultiIter_SIZE(multi) == 6 &&\n"
-        "            *(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "            *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 1000;\n"
-        "    }\n"
-        "    Py_XDECREF(multi_obj);\n"
-        "    npy_intp bad_dims[1] = {4};\n"
-        "    PyObject *bad = PyArray_SimpleNew(1, bad_dims, NPY_LONG);\n"
-        "    if (bad == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *bad_multi = PyArray_MultiIterFromObjects(mps_one, 1, 1, bad);\n"
-        "    if (bad_multi == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(bad_multi);\n"
-        "    bad_multi = PyArray_MultiIterFromObjects(NULL, 1, 0);\n"
-        "    if (bad_multi == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_XDECREF(bad_multi);\n"
-        "    Py_DECREF(bad);\n"
-        "    Py_DECREF(row);\n"
-        "    Py_DECREF(grid);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_remove_smallest_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *grid = PyArray_SimpleNew(2, dims2x3, NPY_LONG);\n"
-        "    PyObject *row = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (grid == NULL || row == NULL) {\n"
-        "        Py_XDECREF(grid);\n"
-        "        Py_XDECREF(row);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *grid_data = (long *)PyArray_DATA((PyArrayObject *)grid);\n"
-        "    long *row_data = (long *)PyArray_DATA((PyArrayObject *)row);\n"
-        "    for (long i = 0; i < 6; i++) grid_data[i] = i + 1;\n"
-        "    row_data[0] = 10;\n"
-        "    row_data[1] = 20;\n"
-        "    row_data[2] = 30;\n"
-        "    PyObject *multi_obj = PyArray_MultiIterNew(2, grid, row);\n"
-        "    if (multi_obj == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayMultiIterObject *multi = (PyArrayMultiIterObject *)multi_obj;\n"
-        "    int axis = PyArray_RemoveSmallest(multi);\n"
-        "    if (axis == 1 && PyArray_MultiIter_SIZE(multi) == 2 &&\n"
-        "        multi->iters[0]->dims_m1[1] == 0 && multi->iters[0]->backstrides[1] == 0 &&\n"
-        "        multi->iters[1]->dims_m1[1] == 0 && multi->iters[1]->backstrides[1] == 0) score += 1;\n"
-        "    if (*(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 10;\n"
-        "    PyArray_MultiIter_NEXT(multi);\n"
-        "    if (PyArray_MultiIter_INDEX(multi) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 0) == 4 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 100;\n"
-        "    Py_DECREF(multi_obj);\n"
-        "    npy_intp dims0[1] = {1};\n"
-        "    PyObject *scalar = PyArray_SimpleNew(0, dims0, NPY_LONG);\n"
-        "    if (scalar == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    multi_obj = PyArray_MultiIterNew(1, scalar);\n"
-        "    if (multi_obj != NULL) {\n"
-        "        if (PyArray_RemoveSmallest((PyArrayMultiIterObject *)multi_obj) == -1 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    }\n"
-        "    Py_XDECREF(multi_obj);\n"
-        "    if (PyArray_RemoveSmallest(NULL) == -1 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(scalar);\n"
-        "    Py_DECREF(row);\n"
-        "    Py_DECREF(grid);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_multi_iter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    npy_intp dims3[1] = {3};\n"
-        "    PyObject *grid = PyArray_SimpleNew(2, dims2x3, NPY_LONG);\n"
-        "    PyObject *row = PyArray_SimpleNew(1, dims3, NPY_LONG);\n"
-        "    if (grid == NULL || row == NULL) {\n"
-        "        Py_XDECREF(grid);\n"
-        "        Py_XDECREF(row);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    long *grid_data = (long *)PyArray_DATA((PyArrayObject *)grid);\n"
-        "    long *row_data = (long *)PyArray_DATA((PyArrayObject *)row);\n"
-        "    for (long i = 0; i < 6; i++) grid_data[i] = i + 1;\n"
-        "    row_data[0] = 10;\n"
-        "    row_data[1] = 20;\n"
-        "    row_data[2] = 30;\n"
-        "    PyObject *multi_obj = PyArray_MultiIterNew(2, grid, row);\n"
-        "    if (multi_obj == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyArrayMultiIterObject *multi = (PyArrayMultiIterObject *)multi_obj;\n"
-        "    if (PyArray_MultiIter_NUMITER(multi) == 2 && PyArray_MultiIter_NDIM(multi) == 2 &&\n"
-        "        PyArray_MultiIter_SIZE(multi) == 6 && PyArray_MultiIter_DIMS(multi)[0] == 2 &&\n"
-        "        PyArray_MultiIter_DIMS(multi)[1] == 3) score += 1;\n"
-        "    if (PyArray_MultiIter_INDEX(multi) == 0 && PyArray_MultiIter_NOTDONE(multi) &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 10;\n"
-        "    PyArray_MultiIter_NEXT(multi);\n"
-        "    if (PyArray_MultiIter_INDEX(multi) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 0) == 2 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 20) score += 100;\n"
-        "    PyArray_MultiIter_GOTO1D(multi, 3);\n"
-        "    if (PyArray_MultiIter_INDEX(multi) == 3 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 0) == 4 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 1000;\n"
-        "    PyArray_MultiIter_RESET(multi);\n"
-        "    if (PyArray_MultiIter_INDEX(multi) == 0 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 0) == 1 &&\n"
-        "        *(long *)PyArray_MultiIter_DATA(multi, 1) == 10) score += 10000;\n"
-        "    Py_DECREF(multi_obj);\n"
-        "    npy_intp bad_dims[1] = {4};\n"
-        "    PyObject *bad = PyArray_SimpleNew(1, bad_dims, NPY_LONG);\n"
-        "    if (bad == NULL) {\n"
-        "        Py_DECREF(row);\n"
-        "        Py_DECREF(grid);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *bad_multi = PyArray_MultiIterNew(2, grid, bad);\n"
-        "    if (bad_multi == NULL && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 100000;\n"
-        "    }\n"
-        "    Py_XDECREF(bad_multi);\n"
-        "    Py_DECREF(bad);\n"
-        "    Py_DECREF(row);\n"
-        "    Py_DECREF(grid);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_iter_all_but_axis_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2x3[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims2x3, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    for (long i = 0; i < 6; i++) data[i] = i + 1;\n"
-        "    int axis = 1;\n"
-        "    PyObject *iter_obj = PyArray_IterAllButAxis(arr, &axis);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (axis == 1 && it->size == 2 && it->dims_m1[1] == 0 &&\n"
-        "            it->backstrides[1] == 0 && *(long *)PyArray_ITER_DATA(it) == 1) {\n"
-        "            PyArray_ITER_NEXT(it);\n"
-        "            if (it->index == 1 && *(long *)PyArray_ITER_DATA(it) == 4) score += 1;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    axis = -1;\n"
-        "    iter_obj = PyArray_IterAllButAxis(arr, &axis);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (axis == 1 && it->size == 2 && *(long *)PyArray_ITER_DATA(it) == 1) {\n"
-        "            PyArray_ITER_NEXT(it);\n"
-        "            if (*(long *)PyArray_ITER_DATA(it) == 4) score += 10;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    axis = 0;\n"
-        "    iter_obj = PyArray_IterAllButAxis(arr, &axis);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (axis == 0 && it->size == 3 && it->dims_m1[0] == 0 &&\n"
-        "            *(long *)PyArray_ITER_DATA(it) == 1) {\n"
-        "            PyArray_ITER_NEXT(it);\n"
-        "            if (*(long *)PyArray_ITER_DATA(it) == 2) score += 100;\n"
-        "        }\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    axis = 2;\n"
-        "    iter_obj = PyArray_IterAllButAxis(arr, &axis);\n"
-        "    if (iter_obj == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    iter_obj = PyArray_IterAllButAxis(arr, NULL);\n"
-        "    if (iter_obj == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    PyObject *scalar = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    if (scalar == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    long *scalar_data = (long *)PyArray_DATA((PyArrayObject *)scalar);\n"
-        "    *scalar_data = 99;\n"
-        "    axis = -1;\n"
-        "    iter_obj = PyArray_IterAllButAxis(scalar, &axis);\n"
-        "    if (iter_obj != NULL) {\n"
-        "        PyArrayIterObject *it = (PyArrayIterObject *)iter_obj;\n"
-        "        if (it->size == 1 && it->nd_m1 == -1 && *(long *)PyArray_ITER_DATA(it) == 99) score += 100000;\n"
-        "    }\n"
-        "    Py_XDECREF(iter_obj);\n"
-        "    Py_DECREF(scalar);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_list_pointer_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[3] = {2, 3, 4};\n"
-        "    int idims3[3] = {2, 3, 4};\n"
-        "    if (PyArray_MultiplyList(dims3, 3) == 24) score += 1;\n"
-        "    if (PyArray_MultiplyIntList(idims3, 3) == 24) score += 10;\n"
-        "    PyObject *tuple = PyArray_IntTupleFromIntp(3, dims3);\n"
-        "    if (tuple != NULL && PyTuple_Size(tuple) == 3 &&\n"
-        "        PyLong_AsLong(PyTuple_GetItem(tuple, 0)) == 2 &&\n"
-        "        PyLong_AsLong(PyTuple_GetItem(tuple, 1)) == 3 &&\n"
-        "        PyLong_AsLong(PyTuple_GetItem(tuple, 2)) == 4) score += 1000;\n"
-        "    Py_XDECREF(tuple);\n"
-        "    PyObject *empty_tuple = PyArray_IntTupleFromIntp(0, dims3);\n"
-        "    if (empty_tuple != NULL && PyTuple_Size(empty_tuple) == 0) score += 10000;\n"
-        "    Py_XDECREF(empty_tuple);\n"
-        "    npy_intp dims2[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims2, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long *data = (long *)PyArray_DATA((PyArrayObject *)arr);\n"
-        "    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40; data[4] = 50; data[5] = 60;\n"
-        "    npy_intp ind[2] = {1, 2};\n"
-        "    long *ptr = (long *)PyArray_GetPtr((PyArrayObject *)arr, ind);\n"
-        "    if (ptr == &data[5] && *ptr == 60) score += 100;\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_overflow_multiply_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims3[3] = {2, 3, 4};\n"
-        "    if (PyArray_OverflowMultiplyList(dims3, 3) == 24) score += 1;\n"
-        "    npy_intp max_intp = (npy_intp)(((size_t)-1) >> 1);\n"
-        "    npy_intp zero_first[3] = {2, 0, max_intp};\n"
-        "    if (PyArray_OverflowMultiplyList(zero_first, 3) == 0) score += 10;\n"
-        "    npy_intp overflow[2] = {max_intp, 2};\n"
-        "    if (PyArray_OverflowMultiplyList(overflow, 2) == -1) score += 100;\n"
-        "    if (PyArray_OverflowMultiplyList(dims3, 0) == 1) score += 1000;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_endianness_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    const union { uint32_t i; unsigned char c[4]; } marker = {0x01020304u};\n"
-        "    int expected = NPY_CPU_UNKNOWN_ENDIAN;\n"
-        "    if (marker.c[0] == 1) expected = NPY_CPU_BIG;\n"
-        "    else if (marker.c[0] == 4) expected = NPY_CPU_LITTLE;\n"
-        "    int got = PyArray_GetEndianness();\n"
-        "    if (got == expected) score += 1;\n"
-        "    if (got == NPY_CPU_LITTLE || got == NPY_CPU_BIG || got == NPY_CPU_UNKNOWN_ENDIAN) score += 10;\n"
-        "    if (expected != NPY_CPU_UNKNOWN_ENDIAN && got != NPY_CPU_UNKNOWN_ENDIAN) score += 100;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_feature_version_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    unsigned int got = PyArray_GetNDArrayCFeatureVersion();\n"
-        "    if (got == (unsigned int)NPY_API_VERSION) score += 1;\n"
-        "    if (got >= (unsigned int)NPY_1_7_API_VERSION) score += 10;\n"
-        "    if (got <= (unsigned int)NPY_2_4_API_VERSION) score += 100;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_check_axis_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims2, NPY_INT);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    int axis = 1;\n"
-        "    PyObject *checked = PyArray_CheckAxis((PyArrayObject *)arr, &axis, 0);\n"
-        "    if (checked == arr && axis == 1) score += 1;\n"
-        "    Py_XDECREF(checked);\n"
-        "    axis = -1;\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)arr, &axis, 0);\n"
-        "    if (checked == arr && axis == 1) score += 10;\n"
-        "    Py_XDECREF(checked);\n"
-        "    axis = 0;\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)arr, &axis, NPY_ARRAY_CARRAY);\n"
-        "    if (checked == arr && axis == 0) score += 100;\n"
-        "    Py_XDECREF(checked);\n"
-        "    axis = 2;\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)arr, &axis, 0);\n"
-        "    if (checked == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_XDECREF(checked);\n"
-        "    axis = NPY_RAVEL_AXIS;\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)arr, &axis, 0);\n"
-        "    if (checked != NULL && checked != arr && axis == 0 &&\n"
-        "        PyArray_NDIM((PyArrayObject *)checked) == 1 &&\n"
-        "        PyArray_SIZE((PyArrayObject *)checked) == 6 &&\n"
-        "        PyArray_BASE((PyArrayObject *)checked) == arr) score += 10000;\n"
-        "    Py_XDECREF(checked);\n"
-        "    PyObject *scalar = PyArray_SimpleNew(0, NULL, NPY_INT);\n"
-        "    if (scalar == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    axis = 0;\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)scalar, &axis, 0);\n"
-        "    if (checked != NULL && axis == 0 && PyArray_NDIM((PyArrayObject *)checked) == 1 &&\n"
-        "        PyArray_SIZE((PyArrayObject *)checked) == 1) score += 100000;\n"
-        "    Py_XDECREF(checked);\n"
-        "    checked = PyArray_CheckAxis((PyArrayObject *)arr, NULL, 0);\n"
-        "    if (checked == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_XDECREF(checked);\n"
-        "    Py_DECREF(scalar);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_clipmode_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_CLIPMODE mode = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ClipmodeConverter(Py_None, &mode) == 0 && mode == NPY_RAISE) score += 1;\n"
-        '    PyObject *clip = PyUnicode_FromString("clip");\n'
-        "    if (clip == NULL) return NULL;\n"
-        "    mode = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ClipmodeConverter(clip, &mode) == 0 && mode == NPY_CLIP) score += 10;\n"
-        "    Py_DECREF(clip);\n"
-        '    PyObject *wrap = PyBytes_FromString("wrap");\n'
-        "    if (wrap == NULL) return NULL;\n"
-        "    mode = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ClipmodeConverter(wrap, &mode) == 0 && mode == NPY_WRAP) score += 100;\n"
-        "    Py_DECREF(wrap);\n"
-        "    PyObject *raise_int = PyLong_FromLong((long)NPY_RAISE);\n"
-        "    if (raise_int == NULL) return NULL;\n"
-        "    mode = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ClipmodeConverter(raise_int, &mode) == 0 && mode == NPY_RAISE) score += 1000;\n"
-        "    Py_DECREF(raise_int);\n"
-        "    PyObject *clip_int = PyLong_FromLong((long)NPY_CLIP);\n"
-        "    if (clip_int == NULL) return NULL;\n"
-        "    mode = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ClipmodeConverter(clip_int, &mode) == 0 && mode == NPY_CLIP) score += 10000;\n"
-        "    Py_DECREF(clip_int);\n"
-        '    PyObject *bad_case = PyUnicode_FromString("Clip");\n'
-        "    if (bad_case == NULL) return NULL;\n"
-        "    if (PyArray_ClipmodeConverter(bad_case, &mode) != 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_DECREF(bad_case);\n"
-        "    PyObject *bad_int = PyLong_FromLong(99);\n"
-        "    if (bad_int == NULL) return NULL;\n"
-        "    if (PyArray_ClipmodeConverter(bad_int, &mode) != 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_DECREF(bad_int);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_clipmode_sequence_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_CLIPMODE modes[3] = {(NPY_CLIPMODE)-1, (NPY_CLIPMODE)-1, (NPY_CLIPMODE)-1};\n"
-        '    PyObject *wrap = PyUnicode_FromString("wrap");\n'
-        "    if (wrap == NULL) return NULL;\n"
-        "    if (PyArray_ConvertClipmodeSequence(wrap, modes, 3) == NPY_SUCCEED &&\n"
-        "        modes[0] == NPY_WRAP && modes[1] == NPY_WRAP && modes[2] == NPY_WRAP) score += 1;\n"
-        "    Py_DECREF(wrap);\n"
-        "    PyObject *seq = PyTuple_New(3);\n"
-        "    if (seq == NULL) return NULL;\n"
-        '    PyObject *clip = PyUnicode_FromString("clip");\n'
-        '    PyObject *raise_s = PyBytes_FromString("raise");\n'
-        "    PyObject *wrap_i = PyLong_FromLong((long)NPY_WRAP);\n"
-        "    if (clip == NULL || raise_s == NULL || wrap_i == NULL) { Py_XDECREF(clip); Py_XDECREF(raise_s); Py_XDECREF(wrap_i); Py_DECREF(seq); return NULL; }\n"
-        "    PyTuple_SET_ITEM(seq, 0, clip);\n"
-        "    PyTuple_SET_ITEM(seq, 1, raise_s);\n"
-        "    PyTuple_SET_ITEM(seq, 2, wrap_i);\n"
-        "    modes[0] = modes[1] = modes[2] = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ConvertClipmodeSequence(seq, modes, 3) == NPY_SUCCEED &&\n"
-        "        modes[0] == NPY_CLIP && modes[1] == NPY_RAISE && modes[2] == NPY_WRAP) score += 10;\n"
-        "    Py_DECREF(seq);\n"
-        "    modes[0] = modes[1] = (NPY_CLIPMODE)-1;\n"
-        "    if (PyArray_ConvertClipmodeSequence(NULL, modes, 2) == NPY_SUCCEED &&\n"
-        "        modes[0] == NPY_RAISE && modes[1] == NPY_RAISE) score += 100;\n"
-        "    PyObject *bad_len = PyTuple_New(1);\n"
-        "    if (bad_len == NULL) return NULL;\n"
-        '    PyObject *clip2 = PyUnicode_FromString("clip");\n'
-        "    if (clip2 == NULL) { Py_DECREF(bad_len); return NULL; }\n"
-        "    PyTuple_SET_ITEM(bad_len, 0, clip2);\n"
-        "    if (PyArray_ConvertClipmodeSequence(bad_len, modes, 2) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(bad_len);\n"
-        "    PyObject *bad_item = PyTuple_New(1);\n"
-        "    if (bad_item == NULL) return NULL;\n"
-        '    PyObject *case_bad = PyUnicode_FromString("Clip");\n'
-        "    if (case_bad == NULL) { Py_DECREF(bad_item); return NULL; }\n"
-        "    PyTuple_SET_ITEM(bad_item, 0, case_bad);\n"
-        "    if (PyArray_ConvertClipmodeSequence(bad_item, modes, 1) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(bad_item);\n"
-        "    if (PyArray_ConvertClipmodeSequence(Py_None, NULL, 2) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_output_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyArrayObject *out = (PyArrayObject *)0x1;\n"
-        "    if (PyArray_OutputConverter(Py_None, &out) == 0 && out == NULL) score += 1;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    out = NULL;\n"
-        "    if (PyArray_OutputConverter(arr, &out) == 0 && out == (PyArrayObject *)arr) score += 10;\n"
-        "    PyObject *bad = PyLong_FromLong(7);\n"
-        "    if (bad == NULL) { Py_DECREF(arr); return NULL; }\n"
-        "    out = (PyArrayObject *)0x1;\n"
-        "    if (PyArray_OutputConverter(bad, &out) != 0 && out == NULL && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_DECREF(bad);\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_searchside_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_SEARCHSIDE side = (NPY_SEARCHSIDE)-1;\n"
-        '    PyObject *left = PyUnicode_FromString("left");\n'
-        "    if (left == NULL) return NULL;\n"
-        "    if (PyArray_SearchsideConverter(left, &side) == 0 && side == NPY_SEARCHLEFT) score += 1;\n"
-        "    Py_DECREF(left);\n"
-        "    side = (NPY_SEARCHSIDE)-1;\n"
-        '    PyObject *right = PyBytes_FromString("right");\n'
-        "    if (right == NULL) return NULL;\n"
-        "    if (PyArray_SearchsideConverter(right, &side) == 0 && side == NPY_SEARCHRIGHT) score += 10;\n"
-        "    Py_DECREF(right);\n"
-        '    PyObject *bad_case = PyUnicode_FromString("Left");\n'
-        "    if (bad_case == NULL) return NULL;\n"
-        "    if (PyArray_SearchsideConverter(bad_case, &side) != 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_DECREF(bad_case);\n"
-        '    PyObject *bad = PyUnicode_FromString("middle");\n'
-        "    if (bad == NULL) return NULL;\n"
-        "    if (PyArray_SearchsideConverter(bad, &side) != 0 && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(bad);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_version_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    unsigned int abi = PyArray_GetNDArrayCVersion();\n"
-        "    unsigned int feature = PyArray_GetNDArrayCFeatureVersion();\n"
-        "    long score = 0;\n"
-        "    if (abi == (unsigned int)NPY_VERSION) score += 1;\n"
-        "    if (abi == (unsigned int)NPY_ABI_VERSION) score += 10;\n"
-        "    if (feature == (unsigned int)NPY_API_VERSION) score += 100;\n"
-        "    if (feature >= (unsigned int)NPY_FEATURE_VERSION) score += 1000;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_byteorder_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    char endian = 0;\n"
-        '    PyObject *big = PyUnicode_FromString("big");\n'
-        "    if (big == NULL) return NULL;\n"
-        "    if (PyArray_ByteorderConverter(big, &endian) == NPY_SUCCEED && endian == NPY_BIG) score += 1;\n"
-        "    Py_DECREF(big);\n"
-        '    PyObject *little = PyBytes_FromString("<");\n'
-        "    if (little == NULL) return NULL;\n"
-        "    endian = 0;\n"
-        "    if (PyArray_ByteorderConverter(little, &endian) == NPY_SUCCEED && endian == NPY_LITTLE) score += 10;\n"
-        "    Py_DECREF(little);\n"
-        '    PyObject *native = PyUnicode_FromString("=");\n'
-        "    if (native == NULL) return NULL;\n"
-        "    endian = 0;\n"
-        "    if (PyArray_ByteorderConverter(native, &endian) == NPY_SUCCEED && endian == NPY_NATIVE) score += 100;\n"
-        "    Py_DECREF(native);\n"
-        '    PyObject *ignore = PyUnicode_FromString("ignore");\n'
-        "    if (ignore == NULL) return NULL;\n"
-        "    endian = 0;\n"
-        "    if (PyArray_ByteorderConverter(ignore, &endian) == NPY_SUCCEED && endian == NPY_IGNORE) score += 1000;\n"
-        "    Py_DECREF(ignore);\n"
-        '    PyObject *pipe = PyBytes_FromString("|");\n'
-        "    if (pipe == NULL) return NULL;\n"
-        "    endian = 0;\n"
-        "    if (PyArray_ByteorderConverter(pipe, &endian) == NPY_SUCCEED && endian == NPY_IGNORE) score += 10000;\n"
-        "    Py_DECREF(pipe);\n"
-        '    PyObject *swap = PyUnicode_FromString("swap");\n'
-        "    if (swap == NULL) return NULL;\n"
-        "    endian = 0;\n"
-        "    if (PyArray_ByteorderConverter(swap, &endian) == NPY_SUCCEED && endian == NPY_SWAP) score += 100000;\n"
-        "    Py_DECREF(swap);\n"
-        '    PyObject *bad = PyUnicode_FromString("middle");\n'
-        "    if (bad == NULL) return NULL;\n"
-        "    if (PyArray_ByteorderConverter(bad, &endian) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_DECREF(bad);\n"
-        "    if (PyArray_ByteorderConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_sortkind_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_SORTKIND kind = NPY_HEAPSORT;\n"
-        "    if (PyArray_SortkindConverter(Py_None, &kind) == NPY_SUCCEED && kind == NPY_HEAPSORT) score += 1;\n"
-        '    PyObject *quick = PyUnicode_FromString("quicksort");\n'
-        "    if (quick == NULL) return NULL;\n"
-        "    kind = (NPY_SORTKIND)-99;\n"
-        "    if (PyArray_SortkindConverter(quick, &kind) == NPY_SUCCEED && kind == NPY_QUICKSORT) score += 10;\n"
-        "    Py_DECREF(quick);\n"
-        '    PyObject *heap = PyBytes_FromString("heapsort");\n'
-        "    if (heap == NULL) return NULL;\n"
-        "    kind = (NPY_SORTKIND)-99;\n"
-        "    if (PyArray_SortkindConverter(heap, &kind) == NPY_SUCCEED && kind == NPY_HEAPSORT) score += 100;\n"
-        "    Py_DECREF(heap);\n"
-        '    PyObject *merge = PyUnicode_FromString("mergesort");\n'
-        "    if (merge == NULL) return NULL;\n"
-        "    kind = (NPY_SORTKIND)-99;\n"
-        "    if (PyArray_SortkindConverter(merge, &kind) == NPY_SUCCEED && kind == NPY_MERGESORT) score += 1000;\n"
-        "    Py_DECREF(merge);\n"
-        '    PyObject *stable = PyBytes_FromString("stable");\n'
-        "    if (stable == NULL) return NULL;\n"
-        "    kind = (NPY_SORTKIND)-99;\n"
-        "    if (PyArray_SortkindConverter(stable, &kind) == NPY_SUCCEED && kind == NPY_STABLESORT) score += 10000;\n"
-        "    Py_DECREF(stable);\n"
-        '    PyObject *bad = PyUnicode_FromString("radix");\n'
-        "    if (bad == NULL) return NULL;\n"
-        "    if (PyArray_SortkindConverter(bad, &kind) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_DECREF(bad);\n"
-        "    PyObject *bad_type = PyLong_FromLong(1);\n"
-        "    if (bad_type == NULL) return NULL;\n"
-        "    if (PyArray_SortkindConverter(bad_type, &kind) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_DECREF(bad_type);\n"
-        "    if (PyArray_SortkindConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_selectkind_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_SELECTKIND kind = (NPY_SELECTKIND)-99;\n"
-        '    PyObject *intro = PyUnicode_FromString("introselect");\n'
-        "    if (intro == NULL) return NULL;\n"
-        "    if (PyArray_SelectkindConverter(intro, &kind) == NPY_SUCCEED && kind == NPY_INTROSELECT) score += 1;\n"
-        "    Py_DECREF(intro);\n"
-        '    PyObject *intro_bytes = PyBytes_FromString("introselect");\n'
-        "    if (intro_bytes == NULL) return NULL;\n"
-        "    kind = (NPY_SELECTKIND)-99;\n"
-        "    if (PyArray_SelectkindConverter(intro_bytes, &kind) == NPY_SUCCEED && kind == NPY_INTROSELECT) score += 10;\n"
-        "    Py_DECREF(intro_bytes);\n"
-        '    PyObject *bad_case = PyUnicode_FromString("Introselect");\n'
-        "    if (bad_case == NULL) return NULL;\n"
-        "    if (PyArray_SelectkindConverter(bad_case, &kind) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100; }\n"
-        "    Py_DECREF(bad_case);\n"
-        '    PyObject *bad_value = PyUnicode_FromString("intro");\n'
-        "    if (bad_value == NULL) return NULL;\n"
-        "    if (PyArray_SelectkindConverter(bad_value, &kind) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(bad_value);\n"
-        "    PyObject *bad_type = PyLong_FromLong(1);\n"
-        "    if (bad_type == NULL) return NULL;\n"
-        "    if (PyArray_SelectkindConverter(bad_type, &kind) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    Py_DECREF(bad_type);\n"
-        "    if (PyArray_SelectkindConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_order_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    NPY_ORDER order = NPY_KEEPORDER;\n"
-        "    if (PyArray_OrderConverter(Py_None, &order) == NPY_SUCCEED && order == NPY_KEEPORDER) score += 1;\n"
-        '    PyObject *c_order = PyUnicode_FromString("C");\n'
-        "    if (c_order == NULL) return NULL;\n"
-        "    order = (NPY_ORDER)-99;\n"
-        "    if (PyArray_OrderConverter(c_order, &order) == NPY_SUCCEED && order == NPY_CORDER) score += 10;\n"
-        "    Py_DECREF(c_order);\n"
-        '    PyObject *f_order = PyBytes_FromString("f");\n'
-        "    if (f_order == NULL) return NULL;\n"
-        "    order = (NPY_ORDER)-99;\n"
-        "    if (PyArray_OrderConverter(f_order, &order) == NPY_SUCCEED && order == NPY_FORTRANORDER) score += 100;\n"
-        "    Py_DECREF(f_order);\n"
-        '    PyObject *a_order = PyUnicode_FromString("A");\n'
-        "    if (a_order == NULL) return NULL;\n"
-        "    order = (NPY_ORDER)-99;\n"
-        "    if (PyArray_OrderConverter(a_order, &order) == NPY_SUCCEED && order == NPY_ANYORDER) score += 1000;\n"
-        "    Py_DECREF(a_order);\n"
-        '    PyObject *k_order = PyBytes_FromString("k");\n'
-        "    if (k_order == NULL) return NULL;\n"
-        "    order = (NPY_ORDER)-99;\n"
-        "    if (PyArray_OrderConverter(k_order, &order) == NPY_SUCCEED && order == NPY_KEEPORDER) score += 10000;\n"
-        "    Py_DECREF(k_order);\n"
-        '    PyObject *bad_len = PyUnicode_FromString("CF");\n'
-        "    if (bad_len == NULL) return NULL;\n"
-        "    if (PyArray_OrderConverter(bad_len, &order) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    Py_DECREF(bad_len);\n"
-        '    PyObject *bad_value = PyUnicode_FromString("Z");\n'
-        "    if (bad_value == NULL) return NULL;\n"
-        "    if (PyArray_OrderConverter(bad_value, &order) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000000; }\n"
-        "    Py_DECREF(bad_value);\n"
-        "    PyObject *bad_type = PyLong_FromLong(1);\n"
-        "    if (bad_type == NULL) return NULL;\n"
-        "    if (PyArray_OrderConverter(bad_type, &order) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000000; }\n"
-        "    Py_DECREF(bad_type);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_bool_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_bool value = 0;\n"
-        "    if (PyArray_BoolConverter(Py_True, &value) == NPY_SUCCEED && value == 1) score += 1;\n"
-        "    value = 1;\n"
-        "    if (PyArray_BoolConverter(Py_False, &value) == NPY_SUCCEED && value == 0) score += 10;\n"
-        "    value = 1;\n"
-        "    if (PyArray_BoolConverter(Py_None, &value) == NPY_SUCCEED && value == 0) score += 100;\n"
-        "    PyObject *empty = PyTuple_New(0);\n"
-        "    if (empty == NULL) return NULL;\n"
-        "    value = 1;\n"
-        "    if (PyArray_BoolConverter(empty, &value) == NPY_SUCCEED && value == 0) score += 1000;\n"
-        "    Py_DECREF(empty);\n"
-        "    PyObject *full = PyTuple_New(1);\n"
-        "    if (full == NULL) return NULL;\n"
-        "    if (PyTuple_SetItem(full, 0, PyLong_FromLong(7)) != 0) { Py_DECREF(full); return NULL; }\n"
-        "    value = 0;\n"
-        "    if (PyArray_BoolConverter(full, &value) == NPY_SUCCEED && value == 1) score += 10000;\n"
-        "    Py_DECREF(full);\n"
-        "    if (PyArray_BoolConverter(Py_True, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_optional_bool_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    int value = 7;\n"
-        "    if (PyArray_OptionalBoolConverter(Py_None, &value) == NPY_SUCCEED && value == 7) score += 1;\n"
-        "    value = 0;\n"
-        "    if (PyArray_OptionalBoolConverter(Py_True, &value) == NPY_SUCCEED && value == 1) score += 10;\n"
-        "    value = 1;\n"
-        "    if (PyArray_OptionalBoolConverter(Py_False, &value) == NPY_SUCCEED && value == 0) score += 100;\n"
-        "    PyObject *empty = PyTuple_New(0);\n"
-        "    if (empty == NULL) return NULL;\n"
-        "    value = 1;\n"
-        "    if (PyArray_OptionalBoolConverter(empty, &value) == NPY_SUCCEED && value == 0) score += 1000;\n"
-        "    Py_DECREF(empty);\n"
-        "    PyObject *full = PyTuple_New(1);\n"
-        "    if (full == NULL) return NULL;\n"
-        "    PyObject *item = PyLong_FromLong(1);\n"
-        "    if (item == NULL) { Py_DECREF(full); return NULL; }\n"
-        "    PyTuple_SET_ITEM(full, 0, item);\n"
-        "    value = 0;\n"
-        "    if (PyArray_OptionalBoolConverter(full, &value) == NPY_SUCCEED && value == 1) score += 10000;\n"
-        "    Py_DECREF(full);\n"
-        "    if (PyArray_OptionalBoolConverter(Py_True, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 100000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_axis_converter_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    int axis = 99;\n"
-        "    if (PyArray_AxisConverter(Py_None, &axis) == NPY_SUCCEED && axis == NPY_RAVEL_AXIS) score += 1;\n"
-        "    PyObject *two = PyLong_FromLong(2);\n"
-        "    if (two == NULL) return NULL;\n"
-        "    axis = 99;\n"
-        "    if (PyArray_AxisConverter(two, &axis) == NPY_SUCCEED && axis == 2) score += 10;\n"
-        "    Py_DECREF(two);\n"
-        "    PyObject *neg = PyLong_FromLong(-1);\n"
-        "    if (neg == NULL) return NULL;\n"
-        "    axis = 99;\n"
-        "    if (PyArray_AxisConverter(neg, &axis) == NPY_SUCCEED && axis == -1) score += 100;\n"
-        "    Py_DECREF(neg);\n"
-        '    PyObject *bad = PyUnicode_FromString("axis");\n'
-        "    if (bad == NULL) return NULL;\n"
-        "    if (PyArray_AxisConverter(bad, &axis) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 1000; }\n"
-        "    Py_DECREF(bad);\n"
-        "    if (PyArray_AxisConverter(Py_None, NULL) != NPY_SUCCEED && PyErr_Occurred() != NULL) { PyErr_Clear(); score += 10000; }\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_element_strides_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[2] = {2, 3};\n"
-        "    PyObject *arr = PyArray_SimpleNew(2, dims, NPY_LONG);\n"
-        "    if (arr == NULL) return NULL;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_ElementStrides(arr)) score += 1;\n"
-        "    npy_intp *strides = PyArray_STRIDES((PyArrayObject *)arr);\n"
-        "    strides[0] = (npy_intp)PyArray_ITEMSIZE((PyArrayObject *)arr) + 1;\n"
-        "    if (!PyArray_ElementStrides(arr)) score += 10;\n"
-        "    if (!PyArray_ElementStrides(Py_None)) score += 100;\n"
-        "    Py_DECREF(arr);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_valid_type_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    if (PyArray_ValidType(NPY_INT)) score += 1;\n"
-        "    if (PyArray_ValidType(NPY_DOUBLE)) score += 10;\n"
-        "    if (!PyArray_ValidType(9999) && PyErr_Occurred() == NULL) score += 100;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_item_refcount_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyArray_Descr *obj_descr = PyArray_DescrFromType(NPY_OBJECT);\n"
-        "    PyArray_Descr *int_descr = PyArray_DescrFromType(NPY_INT);\n"
-        '    PyObject *value = PyUnicode_FromString("held");\n'
-        "    if (obj_descr == NULL || int_descr == NULL || value == NULL) return NULL;\n"
-        "    Py_ssize_t before = Py_REFCNT(value);\n"
-        "    PyObject *slot = value;\n"
-        "    long score = 0;\n"
-        "    PyArray_Item_INCREF((char *)&slot, obj_descr);\n"
-        "    if (Py_REFCNT(value) == before + 1) score += 1;\n"
-        "    Py_DECREF(value);\n"
-        "    const char *held = PyUnicode_AsUTF8(slot);\n"
-        '    if (held != NULL && strcmp(held, "held") == 0) score += 10;\n'
-        "    PyArray_Item_XDECREF((char *)&slot, obj_descr);\n"
-        "    slot = NULL;\n"
-        "    PyArray_Item_INCREF((char *)&slot, obj_descr);\n"
-        "    PyArray_Item_XDECREF((char *)&slot, obj_descr);\n"
-        "    if (PyErr_Occurred() == NULL) score += 100;\n"
-        "    int raw = 7;\n"
-        "    PyArray_Item_INCREF((char *)&raw, int_descr);\n"
-        "    PyArray_Item_XDECREF((char *)&raw, int_descr);\n"
-        "    if (raw == 7 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_array_refcount_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *arr_obj = PyArray_SimpleNew(1, dims, NPY_OBJECT);\n"
-        "    PyObject *int_arr = PyArray_SimpleNew(1, dims, NPY_INT);\n"
-        '    PyObject *left = PyUnicode_FromString("array-inc-left");\n'
-        '    PyObject *right = PyUnicode_FromString("array-inc-right");\n'
-        "    if (arr_obj == NULL || int_arr == NULL || left == NULL || right == NULL) return NULL;\n"
-        "    PyObject **items = (PyObject **)PyArray_DATA((PyArrayObject *)arr_obj);\n"
-        "    if (items == NULL) return NULL;\n"
-        "    items[0] = left;\n"
-        "    items[1] = right;\n"
-        "    Py_ssize_t left_before = Py_REFCNT(left);\n"
-        "    Py_ssize_t right_before = Py_REFCNT(right);\n"
-        "    long score = 0;\n"
-        "    if (PyArray_INCREF((PyArrayObject *)arr_obj) == 0 && Py_REFCNT(left) == left_before + 1 && Py_REFCNT(right) == right_before + 1) score += 1;\n"
-        "    Py_DECREF(left);\n"
-        "    Py_DECREF(right);\n"
-        "    const char *left_text = PyUnicode_AsUTF8(items[0]);\n"
-        "    const char *right_text = PyUnicode_AsUTF8(items[1]);\n"
-        '    if (left_text != NULL && right_text != NULL && strcmp(left_text, "array-inc-left") == 0 && strcmp(right_text, "array-inc-right") == 0) score += 10;\n'
-        "    if (PyArray_XDECREF((PyArrayObject *)arr_obj) == 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    items[0] = NULL;\n"
-        "    items[1] = NULL;\n"
-        "    if (PyArray_INCREF((PyArrayObject *)int_arr) == 0 && PyArray_XDECREF((PyArrayObject *)int_arr) == 0 && PyErr_Occurred() == NULL) score += 1000;\n"
-        "    Py_DECREF(int_arr);\n"
-        "    Py_DECREF(arr_obj);\n"
-        "    if (PyErr_Occurred() != NULL) return NULL;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_allocator_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    char *buf = (char *)PyArray_malloc(3);\n"
-        "    if (buf == NULL) return PyErr_NoMemory();\n"
-        "    buf[0] = 'a'; buf[1] = 'b'; buf[2] = '\\0';\n"
-        "    char *grown = (char *)PyArray_realloc(buf, 5);\n"
-        "    if (grown == NULL) {\n"
-        "        PyArray_free(buf);\n"
-        "        return PyErr_NoMemory();\n"
-        "    }\n"
-        "    buf = grown;\n"
-        "    buf[2] = 'c'; buf[3] = 'd'; buf[4] = '\\0';\n"
-        "    if (buf[0] == 'a' && buf[1] == 'b' && buf[3] == 'd') score += 1;\n"
-        "    PyArray_free(buf);\n"
-        "    npy_intp *dims = PyDimMem_NEW(2);\n"
-        "    if (dims == NULL) return PyErr_NoMemory();\n"
-        "    dims[0] = 3; dims[1] = 4;\n"
-        "    npy_intp *grown_dims = PyDimMem_RENEW(dims, 3);\n"
-        "    if (grown_dims == NULL) {\n"
-        "        PyDimMem_FREE(dims);\n"
-        "        return PyErr_NoMemory();\n"
-        "    }\n"
-        "    dims = grown_dims;\n"
-        "    dims[2] = 5;\n"
-        "    if (dims[0] == 3 && dims[1] == 4 && dims[2] == 5) score += 10;\n"
-        "    PyDimMem_FREE(dims);\n"
-        "    char *from_null = (char *)PyArray_realloc(NULL, 2);\n"
-        "    if (from_null == NULL) return PyErr_NoMemory();\n"
-        "    from_null[0] = 'z'; from_null[1] = '\\0';\n"
-        "    if (from_null[0] == 'z') score += 100;\n"
-        "    PyArray_free(from_null);\n"
-        "    PyArray_free(NULL);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_datamem_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    char *buf = (char *)PyDataMem_NEW(3);\n"
-        "    if (buf == NULL) return PyErr_NoMemory();\n"
-        "    buf[0] = 'x'; buf[1] = 'y'; buf[2] = '\\0';\n"
-        "    if (buf[0] == 'x' && buf[1] == 'y') score += 1;\n"
-        "    char *grown = (char *)PyDataMem_RENEW(buf, 5);\n"
-        "    if (grown == NULL) {\n"
-        "        PyDataMem_FREE(buf);\n"
-        "        return PyErr_NoMemory();\n"
-        "    }\n"
-        "    buf = grown;\n"
-        "    if (buf[0] == 'x' && buf[1] == 'y') score += 10;\n"
-        "    buf[3] = 'z';\n"
-        "    if (buf[3] == 'z') score += 100;\n"
-        "    PyDataMem_FREE(buf);\n"
-        "    PyDataMem_FREE(NULL);\n"
-        "    unsigned char *zeroed = (unsigned char *)PyDataMem_NEW_ZEROED(4, sizeof(unsigned char));\n"
-        "    if (zeroed == NULL) return PyErr_NoMemory();\n"
-        "    if (zeroed[0] == 0 && zeroed[1] == 0 && zeroed[2] == 0 && zeroed[3] == 0) score += 1000;\n"
-        "    PyDataMem_FREE(zeroed);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_datamem_user_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *handler = PyDataMem_GetHandler();\n"
-        "    if (handler != NULL) score += 1;\n"
-        "    char *buf = (char *)PyDataMem_UserNEW(3, handler);\n"
-        "    if (buf == NULL) return PyErr_NoMemory();\n"
-        "    buf[0] = 'u'; buf[1] = 'v'; buf[2] = '\\0';\n"
-        "    if (buf[0] == 'u' && buf[1] == 'v') score += 10;\n"
-        "    char *grown = (char *)PyDataMem_UserRENEW(buf, 5, handler);\n"
-        "    if (grown == NULL) {\n"
-        "        PyDataMem_UserFREE(buf, 3, handler);\n"
-        "        return PyErr_NoMemory();\n"
-        "    }\n"
-        "    buf = grown;\n"
-        "    if (buf[0] == 'u' && buf[1] == 'v') score += 100;\n"
-        "    buf[3] = 'w';\n"
-        "    if (buf[3] == 'w') score += 1000;\n"
-        "    PyDataMem_UserFREE(buf, 5, handler);\n"
-        "    PyDataMem_UserFREE(NULL, 0, handler);\n"
-        "    unsigned char *zeroed = (unsigned char *)PyDataMem_UserNEW_ZEROED(4, sizeof(unsigned char), handler);\n"
-        "    if (zeroed == NULL) return PyErr_NoMemory();\n"
-        "    if (zeroed[0] == 0 && zeroed[1] == 0 && zeroed[2] == 0 && zeroed[3] == 0) score += 10000;\n"
-        "    PyDataMem_UserFREE(zeroed, 4, handler);\n"
-        "    Py_XDECREF(handler);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_array_free_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims2[2] = {2, 2};\n"
-        "    PyObject *arr2 = PyArray_SimpleNew(2, dims2, NPY_LONG);\n"
-        "    char **ptr2 = (char **)PyArray_malloc(2 * sizeof(char *));\n"
-        "    if (arr2 == NULL || ptr2 == NULL) { Py_XDECREF(arr2); PyArray_free(ptr2); return PyErr_NoMemory(); }\n"
-        "    if (PyArray_Free(arr2, ptr2) == 0 && PyErr_Occurred() == NULL) score += 1;\n"
-        "    npy_intp dims1[1] = {1};\n"
-        "    PyObject *arr1 = PyArray_SimpleNew(1, dims1, NPY_LONG);\n"
-        "    if (arr1 == NULL) return NULL;\n"
-        "    if (PyArray_Free(arr1, NULL) == 0 && PyErr_Occurred() == NULL) score += 10;\n"
-        "    PyObject *arr0 = PyArray_SimpleNew(0, NULL, NPY_LONG);\n"
-        "    if (arr0 == NULL) return NULL;\n"
-        "    if (PyArray_Free(arr0, NULL) != 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    Py_DECREF(arr0);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_as_carray_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *seq1 = PyTuple_New(3);\n"
-        "    if (seq1 == NULL) return NULL;\n"
-        "    PyTuple_SetItem(seq1, 0, PyLong_FromLong(4));\n"
-        "    PyTuple_SetItem(seq1, 1, PyLong_FromLong(5));\n"
-        "    PyTuple_SetItem(seq1, 2, PyLong_FromLong(6));\n"
-        "    void *ptr1 = NULL;\n"
-        "    npy_intp out_dims1[1] = {-1};\n"
-        "    PyArray_Descr *descr1 = PyArray_DescrFromType(NPY_LONG);\n"
-        "    if (descr1 == NULL) { Py_DECREF(seq1); return NULL; }\n"
-        "    if (PyArray_AsCArray(&seq1, &ptr1, out_dims1, 1, descr1) == 0) {\n"
-        "        long *data1 = (long *)ptr1;\n"
-        "        if (out_dims1[0] == 3 && data1 != NULL && data1[0] == 4 && data1[2] == 6) score += 1;\n"
-        "        PyArray_Free(seq1, ptr1);\n"
-        "    } else {\n"
-        "        Py_DECREF(seq1);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    npy_intp dims2[2] = {2, 2};\n"
-        "    PyObject *arr2 = PyArray_SimpleNew(2, dims2, NPY_LONG);\n"
-        "    if (arr2 == NULL) return NULL;\n"
-        "    long *data2 = (long *)PyArray_DATA((PyArrayObject *)arr2);\n"
-        "    data2[0] = 10; data2[1] = 11; data2[2] = 12; data2[3] = 13;\n"
-        "    PyObject *op2 = arr2;\n"
-        "    void *ptr2 = NULL;\n"
-        "    npy_intp out_dims2[2] = {-1, -1};\n"
-        "    PyArray_Descr *descr2 = PyArray_DescrFromType(NPY_LONG);\n"
-        "    if (descr2 == NULL) { Py_DECREF(arr2); return NULL; }\n"
-        "    if (PyArray_AsCArray(&op2, &ptr2, out_dims2, 2, descr2) == 0) {\n"
-        "        char **rows = (char **)ptr2;\n"
-        "        if (out_dims2[0] == 2 && out_dims2[1] == 2 && rows != NULL\n"
-        "            && ((long *)rows[0])[0] == 10 && ((long *)rows[1])[1] == 13) score += 10;\n"
-        "        PyArray_Free(op2, ptr2);\n"
-        "        Py_DECREF(arr2);\n"
-        "    } else {\n"
-        "        Py_DECREF(arr2);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    PyObject *bad = PyTuple_New(0);\n"
-        "    if (bad == NULL) return NULL;\n"
-        "    void *bad_ptr = NULL;\n"
-        "    npy_intp bad_dims[1] = {-1};\n"
-        "    PyArray_Descr *bad_descr = PyArray_DescrFromType(NPY_LONG);\n"
-        "    if (bad_descr == NULL) { Py_DECREF(bad); return NULL; }\n"
-        "    if (PyArray_AsCArray(&bad, &bad_ptr, bad_dims, 0, bad_descr) != 0 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 100;\n"
-        "    }\n"
-        "    Py_DECREF(bad);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_fail_writeable_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {2};\n"
-        "    PyObject *obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (obj == NULL) return NULL;\n"
-        "    PyArrayObject *arr = (PyArrayObject *)obj;\n"
-        '    if (PyArray_FailUnlessWriteable(arr, "write target") == 0 && PyErr_Occurred() == NULL) score += 1;\n'
-        "    PyArray_CLEARFLAGS(arr, NPY_ARRAY_WRITEABLE);\n"
-        '    if (PyArray_FailUnlessWriteable(arr, "write target") != 0 && PyErr_Occurred() != NULL) {\n'
-        "        PyErr_Clear();\n"
-        "        score += 10;\n"
-        "    }\n"
-        "    PyArray_ENABLEFLAGS(arr, NPY_ARRAY_WRITEABLE);\n"
-        "    if (PyArray_FailUnlessWriteable(arr, NULL) == 0 && PyErr_Occurred() == NULL) score += 100;\n"
-        "    Py_DECREF(obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_writeback_if_copy_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *base_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (base_obj == NULL) return NULL;\n"
-        "    long *base_data = (long *)PyArray_DATA((PyArrayObject *)base_obj);\n"
-        "    base_data[0] = 1;\n"
-        "    base_data[1] = 2;\n"
-        "    base_data[2] = 3;\n"
-        "    PyObject *copy_obj = PyArray_NewCopy((PyArrayObject *)base_obj, NPY_CORDER);\n"
-        "    if (copy_obj == NULL) { Py_DECREF(base_obj); return NULL; }\n"
-        "    Py_INCREF(base_obj);\n"
-        "    if (PyArray_SetWritebackIfCopyBase((PyArrayObject *)copy_obj, (PyArrayObject *)base_obj) == 0) score += 1;\n"
-        "    if (PyArray_BASE((PyArrayObject *)copy_obj) == base_obj) score += 10;\n"
-        "    if (PyArray_CHKFLAGS((PyArrayObject *)copy_obj, NPY_ARRAY_WRITEBACKIFCOPY)) score += 100;\n"
-        "    if (!PyArray_ISWRITEABLE((PyArrayObject *)base_obj)) score += 1000;\n"
-        "    ((long *)PyArray_DATA((PyArrayObject *)copy_obj))[1] = 42;\n"
-        "    if (PyArray_ResolveWritebackIfCopy((PyArrayObject *)copy_obj) == 1 && base_data[1] == 42 &&\n"
-        "        PyArray_ISWRITEABLE((PyArrayObject *)base_obj) && PyArray_BASE((PyArrayObject *)copy_obj) == NULL &&\n"
-        "        !PyArray_CHKFLAGS((PyArrayObject *)copy_obj, NPY_ARRAY_WRITEBACKIFCOPY)) score += 10000;\n"
-        "    if (PyArray_ResolveWritebackIfCopy((PyArrayObject *)copy_obj) == 0) score += 100000;\n"
-        "    if (PyArray_SetWritebackIfCopyBase((PyArrayObject *)copy_obj, NULL) != 0 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 1000000;\n"
-        "    }\n"
-        "    Py_INCREF(base_obj);\n"
-        "    if (PyArray_SetBaseObject((PyArrayObject *)copy_obj, base_obj) == 0) {\n"
-        "        Py_INCREF(base_obj);\n"
-        "        if (PyArray_SetWritebackIfCopyBase((PyArrayObject *)copy_obj, (PyArrayObject *)base_obj) != 0 && PyErr_Occurred() != NULL) {\n"
-        "            PyErr_Clear();\n"
-        "            score += 10000000;\n"
-        "        }\n"
-        "    }\n"
-        "    if (PyArray_SetUpdateIfCopyBase((PyArrayObject *)copy_obj, (PyArrayObject *)base_obj) != 0 && PyErr_Occurred() != NULL) {\n"
-        "        PyErr_Clear();\n"
-        "        score += 100000000;\n"
-        "    }\n"
-        "    Py_DECREF(copy_obj);\n"
-        "    Py_DECREF(base_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *pccnpcons_discard_writeback_if_copy_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    npy_intp dims[1] = {3};\n"
-        "    PyObject *base_obj = PyArray_SimpleNew(1, dims, NPY_LONG);\n"
-        "    if (base_obj == NULL) return NULL;\n"
-        "    long *base_data = (long *)PyArray_DATA((PyArrayObject *)base_obj);\n"
-        "    base_data[0] = 1;\n"
-        "    base_data[1] = 2;\n"
-        "    base_data[2] = 3;\n"
-        "    PyObject *copy_obj = PyArray_NewCopy((PyArrayObject *)base_obj, NPY_CORDER);\n"
-        "    if (copy_obj == NULL) { Py_DECREF(base_obj); return NULL; }\n"
-        "    Py_INCREF(base_obj);\n"
-        "    if (PyArray_SetWritebackIfCopyBase((PyArrayObject *)copy_obj, (PyArrayObject *)base_obj) == 0) score += 1;\n"
-        "    ((long *)PyArray_DATA((PyArrayObject *)copy_obj))[1] = 99;\n"
-        "    PyArray_DiscardWritebackIfCopy((PyArrayObject *)copy_obj);\n"
-        "    if (base_data[1] == 2) score += 10;\n"
-        "    if (PyArray_ISWRITEABLE((PyArrayObject *)base_obj)) score += 100;\n"
-        "    if (PyArray_BASE((PyArrayObject *)copy_obj) == NULL) score += 1000;\n"
-        "    if (!PyArray_CHKFLAGS((PyArrayObject *)copy_obj, NPY_ARRAY_WRITEBACKIFCOPY)) score += 10000;\n"
-        "    PyArray_DiscardWritebackIfCopy((PyArrayObject *)copy_obj);\n"
-        "    if (base_data[1] == 2 && PyArray_ISWRITEABLE((PyArrayObject *)base_obj) &&\n"
-        "        PyArray_BASE((PyArrayObject *)copy_obj) == NULL &&\n"
-        "        !PyArray_CHKFLAGS((PyArrayObject *)copy_obj, NPY_ARRAY_WRITEBACKIFCOPY)) score += 100000;\n"
-        "    PyArray_DiscardWritebackIfCopy((PyArrayObject *)base_obj);\n"
-        "    if (PyErr_Occurred() == NULL && base_data[1] == 2) score += 1000000;\n"
-        "    PyArray_DiscardWritebackIfCopy(NULL);\n"
-        "    if (PyErr_Occurred() == NULL) score += 10000000;\n"
-        "    Py_DECREF(copy_obj);\n"
-        "    Py_DECREF(base_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyMethodDef ConsumerMethods[] = {\n"
-        '    {"table_shape_score", pccnpcons_table_shape_score, METH_VARARGS, "import pcc NumPy C API stub capsules"},\n'
-        '    {"type_object_score", pccnpcons_type_object_score, METH_VARARGS, "minimal pcc NumPy C API type-object tokens"},\n'
-        '    {"type_object_from_type_score", pccnpcons_type_object_from_type_score, METH_VARARGS, "minimal pcc NumPy scalar type-object lookup"},\n'
-        '    {"unsupported_score", pccnpcons_unsupported_score, METH_VARARGS, "unsupported stubs fail visibly"},\n'
-        '    {"ufunc_registration_score", pccnpcons_ufunc_registration_score, METH_VARARGS, "minimal pcc NumPy ufunc registration"},\n'
-        '    {"inferred_dtype_score", pccnpcons_inferred_dtype_score, METH_VARARGS, "minimal pcc NumPy descriptor-less FromAny inference"},\n'
-        '    {"descr_score", pccnpcons_descr_score, METH_VARARGS, "minimal pcc NumPy descriptor metadata"},\n'
-        '    {"fromany_score", pccnpcons_fromany_score, METH_VARARGS, "minimal pcc NumPy FromAny coercion"},\n'
-        '    {"array_metadata_score", pccnpcons_array_metadata_score, METH_VARARGS, "minimal pcc NumPy array metadata"},\n'
-        '    {"pointer_metadata_score", pccnpcons_pointer_metadata_score, METH_VARARGS, "minimal pcc NumPy pointer metadata"},\n'
-        '    {"dtype_field_score", pccnpcons_dtype_field_score, METH_VARARGS, "minimal pcc NumPy dtype field macros"},\n'
-        '    {"dtype_classification_score", pccnpcons_dtype_classification_score, METH_VARARGS, "minimal pcc NumPy dtype classification macros"},\n'
-        '    {"scalar_kind_score", pccnpcons_scalar_kind_score, METH_VARARGS, "minimal pcc NumPy scalar kind helper"},\n'
-        '    {"check_any_scalar_exact_score", pccnpcons_check_any_scalar_exact_score, METH_VARARGS, "minimal pcc NumPy exact scalar checker"},\n'
-        '    {"can_coerce_scalar_score", pccnpcons_can_coerce_scalar_score, METH_VARARGS, "minimal pcc NumPy scalar coercion helper"},\n'
-        '    {"can_cast_scalar_score", pccnpcons_can_cast_scalar_score, METH_VARARGS, "minimal pcc NumPy scalar type cast query helper"},\n'
-        '    {"convert_common_type_score", pccnpcons_convert_common_type_score, METH_VARARGS, "minimal pcc NumPy common dtype conversion helper"},\n'
-        '    {"state_byteorder_score", pccnpcons_state_byteorder_score, METH_VARARGS, "minimal pcc NumPy state and byteorder macros"},\n'
-        '    {"from_macro_score", pccnpcons_from_macro_score, METH_VARARGS, "minimal pcc NumPy FromAny convenience macros"},\n'
-        '    {"fill_byteorder_score", pccnpcons_fill_byteorder_score, METH_VARARGS, "minimal pcc NumPy fill and byteorder macros"},\n'
-        '    {"shape_compare_score", pccnpcons_shape_compare_score, METH_VARARGS, "minimal pcc NumPy shape comparison helpers"},\n'
-        '    {"empty_zeros_score", pccnpcons_empty_zeros_score, METH_VARARGS, "minimal pcc NumPy C-order allocation helpers"},\n'
-        '    {"equiv_types_score", pccnpcons_equiv_types_score, METH_VARARGS, "minimal pcc NumPy dtype equivalence helpers"},\n'
-        '    {"new_from_descr_score", pccnpcons_new_from_descr_score, METH_VARARGS, "minimal pcc NumPy descriptor allocation helpers"},\n'
-        '    {"new_score", pccnpcons_new_score, METH_VARARGS, "minimal pcc NumPy generic array constructor helper"},\n'
-        '    {"array_check_score", pccnpcons_array_check_score, METH_VARARGS, "minimal pcc NumPy array check helpers"},\n'
-        '    {"size_itemsize_score", pccnpcons_size_itemsize_score, METH_VARARGS, "minimal pcc NumPy size and itemsize helpers"},\n'
-        '    {"array_size_score", pccnpcons_array_size_score, METH_VARARGS, "minimal pcc NumPy object-safe array size helper"},\n'
-        '    {"accessor_score", pccnpcons_accessor_score, METH_VARARGS, "minimal pcc NumPy accessor helpers"},\n'
-        '    {"core_provider_score", pccnpcons_core_provider_score, METH_VARARGS, "minimal pcc NumPy core provider helpers"},\n'
-        '    {"base_object_score", pccnpcons_base_object_score, METH_VARARGS, "minimal pcc NumPy base-object ownership helpers"},\n'
-        '    {"return_score", pccnpcons_return_score, METH_VARARGS, "minimal pcc NumPy array return helper"},\n'
-        '    {"flags_mutation_score", pccnpcons_flags_mutation_score, METH_VARARGS, "minimal pcc NumPy flag mutation helpers"},\n'
-        '    {"copy_into_score", pccnpcons_copy_into_score, METH_VARARGS, "minimal pcc NumPy copy helpers"},\n'
-        '    {"to_scalar_score", pccnpcons_to_scalar_score, METH_VARARGS, "minimal pcc NumPy scalar extraction helper"},\n'
-        '    {"copy_score", pccnpcons_copy_score, METH_VARARGS, "minimal pcc NumPy array copy helper"},\n'
-        '    {"new_copy_score", pccnpcons_new_copy_score, METH_VARARGS, "minimal pcc NumPy ordered array copy helper"},\n'
-        '    {"copy_object_score", pccnpcons_copy_object_score, METH_VARARGS, "minimal pcc NumPy object-to-array assignment helper"},\n'
-        '    {"resize_score", pccnpcons_resize_score, METH_VARARGS, "minimal pcc NumPy resize helper"},\n'
-        '    {"new_like_score", pccnpcons_new_like_score, METH_VARARGS, "minimal pcc NumPy new-like-array helper"},\n'
-        '    {"view_score", pccnpcons_view_score, METH_VARARGS, "minimal pcc NumPy same-dtype view helper"},\n'
-        '    {"squeeze_score", pccnpcons_squeeze_score, METH_VARARGS, "minimal pcc NumPy squeeze view helper"},\n'
-        '    {"transpose_score", pccnpcons_transpose_score, METH_VARARGS, "minimal pcc NumPy transpose view helper"},\n'
-        '    {"swap_axes_score", pccnpcons_swap_axes_score, METH_VARARGS, "minimal pcc NumPy swap-axes view helper"},\n'
-        '    {"ravel_score", pccnpcons_ravel_score, METH_VARARGS, "minimal pcc NumPy ravel view helper"},\n'
-        '    {"flatten_score", pccnpcons_flatten_score, METH_VARARGS, "minimal pcc NumPy flatten copy helper"},\n'
-        '    {"take_from_score", pccnpcons_take_from_score, METH_VARARGS, "minimal pcc NumPy take-from copy helper"},\n'
-        '    {"put_to_score", pccnpcons_put_to_score, METH_VARARGS, "minimal pcc NumPy indexed put helper"},\n'
-        '    {"put_mask_score", pccnpcons_put_mask_score, METH_VARARGS, "minimal pcc NumPy masked put helper"},\n'
-        '    {"repeat_score", pccnpcons_repeat_score, METH_VARARGS, "minimal pcc NumPy repeat helper"},\n'
-        '    {"choose_score", pccnpcons_choose_score, METH_VARARGS, "minimal pcc NumPy choose helper"},\n'
-        '    {"concatenate_score", pccnpcons_concatenate_score, METH_VARARGS, "minimal pcc NumPy concatenate helper"},\n'
-        '    {"arange_score", pccnpcons_arange_score, METH_VARARGS, "minimal pcc NumPy arange helper"},\n'
-        '    {"arange_obj_score", pccnpcons_arange_obj_score, METH_VARARGS, "minimal pcc NumPy object-scalar arange helper"},\n'
-        '    {"inner_product_score", pccnpcons_inner_product_score, METH_VARARGS, "minimal pcc NumPy inner-product helper"},\n'
-        '    {"matrix_product_score", pccnpcons_matrix_product_score, METH_VARARGS, "minimal pcc NumPy matrix-product helper"},\n'
-        '    {"matrix_product2_score", pccnpcons_matrix_product2_score, METH_VARARGS, "minimal pcc NumPy matrix-product2 helper"},\n'
-        '    {"einstein_sum_score", pccnpcons_einstein_sum_score, METH_VARARGS, "minimal pcc NumPy Einstein-sum helper"},\n'
-        '    {"correlate_score", pccnpcons_correlate_score, METH_VARARGS, "minimal pcc NumPy correlate helper"},\n'
-        '    {"correlate2_score", pccnpcons_correlate2_score, METH_VARARGS, "minimal pcc NumPy correlate2 helper"},\n'
-        '    {"lexsort_score", pccnpcons_lexsort_score, METH_VARARGS, "minimal pcc NumPy lexsort helper"},\n'
-        '    {"sort_score", pccnpcons_sort_score, METH_VARARGS, "minimal pcc NumPy sort helper"},\n'
-        '    {"argsort_score", pccnpcons_argsort_score, METH_VARARGS, "minimal pcc NumPy argsort helper"},\n'
-        '    {"partition_score", pccnpcons_partition_score, METH_VARARGS, "minimal pcc NumPy partition helper"},\n'
-        '    {"searchsorted_score", pccnpcons_searchsorted_score, METH_VARARGS, "minimal pcc NumPy searchsorted helper"},\n'
-        '    {"nonzero_score", pccnpcons_nonzero_score, METH_VARARGS, "minimal pcc NumPy nonzero helper"},\n'
-        '    {"count_nonzero_score", pccnpcons_count_nonzero_score, METH_VARARGS, "minimal pcc NumPy count-nonzero helper"},\n'
-        '    {"min_scalar_type_score", pccnpcons_min_scalar_type_score, METH_VARARGS, "minimal pcc NumPy min-scalar-type helper"},\n'
-        '    {"sorted_stride_perm_score", pccnpcons_sorted_stride_perm_score, METH_VARARGS, "minimal pcc NumPy sorted-stride-permutation helper"},\n'
-        '    {"remove_axes_in_place_score", pccnpcons_remove_axes_in_place_score, METH_VARARGS, "minimal pcc NumPy in-place axis-removal helper"},\n'
-        '    {"debug_print_score", pccnpcons_debug_print_score, METH_VARARGS, "minimal pcc NumPy debug printer helper"},\n'
-        '    {"where_score", pccnpcons_where_score, METH_VARARGS, "minimal pcc NumPy where helper"},\n'
-        '    {"compress_score", pccnpcons_compress_score, METH_VARARGS, "minimal pcc NumPy compress helper"},\n'
-        '    {"diagonal_score", pccnpcons_diagonal_score, METH_VARARGS, "minimal pcc NumPy diagonal helper"},\n'
-        '    {"trace_score", pccnpcons_trace_score, METH_VARARGS, "minimal pcc NumPy trace helper"},\n'
-        '    {"clip_score", pccnpcons_clip_score, METH_VARARGS, "minimal pcc NumPy clip helper"},\n'
-        '    {"conjugate_score", pccnpcons_conjugate_score, METH_VARARGS, "minimal pcc NumPy conjugate helper"},\n'
-        '    {"std_score", pccnpcons_std_score, METH_VARARGS, "minimal pcc NumPy standard-deviation helper"},\n'
-        '    {"round_score", pccnpcons_round_score, METH_VARARGS, "minimal pcc NumPy round helper"},\n'
-        '    {"sum_score", pccnpcons_sum_score, METH_VARARGS, "minimal pcc NumPy sum helper"},\n'
-        '    {"cumsum_score", pccnpcons_cumsum_score, METH_VARARGS, "minimal pcc NumPy cumulative-sum helper"},\n'
-        '    {"prod_score", pccnpcons_prod_score, METH_VARARGS, "minimal pcc NumPy product helper"},\n'
-        '    {"cumprod_score", pccnpcons_cumprod_score, METH_VARARGS, "minimal pcc NumPy cumulative-product helper"},\n'
-        '    {"max_score", pccnpcons_max_score, METH_VARARGS, "minimal pcc NumPy max helper"},\n'
-        '    {"min_score", pccnpcons_min_score, METH_VARARGS, "minimal pcc NumPy min helper"},\n'
-        '    {"ptp_score", pccnpcons_ptp_score, METH_VARARGS, "minimal pcc NumPy peak-to-peak helper"},\n'
-        '    {"mean_score", pccnpcons_mean_score, METH_VARARGS, "minimal pcc NumPy mean helper"},\n'
-        '    {"any_score", pccnpcons_any_score, METH_VARARGS, "minimal pcc NumPy any helper"},\n'
-        '    {"all_score", pccnpcons_all_score, METH_VARARGS, "minimal pcc NumPy all helper"},\n'
-        '    {"argmax_score", pccnpcons_argmax_score, METH_VARARGS, "minimal pcc NumPy argmax helper"},\n'
-        '    {"argmin_score", pccnpcons_argmin_score, METH_VARARGS, "minimal pcc NumPy argmin helper"},\n'
-        '    {"reshape_score", pccnpcons_reshape_score, METH_VARARGS, "minimal pcc NumPy reshape helper"},\n'
-        '    {"newshape_score", pccnpcons_newshape_score, METH_VARARGS, "minimal pcc NumPy newshape helper"},\n'
-        '    {"ensure_array_score", pccnpcons_ensure_array_score, METH_VARARGS, "minimal pcc NumPy ensure-array helpers"},\n'
-        '    {"descr_check_score", pccnpcons_descr_check_score, METH_VARARGS, "minimal pcc NumPy descriptor type check helper"},\n'
-        '    {"descr_new_from_type_score", pccnpcons_descr_new_from_type_score, METH_VARARGS, "minimal pcc NumPy descriptor copy helper"},\n'
-        '    {"descr_new_score", pccnpcons_descr_new_score, METH_VARARGS, "minimal pcc NumPy descriptor copy-from-descriptor helper"},\n'
-        '    {"descr_new_byteorder_score", pccnpcons_descr_new_byteorder_score, METH_VARARGS, "minimal pcc NumPy descriptor byteorder-copy helper"},\n'
-        '    {"can_cast_safely_score", pccnpcons_can_cast_safely_score, METH_VARARGS, "minimal pcc NumPy safe-cast query helper"},\n'
-        '    {"can_cast_to_score", pccnpcons_can_cast_to_score, METH_VARARGS, "minimal pcc NumPy descriptor safe-cast query helper"},\n'
-        '    {"can_cast_type_array_score", pccnpcons_can_cast_type_array_score, METH_VARARGS, "minimal pcc NumPy casting-policy query helpers"},\n'
-        '    {"casting_converter_score", pccnpcons_casting_converter_score, METH_VARARGS, "minimal pcc NumPy casting string converter helper"},\n'
-        '    {"zero_one_score", pccnpcons_zero_one_score, METH_VARARGS, "minimal pcc NumPy zero/one scalar-buffer helpers"},\n'
-        '    {"object_type_score", pccnpcons_object_type_score, METH_VARARGS, "minimal pcc NumPy object-to-dtype inference helper"},\n'
-        '    {"descr_from_object_score", pccnpcons_descr_from_object_score, METH_VARARGS, "minimal pcc NumPy object-to-descriptor inference helper"},\n'
-        '    {"descr_converter_score", pccnpcons_descr_converter_score, METH_VARARGS, "minimal pcc NumPy object-to-descriptor converter helpers"},\n'
-        '    {"descr_align_converter_score", pccnpcons_descr_align_converter_score, METH_VARARGS, "minimal pcc NumPy aligned descriptor converter helpers"},\n'
-        '    {"descr_from_scalar_score", pccnpcons_descr_from_scalar_score, METH_VARARGS, "minimal pcc NumPy scalar-to-descriptor helper"},\n'
-        '    {"descr_from_type_object_score", pccnpcons_descr_from_type_object_score, METH_VARARGS, "minimal pcc NumPy type-object-to-descriptor helper"},\n'
-        '    {"scalar_score", pccnpcons_scalar_score, METH_VARARGS, "minimal pcc NumPy raw item-to-scalar helper"},\n'
-        '    {"scalar_as_ctype_score", pccnpcons_scalar_as_ctype_score, METH_VARARGS, "minimal pcc NumPy scalar-to-C-buffer helper"},\n'
-        '    {"from_scalar_score", pccnpcons_from_scalar_score, METH_VARARGS, "minimal pcc NumPy scalar-to-0d-array helper"},\n'
-        '    {"cast_scalar_to_ctype_score", pccnpcons_cast_scalar_to_ctype_score, METH_VARARGS, "minimal pcc NumPy scalar-to-typed-C-buffer helper"},\n'
-        '    {"cast_scalar_direct_score", pccnpcons_cast_scalar_direct_score, METH_VARARGS, "minimal pcc NumPy direct scalar cast helper"},\n'
-        '    {"pack_score", pccnpcons_pack_score, METH_VARARGS, "minimal pcc NumPy scalar/0d-array-to-C-buffer pack helper"},\n'
-        '    {"from_array_score", pccnpcons_from_array_score, METH_VARARGS, "minimal pcc NumPy FromArray helper"},\n'
-        '    {"cast_to_type_score", pccnpcons_cast_to_type_score, METH_VARARGS, "minimal pcc NumPy array cast-to-type helper"},\n'
-        '    {"fill_with_scalar_score", pccnpcons_fill_with_scalar_score, METH_VARARGS, "minimal pcc NumPy fill-with-scalar helper"},\n'
-        '    {"to_list_score", pccnpcons_to_list_score, METH_VARARGS, "minimal pcc NumPy array to-list helper"},\n'
-        '    {"to_string_score", pccnpcons_to_string_score, METH_VARARGS, "minimal pcc NumPy array to-string helper"},\n'
-        '    {"byteswap_score", pccnpcons_byteswap_score, METH_VARARGS, "minimal pcc NumPy byteswap helper"},\n'
-        '    {"from_string_score", pccnpcons_from_string_score, METH_VARARGS, "minimal pcc NumPy from-string helper"},\n'
-        '    {"from_buffer_score", pccnpcons_from_buffer_score, METH_VARARGS, "minimal pcc NumPy from-buffer helper"},\n'
-        '    {"buffer_converter_score", pccnpcons_buffer_converter_score, METH_VARARGS, "minimal pcc NumPy buffer converter helper"},\n'
-        '    {"from_iter_score", pccnpcons_from_iter_score, METH_VARARGS, "minimal pcc NumPy from-iter helper"},\n'
-        '    {"converter_score", pccnpcons_converter_score, METH_VARARGS, "minimal pcc NumPy generic array converter helper"},\n'
-        '    {"pyint_converter_score", pccnpcons_pyint_converter_score, METH_VARARGS, "minimal pcc NumPy PyInt converters"},\n'
-        '    {"intp_from_sequence_score", pccnpcons_intp_from_sequence_score, METH_VARARGS, "minimal pcc NumPy intp-from-sequence helper"},\n'
-        '    {"intp_converter_score", pccnpcons_intp_converter_score, METH_VARARGS, "minimal pcc NumPy intp converter helper"},\n'
-        '    {"optional_intp_converter_score", pccnpcons_optional_intp_converter_score, METH_VARARGS, "minimal pcc NumPy optional intp converter helper"},\n'
-        '    {"promote_types_score", pccnpcons_promote_types_score, METH_VARARGS, "minimal pcc NumPy dtype promotion helper"},\n'
-        '    {"result_type_score", pccnpcons_result_type_score, METH_VARARGS, "minimal pcc NumPy result-type helper"},\n'
-        '    {"priority_score", pccnpcons_priority_score, METH_VARARGS, "minimal pcc NumPy array-priority helper"},\n'
-        '    {"check_strides_score", pccnpcons_check_strides_score, METH_VARARGS, "minimal pcc NumPy stride bounds helper"},\n'
-        '    {"broadcast_to_shape_score", pccnpcons_broadcast_to_shape_score, METH_VARARGS, "minimal pcc NumPy broadcast iterator helper"},\n'
-        '    {"broadcast_multi_score", pccnpcons_broadcast_multi_score, METH_VARARGS, "minimal pcc NumPy multi-iterator broadcast recompute helper"},\n'
-        '    {"multi_iter_from_objects_score", pccnpcons_multi_iter_from_objects_score, METH_VARARGS, "minimal pcc NumPy multi-iterator pointer-vector helper"},\n'
-        '    {"remove_smallest_score", pccnpcons_remove_smallest_score, METH_VARARGS, "minimal pcc NumPy multi-iterator remove-smallest helper"},\n'
-        '    {"multi_iter_score", pccnpcons_multi_iter_score, METH_VARARGS, "minimal pcc NumPy multi-iterator broadcast helper"},\n'
-        '    {"iter_all_but_axis_score", pccnpcons_iter_all_but_axis_score, METH_VARARGS, "minimal pcc NumPy all-but-axis iterator helper"},\n'
-        '    {"list_pointer_score", pccnpcons_list_pointer_score, METH_VARARGS, "minimal pcc NumPy list/pointer helpers"},\n'
-        '    {"overflow_multiply_score", pccnpcons_overflow_multiply_score, METH_VARARGS, "minimal pcc NumPy overflow multiply helper"},\n'
-        '    {"endianness_score", pccnpcons_endianness_score, METH_VARARGS, "minimal pcc NumPy endianness helper"},\n'
-        '    {"feature_version_score", pccnpcons_feature_version_score, METH_VARARGS, "minimal pcc NumPy feature-version helper"},\n'
-        '    {"version_score", pccnpcons_version_score, METH_VARARGS, "minimal pcc NumPy ABI/API version helpers"},\n'
-        '    {"check_axis_score", pccnpcons_check_axis_score, METH_VARARGS, "minimal pcc NumPy CheckAxis helper"},\n'
-        '    {"clipmode_converter_score", pccnpcons_clipmode_converter_score, METH_VARARGS, "minimal pcc NumPy clipmode converter helper"},\n'
-        '    {"clipmode_sequence_score", pccnpcons_clipmode_sequence_score, METH_VARARGS, "minimal pcc NumPy clipmode sequence helper"},\n'
-        '    {"output_converter_score", pccnpcons_output_converter_score, METH_VARARGS, "minimal pcc NumPy output converter helper"},\n'
-        '    {"searchside_converter_score", pccnpcons_searchside_converter_score, METH_VARARGS, "minimal pcc NumPy searchside converter helper"},\n'
-        '    {"byteorder_converter_score", pccnpcons_byteorder_converter_score, METH_VARARGS, "minimal pcc NumPy byteorder converter helper"},\n'
-        '    {"sortkind_converter_score", pccnpcons_sortkind_converter_score, METH_VARARGS, "minimal pcc NumPy sortkind converter helper"},\n'
-        '    {"selectkind_converter_score", pccnpcons_selectkind_converter_score, METH_VARARGS, "minimal pcc NumPy selectkind converter helper"},\n'
-        '    {"order_converter_score", pccnpcons_order_converter_score, METH_VARARGS, "minimal pcc NumPy order converter helper"},\n'
-        '    {"bool_converter_score", pccnpcons_bool_converter_score, METH_VARARGS, "minimal pcc NumPy bool converter helper"},\n'
-        '    {"optional_bool_converter_score", pccnpcons_optional_bool_converter_score, METH_VARARGS, "minimal pcc NumPy optional bool converter helper"},\n'
-        '    {"axis_converter_score", pccnpcons_axis_converter_score, METH_VARARGS, "minimal pcc NumPy axis converter helper"},\n'
-        '    {"element_strides_score", pccnpcons_element_strides_score, METH_VARARGS, "minimal pcc NumPy element-strides helper"},\n'
-        '    {"valid_type_score", pccnpcons_valid_type_score, METH_VARARGS, "minimal pcc NumPy dtype validity helper"},\n'
-        '    {"item_refcount_score", pccnpcons_item_refcount_score, METH_VARARGS, "minimal pcc NumPy object item refcount helpers"},\n'
-        '    {"array_refcount_score", pccnpcons_array_refcount_score, METH_VARARGS, "minimal pcc NumPy object array refcount helpers"},\n'
-        '    {"allocator_score", pccnpcons_allocator_score, METH_VARARGS, "minimal pcc NumPy allocator macros"},\n'
-        '    {"datamem_score", pccnpcons_datamem_score, METH_VARARGS, "minimal pcc NumPy data-memory helpers"},\n'
-        '    {"datamem_user_score", pccnpcons_datamem_user_score, METH_VARARGS, "minimal pcc NumPy handler data-memory helpers"},\n'
-        '    {"array_free_score", pccnpcons_array_free_score, METH_VARARGS, "minimal pcc NumPy public array free helper"},\n'
-        '    {"as_carray_score", pccnpcons_as_carray_score, METH_VARARGS, "minimal pcc NumPy public C-array adapter"},\n'
-        '    {"fail_writeable_score", pccnpcons_fail_writeable_score, METH_VARARGS, "minimal pcc NumPy writeable guard"},\n'
-        '    {"writeback_if_copy_score", pccnpcons_writeback_if_copy_score, METH_VARARGS, "minimal pcc NumPy writeback-if-copy lifecycle"},\n'
-        '    {"discard_writeback_if_copy_score", pccnpcons_discard_writeback_if_copy_score, METH_VARARGS, "minimal pcc NumPy discard writeback-if-copy lifecycle"},\n'
-        "    {NULL, NULL, 0, NULL},\n"
-        "};\n"
-        "\n"
-        "static PyModuleDef consumermodule = {\n"
-        '    PyModuleDef_HEAD_INIT, "pccnpcons", NULL, -1, ConsumerMethods,\n'
-        "};\n"
-        "\n"
-        "PyMODINIT_FUNC PyInit_pccnpcons(void) {\n"
-        "    import_array();\n"
-        "    import_umath();\n"
-        "    return PyModule_Create(&consumermodule);\n"
-        "}\n",
+        (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "native_extensions"
+            / "pccnpcons.c"
+        ).read_text(encoding="utf-8"),
     )
     return site
 
@@ -11551,1656 +2652,12 @@ def _compile_object_api_extension(tmp_path: Path) -> Path:
     return _compile_extension(
         tmp_path,
         "objectapi",
-        "#include <Python.h>\n"
-        "extern FILE *tmpfile(void);\n"
-        "extern int fclose(FILE *stream);\n"
-        "extern int fflush(FILE *stream);\n"
-        "extern int fseek(FILE *stream, long offset, int whence);\n"
-        "extern size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);\n"
-        "\n"
-        "static PyObject *objectapi_tuple_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *tuple = PyTuple_New(2);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    PyTuple_SET_ITEM(tuple, 0, PyLong_FromLong(11));\n"
-        "    PyTuple_SET_ITEM(tuple, 1, PyLong_FromLong(31));\n"
-        "    if (PyTuple_GET_SIZE(tuple) != 2) {\n"
-        "        Py_DECREF(tuple);\n"
-        "        return PyLong_FromLong(-1);\n"
-        "    }\n"
-        "    PyObject *a = PyTuple_GET_ITEM(tuple, 0);\n"
-        "    PyObject *b = PyTuple_GetItem(tuple, 1);\n"
-        "    long total = PyLong_AsLong(a) + PyLong_AsLong(b);\n"
-        "    Py_DECREF(tuple);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_pack_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *a = PyLong_FromLong(5);\n"
-        "    PyObject *b = PyLong_FromLong(9);\n"
-        "    PyObject *tuple = PyTuple_Pack(2, a, b);\n"
-        "    Py_DECREF(a);\n"
-        "    Py_DECREF(b);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    long total = PyLong_AsLong(PyTuple_GET_ITEM(tuple, 0))\n"
-        "        + PyLong_AsLong(PyTuple_GET_ITEM(tuple, 1));\n"
-        "    Py_DECREF(tuple);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_dict_answer(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *dict = PyDict_New();\n"
-        "    PyObject *value = PyLong_FromLong(41);\n"
-        "    if (dict == NULL || value == NULL) return NULL;\n"
-        '    if (PyDict_SetItemString(dict, "answer", value) != 0) return NULL;\n'
-        "    Py_DECREF(value);\n"
-        '    PyObject *found = PyDict_GetItemString(dict, "answer");\n'
-        "    if (found == NULL) return NULL;\n"
-        "    long answer = PyLong_AsLong(found) + 1;\n"
-        "    Py_DECREF(dict);\n"
-        "    return PyLong_FromLong(answer);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_list_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *list = PyList_New(2);\n"
-        "    if (list == NULL) return NULL;\n"
-        "    PyList_SET_ITEM(list, 0, PyLong_FromLong(3));\n"
-        "    PyList_SET_ITEM(list, 1, PyLong_FromLong(4));\n"
-        "    PyObject *extra = PyLong_FromLong(5);\n"
-        "    if (extra == NULL) return NULL;\n"
-        "    if (PyList_Append(list, extra) != 0) return NULL;\n"
-        "    Py_DECREF(extra);\n"
-        "    if (PyList_GET_SIZE(list) != 3) {\n"
-        "        Py_DECREF(list);\n"
-        "        return PyLong_FromLong(-1);\n"
-        "    }\n"
-        "    long total = PyLong_AsLong(PyList_GET_ITEM(list, 0))\n"
-        "        + PyLong_AsLong(PyList_GetItem(list, 1))\n"
-        "        + PyLong_AsLong(PyList_GetItem(list, 2));\n"
-        "    Py_DECREF(list);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_bytes_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *bytes = PyBytes_FromString("ABC");\n'
-        "    if (bytes == NULL) return NULL;\n"
-        "    char *data = PyBytes_AsString(bytes);\n"
-        "    Py_ssize_t n = PyBytes_Size(bytes);\n"
-        "    if (data == NULL || n < 0) return NULL;\n"
-        "    long total = 0;\n"
-        "    for (Py_ssize_t i = 0; i < n; i++) total += (unsigned char)data[i];\n"
-        "    Py_DECREF(bytes);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_bytes_size_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *bytes = PyBytes_FromStringAndSize("DEF", 3);\n'
-        "    if (bytes == NULL) return NULL;\n"
-        "    char *data = NULL;\n"
-        "    Py_ssize_t n = 0;\n"
-        "    if (PyBytes_AsStringAndSize(bytes, &data, &n) != 0) return NULL;\n"
-        "    long total = n;\n"
-        "    for (Py_ssize_t i = 0; i < n; i++) total += (unsigned char)data[i];\n"
-        "    total += PyBytes_GET_SIZE(bytes) == 3 ? 1000 : 0;\n"
-        "    total += PyBytes_AS_STRING(bytes)[0] == 'D' ? 2000 : 0;\n"
-        "    Py_DECREF(bytes);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_prefix(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    return PyUnicode_FromStringAndSize("abcdef", 3);\n'
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_utf8_size_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    const char payload[] = {'a', 'b', '\\0', 'c', 'd'};\n"
-        "    PyObject *text = PyUnicode_FromStringAndSize(payload, 5);\n"
-        "    Py_ssize_t n = 0;\n"
-        "    long score = 0;\n"
-        "    if (text == NULL) return NULL;\n"
-        "    const char *raw = PyUnicode_AsUTF8AndSize(text, &n);\n"
-        "    if (raw == NULL) return NULL;\n"
-        "    score += n == 5 ? 100 : 0;\n"
-        "    score += raw[0] == 'a' ? 1 : 0;\n"
-        "    score += raw[2] == '\\0' ? 2 : 0;\n"
-        "    score += raw[4] == 'd' ? 4 : 0;\n"
-        "    Py_DECREF(text);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_decode_length_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *bytes = PyBytes_FromStringAndSize("hello", 5);\n'
-        "    PyObject *text = NULL;\n"
-        "    PyObject *same = NULL;\n"
-        "    PyObject *bad = NULL;\n"
-        "    const char *raw = NULL;\n"
-        "    long score = 0;\n"
-        "    if (bytes == NULL) return NULL;\n"
-        '    text = PyUnicode_FromEncodedObject(bytes, "utf-8", NULL);\n'
-        "    Py_DECREF(bytes);\n"
-        "    if (text == NULL) return NULL;\n"
-        "    score += PyUnicode_GetLength(text) == 5 ? 1 : 0;\n"
-        "    raw = PyUnicode_AsUTF8(text);\n"
-        "    if (raw == NULL) return NULL;\n"
-        "    score += raw[0] == 'h' && raw[4] == 'o' ? 10 : 0;\n"
-        "    same = PyUnicode_FromEncodedObject(text, NULL, NULL);\n"
-        "    if (same == NULL) return NULL;\n"
-        "    score += same == text ? 100 : 0;\n"
-        "    Py_DECREF(same);\n"
-        "    bad = PyLong_FromLong(1);\n"
-        "    if (bad == NULL) return NULL;\n"
-        "    score += PyUnicode_FromEncodedObject(bad, NULL, NULL) == NULL && PyErr_ExceptionMatches(PyExc_TypeError) ? 1000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(bad);\n"
-        "    Py_DECREF(text);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_encode_concat_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *left = PyUnicode_FromString("ab");\n'
-        '    PyObject *right = PyUnicode_FromString("CD");\n'
-        "    PyObject *joined = NULL;\n"
-        "    PyObject *utf8 = NULL;\n"
-        "    PyObject *ascii = NULL;\n"
-        "    PyObject *encoded_utf8 = NULL;\n"
-        "    PyObject *latin1 = NULL;\n"
-        "    PyObject *non_ascii = NULL;\n"
-        "    PyObject *replacement = NULL;\n"
-        "    PyObject *replaced = NULL;\n"
-        "    PyObject *substring = NULL;\n"
-        "    PyObject *bad_ascii = NULL;\n"
-        "    PyObject *bad_encoded_ascii = NULL;\n"
-        "    char *raw = NULL;\n"
-        "    Py_ssize_t n = 0;\n"
-        "    long score = 0;\n"
-        "    if (left == NULL || right == NULL) return NULL;\n"
-        "    joined = PyUnicode_Concat(left, right);\n"
-        "    if (joined == NULL) return NULL;\n"
-        "    score += PyUnicode_GetLength(joined) == 4 ? 1 : 0;\n"
-        "    const char *joined_raw = PyUnicode_AsUTF8(joined);\n"
-        "    score += joined_raw != NULL && joined_raw[0] == 'a' && joined_raw[2] == 'C' ? 10 : 0;\n"
-        "    utf8 = PyUnicode_AsUTF8String(joined);\n"
-        "    ascii = PyUnicode_AsASCIIString(joined);\n"
-        "    if (utf8 == NULL || ascii == NULL) return NULL;\n"
-        "    if (PyBytes_AsStringAndSize(utf8, &raw, &n) != 0) return NULL;\n"
-        "    score += n == 4 ? 100 : 0;\n"
-        "    score += raw[2] == 'C' ? 1000 : 0;\n"
-        "    if (PyBytes_AsStringAndSize(ascii, &raw, &n) != 0) return NULL;\n"
-        "    score += n == 4 ? 10000 : 0;\n"
-        "    score += raw[3] == 'D' ? 100000 : 0;\n"
-        '    encoded_utf8 = PyUnicode_AsEncodedString(joined, "utf-8", NULL);\n'
-        "    if (encoded_utf8 == NULL) return NULL;\n"
-        "    if (PyBytes_AsStringAndSize(encoded_utf8, &raw, &n) != 0) return NULL;\n"
-        "    score += n == 4 && raw[1] == 'b' ? 2000000 : 0;\n"
-        "    score += PyUnicode_Tailmatch(joined, right, 0, -1, -1) == 1 && PyUnicode_Tailmatch(joined, left, 0, -1, 1) == 1 ? 32000000 : 0;\n"
-        '    replacement = PyUnicode_FromString("xy");\n'
-        "    if (replacement == NULL) return NULL;\n"
-        "    replaced = PyUnicode_Replace(joined, right, replacement, 1);\n"
-        "    if (replaced == NULL) return NULL;\n"
-        "    const char *replaced_raw = PyUnicode_AsUTF8(replaced);\n"
-        "    score += replaced_raw != NULL && replaced_raw[2] == 'x' && PyUnicode_GetLength(replaced) == 4 ? 64000000 : 0;\n"
-        "    substring = PyUnicode_Substring(replaced, 1, 3);\n"
-        "    if (substring == NULL) return NULL;\n"
-        "    const char *substring_raw = PyUnicode_AsUTF8(substring);\n"
-        "    score += substring_raw != NULL && substring_raw[0] == 'b' && substring_raw[1] == 'x' ? 128000000 : 0;\n"
-        "    score += PyUnicode_Contains(joined, right) == 1 ? 256000000 : 0;\n"
-        "    const char nonascii_raw[] = {'x', (char)0xc3, (char)0xa9};\n"
-        "    non_ascii = PyUnicode_FromStringAndSize(nonascii_raw, 3);\n"
-        "    if (non_ascii == NULL) return NULL;\n"
-        '    latin1 = PyUnicode_AsEncodedString(non_ascii, "latin1", NULL);\n'
-        "    if (latin1 == NULL) return NULL;\n"
-        "    if (PyBytes_AsStringAndSize(latin1, &raw, &n) != 0) return NULL;\n"
-        "    score += n == 2 ? 4000000 : 0;\n"
-        "    score += (unsigned char)raw[1] == 0xe9 ? 8000000 : 0;\n"
-        "    bad_ascii = PyUnicode_AsASCIIString(non_ascii);\n"
-        "    score += bad_ascii == NULL && PyErr_Occurred() != NULL ? 1000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    bad_encoded_ascii = PyUnicode_AsEncodedString(non_ascii, "ascii", NULL);\n'
-        "    score += bad_encoded_ascii == NULL && PyErr_Occurred() != NULL ? 16000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_XDECREF(bad_encoded_ascii);\n"
-        "    Py_XDECREF(bad_ascii);\n"
-        "    Py_DECREF(non_ascii);\n"
-        "    Py_DECREF(substring);\n"
-        "    Py_DECREF(replaced);\n"
-        "    Py_DECREF(replacement);\n"
-        "    Py_DECREF(latin1);\n"
-        "    Py_DECREF(encoded_utf8);\n"
-        "    Py_DECREF(ascii);\n"
-        "    Py_DECREF(utf8);\n"
-        "    Py_DECREF(joined);\n"
-        "    Py_DECREF(right);\n"
-        "    Py_DECREF(left);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_macro_score(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(args)) {\n"
-        "    Py_UCS4 space = ' ';\n"
-        "    Py_UCS4 digit = '7';\n"
-        "    Py_UCS4 lower = 'a';\n"
-        "    Py_UCS4 upper = 'A';\n"
-        "    Py_UCS4 other = '?';\n"
-        '    PyObject *text = PyUnicode_FromString("abcd");\n'
-        "    long score = 0;\n"
-        "    if (text == NULL) return NULL;\n"
-        "    score += PyUnicode_GET_LENGTH(text) == 4 ? 1 : 0;\n"
-        "    score += Py_UNICODE_ISSPACE(space) ? 10 : 0;\n"
-        "    score += Py_UNICODE_ISDIGIT(digit) ? 100 : 0;\n"
-        "    score += Py_UNICODE_ISDECIMAL(digit) ? 1000 : 0;\n"
-        "    score += Py_UNICODE_ISNUMERIC(digit) ? 10000 : 0;\n"
-        "    score += Py_UNICODE_ISLOWER(lower) ? 100000 : 0;\n"
-        "    score += Py_UNICODE_ISUPPER(upper) ? 1000000 : 0;\n"
-        "    score += Py_UNICODE_ISTITLE(upper) ? 10000000 : 0;\n"
-        "    score += Py_UNICODE_ISALPHA(lower) && Py_UNICODE_ISALPHA(upper) ? 100000000 : 0;\n"
-        "    score += Py_UNICODE_ISALNUM(lower) && Py_UNICODE_ISALNUM(digit) && !Py_UNICODE_ISALNUM(other) ? 1000000000 : 0;\n"
-        "    Py_DECREF(text);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_kind_score(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(args)) {\n"
-        "    Py_UCS1 ucs1[] = {'A', 0xe9};\n"
-        "    Py_UCS2 ucs2[] = {0x03a9, 'b'};\n"
-        "    Py_UCS4 ucs4[] = {'A', 0x1f600};\n"
-        "    PyObject *text1 = NULL;\n"
-        "    PyObject *text2 = NULL;\n"
-        "    PyObject *text4 = NULL;\n"
-        "    PyObject *find_text = NULL;\n"
-        "    PyObject *find_needle = NULL;\n"
-        "    PyObject *empty = NULL;\n"
-        "    PyObject *ordinal = NULL;\n"
-        "    PyObject *bad = NULL;\n"
-        "    Py_UCS4 stack_buf[3] = {0, 0, 0};\n"
-        "    Py_UCS4 tiny_buf[1] = {0};\n"
-        "    Py_UCS4 *copy = NULL;\n"
-        "    const char *raw = NULL;\n"
-        "    Py_ssize_t n = 0;\n"
-        "    long score = 0;\n"
-        "    score += sizeof(Py_UCS1) == 1 && sizeof(Py_UCS2) == 2 && sizeof(Py_UCS4) == 4 && PyUnicode_1BYTE_KIND == 1 && PyUnicode_2BYTE_KIND == 2 && PyUnicode_4BYTE_KIND == 4 ? 1 : 0;\n"
-        "    text1 = PyUnicode_FromKindAndData(PyUnicode_1BYTE_KIND, ucs1, 2);\n"
-        "    if (text1 == NULL) return NULL;\n"
-        "    raw = PyUnicode_AsUTF8AndSize(text1, &n);\n"
-        "    score += raw != NULL && n == 3 && PyUnicode_GetLength(text1) == 2 && (unsigned char)raw[1] == 0xc3 && (unsigned char)raw[2] == 0xa9 ? 10 : 0;\n"
-        "    text2 = PyUnicode_FromKindAndData(PyUnicode_2BYTE_KIND, ucs2, 2);\n"
-        "    if (text2 == NULL) return NULL;\n"
-        "    raw = PyUnicode_AsUTF8AndSize(text2, &n);\n"
-        "    score += raw != NULL && n == 3 && PyUnicode_GetLength(text2) == 2 && (unsigned char)raw[0] == 0xce && (unsigned char)raw[1] == 0xa9 && raw[2] == 'b' ? 100 : 0;\n"
-        "    text4 = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, ucs4, 2);\n"
-        "    if (text4 == NULL) return NULL;\n"
-        "    raw = PyUnicode_AsUTF8AndSize(text4, &n);\n"
-        "    score += raw != NULL && n == 5 && PyUnicode_GetLength(text4) == 2 && raw[0] == 'A' && (unsigned char)raw[1] == 0xf0 && (unsigned char)raw[4] == 0x80 ? 1000 : 0;\n"
-        "    score += PyUnicode_AsUCS4(text4, stack_buf, 3, 1) == stack_buf && stack_buf[0] == 'A' && stack_buf[1] == 0x1f600 && stack_buf[2] == 0 ? 10000 : 0;\n"
-        "    copy = PyUnicode_AsUCS4Copy(text2);\n"
-        "    if (copy == NULL) return NULL;\n"
-        "    score += copy[0] == 0x03a9 && copy[1] == 'b' && copy[2] == 0 ? 100000 : 0;\n"
-        "    PyMem_Free(copy);\n"
-        "    copy = NULL;\n"
-        "    score += PyUnicode_AsUCS4(text4, tiny_buf, 1, 1) == NULL && PyErr_ExceptionMatches(PyExc_SystemError) ? 1000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    ordinal = PyUnicode_FromOrdinal(0x2665);\n"
-        "    if (ordinal == NULL) return NULL;\n"
-        "    score += PyUnicode_GetLength(ordinal) == 1 && PyUnicode_ReadChar(ordinal, 0) == 0x2665 ? 100000000 : 0;\n"
-        "    score += PyUnicode_ReadChar(text4, 1) == 0x1f600 && PyUnicode_ReadChar(text2, 0) == 0x03a9 ? 1000000000 : 0;\n"
-        '    find_text = PyUnicode_FromString("aba");\n'
-        '    find_needle = PyUnicode_FromString("a");\n'
-        '    empty = PyUnicode_FromString("");\n'
-        "    if (find_text == NULL || find_needle == NULL || empty == NULL) return NULL;\n"
-        "    score += PyUnicode_FindChar(text4, 'A', 0, 10, 1) == 0 && PyUnicode_FindChar(text4, 0x1f600, 0, 10, 1) == 1 && PyUnicode_FindChar(find_text, 'a', 0, 3, -1) == 2 && PyUnicode_FindChar(text4, 'Z', 0, 10, 1) == -1 ? 10000000000L : 0;\n"
-        "    score += PyUnicode_Find(find_text, find_needle, 0, 3, 1) == 0 && PyUnicode_Find(find_text, find_needle, 0, 3, -1) == 2 && PyUnicode_Find(find_text, text2, 0, 3, 1) == -1 ? 1000000000000L : 0;\n"
-        "    score += PyUnicode_Count(find_text, find_needle, 0, 3) == 2 && PyUnicode_Count(find_text, empty, 0, 3) == 4 ? 10000000000000L : 0;\n"
-        "    score += PyUnicode_ReadChar(text4, 2) == (Py_UCS4)-1 && PyErr_ExceptionMatches(PyExc_IndexError) ? 100000000000L : 0;\n"
-        "    PyErr_Clear();\n"
-        "    bad = PyUnicode_FromKindAndData(3, ucs1, 1);\n"
-        "    score += bad == NULL && PyErr_ExceptionMatches(PyExc_ValueError) ? 10000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_XDECREF(copy);\n"
-        "    Py_XDECREF(bad);\n"
-        "    Py_DECREF(ordinal);\n"
-        "    Py_DECREF(empty);\n"
-        "    Py_DECREF(find_needle);\n"
-        "    Py_DECREF(find_text);\n"
-        "    Py_DECREF(text4);\n"
-        "    Py_DECREF(text2);\n"
-        "    Py_DECREF(text1);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_float_bool_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *flt = PyFloat_FromDouble(3.5);\n"
-        "    PyObject *truth = PyBool_FromLong(1);\n"
-        "    PyObject *falsehood = PyBool_FromLong(0);\n"
-        "    if (flt == NULL || truth == NULL || falsehood == NULL) return NULL;\n"
-        "    long score = (long)(PyFloat_AsDouble(flt) * 2.0);\n"
-        "    score += PyObject_IsTrue(truth) * 10;\n"
-        "    score += PyObject_IsTrue(falsehood);\n"
-        "    Py_DECREF(flt);\n"
-        "    Py_DECREF(truth);\n"
-        "    Py_DECREF(falsehood);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_scalar_complex_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *flt = PyFloat_FromDouble(2.5);\n"
-        "    PyObject *truth = PyBool_FromLong(1);\n"
-        "    PyObject *z = PyComplex_FromDoubles(3.0, 4.0);\n"
-        "    Py_complex raw;\n"
-        "    Py_complex made;\n"
-        "    Py_complex bad;\n"
-        "    PyObject *from_c = NULL;\n"
-        "    PyObject *text = NULL;\n"
-        "    long score = 0;\n"
-        "    if (flt == NULL || truth == NULL || z == NULL) return NULL;\n"
-        "    score += PyFloat_Check(flt) && PyFloat_CheckExact(flt) && !PyFloat_Check(truth) ? 1 : 0;\n"
-        "    score += PyBool_Check(truth) && !PyBool_Check(flt) ? 10 : 0;\n"
-        "    score += PyComplex_Check(z) && PyComplex_CheckExact(z) && !PyComplex_Check(flt) ? 100 : 0;\n"
-        "    score += PyComplex_RealAsDouble(z) == 3.0 ? 1000 : 0;\n"
-        "    score += PyComplex_ImagAsDouble(z) == 4.0 ? 10000 : 0;\n"
-        "    raw = PyComplex_AsCComplex(z);\n"
-        "    score += raw.real == 3.0 && raw.imag == 4.0 ? 100000 : 0;\n"
-        "    score += PyComplex_RealAsDouble(flt) == 2.5 && PyComplex_ImagAsDouble(flt) == 0.0 ? 1000000 : 0;\n"
-        "    made.real = 5.0;\n"
-        "    made.imag = 6.0;\n"
-        "    from_c = PyComplex_FromCComplex(made);\n"
-        "    if (from_c == NULL) return NULL;\n"
-        "    score += PyComplex_RealAsDouble(from_c) == 5.0 && PyComplex_ImagAsDouble(from_c) == 6.0 ? 10000000 : 0;\n"
-        '    text = PyUnicode_FromString("x");\n'
-        "    if (text == NULL) return NULL;\n"
-        "    bad = PyComplex_AsCComplex(text);\n"
-        "    score += bad.real == -1.0 && bad.imag == 0.0 && PyErr_ExceptionMatches(PyExc_TypeError) ? 100000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(text);\n"
-        "    Py_DECREF(from_c);\n"
-        "    Py_DECREF(z);\n"
-        "    Py_DECREF(truth);\n"
-        "    Py_DECREF(flt);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_set_attr(PyObject *self, PyObject *args) {\n"
-        "    PyObject *obj = NULL;\n"
-        "    (void)self;\n"
-        '    if (!PyArg_ParseTuple(args, "O", &obj)) return NULL;\n'
-        "    PyObject *value = PyLong_FromLong(64);\n"
-        "    if (value == NULL) return NULL;\n"
-        '    if (PyObject_SetAttrString(obj, "answer", value) != 0) {\n'
-        "        Py_DECREF(value);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    Py_DECREF(value);\n"
-        '    return PyObject_GetAttrString(obj, "answer");\n'
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_has_attr(PyObject *self, PyObject *args) {\n"
-        "    PyObject *obj = NULL;\n"
-        "    const char *name = NULL;\n"
-        "    (void)self;\n"
-        '    if (!PyArg_ParseTuple(args, "Os", &obj, &name)) return NULL;\n'
-        "    return PyLong_FromLong(PyObject_HasAttrString(obj, name));\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_format_error(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *name = PyUnicode_FromString("thing");\n'
-        "    if (name == NULL) return NULL;\n"
-        '    PyErr_Format(PyExc_ValueError, "bad %s %ld %.5R", "value", 7L, name);\n'
-        "    Py_DECREF(name);\n"
-        "    int ok = PyErr_Occurred() != NULL;\n"
-        "    PyErr_Clear();\n"
-        "    return PyLong_FromLong(ok);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_err_format_v(PyObject *type, const char *format, ...) {\n"
-        "    __builtin_va_list ap;\n"
-        "    __builtin_va_start(ap, format);\n"
-        "    PyObject *result = PyErr_FormatV(type, format, ap);\n"
-        "    __builtin_va_end(ap);\n"
-        "    return result;\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_warning_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        '    score += PyErr_WarnEx(PyExc_UserWarning, "heads up", 1) == 0 ? 100 : 0;\n'
-        '    score += PyErr_WarnFormat(PyExc_RuntimeWarning, 1, "warn %s %ld", "value", 7L) == 0 ? 10000 : 0;\n'
-        "    score += PyErr_Occurred() == NULL ? 10 : 0;\n"
-        '    PyErr_SetString(PyExc_RuntimeError, "ignored");\n'
-        "    PyErr_WriteUnraisable(Py_None);\n"
-        "    score += PyErr_Occurred() == NULL ? 1 : 0;\n"
-        "    score += PyExc_Warning != NULL && PyExc_RuntimeWarning != NULL && PyExc_DeprecationWarning != NULL && PyExc_FutureWarning != NULL ? 1000 : 0;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_gil_state_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    score += Py_IsInitialized() ? 1 : 0;\n"
-        "    PyGILState_STATE state = PyGILState_Ensure();\n"
-        "    score += PyGILState_Check() ? 10 : 0;\n"
-        "    PyGILState_Release(state);\n"
-        "    score += PyGILState_Check() ? 100 : 0;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_error_helper_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyErr_SetNone(PyExc_MemoryError);\n"
-        "    score += PyErr_ExceptionMatches(PyExc_MemoryError) ? 10 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    score += PyErr_Occurred() == NULL ? 1 : 0;\n"
-        "    PyErr_BadInternalCall();\n"
-        "    score += PyErr_ExceptionMatches(PyExc_SystemError) ? 100 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    score += PyErr_Occurred() == NULL ? 1000 : 0;\n"
-        "    score += PyErr_SetFromErrno(PyExc_OSError) == NULL && PyErr_ExceptionMatches(PyExc_OSError) ? 10000 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyObject *filename = PyUnicode_FromString("missing.dat");\n'
-        "    if (filename == NULL) return NULL;\n"
-        "    score += PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename) == NULL && PyErr_ExceptionMatches(PyExc_OSError) ? 100000 : 0;\n"
-        "    Py_DECREF(filename);\n"
-        "    PyErr_Clear();\n"
-        '    score += objectapi_err_format_v(PyExc_ValueError, "bad %s %ld", "value", 9L) == NULL && PyErr_ExceptionMatches(PyExc_ValueError) ? 1000000 : 0;\n'
-        "    PyErr_Clear();\n"
-        "    score += PyErr_CheckSignals() == 0 ? 10000000 : 0;\n"
-        '    PyErr_SetString(PyExc_RuntimeError, "printed error");\n'
-        "    PyErr_Print();\n"
-        "    score += PyErr_Occurred() == NULL ? 100000000 : 0;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_exception_global_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    score += PyExc_BaseException != NULL && PyExc_Exception != NULL && PyExc_ArithmeticError != NULL && PyExc_LookupError != NULL && PyExc_OSError != NULL && PyExc_IOError != NULL && PyExc_AssertionError != NULL && PyExc_StopIteration != NULL && PyExc_StopAsyncIteration != NULL && PyExc_ZeroDivisionError != NULL && PyExc_ReferenceError != NULL && PyExc_BufferError != NULL && PyExc_ImportError != NULL && PyExc_ModuleNotFoundError != NULL && PyExc_ImportWarning != NULL && PyExc_FloatingPointError != NULL && PyExc_RecursionError != NULL && PyExc_UnicodeDecodeError != NULL ? 1 : 0;\n"
-        "    score += PyExc_OSError == PyExc_IOError ? 2 : 0;\n"
-        '    PyErr_SetString(PyExc_OSError, "os");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_OSError) ? 4 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_IOError, "io");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_OSError) && PyErr_ExceptionMatches(PyExc_IOError) ? 8 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_ZeroDivisionError, "zero");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_ArithmeticError) && PyErr_ExceptionMatches(PyExc_ZeroDivisionError) ? 16 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    PyErr_SetNone(PyExc_StopIteration);\n"
-        "    score += PyErr_ExceptionMatches(PyExc_Exception) && PyErr_ExceptionMatches(PyExc_StopIteration) ? 32 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_AssertionError, "assert");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_AssertionError) ? 64 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_ReferenceError, "ref");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_ReferenceError) ? 128 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_ImportError, "import");\n'
-        "    score += PyErr_Occurred() != NULL ? 256 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_BufferError, "buffer");\n'
-        "    score += PyErr_Occurred() != NULL ? 512 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_RecursionError, "recursion");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_RuntimeError) ? 1024 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_UnicodeDecodeError, "unicode");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_ValueError) ? 2048 : 0;\n"
-        "    PyErr_Clear();\n"
-        '    PyErr_SetString(PyExc_FloatingPointError, "float");\n'
-        "    score += PyErr_ExceptionMatches(PyExc_ArithmeticError) ? 4096 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_module_dict_magic(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    PyObject *dict = PyModule_GetDict(self);\n"
-        "    if (dict == NULL) return NULL;\n"
-        '    PyObject *magic = PyDict_GetItemString(dict, "MAGIC");\n'
-        "    if (magic == NULL) return NULL;\n"
-        "    return PyLong_FromLong(PyLong_AsLong(magic) + 1);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_bump_module_global(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    PyObject *dict = PyModule_GetDict(self);\n"
-        "    if (dict == NULL) return NULL;\n"
-        '    PyObject *current = PyDict_GetItemString(dict, "SEEN");\n'
-        "    long next = current == NULL ? 1 : PyLong_AsLong(current) + 1;\n"
-        "    PyObject *value = PyLong_FromLong(next);\n"
-        "    if (value == NULL) return NULL;\n"
-        '    if (PyDict_SetItemString(dict, "SEEN", value) != 0) {\n'
-        "        Py_DECREF(value);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    Py_DECREF(value);\n"
-        "    return PyLong_FromLong(next);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_delete_module_global(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    PyObject *dict = PyModule_GetDict(self);\n"
-        "    if (dict == NULL) return NULL;\n"
-        '    if (PyDict_DelItemString(dict, "SEEN") != 0) return NULL;\n'
-        '    return PyLong_FromLong(PyDict_GetItemString(dict, "SEEN") == NULL ? 1 : 0);\n'
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_str_repr_compare(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *text = PyUnicode_FromString("abc");\n'
-        "    PyObject *as_str = NULL;\n"
-        "    PyObject *as_repr = NULL;\n"
-        "    PyObject *raw = NULL;\n"
-        "    PyObject *as_bytes = NULL;\n"
-        "    PyObject *format_spec = NULL;\n"
-        "    PyObject *formatted = NULL;\n"
-        "    PyObject *rich = NULL;\n"
-        "    long score = 0;\n"
-        "    if (text == NULL) return NULL;\n"
-        "    as_str = PyObject_Str(text);\n"
-        "    as_repr = PyObject_Repr(text);\n"
-        '    raw = PyBytes_FromStringAndSize("xy", 2);\n'
-        '    format_spec = PyUnicode_FromString(">5");\n'
-        "    if (as_str == NULL || as_repr == NULL || raw == NULL || format_spec == NULL) return NULL;\n"
-        "    as_bytes = PyObject_Bytes(raw);\n"
-        "    if (as_bytes == NULL) return NULL;\n"
-        "    formatted = PyObject_Format(text, format_spec);\n"
-        "    if (formatted == NULL) return NULL;\n"
-        "    score += PyObject_RichCompareBool(text, as_str, Py_EQ) * 10;\n"
-        "    rich = PyObject_RichCompare(text, as_str, Py_EQ);\n"
-        "    if (rich == NULL) return NULL;\n"
-        "    score += PyObject_IsTrue(rich) * 100;\n"
-        "    const char *repr_raw = PyUnicode_AsUTF8(as_repr);\n"
-        "    if (repr_raw != NULL && repr_raw[0] == '\\'') score += 1;\n"
-        "    char *bytes_raw = PyBytes_AsString(as_bytes);\n"
-        "    score += PyBytes_Size(as_bytes) == 2 ? 1000 : 0;\n"
-        "    score += bytes_raw != NULL && bytes_raw[0] == 'x' && bytes_raw[1] == 'y' ? 10000 : 0;\n"
-        "    const char *formatted_raw = PyUnicode_AsUTF8(formatted);\n"
-        "    score += formatted_raw != NULL && formatted_raw[0] == ' ' && formatted_raw[1] == ' ' && formatted_raw[2] == 'a' ? 100000 : 0;\n"
-        "    Py_DECREF(rich);\n"
-        "    Py_DECREF(formatted);\n"
-        "    Py_DECREF(format_spec);\n"
-        "    Py_DECREF(as_bytes);\n"
-        "    Py_DECREF(raw);\n"
-        "    Py_DECREF(as_repr);\n"
-        "    Py_DECREF(as_str);\n"
-        "    Py_DECREF(text);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_print_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *text = PyUnicode_FromString("abc");\n'
-        "    FILE *fp = NULL;\n"
-        "    char buf[16];\n"
-        "    size_t n = 0;\n"
-        "    long score = 0;\n"
-        "    if (text == NULL) return NULL;\n"
-        "    fp = tmpfile();\n"
-        "    if (fp == NULL) {\n"
-        "        Py_DECREF(text);\n"
-        '        PyErr_SetString(PyExc_OSError, "tmpfile failed");\n'
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyObject_Print(text, fp, Py_PRINT_RAW) != 0) {\n"
-        "        fclose(fp);\n"
-        "        Py_DECREF(text);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    if (PyObject_Print(text, fp, 0) != 0) {\n"
-        "        fclose(fp);\n"
-        "        Py_DECREF(text);\n"
-        "        return NULL;\n"
-        "    }\n"
-        "    fflush(fp);\n"
-        "    fseek(fp, 0, SEEK_SET);\n"
-        "    n = fread(buf, 1, sizeof(buf), fp);\n"
-        "    fclose(fp);\n"
-        "    Py_DECREF(text);\n"
-        "    score += n == 8 ? 1 : 0;\n"
-        "    score += n >= 3 && buf[0] == 'a' && buf[2] == 'c' ? 10 : 0;\n"
-        "    score += n >= 8 && buf[3] == '\\'' && buf[7] == '\\'' ? 100 : 0;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unsigned_sum(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *a = PyLong_FromUnsignedLong(5UL);\n"
-        "    PyObject *b = PyLong_FromUnsignedLongLong(6ULL);\n"
-        "    if (a == NULL || b == NULL) return NULL;\n"
-        "    long total = PyLong_AsLong(a) + PyLong_AsLong(b);\n"
-        "    Py_DECREF(a);\n"
-        "    Py_DECREF(b);\n"
-        "    return PyLong_FromLong(total);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_import_self_magic(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *module = PyImport_ImportModule("objectapi");\n'
-        "    if (module == NULL) return NULL;\n"
-        '    PyObject *magic = PyObject_GetAttrString(module, "MAGIC");\n'
-        "    Py_DECREF(module);\n"
-        "    if (magic == NULL) return NULL;\n"
-        "    long value = PyLong_AsLong(magic);\n"
-        "    Py_DECREF(magic);\n"
-        "    return PyLong_FromLong(value);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_sequence_score(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    PyObject *a = PyLong_FromLong(3);\n"
-        "    PyObject *b = PyLong_FromLong(4);\n"
-        "    PyObject *tuple = PyTuple_Pack(2, a, b);\n"
-        "    PyObject *list = NULL;\n"
-        "    PyObject *tuple2 = NULL;\n"
-        "    PyObject *fast = NULL;\n"
-        "    PyObject *item = NULL;\n"
-        "    PyObject *replacement = NULL;\n"
-        "    PyObject *concat = NULL;\n"
-        "    PyObject *repeat = NULL;\n"
-        "    PyObject *inplace_concat = NULL;\n"
-        "    PyObject *inplace_repeat = NULL;\n"
-        "    PyObject *bytes = NULL;\n"
-        "    PyObject *interned = NULL;\n"
-        "    long score = 0;\n"
-        "    Py_DECREF(a);\n"
-        "    Py_DECREF(b);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    list = PySequence_List(tuple);\n"
-        "    tuple2 = PySequence_Tuple(list);\n"
-        '    fast = PySequence_Fast(list, "expected sequence");\n'
-        '    bytes = PyBytes_FromStringAndSize("x", 1);\n'
-        '    interned = PyUnicode_InternFromString("name");\n'
-        "    if (list == NULL || tuple2 == NULL || fast == NULL || bytes == NULL || interned == NULL) return NULL;\n"
-        "    PyObject *dict = PyModule_GetDict(self);\n"
-        "    if (dict == NULL) return NULL;\n"
-        "    score += PyTuple_Check(tuple) + PyTuple_CheckExact(tuple);\n"
-        "    score += PyList_Check(list) + PyList_CheckExact(list);\n"
-        "    score += PyDict_Check(dict) + PyDict_CheckExact(dict);\n"
-        "    score += PyBytes_Check(bytes) + PyBytes_CheckExact(bytes);\n"
-        "    score += PyUnicode_Check(interned) + PyUnicode_CheckExact(interned);\n"
-        "    score += PySequence_Check(list) + PySequence_Check(tuple2);\n"
-        "    score += PySequence_Size(list);\n"
-        "    score += PySequence_Length(tuple2);\n"
-        "    item = PySequence_GetItem(tuple2, 1);\n"
-        "    if (item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item);\n"
-        "    PyObject **items = PySequence_Fast_ITEMS(fast);\n"
-        "    if (items == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(items[0]);\n"
-        "    score += PySequence_Fast_GET_SIZE(fast);\n"
-        "    score += PyTuple_Check(tuple2);\n"
-        "    Py_DECREF(item);\n"
-        "    item = NULL;\n"
-        "    replacement = PyLong_FromLong(9);\n"
-        "    if (replacement == NULL) return NULL;\n"
-        "    if (PySequence_SetItem(list, 0, replacement) != 0) return NULL;\n"
-        "    Py_DECREF(replacement);\n"
-        "    item = PySequence_GetItem(list, 0);\n"
-        "    if (item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 9 ? 100 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    concat = PySequence_Concat(tuple, tuple2);\n"
-        "    if (concat == NULL) return NULL;\n"
-        "    score += PyTuple_Check(concat) && PySequence_Size(concat) == 4 ? 1000 : 0;\n"
-        "    Py_DECREF(concat);\n"
-        "    repeat = PySequence_Repeat(tuple, 2);\n"
-        "    if (repeat == NULL) return NULL;\n"
-        "    score += PyTuple_Check(repeat) && PySequence_Size(repeat) == 4 ? 10000 : 0;\n"
-        "    Py_DECREF(repeat);\n"
-        "    inplace_concat = PySequence_InPlaceConcat(tuple, tuple2);\n"
-        "    if (inplace_concat == NULL) return NULL;\n"
-        "    score += PyTuple_Check(inplace_concat) && PySequence_Size(inplace_concat) == 4 ? 20000 : 0;\n"
-        "    Py_DECREF(inplace_concat);\n"
-        "    inplace_repeat = PySequence_InPlaceRepeat(bytes, 3);\n"
-        "    if (inplace_repeat == NULL) return NULL;\n"
-        "    score += PyBytes_Check(inplace_repeat) && PyBytes_Size(inplace_repeat) == 3 ? 40000 : 0;\n"
-        "    Py_DECREF(inplace_repeat);\n"
-        "    Py_DECREF(interned);\n"
-        "    Py_DECREF(bytes);\n"
-        "    Py_DECREF(fast);\n"
-        "    Py_DECREF(tuple2);\n"
-        "    Py_DECREF(list);\n"
-        "    Py_DECREF(tuple);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_iter_contains_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *list = PyList_New(2);\n"
-        "    PyObject *dict = PyDict_New();\n"
-        '    PyObject *key = PyUnicode_FromString("k");\n'
-        "    PyObject *needle = PyLong_FromLong(4);\n"
-        "    PyObject *missing = PyLong_FromLong(5);\n"
-        "    PyObject *iter = NULL;\n"
-        "    PyObject *item = NULL;\n"
-        "    PyObject *self_iter = NULL;\n"
-        "    int status = 0;\n"
-        "    long score = 0;\n"
-        "    if (list == NULL || dict == NULL || key == NULL || needle == NULL || missing == NULL) return NULL;\n"
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(3)) != 0) return NULL;\n"
-        "    if (PyList_SetItem(list, 1, PyLong_FromLong(4)) != 0) return NULL;\n"
-        "    iter = PyObject_GetIter(list);\n"
-        "    if (iter == NULL) return NULL;\n"
-        "    score += PyIter_Check(iter) ? 1 : 0;\n"
-        "    score += !PyIter_Check(list) ? 10 : 0;\n"
-        "    item = PyIter_Next(iter);\n"
-        "    if (item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 3 ? 100 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    item = PyIter_Next(iter);\n"
-        "    if (item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 4 ? 1000 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    item = PyIter_Next(iter);\n"
-        "    score += item == NULL && PyErr_Occurred() == NULL ? 10000 : 0;\n"
-        "    Py_DECREF(iter);\n"
-        "    iter = PyObject_GetIter(list);\n"
-        "    if (iter == NULL) return NULL;\n"
-        "    status = PyIter_NextItem(iter, &item);\n"
-        "    if (status != 1 || item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 3 ? 100000000 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    status = PyIter_NextItem(iter, &item);\n"
-        "    if (status != 1 || item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 4 ? 200000000 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    item = needle;\n"
-        "    status = PyIter_NextItem(iter, &item);\n"
-        "    score += status == 0 && item == NULL && PyErr_Occurred() == NULL ? 400000000 : 0;\n"
-        "    self_iter = PyObject_SelfIter(iter);\n"
-        "    if (self_iter == NULL) return NULL;\n"
-        "    score += self_iter == iter ? 20000000 : 0;\n"
-        "    Py_DECREF(self_iter);\n"
-        "    item = needle;\n"
-        "    status = PyIter_NextItem(list, &item);\n"
-        "    score += status == -1 && item == NULL && PyErr_Occurred() != NULL ? 800000000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    score += PySequence_Contains(list, needle) == 1 ? 100000 : 0;\n"
-        "    score += PySequence_Contains(list, missing) == 0 ? 1000000 : 0;\n"
-        "    if (PyDict_SetItem(dict, key, needle) != 0) return NULL;\n"
-        "    score += PySequence_Contains(dict, key) == 1 ? 10000000 : 0;\n"
-        "    Py_DECREF(iter);\n"
-        "    Py_DECREF(missing);\n"
-        "    Py_DECREF(needle);\n"
-        "    Py_DECREF(key);\n"
-        "    Py_DECREF(dict);\n"
-        "    Py_DECREF(list);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_collection_views_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *dict = PyDict_New();\n"
-        '    PyObject *key1 = PyUnicode_FromString("a");\n'
-        '    PyObject *key2 = PyUnicode_FromString("b");\n'
-        "    PyObject *value1 = PyLong_FromLong(11);\n"
-        "    PyObject *value2 = PyLong_FromLong(22);\n"
-        "    PyObject *keys = NULL;\n"
-        "    PyObject *values = NULL;\n"
-        "    PyObject *items = NULL;\n"
-        "    PyObject *map_keys = NULL;\n"
-        "    PyObject *map_values = NULL;\n"
-        "    PyObject *map_items = NULL;\n"
-        "    PyObject *key_tuple = NULL;\n"
-        "    PyObject *item0 = NULL;\n"
-        "    PyObject *item0_key = NULL;\n"
-        "    PyObject *item0_value = NULL;\n"
-        "    PyObject *dict_value = NULL;\n"
-        "    long score = 0;\n"
-        "    if (dict == NULL || key1 == NULL || key2 == NULL || value1 == NULL || value2 == NULL) return NULL;\n"
-        "    if (PyDict_SetItem(dict, key1, value1) != 0) return NULL;\n"
-        "    if (PyDict_SetItem(dict, key2, value2) != 0) return NULL;\n"
-        "    keys = PyDict_Keys(dict);\n"
-        "    values = PyDict_Values(dict);\n"
-        "    items = PyDict_Items(dict);\n"
-        "    map_keys = PyMapping_Keys(dict);\n"
-        "    map_values = PyMapping_Values(dict);\n"
-        "    map_items = PyMapping_Items(dict);\n"
-        "    if (keys == NULL || values == NULL || items == NULL || map_keys == NULL || map_values == NULL || map_items == NULL) return NULL;\n"
-        "    key_tuple = PyList_AsTuple(keys);\n"
-        "    if (key_tuple == NULL) return NULL;\n"
-        "    score += PyList_Check(keys) ? 1 : 0;\n"
-        "    score += PyList_Size(keys) == 2 ? 10 : 0;\n"
-        "    score += PyList_Size(values) == 2 ? 100 : 0;\n"
-        "    score += PyList_Size(items) == 2 ? 1000 : 0;\n"
-        "    score += PyTuple_Check(key_tuple) ? 10000 : 0;\n"
-        "    score += PyTuple_Size(key_tuple) == 2 ? 100000 : 0;\n"
-        "    score += PySequence_Contains(key_tuple, key1) == 1 ? 1000000 : 0;\n"
-        "    score += PyList_Size(map_keys) == 2 ? 2 : 0;\n"
-        "    score += PyList_Size(map_values) == 2 ? 20 : 0;\n"
-        "    score += PyList_Size(map_items) == 2 ? 200 : 0;\n"
-        "    score += PyObject_LengthHint(values, 99) == 2 ? 300 : 0;\n"
-        "    score += PyObject_LengthHint(value1, 77) == 77 ? 400 : 0;\n"
-        "    item0 = PyList_GetItem(items, 0);\n"
-        "    if (item0 == NULL) return NULL;\n"
-        "    score += PyTuple_Check(item0) && PyTuple_Size(item0) == 2 ? 10000000 : 0;\n"
-        "    item0_key = PyTuple_GetItem(item0, 0);\n"
-        "    item0_value = PyTuple_GetItem(item0, 1);\n"
-        "    if (item0_key == NULL || item0_value == NULL) return NULL;\n"
-        "    dict_value = PyDict_GetItem(dict, item0_key);\n"
-        "    score += dict_value == item0_value ? 100000000 : 0;\n"
-        "    score += PySequence_Contains(values, value2) == 1 ? 1000000000 : 0;\n"
-        "    Py_DECREF(map_items);\n"
-        "    Py_DECREF(map_values);\n"
-        "    Py_DECREF(map_keys);\n"
-        "    Py_DECREF(key_tuple);\n"
-        "    Py_DECREF(items);\n"
-        "    Py_DECREF(values);\n"
-        "    Py_DECREF(keys);\n"
-        "    Py_DECREF(value2);\n"
-        "    Py_DECREF(value1);\n"
-        "    Py_DECREF(key2);\n"
-        "    Py_DECREF(key1);\n"
-        "    Py_DECREF(dict);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_set_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *one = PyLong_FromLong(1);\n"
-        "    PyObject *two = PyLong_FromLong(2);\n"
-        "    PyObject *three = PyLong_FromLong(3);\n"
-        "    PyObject *missing = PyLong_FromLong(99);\n"
-        "    PyObject *tuple = NULL;\n"
-        "    PyObject *set = NULL;\n"
-        "    long score = 0;\n"
-        "    if (one == NULL || two == NULL || three == NULL || missing == NULL) return NULL;\n"
-        "    tuple = PyTuple_Pack(3, one, two, two);\n"
-        "    if (tuple == NULL) return NULL;\n"
-        "    set = PySet_New(tuple);\n"
-        "    if (set == NULL) return NULL;\n"
-        "    score += PySet_Check(set) ? 1 : 0;\n"
-        "    score += PySet_CheckExact(set) ? 10 : 0;\n"
-        "    score += PyAnySet_Check(set) ? 100 : 0;\n"
-        "    score += PyAnySet_CheckExact(set) ? 1000 : 0;\n"
-        "    score += PySet_Size(set) == 2 ? 10000 : 0;\n"
-        "    score += PySet_GET_SIZE(set) == 2 ? 100000 : 0;\n"
-        "    score += PySet_Contains(set, two) == 1 ? 1000000 : 0;\n"
-        "    score += (PySet_Add(set, three) == 0 && PySet_Contains(set, three) == 1 && PySet_Size(set) == 3) ? 10000000 : 0;\n"
-        "    score += (PySet_Discard(set, two) == 1 && PySet_Contains(set, two) == 0 && PySet_Size(set) == 2) ? 100000000 : 0;\n"
-        "    score += PySet_Discard(set, missing) == 0 ? 1000000000 : 0;\n"
-        "    Py_DECREF(set);\n"
-        "    Py_DECREF(tuple);\n"
-        "    Py_DECREF(missing);\n"
-        "    Py_DECREF(three);\n"
-        "    Py_DECREF(two);\n"
-        "    Py_DECREF(one);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_attr_hash_score(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        '    PyObject *magic_name = PyUnicode_FromString("MAGIC");\n'
-        "    PyObject *magic = PyObject_GetAttr(self, magic_name);\n"
-        '    PyObject *attr_name = PyUnicode_FromString("LABEL2");\n'
-        '    PyObject *attr_value = PyUnicode_FromString("set");\n'
-        '    PyObject *missing_name = PyUnicode_FromString("MISSING_ATTR");\n'
-        "    PyObject *got = NULL;\n"
-        "    PyObject *method = NULL;\n"
-        "    PyObject *optional = NULL;\n"
-        "    long score = 0;\n"
-        "    if (magic_name == NULL || magic == NULL || attr_name == NULL || attr_value == NULL || missing_name == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(magic);\n"
-        "    if (PyObject_SetAttr(self, attr_name, attr_value) != 0) return NULL;\n"
-        "    got = PyObject_GetAttr(self, attr_name);\n"
-        '    method = PyObject_GetAttrString(self, "tuple_sum");\n'
-        "    if (got == NULL || method == NULL) return NULL;\n"
-        '    score += (PyUnicode_CompareWithASCIIString(got, "set") == 0) ? 1 : 0;\n'
-        "    score += (PyUnicode_Compare(got, attr_value) == 0) ? 10 : 0;\n"
-        "    score += (PyObject_Hash(got) != -1) ? 100 : 0;\n"
-        "    score += PyCallable_Check(method) ? 1000 : 0;\n"
-        "    score += PyCallable_Check(self) ? 0 : 10000;\n"
-        "    score += PyObject_HasAttr(self, magic_name) ? 100000 : 0;\n"
-        "    score += PyObject_HasAttrWithError(self, attr_name) == 1 ? 200000 : 0;\n"
-        '    score += PyObject_HasAttrStringWithError(self, "LABEL2") == 1 ? 300000 : 0;\n'
-        "    score += PyObject_HasAttrWithError(self, missing_name) == 0 ? 400000 : 0;\n"
-        '    score += PyObject_HasAttrStringWithError(self, "MISSING_ATTR") == 0 ? 500000 : 0;\n'
-        '    score += PyObject_HasAttrStringWithError(NULL, "x") == -1 && PyErr_ExceptionMatches(PyExc_TypeError) ? 600000 : 0;\n'
-        "    PyErr_Clear();\n"
-        "    score += PyObject_HasAttr(self, missing_name) == 0 ? 700000 : 0;\n"
-        "    score += PyObject_GetOptionalAttr(self, attr_name, &optional) == 1 && optional != NULL ? 800000 : 0;\n"
-        "    Py_XDECREF(optional);\n"
-        "    optional = NULL;\n"
-        '    score += PyObject_GetOptionalAttrString(self, "LABEL2", &optional) == 1 && optional != NULL ? 900000 : 0;\n'
-        "    Py_XDECREF(optional);\n"
-        "    optional = NULL;\n"
-        "    score += PyObject_GetOptionalAttr(self, missing_name, &optional) == 0 && optional == NULL ? 1000000 : 0;\n"
-        '    score += PyObject_GetOptionalAttrString(NULL, "x", &optional) == -1 && PyErr_ExceptionMatches(PyExc_TypeError) ? 1100000 : 0;\n'
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(method);\n"
-        "    Py_DECREF(got);\n"
-        "    Py_DECREF(missing_name);\n"
-        "    Py_DECREF(attr_value);\n"
-        "    Py_DECREF(attr_name);\n"
-        "    Py_DECREF(magic);\n"
-        "    Py_DECREF(magic_name);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_build_mem_kw_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    char *buf = (char *)PyMem_Malloc(3);\n"
-        "    char *zero = NULL;\n"
-        "    PyObject *built = NULL;\n"
-        "    PyObject *kw_args = NULL;\n"
-        "    PyObject *kwargs = NULL;\n"
-        "    PyObject *name = NULL;\n"
-        "    PyObject *value_obj = NULL;\n"
-        "    PyObject *owned = NULL;\n"
-        "    PyObject *again = NULL;\n"
-        "    PyObject *slot = NULL;\n"
-        "    PyObject *xslot = NULL;\n"
-        "    const char *built_text = NULL;\n"
-        '    char *kwlist[] = {"value", "name", NULL};\n'
-        "    long value = 0;\n"
-        '    const char *text = "unset";\n'
-        "    char *raw = NULL;\n"
-        "    Py_ssize_t raw_len = 0;\n"
-        "    if (buf == NULL) return PyErr_NoMemory();\n"
-        "    buf[0] = 'o'; buf[1] = 'k'; buf[2] = '\\0';\n"
-        "    buf = (char *)PyMem_Realloc(buf, 4);\n"
-        "    if (buf == NULL) return PyErr_NoMemory();\n"
-        "    buf[2] = '!'; buf[3] = '\\0';\n"
-        "    zero = (char *)PyMem_Calloc(2, 1);\n"
-        "    if (zero == NULL) return PyErr_NoMemory();\n"
-        '    built = Py_BuildValue("(is#y#)", 7, buf, (Py_ssize_t)3, "AB", (Py_ssize_t)2);\n'
-        "    PyMem_Free(buf);\n"
-        "    if (built == NULL) return NULL;\n"
-        "    score += PyTuple_Check(built) ? 1000 : 0;\n"
-        "    score += PyLong_AsLong(PyTuple_GET_ITEM(built, 0));\n"
-        "    built_text = PyUnicode_AsUTF8(PyTuple_GET_ITEM(built, 1));\n"
-        "    score += built_text[0] == 'o' && built_text[1] == 'k' && built_text[2] == '!' && built_text[3] == '\\0' ? 100 : 0;\n"
-        "    if (PyBytes_AsStringAndSize(PyTuple_GET_ITEM(built, 2), &raw, &raw_len) != 0) return NULL;\n"
-        "    score += raw_len == 2 && raw[0] == 'A' && raw[1] == 'B' ? 200 : 0;\n"
-        "    score += zero[0] == '\\0' && zero[1] == '\\0' ? 1 : 0;\n"
-        "    PyMem_Free(zero);\n"
-        "    value_obj = PyLong_FromLong(10);\n"
-        "    kw_args = PyTuple_Pack(1, value_obj);\n"
-        "    Py_DECREF(value_obj);\n"
-        "    kwargs = PyDict_New();\n"
-        '    name = PyUnicode_FromString("kw");\n'
-        "    if (kw_args == NULL || kwargs == NULL || name == NULL) return NULL;\n"
-        '    if (PyDict_SetItemString(kwargs, "name", name) != 0) return NULL;\n'
-        "    Py_DECREF(name);\n"
-        '    if (!PyArg_ParseTupleAndKeywords(kw_args, kwargs, "l|s", kwlist, &value, &text)) return NULL;\n'
-        "    score += value;\n"
-        "    score += text[0] == 'k' && text[1] == 'w' && text[2] == '\\0' ? 20 : 0;\n"
-        "    Py_DECREF(kwargs);\n"
-        "    Py_DECREF(kw_args);\n"
-        "    owned = PyLong_FromLong(5);\n"
-        "    again = Py_NewRef(owned);\n"
-        "    score += PyLong_AsLong(again);\n"
-        "    Py_DECREF(again);\n"
-        "    Py_CLEAR(owned);\n"
-        "    score += owned == NULL ? 30 : 0;\n"
-        "    score += Py_XNewRef(NULL) == NULL ? 40 : 0;\n"
-        "    Py_XDECREF(NULL);\n"
-        "    slot = PyLong_FromLong(1);\n"
-        "    Py_SETREF(slot, PyLong_FromLong(2));\n"
-        "    score += PyLong_AsLong(slot);\n"
-        "    Py_DECREF(slot);\n"
-        "    xslot = NULL;\n"
-        "    Py_XSETREF(xslot, PyLong_FromLong(3));\n"
-        "    score += PyLong_AsLong(xslot);\n"
-        "    Py_DECREF(xslot);\n"
-        "    PyErr_NoMemory();\n"
-        "    score += PyErr_Occurred() != NULL ? 50 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(built);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_refcnt_macro_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        '    PyObject *obj = PyUnicode_FromString("rc");\n'
-        "    if (obj == NULL) return NULL;\n"
-        "    Py_ssize_t refcnt = Py_REFCNT(obj);\n"
-        "    long score = 0;\n"
-        "    Py_INCREF(obj);\n"
-        "    score += Py_REFCNT(obj) == refcnt + 1 ? 1 : 0;\n"
-        "    Py_DECREF(obj);\n"
-        "    Py_SET_REFCNT(obj, Py_REFCNT(obj));\n"
-        "    score += Py_REFCNT(obj) == refcnt ? 10 : 0;\n"
-        "    Py_DECREF(obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static int objectapi_vsnprintf_probe(char *buffer, size_t size, const char *format, ...) {\n"
-        "    __builtin_va_list ap;\n"
-        "    __builtin_va_start(ap, format);\n"
-        "    int result = PyOS_vsnprintf(buffer, size, format, ap);\n"
-        "    __builtin_va_end(ap);\n"
-        "    return result;\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_memory_os_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    char formatted[32];\n"
-        "    char formatted_v[32];\n"
-        "    char *raw = (char *)PyMem_RawMalloc(3);\n"
-        "    char *zero = NULL;\n"
-        "    char *obj = NULL;\n"
-        "    char *obj_zero = NULL;\n"
-        "    char *macro_obj = NULL;\n"
-        "    char *del_obj = NULL;\n"
-        "    char *DEL_obj = NULL;\n"
-        "    char *mem_macro = NULL;\n"
-        '    int n = PyOS_snprintf(formatted, sizeof(formatted), "%s-%d", "np", 24);\n'
-        '    int nv = objectapi_vsnprintf_probe(formatted_v, sizeof(formatted_v), "%s-%d", "os", 7);\n'
-        "    score += n == 5 && formatted[0] == 'n' && formatted[4] == '4' ? 1 : 0;\n"
-        "    score += nv == 4 && formatted_v[0] == 'o' && formatted_v[3] == '7' ? 10 : 0;\n"
-        "    if (raw == NULL) return PyErr_NoMemory();\n"
-        "    raw[0] = 'a'; raw[1] = 'b'; raw[2] = '\\0';\n"
-        "    raw = (char *)PyMem_RawRealloc(raw, 4);\n"
-        "    if (raw == NULL) return PyErr_NoMemory();\n"
-        "    raw[2] = 'c'; raw[3] = '\\0';\n"
-        "    score += raw[0] == 'a' && raw[2] == 'c' ? 100 : 0;\n"
-        "    PyMem_RawFree(raw);\n"
-        "    zero = (char *)PyMem_RawCalloc(2, 1);\n"
-        "    if (zero == NULL) return PyErr_NoMemory();\n"
-        "    score += zero[0] == '\\0' && zero[1] == '\\0' ? 1000 : 0;\n"
-        "    PyMem_RawFree(zero);\n"
-        "    obj = (char *)PyObject_Malloc(2);\n"
-        "    if (obj == NULL) return PyErr_NoMemory();\n"
-        "    obj[0] = 'o'; obj[1] = '\\0';\n"
-        "    obj = (char *)PyObject_Realloc(obj, 3);\n"
-        "    if (obj == NULL) return PyErr_NoMemory();\n"
-        "    obj[1] = 'k'; obj[2] = '\\0';\n"
-        "    score += obj[0] == 'o' && obj[1] == 'k' ? 10000 : 0;\n"
-        "    PyObject_Free(obj);\n"
-        "    obj_zero = (char *)PyObject_Calloc(2, 1);\n"
-        "    if (obj_zero == NULL) return PyErr_NoMemory();\n"
-        "    score += obj_zero[0] == '\\0' && obj_zero[1] == '\\0' ? 100000 : 0;\n"
-        "    PyObject_Free(obj_zero);\n"
-        "    macro_obj = (char *)PyObject_MALLOC(2);\n"
-        "    if (macro_obj == NULL) return PyErr_NoMemory();\n"
-        "    macro_obj[0] = 'x'; macro_obj[1] = '\\0';\n"
-        "    macro_obj = (char *)PyObject_REALLOC(macro_obj, 3);\n"
-        "    if (macro_obj == NULL) return PyErr_NoMemory();\n"
-        "    macro_obj[1] = 'y'; macro_obj[2] = '\\0';\n"
-        "    score += macro_obj[0] == 'x' && macro_obj[1] == 'y' ? 1000000 : 0;\n"
-        "    PyObject_FREE(macro_obj);\n"
-        "    del_obj = (char *)PyObject_Malloc(1);\n"
-        "    DEL_obj = (char *)PyObject_Malloc(1);\n"
-        "    mem_macro = (char *)PyMem_Malloc(1);\n"
-        "    if (del_obj == NULL || DEL_obj == NULL || mem_macro == NULL) return PyErr_NoMemory();\n"
-        "    PyObject_Del(del_obj);\n"
-        "    PyObject_DEL(DEL_obj);\n"
-        "    PyMem_FREE(mem_macro);\n"
-        "    score += 10000000;\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_pythoncapi_compat_score(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        '    PyObject *abc = PyUnicode_FromString("abc");\n'
-        '    PyObject *abc0def = PyUnicode_FromStringAndSize("abc\\0def", 7);\n'
-        "    PyObject *list = PyList_New(2);\n"
-        "    PyObject *dict = PyDict_New();\n"
-        '    PyObject *key = PyUnicode_FromString("key");\n'
-        '    PyObject *value = PyUnicode_FromString("default");\n'
-        '    PyObject *other = PyUnicode_FromString("other");\n'
-        '    PyObject *null_key = PyUnicode_FromString("null-result");\n'
-        "    PyObject *result = NULL;\n"
-        "    PyObject *item = NULL;\n"
-        "    PyObject *added = NULL;\n"
-        "    if (abc == NULL || abc0def == NULL || list == NULL || dict == NULL || key == NULL || value == NULL || other == NULL || null_key == NULL) return NULL;\n"
-        '    score += PyUnicode_EqualToUTF8(abc, "abc") ? 1 : 0;\n'
-        '    score += !PyUnicode_EqualToUTF8(abc, "ab") ? 10 : 0;\n'
-        '    score += PyUnicode_EqualToUTF8AndSize(abc0def, "abc\\0def", 7) ? 100 : 0;\n'
-        '    score += !PyUnicode_EqualToUTF8(abc0def, "abc\\0def") ? 1000 : 0;\n'
-        "    if (PyList_SetItem(list, 0, PyLong_FromLong(41)) != 0) return NULL;\n"
-        "    if (PyList_SetItem(list, 1, PyLong_FromLong(42)) != 0) return NULL;\n"
-        "    item = PyList_GetItemRef(list, 1);\n"
-        "    if (item == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(item) == 42 ? 10000 : 0;\n"
-        "    Py_DECREF(item);\n"
-        "    if (PyDict_SetDefaultRef(dict, key, value, &result) != 0 || result != value) return NULL;\n"
-        "    score += 100000;\n"
-        "    Py_DECREF(result);\n"
-        "    result = NULL;\n"
-        "    if (PyDict_SetDefaultRef(dict, key, other, &result) != 1 || result != value) return NULL;\n"
-        "    score += 1000000;\n"
-        "    Py_DECREF(result);\n"
-        "    result = NULL;\n"
-        "    if (PyDict_SetDefaultRef(dict, null_key, other, NULL) != 0) return NULL;\n"
-        "    if (PyDict_SetDefaultRef(dict, key, other, NULL) != 1) return NULL;\n"
-        "    score += 10000000;\n"
-        '    if (PyModule_Add(self, "ADDED_BY_MODULE_ADD", PyUnicode_FromString("module-added")) != 0) return NULL;\n'
-        '    added = PyObject_GetAttrString(self, "ADDED_BY_MODULE_ADD");\n'
-        "    if (added == NULL) return NULL;\n"
-        '    score += PyUnicode_EqualToUTF8(added, "module-added") ? 100000000 : 0;\n'
-        "    Py_DECREF(added);\n"
-        "    Py_DECREF(other);\n"
-        "    Py_DECREF(null_key);\n"
-        "    Py_DECREF(value);\n"
-        "    Py_DECREF(key);\n"
-        "    Py_DECREF(dict);\n"
-        "    Py_DECREF(list);\n"
-        "    Py_DECREF(abc0def);\n"
-        "    Py_DECREF(abc);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_mapping_long_exc_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    long score = 0;\n"
-        "    PyObject *dict = PyDict_New();\n"
-        '    PyObject *key = PyUnicode_FromString("a");\n'
-        "    PyObject *value = PyLong_FromLong(33);\n"
-        "    PyObject *got = NULL;\n"
-        "    PyObject *bval = NULL;\n"
-        "    PyObject *missing = NULL;\n"
-        "    PyObject *ss = NULL;\n"
-        "    PyObject *ull = NULL;\n"
-        "    PyObject *i32o = NULL;\n"
-        "    PyObject *i64o = NULL;\n"
-        "    PyObject *u32o = NULL;\n"
-        "    PyObject *u64o = NULL;\n"
-        "    PyObject *ptro = NULL;\n"
-        "    PyObject *neg = NULL;\n"
-        "    PyObject *truth = NULL;\n"
-        "    PyObject *ptype = NULL;\n"
-        "    PyObject *pvalue = NULL;\n"
-        "    PyObject *ptb = NULL;\n"
-        "    PyObject *next_key = NULL;\n"
-        "    PyObject *next_value = NULL;\n"
-        "    PyObject *ref = NULL;\n"
-        "    PyObject *missing_key = NULL;\n"
-        "    PyObject *ckey = NULL;\n"
-        "    PyObject *cval = NULL;\n"
-        "    Py_ssize_t pos = 0;\n"
-        "    int32_t i32 = 0;\n"
-        "    int64_t i64 = 0;\n"
-        "    uint32_t u32 = 0;\n"
-        "    uint64_t u64 = 0;\n"
-        "    char ptr_marker = 0;\n"
-        "    int overflow = 99;\n"
-        "    int optional_rc = 0;\n"
-        "    if (dict == NULL || key == NULL || value == NULL) return NULL;\n"
-        "    if (PyObject_SetItem(dict, key, value) != 0) return NULL;\n"
-        "    got = PyObject_GetItem(dict, key);\n"
-        "    if (got == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(got);\n"
-        "    Py_DECREF(got);\n"
-        "    score += PyObject_Size(dict) * 10;\n"
-        "    score += PyMapping_Size(dict) == 1 ? 37000 : 0;\n"
-        "    bval = PyLong_FromLong(4);\n"
-        '    if (PyMapping_SetItemString(dict, "b", bval) != 0) return NULL;\n'
-        "    Py_DECREF(bval);\n"
-        '    got = PyMapping_GetItemString(dict, "b");\n'
-        "    if (got == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(got);\n"
-        "    Py_DECREF(got);\n"
-        "    score += PyMapping_Length(dict) == 2 ? 38000 : 0;\n"
-        "    score += PyDict_Size(dict) == 2 ? 11000 : 0;\n"
-        "    score += PyDict_Contains(dict, key) == 1 ? 12000 : 0;\n"
-        '    score += PyDict_ContainsString(dict, "b") == 1 ? 13000 : 0;\n'
-        '    score += PyDict_ContainsString(dict, "missing") == 0 ? 14000 : 0;\n'
-        "    score += PyLong_AsLong(PyDict_GetItemWithError(dict, key)) == 33 ? 25000 : 0;\n"
-        "    if (PyDict_GetItemRef(dict, key, &ref) != 1 || ref == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(ref) == 33 ? 26000 : 0;\n"
-        "    Py_DECREF(ref);\n"
-        "    ref = NULL;\n"
-        '    missing_key = PyUnicode_FromString("missing");\n'
-        "    if (missing_key == NULL) return NULL;\n"
-        "    score += PyDict_GetItemRef(dict, missing_key, &ref) == 0 && ref == NULL ? 27000 : 0;\n"
-        "    Py_DECREF(missing_key);\n"
-        "    missing_key = NULL;\n"
-        '    if (PyDict_GetItemStringRef(dict, "b", &ref) != 1 || ref == NULL) return NULL;\n'
-        "    score += PyLong_AsLong(ref) == 4 ? 28000 : 0;\n"
-        "    Py_DECREF(ref);\n"
-        "    ref = NULL;\n"
-        '    ckey = PyUnicode_FromString("c");\n'
-        "    cval = PyLong_FromLong(6);\n"
-        "    if (ckey == NULL || cval == NULL) return NULL;\n"
-        "    if (PyDict_SetItem(dict, ckey, cval) != 0) return NULL;\n"
-        "    Py_DECREF(cval);\n"
-        "    cval = NULL;\n"
-        "    if (PyDict_Pop(dict, ckey, &ref) != 1 || ref == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(ref) == 6 ? 29000 : 0;\n"
-        "    Py_DECREF(ref);\n"
-        "    ref = NULL;\n"
-        "    score += PyDict_Contains(dict, ckey) == 0 ? 30000 : 0;\n"
-        "    score += PyDict_Pop(dict, ckey, &ref) == 0 && ref == NULL ? 31000 : 0;\n"
-        "    cval = PyLong_FromLong(8);\n"
-        "    if (cval == NULL) return NULL;\n"
-        "    if (PyDict_SetItem(dict, ckey, cval) != 0) return NULL;\n"
-        "    Py_DECREF(cval);\n"
-        "    cval = NULL;\n"
-        "    score += PyDict_Pop(dict, ckey, NULL) == 1 ? 33000 : 0;\n"
-        "    score += PyDict_Pop(dict, ckey, NULL) == 0 ? 34000 : 0;\n"
-        "    Py_DECREF(ckey);\n"
-        "    ckey = NULL;\n"
-        "    cval = PyLong_FromLong(7);\n"
-        "    if (cval == NULL) return NULL;\n"
-        '    if (PyMapping_SetItemString(dict, "d", cval) != 0) return NULL;\n'
-        "    Py_DECREF(cval);\n"
-        "    cval = NULL;\n"
-        '    score += PyDict_PopString(dict, "d", NULL) == 1 ? 35000 : 0;\n'
-        '    score += PyDict_PopString(dict, "d", &ref) == 0 && ref == NULL ? 36000 : 0;\n'
-        "    score += PyDict_GetItemWithError(NULL, key) == NULL && PyErr_ExceptionMatches(PyExc_TypeError) ? 32000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    score += PyMapping_Check(dict) ? 100 : 0;\n"
-        '    score += PyMapping_HasKeyString(dict, "b") ? 1000 : 0;\n'
-        '    optional_rc = PyMapping_GetOptionalItemString(dict, "missing", &missing);\n'
-        "    score += optional_rc == 0 && missing == NULL ? 2000 : 0;\n"
-        '    score += PyMapping_HasKeyStringWithError(dict, "b") == 1 ? 3000 : 0;\n'
-        "    if (PyDict_DelItem(dict, key) != 0) return NULL;\n"
-        "    score += PyDict_Contains(dict, key) == 0 ? 15000 : 0;\n"
-        "    score += PyDict_Size(dict) == 1 ? 16000 : 0;\n"
-        "    score += PyMapping_HasKey(dict, key) == 0 ? 4000 : 0;\n"
-        "    if (PyDict_SetItem(dict, key, value) != 0) return NULL;\n"
-        "    if (PyObject_DelItem(dict, key) != 0) return NULL;\n"
-        "    score += PyMapping_HasKey(dict, key) == 0 ? 50000 : 0;\n"
-        "    if (!PyDict_Next(dict, &pos, &next_key, &next_value)) return NULL;\n"
-        '    score += PyUnicode_CompareWithASCIIString(next_key, "b") == 0 && PyLong_AsLong(next_value) == 4 ? 23000 : 0;\n'
-        "    score += !PyDict_Next(dict, &pos, &next_key, &next_value) && pos > 0 ? 24000 : 0;\n"
-        "    got = PyLong_FromSize_t(12);\n"
-        "    if (got == NULL) return NULL;\n"
-        "    score += (long)PyLong_AsSize_t(got);\n"
-        "    score += PyLong_AsInt(got) == 12 ? 17000 : 0;\n"
-        "    Py_DECREF(got);\n"
-        "    i32o = PyLong_FromInt32((int32_t)-1234);\n"
-        "    if (i32o == NULL || PyLong_AsInt32(i32o, &i32) != 0) return NULL;\n"
-        "    score += i32 == (int32_t)-1234 ? 18000 : 0;\n"
-        "    Py_DECREF(i32o);\n"
-        "    u32o = PyLong_FromUInt32((uint32_t)4000000000U);\n"
-        "    if (u32o == NULL || PyLong_AsUInt32(u32o, &u32) != 0) return NULL;\n"
-        "    score += u32 == (uint32_t)4000000000U ? 19000 : 0;\n"
-        "    Py_DECREF(u32o);\n"
-        "    i64o = PyLong_FromInt64((int64_t)-1234567890123LL);\n"
-        "    if (i64o == NULL || PyLong_AsInt64(i64o, &i64) != 0) return NULL;\n"
-        "    score += i64 == (int64_t)-1234567890123LL ? 20000 : 0;\n"
-        "    Py_DECREF(i64o);\n"
-        "    u64o = PyLong_FromUInt64((uint64_t)9223372036854775813ULL);\n"
-        "    if (u64o == NULL || PyLong_AsUInt64(u64o, &u64) != 0) return NULL;\n"
-        "    score += u64 == (uint64_t)9223372036854775813ULL ? 21000 : 0;\n"
-        "    Py_DECREF(u64o);\n"
-        "    ptro = PyLong_FromVoidPtr((void *)&ptr_marker);\n"
-        "    if (ptro == NULL) return NULL;\n"
-        "    score += PyLong_AsVoidPtr(ptro) == (void *)&ptr_marker ? 22000 : 0;\n"
-        "    Py_DECREF(ptro);\n"
-        "    ss = PyLong_FromSsize_t((Py_ssize_t)-3);\n"
-        "    if (ss == NULL) return NULL;\n"
-        "    score += PyLong_AsLongAndOverflow(ss, &overflow) == -3 && overflow == 0 ? 5000 : 0;\n"
-        "    Py_DECREF(ss);\n"
-        "    ull = PyLong_FromUnsignedLongLong(42ULL);\n"
-        "    if (ull == NULL) return NULL;\n"
-        "    score += (long)PyLong_AsUnsignedLongLong(ull);\n"
-        "    score += (long)PyLong_AsUnsignedLong(ull);\n"
-        "    neg = PyLong_FromLong(-1);\n"
-        "    if (neg == NULL) return NULL;\n"
-        "    score += PyLong_AsUnsignedLongLongMask(neg) == (unsigned long long)-1 ? 6000 : 0;\n"
-        "    score += PyLong_Check(ull) ? 7000 : 0;\n"
-        "    truth = PyBool_FromLong(1);\n"
-        "    if (truth == NULL) return NULL;\n"
-        "    score += PyLong_Check(truth) ? 8000 : 0;\n"
-        "    score += !PyLong_CheckExact(truth) ? 9000 : 0;\n"
-        "    Py_DECREF(truth);\n"
-        "    Py_DECREF(neg);\n"
-        "    Py_DECREF(ull);\n"
-        "    PyErr_SetObject(PyExc_KeyError, key);\n"
-        "    score += PyErr_ExceptionMatches(PyExc_KeyError) ? 10000 : 0;\n"
-        "    PyErr_Fetch(&ptype, &pvalue, &ptb);\n"
-        "    score += ptype != NULL && pvalue != NULL ? 20000 : 0;\n"
-        "    PyErr_Restore(ptype, pvalue, ptb);\n"
-        "    score += PyErr_GivenExceptionMatches(PyErr_Occurred(), PyExc_KeyError) ? 30000 : 0;\n"
-        "    PyErr_Clear();\n"
-        "    Py_DECREF(value);\n"
-        "    Py_DECREF(key);\n"
-        "    Py_DECREF(dict);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_unicode_from_format_v(const char *format, ...) {\n"
-        "    __builtin_va_list ap;\n"
-        "    __builtin_va_start(ap, format);\n"
-        "    PyObject *result = PyUnicode_FromFormatV(format, ap);\n"
-        "    __builtin_va_end(ap);\n"
-        "    return result;\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_call_type_format_score(PyObject *self, PyObject *args) {\n"
-        "    (void)args;\n"
-        "    PyObject *callable = NULL;\n"
-        "    PyObject *called = NULL;\n"
-        "    PyObject *method0 = NULL;\n"
-        "    PyObject *method1 = NULL;\n"
-        "    PyObject *method_noargs = NULL;\n"
-        "    PyObject *method_name = NULL;\n"
-        "    PyObject *formatted = NULL;\n"
-        "    PyObject *formatted_v = NULL;\n"
-        "    PyObject *type_obj = NULL;\n"
-        "    PyObject *label = NULL;\n"
-        "    long score = 0;\n"
-        '    callable = PyObject_GetAttrString(self, "tuple_sum");\n'
-        "    if (callable == NULL) return NULL;\n"
-        "    called = PyObject_CallFunction(callable, NULL);\n"
-        "    Py_DECREF(callable);\n"
-        "    if (called == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(called);\n"
-        "    Py_DECREF(called);\n"
-        '    method0 = PyObject_CallMethod(self, "tuple_sum", NULL);\n'
-        "    if (method0 == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(method0) * 10;\n"
-        "    Py_DECREF(method0);\n"
-        '    method1 = PyObject_CallMethod(self, "has_attr", "Os", self, "MAGIC");\n'
-        "    if (method1 == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(method1) * 100;\n"
-        "    Py_DECREF(method1);\n"
-        '    method_name = PyUnicode_FromString("tuple_sum");\n'
-        "    if (method_name == NULL) return NULL;\n"
-        "    method_noargs = PyObject_CallMethodNoArgs(self, method_name);\n"
-        "    Py_DECREF(method_name);\n"
-        "    if (method_noargs == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(method_noargs) * 1000;\n"
-        "    Py_DECREF(method_noargs);\n"
-        '    label = PyUnicode_FromString("ok");\n'
-        "    if (label == NULL) return NULL;\n"
-        '    formatted = PyUnicode_FromFormat("v=%ld/%S", 3L, label);\n'
-        "    if (formatted == NULL) return NULL;\n"
-        '    score += PyUnicode_CompareWithASCIIString(formatted, "v=3/ok") == 0 ? 10000 : 0;\n'
-        "    Py_DECREF(formatted);\n"
-        '    formatted_v = objectapi_unicode_from_format_v("vv=%ld/%S", 4L, label);\n'
-        "    if (formatted_v == NULL) return NULL;\n"
-        '    score += PyUnicode_CompareWithASCIIString(formatted_v, "vv=4/ok") == 0 ? 100000 : 0;\n'
-        "    Py_DECREF(formatted_v);\n"
-        "    Py_DECREF(label);\n"
-        "    type_obj = PyObject_Type(self);\n"
-        "    if (type_obj == NULL) return NULL;\n"
-        "    score += PyObject_IsInstance(self, type_obj) == 1 ? 20000 : 0;\n"
-        "    Py_DECREF(type_obj);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_call_helper_score(PyObject *self, PyObject *args) {\n"
-        "    PyObject *callable = NULL;\n"
-        "    PyObject *method_name = NULL;\n"
-        "    PyObject *result = NULL;\n"
-        "    PyObject *vc_args[1];\n"
-        "    PyObject *vc_method_args[2];\n"
-        "    long score = 0;\n"
-        "    (void)args;\n"
-        '    callable = PyObject_GetAttrString(self, "tuple_sum");\n'
-        "    if (callable == NULL) return NULL;\n"
-        "    result = PyObject_CallNoArgs(callable);\n"
-        "    Py_DECREF(callable);\n"
-        "    if (result == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(result);\n"
-        "    Py_DECREF(result);\n"
-        '    callable = PyObject_GetAttrString(self, "set_attr");\n'
-        "    if (callable == NULL) return NULL;\n"
-        "    result = PyObject_CallOneArg(callable, self);\n"
-        "    Py_DECREF(callable);\n"
-        "    if (result == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(result) * 10;\n"
-        "    Py_DECREF(result);\n"
-        '    method_name = PyUnicode_FromString("set_attr");\n'
-        "    if (method_name == NULL) return NULL;\n"
-        "    result = PyObject_CallMethodOneArg(self, method_name, self);\n"
-        "    Py_DECREF(method_name);\n"
-        "    if (result == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(result) * 100;\n"
-        "    Py_DECREF(result);\n"
-        '    callable = PyObject_GetAttrString(self, "set_attr");\n'
-        "    if (callable == NULL) return NULL;\n"
-        "    vc_args[0] = self;\n"
-        "    result = PyObject_Vectorcall(callable, vc_args, 1, NULL);\n"
-        "    Py_DECREF(callable);\n"
-        "    if (result == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(result) * 1000;\n"
-        "    Py_DECREF(result);\n"
-        '    method_name = PyUnicode_FromString("set_attr");\n'
-        "    if (method_name == NULL) return NULL;\n"
-        "    vc_method_args[0] = self;\n"
-        "    vc_method_args[1] = self;\n"
-        "    result = PyObject_VectorcallMethod(method_name, vc_method_args, 2, NULL);\n"
-        "    Py_DECREF(method_name);\n"
-        "    if (result == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(result) * 10000;\n"
-        "    Py_DECREF(result);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_number_protocol_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *a = PyLong_FromLong(9);\n"
-        "    PyObject *b = PyLong_FromLong(4);\n"
-        "    PyObject *two = PyLong_FromLong(2);\n"
-        '    PyObject *text = PyUnicode_FromString("x");\n'
-        "    PyObject *add = NULL;\n"
-        "    PyObject *sub = NULL;\n"
-        "    PyObject *mul = NULL;\n"
-        "    PyObject *div = NULL;\n"
-        "    PyObject *floor_div = NULL;\n"
-        "    PyObject *rem = NULL;\n"
-        "    PyObject *pow_obj = NULL;\n"
-        "    PyObject *neg = NULL;\n"
-        "    PyObject *pos = NULL;\n"
-        "    PyObject *abs_obj = NULL;\n"
-        "    PyObject *index_true = NULL;\n"
-        "    PyObject *repeat = NULL;\n"
-        "    long score = 0;\n"
-        "    if (a == NULL || b == NULL || two == NULL || text == NULL) return NULL;\n"
-        "    add = PyNumber_Add(a, b);\n"
-        "    sub = PyNumber_Subtract(a, b);\n"
-        "    mul = PyNumber_Multiply(a, b);\n"
-        "    div = PyNumber_TrueDivide(a, b);\n"
-        "    floor_div = PyNumber_FloorDivide(a, b);\n"
-        "    rem = PyNumber_Remainder(a, b);\n"
-        "    pow_obj = PyNumber_Power(b, two, Py_None);\n"
-        "    neg = PyNumber_Negative(b);\n"
-        "    pos = PyNumber_Positive(b);\n"
-        "    abs_obj = PyNumber_Absolute(neg);\n"
-        "    index_true = PyNumber_Index(Py_True);\n"
-        "    repeat = PyNumber_Multiply(text, two);\n"
-        "    if (add == NULL || sub == NULL || mul == NULL || div == NULL || floor_div == NULL || rem == NULL || pow_obj == NULL || neg == NULL || pos == NULL || abs_obj == NULL || index_true == NULL || repeat == NULL) return NULL;\n"
-        "    score += PyLong_AsLong(add);\n"
-        "    score += PyLong_AsLong(sub) * 10;\n"
-        "    score += PyLong_AsLong(mul) * 100;\n"
-        "    score += (long)(PyFloat_AsDouble(div) * 100.0);\n"
-        "    score += PyLong_AsLong(floor_div) * 1000;\n"
-        "    score += PyLong_AsLong(rem) * 10000;\n"
-        "    score += PyLong_AsLong(pos) * 100000;\n"
-        "    score += PyLong_AsLong(pow_obj) * 100000;\n"
-        "    score += PyLong_AsLong(abs_obj) * 1000000;\n"
-        "    score += (long)PyNumber_AsSsize_t(b, PyExc_OverflowError) * 10000000;\n"
-        "    score += PyObject_Not(Py_False) * 100000000;\n"
-        "    score += PyIndex_Check(a) * 200000000;\n"
-        "    score += PyLong_AsLong(index_true) * 300000000;\n"
-        '    score += PyUnicode_CompareWithASCIIString(repeat, "xx") == 0 ? 400000000 : 0;\n'
-        "    Py_DECREF(repeat);\n"
-        "    Py_DECREF(index_true);\n"
-        "    Py_DECREF(abs_obj);\n"
-        "    Py_DECREF(pos);\n"
-        "    Py_DECREF(neg);\n"
-        "    Py_DECREF(pow_obj);\n"
-        "    Py_DECREF(rem);\n"
-        "    Py_DECREF(floor_div);\n"
-        "    Py_DECREF(div);\n"
-        "    Py_DECREF(mul);\n"
-        "    Py_DECREF(sub);\n"
-        "    Py_DECREF(add);\n"
-        "    Py_DECREF(text);\n"
-        "    Py_DECREF(two);\n"
-        "    Py_DECREF(b);\n"
-        "    Py_DECREF(a);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyObject *objectapi_number_bitwise_score(PyObject *self, PyObject *args) {\n"
-        "    (void)self;\n"
-        "    (void)args;\n"
-        "    PyObject *one = PyLong_FromLong(1);\n"
-        "    PyObject *two = PyLong_FromLong(2);\n"
-        "    PyObject *three = PyLong_FromLong(3);\n"
-        "    PyObject *four = PyLong_FromLong(4);\n"
-        "    PyObject *six = PyLong_FromLong(6);\n"
-        "    PyObject *seven = PyLong_FromLong(7);\n"
-        "    PyObject *eight = PyLong_FromLong(8);\n"
-        "    PyObject *float_obj = PyFloat_FromDouble(6.5);\n"
-        '    PyObject *text = PyUnicode_FromString("x");\n'
-        "    PyObject *as_long = NULL;\n"
-        "    PyObject *as_float = NULL;\n"
-        "    PyObject *and_obj = NULL;\n"
-        "    PyObject *or_obj = NULL;\n"
-        "    PyObject *xor_obj = NULL;\n"
-        "    PyObject *lshift_obj = NULL;\n"
-        "    PyObject *rshift_obj = NULL;\n"
-        "    PyObject *invert_obj = NULL;\n"
-        "    PyObject *from_double = NULL;\n"
-        "    long score = 0;\n"
-        "    if (one == NULL || two == NULL || three == NULL || four == NULL || six == NULL || seven == NULL || eight == NULL || float_obj == NULL || text == NULL) return NULL;\n"
-        "    as_long = PyNumber_Long(float_obj);\n"
-        "    from_double = PyLong_FromDouble(-3.75);\n"
-        "    as_float = PyNumber_Float(seven);\n"
-        "    and_obj = PyNumber_And(six, three);\n"
-        "    or_obj = PyNumber_Or(four, one);\n"
-        "    xor_obj = PyNumber_Xor(seven, three);\n"
-        "    lshift_obj = PyNumber_Lshift(one, three);\n"
-        "    rshift_obj = PyNumber_Rshift(eight, two);\n"
-        "    invert_obj = PyNumber_Invert(two);\n"
-        "    if (as_long == NULL || from_double == NULL || as_float == NULL || and_obj == NULL || or_obj == NULL || xor_obj == NULL || lshift_obj == NULL || rshift_obj == NULL || invert_obj == NULL) return NULL;\n"
-        "    score += PyNumber_Check(seven) ? 1 : 0;\n"
-        "    score += !PyNumber_Check(text) ? 2 : 0;\n"
-        "    score += PyLong_AsLong(as_long) == 6 ? 4 : 0;\n"
-        "    score += PyFloat_AS_DOUBLE(as_float) == 7.0 ? 8 : 0;\n"
-        "    score += PyLong_AsDouble(seven) == 7.0 ? 16 : 0;\n"
-        "    score += PyFloat_AS_DOUBLE(float_obj) == 6.5 ? 32 : 0;\n"
-        "    score += PyLong_AsLong(and_obj) == 2 ? 64 : 0;\n"
-        "    score += PyLong_AsLong(or_obj) == 5 ? 128 : 0;\n"
-        "    score += PyLong_AsLong(xor_obj) == 4 ? 256 : 0;\n"
-        "    score += PyLong_AsLong(lshift_obj) == 8 ? 512 : 0;\n"
-        "    score += PyLong_AsLong(rshift_obj) == 2 ? 1024 : 0;\n"
-        "    score += PyLong_AsLong(invert_obj) == -3 ? 2048 : 0;\n"
-        "    score += PyLong_AsLong(from_double) == -3 ? 4096 : 0;\n"
-        "    Py_DECREF(invert_obj);\n"
-        "    Py_DECREF(rshift_obj);\n"
-        "    Py_DECREF(lshift_obj);\n"
-        "    Py_DECREF(xor_obj);\n"
-        "    Py_DECREF(or_obj);\n"
-        "    Py_DECREF(and_obj);\n"
-        "    Py_DECREF(as_float);\n"
-        "    Py_DECREF(from_double);\n"
-        "    Py_DECREF(as_long);\n"
-        "    Py_DECREF(text);\n"
-        "    Py_DECREF(float_obj);\n"
-        "    Py_DECREF(eight);\n"
-        "    Py_DECREF(seven);\n"
-        "    Py_DECREF(six);\n"
-        "    Py_DECREF(four);\n"
-        "    Py_DECREF(three);\n"
-        "    Py_DECREF(two);\n"
-        "    Py_DECREF(one);\n"
-        "    return PyLong_FromLong(score);\n"
-        "}\n"
-        "\n"
-        "static PyMethodDef ObjectApiMethods[] = {\n"
-        '    {"tuple_sum", objectapi_tuple_sum, METH_VARARGS, "tuple C-API smoke"},\n'
-        '    {"pack_sum", objectapi_pack_sum, METH_VARARGS, "PyTuple_Pack smoke"},\n'
-        '    {"dict_answer", objectapi_dict_answer, METH_VARARGS, "dict C-API smoke"},\n'
-        '    {"list_sum", objectapi_list_sum, METH_VARARGS, "list C-API smoke"},\n'
-        '    {"bytes_sum", objectapi_bytes_sum, METH_VARARGS, "bytes C-API smoke"},\n'
-        '    {"bytes_size_sum", objectapi_bytes_size_sum, METH_VARARGS, "PyBytes_AsStringAndSize smoke"},\n'
-        '    {"unicode_prefix", objectapi_unicode_prefix, METH_VARARGS, "PyUnicode_FromStringAndSize smoke"},\n'
-        '    {"unicode_utf8_size_score", objectapi_unicode_utf8_size_score, METH_VARARGS, "PyUnicode_AsUTF8AndSize smoke"},\n'
-        '    {"unicode_decode_length_score", objectapi_unicode_decode_length_score, METH_VARARGS, "Unicode decode/length smoke"},\n'
-        '    {"unicode_encode_concat_score", objectapi_unicode_encode_concat_score, METH_VARARGS, "Unicode encode/concat C-API smoke"},\n'
-        '    {"unicode_macro_score", objectapi_unicode_macro_score, METH_VARARGS, "Unicode macro C-API smoke"},\n'
-        '    {"unicode_kind_score", objectapi_unicode_kind_score, METH_VARARGS, "Unicode kind/data C-API smoke"},\n'
-        '    {"float_bool_score", objectapi_float_bool_score, METH_VARARGS, "float/bool C-API smoke"},\n'
-        '    {"scalar_complex_score", objectapi_scalar_complex_score, METH_VARARGS, "scalar/complex C-API smoke"},\n'
-        '    {"set_attr", objectapi_set_attr, METH_VARARGS, "attr string smoke"},\n'
-        '    {"has_attr", objectapi_has_attr, METH_VARARGS, "has attr string smoke"},\n'
-        '    {"format_error", objectapi_format_error, METH_VARARGS, "PyErr_Format smoke"},\n'
-        '    {"warning_score", objectapi_warning_score, METH_VARARGS, "warning C-API smoke"},\n'
-        '    {"gil_state_score", objectapi_gil_state_score, METH_VARARGS, "GIL state C-API smoke"},\n'
-        '    {"error_helper_score", objectapi_error_helper_score, METH_VARARGS, "error helper C-API smoke"},\n'
-        '    {"exception_global_score", objectapi_exception_global_score, METH_VARARGS, "exception global C-API smoke"},\n'
-        '    {"module_dict_magic", objectapi_module_dict_magic, METH_VARARGS, "PyModule_GetDict smoke"},\n'
-        '    {"bump_module_global", objectapi_bump_module_global, METH_VARARGS, "mutate module globals"},\n'
-        '    {"delete_module_global", objectapi_delete_module_global, METH_VARARGS, "delete module global"},\n'
-        '    {"str_repr_compare", objectapi_str_repr_compare, METH_VARARGS, "str/repr/richcompare smoke"},\n'
-        '    {"print_score", objectapi_print_score, METH_VARARGS, "PyObject_Print smoke"},\n'
-        '    {"unsigned_sum", objectapi_unsigned_sum, METH_VARARGS, "unsigned long constructors smoke"},\n'
-        '    {"import_self_magic", objectapi_import_self_magic, METH_VARARGS, "PyImport_ImportModule smoke"},\n'
-        '    {"sequence_score", objectapi_sequence_score, METH_VARARGS, "sequence/type-check C-API smoke"},\n'
-        '    {"iter_contains_score", objectapi_iter_contains_score, METH_VARARGS, "iteration/containment C-API smoke"},\n'
-        '    {"collection_views_score", objectapi_collection_views_score, METH_VARARGS, "list/dict collection-view C-API smoke"},\n'
-        '    {"set_score", objectapi_set_score, METH_VARARGS, "set C-API smoke"},\n'
-        '    {"attr_hash_score", objectapi_attr_hash_score, METH_VARARGS, "object attr/hash C-API smoke"},\n'
-        '    {"build_mem_kw_score", objectapi_build_mem_kw_score, METH_VARARGS, "build/memory/keyword C-API smoke"},\n'
-        '    {"refcnt_macro_score", objectapi_refcnt_macro_score, METH_VARARGS, "refcount macro C-API smoke"},\n'
-        '    {"memory_os_score", objectapi_memory_os_score, METH_VARARGS, "raw/object memory and PyOS smoke"},\n'
-        '    {"pythoncapi_compat_score", objectapi_pythoncapi_compat_score, METH_VARARGS, "pythoncapi-compat C-API smoke"},\n'
-        '    {"mapping_long_exc_score", objectapi_mapping_long_exc_score, METH_VARARGS, "mapping/long/exception C-API smoke"},\n'
-        '    {"call_type_format_score", objectapi_call_type_format_score, METH_VARARGS, "call/type/format C-API smoke"},\n'
-        '    {"call_helper_score", objectapi_call_helper_score, METH_VARARGS, "call helper C-API smoke"},\n'
-        '    {"number_protocol_score", objectapi_number_protocol_score, METH_VARARGS, "abstract number protocol C-API smoke"},\n'
-        '    {"number_bitwise_score", objectapi_number_bitwise_score, METH_VARARGS, "number conversion/bitwise C-API smoke"},\n'
-        "    {NULL, NULL, 0, NULL},\n"
-        "};\n"
-        "\n"
-        "static PyModuleDef objectapimodule = {\n"
-        '    PyModuleDef_HEAD_INIT, "objectapi", NULL, -1, ObjectApiMethods,\n'
-        "};\n"
-        "\n"
-        "PyMODINIT_FUNC PyInit_objectapi(void) {\n"
-        "    PyObject *module = PyModule_Create(&objectapimodule);\n"
-        "    if (module == NULL) return NULL;\n"
-        '    if (PyModule_AddIntConstant(module, "MAGIC", 12) != 0) return NULL;\n'
-        '    if (PyModule_AddStringConstant(module, "LABEL", "ok") != 0) return NULL;\n'
-        "    PyObject *added_ref = PyLong_FromLong(77);\n"
-        "    if (added_ref == NULL) return NULL;\n"
-        '    if (PyModule_AddObjectRef(module, "ADDED_REF", added_ref) != 0) return NULL;\n'
-        "    PyObject *dict = PyModule_GetDict(module);\n"
-        '    PyObject *exc = PyErr_NewException("objectapi.CustomError", NULL, NULL);\n'
-        "    if (dict == NULL || exc == NULL) return NULL;\n"
-        '    if (PyDict_SetItemString(dict, "CustomError", exc) != 0) return NULL;\n'
-        "    Py_DECREF(exc);\n"
-        "    Py_DECREF(added_ref);\n"
-        "    return module;\n"
-        "}\n",
+        (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "native_extensions"
+            / "objectapi.c"
+        ).read_text(encoding="utf-8"),
     )
 
 
@@ -13370,12 +2827,13 @@ def _compile_numpy_25_capi_batch_extension(tmp_path: Path) -> Path:
 
 
 def _compile_main(
-    site: Path, main: Path, exe: Path, *, runtime_cc: str = "cc"
+    site: Path, main: Path, exe: Path, *, runtime_cc: str = "cc",
+    self_link: str = "cc",
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_PACKAGE_SITE"] = str(site)
-    env["PCC_SELF_LINK"] = "cc"
+    env["PCC_SELF_LINK"] = self_link
     env["PCC_RUNTIME_CC"] = runtime_cc
     return subprocess.run(
         [
@@ -13384,7 +2842,6 @@ def _compile_main(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13415,6 +2872,229 @@ def _run_main(
     )
 
 
+_IMMORTAL_SOURCE = """\
+#include <Python.h>
+
+static PyObject *probe(PyObject *self, PyObject *o) {
+    return Py_BuildValue("(iiiiis)", o == Py_None, o == Py_True, o == Py_False,
+                         o == Py_NotImplemented, Py_REFCNT(o) >= (1L << 30),
+                         Py_TYPE(o)->tp_name);
+}
+
+static PyObject *unique(PyObject *self, PyObject *o) {
+    Py_SET_REFCNT(o, 1);
+    return PyLong_FromLong(PyUnstable_Object_IsUniquelyReferenced(o));
+}
+
+static PyObject *none(PyObject *self, PyObject *unused) {
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef methods[] = {
+    {"probe", probe, METH_O, NULL},
+    {"unique", unique, METH_O, NULL},
+    {"none", none, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+static struct PyModuleDef def = {PyModuleDef_HEAD_INIT, "immortaldemo", NULL, -1, methods};
+PyMODINIT_FUNC PyInit_immortaldemo(void) { return PyModule_Create(&def); }
+"""
+
+
+def test_owned_link_exports_header_runtime_symbols_and_immortal_counts(tmp_path):
+    # Python.h reaches the runtime through data symbols (py_None, py_True,
+    # py_False, py_NotImplemented) and pcc_capi_* accessors, not only Py*
+    # functions. The owned link must export them, or dlopen fails on the
+    # first Py_RETURN_NONE. Immortal objects report CPython's immortal
+    # count, which Py_SET_REFCNT cannot change, and the singletons' types
+    # have their CPython names.
+    site = _compile_extension(tmp_path, "immortaldemo", _IMMORTAL_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import immortaldemo\n"
+        "for value in (None, True, False, NotImplemented, ..., 3):\n"
+        "    print(immortaldemo.probe(value))\n"
+        "print(immortaldemo.unique(None))\n"
+        "print(immortaldemo.none() is None)\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe, runtime_cc="pcc", self_link="pcc")
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == [
+        "(1, 0, 0, 0, 1, 'NoneType')",
+        "(0, 1, 0, 0, 1, 'bool')",
+        "(0, 0, 1, 0, 1, 'bool')",
+        "(0, 0, 0, 1, 1, 'NotImplementedType')",
+        "(0, 0, 0, 0, 1, 'ellipsis')",
+        "(0, 0, 0, 0, 1, 'int')",
+        "0",
+        "True",
+    ]
+
+
+_TYPE_SOURCE = """\
+#include <Python.h>
+
+static PyObject *info(PyObject *self, PyObject *o) {
+    PyTypeObject *t = Py_TYPE(o);
+    PyTypeObject *b = t->tp_base;
+    return Py_BuildValue("(sisi)", t->tp_name,
+                         (t->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0,
+                         b ? b->tp_name : "<null>",
+                         (t->tp_flags & Py_TPFLAGS_LONG_SUBCLASS) != 0);
+}
+
+static PyObject *typeobj(PyObject *self, PyObject *o) {
+    return Py_NewRef((PyObject *)Py_TYPE(o));
+}
+
+static PyObject *argname(PyObject *self, PyObject *cls) {
+    return PyUnicode_FromString(((PyTypeObject *)cls)->tp_name);
+}
+
+static PyObject *check(PyObject *self, PyObject *args) {
+    PyObject *o, *t;
+    if (!PyArg_ParseTuple(args, "OO", &o, &t)) return NULL;
+    return Py_BuildValue("(ii)", PyObject_TypeCheck(o, (PyTypeObject *)t),
+                         PyType_IsSubtype(Py_TYPE(o), (PyTypeObject *)t));
+}
+
+static PyObject *same(PyObject *self, PyObject *args) {
+    PyObject *a, *b;
+    if (!PyArg_ParseTuple(args, "OO", &a, &b)) return NULL;
+    return PyLong_FromLong(Py_TYPE(a) == Py_TYPE(b));
+}
+
+static PyObject *remake(PyObject *self, PyObject *o) {
+    return PyObject_CallNoArgs((PyObject *)Py_TYPE(o));
+}
+
+static PyObject *uses(PyObject *self, PyObject *o) {
+    PyObject *t = (PyObject *)Py_TYPE(o);
+    PyObject *name = PyObject_GetAttrString(t, "__name__");
+    if (name == NULL) return NULL;
+    PyObject *repr = PyObject_Repr(t);
+    if (repr == NULL) return NULL;
+    PyObject *type_of = PyObject_Type(o);
+    int inst = PyObject_IsInstance(o, t);
+    PyObject *out = Py_BuildValue("(OOsi)", name, repr,
+                                  ((PyTypeObject *)type_of)->tp_name, inst);
+    Py_DECREF(name);
+    Py_DECREF(repr);
+    Py_DECREF(type_of);
+    return out;
+}
+
+static PyMethodDef methods[] = {
+    {"info", info, METH_O, NULL},
+    {"typeobj", typeobj, METH_O, NULL},
+    {"argname", argname, METH_O, NULL},
+    {"check", check, METH_VARARGS, NULL},
+    {"same", same, METH_VARARGS, NULL},
+    {"remake", remake, METH_O, NULL},
+    {"uses", uses, METH_O, NULL},
+    {NULL, NULL, 0, NULL},
+};
+static struct PyModuleDef def = {PyModuleDef_HEAD_INIT, "typedemo", NULL, -1, methods};
+PyMODINIT_FUNC PyInit_typedemo(void) { return PyModule_Create(&def); }
+"""
+
+
+_TYPE_PROGRAM = """\
+import typedemo as tp
+
+
+class Base:
+    pass
+
+
+class Child(Base):
+    pass
+
+
+class Other:
+    pass
+
+
+class Both(Child, Other):
+    pass
+
+
+class MyInt(int):
+    pass
+
+
+class MyDict(dict):
+    pass
+
+
+class Meta(type):
+    pass
+
+
+class WithMeta(metaclass=Meta):
+    pass
+
+
+slice_type = type(slice(1, 2))
+for value in (1, "s", [], None, Base(), Child(), Both(), MyInt(3), MyDict(), ValueError("x"),
+              slice(1, 2), Base):
+    print(tp.info(value))
+print(tp.typeobj(1) is int, tp.typeobj(Child()) is Child, tp.typeobj(Base) is type,
+      tp.typeobj(WithMeta) is Meta, tp.typeobj(slice(1)) is slice_type)
+print(tp.argname(Base), tp.argname(int), tp.argname(Meta), tp.argname(ValueError))
+print(tp.check(Child(), Base), tp.check(Base(), Child), tp.check(Both(), Other),
+      tp.check(MyInt(2), int), tp.check(Child(), object), tp.check(True, int))
+print(tp.same(Base(), Base()), tp.same(Base(), Child()), tp.same(ValueError(), KeyError()),
+      tp.same(ValueError(), ValueError()), tp.same(1, 2), tp.same(1, "a"))
+made = tp.remake(Child())
+print(type(made) is Child, tp.remake(3), tp.remake("x") == "")
+print(tp.uses(Child()), tp.uses(5), tp.uses(KeyError("k")))
+"""
+
+
+def test_py_type_gives_every_object_a_type_object(tmp_path):
+    # Py_TYPE(o) of an instance of a pcc class, an exception or a class is
+    # a type object of its own (it was NULL, and C code reading tp_name
+    # crashed), with CPython's tp_name, heap flag and tp_base, and every
+    # builtin type derives from object. PyObject_TypeCheck follows the
+    # class's MRO; a class passed to C arrives as its type object; a type
+    # object C returns or calls, reads or checks against is its class; and
+    # two objects compare by type through Py_TYPE(a) == Py_TYPE(b). The
+    # expected lines are what CPython 3.15 prints for the same extension.
+    site = _compile_extension(tmp_path, "typedemo", _TYPE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_TYPE_PROGRAM, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe, runtime_cc="pcc", self_link="pcc")
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == [
+        "('int', 0, 'object', 1)",
+        "('str', 0, 'object', 0)",
+        "('list', 0, 'object', 0)",
+        "('NoneType', 0, 'object', 0)",
+        "('Base', 1, 'object', 0)",
+        "('Child', 1, 'Base', 0)",
+        "('Both', 1, 'Child', 0)",
+        "('MyInt', 1, 'int', 1)",
+        "('MyDict', 1, 'dict', 0)",
+        "('ValueError', 0, 'Exception', 0)",
+        "('slice', 0, 'object', 0)",
+        "('type', 0, 'object', 0)",
+        'True True True True True',
+        'Base int Meta ValueError',
+        '(1, 1) (0, 0) (1, 1) (1, 1) (1, 1) (1, 1)',
+        '1 0 0 1 1 0',
+        'True 0 True',
+        '(\'Child\', "<class \'__main__.Child\'>", \'Child\', 1) (\'int\', "<class \'int\'>", \'int\', 1) (\'KeyError\', "<class \'KeyError\'>", \'KeyError\', 1)',
+    ]
+
+
 def test_pcc_native_extension_import_runs_under_self_backend_no_libpython(tmp_path):
     site = _compile_demo_extension(tmp_path)
     main = tmp_path / "main.py"
@@ -13434,7 +3114,6 @@ def test_pcc_native_extension_import_runs_under_self_backend_no_libpython(tmp_pa
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13492,6 +3171,290 @@ def test_relative_extension_import_publishes_wrapper_module_binding(tmp_path):
 
     assert run.returncode == 0, run.stderr
     assert run.stdout == "True\n_native\n"
+
+
+def test_extension_package_importing_sys_initializes_the_sys_port(tmp_path):
+    # A module that imports a C extension by absolute name also imports sys,
+    # so the closure compiles pcc's sys port in
+    # (_expand_native_extension_module_object_ports).
+    # The port's own ``import sys as _native_sys`` bound the port module
+    # while it was still initializing, and ``argv = _native_sys.argv``
+    # raised AttributeError before main ran (protobuf's google package).
+    # The extension then reads sys.hexversion and sys.maxsize through
+    # PyImport_ImportModule("sys"), as upb does, and gets the port.
+    site = _compile_extension(
+        tmp_path,
+        "_native",
+        "#define PY_SSIZE_T_CLEAN\n"
+        "#include <Python.h>\n"
+        "static struct PyModuleDef module = {\n"
+        "    PyModuleDef_HEAD_INIT, \"_native\", NULL, -1, NULL,\n"
+        "};\n"
+        "static long read_sys(const char *name) {\n"
+        "    PyObject *sys = PyImport_ImportModule(\"sys\");\n"
+        "    if (sys == NULL) return -1;\n"
+        "    PyObject *value = PyObject_GetAttrString(sys, name);\n"
+        "    Py_DECREF(sys);\n"
+        "    if (value == NULL) return -1;\n"
+        "    long out = PyLong_AsLong(value);\n"
+        "    Py_DECREF(value);\n"
+        "    return out;\n"
+        "}\n"
+        "PyMODINIT_FUNC PyInit__native(void) {\n"
+        "    long hexversion = read_sys(\"hexversion\");\n"
+        "    if (hexversion == -1 && PyErr_Occurred()) return NULL;\n"
+        "    long maxsize = read_sys(\"maxsize\");\n"
+        "    if (maxsize == -1 && PyErr_Occurred()) return NULL;\n"
+        "    PyObject *m = PyModule_Create(&module);\n"
+        "    if (m == NULL) return NULL;\n"
+        "    PyModule_AddIntConstant(m, \"modern\", hexversion >= 0x03080000);\n"
+        "    PyModule_AddIntConstant(m, \"wide\", maxsize == PY_SSIZE_T_MAX);\n"
+        "    return m;\n"
+        "}\n",
+    )
+    package = site / "pkg"
+    package.mkdir()
+    (site / "_native.so").replace(package / "_native.so")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "wrapper.py").write_text(
+        "import sys\n"
+        "from pkg import _native\n"
+        "ARGC = len(sys.argv)\n",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import pkg.wrapper as wrapper\n"
+        "print(wrapper.ARGC, wrapper._native.__name__,"
+        " wrapper._native.modern, wrapper._native.wide)\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+
+    compiled = _compile_main(site, main, exe)
+    assert compiled.returncode == 0, compiled.stderr
+    run = _run_main(site, exe, {"PCC_PACKAGE_SITE": ""})
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "1 _native 1 1\n"
+
+
+def test_extension_package_importing_threading_initializes_its_port(tmp_path):
+    # The same closure rule compiles pcc's threading port in.  That port
+    # imported functools, whose port imports RLock from threading, so the
+    # import stopped on an RLock threading had not defined yet
+    # (protobuf's descriptor module).  Thread keywords are bound without
+    # functools now.
+    site = _compile_extension(
+        tmp_path,
+        "_native",
+        "#define PY_SSIZE_T_CLEAN\n"
+        "#include <Python.h>\n"
+        "static struct PyModuleDef module = {\n"
+        "    PyModuleDef_HEAD_INIT, \"_native\", NULL, -1, NULL,\n"
+        "};\n"
+        "PyMODINIT_FUNC PyInit__native(void) { return PyModule_Create(&module); }\n",
+    )
+    package = site / "pkg"
+    package.mkdir()
+    (site / "_native.so").replace(package / "_native.so")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "wrapper.py").write_text(
+        "import threading\n"
+        "from pkg import _native\n"
+        "_lock = threading.RLock()\n"
+        "seen = []\n"
+        "\n"
+        "\n"
+        "def work(a, b=0):\n"
+        "    with _lock:\n"
+        "        with _lock:\n"
+        "            seen.append(a + b)\n"
+        "\n"
+        "\n"
+        "def run():\n"
+        "    worker = threading.Thread(target=work, args=(1,), kwargs={'b': 2})\n"
+        "    worker.start()\n"
+        "    worker.join()\n"
+        "    return seen\n",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import pkg.wrapper as wrapper\n"
+        "print(wrapper.run(), wrapper._native.__name__)\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+
+    compiled = _compile_main(site, main, exe)
+    assert compiled.returncode == 0, compiled.stderr
+    run = _run_main(site, exe, {"PCC_PACKAGE_SITE": ""})
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "[3] _native\n"
+
+
+def test_extension_sequence_without_tp_iter_iterates_by_index(tmp_path):
+    # CPython's iter() falls back to sq_item for a type without tp_iter:
+    # o[0], o[1], ... until IndexError, and any other error from the item
+    # lookup propagates.  protobuf's descriptor containers (enum_types,
+    # fields, ...) have no tp_iter; pcc raised "'_GenericSequence' object is
+    # not iterable" building descriptor_pb2.
+    site = _compile_extension(
+        tmp_path,
+        "seqdemo",
+        "#define PY_SSIZE_T_CLEAN\n"
+        "#include <Python.h>\n"
+        "typedef struct { PyObject_HEAD Py_ssize_t n; Py_ssize_t fail_at; } Seq;\n"
+        "static Py_ssize_t seq_length(PyObject *self) { return ((Seq *)self)->n; }\n"
+        "static PyObject *seq_item(PyObject *self, Py_ssize_t i) {\n"
+        "    Seq *s = (Seq *)self;\n"
+        "    if (i == s->fail_at) {\n"
+        "        PyErr_SetString(PyExc_ValueError, \"bad item\");\n"
+        "        return NULL;\n"
+        "    }\n"
+        "    if (i < 0 || i >= s->n) {\n"
+        "        PyErr_SetString(PyExc_IndexError, \"index out of range\");\n"
+        "        return NULL;\n"
+        "    }\n"
+        "    return PyLong_FromSsize_t(i * 10);\n"
+        "}\n"
+        "static PyType_Slot seq_slots[] = {\n"
+        "    {Py_sq_length, seq_length},\n"
+        "    {Py_sq_item, seq_item},\n"
+        "    {0, NULL},\n"
+        "};\n"
+        "static PyType_Spec seq_spec = {\n"
+        "    \"seqdemo.Seq\", sizeof(Seq), 0, Py_TPFLAGS_DEFAULT, seq_slots,\n"
+        "};\n"
+        "static PyObject *seq_type;\n"
+        "static PyObject *make(PyObject *module, PyObject *args) {\n"
+        "    Py_ssize_t n, fail_at;\n"
+        "    if (!PyArg_ParseTuple(args, \"nn\", &n, &fail_at)) return NULL;\n"
+        "    Seq *s = PyObject_New(Seq, (PyTypeObject *)seq_type);\n"
+        "    if (s == NULL) return NULL;\n"
+        "    s->n = n;\n"
+        "    s->fail_at = fail_at;\n"
+        "    return (PyObject *)s;\n"
+        "}\n"
+        "static PyMethodDef methods[] = {\n"
+        "    {\"make\", make, METH_VARARGS, NULL},\n"
+        "    {NULL, NULL, 0, NULL},\n"
+        "};\n"
+        "static struct PyModuleDef module = {\n"
+        "    PyModuleDef_HEAD_INIT, \"seqdemo\", NULL, -1, methods,\n"
+        "};\n"
+        "PyMODINIT_FUNC PyInit_seqdemo(void) {\n"
+        "    PyObject *m = PyModule_Create(&module);\n"
+        "    if (m == NULL) return NULL;\n"
+        "    seq_type = PyType_FromSpec(&seq_spec);\n"
+        "    if (seq_type == NULL) return NULL;\n"
+        "    return m;\n"
+        "}\n",
+    )
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import seqdemo\n"
+        "seq = seqdemo.make(3, -1)\n"
+        "total = 0\n"
+        "for item in seq:\n"
+        "    total += item\n"
+        "print([item for item in seq], list(seq), total)\n"
+        "try:\n"
+        "    for item in seqdemo.make(5, 2):\n"
+        "        print(item)\n"
+        "except ValueError as exc:\n"
+        "    print('ValueError', exc)\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+
+    compiled = _compile_main(site, main, exe)
+    assert compiled.returncode == 0, compiled.stderr
+    run = _run_main(site, exe)
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "[0, 10, 20] [0, 10, 20] 30\n0\n10\nValueError bad item\n"
+
+
+_CLASS_METHOD_SOURCE = r"""
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+/* upb's Message.FromString is METH_O | METH_CLASS: the class it is
+ * looked up on (or the type of the instance) arrives as self. */
+static PyObject *box_make(PyObject *cls, PyObject *arg) {
+    PyObject *pair = PyTuple_New(2);
+    if (pair == NULL) return NULL;
+    Py_INCREF(cls);
+    PyTuple_SetItem(pair, 0, cls);
+    Py_INCREF(arg);
+    PyTuple_SetItem(pair, 1, arg);
+    return pair;
+}
+static PyMethodDef box_methods[] = {
+    {"make", box_make, METH_O | METH_CLASS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+static PyType_Slot box_slots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_tp_methods, box_methods},
+    {0, NULL},
+};
+static PyType_Spec box_spec = {
+    "clsdemo.Box", sizeof(PyObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, box_slots,
+};
+static PyType_Slot sub_slots[] = {
+    {0, NULL},
+};
+static PyType_Spec sub_spec = {
+    "clsdemo.Sub", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT, sub_slots,
+};
+static struct PyModuleDef module = {
+    PyModuleDef_HEAD_INIT, "clsdemo", NULL, -1, NULL,
+};
+PyMODINIT_FUNC PyInit_clsdemo(void) {
+    PyObject *m = PyModule_Create(&module);
+    if (m == NULL) return NULL;
+    PyObject *box = PyType_FromSpec(&box_spec);
+    if (box == NULL || PyModule_AddObject(m, "Box", box) < 0) return NULL;
+    PyObject *sub = PyType_FromSpecWithBases(&sub_spec, box);
+    if (sub == NULL || PyModule_AddObject(m, "Sub", sub) < 0) return NULL;
+    return m;
+}
+"""
+
+
+def test_extension_class_method_binds_the_class(tmp_path):
+    # A METH_CLASS method looked up on a type, a subtype or an instance is
+    # bound to that type (classmethod_get). pcc returned an unbound method
+    # descriptor that wanted the class as an argument, and its call path
+    # refused METH_CLASS: descriptor_pb2.FileDescriptorProto.FromString(data)
+    # raised "method takes exactly one argument".
+    site = _compile_extension(tmp_path, "clsdemo", _CLASS_METHOD_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(
+        'import clsdemo\n'
+        'r = clsdemo.Box.make(5)\n'
+        'print(r[0] is clsdemo.Box, r[1])\n'
+        's = clsdemo.Sub.make("x")\n'
+        'print(s[0] is clsdemo.Sub, s[1])\n'
+        'i = clsdemo.Sub().make(7)\n'
+        'print(i[0] is clsdemo.Sub, i[1])\n'
+        'f = clsdemo.Box.make\n'
+        'print(f(9)[1], f.__self__ is clsdemo.Box)\n',
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+
+    compiled = _compile_main(site, main, exe)
+    assert compiled.returncode == 0, compiled.stderr
+    run = _run_main(site, exe)
+
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == "True 5\nTrue x\nTrue 7\n9 True\n"
 
 
 def test_pcc_native_extension_numpy_25_capi_batch_under_self_backend_no_libpython(
@@ -13636,7 +3599,6 @@ def test_pcc_native_custom_type_pytype_ready_under_self_backend_no_libpython(tmp
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13697,6 +3659,508 @@ def test_pcc_native_custom_type_getslot_under_self_backend_no_libpython(tmp_path
     assert run.stdout.strip() == "7"
 
 
+# PyType_FromSpec types built from the mapping, sequence, attribute and
+# tp_free slots that upb's Python bindings (protobuf) use.  Map answers
+# through mp_*/sq_contains/tp_getattro/tp_setattro, Seq through sq_*.
+_SLOT_TABLES_EXTENSION = '''\
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+
+typedef struct { PyObject_HEAD long last; } DemoObject;
+
+static PyObject *MapType;
+static PyObject *SeqType;
+
+static Py_ssize_t map_length(PyObject *self) { (void)self; return 7; }
+static PyObject *map_subscript(PyObject *self, PyObject *key) {
+    (void)self;
+    long k = PyLong_AsLong(key);
+    if (k == -1 && PyErr_Occurred()) return NULL;
+    return PyLong_FromLong(k * 10);
+}
+static int map_ass_subscript(PyObject *self, PyObject *key, PyObject *value) {
+    long k = PyLong_AsLong(key);
+    if (k == -1 && PyErr_Occurred()) return -1;
+    ((DemoObject *)self)->last = value == NULL ? -k : k * 100 + PyLong_AsLong(value);
+    return 0;
+}
+static int map_contains(PyObject *self, PyObject *item) {
+    (void)self;
+    if (!PyLong_Check(item)) {
+        PyErr_SetString(PyExc_TypeError, "Map holds only ints");
+        return -1;
+    }
+    return PyLong_AsLong(item) % 2 == 0;
+}
+static PyObject *map_getattro(PyObject *self, PyObject *name) {
+    (void)self;
+    Py_INCREF(name);
+    return name;
+}
+static int map_setattro(PyObject *self, PyObject *name, PyObject *value) {
+    (void)name;
+    ((DemoObject *)self)->last = value == NULL ? -1 : PyLong_AsLong(value) + 1;
+    return 0;
+}
+static void demo_free(void *op) { PyObject_Free(op); }
+
+static Py_ssize_t seq_length(PyObject *self) { (void)self; return 5; }
+static PyObject *seq_item(PyObject *self, Py_ssize_t i) {
+    (void)self;
+    return PyLong_FromLong((long)(i * i));
+}
+static int seq_ass_item(PyObject *self, Py_ssize_t i, PyObject *value) {
+    ((DemoObject *)self)->last = (long)i * 100 + (value == NULL ? 0 : PyLong_AsLong(value));
+    return 0;
+}
+
+static PyType_Slot MapSlots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_mp_length, map_length},
+    {Py_mp_subscript, map_subscript},
+    {Py_mp_ass_subscript, map_ass_subscript},
+    {Py_sq_contains, map_contains},
+    {Py_tp_getattro, map_getattro},
+    {Py_tp_setattro, map_setattro},
+    {Py_tp_free, demo_free},
+    {0, NULL},
+};
+static PyType_Spec MapSpec = {
+    "slotdemo.Map", sizeof(DemoObject), 0, Py_TPFLAGS_DEFAULT, MapSlots,
+};
+
+static PyType_Slot SeqSlots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_sq_length, seq_length},
+    {Py_sq_item, seq_item},
+    {Py_sq_ass_item, seq_ass_item},
+    {0, NULL},
+};
+static PyType_Spec SeqSpec = {
+    "slotdemo.Seq", sizeof(DemoObject), 0, Py_TPFLAGS_DEFAULT, SeqSlots,
+};
+
+static PyObject *slotdemo_last(PyObject *self, PyObject *obj) {
+    (void)self;
+    return PyLong_FromLong(((DemoObject *)obj)->last);
+}
+
+static PyObject *slotdemo_slots(PyObject *self, PyObject *args) {
+    (void)self; (void)args;
+    PyTypeObject *map = (PyTypeObject *)MapType;
+    PyTypeObject *seq = (PyTypeObject *)SeqType;
+    long score = 0;
+    if (PyType_GetSlot(map, Py_mp_length) == (void *)map_length) score |= 1L << 0;
+    if (PyType_GetSlot(map, Py_mp_subscript) == (void *)map_subscript) score |= 1L << 1;
+    if (PyType_GetSlot(map, Py_mp_ass_subscript) == (void *)map_ass_subscript) score |= 1L << 2;
+    if (PyType_GetSlot(map, Py_sq_contains) == (void *)map_contains) score |= 1L << 3;
+    if (PyType_GetSlot(map, Py_tp_getattro) == (void *)map_getattro) score |= 1L << 4;
+    if (PyType_GetSlot(map, Py_tp_setattro) == (void *)map_setattro) score |= 1L << 5;
+    if (PyType_GetSlot(map, Py_tp_free) == (void *)demo_free) score |= 1L << 6;
+    if (PyType_GetSlot(seq, Py_sq_length) == (void *)seq_length) score |= 1L << 7;
+    if (PyType_GetSlot(seq, Py_sq_item) == (void *)seq_item) score |= 1L << 8;
+    if (PyType_GetSlot(seq, Py_sq_ass_item) == (void *)seq_ass_item) score |= 1L << 9;
+    /* A spec without Py_tp_free inherits object's tp_free. */
+    if (PyType_GetSlot(seq, Py_tp_free) != NULL) score |= 1L << 10;
+    if (PyType_GetSlot(seq, Py_mp_subscript) == NULL) score |= 1L << 11;
+    /* The method tables live in the heap type, as in CPython. */
+    if (map->tp_as_mapping == &((PyHeapTypeObject *)map)->as_mapping
+        && seq->tp_as_sequence == &((PyHeapTypeObject *)seq)->as_sequence)
+        score |= 1L << 12;
+    return PyLong_FromLong(score);
+}
+
+static PyMethodDef SlotdemoMethods[] = {
+    {"last", slotdemo_last, METH_O, "the last value a slot recorded"},
+    {"slots", slotdemo_slots, METH_NOARGS, "check PyType_GetSlot"},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyModuleDef slotdemomodule = {
+    PyModuleDef_HEAD_INIT, "slotdemo", NULL, -1, SlotdemoMethods,
+};
+
+PyMODINIT_FUNC PyInit_slotdemo(void) {
+    PyObject *m = PyModule_Create(&slotdemomodule);
+    if (m == NULL) return NULL;
+    MapType = PyType_FromSpec(&MapSpec);
+    if (MapType == NULL) return NULL;
+    SeqType = PyType_FromSpec(&SeqSpec);
+    if (SeqType == NULL) return NULL;
+    Py_INCREF(MapType);
+    if (PyModule_AddObject(m, "Map", MapType) < 0) return NULL;
+    Py_INCREF(SeqType);
+    if (PyModule_AddObject(m, "Seq", SeqType) < 0) return NULL;
+    return m;
+}
+'''
+
+
+def test_pcc_native_spec_type_mapping_sequence_and_attr_slots(tmp_path):
+    site = _compile_extension(tmp_path, "slotdemo", _SLOT_TABLES_EXTENSION)
+    main = tmp_path / "main.py"
+    main.write_text(
+        'import slotdemo\n'
+        'm = slotdemo.Map()\n'
+        'print(len(m), m[4])\n'
+        'm[3] = 9\n'
+        'print(slotdemo.last(m))\n'
+        'print(4 in m, 5 in m, 6 not in m)\n'
+        'try:\n'
+        '    print("x" in m)\n'
+        'except TypeError as exc:\n'
+        '    print("TypeError", exc)\n'
+        'print(m.hello)\n'
+        'm.size = 41\n'
+        'print(slotdemo.last(m))\n'
+        's = slotdemo.Seq()\n'
+        'print(len(s), s[3])\n'
+        's[2] = 7\n'
+        'print(slotdemo.last(s))\n'
+        'print(slotdemo.slots())\n',
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.11 and 3.15 print the same for this extension and script.
+    assert run.stdout.splitlines() == [
+        "7 40",
+        "309",
+        "True False False",
+        "TypeError Map holds only ints",
+        "hello",
+        "42",
+        "5 9",
+        "207",
+        "8191",
+    ]
+
+
+# PyType_FromSpecWithBases, PyType_HasFeature, PyObject_HashNotImplemented and
+# tp_hash dispatch, PyBytes_FromObject/FromFormat, PyByteArray_*, PyUnicode_Join,
+# PySlice_Unpack, PyImport_ImportModuleLevel, PyState_FindModule and
+# PyModule_GetDef: the C API protobuf's upb extension calls beyond pcc's set.
+_CAPI_GAP_EXTENSION = '''\
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+
+typedef struct {
+    PyObject_HEAD
+    long v;
+} BoxObject;
+
+static struct PyModuleDef capidemo_def;
+static int init_saw_null;
+static PyObject *base_type;
+static PyObject *child_type;
+static PyObject *single_type;
+
+static int box_traverse(PyObject *self, visitproc visit, void *arg) {
+    (void)self; (void)visit; (void)arg;
+    return 0;
+}
+static int box_clear(PyObject *self) { (void)self; return 0; }
+static Py_hash_t box_hash(PyObject *self) { return ((BoxObject *)self)->v * 3 + 1; }
+static PyObject *cmp_richcompare(PyObject *a, PyObject *b, int op) {
+    (void)a; (void)b; (void)op;
+    Py_RETURN_NOTIMPLEMENTED;
+}
+
+static PyType_Slot base_slots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_tp_hash, box_hash},
+    {Py_tp_traverse, box_traverse},
+    {Py_tp_clear, box_clear},
+    {0, NULL},
+};
+static PyType_Spec base_spec = {"capidemo.Base", sizeof(BoxObject), 0,
+                                Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, base_slots};
+static PyType_Slot empty_slots[] = {{0, NULL}};
+static PyType_Spec child_spec = {"capidemo.Child", 0, 0, Py_TPFLAGS_DEFAULT, empty_slots};
+static PyType_Spec single_spec = {"capidemo.Single", 0, 0, Py_TPFLAGS_DEFAULT, empty_slots};
+static PyType_Spec modchild_spec = {"capidemo.ModChild", 0, 0, Py_TPFLAGS_DEFAULT, empty_slots};
+static PyType_Slot unhashable_slots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_tp_hash, PyObject_HashNotImplemented},
+    {0, NULL},
+};
+static PyType_Spec unhashable_spec = {"capidemo.Unhashable", sizeof(BoxObject), 0,
+                                      Py_TPFLAGS_DEFAULT, unhashable_slots};
+static PyType_Slot cmp_slots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_tp_richcompare, cmp_richcompare},
+    {0, NULL},
+};
+static PyType_Spec cmp_spec = {"capidemo.Cmp", sizeof(BoxObject), 0, Py_TPFLAGS_DEFAULT, cmp_slots};
+
+static PyObject *capidemo_setv(PyObject *self, PyObject *args) {
+    PyObject *o;
+    long v;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "Ol", &o, &v)) return NULL;
+    ((BoxObject *)o)->v = v;
+    Py_RETURN_NONE;
+}
+
+static PyObject *capidemo_hash_c(PyObject *self, PyObject *o) {
+    Py_hash_t h;
+    (void)self;
+    h = PyObject_Hash(o);
+    if (h == -1 && PyErr_Occurred()) return NULL;
+    return PyLong_FromSsize_t(h);
+}
+
+static PyObject *capidemo_typeinfo(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return Py_BuildValue(
+        "(NNNNNNN)",
+        PyBool_FromLong(((PyTypeObject *)child_type)->tp_basicsize == sizeof(BoxObject)),
+        PyBool_FromLong(((PyTypeObject *)single_type)->tp_basicsize == sizeof(BoxObject)),
+        PyBool_FromLong(PyType_HasFeature((PyTypeObject *)base_type, Py_TPFLAGS_BASETYPE)),
+        PyBool_FromLong(PyType_HasFeature((PyTypeObject *)base_type, Py_TPFLAGS_HAVE_GC)),
+        PyBool_FromLong(PyType_GetSlot((PyTypeObject *)base_type, Py_tp_traverse) == (void *)box_traverse),
+        PyBool_FromLong(PyType_GetSlot((PyTypeObject *)base_type, Py_tp_clear) == (void *)box_clear),
+        PyBool_FromLong(PyType_GetSlot((PyTypeObject *)child_type, Py_tp_base) == (void *)base_type));
+}
+
+static PyObject *capidemo_bytes_from(PyObject *self, PyObject *o) {
+    (void)self;
+    return PyBytes_FromObject(o);
+}
+
+static PyObject *capidemo_fmt(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return PyBytes_FromFormat("%s.%s|%d|%zd|%u|%x|%c|%%", "a", "b", -5, (Py_ssize_t)7,
+                              42u, 255, 'Z');
+}
+
+static PyObject *capidemo_ba_check(PyObject *self, PyObject *o) {
+    (void)self;
+    return PyBool_FromLong(PyByteArray_Check(o));
+}
+
+static PyObject *capidemo_ba_poke(PyObject *self, PyObject *o) {
+    char *s;
+    Py_ssize_t n;
+    (void)self;
+    s = PyByteArray_AsString(o);
+    n = PyByteArray_Size(o);
+    if (s == NULL) return NULL;
+    if (n > 0) s[0] = 'X';
+    return Py_BuildValue("(nN)", n, PyBool_FromLong(s[n] == 0));
+}
+
+static PyObject *capidemo_join(PyObject *self, PyObject *args) {
+    PyObject *sep, *seq;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "OO", &sep, &seq)) return NULL;
+    return PyUnicode_Join(sep == Py_None ? NULL : sep, seq);
+}
+
+static PyObject *capidemo_unpack(PyObject *self, PyObject *s) {
+    Py_ssize_t start, stop, step;
+    (void)self;
+    if (PySlice_Unpack(s, &start, &stop, &step) < 0) return NULL;
+    return Py_BuildValue("(nnn)", start, stop, step);
+}
+
+static PyObject *capidemo_imp(PyObject *self, PyObject *args) {
+    const char *name;
+    PyObject *fromlist;
+    int level = 0;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "sO|i", &name, &fromlist, &level)) return NULL;
+    return PyImport_ImportModuleLevel(name, NULL, NULL, fromlist == Py_None ? NULL : fromlist,
+                                      level);
+}
+
+static PyObject *capidemo_state(PyObject *self, PyObject *unused) {
+    PyObject *pkg;
+    int pkg_has_no_def;
+    (void)unused;
+    pkg = PyImport_ImportModule("pkg");
+    if (pkg == NULL) return NULL;
+    pkg_has_no_def = PyModule_GetDef(pkg) == NULL && !PyErr_Occurred();
+    Py_DECREF(pkg);
+    return Py_BuildValue("(NNNN)", PyBool_FromLong(init_saw_null),
+                         PyBool_FromLong(PyState_FindModule(&capidemo_def) == self),
+                         PyBool_FromLong(PyModule_GetDef(self) == &capidemo_def),
+                         PyBool_FromLong(pkg_has_no_def));
+}
+
+static PyMethodDef capidemo_methods[] = {
+    {"setv", capidemo_setv, METH_VARARGS, NULL},
+    {"hash_c", capidemo_hash_c, METH_O, NULL},
+    {"typeinfo", capidemo_typeinfo, METH_NOARGS, NULL},
+    {"bytes_from", capidemo_bytes_from, METH_O, NULL},
+    {"fmt", capidemo_fmt, METH_NOARGS, NULL},
+    {"ba_check", capidemo_ba_check, METH_O, NULL},
+    {"ba_poke", capidemo_ba_poke, METH_O, NULL},
+    {"join", capidemo_join, METH_VARARGS, NULL},
+    {"unpack", capidemo_unpack, METH_O, NULL},
+    {"imp", capidemo_imp, METH_VARARGS, NULL},
+    {"state", capidemo_state, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+
+static struct PyModuleDef capidemo_def = {
+    PyModuleDef_HEAD_INIT, "capidemo", NULL, 0, capidemo_methods, NULL, NULL, NULL, NULL,
+};
+
+static int add_type(PyObject *m, const char *name, PyObject *type) {
+    if (type == NULL) return -1;
+    Py_INCREF(type);
+    if (PyModule_AddObject(m, name, type) < 0) {
+        Py_DECREF(type);
+        return -1;
+    }
+    return 0;
+}
+
+PyMODINIT_FUNC PyInit_capidemo(void) {
+    PyObject *m, *bases;
+    init_saw_null = PyState_FindModule(&capidemo_def) == NULL;
+    m = PyModule_Create(&capidemo_def);
+    if (m == NULL) return NULL;
+    base_type = PyType_FromSpec(&base_spec);
+    if (add_type(m, "Base", base_type) < 0) return NULL;
+    bases = PyTuple_Pack(1, base_type);
+    if (bases == NULL) return NULL;
+    child_type = PyType_FromSpecWithBases(&child_spec, bases);
+    Py_DECREF(bases);
+    if (add_type(m, "Child", child_type) < 0) return NULL;
+    single_type = PyType_FromSpecWithBases(&single_spec, base_type);
+    if (add_type(m, "Single", single_type) < 0) return NULL;
+    if (add_type(m, "ModChild", PyType_FromModuleAndSpec(m, &modchild_spec, base_type)) < 0)
+        return NULL;
+    if (add_type(m, "Unhashable", PyType_FromSpec(&unhashable_spec)) < 0) return NULL;
+    if (add_type(m, "Cmp", PyType_FromSpec(&cmp_spec)) < 0) return NULL;
+    return m;
+}
+'''
+
+_CAPI_GAP_MAIN = '''\
+import capidemo
+import pkg.sub
+
+B = capidemo.Base
+C = capidemo.Child
+S = capidemo.Single
+b = B()
+capidemo.setv(b, 5)
+c = C()
+capidemo.setv(c, 7)
+print(issubclass(C, B), issubclass(S, B), issubclass(capidemo.ModChild, B), isinstance(c, B))
+print(hash(b), hash(c), capidemo.hash_c(c), hash(S()))
+print(capidemo.typeinfo())
+for o in (capidemo.Unhashable(), capidemo.Cmp()):
+    try:
+        hash(o)
+    except TypeError as exc:
+        print("TypeError", exc)
+    try:
+        print({o})
+    except TypeError:
+        print("set TypeError")
+    try:
+        capidemo.hash_c(o)
+    except TypeError as exc:
+        print("TypeError", exc)
+bb = b"ab"
+print(capidemo.bytes_from(bb) is bb, capidemo.bytes_from(bytearray(b"cd")),
+      capidemo.bytes_from([1, 2]), capidemo.bytes_from((3,)),
+      capidemo.bytes_from(iter([4, 5])), capidemo.bytes_from(memoryview(b"ef")))
+for bad in ("str", 3, [256]):
+    try:
+        capidemo.bytes_from(bad)
+    except (TypeError, ValueError) as exc:
+        print(type(exc).__name__, exc)
+print(capidemo.fmt())
+ba = bytearray(b"abc")
+print(capidemo.ba_check(ba), capidemo.ba_check(b"abc"), capidemo.ba_poke(ba), ba,
+      capidemo.ba_poke(bytearray()))
+print(capidemo.join(", ", ["a", "b"]), capidemo.join(None, ("x", "y")),
+      capidemo.join("-", (s for s in "pq")), repr(capidemo.join("+", [])),
+      capidemo.join(1, ["solo"]))
+for bad in ((", ", ["a", 1]), (1, ["a", "b"]), (",", 5)):
+    try:
+        capidemo.join(*bad)
+    except TypeError as exc:
+        print("TypeError", exc)
+for s in (slice(None), slice(None, None, -1), slice(1, 10**30, 2), slice(-10**30, 5),
+          slice(2, -3, -(2**63))):
+    print(capidemo.unpack(s))
+for s in (slice(0, 1, 0), slice("a", 1)):
+    try:
+        capidemo.unpack(s)
+    except (ValueError, TypeError) as exc:
+        print(type(exc).__name__, exc)
+print(capidemo.imp("pkg.sub", None).__name__, capidemo.imp("pkg.sub", ("VALUE",)).__name__,
+      capidemo.imp("pkg", None).__name__)
+try:
+    capidemo.imp("no_such_capidemo_mod", None)
+except ImportError as exc:
+    print(type(exc).__name__, exc)
+try:
+    capidemo.imp("pkg", None, -1)
+except ValueError as exc:
+    print("ValueError", exc)
+print(capidemo.state())
+'''
+
+
+def test_pcc_native_capi_gap_functions_match_cpython(tmp_path):
+    site = _compile_extension(tmp_path, "capidemo", _CAPI_GAP_EXTENSION)
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "sub.py").write_text("VALUE = 1\n", encoding="utf-8")
+    main = tmp_path / "main.py"
+    main.write_text(_CAPI_GAP_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 and 3.11 print exactly this for the same extension and
+    # script; 3.15 drops "or None" from the slice-index TypeError.
+    assert run.stdout.splitlines() == [
+        'True True True True',
+        '16 22 22 1',
+        '(True, True, True, False, True, True, True)',
+        "TypeError unhashable type: 'capidemo.Unhashable'",
+        'set TypeError',
+        "TypeError unhashable type: 'capidemo.Unhashable'",
+        "TypeError unhashable type: 'capidemo.Cmp'",
+        'set TypeError',
+        "TypeError unhashable type: 'capidemo.Cmp'",
+        "True b'cd' b'\\x01\\x02' b'\\x03' b'\\x04\\x05' b'ef'",
+        "TypeError cannot convert 'str' object to bytes",
+        "TypeError cannot convert 'int' object to bytes",
+        'ValueError bytes must be in range(0, 256)',
+        "b'a.b|-5|7|42|ff|Z|%'",
+        "True False (3, True) bytearray(b'Xbc') (0, True)",
+        "a, b x y p-q '' solo",
+        'TypeError sequence item 1: expected str instance, int found',
+        'TypeError separator: expected str instance, int found',
+        'TypeError can only join an iterable',
+        '(0, 9223372036854775807, 1)',
+        '(9223372036854775807, -9223372036854775808, -1)',
+        '(1, 9223372036854775807, 2)',
+        '(-9223372036854775808, 5, 1)',
+        '(2, -3, -9223372036854775807)',
+        'ValueError slice step cannot be zero',
+        'TypeError slice indices must be integers or None or have an __index__ method',
+        'pkg pkg.sub pkg',
+        "ModuleNotFoundError No module named 'no_such_capidemo_mod'",
+        'ValueError level must be >= 0',
+        '(True, True, True, True)',
+    ]
+
+
 def test_pcc_native_custom_type_name_under_self_backend_no_libpython(tmp_path):
     site = _compile_typespec_extension(tmp_path)
     main = tmp_path / "main.py"
@@ -13750,6 +4214,540 @@ def test_pcc_native_custom_metaclass_typecheck_under_self_backend_no_libpython(
     assert run.stdout.strip() == "3"
 
 
+# A metaclass derived from type, built the way protobuf's upb module
+# (python/message.c) builds MessageMeta: type's slots are read through a
+# heap subtype of type, the metatype keeps its own data after type's
+# __basicsize__, its tp_new calls type's tp_new with a C base and a Python
+# base, and its tp_getattro defers to type's and caches what it computes
+# with setattr on the class.  It also imports sys and collections.abc from
+# C, registers a C type with an ABC and copies a Python method onto it, as
+# upb's PyUpb_AddClassWithRegister does.
+_METATYPE_FROM_TYPE_SOURCE = """\
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#include <string.h>
+
+/* The shape of protobuf upb's python/message.c: a metaclass derived from
+ * type whose instances carry trailing data after type's own layout, built
+ * from type's slots fetched through a heap subtype (CPythonBits). */
+
+typedef struct {
+    PyObject_HEAD
+    long value;
+} Base;
+
+static PyObject *base_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    (void)args;
+    (void)kwds;
+    Base *self = (Base *)PyType_GenericAlloc(type, 0);
+    if (self != NULL) self->value = 7;
+    return (PyObject *)self;
+}
+
+static PyObject *base_value(PyObject *self, PyObject *unused) {
+    (void)unused;
+    return PyLong_FromLong(((Base *)self)->value);
+}
+
+static PyMethodDef base_methods[] = {
+    {"value", base_value, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyType_Slot base_slots[] = {
+    {Py_tp_new, base_new},
+    {Py_tp_methods, base_methods},
+    {0, NULL},
+};
+
+static PyType_Spec base_spec = {
+    "metademo.Base", sizeof(Base), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, base_slots,
+};
+
+typedef struct {
+    long number;
+} MetaData;
+
+static struct {
+    newfunc type_new;
+    destructor type_dealloc;
+    getattrofunc type_getattro;
+    setattrofunc type_setattro;
+    traverseproc type_traverse;
+    inquiry type_clear;
+    size_t type_basicsize;
+} bits;
+
+static PyObject *base_type;
+static PyTypeObject *meta_type;
+
+static long text_length(const char *text) {
+    long n = 0;
+    while (text[n] != 0) n++;
+    return n;
+}
+
+static MetaData *meta_data(PyObject *cls) {
+    return (MetaData *)((char *)cls + bits.type_basicsize);
+}
+
+static destructor find_type_dealloc(PyTypeObject *subtype) {
+    destructor subtype_dealloc = PyType_GetSlot(subtype, Py_tp_dealloc);
+    for (size_t i = 0; i < 2000; i += sizeof(uintptr_t)) {
+        destructor candidate;
+        memcpy(&candidate, (char *)subtype + i, sizeof(destructor));
+        if (candidate == subtype_dealloc) {
+            destructor found;
+            memcpy(&found, (char *)&PyType_Type + i, sizeof(destructor));
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static PyObject *meta_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    const char *name;
+    PyObject *bases, *dict;
+    static char *kwlist[] = {"name", "bases", "dict", NULL};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sO!O!:Meta", kwlist, &name,
+                                     &PyTuple_Type, &bases, &PyDict_Type, &dict))
+        return NULL;
+    if (PyTuple_Size(bases) != 1) {
+        PyErr_SetString(PyExc_TypeError, "Meta classes take exactly one base");
+        return NULL;
+    }
+    PyObject *slots = PyTuple_New(0);
+    if (slots == NULL || PyDict_SetItemString(dict, "__slots__", slots) < 0) return NULL;
+    Py_DECREF(slots);
+    PyObject *call_args = Py_BuildValue("s(OO)O", name, base_type,
+                                        PyTuple_GetItem(bases, 0), dict);
+    if (call_args == NULL) return NULL;
+    PyObject *cls = bits.type_new(type, call_args, NULL);
+    Py_DECREF(call_args);
+    if (cls == NULL) return NULL;
+    meta_data(cls)->number = (long)PyDict_Size(dict) * 100 + text_length(name);
+    return cls;
+}
+
+static PyObject *meta_getattro(PyObject *cls, PyObject *name) {
+    PyObject *ret = bits.type_getattro(cls, name);
+    if (ret != NULL) return ret;
+    PyErr_Clear();
+    const char *text = PyUnicode_AsUTF8(name);
+    if (text != NULL && strcmp(text, "NUMBER") == 0) {
+        ret = PyLong_FromLong(meta_data(cls)->number + 1000);
+        /* upb caches what it computes in the class dict */
+        if (ret != NULL && PyObject_SetAttr(cls, name, ret) < 0) {
+            Py_DECREF(ret);
+            return NULL;
+        }
+        meta_data(cls)->number = 0;
+        return ret;
+    }
+    PyErr_SetObject(PyExc_AttributeError, name);
+    return NULL;
+}
+
+static PyType_Slot meta_slots[] = {
+    {Py_tp_new, meta_new},
+    {Py_tp_getattro, meta_getattro},
+    {0, NULL},
+};
+
+static PyType_Spec meta_spec = {
+    "metademo.Meta", 0, 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, meta_slots,
+};
+
+static PyObject *probe(PyObject *self, PyObject *cls) {
+    (void)self;
+    long score = 0;
+    if (bits.type_new == PyType_Type.tp_new) score += 1;
+    if (bits.type_dealloc != NULL && bits.type_dealloc == PyType_Type.tp_dealloc) score += 2;
+    if (bits.type_getattro == PyType_Type.tp_getattro) score += 4;
+    if (bits.type_setattro == PyType_Type.tp_setattro) score += 8;
+    if (bits.type_basicsize == sizeof(PyHeapTypeObject)) score += 16;
+    if (Py_TYPE(cls) == meta_type) score += 32;
+    if (PyType_IsSubtype((PyTypeObject *)cls, (PyTypeObject *)base_type)) score += 64;
+    if (bits.type_traverse != NULL && bits.type_clear != NULL) score += 128;
+    return PyLong_FromLong(score);
+}
+
+/* upb reads sys.hexversion */
+static PyObject *hexmajor(PyObject *self, PyObject *unused) {
+    (void)self;
+    (void)unused;
+    PyObject *sys = PyImport_ImportModule("sys");
+    if (sys == NULL) return NULL;
+    PyObject *hex = PyObject_GetAttrString(sys, "hexversion");
+    Py_DECREF(sys);
+    if (hex == NULL) return NULL;
+    long value = PyLong_AsLong(hex);
+    Py_DECREF(hex);
+    return PyLong_FromLong(value >> 16);
+}
+
+/* upb's PyUpb_AddClassWithRegister: register a C type with an ABC, then
+ * copy Python methods onto the C type (upb copies MutableMapping's). */
+static PyObject *adopt(PyObject *self, PyObject *args) {
+    (void)self;
+    const char *abc_name, *method_name;
+    PyObject *source;
+    if (!PyArg_ParseTuple(args, "sOs", &abc_name, &source, &method_name)) return NULL;
+    PyObject *abc = PyImport_ImportModule("collections.abc");
+    if (abc == NULL) return NULL;
+    PyObject *virtual_base = PyObject_GetAttrString(abc, abc_name);
+    Py_DECREF(abc);
+    if (virtual_base == NULL) return NULL;
+    PyObject *registered = PyObject_CallMethod(virtual_base, "register", "O", base_type);
+    if (registered == NULL) {
+        Py_DECREF(virtual_base);
+        return NULL;
+    }
+    long same = registered == base_type;
+    Py_DECREF(registered);
+    Py_DECREF(virtual_base);
+    PyObject *method = PyObject_GetAttrString(source, method_name);
+    if (method == NULL) return NULL;
+    int status = PyObject_SetAttrString(base_type, method_name, method);
+    Py_DECREF(method);
+    if (status < 0) return NULL;
+    return PyLong_FromLong(same);
+}
+
+/* upb builds UnknownField with collections.namedtuple at module init. */
+static PyObject *pair(PyObject *self, PyObject *unused) {
+    (void)self;
+    (void)unused;
+    PyObject *collections = PyImport_ImportModule("collections");
+    if (collections == NULL) return NULL;
+    PyObject *factory = PyObject_GetAttrString(collections, "namedtuple");
+    Py_DECREF(collections);
+    if (factory == NULL) return NULL;
+    PyObject *cls = PyObject_CallFunction(factory, "ss", "Pair", "a b");
+    Py_DECREF(factory);
+    if (cls == NULL) return NULL;
+    PyObject *value = PyObject_CallFunction(cls, "ii", 3, 4);
+    Py_DECREF(cls);
+    if (value == NULL) return NULL;
+    PyObject *b = PyObject_GetAttrString(value, "b");
+    Py_DECREF(value);
+    return b;
+}
+
+static PyMethodDef module_methods[] = {
+    {"probe", probe, METH_O, NULL},
+    {"hexmajor", hexmajor, METH_NOARGS, NULL},
+    {"adopt", adopt, METH_VARARGS, NULL},
+    {"pair", pair, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyModuleDef module_def = {
+    PyModuleDef_HEAD_INIT, "metademo", NULL, -1, module_methods,
+};
+
+PyMODINIT_FUNC PyInit_metademo(void) {
+    static PyType_Slot dummy_slots[] = {{0, NULL}};
+    static PyType_Spec dummy_spec = {"module.DummyClass", 0, 0, Py_TPFLAGS_DEFAULT, dummy_slots};
+    PyObject *bases = Py_BuildValue("(O)", &PyType_Type);
+    if (bases == NULL) return NULL;
+    PyTypeObject *dummy = (PyTypeObject *)PyType_FromSpecWithBases(&dummy_spec, bases);
+    if (dummy == NULL) return NULL;
+    bits.type_new = PyType_GetSlot(dummy, Py_tp_new);
+    bits.type_dealloc = find_type_dealloc(dummy);
+    bits.type_getattro = PyType_GetSlot(dummy, Py_tp_getattro);
+    bits.type_setattro = PyType_GetSlot(dummy, Py_tp_setattro);
+    bits.type_traverse = PyType_GetSlot(dummy, Py_tp_traverse);
+    bits.type_clear = PyType_GetSlot(dummy, Py_tp_clear);
+    PyObject *size = PyObject_GetAttrString((PyObject *)&PyType_Type, "__basicsize__");
+    if (size == NULL) return NULL;
+    bits.type_basicsize = (size_t)PyLong_AsLong(size);
+    Py_DECREF(size);
+
+    meta_spec.basicsize = (int)(bits.type_basicsize + sizeof(MetaData));
+    meta_type = (PyTypeObject *)PyType_FromSpecWithBases(&meta_spec, bases);
+    Py_DECREF(bases);
+    if (meta_type == NULL) return NULL;
+    base_type = PyType_FromSpec(&base_spec);
+    if (base_type == NULL) return NULL;
+    PyObject *label = PyLong_FromLong(3);
+    if (label == NULL || PyObject_SetAttrString(base_type, "LABEL", label) < 0) return NULL;
+    Py_DECREF(label);
+
+    PyObject *m = PyModule_Create(&module_def);
+    if (m == NULL) return NULL;
+    Py_INCREF(base_type);
+    if (PyModule_AddObject(m, "Base", base_type) < 0) return NULL;
+    Py_INCREF(meta_type);
+    if (PyModule_AddObject(m, "Meta", (PyObject *)meta_type) < 0) return NULL;
+    return m;
+}
+"""
+
+_METATYPE_FROM_TYPE_MAIN = """\
+# metademo imports collections.abc and collections; the program does not.
+import metademo
+
+
+class Message(object):
+    __slots__ = ()
+    KIND = "native"
+
+
+M = metademo.Meta("Msg", (Message,), {"x": 1})
+print(metademo.probe(M))
+print(M.NUMBER)
+print(M.NUMBER)
+print(M.LABEL)
+print(M.x)
+print(M.KIND)
+print(M.__name__)
+m = M()
+print(m.value())
+print(isinstance(m, Message))
+print(isinstance(m, metademo.Base))
+print(issubclass(M, Message))
+print(issubclass(M, metademo.Base))
+try:
+    M.MISSING
+except AttributeError:
+    print("missing")
+print(metademo.hexmajor())
+
+
+class Helpers:
+    def describe(self, prefix):
+        return prefix + str(self.value())
+
+
+print(metademo.adopt("MutableSequence", Helpers, "describe"))
+print(M().describe("value "))
+print(metademo.pair())
+
+# A C type object reads and compares as a class, not as None.
+D = metademo.Meta("Doc", (Message,), {"__module__": "fake_pb2"})
+print(metademo.Base)
+print(repr(metademo.Meta), str(D))
+print("cls=%s" % metademo.Base)
+print(type(D) is metademo.Meta, type(metademo.Base) is type, type(metademo.Meta) is type)
+print(isinstance(metademo.Base, type), isinstance(D, type), isinstance(D, metademo.Meta))
+print(issubclass(metademo.Meta, type), D.__qualname__, D.__module__)
+print(hash(metademo.Base) == hash(metademo.Meta), len({metademo.Base: 1, D: 2, M: 3}))
+"""
+
+
+def test_pcc_native_metatype_derived_from_type_under_self_backend_no_libpython(
+    tmp_path,
+):
+    site = _compile_extension(tmp_path, "metademo", _METATYPE_FROM_TYPE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_METATYPE_FROM_TYPE_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout.splitlines() == [
+        "255", "1203", "1203", "3", "1", "native", "Msg", "7",
+        "True", "True", "True", "True", "missing", "782", "1", "value 7", "4",
+        "<class 'metademo.Base'>",
+        "<class 'metademo.Meta'> <class 'fake_pb2.Doc'>",
+        "cls=<class 'metademo.Base'>",
+        "True True True",
+        "True True True",
+        "True Doc fake_pb2",
+        "False 3",
+    ], run.stdout
+
+
+_METATYPE_SUBCLASS_MAIN = """\
+import metademo
+from metademo import Meta
+
+# protobuf's cpp_message binds the extension module by assignment.
+_c = metademo
+
+
+class Message(object):
+    __slots__ = ()
+    KIND = "native"
+
+
+class Generated(metademo.Meta):
+    \"\"\"Like protobuf's cpp_message.GeneratedProtocolMessageType.\"\"\"
+    _DESCRIPTOR_KEY = "DESCRIPTOR"
+
+
+class Bound(_c.Meta):
+    pass
+
+
+class Named(Meta):
+    TAG = 3
+
+
+G = Generated("Gen", (Message,), {"x": 5, "DESCRIPTOR": "desc"})
+print(type(G) is metademo.Meta, isinstance(G, Generated), G.x, G.DESCRIPTOR, G.KIND, G.__name__)
+print(G().value(), metademo.probe(G), G.NUMBER)
+print(issubclass(Generated, metademo.Meta), Generated._DESCRIPTOR_KEY, Generated.__name__)
+B = Bound("B", (Message,), {"y": 6})
+N = Named("N", (Message,), {})
+print(type(B) is Meta, B.y, issubclass(Bound, Meta), type(N).__name__, Named.TAG, issubclass(Named, Bound))
+"""
+
+
+def test_pcc_native_python_subclass_of_extension_metatype_under_self_backend_no_libpython(
+    tmp_path,
+):
+    """A Python class deriving from a C metatype is a C heap type.
+
+    protobuf's ``GeneratedProtocolMessageType(_message.MessageMeta)`` names
+    its base as an attribute of a module bound by assignment; pcc dropped
+    such a base, so calling the class made a plain instance. upb's
+    MessageMeta.__new__ builds the class with its own metatype whatever
+    type it is called with, and type.__call__ then skips __init__.
+    """
+    source = _METATYPE_FROM_TYPE_SOURCE.replace(
+        "bits.type_new(type, call_args, NULL)",
+        "bits.type_new(meta_type, call_args, NULL)",
+    )
+    assert source != _METATYPE_FROM_TYPE_SOURCE
+    site = _compile_extension(tmp_path, "metademo", source)
+    main = tmp_path / "main.py"
+    main.write_text(_METATYPE_SUBCLASS_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout.splitlines() == [
+        "True False 5 desc native Gen",
+        "7 255 1303",
+        "True DESCRIPTOR Generated",
+        "True 6 True Meta 3 False",
+    ], run.stdout
+
+
+_MANY_TYPES_SOURCE = r"""
+#include <Python.h>
+
+/* upb makes one heap type per message class, past a thousand for a large
+ * schema; pcc's type registry used to stop at 1024. */
+typedef struct {
+    PyObject_HEAD
+    long n;
+} Obj;
+
+static PyObject *obj_value(PyObject *self, PyObject *unused) {
+    (void)unused;
+    return PyLong_FromLong(((Obj *)self)->n);
+}
+
+static PyMethodDef obj_methods[] = {
+    {"value", obj_value, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyType_Slot obj_slots[] = {
+    {Py_tp_methods, obj_methods},
+    {0, NULL},
+};
+
+/* "many.T<i>" without libc (pcc's fake headers have no snprintf). */
+static void type_name(char *out, long i) {
+    const char *prefix = "many.T";
+    int n = 0;
+    while (prefix[n]) {
+        out[n] = prefix[n];
+        n++;
+    }
+    char digits[24];
+    int d = 0;
+    do {
+        digits[d++] = (char)('0' + i % 10);
+        i /= 10;
+    } while (i > 0);
+    while (d > 0) out[n++] = digits[--d];
+    out[n] = 0;
+}
+
+static PyObject *make(PyObject *module, PyObject *arg) {
+    long count = PyLong_AsLong(arg);
+    if (count < 0 && PyErr_Occurred()) return NULL;
+    PyObject *out = PyList_New(0);
+    if (out == NULL) return NULL;
+    for (long i = 0; i < count; i++) {
+        char *name = PyMem_Malloc(32);
+        PyType_Spec *spec = PyMem_Malloc(sizeof(PyType_Spec));
+        if (name == NULL || spec == NULL) return PyErr_NoMemory();
+        type_name(name, i);
+        spec->name = name;
+        spec->basicsize = sizeof(Obj);
+        spec->itemsize = 0;
+        spec->flags = Py_TPFLAGS_DEFAULT;
+        spec->slots = obj_slots;
+        PyObject *type = PyType_FromModuleAndSpec(module, spec, NULL);
+        if (type == NULL) return NULL;
+        if (PyType_GetModule((PyTypeObject *)type) != module) {
+            PyErr_SetString(PyExc_RuntimeError, "type lost its module");
+            return NULL;
+        }
+        PyObject *obj = PyObject_CallNoArgs(type);
+        Py_DECREF(type);
+        if (obj == NULL) return NULL;
+        ((Obj *)obj)->n = i;
+        if (PyList_Append(out, obj) < 0) return NULL;
+        Py_DECREF(obj);
+    }
+    return out;
+}
+
+static PyMethodDef module_methods[] = {
+    {"make", make, METH_O, NULL},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyModuleDef module_def = {
+    PyModuleDef_HEAD_INIT, "many", NULL, -1, module_methods,
+};
+
+PyMODINIT_FUNC PyInit_many(void) {
+    return PyModule_Create(&module_def);
+}
+"""
+
+_MANY_TYPES_MAIN = """\
+import many
+
+objs = many.make(1100)
+last = objs[-1]
+print(last.value(), type(last).__name__, objs[1023].value(), objs[1024].value())
+print(len({type(o) for o in objs}), isinstance(last, type(last)), isinstance(last, type(objs[0])))
+print(sum(o.value() for o in objs))
+"""
+
+
+def test_pcc_native_more_than_1024_heap_types_under_self_backend_no_libpython(tmp_path):
+    site = _compile_extension(tmp_path, "many", _MANY_TYPES_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_MANY_TYPES_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout.splitlines() == [
+        "1099 T1099 1023 1024",
+        "1100 True False",
+        "604450",
+    ], run.stdout
+
+
 def test_pcc_native_builtin_py_type_mapping_under_self_backend_no_libpython(tmp_path):
     """Py_TYPE on pcc builtin objects must resolve to the shim's &PyXxx_Type
     tokens (numpy compares Py_TYPE(o) against builtin type objects). Validates
@@ -13770,7 +4768,6 @@ def test_pcc_native_builtin_py_type_mapping_under_self_backend_no_libpython(tmp_
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13810,7 +4807,6 @@ def test_pcc_native_subtype_check_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13862,9 +4858,11 @@ def test_pcc_native_extension_numeric_conversion_slots(tmp_path):
 def test_pcc_native_extension_managed_dealloc_gate_under_self_backend_no_libpython(
     tmp_path,
 ):
-    """pcc-private managed dealloc hooks may clean extension payloads, but
-    ordinary C-extension tp_dealloc slots must not be called blindly because
-    most CPython slots free the object body themselves."""
+    """The last Py_DECREF runs every extension type's tp_dealloc, as in
+    CPython: C code drops its raw pointers to the object there (upb's
+    object cache). A CPython tp_dealloc frees the body itself
+    (PyObject_Del here); pcc owns that memory, frees it once afterwards,
+    and must not free it twice."""
     site = _compile_managed_dealloc_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import mdemo\nprint('managed', mdemo.check())\n", encoding="utf-8")
@@ -13873,7 +4871,1202 @@ def test_pcc_native_extension_managed_dealloc_gate_under_self_backend_no_libpyth
     assert proc.returncode == 0, proc.stderr
     run = _run_main(site, exe)
     assert run.returncode == 0, run.stderr
-    assert "managed 1" in run.stdout, run.stdout
+    assert "managed 101" in run.stdout, run.stdout
+
+
+_OBJECT_CACHE_SOURCE = (
+    '#define PY_SSIZE_T_CLEAN\n'
+    '#include <Python.h>\n'
+    'typedef struct { PyObject_HEAD long value; } Wrap;\n'
+    "/* Borrowed, like upb's object cache: tp_dealloc drops it. */\n"
+    'static PyObject *cache = NULL;\n'
+    'static PyObject *wrap_type = NULL;\n'
+    'static void wrap_dealloc(PyObject *self) {\n'
+    '    if (cache == self) cache = NULL;\n'
+    '    Py_TYPE(self)->tp_free(self);\n'
+    '}\n'
+    'static PyType_Slot wrap_slots[] = {{Py_tp_dealloc, wrap_dealloc}, {0, NULL}};\n'
+    'static PyType_Spec wrap_spec = {\n'
+    '    "cachedemo.Wrap", sizeof(Wrap), 0, Py_TPFLAGS_DEFAULT, wrap_slots,\n'
+    '};\n'
+    'static PyObject *get(PyObject *self, PyObject *noarg) {\n'
+    '    (void)self; (void)noarg;\n'
+    '    if (cache != NULL) { Py_INCREF(cache); return cache; }\n'
+    '    cache = PyType_GenericNew((PyTypeObject *)wrap_type, NULL, NULL);\n'
+    '    return cache;\n'
+    '}\n'
+    'static PyObject *alive(PyObject *self, PyObject *noarg) {\n'
+    '    (void)self; (void)noarg;\n'
+    '    return PyBool_FromLong(cache != NULL);\n'
+    '}\n'
+    'static PyMethodDef M[] = {\n'
+    '    {"get", get, METH_NOARGS, ""}, {"alive", alive, METH_NOARGS, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    'static PyModuleDef mod = {PyModuleDef_HEAD_INIT, "cachedemo", NULL, -1, M};\n'
+    'PyMODINIT_FUNC PyInit_cachedemo(void) {\n'
+    '    wrap_type = PyType_FromSpec(&wrap_spec);\n'
+    '    if (wrap_type == NULL) return NULL;\n'
+    '    return PyModule_Create(&mod);\n'
+    '}\n'
+)
+
+_OBJECT_CACHE_MAIN = (
+    'import cachedemo\n'
+    'a = cachedemo.get()\n'
+    'b = cachedemo.get()\n'
+    'print(a is b, cachedemo.alive())\n'
+    'del a\n'
+    'del b\n'
+    'print(cachedemo.alive())\n'
+    'c = cachedemo.get()\n'
+    'print(type(c).__name__, cachedemo.alive())\n'
+)
+
+
+def test_extension_tp_dealloc_clears_its_object_cache(tmp_path):
+    """Dropping the last Python reference runs tp_dealloc, so C code that
+    keeps a borrowed pointer to its live wrapper (upb's object cache) hears
+    of the death and hands out a fresh object, not the freed one."""
+    site = _compile_extension(tmp_path, "cachedemo", _OBJECT_CACHE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_OBJECT_CACHE_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "True True\nFalse\nWrap True\n", run.stdout
+
+
+_GC_CYCLE_SOURCE = (
+    '#define PY_SSIZE_T_CLEAN\n'
+    '#include <Python.h>\n'
+    'typedef struct { PyObject_HEAD PyObject *ref; } Node;\n'
+    "/* Borrowed, like upb's object cache: tp_dealloc drops it. */\n"
+    'static PyObject *cache = NULL;\n'
+    'static long deallocs = 0;\n'
+    'static int node_traverse(PyObject *self, visitproc visit, void *arg) {\n'
+    '    Py_VISIT(((Node *)self)->ref);\n'
+    '    return 0;\n'
+    '}\n'
+    'static int node_clear(PyObject *self) {\n'
+    '    Py_CLEAR(((Node *)self)->ref);\n'
+    '    return 0;\n'
+    '}\n'
+    'static void node_dealloc(PyObject *self) {\n'
+    '    PyObject_GC_UnTrack(self);\n'
+    '    if (cache == self) cache = NULL;\n'
+    '    deallocs += 1;\n'
+    '    Py_CLEAR(((Node *)self)->ref);\n'
+    '    Py_TYPE(self)->tp_free(self);\n'
+    '}\n'
+    'static PyObject *node_set(PyObject *self, PyObject *value) {\n'
+    '    Py_INCREF(value);\n'
+    '    Py_XSETREF(((Node *)self)->ref, value);\n'
+    '    cache = self;\n'
+    '    Py_RETURN_NONE;\n'
+    '}\n'
+    'static PyMethodDef node_methods[] = {\n'
+    '    {"set", node_set, METH_O, ""}, {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    'static PyType_Slot node_slots[] = {\n'
+    '    {Py_tp_dealloc, node_dealloc}, {Py_tp_traverse, node_traverse},\n'
+    '    {Py_tp_clear, node_clear}, {Py_tp_methods, node_methods},\n'
+    '    {Py_tp_new, PyType_GenericNew}, {0, NULL},\n'
+    '};\n'
+    'static PyType_Spec node_spec = {\n'
+    '    "cycdemo.Node", sizeof(Node), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,\n'
+    '    node_slots,\n'
+    '};\n'
+    'static PyObject *node_type = NULL;\n'
+    '/* PyObject_GC_New leaves the object untracked until PyObject_GC_Track. */\n'
+    'static PyObject *fresh(PyObject *self, PyObject *noarg) {\n'
+    '    (void)self; (void)noarg;\n'
+    '    Node *node = PyObject_GC_New(Node, (PyTypeObject *)node_type);\n'
+    '    if (node == NULL) return NULL;\n'
+    '    node->ref = NULL;\n'
+    '    PyObject_GC_Track((PyObject *)node);\n'
+    '    return (PyObject *)node;\n'
+    '}\n'
+    'static PyObject *alive(PyObject *self, PyObject *noarg) {\n'
+    '    (void)self; (void)noarg;\n'
+    '    return PyBool_FromLong(cache != NULL);\n'
+    '}\n'
+    'static PyObject *count(PyObject *self, PyObject *noarg) {\n'
+    '    (void)self; (void)noarg;\n'
+    '    return PyLong_FromLong(deallocs);\n'
+    '}\n'
+    'static PyMethodDef M[] = {\n'
+    '    {"alive", alive, METH_NOARGS, ""}, {"deallocs", count, METH_NOARGS, ""},\n'
+    '    {"fresh", fresh, METH_NOARGS, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    'static PyModuleDef mod = {PyModuleDef_HEAD_INIT, "cycdemo", NULL, -1, M};\n'
+    'PyMODINIT_FUNC PyInit_cycdemo(void) {\n'
+    '    PyObject *m = PyModule_Create(&mod);\n'
+    '    if (m == NULL) return NULL;\n'
+    '    node_type = PyType_FromSpec(&node_spec);\n'
+    '    if (node_type == NULL) return NULL;\n'
+    '    Py_INCREF(node_type);\n'
+    '    if (PyModule_AddObject(m, "Node", node_type) < 0) return NULL;\n'
+    '    return m;\n'
+    '}\n'
+)
+
+_GC_CYCLE_MAIN = (
+    'import gc\n'
+    'import cycdemo\n'
+    '\n'
+    '\n'
+    'class Holder:\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'h = Holder()\n'
+    'n = cycdemo.Node()\n'
+    'n.set(h)\n'
+    'h.node = n\n'
+    'print(cycdemo.alive(), cycdemo.deallocs())\n'
+    'del h\n'
+    'del n\n'
+    'gc.collect()\n'
+    'print(cycdemo.alive(), cycdemo.deallocs())\n'
+    'a = cycdemo.Node()\n'
+    'b = cycdemo.Node()\n'
+    'a.set(b)\n'
+    'b.set(a)\n'
+    'del a\n'
+    'del b\n'
+    'gc.collect()\n'
+    'print(cycdemo.alive(), cycdemo.deallocs())\n'
+    'c = cycdemo.fresh()\n'
+    'd = cycdemo.fresh()\n'
+    'c.set(d)\n'
+    'd.set(c)\n'
+    'del c\n'
+    'del d\n'
+    'gc.collect()\n'
+    'print(cycdemo.alive(), cycdemo.deallocs())\n'
+)
+
+
+def test_extension_gc_cycle_is_collected_through_tp_dealloc(tmp_path):
+    """A cycle through an extension object of a GC type is garbage for
+    gc.collect(): a Python object and a Node, two Nodes, and two Nodes made
+    by PyObject_GC_New and tracked with PyObject_GC_Track. The object is
+    tracked from PyType_GenericAlloc or PyObject_GC_Track, and the collector
+    frees it through its tp_dealloc, which drops the borrowed cache
+    pointer. pcc left every cycle alive and never ran tp_dealloc."""
+    site = _compile_extension(tmp_path, "cycdemo", _GC_CYCLE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_GC_CYCLE_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == "True 0\nFalse 1\nFalse 3\nFalse 5\n", run.stdout
+
+
+_FINALIZE_SOURCE = (
+    '#include <Python.h>\n'
+    '\n'
+    'typedef struct {\n'
+    '    PyObject_HEAD\n'
+    '    PyObject *ref;\n'
+    '    int resurrect;\n'
+    '} Res;\n'
+    '\n'
+    'static Py_ssize_t finalizes = 0;\n'
+    'static Py_ssize_t deallocs = 0;\n'
+    'static Py_ssize_t plain_finalizes = 0;\n'
+    'static PyObject *saved = NULL;\n'
+    '\n'
+    'static void res_finalize(PyObject *self) {\n'
+    '    Res *res = (Res *)self;\n'
+    '    finalizes += 1;\n'
+    '    if (res->resurrect) {\n'
+    '        res->resurrect = 0;\n'
+    '        PyList_Append(saved, self);\n'
+    '    }\n'
+    '}\n'
+    '\n'
+    'static void res_dealloc(PyObject *self) {\n'
+    '    if (PyObject_CallFinalizerFromDealloc(self) < 0) return;\n'
+    '    PyObject_GC_UnTrack(self);\n'
+    '    deallocs += 1;\n'
+    '    Py_CLEAR(((Res *)self)->ref);\n'
+    '    PyTypeObject *tp = Py_TYPE(self);\n'
+    '    tp->tp_free(self);\n'
+    '    Py_DECREF(tp);\n'
+    '}\n'
+    '\n'
+    'static int res_traverse(PyObject *self, visitproc visit, void *arg) {\n'
+    '    Py_VISIT(((Res *)self)->ref);\n'
+    '    return 0;\n'
+    '}\n'
+    '\n'
+    'static int res_clear(PyObject *self) {\n'
+    '    Py_CLEAR(((Res *)self)->ref);\n'
+    '    return 0;\n'
+    '}\n'
+    '\n'
+    'static PyObject *res_set(PyObject *self, PyObject *other) {\n'
+    '    Py_INCREF(other);\n'
+    '    Py_XSETREF(((Res *)self)->ref, other);\n'
+    '    Py_RETURN_NONE;\n'
+    '}\n'
+    '\n'
+    'static PyObject *res_keep(PyObject *self, PyObject *noarg) {\n'
+    '    ((Res *)self)->resurrect = 1;\n'
+    '    Py_RETURN_NONE;\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef res_methods[] = {\n'
+    '    {"set", res_set, METH_O, ""},\n'
+    '    {"keep", res_keep, METH_NOARGS, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    '\n'
+    'static PyType_Slot res_slots[] = {\n'
+    '    {Py_tp_dealloc, res_dealloc},\n'
+    '    {Py_tp_traverse, res_traverse},\n'
+    '    {Py_tp_clear, res_clear},\n'
+    '    {Py_tp_finalize, res_finalize},\n'
+    '    {Py_tp_methods, res_methods},\n'
+    '    {Py_tp_new, PyType_GenericNew},\n'
+    '    {0, NULL},\n'
+    '};\n'
+    '\n'
+    'static PyType_Spec res_spec = {\n'
+    '    "findemo.Res", sizeof(Res), 0,\n'
+    '    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC, res_slots,\n'
+    '};\n'
+    '\n'
+    '/* No tp_dealloc: the interpreter runs tp_finalize before freeing. */\n'
+    'static void plain_finalize(PyObject *self) {\n'
+    '    plain_finalizes += 1;\n'
+    '}\n'
+    '\n'
+    'static PyType_Slot plain_slots[] = {\n'
+    '    {Py_tp_finalize, plain_finalize},\n'
+    '    {Py_tp_new, PyType_GenericNew},\n'
+    '    {0, NULL},\n'
+    '};\n'
+    '\n'
+    'static PyType_Spec plain_spec = {\n'
+    '    "findemo.Plain", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT, plain_slots,\n'
+    '};\n'
+    '\n'
+    'static PyObject *counts(PyObject *self, PyObject *noarg) {\n'
+    '    return Py_BuildValue("(nnn)", finalizes, deallocs, plain_finalizes);\n'
+    '}\n'
+    '\n'
+    'static PyObject *saved_len(PyObject *self, PyObject *noarg) {\n'
+    '    return PyLong_FromSsize_t(PyList_Size(saved));\n'
+    '}\n'
+    '\n'
+    '/* Empty the saved list (a fresh one), dropping its references. */\n'
+    'static int release_saved(void) {\n'
+    '    PyObject *fresh = PyList_New(0);\n'
+    '    if (fresh == NULL) return -1;\n'
+    '    Py_SETREF(saved, fresh);\n'
+    '    return 0;\n'
+    '}\n'
+    '\n'
+    '/* The last saved object; the list is emptied. */\n'
+    'static PyObject *take(PyObject *self, PyObject *noarg) {\n'
+    '    PyObject *item = PyList_GetItem(saved, PyList_Size(saved) - 1);\n'
+    '    if (item == NULL) return NULL;\n'
+    '    Py_INCREF(item);\n'
+    '    if (release_saved() < 0) {\n'
+    '        Py_DECREF(item);\n'
+    '        return NULL;\n'
+    '    }\n'
+    '    return item;\n'
+    '}\n'
+    '\n'
+    'static PyObject *release(PyObject *self, PyObject *noarg) {\n'
+    '    if (release_saved() < 0) return NULL;\n'
+    '    Py_RETURN_NONE;\n'
+    '}\n'
+    '\n'
+    'static PyObject *is_finalized(PyObject *self, PyObject *obj) {\n'
+    '    return PyBool_FromLong(PyObject_GC_IsFinalized(obj));\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef module_methods[] = {\n'
+    '    {"counts", counts, METH_NOARGS, ""},\n'
+    '    {"saved_len", saved_len, METH_NOARGS, ""},\n'
+    '    {"take", take, METH_NOARGS, ""},\n'
+    '    {"release", release, METH_NOARGS, ""},\n'
+    '    {"is_finalized", is_finalized, METH_O, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    '\n'
+    'static struct PyModuleDef module_def = {\n'
+    '    PyModuleDef_HEAD_INIT, "findemo", NULL, -1, module_methods,\n'
+    '};\n'
+    '\n'
+    'PyMODINIT_FUNC PyInit_findemo(void) {\n'
+    '    PyObject *m = PyModule_Create(&module_def);\n'
+    '    if (m == NULL) return NULL;\n'
+    '    saved = PyList_New(0);\n'
+    '    if (saved == NULL) return NULL;\n'
+    '    PyObject *res = PyType_FromSpec(&res_spec);\n'
+    '    if (res == NULL || PyModule_AddObject(m, "Res", res) < 0) return NULL;\n'
+    '    PyObject *plain = PyType_FromSpec(&plain_spec);\n'
+    '    if (plain == NULL || PyModule_AddObject(m, "Plain", plain) < 0) return NULL;\n'
+    '    return m;\n'
+    '}\n'
+)
+
+_FINALIZE_MAIN = (
+    'import gc\n'
+    'import findemo\n'
+    '\n'
+    '\n'
+    'def show(label):\n'
+    '    print(label, *findemo.counts(), findemo.saved_len())\n'
+    '\n'
+    '\n'
+    'r = findemo.Res()\n'
+    'del r\n'
+    'show("refcount")\n'
+    'a = findemo.Res()\n'
+    'b = findemo.Res()\n'
+    'a.set(b)\n'
+    'b.set(a)\n'
+    'del a\n'
+    'del b\n'
+    'gc.collect()\n'
+    'show("cycle")\n'
+    'k = findemo.Res()\n'
+    'k.keep()\n'
+    'del k\n'
+    'show("resurrected")\n'
+    'k = findemo.take()\n'
+    'print(findemo.is_finalized(k))\n'
+    'del k\n'
+    'show("died again")\n'
+    'c = findemo.Res()\n'
+    'd = findemo.Res()\n'
+    'c.set(d)\n'
+    'd.set(c)\n'
+    'c.keep()\n'
+    'del c\n'
+    'del d\n'
+    'gc.collect()\n'
+    'show("cycle resurrected")\n'
+    'findemo.release()\n'
+    'gc.collect()\n'
+    'show("cycle collected")\n'
+    'p = findemo.Plain()\n'
+    'del p\n'
+    'show("plain")\n'
+)
+
+
+def test_extension_tp_finalize_runs_once_and_may_resurrect(tmp_path):
+    """tp_finalize (PEP 442) of an extension type runs once per object: from
+    tp_dealloc through PyObject_CallFinalizerFromDealloc, from gc.collect()
+    for a cycle (tp_dealloc then skips it), and from the interpreter for a
+    type without tp_dealloc. A finalizer that stores the object resurrects
+    it, from tp_dealloc or from the collector; the object is then freed
+    later without a second finalizer call. pcc declared none of this API
+    and never called tp_finalize."""
+    site = _compile_extension(tmp_path, "findemo", _FINALIZE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_FINALIZE_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == (
+        "refcount 1 1 0 0\n"
+        "cycle 3 3 0 0\n"
+        "resurrected 4 3 0 1\n"
+        "True\n"
+        "died again 4 4 0 0\n"
+        "cycle resurrected 6 4 0 1\n"
+        "cycle collected 6 6 0 0\n"
+        "plain 6 6 1 0\n"
+    ), run.stdout
+
+
+_CAPI_GAPS_SOURCE = (
+    '#include <Python.h>\n'
+    '#include <stddef.h>\n'
+    '#ifndef offsetof\n'
+    '#define offsetof(type, member) __builtin_offsetof(type, member)\n'
+    '#endif\n'
+    '\n'
+    'static int finalized = 0;\n'
+    'static PyObject *resurrected = NULL;\n'
+    '\n'
+    'typedef struct {\n'
+    '    PyObject_HEAD\n'
+    '    PyObject *weaklist;\n'
+    '    int resurrect;\n'
+    '} BaseObject;\n'
+    '\n'
+    'static void base_finalize(PyObject *self) {\n'
+    '    finalized++;\n'
+    '    if (((BaseObject *)self)->resurrect) {\n'
+    '        ((BaseObject *)self)->resurrect = 0;\n'
+    '        Py_INCREF(self);\n'
+    '        resurrected = self;\n'
+    '    }\n'
+    '}\n'
+    '\n'
+    'static void base_dealloc(PyObject *self) {\n'
+    '    if (PyObject_CallFinalizerFromDealloc(self) < 0) return;\n'
+    '    if (((BaseObject *)self)->weaklist != NULL) PyObject_ClearWeakRefs(self);\n'
+    '    PyObject_Free(self);\n'
+    '}\n'
+    '\n'
+    'static PyObject *base_static_o(PyObject *self, PyObject *arg) {\n'
+    '    return Py_BuildValue("(iO)", self == NULL, arg);\n'
+    '}\n'
+    '\n'
+    'static PyObject *base_static_noargs(PyObject *self, PyObject *unused) {\n'
+    '    return PyBool_FromLong(self == NULL);\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef base_methods[] = {\n'
+    '    {"static_o", base_static_o, METH_O | METH_STATIC, NULL},\n'
+    '    {"static_noargs", base_static_noargs, METH_NOARGS | METH_STATIC, NULL},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    '\n'
+    'static PyTypeObject BaseType = {\n'
+    '    PyVarObject_HEAD_INIT(NULL, 0)\n'
+    '    .tp_name = "gapdemo.Base",\n'
+    '    .tp_basicsize = sizeof(BaseObject),\n'
+    '    .tp_dealloc = base_dealloc,\n'
+    '    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,\n'
+    '    .tp_weaklistoffset = offsetof(BaseObject, weaklist),\n'
+    '    .tp_methods = base_methods,\n'
+    '    .tp_new = PyType_GenericNew,\n'
+    '    .tp_finalize = base_finalize,\n'
+    '};\n'
+    '\n'
+    'static PyTypeObject DerivedType = {\n'
+    '    PyVarObject_HEAD_INIT(NULL, 0)\n'
+    '    .tp_name = "gapdemo.Derived",\n'
+    '    .tp_basicsize = sizeof(BaseObject),\n'
+    '    .tp_dealloc = base_dealloc,\n'
+    '    .tp_flags = Py_TPFLAGS_DEFAULT,\n'
+    '    .tp_weaklistoffset = offsetof(BaseObject, weaklist),\n'
+    '    .tp_new = PyType_GenericNew,\n'
+    '};\n'
+    '\n'
+    'static PyObject *finalized_count(PyObject *m, PyObject *unused) {\n'
+    '    return PyLong_FromLong(finalized);\n'
+    '}\n'
+    '\n'
+    'static PyObject *set_resurrect(PyObject *m, PyObject *o) {\n'
+    '    ((BaseObject *)o)->resurrect = 1;\n'
+    '    Py_RETURN_NONE;\n'
+    '}\n'
+    '\n'
+    'static PyObject *take_resurrected(PyObject *m, PyObject *unused) {\n'
+    '    PyObject *r = resurrected;\n'
+    '    resurrected = NULL;\n'
+    '    if (r == NULL) Py_RETURN_NONE;\n'
+    '    return r;\n'
+    '}\n'
+    '\n'
+    'static PyObject *object_check(PyObject *m, PyObject *o) {\n'
+    '    return PyLong_FromLong(PyObject_TypeCheck(o, &PyBaseObject_Type));\n'
+    '}\n'
+    '\n'
+    'static PyObject *subtype_checks(PyObject *m, PyObject *unused) {\n'
+    '    return Py_BuildValue("(ii)", PyType_IsSubtype(&DerivedType, &PyBaseObject_Type),\n'
+    '                         PyType_IsSubtype(&PyLong_Type, &PyBaseObject_Type));\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef module_methods[] = {\n'
+    '    {"finalized", finalized_count, METH_NOARGS, NULL},\n'
+    '    {"set_resurrect", set_resurrect, METH_O, NULL},\n'
+    '    {"take_resurrected", take_resurrected, METH_NOARGS, NULL},\n'
+    '    {"object_check", object_check, METH_O, NULL},\n'
+    '    {"subtype_checks", subtype_checks, METH_NOARGS, NULL},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    '\n'
+    'static struct PyModuleDef gapdemo_module = {\n'
+    '    PyModuleDef_HEAD_INIT, "gapdemo", NULL, -1, module_methods,\n'
+    '};\n'
+    '\n'
+    'PyMODINIT_FUNC PyInit_gapdemo(void) {\n'
+    '    DerivedType.tp_base = &BaseType;\n'
+    '    if (PyType_Ready(&BaseType) < 0 || PyType_Ready(&DerivedType) < 0) return NULL;\n'
+    '    PyObject *m = PyModule_Create(&gapdemo_module);\n'
+    '    if (m == NULL) return NULL;\n'
+    '    Py_INCREF(&BaseType);\n'
+    '    Py_INCREF(&DerivedType);\n'
+    '    if (PyModule_AddObject(m, "Base", (PyObject *)&BaseType) < 0) return NULL;\n'
+    '    if (PyModule_AddObject(m, "Derived", (PyObject *)&DerivedType) < 0) return NULL;\n'
+    '    return m;\n'
+    '}\n'
+)
+
+
+_CAPI_GAPS_MAIN = (
+    'import weakref\n'
+    'import gapdemo\n'
+    '\n'
+    '\n'
+    'class P:\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'print("static", gapdemo.Base.static_o(5), gapdemo.Base().static_o(6),\n'
+    '      gapdemo.Base.static_noargs(), gapdemo.Derived().static_noargs())\n'
+    'print("object", [gapdemo.object_check(x) for x in (1, "s", [], P(), gapdemo.Base(), gapdemo.Derived(), None)],\n'
+    '      gapdemo.subtype_checks())\n'
+    'before = gapdemo.finalized()\n'
+    'd = gapdemo.Derived()\n'
+    'del d\n'
+    'print("inherited_finalize", gapdemo.finalized() - before)\n'
+    'b = gapdemo.Base()\n'
+    'w = weakref.ref(b)\n'
+    'gapdemo.set_resurrect(b)\n'
+    'del b\n'
+    'back = gapdemo.take_resurrected()\n'
+    'print("resurrected", back is not None, w() is back)\n'
+    'del back\n'
+    'print("dead", w() is None)\n'
+)
+
+
+def test_extension_static_methods_object_base_inherited_finalize_and_weakrefs(tmp_path):
+    """Four C API behaviours CPython has and pcc lacked. A METH_STATIC
+    method is looked up from the type or an instance as a function with no
+    self and is called with a NULL self (pcc refused the flag, and from the
+    type it bound the first argument as self). PyObject_TypeCheck(o,
+    &PyBaseObject_Type) is true for every object and PyType_IsSubtype(T,
+    &PyBaseObject_Type) for every type (pcc: false, since no tp_base chain
+    reaches object). A C type whose tp_base has tp_finalize inherits it, as
+    PyType_Ready's inherit_slots does (pcc never ran it). An extension object
+    that its tp_finalize resurrects keeps its weakrefs, which die only with
+    the object (pcc cleared them before tp_dealloc)."""
+    site = _compile_extension(tmp_path, "gapdemo", _CAPI_GAPS_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_CAPI_GAPS_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.15 prints the same for the same extension and script.
+    assert run.stdout == (
+        "static (1, 5) (1, 6) True True\n"
+        "object [1, 1, 1, 1, 1, 1, 1] (1, 1)\n"
+        "inherited_finalize 1\n"
+        "resurrected True True\n"
+        "dead True\n"
+    ), run.stdout
+
+
+_BUILDVALUE_SOURCE = (
+    '#include <Python.h>\n'
+    '\n'
+    'static void dirty_stack(void) {\n'
+    '    volatile long junk[64];\n'
+    '    for (int i = 0; i < 64; i++) junk[i] = -1L;\n'
+    '}\n'
+    '\n'
+    '#define CASE(name, ...) \\\n'
+    '    static PyObject *name(PyObject *self, PyObject *noarg) { dirty_stack(); return Py_BuildValue(__VA_ARGS__); }\n'
+    '\n'
+    'CASE(longs, "(lll)", 1L, 2L, 3L)\n'
+    'CASE(mixed, "(llLi)", 1L, 2L, 3LL, 4)\n'
+    'CASE(neg_ints, "(bhi)", -1, -2, -3)\n'
+    'CASE(unsigned_small, "(BHI)", 200, 60000, 4000000000U)\n'
+    'CASE(wide, "(lkLKn)", -5L, 18446744073709551615UL, -7LL, 18446744073709551615ULL, (Py_ssize_t)-9)\n'
+    'CASE(chars, "(cC)", \'A\', 0x263A)\n'
+    'CASE(boolean, "(pp)", 0, 7)\n'
+    'CASE(floats, "(fd)", 1.5, -2.25)\n'
+    'CASE(strings, "(ss#yy#zz#)", "ab", "cdef", 2, "gh", "ijkl", 3, NULL, "zz", 1)\n'
+    'CASE(empty, "")\n'
+    'CASE(single, "i", 42)\n'
+    'CASE(two_top, "ii", 1, 2)\n'
+    'CASE(nested, "[i(s{s:i})]", 1, "x", "k", 2)\n'
+    'CASE(separators, "(i, i:i\\ti)", 1, 2, 3, 4)\n'
+    'CASE(cstring_u, "(UU#)", "uv", "wxyz", 2)\n'
+    '\n'
+    '/* Ints from variables: unoptimized code loads them with a 32-bit load,\n'
+    '   so the upper half of their vararg slot is zero, not a sign extension. */\n'
+    'static PyObject *int_vars(PyObject *self, PyObject *noarg) {\n'
+    '    volatile int a = -1;\n'
+    '    volatile short b = -2;\n'
+    '    return Py_BuildValue("(ih)", a, b);\n'
+    '}\n'
+    '\n'
+    'static PyObject *twice(void *arg) { return PyLong_FromLong(2 * *(long *)arg); }\n'
+    'static PyObject *converter(PyObject *self, PyObject *noarg) {\n'
+    '    long v = 21;\n'
+    '    return Py_BuildValue("(iO&i)", 1, twice, &v, 3);\n'
+    '}\n'
+    '\n'
+    "/* A NULL item fails the whole call and keeps the item's own error. */\n"
+    'static PyObject *null_steal(PyObject *self, PyObject *noarg) {\n'
+    '    PyErr_SetString(PyExc_KeyError, "inner");\n'
+    '    return Py_BuildValue("(iN)", 1, (PyObject *)NULL);\n'
+    '}\n'
+    '\n'
+    "/* A NULL item with no error set is CPython's SystemError. */\n"
+    'static PyObject *null_object(PyObject *self, PyObject *noarg) {\n'
+    '    return Py_BuildValue("(O)", (PyObject *)NULL);\n'
+    '}\n'
+    '\n'
+    'static PyObject *many(PyObject *self, PyObject *noarg) {\n'
+    '    return Py_BuildValue(\n'
+    '        "(iiiiiiiiii iiiiiiiiii iiiiiiiiii iiiiiiiiii iiiiiiiiii iiiiiiiiii iiiiiiiiii)",\n'
+    '        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,\n'
+    '        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,\n'
+    '        40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,\n'
+    '        60, 61, 62, 63, 64, 65, 66, 67, 68, 69);\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef m[] = {\n'
+    '    {"longs", longs, METH_NOARGS, ""}, {"mixed", mixed, METH_NOARGS, ""},\n'
+    '    {"neg_ints", neg_ints, METH_NOARGS, ""}, {"unsigned_small", unsigned_small, METH_NOARGS, ""},\n'
+    '    {"wide", wide, METH_NOARGS, ""}, {"chars", chars, METH_NOARGS, ""},\n'
+    '    {"boolean", boolean, METH_NOARGS, ""}, {"floats", floats, METH_NOARGS, ""},\n'
+    '    {"strings", strings, METH_NOARGS, ""}, {"empty", empty, METH_NOARGS, ""},\n'
+    '    {"single", single, METH_NOARGS, ""}, {"two_top", two_top, METH_NOARGS, ""},\n'
+    '    {"nested", nested, METH_NOARGS, ""}, {"separators", separators, METH_NOARGS, ""},\n'
+    '    {"cstring_u", cstring_u, METH_NOARGS, ""}, {"converter", converter, METH_NOARGS, ""},\n'
+    '    {"null_steal", null_steal, METH_NOARGS, ""}, {"null_object", null_object, METH_NOARGS, ""},\n'
+    '    {"many", many, METH_NOARGS, ""},\n'
+    '    {"int_vars", int_vars, METH_NOARGS, ""},\n'
+    '    {NULL, NULL, 0, NULL}};\n'
+    'static struct PyModuleDef d = {PyModuleDef_HEAD_INIT, "bvdemo", NULL, -1, m};\n'
+    'PyMODINIT_FUNC PyInit_bvdemo(void) { return PyModule_Create(&d); }\n'
+)
+
+_BUILDVALUE_MAIN = (
+    'import bvdemo\n'
+    'for name in ("longs", "mixed", "neg_ints", "unsigned_small", "wide", "chars",\n'
+    '             "boolean", "floats", "strings", "empty", "single", "two_top",\n'
+    '             "nested", "separators", "cstring_u", "converter", "null_steal",\n'
+    '             "null_object", "int_vars"):\n'
+    '    try:\n'
+    '        print(name, repr(getattr(bvdemo, name)()))\n'
+    '    except Exception as exc:\n'
+    '        print(name, "raised", type(exc).__name__, exc)\n'
+    't = bvdemo.many()\n'
+    'print("many", len(t), t[0], t[63], t[-1])\n'
+)
+
+
+def test_py_buildvalue_formats_match_cpython(tmp_path):
+    """Py_BuildValue reads each format code as CPython's do_mkvalue does:
+    "ll" is two longs, B H I c C p are supported, an int code reads only
+    the C int of its vararg slot (an int variable leaves the upper half
+    zero, so -1 arrived as 4294967295), U is a C string, O& calls its
+    converter, an empty format is None, ':' separates, a NULL object fails
+    the call (keeping a pending error, else SystemError), and a tuple holds
+    more than 64 items. pcc read "(lll)" as two items, rejected B H I c C
+    p, ':' and O&, returned () for "" and None for a NULL object, took a
+    U argument for an object, and capped a tuple at 64 items."""
+    site = _compile_extension(tmp_path, "bvdemo", _BUILDVALUE_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_BUILDVALUE_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == (
+        'longs (1, 2, 3)\n'
+        'mixed (1, 2, 3, 4)\n'
+        'neg_ints (-1, -2, -3)\n'
+        'unsigned_small (200, 60000, 4000000000)\n'
+        'wide (-5, 18446744073709551615, -7, 18446744073709551615, -9)\n'
+        "chars (b'A', '☺')\n"
+        'boolean (False, True)\n'
+        'floats (1.5, -2.25)\n'
+        "strings ('ab', 'cd', b'gh', b'ijk', None, 'z')\n"
+        'empty None\n'
+        'single 42\n'
+        'two_top (1, 2)\n'
+        "nested [1, ('x', {'k': 2})]\n"
+        'separators (1, 2, 3, 4)\n'
+        "cstring_u ('uv', 'wx')\n"
+        'converter (1, 42, 3)\n'
+        "null_steal raised KeyError 'inner'\n"
+        'null_object raised SystemError NULL object passed to Py_BuildValue\n'
+        'int_vars (-1, -2)\n'
+        'many 70 0 63 69\n'
+    ), run.stdout
+
+
+_CALLFUNCTION_SOURCE = (
+    '#include <Python.h>\n'
+    '\n'
+    "/* Each call's result: the arguments f received, as a tuple. */\n"
+    'static PyObject *calls(PyObject *self, PyObject *args) {\n'
+    '    PyObject *f, *obj, *tup, *lst;\n'
+    '    if (!PyArg_ParseTuple(args, "OOOO", &f, &obj, &tup, &lst)) return NULL;\n'
+    '    PyObject *r[11];\n'
+    '    r[0] = PyObject_CallFunction(f, "(ii)", 1, 2);\n'
+    '    r[1] = PyObject_CallFunction(f, "O", tup);\n'
+    '    r[2] = PyObject_CallFunction(f, "O", lst);\n'
+    '    r[3] = PyObject_CallFunction(f, "ii", 3, 4);\n'
+    '    r[4] = PyObject_CallFunction(f, "i", 5);\n'
+    '    r[5] = PyObject_CallFunction(f, "");\n'
+    '    r[6] = PyObject_CallFunction(f, NULL);\n'
+    '    r[7] = PyObject_CallFunction(f, "((ii))", 6, 7);\n'
+    '    r[8] = PyObject_CallFunction(f, "(ii)i", 8, 9, 10);\n'
+    '    r[9] = PyObject_CallMethod(obj, "m", "(ii)", 11, 12);\n'
+    '    r[10] = PyObject_CallMethod(obj, "m", "O", tup);\n'
+    '    PyObject *out = PyTuple_New(11);\n'
+    '    if (out == NULL) return NULL;\n'
+    '    for (int i = 0; i < 11; i++) {\n'
+    '        if (r[i] == NULL) return NULL;\n'
+    '        PyTuple_SetItem(out, i, r[i]);\n'
+    '    }\n'
+    '    return out;\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef m[] = {{"calls", calls, METH_VARARGS, ""}, {NULL, NULL, 0, NULL}};\n'
+    'static struct PyModuleDef d = {PyModuleDef_HEAD_INIT, "cfdemo", NULL, -1, m};\n'
+    'PyMODINIT_FUNC PyInit_cfdemo(void) { return PyModule_Create(&d); }\n'
+)
+
+_CALLFUNCTION_MAIN = (
+    'import cfdemo\n'
+    '\n'
+    '\n'
+    'def f(*args):\n'
+    '    return args\n'
+    '\n'
+    '\n'
+    'class Obj:\n'
+    '    def m(self, *args):\n'
+    '        return ("m",) + args\n'
+    '\n'
+    '\n'
+    'for result in cfdemo.calls(f, Obj(), ("a", "b"), ["c", "d"]):\n'
+    '    print(result)\n'
+)
+
+
+def test_call_function_passes_a_single_tuple_as_the_arguments(tmp_path):
+    """PyObject_CallFunction and PyObject_CallMethod build their arguments
+    with Py_BuildValue's format, and a single item that is a tuple is the
+    argument tuple itself, as in CPython: "(ii)" calls f(1, 2), "O" with a
+    tuple calls f(*tuple), while "O" with a list, "i", "ii" and "(ii)i"
+    pass their items, and "" or no format calls f(). pcc wrapped the
+    single tuple again, calling f((1, 2)) and f(("a", "b"))."""
+    site = _compile_extension(tmp_path, "cfdemo", _CALLFUNCTION_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_CALLFUNCTION_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == (
+        '(1, 2)\n'
+        "('a', 'b')\n"
+        "(['c', 'd'],)\n"
+        '(3, 4)\n'
+        '(5,)\n'
+        '()\n'
+        '()\n'
+        '((6, 7),)\n'
+        '((8, 9), 10)\n'
+        "('m', 11, 12)\n"
+        "('m', 'a', 'b')\n"
+    ), run.stdout
+
+
+_TUPLE_SUBCLASS_SOURCE = (
+    '#include <Python.h>\n'
+    '\n'
+    'static PyObject *as_bool(int v) { return PyBool_FromLong(v); }\n'
+    '\n'
+    '/* What the tuple C API reports for obj. */\n'
+    'static PyObject *probe(PyObject *self, PyObject *obj) {\n'
+    '    PyObject *slice, *fast, *items;\n'
+    '    Py_ssize_t n;\n'
+    '    int check = PyTuple_Check(obj);\n'
+    '    int exact = PyTuple_CheckExact(obj);\n'
+    '    if (!check) {\n'
+    '        return Py_BuildValue("(NN)", as_bool(check), as_bool(exact));\n'
+    '    }\n'
+    '    n = PyTuple_GET_SIZE(obj);\n'
+    '    if (n < 0) return NULL;\n'
+    '    items = PyList_New(0);\n'
+    '    if (items == NULL) return NULL;\n'
+    '    for (Py_ssize_t i = 0; i < n; i++) {\n'
+    '        PyObject *item = PyTuple_GET_ITEM(obj, i);\n'
+    '        if (item == NULL || PyList_Append(items, item) < 0) {\n'
+    '            Py_DECREF(items);\n'
+    '            return NULL;\n'
+    '        }\n'
+    '    }\n'
+    '    slice = PyTuple_GetSlice(obj, 1, n);\n'
+    '    if (slice == NULL) {\n'
+    '        Py_DECREF(items);\n'
+    '        return NULL;\n'
+    '    }\n'
+    '    fast = PySequence_Fast(obj, "not a sequence");\n'
+    '    if (fast == NULL) {\n'
+    '        Py_DECREF(items);\n'
+    '        Py_DECREF(slice);\n'
+    '        return NULL;\n'
+    '    }\n'
+    '    n = PySequence_Fast_GET_SIZE(fast);\n'
+    '    Py_DECREF(fast);\n'
+    '    return Py_BuildValue("(NNnNNnN)", as_bool(check), as_bool(exact),\n'
+    '                         PyTuple_GET_SIZE(obj), items, slice, n,\n'
+    '                         as_bool(PyObject_TypeCheck(obj, &PyTuple_Type)));\n'
+    '}\n'
+    '\n'
+    '/* Calls f with obj as the argument tuple, three ways. */\n'
+    'static PyObject *calls(PyObject *self, PyObject *args) {\n'
+    '    PyObject *f, *obj, *a, *b, *c;\n'
+    '    if (!PyArg_ParseTuple(args, "OO", &f, &obj)) return NULL;\n'
+    '    a = PyObject_Call(f, obj, NULL);\n'
+    '    if (a == NULL) return NULL;\n'
+    '    b = PyObject_CallObject(f, obj);\n'
+    '    if (b == NULL) {\n'
+    '        Py_DECREF(a);\n'
+    '        return NULL;\n'
+    '    }\n'
+    '    c = PyObject_CallFunction(f, "O", obj);\n'
+    '    if (c == NULL) {\n'
+    '        Py_DECREF(a);\n'
+    '        Py_DECREF(b);\n'
+    '        return NULL;\n'
+    '    }\n'
+    '    return Py_BuildValue("(NNN)", a, b, c);\n'
+    '}\n'
+    '\n'
+    "/* PyArg_ParseTuple's O! with PyTuple_Type. */\n"
+    'static PyObject *typed(PyObject *self, PyObject *args) {\n'
+    '    PyObject *obj;\n'
+    '    if (!PyArg_ParseTuple(args, "O!", &PyTuple_Type, &obj)) return NULL;\n'
+    '    return PyLong_FromSsize_t(PyTuple_GET_SIZE(obj));\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef m[] = {\n'
+    '    {"probe", probe, METH_O, ""},\n'
+    '    {"calls", calls, METH_VARARGS, ""},\n'
+    '    {"typed", typed, METH_VARARGS, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    'static struct PyModuleDef d = {PyModuleDef_HEAD_INIT, "tsdemo", NULL, -1, m};\n'
+    'PyMODINIT_FUNC PyInit_tsdemo(void) { return PyModule_Create(&d); }\n'
+)
+
+_TUPLE_SUBCLASS_MAIN = (
+    'import tsdemo\n'
+    '\n'
+    '\n'
+    'class Pair(tuple):\n'
+    '    extra = "x"\n'
+    '\n'
+    '\n'
+    'class Named(Pair):\n'
+    '    def first(self):\n'
+    '        return self[0]\n'
+    '\n'
+    '\n'
+    'def f(*args):\n'
+    '    return args\n'
+    '\n'
+    '\n'
+    'values = [\n'
+    '    ("tuple", (1, 2, 3)),\n'
+    '    ("subclass", Pair((4, 5, 6))),\n'
+    '    ("deeper", Named(("a", "b"))),\n'
+    '    ("empty_subclass", Pair()),\n'
+    '    ("list", [7, 8]),\n'
+    '    ("str", "ab"),\n'
+    ']\n'
+    'for name, value in values:\n'
+    '    print(name, tsdemo.probe(value))\n'
+    'for name, value in values[:4]:\n'
+    '    print(name, "calls", tsdemo.calls(f, value))\n'
+    'for name, value in values[:4]:\n'
+    '    print(name, "typed", tsdemo.typed(value))\n'
+    'try:\n'
+    '    tsdemo.typed([1])\n'
+    'except TypeError as exc:\n'
+    '    print("typed list raised TypeError")\n'
+)
+
+
+def test_tuple_c_api_accepts_tuple_subclass_instances(tmp_path):
+    """A tuple subclass instance is a tuple to the C API, as in CPython:
+    PyTuple_Check is true (PyTuple_CheckExact stays false), PyTuple_GET_SIZE,
+    PyTuple_GET_ITEM and PyTuple_GetSlice read its items, PySequence_Fast
+    copies it, PyObject_Call, PyObject_CallObject and PyObject_CallFunction
+    "O" take it as the argument tuple, and PyObject_TypeCheck and
+    PyArg_ParseTuple "O!" accept it for PyTuple_Type. pcc answered false
+    from PyTuple_Check and PyObject_TypeCheck, and PyObject_Call raised
+    TypeError for it."""
+    site = _compile_extension(tmp_path, "tsdemo", _TUPLE_SUBCLASS_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_TUPLE_SUBCLASS_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == (
+        'tuple (True, True, 3, [1, 2, 3], (2, 3), 3, True)\n'
+        'subclass (True, False, 3, [4, 5, 6], (5, 6), 3, True)\n'
+        "deeper (True, False, 2, ['a', 'b'], ('b',), 2, True)\n"
+        'empty_subclass (True, False, 0, [], (), 0, True)\n'
+        'list (False, False)\n'
+        'str (False, False)\n'
+        'tuple calls ((1, 2, 3), (1, 2, 3), (1, 2, 3))\n'
+        'subclass calls ((4, 5, 6), (4, 5, 6), (4, 5, 6))\n'
+        "deeper calls (('a', 'b'), ('a', 'b'), ('a', 'b'))\n"
+        'empty_subclass calls ((), (), ())\n'
+        'tuple typed 3\n'
+        'subclass typed 3\n'
+        'deeper typed 2\n'
+        'empty_subclass typed 0\n'
+        'typed list raised TypeError\n'
+    ), run.stdout
+
+
+_BUILTIN_SUBCLASS_SOURCE = (
+    '#include <Python.h>\n'
+    '\n'
+    'static PyObject *checks(PyObject *self, PyObject *o) {\n'
+    '    return Py_BuildValue("(iii)(iii)(iii)(iii)(iii)",\n'
+    '        PyList_Check(o), PyList_CheckExact(o), PyObject_TypeCheck(o, &PyList_Type),\n'
+    '        PyDict_Check(o), PyDict_CheckExact(o), PyObject_TypeCheck(o, &PyDict_Type),\n'
+    '        PyUnicode_Check(o), PyUnicode_CheckExact(o), PyObject_TypeCheck(o, &PyUnicode_Type),\n'
+    '        PyLong_Check(o), PyLong_CheckExact(o), PyObject_TypeCheck(o, &PyLong_Type),\n'
+    '        PyFloat_Check(o), PyFloat_CheckExact(o), PyObject_TypeCheck(o, &PyFloat_Type));\n'
+    '}\n'
+    '\n'
+    'static PyObject *lists(PyObject *self, PyObject *o) {\n'
+    '    Py_ssize_t before = PyList_Size(o);\n'
+    '    PyObject *first = PyList_GetItem(o, 0);\n'
+    '    if (first == NULL) return NULL;\n'
+    '    if (PyList_Append(o, first) < 0) return NULL;\n'
+    '    PyObject *z = PyUnicode_FromString("z");\n'
+    '    if (PyList_SetItem(o, 0, z) < 0) return NULL;\n'
+    '    PyObject *as_tuple = PyList_AsTuple(o);\n'
+    '    if (as_tuple == NULL) return NULL;\n'
+    '    PyObject *fast = PySequence_Fast(o, "not a sequence");\n'
+    '    if (fast == NULL) return NULL;\n'
+    '    PyObject *fast_items = PyList_New(0);\n'
+    '    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(fast); i++)\n'
+    '        PyList_Append(fast_items, PySequence_Fast_GET_ITEM(fast, i));\n'
+    '    PyObject *r = Py_BuildValue("(nnNN)", before, PyList_GET_SIZE(o), as_tuple, fast_items);\n'
+    '    Py_DECREF(fast);\n'
+    '    return r;\n'
+    '}\n'
+    '\n'
+    'static PyObject *dicts(PyObject *self, PyObject *o) {\n'
+    '    Py_ssize_t before = PyDict_Size(o);\n'
+    '    PyObject *a = PyDict_GetItemString(o, "a");\n'
+    '    int has_b = PyDict_Contains(o, PyUnicode_FromString("b"));\n'
+    '    PyObject *one = PyLong_FromLong(1);\n'
+    '    if (PyDict_SetItemString(o, "new", one) < 0) return NULL;\n'
+    '    Py_DECREF(one);\n'
+    '    PyObject *seen = PyList_New(0);\n'
+    '    Py_ssize_t pos = 0;\n'
+    '    PyObject *key, *value;\n'
+    '    while (PyDict_Next(o, &pos, &key, &value)) PyList_Append(seen, key);\n'
+    '    PyObject *keys = PyDict_Keys(o);\n'
+    '    PyObject *mkeys = PyMapping_Keys(o);\n'
+    '    if (keys == NULL || mkeys == NULL) return NULL;\n'
+    '    return Py_BuildValue("(nOinNNN)", before, a ? a : Py_None, has_b,\n'
+    '                         PyDict_GET_SIZE(o), seen, keys, mkeys);\n'
+    '}\n'
+    '\n'
+    'static PyObject *strs(PyObject *self, PyObject *o) {\n'
+    '    Py_ssize_t size = -1;\n'
+    '    const char *utf8 = PyUnicode_AsUTF8AndSize(o, &size);\n'
+    '    if (utf8 == NULL) return NULL;\n'
+    '    PyObject *abc = PyUnicode_FromString("abc");\n'
+    '    PyObject *bang = PyUnicode_FromString("!");\n'
+    '    PyObject *b = PyUnicode_FromString("b");\n'
+    '    PyObject *c = PyUnicode_FromString("c");\n'
+    '    Py_ssize_t length = PyUnicode_GetLength(o);\n'
+    '    return Py_BuildValue("(snnisiinii)", utf8, size, length,\n'
+    '        PyUnicode_Compare(o, abc),\n'
+    '        PyUnicode_AsUTF8(PyUnicode_Concat(o, bang)),\n'
+    '        PyUnicode_Contains(o, b),\n'
+    '        (int)PyUnicode_Find(o, c, 0, length, 1),\n'
+    '        PyUnicode_GET_LENGTH(o),\n'
+    '        (int)PyUnicode_ReadChar(o, 1),\n'
+    '        PyUnicode_EqualToUTF8(o, "abc"));\n'
+    '}\n'
+    '\n'
+    'static PyObject *nums(PyObject *self, PyObject *o) {\n'
+    '    long as_long = PyLong_AsLong(o);\n'
+    '    long long as_ll = PyLong_AsLongLong(o);\n'
+    '    unsigned long long as_ull = PyLong_AsUnsignedLongLong(o);\n'
+    '    Py_ssize_t as_ssize = PyLong_AsSsize_t(o);\n'
+    '    double as_double = PyLong_AsDouble(o);\n'
+    '    double as_fdouble = PyFloat_AsDouble(o);\n'
+    '    if (PyErr_Occurred()) return NULL;\n'
+    '    return Py_BuildValue("(lLKndd)", as_long, as_ll, as_ull, as_ssize, as_double, as_fdouble);\n'
+    '}\n'
+    '\n'
+    'static PyObject *floats(PyObject *self, PyObject *o) {\n'
+    '    double value = PyFloat_AsDouble(o);\n'
+    '    if (PyErr_Occurred()) return NULL;\n'
+    '    return PyFloat_FromDouble(value * 2);\n'
+    '}\n'
+    '\n'
+    'static PyObject *parse(PyObject *self, PyObject *args) {\n'
+    '    const char *text, *word;\n'
+    '    Py_ssize_t text_len;\n'
+    '    long number;\n'
+    '    int small;\n'
+    '    Py_ssize_t index;\n'
+    '    if (!PyArg_ParseTuple(args, "s#lsin", &text, &text_len, &number, &word, &small, &index))\n'
+    '        return NULL;\n'
+    '    return Py_BuildValue("(snlsin)", text, text_len, number, word, small, index);\n'
+    '}\n'
+    '\n'
+    'static PyObject *from_text(PyObject *self, PyObject *o) {\n'
+    '    PyObject *as_int = PyLong_FromUnicodeObject(o, 10);\n'
+    '    if (as_int == NULL) return NULL;\n'
+    '    PyObject *as_float = PyFloat_FromString(o);\n'
+    '    if (as_float == NULL) return NULL;\n'
+    '    return Py_BuildValue("(NN)", as_int, as_float);\n'
+    '}\n'
+    '\n'
+    'static PyMethodDef m[] = {\n'
+    '    {"checks", checks, METH_O, ""},\n'
+    '    {"lists", lists, METH_O, ""},\n'
+    '    {"dicts", dicts, METH_O, ""},\n'
+    '    {"strs", strs, METH_O, ""},\n'
+    '    {"nums", nums, METH_O, ""},\n'
+    '    {"floats", floats, METH_O, ""},\n'
+    '    {"parse", parse, METH_VARARGS, ""},\n'
+    '    {"from_text", from_text, METH_O, ""},\n'
+    '    {NULL, NULL, 0, NULL},\n'
+    '};\n'
+    'static struct PyModuleDef d = {PyModuleDef_HEAD_INIT, "subchk", NULL, -1, m};\n'
+    'PyMODINIT_FUNC PyInit_subchk(void) { return PyModule_Create(&d); }\n'
+)
+
+_BUILTIN_SUBCLASS_MAIN = (
+    'import subchk\n'
+    '\n'
+    '\n'
+    'class L(list):\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'class Dd(dict):\n'
+    '    def keys(self):\n'
+    '        return ["overridden"]\n'
+    '\n'
+    '\n'
+    'class S(str):\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'class I(int):\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'class F(float):\n'
+    '    pass\n'
+    '\n'
+    '\n'
+    'for name, value in [\n'
+    '    ("list", [1]), ("list_sub", L([1])), ("dict", {}), ("dict_sub", Dd()),\n'
+    '    ("str", "x"), ("str_sub", S("x")), ("int", 3), ("int_sub", I(3)),\n'
+    '    ("bool", True), ("float", 1.5), ("float_sub", F(1.5)),\n'
+    ']:\n'
+    '    print(name, subchk.checks(value))\n'
+    '\n'
+    'for name, value in [("list", ["a", "b"]), ("list_sub", L(["a", "b"]))]:\n'
+    '    print(name, subchk.lists(value), list(value), len(value))\n'
+    '\n'
+    'for name, value in [("dict", {"a": 1, "b": 2}), ("dict_sub", Dd(a=1, b=2))]:\n'
+    '    print(name, subchk.dicts(value), sorted(dict.keys(value)))\n'
+    '\n'
+    'for name, value in [("str", "abc"), ("str_sub", S("abc")), ("str_sub2", S("xbcd"))]:\n'
+    '    print(name, subchk.strs(value))\n'
+    '\n'
+    'for name, value in [("int", 7), ("int_sub", I(7)), ("bool", True)]:\n'
+    '    print(name, subchk.nums(value))\n'
+    '\n'
+    'for name, value in [("float", 1.25), ("float_sub", F(1.25)), ("int_sub", I(4))]:\n'
+    '    print(name, subchk.floats(value))\n'
+    '\n'
+    'print("parse", subchk.parse("hi", 5, "yo", 6, 7))\n'
+    'print("parse_sub", subchk.parse(S("hey"), I(8), S("ok"), I(9), I(10)))\n'
+    'print("from_text", subchk.from_text("42"), subchk.from_text(S("42")))\n'
+)
+
+
+def test_c_api_accepts_list_dict_str_int_float_subclass_instances(tmp_path):
+    """A list, dict, str, int or float subclass instance is that type to the
+    C API, as in CPython: PyX_Check and PyObject_TypeCheck are true (and
+    PyX_CheckExact false), PyList_*, PyDict_*, PyUnicode_* and PyLong_*
+    read and write the value the instance holds, PySequence_Fast copies a
+    list subclass, PyMapping_Keys calls a dict subclass's own keys(), and
+    PyArg_ParseTuple "s", "s#", "l", "i" and "n" accept the subclasses.
+    PyObject_TypeCheck(True, &PyLong_Type) is true through bool's tp_base.
+    pcc answered false from every check for these subclasses and raised
+    TypeError from the calls that read them."""
+    site = _compile_extension(tmp_path, "subchk", _BUILTIN_SUBCLASS_SOURCE)
+    main = tmp_path / "main.py"
+    main.write_text(_BUILTIN_SUBCLASS_MAIN, encoding="utf-8")
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.14 prints the same for the same extension and script.
+    assert run.stdout == (
+        'list ((1, 1, 1), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0))\n'
+        'list_sub ((1, 0, 1), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0))\n'
+        'dict ((0, 0, 0), (1, 1, 1), (0, 0, 0), (0, 0, 0), (0, 0, 0))\n'
+        'dict_sub ((0, 0, 0), (1, 0, 1), (0, 0, 0), (0, 0, 0), (0, 0, 0))\n'
+        'str ((0, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0), (0, 0, 0))\n'
+        'str_sub ((0, 0, 0), (0, 0, 0), (1, 0, 1), (0, 0, 0), (0, 0, 0))\n'
+        'int ((0, 0, 0), (0, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0))\n'
+        'int_sub ((0, 0, 0), (0, 0, 0), (0, 0, 0), (1, 0, 1), (0, 0, 0))\n'
+        'bool ((0, 0, 0), (0, 0, 0), (0, 0, 0), (1, 0, 1), (0, 0, 0))\n'
+        'float ((0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (1, 1, 1))\n'
+        'float_sub ((0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (1, 0, 1))\n'
+        "list (2, 3, ('z', 'b', 'a'), ['z', 'b', 'a']) ['z', 'b', 'a'] 3\n"
+        "list_sub (2, 3, ('z', 'b', 'a'), ['z', 'b', 'a']) ['z', 'b', 'a'] 3\n"
+        "dict (2, 1, 1, 3, ['a', 'b', 'new'], ['a', 'b', 'new'], ['a', 'b', 'new']) ['a', 'b', 'new']\n"
+        "dict_sub (2, 1, 1, 3, ['a', 'b', 'new'], ['a', 'b', 'new'], ['overridden']) ['a', 'b', 'new']\n"
+        "str ('abc', 3, 3, 0, 'abc!', 1, 2, 3, 98, 1)\n"
+        "str_sub ('abc', 3, 3, 0, 'abc!', 1, 2, 3, 98, 1)\n"
+        "str_sub2 ('xbcd', 4, 4, 1, 'xbcd!', 1, 2, 4, 98, 0)\n"
+        'int (7, 7, 7, 7, 7.0, 7.0)\n'
+        'int_sub (7, 7, 7, 7, 7.0, 7.0)\n'
+        'bool (1, 1, 1, 1, 1.0, 1.0)\n'
+        'float 2.5\n'
+        'float_sub 2.5\n'
+        'int_sub 8.0\n'
+        "parse ('hi', 2, 5, 'yo', 6, 7)\n"
+        "parse_sub ('hey', 3, 8, 'ok', 9, 10)\n"
+        'from_text (42, 42.0) (42, 42.0)\n'
+    ), run.stdout
 
 
 def test_pcc_native_link_symbols_behave_under_self_backend_no_libpython(tmp_path):
@@ -13881,7 +6074,7 @@ def test_pcc_native_link_symbols_behave_under_self_backend_no_libpython(tmp_path
     py_capi_shim.c for numpy's no-libpython link surface (PyTuple_GetSlice,
     PyObject_AsFileDescriptor, Py_GenericAlias, PyUnicode_AsLatin1String,
     PyErr_NormalizeException). They were link-validated only; this exercises
-    them at runtime under strict --python-libpython=off --backend self.
+    them at runtime under strict --backend self.
     check() returns 31 when all five behave correctly."""
     site = _compile_linksym_extension(tmp_path)
     main = tmp_path / "main.py"
@@ -13898,7 +6091,6 @@ def test_pcc_native_link_symbols_behave_under_self_backend_no_libpython(tmp_path
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -13924,7 +6116,7 @@ def test_pcc_native_contextvar_get_under_self_backend_no_libpython(tmp_path):
     ContextVar at import and numpy alloc.c calls PyContextVar_Set. check() returns
     7: Get returns the var's own default (5) for a NULL default arg, the explicit
     default arg (9) when unset, and the set value (7) after Set — correct CPython
-    single-context semantics under strict --python-libpython=off."""
+    single-context semantics under the native pipeline."""
     site = _compile_contextvar_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text(
@@ -13949,7 +6141,6 @@ def test_pcc_native_contextvar_get_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14005,7 +6196,7 @@ def test_pcc_native_vaparse_tuple_and_keywords_under_self_backend_no_libpython(
     PyArg_VaParseTupleAndKeywords va_list-core delegation (canonical CPython
     refactor; PyArg_VaParseTupleAndKeywords is the symbol numpy's C core
     references). check(10, 20) parses "ll" through the core and returns 1020
-    under strict --python-libpython=off --backend self."""
+    under strict --backend self."""
     site = _compile_vaparse_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text(
@@ -14023,7 +6214,6 @@ def test_pcc_native_vaparse_tuple_and_keywords_under_self_backend_no_libpython(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14048,7 +6238,7 @@ def test_pcc_native_eval_getbuiltins_under_self_backend_no_libpython(tmp_path):
     and returns NULL gracefully if absent, so an empty real dict is import-safe.
     check() returns 7: GetBuiltins is a non-NULL real dict, an absent key yields
     NULL without crashing, and it is a mutable persistent singleton (borrowed-ref
-    semantics) under strict --python-libpython=off --backend self."""
+    semantics) under strict --backend self."""
     site = _compile_getbuiltins_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import ebdemo\nprint('eb', ebdemo.check())\n", encoding="utf-8")
@@ -14065,7 +6255,6 @@ def test_pcc_native_eval_getbuiltins_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14088,7 +6277,7 @@ def test_pcc_native_uniquely_referenced_under_self_backend_no_libpython(tmp_path
     """Behavioral regression for PyUnstable_Object_IsUniquelyReferenced (full
     numpy _core references it for safe in-place mutation). check() returns 3 when
     a freshly-created object (refcount 1) is uniquely referenced and, after
-    Py_INCREF (refcount 2), it is not — under strict --python-libpython=off."""
+    Py_INCREF (refcount 2), it is not — under the native pipeline."""
     site = _compile_uniqueref_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import urdemo\nprint('ur', urdemo.check())\n", encoding="utf-8")
@@ -14104,7 +6293,6 @@ def test_pcc_native_uniquely_referenced_under_self_backend_no_libpython(tmp_path
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14129,7 +6317,7 @@ def test_pcc_native_import_and_vectorcall_under_self_backend_no_libpython(tmp_pa
     numpy _core. The caller extension imports the sibling `demo` extension by name
     and invokes demo.add(2, 3) through the vectorcall entry. check() returns 7
     (import non-NULL, attr reachable, call == 5) under strict
-    --python-libpython=off --backend self."""
+    --backend self."""
     site = _compile_demo_extension(tmp_path)
     _compile_import_vectorcall_extension(tmp_path)  # same site as demo
     main = tmp_path / "main.py"
@@ -14147,7 +6335,6 @@ def test_pcc_native_import_and_vectorcall_under_self_backend_no_libpython(tmp_pa
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14221,13 +6408,68 @@ def test_pcc_native_type_number_slot_subtract_under_self_backend_no_libpython(
     ), run.stdout
 
 
+def test_pcc_native_extension_object_default_repr_names_its_c_type(tmp_path):
+    """A C-extension object without tp_repr reads as object.__repr__ gives
+    it: ``<module.qualname object at 0x..>`` from its PyTypeObject, as in
+    CPython, never a placeholder name."""
+    site = _compile_type_number_slot_extension(tmp_path)
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import typenumdemo\n"
+        "left = typenumdemo.make(9)\n"
+        "expected = '<typenumdemo.Number object at ' + hex(id(left)) + '>'\n"
+        "print('typerepr', repr(left) == expected, str(left) == expected,"
+        " f'{left!r}' == expected)\n"
+        "print(repr(left))\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines()[0] == "typerepr True True True", run.stdout
+
+
+def test_module_repr_names_the_module_and_its_file(tmp_path):
+    """repr(module) is CPython's ``<module 'name' from 'file'>``, for a
+    compiled Python module and an extension module alike, and an extension
+    module's __file__ is the shared library it was loaded from, as
+    importlib's module_from_spec sets it. object.__repr__ still gives the
+    default. pcc printed ``<module object at 0x..>`` for every module and
+    gave an extension module no __file__."""
+    site = _compile_extension(tmp_path, "clsdemo", _CLASS_METHOD_SOURCE)
+    (site / "plainmod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    main = tmp_path / "main.py"
+    main.write_text(
+        'import clsdemo\n'
+        'import plainmod\n'
+        'print(repr(plainmod) == "<module \'plainmod\' from " + repr(plainmod.__file__) + ">")\n'
+        'print(repr(clsdemo) == "<module \'clsdemo\' from " + repr(clsdemo.__file__) + ">")\n'
+        'print(str(clsdemo) == repr(clsdemo), f"{plainmod!r}" == repr(plainmod))\n'
+        'print(object.__repr__(plainmod) == "<module object at " + hex(id(plainmod)) + ">")\n'
+        'print(clsdemo.__file__)\n',
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+    proc = _compile_main(site, main, exe)
+    assert proc.returncode == 0, proc.stderr
+    run = _run_main(site, exe)
+    assert run.returncode == 0, run.stderr
+    # CPython 3.15 prints the same four lines for the same extension and
+    # modules; its library name carries the ABI tag that pcc's does not.
+    assert run.stdout == (
+        "True\nTrue\nTrue True\nTrue\n" + str(site / "clsdemo.so") + "\n"
+    ), run.stdout
+
+
 def test_pcc_native_sys_getobject_flags_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for PySys_GetObject (batch 15) — numpy's
     npy_static_data init reads sys.flags.optimize at IMPORT and fails on NULL.
     check() returns 7: PySys_GetObject("flags") is a non-NULL real namespace,
     flags.optimize == 0 (accurate for pcc's no-O compile, matching numpy's exact
     PyObject_GetAttrString pattern), and an unprovided sys attr returns NULL —
-    under strict --python-libpython=off --backend self."""
+    under strict --backend self."""
     site = _compile_sysflags_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import sfdemo\nprint('sf', sfdemo.check())\n", encoding="utf-8")
@@ -14243,7 +6485,6 @@ def test_pcc_native_sys_getobject_flags_under_self_backend_no_libpython(tmp_path
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14267,7 +6508,7 @@ def test_pcc_native_generic_getdict_under_self_backend_no_libpython(tmp_path):
     installs as a `__dict__` getset. A module-level function gets the module as
     self; check() returns 3 when PyObject_GenericGetDict(self, NULL) is a non-NULL
     dict that contains the module's own "check" entry — under strict
-    --python-libpython=off --backend self."""
+    --backend self."""
     site = _compile_genericgetdict_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import gddemo\nprint('gd', gddemo.check())\n", encoding="utf-8")
@@ -14283,7 +6524,6 @@ def test_pcc_native_generic_getdict_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14306,7 +6546,7 @@ def test_pcc_native_seqiter_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for PySeqIter_New (batch 17) — a real sequence
     iterator driven through the C-API PyIter_Next path. check() returns 1 when
     iterating the tuple (10,20,30) yields exactly those 3 values (sum 60) then
-    NULL, under strict --python-libpython=off --backend self."""
+    NULL, under strict --backend self."""
     site = _compile_seqiter_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import sidemo\nprint('si', sidemo.check())\n", encoding="utf-8")
@@ -14323,7 +6563,6 @@ def test_pcc_native_seqiter_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14346,7 +6585,7 @@ def test_pcc_native_pymethod_new_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for PyMethod_New (batch 17) — binds a function to a
     self via the runtime's instance-method machinery. check() returns 7 when the
     func is reachable, PyMethod_New(func, self) is non-NULL, and the result is a
-    real callable, under strict --python-libpython=off --backend self."""
+    real callable, under strict --backend self."""
     site = _compile_pymethod_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import mndemo\nprint('mn', mndemo.check())\n", encoding="utf-8")
@@ -14362,7 +6601,6 @@ def test_pcc_native_pymethod_new_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14386,7 +6624,7 @@ def test_pcc_native_batch18_host_symbols_under_self_backend_no_libpython(tmp_pat
     PyDict_Merge, PyUnicode_Format, PyObject_GenericGetAttr/SetAttr), all routed
     to existing pcc primitives. check() returns 15 when copy/merge/format and the
     generic getattr/setattr round-trip all behave, under strict
-    --python-libpython=off --backend self."""
+    --backend self."""
     site = _compile_batch18_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import b18demo\nprint('b18', b18demo.check())\n", encoding="utf-8")
@@ -14402,7 +6640,6 @@ def test_pcc_native_batch18_host_symbols_under_self_backend_no_libpython(tmp_pat
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14426,7 +6663,7 @@ def test_pcc_native_batch19_host_symbols_under_self_backend_no_libpython(tmp_pat
     PySlice_GetIndicesEx, PyArg_UnpackTuple, PyDictProxy_New, PyObject_Init).
     check() returns 31 when slice index computation (both an explicit and an
     all-None slice), tuple unpacking, the dict proxy read, and PyObject_Init
-    passthrough all behave, under strict --python-libpython=off --backend self."""
+    passthrough all behave, under strict --backend self."""
     site = _compile_batch19_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import b19demo\nprint('b19', b19demo.check())\n", encoding="utf-8")
@@ -14442,7 +6679,6 @@ def test_pcc_native_batch19_host_symbols_under_self_backend_no_libpython(tmp_pat
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14467,7 +6703,7 @@ def test_pcc_native_batch2021_host_symbols_under_self_backend_no_libpython(tmp_p
     the symbols that let all 98 numpy _core files compile and link. check()
     returns 15 when KIND/READ_CHAR/1BYTE_DATA read the UTF-8 buffer correctly,
     PyNumber_Divmod(17,5)==(3,2), and _Py_HashDouble(NULL,2.0)==2, under strict
-    --python-libpython=off --backend self."""
+    --backend self."""
     site = _compile_batch2021_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import b21demo\nprint('b21', b21demo.check())\n", encoding="utf-8")
@@ -14483,7 +6719,6 @@ def test_pcc_native_batch2021_host_symbols_under_self_backend_no_libpython(tmp_p
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14520,7 +6755,6 @@ def test_pcc_native_unicode_writer_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14558,7 +6792,6 @@ def test_pcc_native_decode_heaptype_batch_under_self_backend_no_libpython(tmp_pa
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14574,7 +6807,7 @@ def test_pcc_native_decode_heaptype_batch_under_self_backend_no_libpython(tmp_pa
         [str(exe)], text=True, capture_output=True, timeout=30, env=env
     )
     assert run.returncode == 0, run.stderr
-    assert "decodeheap 15" in run.stdout, run.stdout
+    assert "decodeheap 31" in run.stdout, run.stdout
 
 
 def test_pcc_native_simplejson_final_api_batch_under_self_backend_no_libpython(
@@ -14602,7 +6835,6 @@ def test_pcc_native_simplejson_final_api_batch_under_self_backend_no_libpython(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14644,7 +6876,6 @@ def test_capi_import_sees_compiled_python_module_under_self_backend_no_libpython
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14686,7 +6917,6 @@ def test_capi_import_sees_native_math_module_under_self_backend_no_libpython(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14733,12 +6963,10 @@ def test_capi_import_sees_explicit_pcc_python_math_port_under_self_backend(
             str(exe),
             "--backend",
             "self",
-            "--python-libpython",
-            "off",
             "--ir-scaffold",
             "on",
             f"{main}=main",
-            f"{REPO / 'pcc' / 'ir' / 'support' / 'math.py'}=math",
+            f"{REPO / 'pcc' / 'stdlib' / 'math.py'}=math",
         ],
         text=True,
         capture_output=True,
@@ -14780,7 +7008,6 @@ def test_capi_import_sees_pcc_python_builtin_module_graph_under_self_backend(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14802,9 +7029,9 @@ def test_capi_import_sees_pcc_python_builtin_module_graph_under_self_backend(
 def test_pcc_native_batch22_host_symbols_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for batch 22 host symbols (PyLong_FromUnicodeObject,
     PyFloat_FromString, PyLong_AsLongLongAndOverflow, PySlice_AdjustIndices) from
-    numpy's C++ umath layer. check() returns 15 when str->int, str->float,
-    long-long-with-overflow, and slice-index adjustment all behave, under strict
-    --python-libpython=off --backend self."""
+    numpy's C++ umath layer. check() returns 255 when str->int, str->float
+    (as float(str) parses it), long-long-with-overflow, and slice-index
+    adjustment all behave, under strict --backend self."""
     site = _compile_batch22_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import b22demo\nprint('b22', b22demo.check())\n", encoding="utf-8")
@@ -14820,7 +7047,6 @@ def test_pcc_native_batch22_host_symbols_under_self_backend_no_libpython(tmp_pat
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14836,14 +7062,14 @@ def test_pcc_native_batch22_host_symbols_under_self_backend_no_libpython(tmp_pat
         [str(exe)], text=True, capture_output=True, timeout=30, env=env
     )
     assert run.returncode == 0, run.stderr
-    assert "b22 15" in run.stdout, run.stdout
+    assert "b22 255" in run.stdout, run.stdout
 
 
 def test_pcc_native_set_type_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for Py_SET_TYPE -> pcc_capi_set_type (batch 23), the
     sole symbol undefined when link-testing numpy's full _core. check() returns 3
     when a fresh Foo instance reports type Foo and, after Py_SET_TYPE(o, &BarType),
-    reports type Bar, under strict --python-libpython=off --backend self."""
+    reports type Bar, under strict --backend self."""
     site = _compile_settype_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import stdemo2\nprint('st2', stdemo2.check())\n", encoding="utf-8")
@@ -14859,7 +7085,6 @@ def test_pcc_native_set_type_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14883,7 +7108,7 @@ def test_pcc_native_multiphase_init_under_self_backend_no_libpython(tmp_path):
     _multiarray_umath uses it): PyInit returns PyModuleDef_Init(&def) with a
     Py_mod_exec slot, and the no-libpython loader must build the module + run the
     exec slot. The slot registers answer=42; this asserts mpdemo.answer == 42,
-    proving the loader executes Py_mod_exec under --python-libpython=off."""
+    proving the loader executes Py_mod_exec in the native pipeline."""
     site = _compile_multiphase_extension(tmp_path)
     main = tmp_path / "main.py"
     main.write_text("import mpdemo\nprint('mp', mpdemo.answer)\n", encoding="utf-8")
@@ -14899,7 +7124,6 @@ def test_pcc_native_multiphase_init_under_self_backend_no_libpython(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14943,7 +7167,6 @@ def test_pcc_native_extension_capsule_roundtrip_under_self_backend_no_libpython(
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -14989,7 +7212,6 @@ def test_pcc_native_extension_capsule_import_loads_provider_under_self_backend_n
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",
@@ -16087,6 +8309,7 @@ def test_pcc_native_extension_tuple_dict_attr_helpers(tmp_path):
         "print(objectapi.iter_contains_score())\n"
         "print(objectapi.collection_views_score())\n"
         "print(objectapi.set_score())\n"
+        "print(objectapi.frozenset_score(frozenset([2, 1])))\n"
         "print(objectapi.attr_hash_score())\n"
         "print(objectapi.build_mem_kw_score())\n"
         "print(objectapi.refcnt_macro_score())\n"
@@ -16146,6 +8369,7 @@ def test_pcc_native_extension_tuple_dict_attr_helpers(tmp_path):
         "1531111111",
         "1111112033",
         "1111111111",
+        "111111111",
         "6611123",
         "1468",
         "11",
@@ -16440,7 +8664,6 @@ def test_pcc_native_multiphase_capi_surface_default_runtime(tmp_path):
             "pcc",
             "--backend",
             "self",
-            "--python-libpython=off",
             "--ir-scaffold=on",
             str(main),
             "-o",

@@ -41,7 +41,6 @@ class ObservedReturns(L1CodeGen):
 def emit(source):
     module = infer_module(parse_and_lift(source, 'growth.py', 'growth'))
     codegen = ObservedReturns(module, ir_scaffold_mode='on')
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     text = str(codegen.generate(module))
     body = next(body for name, body in function_bodies(text) if name == 'user_growth_probe')

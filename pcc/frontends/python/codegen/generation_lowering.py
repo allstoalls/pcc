@@ -12,8 +12,11 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Raise, DynType, ExprStmt, For, FuncDef, If, ImportFrom, Module, Name, Stmt, StrLit, Try, While, With
 from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr
-from pcc.frontends.python.codegen.layer1_support import _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
+from pcc.frontends.python.builtin_function_values import walrus_target_names
+from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python import pipeline_memory
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
@@ -23,6 +26,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import classify_vthrea
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
+from pcc.frontends.python.closed_young_domain import closed_young_module_denial
 
 _UNSAFE_SCAFFOLD_MODULES = frozenset({"pcc.unsafe"})
 _TYPE_SCAFFOLD_MODULES = frozenset({"pcc"})
@@ -63,7 +67,6 @@ def _configure_known_root_stores(host) -> None:
         str(os.environ.get("PCC_KNOWN_ROOT_STORES", "0")).lower()
         in ("1", "true", "yes", "on")
         and host._known_object_refcounts
-        and host._strict_no_libpython
         and not host._freestanding_module
         and not host._runtime_port_module
         and not host._module_has_c_abi_export
@@ -191,6 +194,23 @@ def _iter_module_handler_names(stmt: Stmt):
             pending.extend(getattr(current, field, ()))
 
 
+def _iter_module_import_froms(stmt: Stmt):
+    """``from M import ...`` statements of the module scope, in blocks too."""
+    pending = [stmt]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, (FuncDef, ClassDef)):
+            continue
+        if isinstance(current, ImportFrom):
+            yield current
+            continue
+        if isinstance(current, Try):
+            for handler in current.handlers:
+                pending.extend(handler.body)
+        for field in ("body", "else_body", "finally_body"):
+            pending.extend(getattr(current, field, ()))
+
+
 def _iter_module_for_target_names(stmt: Stmt):
     """Loop targets bind the module namespace, including unpacked leaves."""
     pending = [stmt]
@@ -248,6 +268,198 @@ def _iter_module_block_name_assigns(stmt: Stmt):
 
 
 class GenerationLoweringMixin:
+    def _reset_generation_module(
+        self, module: Module, reuse_initial_ir: bool, retain_text: bool,
+    ) -> None:
+        """Reset per-generation state, preserving pipeline configuration.
+
+        The private first-use route keeps its IR and declarations; a public
+        override replaces them. ClassLowering remains constructor-owned.
+        """
+        saved_skip_program_main = self._skip_program_main
+        saved_freestanding_module = self._freestanding_module
+        saved_runtime_port_module = self._runtime_port_module
+        saved_sibling_module_inits = self._sibling_module_inits
+        saved_native_module_exports = self._native_module_exports
+        saved_target_triple = self.module.triple
+        saved_data_layout = self.module.data_layout
+        debug_input_path = debug_source_path(
+            module, self._module_source_path if module is self.ast_module else "",
+        )
+        setattr(self, "ast_module", module)
+        setattr(self, "_ast_body", module.body)
+        setattr(self, "_module_bound_builtin_names", module_bound_builtin_names(module))
+        setattr(self, "_try_err_block", None)
+        if not reuse_initial_ir:
+            setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
+        # Target-sensitive builders inspect their owning module while
+        # lowering. Replacing it must preserve the selected ABI, not just
+        # restore a target directive after instructions have been emitted.
+        self.module.triple = saved_target_triple
+        self.module.data_layout = saved_data_layout
+        self.module._direct_indexed_retain_text = retain_text
+        # Public overrides replace the IR module, so rebuild its owned
+        # debug/runtime declarations. The fresh worker route retains the
+        # constructor module and its matching declarations instead.
+        if not reuse_initial_ir:
+            self._di_init(debug_input_path)
+            setattr(self, "runtime", declare_runtime(self.module))
+            setattr(self, "_printf", self._declare_printf())
+        setattr(self, "functions", {})
+        setattr(self, "_funcdef_functions", {})
+        setattr(self, "_native_symbol_funcdefs", {})
+        setattr(self, "_function_definition_ordinals", {})
+        setattr(self, "_duplicate_module_function_names", set())
+        setattr(self, "_c_abi_export_symbols", set())
+        setattr(self, "_module_has_c_abi_export", False)
+        setattr(self, "_fn_err_exit_blocks", {})
+        setattr(self, "_fn_err_exit_gc_root_names", {})
+        setattr(self, "_fn_gc_root_slot_registry", {})
+        setattr(self, "_function_root_groups", {})
+        setattr(self, "_fn_err_exit_gc_root_slots", {})
+        setattr(self, "_fn_err_exit_owned_slots", {})
+        setattr(self, "_fn_err_exit_finish_blocks", {})
+        setattr(self, "_fn_gc_root_exit_sites", {})
+        setattr(self, "_shared_return_exits", {})
+        setattr(self, "_post_call_frame_blocks", {})
+        setattr(self, "_source_file_lines_cache", {})
+        setattr(self, "_owned_dynamic_call_values", set())
+        setattr(self, "_raw_runtime_unpack_sinks", [])
+        setattr(self, "_last_fresh_direct_native_ctor_value", None)
+        marshal.reset_boxed_i64_constants()
+        setattr(self, "_fmt_int", None)
+        setattr(self, "_fmt_float", None)
+        setattr(self, "_fmt_bool_true", None)
+        setattr(self, "_fmt_bool_false", None)
+        setattr(self, "_str_pool", {})
+        setattr(self, "_str_obj_pool", {})
+        setattr(self, "_bytes_obj_pool", {})
+        setattr(self, "_static_literal_init_fn", None)
+        setattr(self, "_attr_pool", {})
+        setattr(self, "_cstr_pool", {})
+        setattr(self, "_str_counter", 0)
+        setattr(self, "_cstr_counter", 0)
+        setattr(self, "_native_lambda_func_counter", 0)
+        setattr(self, "_native_lambda_callback_counter", 0)
+        setattr(self, "_lambda_counter", [])
+        setattr(self, "_class_type_export_cache", {})
+        setattr(self, "_class_aliases", {})
+        setattr(self, "_extern_bindings", {})
+        setattr(self, "_unsafe_bindings", {})
+        setattr(self, "_extern_decls", {})
+        setattr(self, "_boxed_int_module_global_names", set())
+        setattr(self, "_native_module_aliases", {})
+        setattr(self, "_native_module_constant_bindings", {})
+        setattr(self, "_native_builtin_module_aliases", {})
+        setattr(self, "_native_builtin_value_aliases", {})
+        setattr(self, "_native_module_attr_globals", {})
+        setattr(self, "_native_re_compile_aliases", {})
+        setattr(self, "_native_re_compile_local_aliases", {})
+        setattr(self, "_native_re_static_flag_aliases", {})
+        setattr(self, "_native_file_values", set())
+        setattr(self, "_native_file_env_flags", {})
+        setattr(self, "_weakref_env_flags", {})
+        setattr(self, "_cross_module_func_defs", {})
+        setattr(self, "_cross_module_identity_decorators", {})
+        setattr(self, "_cross_module_static_entries", {})
+        setattr(self, "_cross_module_semantic_functions", {})
+        setattr(self, "_function_import_alias_undo", [])
+        setattr(self, "_module_block_func_defs", {})
+        setattr(self, "_module_block_funcdef_ids", set())
+        setattr(self, "_unboxed_typed_int_abi_cache", {})
+        setattr(self, "_typed_int_abi_call_arg_safety", [])
+        setattr(self, "_bounded_int_abi_function_names", [])
+        setattr(self, "_funcdef_yield_sentinel_cache", {})
+        setattr(self, "_generator_func_names", set())
+        setattr(self, "_vthread_may_park_func_ids", set())
+        setattr(self, "_vthread_may_park_func_names", set())
+        setattr(self, "_vthread_may_park_method_ids", set())
+        setattr(self, "_vthread_may_park_method_keys", set())
+        setattr(self, "_vthread_rejected_park_boundaries", {})
+        setattr(self, "current_class", None)
+        setattr(self, "current_method_kind", None)
+        setattr(self, "_skip_program_main", saved_skip_program_main)
+        setattr(self, "_freestanding_module", saved_freestanding_module)
+        setattr(self, "_runtime_port_module", saved_runtime_port_module)
+        setattr(self, "_sibling_module_inits", saved_sibling_module_inits)
+        setattr(self, "_native_module_exports", saved_native_module_exports)
+
+    def _emit_module_definitions(self, debug_codegen: bool, worker_timing: bool) -> None:
+        """Emit top-level function/class bodies in their original source order."""
+        detail = (worker_timing and os.environ.get("PCC_PROFILE_WORKER_GC_DETAIL", "") == "1"
+                  and pipeline_memory.worker_gc_detail_enabled(self.ast_module.name or "<module>"))
+        stmt_index = 0
+        for stmt in self.ast_module.body:
+            if isinstance(stmt, FuncDef):
+                emit_started = time.monotonic() if worker_timing else 0.0
+                gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
+                if worker_timing:
+                    sys.stderr.write(
+                        "pcc frontend function start module="
+                        + (self.ast_module.name or "<module>")
+                        + " name="
+                        + stmt.name
+                        + "\n"
+                    )
+                _codegen_log(
+                    self,
+                    debug_codegen,
+                    "emit func begin " + str(stmt_index) + " " + stmt.name,
+                )
+                self._emit_user_function(stmt)
+                if detail:
+                    pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "function", stmt.name, gc_start)
+                if worker_timing:
+                    sys.stderr.write(
+                        "pcc frontend function done module="
+                        + (self.ast_module.name or "<module>")
+                        + " name="
+                        + stmt.name
+                        + " elapsed_ms="
+                        + str(int((time.monotonic() - emit_started) * 1000))
+                        + "\n"
+                    )
+                _codegen_log(
+                    self,
+                    debug_codegen,
+                    "emit func end " + str(stmt_index) + " " + stmt.name,
+                )
+            elif isinstance(stmt, ClassDef):
+                emit_started = time.monotonic() if worker_timing else 0.0
+                gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
+                if worker_timing:
+                    sys.stderr.write(
+                        "pcc frontend class start module="
+                        + (self.ast_module.name or "<module>")
+                        + " name="
+                        + stmt.name
+                        + "\n"
+                    )
+                _codegen_log(
+                    self,
+                    debug_codegen,
+                    "emit class begin " + str(stmt_index) + " " + stmt.name,
+                )
+                self.class_lowering.emit_methods(stmt)
+                if detail:
+                    pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "class", stmt.name, gc_start)
+                if worker_timing:
+                    sys.stderr.write(
+                        "pcc frontend class done module="
+                        + (self.ast_module.name or "<module>")
+                        + " name="
+                        + stmt.name
+                        + " elapsed_ms="
+                        + str(int((time.monotonic() - emit_started) * 1000))
+                        + "\n"
+                    )
+                _codegen_log(
+                    self,
+                    debug_codegen,
+                    "emit class end " + str(stmt_index) + " " + stmt.name,
+                )
+            stmt_index += 1
+
     def _generate_impl(
         self, module: Optional[Module] = None, reuse_initial_ir: bool = False,
     ) -> str:
@@ -260,119 +472,65 @@ class GenerationLoweringMixin:
         phase_timing = str(
             os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or ""
         ).strip().lower() in ("1", "true", "yes", "on")
+        detail = (phase_timing and os.environ.get("PCC_PROFILE_WORKER_GC_DETAIL", "") == "1"
+                  and pipeline_memory.worker_gc_detail_enabled(self.ast_module.name or "<module>"))
         phase_started = time.monotonic() if phase_timing else 0.0
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
+
+        proof_input = self.ast_module if module is None else module
+        closure = self._closed_young_closure
+        if closure is None:
+            source_denial = closed_young_module_denial(proof_input)
+            siblings_proved = not self._sibling_module_inits
+        else:
+            from pcc.frontends.python.closed_young_closure import (
+                closed_young_typed_module_denial,
+            )
+
+            source_denial = closed_young_typed_module_denial(
+                closure, proof_input, self._module_source_path,
+            )
+            # Once any unit in this executable carries a closure proof, a
+            # later denial must abort. Downgrading to ordinary imports could
+            # emit foreign initialization beside an already admitted entry.
+            if source_denial:
+                raise RuntimeError("closed young generation proof changed: " + source_denial)
+            expected_siblings = [
+                unit["name"] for unit in closure["modules"]
+                if unit["name"] != proof_input.name
+            ] if not source_denial else []
+            siblings_proved = (
+                not source_denial
+                and closure["entry_module"] == proof_input.name
+                and sorted(self._sibling_module_inits) == sorted(expected_siblings)
+            )
+        self._closed_young_imports_proved = closure is not None and not source_denial
+        self._closed_young_domain_enabled = (
+            self._closed_young_domain_input is not None
+            and self._closed_young_domain_input is proof_input
+            and not self.emit_cpy_main_exitcode
+            and not self._python_library
+            and not self._skip_program_main
+            and not self._freestanding_module
+            and not self._runtime_port_module
+            and siblings_proved
+            and not source_denial
+        )
+        # Reusing this codegen owner, even for the same AST, needs a new link
+        # proof. Consume before hoisting replaces or mutates the input AST.
+        self._closed_young_domain_input = None
+        self._closed_young_closure = None
 
         _codegen_log(self, debug_codegen, "start")
         # Proofs belong to this generation, including generate() without an
         # explicit module. Replace the dict so consumers of the prior
         # generation do not share newly populated proofs.
         setattr(self, "_vthread_binding_cache", {})
-        saved_skip_program_main = self._skip_program_main
-        saved_freestanding_module = self._freestanding_module
-        saved_runtime_port_module = self._runtime_port_module
-        saved_sibling_module_inits = self._sibling_module_inits
-        saved_native_module_exports = self._native_module_exports
         saved_direct_retain_text = getattr(self.module, "_direct_indexed_retain_text", False)
-        saved_target_triple = self.module.triple
-        saved_data_layout = self.module.data_layout
         if module is not None:
-            debug_input_path = debug_source_path(
-                module, self._module_source_path if module is self.ast_module else "",
+            GenerationLoweringMixin._reset_generation_module(
+                self, module, reuse_initial_ir, saved_direct_retain_text,
             )
-            setattr(self, "ast_module", module)
-            setattr(self, "_ast_body", module.body)
-            setattr(self, "_try_err_block", None)
-            if not reuse_initial_ir:
-                setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
-            # Target-sensitive builders inspect their owning module while
-            # lowering. Replacing it must preserve the selected ABI, not just
-            # restore a target directive after instructions have been emitted.
-            self.module.triple = saved_target_triple
-            self.module.data_layout = saved_data_layout
-            self.module._direct_indexed_retain_text = saved_direct_retain_text
-            # Public overrides replace the IR module, so rebuild its owned
-            # debug/runtime declarations. The fresh worker route retains the
-            # constructor module and its matching declarations instead.
-            if not reuse_initial_ir:
-                self._di_init(debug_input_path)
-                setattr(self, "runtime", declare_runtime(self.module))
-                setattr(self, "_printf", self._declare_printf())
-            setattr(self, "functions", {})
-            setattr(self, "_funcdef_functions", {})
-            setattr(self, "_native_symbol_funcdefs", {})
-            setattr(self, "_function_definition_ordinals", {})
-            setattr(self, "_duplicate_module_function_names", set())
-            setattr(self, "_c_abi_export_symbols", set())
-            setattr(self, "_module_has_c_abi_export", False)
-            setattr(self, "_fn_err_exit_blocks", {})
-            setattr(self, "_fn_err_exit_gc_root_names", {})
-            setattr(self, "_fn_gc_root_slot_registry", {})
-            setattr(self, "_function_root_groups", {})
-            setattr(self, "_fn_err_exit_gc_root_slots", {})
-            setattr(self, "_fn_err_exit_owned_slots", {})
-            setattr(self, "_fn_err_exit_finish_blocks", {})
-            setattr(self, "_fn_gc_root_exit_sites", {})
-            setattr(self, "_shared_return_exits", {})
-            setattr(self, "_post_call_frame_blocks", {})
-            setattr(self, "_source_file_lines_cache", {})
-            setattr(self, "_owned_dynamic_call_values", set())
-            setattr(self, "_last_fresh_direct_native_ctor_value", None)
-            marshal.reset_boxed_i64_constants()
-            setattr(self, "_fmt_int", None)
-            setattr(self, "_fmt_float", None)
-            setattr(self, "_fmt_bool_true", None)
-            setattr(self, "_fmt_bool_false", None)
-            setattr(self, "_str_pool", {})
-            setattr(self, "_str_obj_pool", {})
-            setattr(self, "_static_literal_init_fn", None)
-            setattr(self, "_attr_pool", {})
-            setattr(self, "_cstr_pool", {})
-            setattr(self, "_str_counter", 0)
-            setattr(self, "_cstr_counter", 0)
-            setattr(self, "_native_lambda_func_counter", 0)
-            setattr(self, "_native_lambda_callback_counter", 0)
-            setattr(self, "_lambda_counter", [])
-            setattr(self, "_class_type_export_cache", {})
-            setattr(self, "_class_aliases", {})
-            setattr(self, "_extern_bindings", {})
-            setattr(self, "_unsafe_bindings", {})
-            setattr(self, "_extern_decls", {})
-            setattr(self, "_boxed_int_module_global_names", set())
-            setattr(self, "_native_module_aliases", {})
-            setattr(self, "_native_module_constant_bindings", {})
-            setattr(self, "_native_builtin_module_aliases", {})
-            setattr(self, "_native_builtin_value_aliases", {})
-            setattr(self, "_native_module_attr_globals", {})
-            setattr(self, "_native_re_compile_aliases", {})
-            setattr(self, "_native_re_compile_local_aliases", {})
-            setattr(self, "_native_re_static_flag_aliases", {})
-            setattr(self, "_native_file_values", set())
-            setattr(self, "_native_file_env_flags", {})
-            setattr(self, "_weakref_env_flags", {})
-            setattr(self, "_cross_module_func_defs", {})
-            setattr(self, "_cross_module_identity_decorators", {})
-            setattr(self, "_cross_module_static_entries", {})
-            setattr(self, "_cross_module_semantic_functions", {})
-            setattr(self, "_function_import_alias_undo", [])
-            setattr(self, "_module_block_func_defs", {})
-            setattr(self, "_module_block_funcdef_ids", set())
-            setattr(self, "_unboxed_typed_int_abi_cache", {})
-            setattr(self, "_typed_int_abi_call_arg_safety", [])
-            setattr(self, "_bounded_int_abi_function_names", [])
-            setattr(self, "_funcdef_yield_sentinel_cache", {})
-            setattr(self, "_generator_func_names", set())
-            setattr(self, "_vthread_may_park_func_ids", set())
-            setattr(self, "_vthread_may_park_func_names", set())
-            setattr(self, "_vthread_may_park_method_ids", set())
-            setattr(self, "_vthread_may_park_method_keys", set())
-            setattr(self, "_vthread_rejected_park_boundaries", {})
-            setattr(self, "current_class", None)
-            setattr(self, "current_method_kind", None)
-            setattr(self, "_skip_program_main", saved_skip_program_main)
-            setattr(self, "_freestanding_module", saved_freestanding_module)
-            setattr(self, "_runtime_port_module", saved_runtime_port_module)
-            setattr(self, "_sibling_module_inits", saved_sibling_module_inits)
-            setattr(self, "_native_module_exports", saved_native_module_exports)
 
         # ``self.class_lowering`` is constructed once in __init__; do
         # NOT reassign here — under pcc-py self-host the default-None
@@ -398,24 +556,51 @@ class GenerationLoweringMixin:
         # the resulting lowering are compiled into pcc1; there is no host-only
         # source rewrite in this path.
         _codegen_log(self, debug_codegen, "vthread may-park begin")
+        from pcc.frontends.python.codegen import vthread_effect_analysis as _generation_effects
+
+        effect_bundle = _generation_effects._generation_local_vthread_context(
+            self.ast_module, self._native_module_exports,
+            compute_vthread_may_park_callables, classify_vthread_park_boundaries,
+        )
+        effect_context = None
+        share_effect_rows = False
+        if effect_bundle is None:
+            park_effects = compute_vthread_may_park_callables(
+                self.ast_module, self._native_module_exports,
+            )
+        else:
+            effect_context, share_effect_rows = effect_bundle
+            effect_bundle = None
+            park_effects = _generation_effects._compute_local_vthread_effects(
+                self.ast_module, self._native_module_exports,
+                local_context=effect_context, _shared_owned_context=True,
+            )
         (
             may_park_ids,
             may_park_names,
             may_park_method_ids,
             may_park_method_keys,
-        ) = compute_vthread_may_park_callables(
-            self.ast_module, self._native_module_exports
-        )
+        ) = park_effects
         setattr(self, "_vthread_may_park_func_ids", may_park_ids)
         setattr(self, "_vthread_may_park_func_names", may_park_names)
         setattr(self, "_vthread_may_park_method_ids", may_park_method_ids)
         setattr(self, "_vthread_may_park_method_keys", may_park_method_keys)
-        rejected_park_boundaries = classify_vthread_park_boundaries(
-            self.ast_module,
-            may_park_names,
-            self._native_module_exports,
-            may_park_method_keys,
-        )
+        if not share_effect_rows:
+            rejected_park_boundaries = classify_vthread_park_boundaries(
+                self.ast_module,
+                may_park_names,
+                self._native_module_exports,
+                may_park_method_keys,
+            )
+        else:
+            rejected_park_boundaries = _generation_effects.classify_vthread_park_boundaries(
+                self.ast_module,
+                may_park_names,
+                self._native_module_exports,
+                may_park_method_keys,
+                _owned_local_context=effect_context,
+            )
+        effect_context = None
         setattr(
             self,
             "_vthread_rejected_park_boundaries",
@@ -530,6 +715,25 @@ class GenerationLoweringMixin:
                 if getattr(self, "_module_del_target_names", None) is None:
                     self._module_del_target_names = set()
                 self._module_del_target_names.add(binding_name)
+
+        # A typing or abc import stores a name that a module-level statement
+        # also assigns only when the name has a run-time value (import
+        # lowering); any other such name is unbound until a statement
+        # assigns it, so a read checks it instead of loading null.
+        for stmt in self.ast_module.body:
+            for import_stmt in _iter_module_import_froms(stmt):
+                if not _import_from_binds_nothing_at_runtime(import_stmt):
+                    continue
+                import_module = _import_from_module_or_empty(import_stmt)
+                for attr_name, as_name in import_stmt.names:
+                    local_name = as_name or attr_name
+                    if (attr_name == "*" or not self._compile_time_import_name_is_assigned(local_name)
+                            or self._import_stores_compile_time_value(import_module + "." + attr_name, local_name)):
+                        continue
+                    self._ensure_module_global_name(local_name, DynType(name="dyn"))
+                    if getattr(self, "_module_del_target_names", None) is None:
+                        self._module_del_target_names = set()
+                    self._module_del_target_names.add(local_name)
 
         stmt_index = 0
         for stmt in self.ast_module.body:
@@ -667,13 +871,20 @@ class GenerationLoweringMixin:
                             )
                             continue
                     native_table = self._native_module_exports
-                    if native_table is not None and mod_name in native_table:
+                    if self._native_export_module_in_program(mod_name):
                         local_name = (
                             mod_name.split(".")[0]
                             if as_name is None and "." in mod_name
                             else as_name or mod_name
                         )
-                        self._register_native_module_alias(local_name, mod_name)
+                        alias_module = mod_name
+                        if as_name is None and "." in mod_name:
+                            top_module = mod_name.split(".")[0]
+                            if self._native_export_module_in_program(top_module):
+                                alias_module = top_module
+                        # Class bases are resolved before import execution.
+                        # Preserve the same parent binding as _emit_import.
+                        self._register_native_module_alias(local_name, alias_module)
                         continue
                     # Match _emit_import's binding convention: bind
                     # the top-level for ``import a.b`` (no alias) so
@@ -682,14 +893,14 @@ class GenerationLoweringMixin:
                         local_name = mod_name.split(".")[0]
                     else:
                         local_name = as_name or mod_name
-                    if self._resolve_pcc_native_extension_path(mod_name) is not None:
+                    # abc has a runtime-owned module now. Its staging root
+                    # is cleared after publication; functions emitted before
+                    # module initialization must read the live namespace.
+                    if mod_name == "abc" or self._resolve_pcc_native_extension_path(mod_name) is not None:
                         gv = self._native_extension_module_global(local_name)
                         self._native_extension_modules()[local_name] = gv
                         continue
-                    self._cpy_module_global(local_name)
-                    self._cpy_modules()[local_name] = self._cpy_module_global(
-                        local_name
-                    )
+                    self._plan_unprovided_import_global(local_name, mod_name)
                 main_body.append(stmt)
             elif _is_import_from_stmt(stmt):
                 # Compile-time scaffold imports (pcc.extern / pcc.ir)
@@ -733,6 +944,16 @@ class GenerationLoweringMixin:
                     pass
                 elif import_module in _UNSAFE_SCAFFOLD_MODULES:
                     self._register_unsafe_scaffold_imports(stmt)
+                elif (_import_from_binds_nothing_at_runtime(stmt)
+                      and not self._all_import_from_names_are_native_builtins(stmt, import_module)):
+                    # typing, abc, __future__ and click: statement lowering
+                    # binds nothing, so no run-time global is planned either.
+                    # A typing line that also names a form without a native
+                    # alias (from typing import Callable, TypeVar) planned a
+                    # CPython global per name that stayed NULL, and TypeVar
+                    # calls went through it.
+                    if import_module == "typing":
+                        self._register_typing_compile_time_aliases(stmt)
                 elif _predeclare_owned_builtin_import_globals(self, stmt, None):
                     pass
                 elif self._register_native_builtin_import_from_aliases(
@@ -786,7 +1007,7 @@ class GenerationLoweringMixin:
                                 )
                             if (
                                 full_submodule is not None
-                                and full_submodule in native_table
+                                and self._native_export_module_in_program(full_submodule)
                             ):
                                 self._register_native_module_alias(
                                     as_name or attr_name,
@@ -812,12 +1033,11 @@ class GenerationLoweringMixin:
                     else:
                         for attr_name, as_name in _import_names_from_stmt(stmt):
                             if attr_name == "*":
-                                self._cpy_star_module_global(import_module)
+                                self._plan_unprovided_import_star(import_module)
                                 continue
                             local_name = as_name or attr_name
-                            self._cpy_module_global(local_name)
-                            self._cpy_modules()[local_name] = self._cpy_module_global(
-                                local_name
+                            self._plan_unprovided_import_global(
+                                local_name, self._resolve_relative_import(stmt)
                             )
                 if not self._freestanding_module:
                     main_body.append(runtime_import_stmt)
@@ -864,6 +1084,10 @@ class GenerationLoweringMixin:
                 if isinstance(stmt, Assign):
                     self._maybe_register_class_alias_assign(stmt)
                     self._declare_module_globals_for(stmt)
+                # A ``:=`` in the statement binds a module global as an
+                # assignment does, also inside a comprehension (PEP 572).
+                for target_name in sorted(walrus_target_names(stmt)):
+                    self._ensure_module_global_name(target_name, DynType("dyn"))
                 # Nested Try/With/If bodies may contain ``import X`` /
                 # ``from X import Y`` statements whose bindings need to
                 # be registered as module globals so downstream function
@@ -930,76 +1154,21 @@ class GenerationLoweringMixin:
                     self._native_extension_modules()[definition.name] = slot
         self._predeclare_native_builtin_module_attr_stores(tuple(self.ast_module.body))
         _frontend_phase_timing(self, phase_timing, "prepare", phase_started)
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "prepare", gc_start)
 
-        worker_timing = str(
-            os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or ""
-        ).strip().lower() in ("1", "true", "yes", "on")
-        stmt_index = 0
-        for stmt in self.ast_module.body:
-            if isinstance(stmt, FuncDef):
-                emit_started = time.monotonic() if worker_timing else 0.0
-                if worker_timing:
-                    sys.stderr.write(
-                        "pcc frontend function start module="
-                        + (self.ast_module.name or "<module>")
-                        + " name="
-                        + stmt.name
-                        + "\n"
-                    )
-                _codegen_log(
-                    self,
-                    debug_codegen,
-                    "emit func begin " + str(stmt_index) + " " + stmt.name,
-                )
-                self._emit_user_function(stmt)
-                if worker_timing:
-                    sys.stderr.write(
-                        "pcc frontend function done module="
-                        + (self.ast_module.name or "<module>")
-                        + " name="
-                        + stmt.name
-                        + " elapsed_ms="
-                        + str(int((time.monotonic() - emit_started) * 1000))
-                        + "\n"
-                    )
-                _codegen_log(
-                    self,
-                    debug_codegen,
-                    "emit func end " + str(stmt_index) + " " + stmt.name,
-                )
-            elif isinstance(stmt, ClassDef):
-                emit_started = time.monotonic() if worker_timing else 0.0
-                if worker_timing:
-                    sys.stderr.write(
-                        "pcc frontend class start module="
-                        + (self.ast_module.name or "<module>")
-                        + " name="
-                        + stmt.name
-                        + "\n"
-                    )
-                _codegen_log(
-                    self,
-                    debug_codegen,
-                    "emit class begin " + str(stmt_index) + " " + stmt.name,
-                )
-                self.class_lowering.emit_methods(stmt)
-                if worker_timing:
-                    sys.stderr.write(
-                        "pcc frontend class done module="
-                        + (self.ast_module.name or "<module>")
-                        + " name="
-                        + stmt.name
-                        + " elapsed_ms="
-                        + str(int((time.monotonic() - emit_started) * 1000))
-                        + "\n"
-                    )
-                _codegen_log(
-                    self,
-                    debug_codegen,
-                    "emit class end " + str(stmt_index) + " " + stmt.name,
-                )
-            stmt_index += 1
+        # Phase, body and render diagnostics use one decision per generation.
+        # Environment changes become visible to the next generation, not halfway
+        # through this one's prepare/body boundary.
+        worker_timing = phase_timing
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
+        GenerationLoweringMixin._emit_module_definitions(
+            self, debug_codegen, worker_timing,
+        )
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "definitions", gc_start)
         phase_started = time.monotonic() if phase_timing else 0.0
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
         for decl in module_block_decls:
             if isinstance(decl, FuncDef):
                 _codegen_log(self, debug_codegen, "emit block func begin " + decl.name)
@@ -1010,12 +1179,11 @@ class GenerationLoweringMixin:
                 self.class_lowering.emit_methods(decl)
                 _codegen_log(self, debug_codegen, "emit block class end " + decl.name)
         _frontend_phase_timing(self, phase_timing, "block_bodies", phase_started)
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "block_bodies", gc_start)
 
         phase_started = time.monotonic() if phase_timing else 0.0
-        if not self._freestanding_module:
-            _codegen_log(self, debug_codegen, "class module init begin")
-            self.class_lowering.emit_module_init()
-            _codegen_log(self, debug_codegen, "class module init end")
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
         # Multi-file compile mode: non-entry modules emit a
         # ``_pcc_py_module_top_<mod>()`` initialiser instead of the
         # program entry ``@main``. The entry module's @main is
@@ -1032,8 +1200,11 @@ class GenerationLoweringMixin:
             self._emit_program_main(main_body)
             _codegen_log(self, debug_codegen, "program main end")
         _frontend_phase_timing(self, phase_timing, "module_init", phase_started)
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "module_init", gc_start)
 
         phase_started = time.monotonic() if phase_timing else 0.0
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
         if not self._freestanding_module:
             _codegen_log(self, debug_codegen, "module teardown begin")
             self._emit_module_teardown()
@@ -1049,6 +1220,8 @@ class GenerationLoweringMixin:
         # The static str literal pool is complete only now as well.
         self._finalize_static_literal_init()
         _frontend_phase_timing(self, phase_timing, "finalize", phase_started)
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "finalize", gc_start)
 
         if (
             not saved_direct_retain_text
@@ -1056,7 +1229,10 @@ class GenerationLoweringMixin:
             .strip().lower() in ("1", "true", "yes", "on")
         ):
             direct_started = time.monotonic() if worker_timing else 0.0
+            gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
             self._direct_indexed_module = self.module.direct_indexed_module()
+            if detail:
+                pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "direct_capture", gc_start)
             if worker_timing:
                 from pcc.ir.direct_indexed_kernel import (
                     direct_indexed_module_cfg_stats,
@@ -1089,6 +1265,7 @@ class GenerationLoweringMixin:
                 )
         _codegen_log(self, debug_codegen, "module str begin")
         render_started = time.monotonic() if worker_timing else 0.0
+        gc_start = pipeline_memory.worker_gc_detail_stamp() if detail else None
         direct_only = (
             str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or "")
             .strip()
@@ -1112,6 +1289,8 @@ class GenerationLoweringMixin:
             _mark_freestanding_no_builtins(self)
             out = str(self.module)
             out = postprocess_varargs_ir(out)
+        if detail:
+            pipeline_memory.worker_gc_detail_span(self.ast_module.name or "<module>", "generation", "render", gc_start)
         if worker_timing:
             sys.stderr.write(
                 "pcc llvm text render module="

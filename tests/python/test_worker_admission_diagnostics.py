@@ -56,9 +56,15 @@ def test_admission_diagnostic_is_safe_single_line_and_flushed(monkeypatch, value
 @pytest.mark.parametrize('result,event', [(0, 'retire'), (3, 'failed')])
 def test_mock_pool_logs_start_and_terminal_mapping(tmp_path, monkeypatch, capsys, result, event):
     monkeypatch.setenv('PCC_PY_FRONTEND_WORKER_TIMING', '1')
+    admission = tmp_path / 'admission.log'
+    monkeypatch.setenv('PCC_WORKER_ADMISSION_LOG', str(admission))
     monkeypatch.delenv(policy.TREE_STATE_ENV, raising=False)
     monkeypatch.setattr(workers, '_coordinator_rss_bytes', lambda: 1024 ** 2)
-    monkeypatch.setattr(pool, '_start_resource_worker', lambda specs, index: 123)
+    def start(specs, index):
+        assert not any(entry.split('=', 1)[0].upper() == 'PCC_WORKER_ADMISSION_LOG'
+                       for entry in specs[index][1])
+        return 123
+    monkeypatch.setattr(pool, '_start_resource_worker', start)
     monkeypatch.setattr(pool, '_poll_resource_worker', lambda pid: result)
     monkeypatch.setattr(pool, '_retire_resource_worker', lambda pid: None)
     monkeypatch.setattr(pool, '_stop_resource_worker', lambda pid: None)
@@ -83,6 +89,27 @@ def test_mock_pool_logs_start_and_terminal_mapping(tmp_path, monkeypatch, capsys
     assert all("phase='codegen' indices=[7] modules=['example.module']" in line for line in lines)
     assert all('private-' not in line and 'secret' not in line for line in lines)
     assert len(observations) == (0 if result else 1)
+    owned = admission.read_text(encoding='utf-8').splitlines()
+    assert len(owned) == 2
+    assert [line.rsplit(' owner_pid=', 1)[0] for line in owned] == lines
+    assert all(line.endswith(' owner_pid=' + str(pool.os.getpid()) + ' record_seq=' + str(i))
+               for i, line in enumerate(owned))
+    lost = tmp_path / 'lost-stderr.log'
+    monkeypatch.setenv('PCC_WORKER_ADMISSION_LOG', str(lost))
+    class LostStderr(io.StringIO):
+        def write(self, text):
+            return len(text)
+    with monkeypatch.context() as patch:
+        patch.setattr(pool.sys, 'stderr', LostStderr())
+        pool._resource_diagnostic(task, 'start', 0, 123, 400, 800, 0)
+        pool._resource_diagnostic(task, 'retire', 0, 123, 400, 0, 300)
+    assert len(lost.read_text(encoding='utf-8').splitlines()) == 2
+    stale = tmp_path / 'stale.log'
+    stale.write_text('original')
+    monkeypatch.setenv('PCC_WORKER_ADMISSION_LOG', str(stale))
+    with pytest.raises(FileExistsError):
+        pool._resource_diagnostic(task, 'start', 0, 123, 400, 800, 0)
+    assert stale.read_text() == 'original'
 
 
 def test_macos_workflow_retains_opt_in_timing_stderr():
@@ -95,7 +122,7 @@ def test_macos_workflow_retains_opt_in_timing_stderr():
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in macos
     assert 'PCC_BOOTSTRAP_HOST_MEMORY_RESERVE_BYTES: "536870912"' in macos
     assert 'PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES:' not in macos
-    assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "6000"' in macos
+    assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in macos
 
 
 def test_resource_task_diagnostics_retain_only_assigned_modules(tmp_path, monkeypatch):

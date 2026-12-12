@@ -17,7 +17,6 @@ from pcc.frontends.python.type_infer import infer_module
 def _emit(source):
     module = infer_module(parse_and_lift(source, "attribute_owner.py", "attribute_owner"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     return str(codegen.generate(module))
 
@@ -85,6 +84,12 @@ def _assert_scalar_conversion_owner(body):
     roots = re.findall(r"(%class\.attribute\.value\.operand[-\w.]*) = alloca ptr", body)
     assert len(roots) == 1, roots
     root = roots[0]
+    # One collector never moves an object: the owning root alone keeps the
+    # value's address valid through the conversion, and no address lease is
+    # taken (22d737106).
+    assert not re.search(
+        r"@(?:pcc_gc_(?:foreign|borrowed)_lease_(?:acquire|release)"
+        r"|py_cleanup_one_lease_preserving_exception)\(", body)
     aliases = dict(re.findall(r"(%[-\w.]+) = bitcast ptr (%[-\w.]+) to ptr", body))
 
     def physical(value):
@@ -105,38 +110,27 @@ def _assert_scalar_conversion_owner(body):
             blocks[current] = []
         elif current is not None:
             blocks[current].append(line.strip())
-    queue = deque([(next(iter(blocks)), False, frozenset(), False)])
+    queue = deque([(next(iter(blocks)), False, False)])
     visited = set()
     conversions = 0
     converted_returns = 0
     while queue:
-        block, live, leases, converted = queue.popleft()
-        state = (block, live, leases, converted)
+        state = queue.popleft()
         if state in visited:
             continue
         visited.add(state)
-        active = set(leases)
+        block, live, converted = state
         successors = []
         for line in blocks[block]:
-            acquire = re.search(r"(%[-\w.]+) = call [^\n]*@pcc_gc_foreign_lease_acquire\(ptr (%[-\w.]+)\)", line)
-            if acquire and physical(acquire.group(2)) == root:
-                active.add(acquire.group(1))
-            release = re.search(
-                r"@(?:pcc_gc_foreign_lease_release|py_cleanup_one_lease_preserving_exception)"
-                r"\(ptr (%[-\w.]+), i64 (%[-\w.]+)\)", line)
-            if release and physical(release.group(1)) == root:
-                active.discard(release.group(2))
             # The exception-preserving cleanup helpers clear the roots they get.
             cleanup = re.search(
                 r"@py_cleanup_(?:one|two)_roots?_preserving_exception\(([^\n)]*)\)", line)
             if cleanup and root in {physical(arg) for arg in re.findall(r"ptr (%[-\w.]+)", cleanup.group(1))}:
-                if converted:
-                    assert not active, (block, active)
                 live = False
             conversion = re.search(r"@py_float_to_f64\(ptr (%[-\w.]+)\)", line)
             if conversion:
                 assert physical(loaded_from[conversion.group(1)]) == root
-                assert live and active, (block, live, active)
+                assert live, block
                 converted = True
                 conversions += 1
             store = re.search(r"store ptr (null|%[-\w.]+), ptr (%[-\w.]+)", line)
@@ -144,15 +138,13 @@ def _assert_scalar_conversion_owner(body):
                 live = store.group(1) != "null"
             clear = re.search(r"@pcc_gc_store_root\(ptr (%[-\w.]+), ptr null\)", line)
             if clear and physical(clear.group(1)) == root:
-                if converted:
-                    assert not active, (block, active)
                 live = False
             if line.startswith("br "):
                 successors.extend(re.findall(r"label %([-\w.$]+)", line))
             if line.startswith("ret ") and converted:
-                assert not live and not active, (block, live, active)
+                assert not live, block
                 converted_returns += 1
-        queue.extend((name, live, frozenset(active), converted) for name in successors)
+        queue.extend((name, live, converted) for name in successors)
     assert conversions and converted_returns
 
 

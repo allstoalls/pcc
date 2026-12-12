@@ -78,13 +78,9 @@ static void *worker(void *object) {
     __atomic_store_n(&done, 1, __ATOMIC_RELEASE);
     return 0;
 }
-int main(int argc, char **argv) {
-    int with_identity = argc > 1 ? atoi(argv[1]) : 0;
-    if (pcc_gc_set_backend(0) != 0) return 10;
+int main(void) {
     PyObject *object = py_str_new("terminal", 8);
     if (!object) return 11;
-    if (pcc_gc_backend4_stable_id_entries() != 0) return 12;
-    if (with_identity && pcc_gc_object_id(object) <= 0) return 13;
     void *thread = 0;
     if (pcc_thread_start(&thread, worker, object) != 0) return 14;
     while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) {
@@ -99,8 +95,7 @@ int main(int argc, char **argv) {
     pcc_py_gc_minor_graph_unlock();
     void *status = 0;
     if (pcc_thread_join(thread, &status) != 0 || status != 0) return 15;
-    if (progressed != !with_identity) return 20;
-    if (pcc_gc_backend4_stable_id_entries() != 0) return 21;
+    if (!progressed) return 20;
     puts("GC0_METADATA_FREE_OK");
     return 0;
 }
@@ -112,7 +107,6 @@ def test_native_terminal_free_skips_only_empty_identity_metadata(tmp_path, pcc_r
     source.write_text(SOURCE)
     binary = tmp_path / "terminal_free"
     compile_owned_c_with_runtime(source, binary, runtime_archive=Path(pcc_runtime_archive))
-    for with_identity in (0, 1):
-        result = subprocess.run([str(binary), str(with_identity)], capture_output=True,
-                                text=True, timeout=15, env=dict(os.environ, PATH="/nonexistent"))
-        assert (result.returncode, result.stdout, result.stderr) == (0, "GC0_METADATA_FREE_OK\n", ""), with_identity
+    result = subprocess.run([str(binary)], capture_output=True, text=True,
+                            timeout=15, env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "GC0_METADATA_FREE_OK\n", "")

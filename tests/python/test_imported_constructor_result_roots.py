@@ -37,7 +37,6 @@ def _compile(tmp_path, monkeypatch, expression, provider_source=PROVIDER, probe_
         [str(provider), str(entry)], ["result_provider", "entry"])
     typed = infer_module(modules[1], external_exports={"result_provider": exports["result_provider"]})
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-    codegen._strict_no_libpython = True
     codegen._prefer_native_callable_values = True
     codegen._native_module_exports = exports
     emitted = str(codegen.generate(typed))
@@ -85,7 +84,7 @@ def test_constructor_owner_is_published_before_initializer(tmp_path, monkeypatch
     publication = body.index("store ptr " + allocation.group(1) + ", ptr ", allocation.end())
     initializer = body.index("@user_result_provider_Box___init__(")
     assert publication < initializer
-    assert "@pcc_gc_take_pinned_slot(" in body[initializer:]
+    assert "@pcc_gc_take_slot(" in body[initializer:]
 
 
 @pytest.mark.parametrize("class_name,arguments", [("Box", '"item", 7'), ("Fields", 'first(), second()')])
@@ -128,7 +127,6 @@ def test_constructor_lifetime_fixture_reaches_owned_ir(tmp_path, monkeypatch):
     for module in modules:
         typed = infer_module(module, external_exports={key: value for key, value in exports.items() if key != module.name})
         codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        codegen._strict_no_libpython = True
         codegen._prefer_native_callable_values = True
         codegen._native_module_exports = exports
         text = str(codegen.generate(typed))

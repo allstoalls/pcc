@@ -3,7 +3,7 @@
 
 Usage:
   scripts/bootstrap.py [--stage N] [--from-stage N] [--reuse-stage1]
-                       [--stage1-checkpoint DIR] [--out-dir DIR] [--clean]
+                       [--stage1-checkpoint DIR] [--stage2-checkpoint DIR] [--out-dir DIR] [--clean]
 
   scripts/bootstrap.py --stage 1
       Build pcc1.  ``--stage 3 --reuse-stage1`` reuses an existing
@@ -16,11 +16,10 @@ Usage:
 Runtime defaults for every stage:
   PCC_BOOTSTRAP_RUNTIME_CC=pcc
   PCC_BOOTSTRAP_RUNTIME_HIGH=py
-  PCC_BOOTSTRAP_PYTHON_LIBPYTHON=off
   PCC_BOOTSTRAP_PYTHON_IR_PASSES=${PCC_PYTHON_IR_PASSES:-off}
   PCC_BOOTSTRAP_PY_FRONTEND_JOBS=${PCC_PY_FRONTEND_JOBS:-auto} for stage2+
-  PCC_BOOTSTRAP_STAGE1_PY_FRONTEND_JOBS=${PCC_PY_FRONTEND_JOBS:-auto}
-  PCC_BOOTSTRAP_SELF_BACKEND_JOBS=${PCC_SELF_BACKEND_JOBS:-2}
+  PCC_BOOTSTRAP_STAGE1_PY_FRONTEND_JOBS=${PCC_PY_FRONTEND_JOBS:-6}
+  PCC_BOOTSTRAP_SELF_BACKEND_JOBS=${PCC_SELF_BACKEND_JOBS:-6}
   PCC_BOOTSTRAP_MACHO_LINK_JOBS=${PCC_MACHO_LINK_JOBS:-8}
   PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES=17179869184
   PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES=17179869184 (when no explicit cap)
@@ -64,7 +63,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 _GIB = 1024 * 1024 * 1024
-SAFE_MAX_JOBS = 2
+# Six backend workers (the user, 2026-11-26: "use 6 workers", not all
+# cores); the tree RSS cap still bounds their memory.
+SAFE_MAX_JOBS = 6
 SAFE_MAX_LINK_JOBS = 8
 SAFE_MAX_TREE_RSS_BYTES = 16 * _GIB
 # Permit the explicit two-hour CI Stage1 allowance without changing the
@@ -95,18 +96,21 @@ def _configured_host_memory_reserve_bytes(environment):
         raise BootstrapError(str(exc)) from exc
 
 
+COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"
+
 class Options:
     """Resolved bootstrap settings (environment defaults + CLI overrides)."""
 
     def __init__(self, env: dict[str, str]) -> None:
         self.env = dict(env)
+        self.stage1_worker_traceback = env.get("PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK") == "1"
+        self.stage1_admission_log = env.get("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", "")
         self.repo_root = ROOT
         self.out_dir = Path(
             env.get("PCC_BOOTSTRAP_OUT_DIR") or (ROOT / "build" / "bootstrap")
         )
         self.runtime_cc = env.get("PCC_BOOTSTRAP_RUNTIME_CC") or "pcc"
         self.runtime_high = env.get("PCC_BOOTSTRAP_RUNTIME_HIGH") or "py"
-        self.python_libpython = env.get("PCC_BOOTSTRAP_PYTHON_LIBPYTHON") or "off"
         self.python_ir_passes = (
             env.get("PCC_BOOTSTRAP_PYTHON_IR_PASSES")
             or env.get("PCC_PYTHON_IR_PASSES")
@@ -117,15 +121,17 @@ class Options:
             or env.get("PCC_PY_FRONTEND_JOBS")
             or "auto"
         )
+        # Six Stage1 workers: on a 12-core host "auto" allowed ten once
+        # memory admission stopped holding them to three or four.
         self.stage1_py_frontend_jobs = (
             env.get("PCC_BOOTSTRAP_STAGE1_PY_FRONTEND_JOBS")
             or env.get("PCC_PY_FRONTEND_JOBS")
-            or "auto"
+            or "6"
         )
         self.self_backend_jobs = (
             env.get("PCC_BOOTSTRAP_SELF_BACKEND_JOBS")
             or env.get("PCC_SELF_BACKEND_JOBS")
-            or "2"
+            or "6"
         )
         self.macho_link_jobs = (
             env.get("PCC_BOOTSTRAP_MACHO_LINK_JOBS")
@@ -135,7 +141,7 @@ class Options:
         # ``auto`` for these two lanes means the documented safe default; the
         # frontend lane keeps ``auto`` for the compiler to resolve.
         if self.self_backend_jobs == "auto":
-            self.self_backend_jobs = "2"
+            self.self_backend_jobs = "6"
         if self.macho_link_jobs == "auto":
             self.macho_link_jobs = "8"
         self.max_tree_rss_bytes = _env_int(
@@ -177,6 +183,9 @@ class Options:
         self.stage_limit = 3
         self.clean = False
         self.stage1_checkpoint = None
+        self.stage2_checkpoint = None
+        self.stage2_checkpoint_context = None
+        self.stage2_checkpoint_lock_fd = None
         self.checkpoint_attempt = None
         self.checkpoint_guard_dir = None
         self.executable_suffix = ".exe" if os.name == "nt" else ""
@@ -189,6 +198,9 @@ class Options:
 
         environment = dict(self.env)
         environment.pop("LC_ALL", None)
+        environment.pop("PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK", None)
+        environment.pop("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", None)
+        environment.pop("PCC_WORKER_ADMISSION_LOG", None)
         return environment
 
 
@@ -296,6 +308,10 @@ def parse_args(argv: list[str], options: Options) -> Options:
         help="durably checkpoint host Stage1 objects; resume only an identical build",
     )
     parser.add_argument(
+        "--stage2-checkpoint", metavar="DIR",
+        help="durably checkpoint guarded native Stage2 direct objects (Linux x86-64)",
+    )
+    parser.add_argument(
         "--backend",
         choices=("self",),
         default=None,
@@ -322,6 +338,14 @@ def parse_args(argv: list[str], options: Options) -> Options:
             raise BootstrapError(
                 "--stage1-checkpoint cannot combine with --reuse-stage1, "
                 "--clean or --from-stage > 1"
+            )
+    if args.stage2_checkpoint:
+        options.stage2_checkpoint = Path(args.stage2_checkpoint)
+        if (options.stage1_checkpoint or options.start_stage != 2
+                or not options.reuse_stage1 or options.clean or options.stage_limit < 2):
+            raise BootstrapError(
+                "--stage2-checkpoint requires --from-stage 2 --reuse-stage1 and cannot combine "
+                "with --stage1-checkpoint or --clean"
             )
     if args.backend is not None:
         options.backend = args.backend
@@ -399,7 +423,13 @@ def _host_python_command() -> list[str]:
 
 
 def stage_environment(stage: int, options: Options) -> dict[str, str]:
-    environment = options.child_env()
+    environment = _without_stage2_checkpoint(options.child_env())
+    if stage == 2 and getattr(options, "stage2_checkpoint_context", None):
+        environment.update(options.stage2_checkpoint_context)
+    if stage == 1 and options.stage1_worker_traceback:
+        environment["PCC_DEBUG_WORKER_RERAISE"] = "1"
+    if stage == 1 and options.stage1_admission_log:
+        environment["PCC_WORKER_ADMISSION_LOG"] = options.stage1_admission_log
     if stage != 1 or options.checkpoint_attempt is None:
         environment = _without_stage1_checkpoint(environment)
     frontend_jobs = (
@@ -441,6 +471,11 @@ def _without_stage1_checkpoint(environment: dict[str, str]) -> dict[str, str]:
     }
 
 
+def _without_stage2_checkpoint(environment: dict[str, str]) -> dict[str, str]:
+    return {name: value for name, value in environment.items()
+            if not name.startswith("PCC_STAGE2_CHECKPOINT_")}
+
+
 def _plan_paths(stage: int, out_exe: Path, options: Options) -> tuple[str, str, str]:
     """Return ``(codegen_plan, deferred_plan, error)`` for this stage."""
 
@@ -476,6 +511,78 @@ _OWNERSHIP_FAULT_MESSAGES = (
     "refcount operation on an unmanaged pointer",
     "object cell freed twice",
 )
+
+
+# A failure-only, bounded projection of the existing stderr. Do not expose
+# arbitrary worker text, paths, pointer values or the whole compiler log.
+_SMOKE_PROBE_OPERATIONS = (
+    "incref_prepare", "incref_checked_tail", "decref_prepare", "decref_checked_tail",
+)
+
+
+def _smoke_phase_label(line: str) -> str:
+    if line.startswith("pcc coarse phase "):
+        prefix, fields = "coarse", ("scope", "phase", "event")
+    elif line.startswith("pcc pipeline phase "):
+        prefix, fields = "pipeline", ("name",)
+    else:
+        return ""
+    # Reject arbitrary/unbounded values, and project only the expected keys.
+    values = {}
+    for word in line.split():
+        key, sep, value = word.partition("=")
+        if sep and key in fields:
+            if key in values or not value or len(value) > 80 or not all(
+                ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in value
+            ):
+                return ""
+            values[key] = value
+    if len(values) != len(fields):
+        return ""
+    return prefix + " " + " ".join(key + "=" + values[key] for key in fields)
+
+
+def _smoke_ownership_context(stderr_text: str) -> list[str]:
+    before = []
+    after = []
+    fault = ""
+    operation = ""
+    pending_operation = False
+    operations = {"pcc runtime: refcount provenance operation=" + name: name for name in _SMOKE_PROBE_OPERATIONS}
+    for line in stderr_text.splitlines():
+        if not fault:
+            for message in _OWNERSHIP_FAULT_MESSAGES:
+                if message in line:
+                    fault = message
+                    break
+            if fault:
+                pending_operation = (fault == _OWNERSHIP_FAULT_MESSAGES[0]
+                                     and line.startswith("pcc runtime: "))
+                continue
+            label = _smoke_phase_label(line)
+            if label:
+                before.append(label)
+                if len(before) > 3:
+                    before.pop(0)
+        else:
+            if pending_operation:
+                # Only bind the immediately adjacent fixed label to the
+                # first refcount report; never borrow a later worker hit.
+                operation = operations.get(line, "")
+                pending_operation = False
+            label = _smoke_phase_label(line)
+            if label:
+                after.append(label)
+                if len(after) == 3:
+                    break
+    if not fault:
+        return []
+    result = ["  ownership context before: " + label for label in before]
+    result.append("  ownership context first fault: " + fault)
+    if operation:
+        result.append("  ownership context operation: " + operation)
+    result.extend("  ownership context after: " + label for label in after)
+    return result
 
 
 def audit_rerun_returncode(
@@ -534,7 +641,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     subprocess.run(
         [str(out_exe), "--help"],
         cwd=str(ROOT),
-        env=_without_stage1_checkpoint(options.child_env()),
+        env=_without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env())),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -555,7 +662,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
         # Without it the stage's own compile would still "pass" and corrupt the
         # object free list much later in the allocator.  Set
         # PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT=0 to run the smoke without it.
-        environment = _without_stage1_checkpoint(options.child_env())
+        environment = _without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env()))
         environment.update(
             {
                 "PCC_RUNTIME_CC": options.runtime_cc,
@@ -573,7 +680,6 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                     str(out_exe),
                     "--ir-scaffold=on",
                     "--backend", options.backend,
-                    "--python-libpython", options.python_libpython,
                     str(smoke_src),
                     "-o", str(smoke_out),
                 ],
@@ -613,6 +719,12 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                 )
                 for line in audit_lines:
                     print(line, file=sys.stderr)
+                try:
+                    for line in _smoke_ownership_context(stderr_text):
+                        print(line, file=sys.stderr)
+                except BaseException:
+                    # Extra diagnostics must never replace the original gate result.
+                    pass
                 failing_command = out_exe if phase == "compile" else smoke_out
                 print(
                     f"  rerun {failing_command} with PCC_GC_REFCOUNT_PROVENANCE_PROBE=3 "
@@ -727,11 +839,13 @@ def _posix_guard_command(
         ]
     else:
         command += ["--max-tree-rss-bytes", str(options.max_tree_rss_bytes)]
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and options.env.get("PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW") != "1":
         command += [
             "--darwin-preflight-reserve-bytes",
             str(options.host_memory_reserve_bytes),
         ]
+    if options.env.get("PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW") == "1":
+        command.append("--preserve-worker-budget")
     if options.keep_process_samples:
         command.append("--process-rss-history")
     command += ["--", *target]
@@ -856,14 +970,18 @@ def _windows_guarded_run(
 def _run_guarded(
     target: list[str], options: Options, stage: int, environment: dict[str, str]
 ) -> tuple[int, Path | None]:
-    if options.external_memory_guard == "1":
+    measured = options.env.get("PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW") == "1"
+    if options.external_memory_guard == "1" and not measured:
         return (
             subprocess.run(
                 target, cwd=str(ROOT), env=environment, check=False
             ).returncode,
             None,
         )
-    if options.checkpoint_guard_dir is not None:
+    if measured:
+        guard_dir = options.out_dir / f"stage{stage}.compile-process"
+        guard_dir.mkdir(parents=True, exist_ok=False)
+    elif options.checkpoint_guard_dir is not None:
         guard_dir = Path(options.checkpoint_guard_dir)
         guard_dir.mkdir(parents=True, exist_ok=False)
     else:
@@ -878,12 +996,20 @@ def _run_guarded(
         return _windows_guarded_run(guard_dir, options, target, environment), guard_dir
     if options.checkpoint_attempt is not None:
         options.checkpoint_attempt.request_guard_launch()
-    completed = subprocess.run(
-        _posix_guard_command(guard_dir, options, target),
-        cwd=str(ROOT),
-        env=environment,
-        check=False,
-    )
+    guard_command = _posix_guard_command(guard_dir, options, target)
+    lease_fd = getattr(options, "stage2_checkpoint_lock_fd", None)
+    if lease_fd is not None:
+        if stage != 2:
+            raise BootstrapError("Stage2 checkpoint lease cannot cross into another stage")
+        # The guard and native descendants retain this same open-file-description
+        # flock if the host launcher dies; no stale process can overlap a retry.
+        guard_command[guard_command.index("--"):guard_command.index("--")] = [
+            "--stage2-checkpoint-lock-fd", str(lease_fd),
+        ]
+        completed = subprocess.run(guard_command, cwd=str(ROOT), env=environment,
+                                   pass_fds=(lease_fd,), check=False)
+    else:
+        completed = subprocess.run(guard_command, cwd=str(ROOT), env=environment, check=False)
     # Replay compiler diagnostics even if the guard died before publishing its
     # final receipt. Receipt validation still fails closed after output replay.
     for name, stream in (("target.stdout", sys.stdout), ("target.stderr", sys.stderr)):
@@ -945,6 +1071,14 @@ def run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> No
             return run_checkpointed_stage(stage, out_exe, cmd, options, _run_stage)
         except (CheckpointError, OSError, subprocess.TimeoutExpired) as exc:
             raise BootstrapError("Stage1 checkpoint: " + str(exc)) from exc
+    if stage == 2 and getattr(options, "stage2_checkpoint", None) is not None:
+        if sys.platform != "linux":
+            raise BootstrapError("Stage2 checkpoint requires Linux x86-64")
+        from scripts.bootstrap_stage2_checkpoint import CheckpointError, run_checkpointed_stage
+        try:
+            return run_checkpointed_stage(stage, out_exe, cmd, options, _run_stage)
+        except (CheckpointError, OSError, ValueError) as exc:
+            raise BootstrapError("Stage2 checkpoint: " + str(exc)) from exc
     return _run_stage(stage, out_exe, cmd, options)
 
 
@@ -973,7 +1107,6 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         command += ["--profile-json", str(Path(options.profile_dir) / f"stage{stage}.json")]
     command += backend_args
     command += [
-        "--python-libpython", options.python_libpython,
         str(MAIN_PY), "-o", str(out_exe),
     ]
 
@@ -1019,8 +1152,7 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         f"PCC_PYTHON_IR_PASSES={options.python_ir_passes} "
         f"PCC_PY_FRONTEND_JOBS={frontend_jobs} "
         f"PCC_SELF_BACKEND_JOBS={options.self_backend_jobs} "
-        f"PCC_MACHO_LINK_JOBS={options.macho_link_jobs} "
-        f"--python-libpython {options.python_libpython}"
+        f"PCC_MACHO_LINK_JOBS={options.macho_link_jobs}"
     )
     if options.profile_dir:
         print(f"profile: {options.profile_dir}/stage{stage}.json")
@@ -1091,7 +1223,8 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
             f"elapsed_ms={stage_elapsed_ms} rc={stage_returncode} output=<none>"
         )
         raise BootstrapError("<stage failed>", exit_code=int(stage_returncode))
-    if guard_dir is not None and not options.keep_process_samples:
+    if (guard_dir is not None and not options.keep_process_samples
+            and options.env.get("PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW") != "1"):
         shutil.rmtree(guard_dir, ignore_errors=True)
     if not out_exe.is_file() or out_exe.stat().st_size == 0:
         print(
@@ -1099,7 +1232,7 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
             f"elapsed_ms={stage_elapsed_ms} rc=0 output=<missing:{out_exe}>"
         )
         raise BootstrapError("<stage produced no artifact>", exit_code=1)
-    if options.checkpoint_attempt is not None:
+    if options.checkpoint_attempt is not None or getattr(options, "stage2_checkpoint_lock_fd", None) is not None:
         # Checkpoint success is published only after durable module validation,
         # immutable attempt accounting and the final receipt have all succeeded.
         return

@@ -8,8 +8,10 @@ from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolLit, DynTyp
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.codegen.layer1_support import _import_from_module_or_empty
+from pcc.frontends.python.pipeline_import_policy import native_builtin_import_from_owns
+from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
 from pcc.frontends.python.py_ast import assignment_storage_annotation
+from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I8 = ir.IntType(8)
 _I1 = ir.IntType(1)
@@ -157,12 +159,12 @@ class ModuleGlobalLoweringMixin:
         name: str,
     ) -> str:
         mod_suffix = self._module_symbol_suffix(module_name)
-        name_suffix = name.replace(".", "_").replace("-", "_")
+        name_suffix = identifier_symbol(name.replace(".", "_").replace("-", "_"))
         return f".modvar.{mod_suffix}.{name_suffix}"
 
     def _prescan_nested_imports(self, stmt) -> None:
         """Walk ``stmt``'s transitive body for Import / ImportFrom
-        statements and seed ``_cpy_module_env`` so downstream user
+        statements and plan their module globals so downstream user
         function bodies can resolve the names. The runtime import
         still runs inside the original stmt's body at main_body
         execution time; the scan only registers compile-time globals.
@@ -188,6 +190,14 @@ class ModuleGlobalLoweringMixin:
                         continue
                     if import_module == "pcc.unsafe":
                         self._register_unsafe_scaffold_imports(s)
+                        continue
+                    if (_import_from_binds_nothing_at_runtime(s)
+                            and not self._all_import_from_names_are_native_builtins(s, import_module)):
+                        # Statement lowering binds nothing for typing, abc,
+                        # __future__ and click (generation_lowering's
+                        # top-level branch); plan no run-time global.
+                        if import_module == "typing":
+                            self._register_typing_compile_time_aliases(s)
                         continue
                     if _predeclare_owned_builtin_import_globals(self, s, None):
                         continue
@@ -221,7 +231,7 @@ class ModuleGlobalLoweringMixin:
                     # a top-level ``if/try/with`` block (e.g.
                     # ``numpy/__init__.py``'s ``from ._core import (
                     # ones, ...)`` inside ``if not __NUMPY_SETUP__:``)
-                    # only seeds ``_cpy_module_env`` and never binds
+                    # only plans its module global and never binds
                     # ``self.functions[name]`` for native sibling
                     # exports — so a nested ``def`` that calls one of
                     # those names emits a static NameError, capping
@@ -254,7 +264,7 @@ class ModuleGlobalLoweringMixin:
                                 )
                             if (
                                 full_submodule is not None
-                                and full_submodule in native_table
+                                and self._native_export_module_in_program(full_submodule)
                             ):
                                 self._register_native_module_alias(
                                     as_name or attr_name,
@@ -280,12 +290,11 @@ class ModuleGlobalLoweringMixin:
                         continue
                     for attr_name, as_name in _import_names_from_stmt(s):
                         if attr_name == "*":
-                            self._cpy_star_module_global(import_module)
+                            self._plan_unprovided_import_star(import_module)
                             continue
                         local_name = as_name or attr_name
-                        self._cpy_module_global(local_name)
-                        self._cpy_modules()[local_name] = self._cpy_module_global(
-                            local_name
+                        self._plan_unprovided_import_global(
+                            local_name, self._resolve_relative_import(s)
                         )
                     continue
                 for mod_name, as_name in _import_names_from_stmt(s):
@@ -337,7 +346,12 @@ class ModuleGlobalLoweringMixin:
                     else:
                         local_name = as_name or mod_name
                     if mod_name in getattr(self, "_sibling_module_inits", ()):
-                        self._register_native_module_alias(local_name, mod_name)
+                        alias_module = mod_name
+                        if as_name is None and "." in mod_name:
+                            top_module = mod_name.split(".")[0]
+                            if self._native_export_module_in_program(top_module):
+                                alias_module = top_module
+                        self._register_native_module_alias(local_name, alias_module)
                         gv = self._native_extension_module_global(local_name)
                         self._native_extension_modules()[local_name] = gv
                         continue
@@ -345,10 +359,7 @@ class ModuleGlobalLoweringMixin:
                         gv = self._native_extension_module_global(local_name)
                         self._native_extension_modules()[local_name] = gv
                         continue
-                    self._cpy_module_global(local_name)
-                    self._cpy_modules()[local_name] = self._cpy_module_global(
-                        local_name
-                    )
+                    self._plan_unprovided_import_global(local_name, mod_name)
                 continue
             if fields is None:
                 fields = _dataclass_field_names(s)
@@ -386,6 +397,12 @@ class ModuleGlobalLoweringMixin:
                     continue
                 if isinstance(s, Import):
                     for module_name, alias in _import_names_from_stmt(s):
+                        # Statement lowering executes no compile-time-only
+                        # import, so a live slot for one would stay unbound.
+                        if module_name.split(".", 1)[0] in ("__future__", "typing", "abc", "click"):
+                            continue
+                        if self._imports_own_native_builtin(module_name):
+                            continue
                         if (module_name in getattr(self, "_sibling_module_inits", ())
                                 or self._resolve_pcc_native_extension_path(module_name) is not None):
                             name = alias or module_name.split(".", 1)[0]
@@ -408,6 +425,9 @@ class ModuleGlobalLoweringMixin:
                             if imported == "*" or exports.get(imported, {}).get("kind") == "typing_metadata":
                                 continue
                             if module_name == "pcc" and imported in ("valueclass", "i64", "u64"):
+                                continue
+                            if native_builtin_import_from_owns(module_name, imported):
+                                # A compile-time alias of builtin dispatch.
                                 continue
                             name = alias or imported
                             slot = self._native_extension_module_global(name)
@@ -643,14 +663,13 @@ class ModuleGlobalLoweringMixin:
                         if bound in global_names:
                             if (
                                 mod_name in getattr(self, "_sibling_module_inits", ())
-                                or mod_name in (self._native_module_exports or {})
+                                or self._native_export_module_in_program(mod_name)
                                 or self._resolve_pcc_native_extension_path(mod_name) is not None
                             ):
                                 gv = self._native_extension_module_global(bound)
                                 self._native_extension_modules()[bound] = gv
                                 continue
-                            gv = self._cpy_module_global(bound)
-                            self._cpy_modules()[bound] = gv
+                            self._plan_unprovided_import_global(bound, mod_name)
                     continue
                 if isinstance(s, ImportFrom):
                     if _predeclare_owned_builtin_import_globals(self, s, global_names):
@@ -662,10 +681,9 @@ class ModuleGlobalLoweringMixin:
                             continue
                         bound = as_name or imported_name
                         if bound in global_names:
-                            native_table = self._native_module_exports
                             resolved = self._resolve_relative_import(s)
                             if (
-                                resolved in (native_table or {})
+                                self._native_export_module_in_program(resolved)
                                 or resolved in getattr(self, "_sibling_module_inits", ())
                                 or self._resolve_pcc_native_extension_path(resolved) is not None
                             ):
@@ -676,8 +694,7 @@ class ModuleGlobalLoweringMixin:
                                 gv = self._native_extension_module_global(bound)
                                 self._native_extension_modules()[bound] = gv
                                 continue
-                            gv = self._cpy_module_global(bound)
-                            self._cpy_modules()[bound] = gv
+                            self._plan_unprovided_import_global(bound, resolved)
                     continue
                 if isinstance(s, If):
                     pending.append(s.else_body)
@@ -817,13 +834,11 @@ class ModuleGlobalLoweringMixin:
             # receive a boxed result, e.g. ``global n; n += 1`` whose add took
             # the tagged/bignum object path. Store its native value; rooting
             # the pointer would put object bits in the scalar cell.
-            self._gc_pin(value)
             native = marshal.marshal_from_object(
                 self.builder, self.module, self.runtime, value, declared_ty,
             )
             # An int beyond the cell's lane raises OverflowError here.
             self._emit_post_call_err_check()
-            self._gc_unpin(value)
             if not self._ir_type_matches(native.type, gv.value_type):
                 raise L1CodegenError(
                     "module global " + gv.name + " stores " + str(gv.value_type)
@@ -834,12 +849,6 @@ class ModuleGlobalLoweringMixin:
             if value_is_owned:
                 self._gc_release(value, self._release_context_label("module_store_tmp"))
             return
-        old_value = self.builder.load(
-            gv,
-            name=self._fresh("mod.global.old"),
-        )
-        self._gc_unpin(old_value)
-        self._gc_pin(value)
         self.builder.call(
             self.runtime["pcc_gc_store_root"],
             [
@@ -934,7 +943,7 @@ class ModuleGlobalLoweringMixin:
             if not self._module_global_needs_teardown(gv, declared_ty):
                 continue
             self._emit_current_gc_frame_enter(frame_map, gv)
-        for gv in getattr(self, "_native_module_attr_globals", {}).values():
+        for gv in self._native_module_attr_globals.values():
             self._emit_current_gc_frame_enter(frame_map, gv)
 
     def _emit_class_global_root_enters(self) -> None:

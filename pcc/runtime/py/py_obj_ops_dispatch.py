@@ -1,8 +1,7 @@
-"""Phase 4c.15a: pcc-Python port of py_obj_ops_dispatch.c.
+"""pcc-Python runtime ported from the removed C file py_obj_ops_dispatch.c.
 
-Type-tag dispatch for the simpler generic ops. The compare/hash half
-stays in py_obj_ops_compare.c — porting FNV-1a + bignum cmp to pcc-
-Python is subtle and deferred.
+Type-tag dispatch for the simpler generic ops. The compare/hash half lives
+in py_obj_ops_compare.py.
 
 Public object layouts and type tags come from generated C-header-derived
 constants.  This module has private operation tables, but it must not carry a
@@ -17,6 +16,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
+    PYFLOATOBJECT_VALUE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
@@ -24,10 +24,14 @@ from pcc.runtime.py.py_abi_constants import (
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYPROPERTYOBJECT_FSET_OFFSET,
     PYPROPERTYOBJECT_FDEL_OFFSET,
+    PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
+    PY_FLAG_EXC_ARGS_TUPLE,
+    PY_FLAG_ITER_DICT_KEYS,
+    PY_FLAG_ITER_SET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -47,6 +51,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
+    PY_TYPE_ITER,
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
@@ -71,16 +76,21 @@ from pcc.unsafe import (
     memset,
     define_global_i32,
     atomic_load_i32,
+    atomic_load_i64,
+    atomic_cas_i64,
     atomic_rmw_i32,
     call_ptr1,
     call_ptr2,
     cstr,
+    define_global_null_ptr_array,
     define_global_ptr_null,
     define_global_struct_words,
     free,
+    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -92,6 +102,8 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
+    store_i32,
     store_i64,
     store_i8,
     strlen,
@@ -105,10 +117,7 @@ pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int6
 pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
 pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_gc_take_pinned_slot = extern("pcc_gc_take_pinned_slot", (c_ptr, c_int64), c_ptr)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_gc_note_slot_write_barrier = extern("pcc_gc_note_slot_write_barrier", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -116,7 +125,10 @@ py_dict_update_slots = extern("py_dict_update_slots", (c_ptr, c_ptr), c_int64)
 py_set_union = extern("py_set_union", (c_ptr, c_ptr), c_ptr)
 
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+py_obj_mul_slots = extern("py_obj_mul_slots", (c_ptr, c_ptr, c_ptr), c_int64)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_as_int_object = extern("py_obj_as_int_object", (c_ptr, c_int64), c_ptr)
 py_obj_as_int_object_args = extern("py_obj_as_int_object_args", (c_ptr, c_ptr), c_ptr)
@@ -124,18 +136,27 @@ py_bytes_decode_with_encoding = extern("py_bytes_decode_with_encoding", (c_ptr, 
 py_str_encode_with_encoding = extern("py_str_encode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
+py_memoryview_exporter = extern("py_memoryview_exporter", (c_ptr,), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
 py_complex_from_parts = extern("py_complex_from_parts", (c_ptr, c_ptr), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 py_obj_index_slots = extern("py_obj_index_slots", (c_ptr, c_ptr), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_bytes_find_range = extern("py_bytes_find_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_type_new = extern("py_str_type_new", (), c_ptr)
 py_str_getattr = extern("py_str_getattr", (c_ptr, c_ptr), c_ptr)
+py_bytes_type_new = extern("py_bytes_type_new", (c_int64,), c_ptr)
+py_bytes_getattr = extern("py_bytes_getattr", (c_ptr, c_ptr), c_ptr)
+py_number_type_new = extern("py_number_type_new", (c_int64,), c_ptr)
+py_number_getattr = extern("py_number_getattr", (c_ptr, c_ptr, c_int64), c_ptr)
 py_builtin_exception_member = extern("py_builtin_exception_member", (c_ptr, c_ptr), c_ptr)
 py_str_index = extern("py_str_index", (c_ptr, c_ptr), c_ptr)
 py_str_count = extern("py_str_count", (c_ptr, c_ptr), c_int64)
@@ -174,6 +195,7 @@ py_tuple_concat = extern("py_tuple_concat", (c_ptr, c_ptr), c_ptr)
 py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -194,8 +216,21 @@ py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 py_set_pop = extern("py_set_pop", (c_ptr,), c_ptr)
 py_set_new = extern("py_set_new", (), c_ptr)
 py_set_from_iterable = extern("py_set_from_iterable", (c_ptr,), c_ptr)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
+py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_ptr)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_intersection = extern("py_set_intersection", (c_ptr, c_ptr), c_ptr)
+py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
+py_set_remove = extern("py_set_remove", (c_ptr, c_ptr), c_int64)
+py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
+py_set_contains = extern("py_set_contains", (c_ptr, c_ptr), c_int64)
+py_set_issubset = extern("py_set_issubset", (c_ptr, c_ptr), c_int64)
+py_set_issuperset = extern("py_set_issuperset", (c_ptr, c_ptr), c_int64)
+py_set_isdisjoint = extern("py_set_isdisjoint", (c_ptr, c_ptr), c_int64)
+py_set_call_method_slots = extern(
+    "py_set_call_method_slots", (c_ptr, c_int64, c_ptr, c_ptr, c_ptr), c_int64
+)
 py_set_difference = extern("py_set_difference", (c_ptr, c_ptr), c_ptr)
 py_threading_lock_acquire = extern(
     "py_threading_lock_acquire", (c_ptr,), c_int64
@@ -247,6 +282,8 @@ py_exception_subclass_init_slots = extern(
 )
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_metaclass_call = extern("py_class_metaclass_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_setattr = extern("py_class_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -260,14 +297,19 @@ py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
 py_str_subclass_new = extern("py_str_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
+py_instance_getattr_for_call = extern("py_instance_getattr_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_instance_getattr_default = extern(
     "py_instance_getattr_default", (c_ptr, c_ptr), c_ptr
 )
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_instance_delattr = extern("py_instance_delattr", (c_ptr, c_ptr), c_int64)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
+py_iter_adapter_call = extern("py_iter_adapter_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
+py_exc_clear_traceback = extern("py_exc_clear_traceback", (c_ptr,), c_void)
+py_exc_set_traceback = extern("py_exc_set_traceback", (c_ptr, c_ptr), c_int64)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_get_legacy_value = extern("py_exc_get_legacy_value", (c_ptr,), c_ptr)
 py_file_getattr = extern("py_file_getattr", (c_ptr, c_ptr), c_ptr)
@@ -301,6 +343,7 @@ py_func_get_defaults_metadata = extern(
 )
 py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_call_cext_object = extern(
     "pcc_capi_call_cext_object", (c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -338,6 +381,16 @@ pcc_capi_type_object_issubclass = extern(
 pcc_capi_type_object_getattr = extern(
     "pcc_capi_type_object_getattr", (c_ptr, c_ptr), c_ptr
 )
+pcc_capi_type_object_setattr = extern(
+    "pcc_capi_type_object_setattr", (c_ptr, c_ptr, c_ptr), c_int64
+)
+pcc_capi_type_native_base_issubclass = extern(
+    "pcc_capi_type_native_base_issubclass", (c_ptr, c_ptr), c_int64
+)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+pcc_capi_type_has_class = extern("pcc_capi_type_has_class", (c_ptr,), c_int64)
+pcc_capi_type_to_class = extern("pcc_capi_type_to_class", (c_ptr,), c_ptr)
+pcc_capi_builtin_type_token = extern("pcc_capi_builtin_type_token", (c_ptr,), c_ptr)
 pcc_capi_builtin_object_getattr = extern(
     "pcc_capi_builtin_object_getattr", (c_ptr, c_ptr), c_ptr
 )
@@ -349,6 +402,18 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_exc_is_exactly = extern("py_exc_is_exactly", (c_ptr, c_ptr), c_int64)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+py_exc_state_ensure_slot = extern("py_exc_state_ensure_slot", (c_ptr,), c_int64)
+py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
+py_exc_set_args = extern("py_exc_set_args", (c_ptr, c_ptr), c_int64)
+py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
+py_exc_replace_dict = extern("py_exc_replace_dict", (c_ptr, c_ptr), c_void)
+py_exc_members = extern("py_exc_members", (c_ptr, c_int64), c_ptr)
+py_exc_has_member = extern("py_exc_has_member", (c_ptr, c_ptr), c_int64)
+py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
+py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
+py_exc_is_traceback = extern("py_exc_is_traceback", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_builtin_callable = extern("py_builtin_callable", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -360,6 +425,10 @@ py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
+py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
+py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
+py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
+py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
     "py_user_ternary_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -397,6 +466,8 @@ py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_int_from_cstr_or_raise = extern("py_int_from_cstr_or_raise", (c_ptr, c_int32), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_concat_error = extern("py_str_concat_error", (c_ptr,), c_ptr)
+py_builtin_method_for_call = extern("py_builtin_method_for_call", (c_ptr, c_ptr), c_ptr)
 py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
 py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
 py_coroutine_class = extern("py_coroutine_class", (), c_ptr)
@@ -417,14 +488,10 @@ py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), 
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_pin = extern("pcc_gc_pin", (c_ptr,), c_void)
-pcc_gc_unpin = extern("pcc_gc_unpin", (c_ptr,), c_void)
+pcc_gc_load_borrowed_ptr = extern("pcc_gc_load_borrowed_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
+pcc_gc_release = extern("pcc_gc_release", (c_ptr,), c_void)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_gc_note_relocation_read = extern(
-    "pcc_gc_note_relocation_read",
-    (c_ptr,),
-    c_ptr,
-)
 pcc_diagnostics_runtime_log_event_code = extern(
     "pcc_diagnostics_runtime_log_event_code",
     (c_int32, c_int32, c_int64, c_int64, c_ptr),
@@ -433,6 +500,10 @@ pcc_diagnostics_runtime_log_event_code = extern(
 
 
 define_global_ptr_null("pcc_type_cls_none")
+# types.GenericAlias, the | of types and the union class (pcc/stdlib/types.py).
+define_global_ptr_null("pcc_type_alias_ctor")
+define_global_ptr_null("pcc_type_union_ctor")
+define_global_ptr_null("pcc_type_union_class")
 define_global_ptr_null("pcc_type_cls_ellipsis")
 define_global_ptr_null("pcc_type_cls_notimplemented")
 define_global_ptr_null("pcc_type_cls_function")
@@ -446,12 +517,15 @@ define_global_ptr_null("pcc_type_cls_list")
 define_global_ptr_null("pcc_type_cls_dict")
 define_global_ptr_null("pcc_type_cls_tuple")
 define_global_ptr_null("pcc_type_cls_set")
+define_global_ptr_null("pcc_type_cls_frozenset")
 define_global_ptr_null("pcc_type_cls_type")
 define_global_ptr_null("pcc_type_cls_complex")
 define_global_ptr_null("pcc_type_cls_bytes")
 define_global_ptr_null("pcc_type_cls_bytearray")
 define_global_ptr_null("pcc_type_cls_memoryview")
 define_global_ptr_null("pcc_type_cls_coroutine")
+# The classes of iterator and generator objects, by _iter_kind.
+define_global_null_ptr_array("pcc_type_cls_iterators", 16)
 define_global_ptr_null("pcc_type_cls_staticmethod")
 define_global_ptr_null("pcc_type_cls_classmethod")
 define_global_ptr_null("pcc_type_cls_property")
@@ -480,6 +554,7 @@ define_global_struct_words(
     "pcc_type_cls_dict",
     "pcc_type_cls_tuple",
     "pcc_type_cls_set",
+    "pcc_type_cls_frozenset",
     "pcc_type_cls_type",
     "pcc_type_cls_complex",
     "pcc_type_cls_bytes",
@@ -904,8 +979,8 @@ def py_obj_truthy(o) -> int:
         if load_i64(o, 16) != 0:
             return 1
         return 0
-    if tag == PY_TYPE_SET:  # PY_TYPE_SET — size@16
-        if load_i64(o, 16) != 0:
+    if tag == PY_TYPE_SET:  # public leaf reads the atomically published size
+        if py_set_len(o) != 0:
             return 1
         return 0
     # A class's truth is its metaclass's __bool__/__len__: the special lookup
@@ -929,6 +1004,43 @@ def py_obj_truthy(o) -> int:
                 return 0
             free(handled)
     return 1
+
+
+@c_abi_export("py_obj_truthy_rooted")
+def py_obj_truthy_rooted(slot) -> int:
+    """Truth of the object in one of the caller frame's own root slots.
+
+    Nothing else rebinds that slot during the call, so it keeps the object
+    alive and the caller needs no retain or lease of its own. A value
+    whose truth is a header or field read is decided here without a call.
+    Every other value may run __bool__ or __len__ (and reach a safepoint),
+    so it is retained around py_obj_truthy exactly as the caller did before.
+    """
+    o = pcc_gc_load_borrowed_ptr(null(), slot)
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return py_obj_truthy(o)
+    # Static singletons never move; NotImplemented raises in py_obj_truthy.
+    if (ptr_eq(o, global_load_ptr("py_None")) != 0
+            or ptr_eq(o, global_load_ptr("py_False")) != 0
+            or ptr_eq(o, global_load_ptr("py_True")) != 0
+            or ptr_eq(o, global_load_ptr("py_NotImplemented")) != 0):
+        return py_obj_truthy(o)
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_FLOAT:
+        if (load_i64(o, 16) & 0x7fffffffffffffff) != 0:
+            return 1
+        return 0
+    if (tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR
+            or tag == PY_TYPE_DICT):
+        if load_i64(o, 16) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_SET:
+        return 1 if py_set_len(o) != 0 else 0
+    held = pcc_gc_retain(o)
+    truth: int = py_obj_truthy(held)
+    pcc_gc_release(held)
+    return truth
 
 
 @c_abi_export("py_obj_type_tag")
@@ -955,6 +1067,26 @@ def py_obj_add(a, b):
     # A builtin numeric operand must not consume a user instance before
     # its forward/reflected protocol gets a chance to answer. The
     # numeric helpers below only implement builtin numeric pairs.
+    if (at == PY_TYPE_LIST and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
+            and pcc_capi_is_cext_type_tag(bt) == 0):
+        # list.__add__ takes a list subclass instance, unless its class
+        # answers the reflected operator itself.
+        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
+            right_items = py_container_subclass_storage(b, PY_TYPE_LIST)
+            if ptr_is_null(right_items) == 0:
+                return py_list_concat(a, right_items)
+            if py_err_occurred() != 0:
+                return null()
+    if (at == PY_TYPE_STR and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
+            and pcc_capi_is_cext_type_tag(bt) == 0):
+        # str's sq_concat takes a str subclass instance by its value,
+        # unless its class answers the reflected operator itself.
+        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
+            right_text = py_str_payload(b)
+            if ptr_is_null(right_text) == 0:
+                return py_str_concat(a, right_text)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START
@@ -972,7 +1104,9 @@ def py_obj_add(a, b):
         return py_int_add(a, b)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_add(a, b)
-    if at == PY_TYPE_FLOAT or bt == PY_TYPE_FLOAT:
+    # A float with a non-number (``1.5 + "s"``) is the operand TypeError
+    # below; py_float_add only coerces int, bool and float.
+    if (at == PY_TYPE_FLOAT or at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_FLOAT or bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
         return py_float_add(a, b)
     if at == PY_TYPE_STR and bt == PY_TYPE_STR:
         return py_str_concat(a, b)
@@ -982,6 +1116,18 @@ def py_obj_add(a, b):
         return py_list_concat(a, b)
     if at == PY_TYPE_TUPLE and bt == PY_TYPE_TUPLE:
         return py_tuple_concat(a, b)
+    if at == PY_TYPE_STR:
+        # str has no nb_add; its sq_concat raises for the right operand.
+        return py_str_concat_error(b)
+    # The other sequences' sq_concat raises for the right operand too.
+    if at == PY_TYPE_LIST:
+        return py_raise_type_named_error(cstr("can only concatenate list (not \""), b, cstr("\") to list"))
+    if at == PY_TYPE_TUPLE:
+        return py_raise_type_named_error(cstr("can only concatenate tuple (not \""), b, cstr("\") to tuple"))
+    if at == PY_TYPE_BYTES:
+        return py_raise_type_named_error(cstr("can't concat "), b, cstr(" to bytes"))
+    if at == PY_TYPE_BYTEARRAY:
+        return py_raise_type_named_error(cstr("can't concat "), b, cstr(" to bytearray"))
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for +"), a, b)
 
 
@@ -1080,21 +1226,28 @@ def py_raise_binary_type_error(prefix, a, b):
     return null()
 
 
-@c_abi_export("py_raise_type_named_error")
-def py_raise_type_named_error(prefix, o, suffix):
-    """Raise TypeError ``<prefix><type(o).__name__><suffix>``; returns NULL."""
+@c_abi_export("py_raise_named_error")
+def py_raise_named_error(kind: int, prefix, o, suffix):
+    """Raise builtin exception ``kind`` with ``<prefix><type(o).__name__><suffix>``;
+    returns NULL."""
     name = _obj_type_name_cstr(o)
     buf = malloc(strlen(prefix) + strlen(name) + strlen(suffix) + 1)
     if ptr_is_null(buf) != 0:
-        py_raise_owned(py_exc_new(3, prefix))
+        py_raise_owned(py_exc_new(kind, prefix))
         return null()
     pos: int = _cstr_append(buf, 0, prefix)
     pos = _cstr_append(buf, pos, name)
     pos = _cstr_append(buf, pos, suffix)
     store_i8(buf, pos, 0)
-    py_raise_owned(py_exc_new(3, buf))
+    py_raise_owned(py_exc_new(kind, buf))
     free(buf)
     return null()
+
+
+@c_abi_export("py_raise_type_named_error")
+def py_raise_type_named_error(prefix, o, suffix):
+    """Raise TypeError ``<prefix><type(o).__name__><suffix>``; returns NULL."""
+    return py_raise_named_error(3, prefix, o, suffix)
 
 
 @c_abi_export("py_raise_conversion_result_error")
@@ -1316,6 +1469,40 @@ def py_obj_ternary_pow(a, b, m):
     return _raise_unsupported_ternary(a, b, m)
 
 
+define_global_i32("pcc_binary_mul_values_map", 3)
+
+
+@c_abi_export("py_obj_mul_values")
+def py_obj_mul_values(a, b):
+    """``a * b`` for borrowed operands: py_obj_mul_slots over owning roots
+    of them, so a builtin sequence repeats by the index protocol (an int,
+    a bool, an object with ``__index__``) and any other count raises
+    ``can't multiply sequence by non-int``. NEW reference, or NULL with the
+    error set."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    memset(slots, 0, 3 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_binary_mul_values_map"), slots)
+    left = slots
+    right = ptr_add(slots, C_POINTER_SIZE)
+    output = ptr_add(slots, 2 * C_POINTER_SIZE)
+    # The caller keeps both operands alive: dropping these owners never
+    # releases the last reference.
+    pcc_gc_store_root(left, a)
+    pcc_gc_store_root(right, b)
+    py_obj_mul_slots(left, right, output)
+    pcc_gc_store_root(left, null())
+    pcc_gc_store_root(right, null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(output)
+
+
+def _is_repeat_sequence(tag: int) -> int:
+    """1 for the builtin sequences ``*`` repeats."""
+    if tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return 1
+    return 1 if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE else 0
+
+
 @c_abi_export("py_obj_mul")
 def py_obj_mul(a, b):
     # Generic ``a * b`` for dynamically-typed operands. int/bool -> py_int_mul;
@@ -1334,23 +1521,28 @@ def py_obj_mul(a, b):
         return py_float_mul(a, b)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_mul(a, b)
-    if at == PY_TYPE_STR and (bt == PY_TYPE_BOOL or bt == PY_TYPE_INT):
+    if at == PY_TYPE_STR and bt == PY_TYPE_INT:
         return py_str_repeat(a, b)
-    if bt == PY_TYPE_STR and (at == PY_TYPE_BOOL or at == PY_TYPE_INT):
+    if bt == PY_TYPE_STR and at == PY_TYPE_INT:
         return py_str_repeat(b, a)
-    if at == PY_TYPE_LIST and (bt == PY_TYPE_BOOL or bt == PY_TYPE_INT):
+    if at == PY_TYPE_LIST and bt == PY_TYPE_INT:
         return py_list_repeat(a, py_int_value_i64(b))
-    if bt == PY_TYPE_LIST and (at == PY_TYPE_BOOL or at == PY_TYPE_INT):
+    if bt == PY_TYPE_LIST and at == PY_TYPE_INT:
         return py_list_repeat(b, py_int_value_i64(a))
-    if at == PY_TYPE_TUPLE and (bt == PY_TYPE_BOOL or bt == PY_TYPE_INT):
+    if at == PY_TYPE_TUPLE and bt == PY_TYPE_INT:
         return py_tuple_repeat(a, py_int_value_i64(b))
-    if bt == PY_TYPE_TUPLE and (at == PY_TYPE_BOOL or at == PY_TYPE_INT):
+    if bt == PY_TYPE_TUPLE and at == PY_TYPE_INT:
         return py_tuple_repeat(b, py_int_value_i64(a))
     if (
         pcc_capi_is_cext_type_tag(at) != 0
         or pcc_capi_is_cext_type_tag(bt) != 0
     ):
         return pcc_capi_cext_binary_number(a, b, 2)
+    if _is_repeat_sequence(at) != 0 or _is_repeat_sequence(bt) != 0:
+        # Any other builtin sequence operand (a bool or __index__ count,
+        # bytes, a count that is no int) takes the sequence repetition
+        # protocol, which reaches py_obj_mul again only for no sequence.
+        return py_obj_mul_values(a, b)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START
@@ -1401,9 +1593,6 @@ def _bitwise_adopt(slots: c_ptr, tokens: c_ptr, index: int) -> int:
     if token < 0:
         return _bitwise_error(7, cstr("binary bitwise result lease failed"))
     store_i64(tokens, index * C_POINTER_SIZE, token)
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         return _bitwise_error(19, cstr("binary bitwise result allocation failed"))
     return -1 if py_err_occurred() != 0 else 0
@@ -1544,17 +1733,6 @@ def _bitwise_unsupported(op: int) -> int:
     return _bitwise_error(3, cstr("unsupported operand type(s) for ^"))
 
 
-def _bitwise_pin_result(slot: c_ptr) -> int:
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), slot)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
-    return prior
-
-
 def _py_obj_bitwise_dispatch(a, b, op: int):
     # Incoming values are borrowed from live caller owners. Register their
     # updateable slots before any new owner frame or input-copy operation.
@@ -1593,14 +1771,13 @@ def _py_obj_bitwise_dispatch(a, b, op: int):
         _bitwise_clear(slots, tokens, _BITWISE_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    prior: int = _bitwise_pin_result(result)
     token = load_i64(tokens, _BITWISE_RESULT * C_POINTER_SIZE)
     if token >= 0 and pcc_gc_foreign_lease_release(result, token) != 0:
         pcc_platform_abort()
         return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
 @c_abi_export("py_obj_and")
@@ -1610,7 +1787,186 @@ def py_obj_and(a, b):
 
 @c_abi_export("py_obj_or")
 def py_obj_or(a, b):
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS):
+        # type.__or__ / __ror__: a union of types (types.UnionType); the
+        # types module answers NotImplemented for an operand it rejects.
+        union = py_type_union_or(a, b)
+        if ptr_is_null(union) != 0:
+            if py_err_occurred() != 0:
+                return null()
+        elif ptr_eq(union, global_load_ptr("py_NotImplemented")) != 0:
+            py_decref(union)
+        else:
+            return union
     return _py_obj_bitwise_dispatch(a, b, 1)
+
+
+def _registered_type_ctor(union: int):
+    if union != 0:
+        return global_load_ptr("pcc_type_union_ctor")
+    return global_load_ptr("pcc_type_alias_ctor")
+
+
+def _type_ctor(union: int):
+    """The types module's GenericAlias (``union`` 0) or ``|`` of types (1);
+    the first use imports the compiled ``types`` module, whose initialization
+    registers both. NULL without an exception when the program does not
+    contain that module."""
+    ctor = _registered_type_ctor(union)
+    if ptr_is_null(ctor) == 0:
+        return ctor
+    module = py_compiled_module_import_by_name(cstr("types"))
+    if ptr_is_null(module) != 0:
+        py_clear_exception()
+        return null()
+    py_decref(module)
+    return _registered_type_ctor(union)
+
+
+@c_abi_export("py_typing_attr")
+def py_typing_attr(name):
+    """typing's run-time value ``name`` (Generic, Protocol, TypeVar), a new
+    reference. pcc resolves typing imports at compile time; the values live
+    in the owned _typing module, which a program whose source uses them
+    contains. NULL with the import's exception when it is missing."""
+    module = py_compiled_module_import_by_name(cstr("_typing"))
+    if ptr_is_null(module) != 0:
+        return null()
+    value = py_obj_getattr(module, name)
+    py_decref(module)
+    return value
+
+
+@c_abi_export("py_typing_base")
+def py_typing_base(name):
+    """typing.Generic or typing.Protocol for a class statement's base array,
+    BORROWED: the _typing module, which sys.modules keeps, holds it, and
+    py_class_new takes the class's own reference. NULL with the exception
+    when the program lacks _typing."""
+    value = py_typing_attr(name)
+    if ptr_is_null(value) == 0:
+        py_decref(value)
+    return value
+
+
+def _func_annotations(func):
+    """NEW dict: ``func.__annotations__`` when the function's dict lacks it.
+
+    As in CPython, the first read calls ``func.__annotate__(1)`` (VALUE)
+    when the definition set one, else makes an empty dict, and keeps the
+    result in the function's dict for every later read.
+    """
+    attrs = py_obj_getattr(func, cstr("__dict__"))
+    if ptr_is_null(attrs) != 0:
+        return null()
+    key = py_str_new(cstr("__annotate__"), 12)
+    if ptr_is_null(key) != 0:
+        py_decref(attrs)
+        return null()
+    annotate = py_dict_get(attrs, key)
+    py_decref(key)
+    result = null()
+    if (ptr_is_null(annotate) == 0
+            and ptr_eq(annotate, global_load_ptr("py_None")) == 0):
+        args = py_tuple_new(1)
+        if ptr_is_null(args) != 0:
+            py_decref(annotate)
+            py_decref(attrs)
+            return null()
+        py_tuple_set_item(args, 0, py_int_from_i64(1))
+        result = py_obj_call(annotate, args, null())
+        py_decref(args)
+        py_decref(annotate)
+        if ptr_is_null(result) != 0:
+            py_decref(attrs)
+            return null()
+        if py_obj_type_tag(result) != PY_TYPE_DICT:
+            py_decref(result)
+            py_decref(attrs)
+            py_raise_owned(py_exc_new(3, cstr("__annotate__ returned a non-dict")))
+            return null()
+    else:
+        if ptr_is_null(annotate) == 0:
+            py_decref(annotate)
+        result = py_dict_new()
+        if ptr_is_null(result) != 0:
+            py_decref(attrs)
+            return null()
+    key = py_str_new(cstr("__annotations__"), 15)
+    if ptr_is_null(key) != 0:
+        py_decref(result)
+        py_decref(attrs)
+        return null()
+    py_dict_set(attrs, key, result)
+    py_decref(key)
+    py_decref(attrs)
+    if py_err_occurred() != 0:
+        py_decref(result)
+        return null()
+    return result
+
+
+def _type_ctor_call(ctor, a, b):
+    args = py_tuple_new(2)
+    if ptr_is_null(args) != 0:
+        return null()
+    py_tuple_set_item(args, 0, a)
+    py_tuple_set_item(args, 1, b)
+    result = py_obj_call(ctor, args, null())
+    py_decref(args)
+    return result
+
+
+@c_abi_export("py_register_type_alias_constructors")
+def py_register_type_alias_constructors(alias_ctor, union_ctor, union_class) -> None:
+    """Publish the owned types module's GenericAlias, | of types and union
+    class. Each keeps one permanent reference; the first registration stays."""
+    if (ptr_is_null(alias_ctor) != 0 or ptr_is_null(union_ctor) != 0
+            or ptr_is_null(union_class) != 0):
+        return
+    if ptr_is_null(global_load_ptr("pcc_type_alias_ctor")) == 0:
+        return
+    py_incref(alias_ctor)
+    py_incref(union_ctor)
+    py_incref(union_class)
+    global_store_ptr("pcc_type_union_class", union_class)
+    global_store_ptr("pcc_type_union_ctor", union_ctor)
+    global_store_ptr("pcc_type_alias_ctor", alias_ctor)
+
+
+@c_abi_export("py_builtin_generic_alias")
+def py_builtin_generic_alias(cls, key):
+    """``cls[key]`` for the builtin list, tuple, dict, set and type: a
+    types.GenericAlias (NEW). NULL without an exception for anything else."""
+    tag: int = py_builtin_type_class_tag(cls)
+    if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT
+            and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS):
+        return null()
+    ctor = _type_ctor(0)
+    if ptr_is_null(ctor) != 0:
+        return null()
+    return _type_ctor_call(ctor, cls, key)
+
+
+def py_type_union_or(a, b):
+    """``a | b`` through the types module (NEW, possibly NotImplemented);
+    NULL without an exception before it is registered."""
+    ctor = _type_ctor(1)
+    if ptr_is_null(ctor) != 0:
+        return null()
+    return _type_ctor_call(ctor, a, b)
+
+
+def _type_union_args(value):
+    """The ``__args__`` (NEW) of a union of types, else NULL without an exception."""
+    union_class = global_load_ptr("pcc_type_union_class")
+    if ptr_is_null(union_class) != 0 or ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return null()
+    if _is_instance_tag(_type_of(value)) == 0:
+        return null()
+    if ptr_eq(pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET)), union_class) == 0:
+        return null()
+    return py_obj_getattr(value, cstr("__args__"))
 
 
 @c_abi_export("py_obj_xor")
@@ -1676,8 +2032,8 @@ def py_obj_rshift(a, b):
 
 @c_abi_export("py_obj_truediv")
 def py_obj_truediv(a, b):
-    # Python true division (``a / b``) for dynamically-typed operands. Mirrors
-    # py_obj_truediv in py_obj_ops_dispatch.c: numeric operands divide as
+    # Python true division (``a / b``) for dynamically-typed operands:
+    # numeric operands divide as
     # doubles (always producing a float, like CPython); anything else defers to
     # the ``__truediv__`` dunder. A tagged int has no ``__truediv__`` attribute,
     # so routing DynType ``/`` straight to the dunder raised AttributeError.
@@ -1729,6 +2085,8 @@ def _type_name_cstr_for_tag(tag: int):
         return cstr("builtin_function_or_method")
     if tag == -5:
         return cstr("method")
+    if tag == -6:
+        return cstr("frozenset")
     if tag == PY_TYPE_NOTIMPLEMENTED:
         return cstr("NotImplementedType")
     if tag == PY_TYPE_NONE:
@@ -1761,6 +2119,8 @@ def _type_name_cstr_for_tag(tag: int):
         return cstr("memoryview")
     if tag == PY_TYPE_COROUTINE:
         return cstr("coroutine")
+    if tag == PY_TYPE_GEN:
+        return cstr("generator")
     if tag == PY_TYPE_STATICMETHOD:
         return cstr("staticmethod")
     if tag == PY_TYPE_CLASSMETHOD:
@@ -1784,6 +2144,19 @@ def _obj_type_name_cstr(o):
     if ptr_is_null(o) != 0:
         return cstr("NoneType")
     tag: int = _type_of(o)
+    if tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(tag) != 0:
+        # A C extension instance: its ob_type is a PyTypeObject, not a pcc
+        # class, so the name comes from tp_name.
+        cext_type = pcc_capi_cext_type_for_object(o)
+        if ptr_is_null(cext_type) == 0:
+            return _c_type_short_name(cext_type)
+    if (tag == PY_TYPE_NONE and ptr_eq(o, global_load_ptr("py_None")) == 0
+            and pcc_capi_is_type_object_value(o) != 0):
+        # A C extension type object: its metatype's name, or type.
+        meta = pcc_capi_type(o)
+        if ptr_is_null(meta) == 0 and ptr_eq(meta, global_addr("PyType_Type")) == 0:
+            return _c_type_short_name(meta)
+        return cstr("type")
     if _is_instance_tag(tag) != 0:
         cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
         if ptr_is_null(cls) == 0:
@@ -1805,9 +2178,28 @@ def _obj_type_name_cstr(o):
         if kind == 3:
             return cstr("BufferedRandom")
         return cstr("TextIOWrapper")
+    if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        return _iter_kind_name(_iter_kind(o))
     if tag == PY_TYPE_FUNC:
         return _type_name_cstr_for_tag(_func_type_tag(o))
+    if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
+        return cstr("frozenset")
     return _type_name_cstr_for_tag(tag)
+
+
+def _c_type_short_name(type_obj):
+    """A C type's __name__: tp_name after its last dot, as CPython gives
+    for a static or spec-made type."""
+    name = load_ptr(type_obj, 32)  # tp_name
+    if ptr_is_null(name) != 0:
+        return cstr("type")
+    start: int = 0
+    i: int = 0
+    while load_i8(name, i) != 0:
+        if load_i8(name, i) == 46:  # '.'
+            start = i + 1
+        i += 1
+    return ptr_add(name, start)
 
 
 def _func_type_tag(o) -> int:
@@ -2028,12 +2420,12 @@ def py_obj_getitem(o, k):
         if _key_is_slice(k) != 0:
             return _sequence_slice_key_getitem(o, k)
     if tag == PY_TYPE_LIST:
-        idx: int = py_obj_index_i64(k)
+        idx: int = py_sequence_index_i64(k, cstr("list indices must be integers or slices, not "), cstr(""))
         if py_err_occurred() != 0:
             return null()
         return py_list_get(o, idx)
     if tag == PY_TYPE_TUPLE:
-        idx: int = py_obj_index_i64(k)
+        idx: int = py_sequence_index_i64(k, cstr("tuple indices must be integers or slices, not "), cstr(""))
         if py_err_occurred() != 0:
             return null()
         return py_tuple_get(o, idx)
@@ -2086,7 +2478,7 @@ def py_obj_getitem_i64(o, idx: int):
 
 
 def _subscript_raise_missing(o, key) -> None:
-    # Mirror of py_obj_subscript_raise_missing in py_obj_ops_dispatch.c: turn
+    # Turn
     # the getitem primitives' silent NULL into the CPython exception.
     tag: int = _type_of(o)
     if tag == PY_TYPE_DICT:
@@ -2179,7 +2571,7 @@ def py_obj_setitem(o, k, v) -> int:
         _slice_key_release(bounds)
         return status
     if tag == PY_TYPE_LIST:
-        idx: int = py_obj_index_i64(k)
+        idx: int = py_sequence_index_i64(k, cstr("list indices must be integers or slices, not "), cstr(""))
         if py_err_occurred() != 0:
             return -1
         # User-visible store: out-of-range raises catchable IndexError
@@ -2244,13 +2636,36 @@ def py_obj_delitem(o, k) -> int:
         _slice_key_release(bounds)
         return deleted
     if tag == PY_TYPE_LIST:
-        idx: int = py_obj_index_i64(k)
+        idx: int = py_sequence_index_i64(k, cstr("list indices must be integers or slices, not "), cstr(""))
         if py_err_occurred() != 0:
+            return -1
+        # list_ass_item with no value: CPython's message, not pop()'s.
+        count: int = py_list_len(o)
+        if idx < 0:
+            idx = idx + count
+        if idx < 0 or idx >= count:
+            py_raise_owned(py_exc_new(5, cstr("list assignment index out of range")))  # IndexError
             return -1
         popped = py_list_pop(o, idx)
         if ptr_is_null(popped) == 0:
             py_decref(popped)
         return 0
+    if tag == PY_TYPE_BYTEARRAY:
+        position: int = py_sequence_index_i64(k, cstr("bytearray indices must be integers or slices, not "), cstr(""))
+        if py_err_occurred() != 0:
+            return -1
+        size: int = py_bytes_len(o)
+        if position < 0:
+            position = position + size
+        if position < 0 or position >= size:
+            py_raise_owned(py_exc_new(5, cstr("bytearray index out of range")))  # IndexError
+            return -1
+        low = py_int_from_i64(position)
+        high = py_int_from_i64(position + 1)
+        removed: int = py_bytearray_del_slice(o, low, high, null())
+        py_decref(low)
+        py_decref(high)
+        return removed
     if tag == PY_TYPE_DICT:
         return py_dict_del(o, k)
     if _is_instance_tag(tag) != 0:
@@ -2258,11 +2673,22 @@ def py_obj_delitem(o, k) -> int:
     return -1
 
 
+def _has_sequence_item(o) -> int:
+    """Whether ``o``'s type has CPython's sq_item: deleting an index from
+    one that cannot delete says ``doesn't``, as PySequence_DelItem does."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_assign_subscript")
 def py_obj_assign_subscript(o, key, value) -> int:
     status: int = py_obj_setitem(o, key, value)
     if status < 0 and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(3, cstr("object does not support item assignment")))
+        py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item assignment"))
     return status
 
 
@@ -2272,8 +2698,11 @@ def py_obj_delete_subscript(o, key) -> int:
     if status < 0 and py_err_occurred() == 0:
         if _type_of(o) == PY_TYPE_DICT:
             py_raise_owned(py_exc_new_with_value(4, key))
+        elif _has_sequence_item(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
+                                             or _type_of(key) == PY_TYPE_BOOL):
+            py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
         else:
-            py_raise_owned(py_exc_new(3, cstr("object does not support item deletion")))
+            py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item deletion"))
     return status
 
 
@@ -2395,6 +2824,152 @@ def _dispatch_call_method_with_args(method, self_obj, args, kwargs):
     )
 
 
+def _slice_class():
+    """The builtin slice class, borrowed: immortal, made once."""
+    slot = global_addr("pcc_slice_cls")
+    address: int = atomic_load_i64(slot, 0, "acquire")
+    if address != 0:
+        return int_to_ptr(address)
+    made = py_class_new_builtin(cstr("slice"), null(), 0, null(), 0)
+    if ptr_is_null(made) != 0:
+        return null()
+    # The first class published is every caller's; a builtin class is
+    # immortal, so a losing one needs no release.
+    address = atomic_cas_i64(slot, 0, 0, ptr_to_int(made), "acq_rel", "acquire")
+    if address == 0:
+        address = ptr_to_int(made)
+    return int_to_ptr(address)
+
+
+@c_abi_export("py_slice_type")
+def py_slice_type():
+    """The value of the name ``slice``: the class every slice is an instance
+    of, as a NEW reference."""
+    return _return_builtin_type(_slice_class())
+
+
+def _slice_call(args, kwargs):
+    """``slice(*args, **kwargs)`` through the class value: CPython's
+    slice_new takes one to three positional arguments and no keywords."""
+    if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
+        if py_dict_len(kwargs) != 0:
+            py_raise_owned(py_exc_new(3, cstr("slice() takes no keyword arguments")))
+            return null()
+    count: int = 0
+    if ptr_is_null(args) == 0:
+        count = py_tuple_len(args)
+    if count > 3:
+        return _builtin_arity_error(cstr("slice"), 3, count)
+    if count < 1:
+        py_raise_owned(py_exc_new(3, cstr("slice expected at least 1 argument, got 0")))
+        return null()
+    first = py_tuple_get(args, 0)
+    if count == 1:
+        made = py_slice_new(null(), first, null())
+        py_decref(first)
+        return made
+    second = py_tuple_get(args, 1)
+    third = null()
+    if count == 3:
+        third = py_tuple_get(args, 2)
+    made = py_slice_new(first, second, third)
+    py_decref(first)
+    py_decref(second)
+    if ptr_is_null(third) == 0:
+        py_decref(third)
+    return made
+
+
+def _no_dict_setattr_error(type_name, name) -> int:
+    """CPython's AttributeError for setting or deleting ``name`` on an
+    object whose type has no __dict__ for it."""
+    message = stack_alloc(200)
+    at: int = _cstr_append(message, 0, cstr("'"))
+    at = _cstr_append(message, at, type_name)
+    at = _cstr_append(message, at, cstr("' object has no attribute '"))
+    if strlen(name) < 64:
+        at = _cstr_append(message, at, name)
+    at = _cstr_append(message, at, cstr("' and no __dict__ for setting new attributes"))
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(6, message))
+    return -1
+
+
+def _builtin_attribute_store_error(o, name) -> int:
+    """CPython's AttributeError for storing or deleting ``name`` on a
+    builtin object with no __dict__: one of its type's methods is
+    read-only, a data attribute is not writable (a member descriptor's,
+    complex's and range's, is a "readonly attribute"), and any other name
+    has nowhere to go."""
+    type_name = _obj_type_name_cstr(o)
+    existing = py_obj_getattr(o, name)
+    if ptr_is_null(existing) != 0:
+        py_clear_exception()
+        return _no_dict_setattr_error(type_name, name)
+    callable_flag = py_builtin_callable(existing)
+    py_decref(existing)
+    if (_type_of(o) == PY_TYPE_COMPLEX or strcmp(type_name, cstr("range")) == 0) and ptr_eq(
+            callable_flag, global_load_ptr("py_True")) == 0:
+        py_decref(callable_flag)
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+        return -1
+    message = stack_alloc(200)
+    at: int = 0
+    if ptr_eq(callable_flag, global_load_ptr("py_True")) != 0:
+        at = _cstr_append(message, at, cstr("'"))
+        at = _cstr_append(message, at, type_name)
+        at = _cstr_append(message, at, cstr("' object attribute '"))
+        if strlen(name) < 64:
+            at = _cstr_append(message, at, name)
+        at = _cstr_append(message, at, cstr("' is read-only"))
+    else:
+        # bool's data attributes are int's descriptors, named after it.
+        if _type_of(o) == PY_TYPE_BOOL:
+            type_name = cstr("int")
+        at = _cstr_append(message, at, cstr("attribute '"))
+        if strlen(name) < 64:
+            at = _cstr_append(message, at, name)
+        at = _cstr_append(message, at, cstr("' of '"))
+        at = _cstr_append(message, at, type_name)
+        at = _cstr_append(message, at, cstr("' objects is not writable"))
+    py_decref(callable_flag)
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(6, message))
+    return -1
+
+
+def _slice_setattr_error(name) -> int:
+    """A slice's start, stop and step are read-only members and it has no
+    __dict__: CPython's AttributeError for setting or deleting ``name``."""
+    if (strcmp(name, cstr("start")) == 0 or strcmp(name, cstr("stop")) == 0
+            or strcmp(name, cstr("step")) == 0):
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+        return -1
+    return _no_dict_setattr_error(cstr("slice"), name)
+
+
+# py_iter's class slot of range (_RANGE_CLASS there).
+_RANGE_CLASS_KIND = 8
+
+
+def _builtin_instance_setattr_error(o, cls, name) -> int:
+    """Setting or deleting an attribute of a builtin type's instance that
+    has no __dict__ (a slice, a range or a lazy builtin iterator): its
+    AttributeError, or 1 when ``o`` is not such an instance."""
+    if ptr_eq(cls, global_load_ptr("pcc_slice_cls")) != 0:
+        return _slice_setattr_error(name)
+    kind: int = py_iter_adapter_class_kind(cls)
+    if kind == _RANGE_CLASS_KIND:
+        # range's start, stop and step are read-only, as slice's are.
+        if (strcmp(name, cstr("start")) == 0 or strcmp(name, cstr("stop")) == 0
+                or strcmp(name, cstr("step")) == 0):
+            py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+            return -1
+    if kind >= 0:
+        return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
+    return 1
+
+
 @c_abi_export("py_slice_new")
 def py_slice_new(start, stop, step):
     none = global_load_ptr("py_None")
@@ -2404,12 +2979,9 @@ def py_slice_new(start, stop, step):
         stop = none
     if ptr_is_null(step) != 0:
         step = none
-    cls = global_load_ptr("pcc_slice_cls")
+    cls = _slice_class()
     if ptr_is_null(cls) != 0:
-        cls = py_class_new_builtin(cstr("slice"), null(), 0, null(), 0)
-        if ptr_is_null(cls) != 0:
-            return null()
-        global_store_ptr("pcc_slice_cls", cls)
+        return null()
     inst = py_instance_new(cls)
     if ptr_is_null(inst) != 0:
         return null()
@@ -2432,6 +3004,27 @@ def py_obj_is_slice(o) -> int:
     # carry a per-class tag at or above PY_TYPE_USER_CLASS_START, so don't
     # pre-filter on PY_TYPE_INSTANCE alone).
     return py_isinstance(o, cls)
+
+
+def _set_kind_is(o, cls_tag: int) -> int:
+    """Whether the set object ``o`` is a frozenset (``cls_tag`` -6) or a
+    plain set (PY_TYPE_SET): the two share the set tag."""
+    frozen: int = py_set_is_frozen(o)
+    if cls_tag == -6:
+        return frozen
+    return 1 if frozen == 0 else 0
+
+
+def _set_mutator_name(name) -> int:
+    """1 for the set methods frozenset lacks."""
+    if (strcmp(name, cstr("add")) == 0 or strcmp(name, cstr("remove")) == 0
+            or strcmp(name, cstr("discard")) == 0 or strcmp(name, cstr("pop")) == 0
+            or strcmp(name, cstr("clear")) == 0 or strcmp(name, cstr("update")) == 0
+            or strcmp(name, cstr("intersection_update")) == 0
+            or strcmp(name, cstr("difference_update")) == 0
+            or strcmp(name, cstr("symmetric_difference_update")) == 0):
+        return 1
+    return 0
 
 
 def _builtin_type_class_for_tag(tag: int):
@@ -2502,20 +3095,9 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_bool", cls)
         return _return_builtin_type(cls)
-    if tag == PY_TYPE_INT:  # PY_TYPE_INT
-        cls = global_load_ptr("pcc_type_cls_int")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("int"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_int", cls)
-        return _return_builtin_type(cls)
-    if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT
-        cls = global_load_ptr("pcc_type_cls_float")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("float"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_float", cls)
-        return _return_builtin_type(cls)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT:
+        # Their namespaces carry the numeric members (py_number_members).
+        return py_number_type_new(tag)
     if tag == PY_TYPE_STR:  # PY_TYPE_STR
         return py_str_type_new()
     if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
@@ -2541,6 +3123,15 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_set", cls)
         return _return_builtin_type(cls)
+    if tag == -6:
+        # frozenset: a set object with PY_FLAG_SET_FROZEN, so it has no tag
+        # of its own; -6 names its class.
+        cls = global_load_ptr("pcc_type_cls_frozenset")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("frozenset"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_frozenset", cls)
+        return _return_builtin_type(cls)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
         cls = global_load_ptr("pcc_type_cls_type")
         if ptr_is_null(cls) != 0:
@@ -2555,20 +3146,9 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_complex", cls)
         return _return_builtin_type(cls)
-    if tag == PY_TYPE_BYTES:  # PY_TYPE_BYTES
-        cls = global_load_ptr("pcc_type_cls_bytes")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("bytes"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_bytes", cls)
-        return _return_builtin_type(cls)
-    if tag == PY_TYPE_BYTEARRAY:  # PY_TYPE_BYTEARRAY
-        cls = global_load_ptr("pcc_type_cls_bytearray")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("bytearray"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_bytearray", cls)
-        return _return_builtin_type(cls)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        # Their namespaces carry the text methods (py_bytes_members).
+        return py_bytes_type_new(tag)
     if tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
         cls = global_load_ptr("pcc_type_cls_memoryview")
         if ptr_is_null(cls) != 0:
@@ -2615,6 +3195,99 @@ def _builtin_type_class_for_tag(tag: int):
             atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_SLOTS_ONLY, "relaxed")
             global_store_ptr("pcc_type_cls_object", cls)
     return _return_builtin_type(cls)
+
+
+def _cstr_after_last_dot(text):
+    """The part of a C string after its last '.', or all of it."""
+    start: int = 0
+    index: int = 0
+    while load_i8(text, index) != 0:
+        if load_i8(text, index) == 46:  # '.'
+            start = index + 1
+        index += 1
+    return ptr_add(text, start)
+
+
+def _iter_kind(o) -> int:
+    """Which builtin iterator class an iterator (PY_TYPE_ITER) or generator
+    object is an instance of, for type() and its __name__: 0 list_iterator,
+    1 tuple_iterator, 2 str_ascii_iterator, 3 str_iterator, 4
+    bytes_iterator, 5 bytearray_iterator, 6 memory_iterator, 7
+    dict_keyiterator, 8 set_iterator, 9 callable_iterator, 10 iterator (the
+    sequence protocol), 11 generator."""
+    if _type_of(o) == PY_TYPE_GEN:
+        return 11
+    if load_i64(o, 24) < 0:  # iter(callable, sentinel)
+        return 9
+    flags: int = atomic_load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, "relaxed")
+    if (flags & PY_FLAG_ITER_DICT_KEYS) != 0:
+        return 7
+    if (flags & PY_FLAG_ITER_SET) != 0:
+        return 8
+    seq = pcc_gc_load_ptr(o, ptr_add(o, 16))
+    if ptr_is_null(seq) != 0 or is_tagged_int(seq) != 0:
+        # An exhausted sequence-protocol iterator lets go of its sequence.
+        return 10
+    seq_tag: int = load_i32(seq, 8)
+    if seq_tag == PY_TYPE_LIST:
+        return 0
+    if seq_tag == PY_TYPE_TUPLE:
+        return 1
+    if seq_tag == PY_TYPE_STR:
+        # CPython keeps a separate iterator class for an ASCII string.
+        if py_str_byte_len(seq) == py_str_len(seq):
+            return 2
+        return 3
+    if seq_tag == PY_TYPE_BYTES:
+        return 4
+    if seq_tag == PY_TYPE_BYTEARRAY:
+        return 5
+    if seq_tag == PY_TYPE_MEMORYVIEW:
+        return 6
+    return 10
+
+
+def _iter_kind_name(kind: int):
+    if kind == 0:
+        return cstr("list_iterator")
+    if kind == 1:
+        return cstr("tuple_iterator")
+    if kind == 2:
+        return cstr("str_ascii_iterator")
+    if kind == 3:
+        return cstr("str_iterator")
+    if kind == 4:
+        return cstr("bytes_iterator")
+    if kind == 5:
+        return cstr("bytearray_iterator")
+    if kind == 6:
+        return cstr("memory_iterator")
+    if kind == 7:
+        return cstr("dict_keyiterator")
+    if kind == 8:
+        return cstr("set_iterator")
+    if kind == 9:
+        return cstr("callable_iterator")
+    if kind == 11:
+        return cstr("generator")
+    return cstr("iterator")
+
+
+def _iter_type_class(o):
+    """``type(o)`` for an iterator or generator object, a new reference."""
+    kind: int = _iter_kind(o)
+    classes = global_addr("pcc_type_cls_iterators")
+    address: int = atomic_load_i64(classes, kind * 8, "acquire")
+    if address == 0:
+        made = py_class_new_builtin(_iter_kind_name(kind), null(), 0, null(), 0)
+        if ptr_is_null(made) != 0:
+            return null()
+        # The first class published is every caller's; a builtin class is
+        # immortal, so a losing one needs no release.
+        address = atomic_cas_i64(classes, kind * 8, 0, ptr_to_int(made), "acq_rel", "acquire")
+        if address == 0:
+            address = ptr_to_int(made)
+    return _return_builtin_type(int_to_ptr(address))
 
 
 def _file_type_class(o):
@@ -2687,8 +3360,29 @@ def py_type_builtin(o):
             return cls
     if tag == PY_TYPE_FILE:
         return _file_type_class(o)
+    if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        return _iter_type_class(o)
+    if tag == PY_TYPE_CLASS:
+        # A class made by a metaclass is an instance of it.
+        metaclass = py_class_metaclass(o)
+        if ptr_is_null(metaclass) == 0:
+            return metaclass
     if tag == PY_TYPE_FUNC:
         return _builtin_type_class_for_tag(_func_type_tag(o))
+    if (tag == PY_TYPE_NONE and ptr_eq(o, global_load_ptr("py_None")) == 0
+            and pcc_capi_is_type_object_value(o) != 0):
+        # A C extension type object: its metatype, or type itself. A pcc
+        # metaclass's type object stands for the metaclass.
+        meta = pcc_capi_type(o)
+        if ptr_is_null(meta) == 0 and ptr_eq(meta, global_addr("PyType_Type")) == 0:
+            meta_class = pcc_capi_type_to_class(meta)
+            if ptr_is_null(meta_class) == 0:
+                return meta_class
+            py_incref(meta)
+            return meta
+        return _builtin_type_class_for_tag(PY_TYPE_CLASS)
+    if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
+        return _builtin_type_class_for_tag(-6)
     return _builtin_type_class_for_tag(tag)
 
 
@@ -2731,6 +3425,8 @@ def py_builtin_type_class_tag(value) -> int:
         return PY_TYPE_TUPLE
     if ptr_eq(value, global_load_ptr("pcc_type_cls_set")) != 0:
         return PY_TYPE_SET
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_frozenset")) != 0:
+        return -6
     if ptr_eq(value, global_load_ptr("pcc_type_cls_type")) != 0:
         return PY_TYPE_CLASS
     if ptr_eq(value, global_load_ptr("pcc_type_cls_complex")) != 0:
@@ -2784,6 +3480,22 @@ def _raise_attribute_error(o, name):
     attr = name
     if ptr_is_null(attr) != 0:
         attr = cstr("?")
+    if ptr_is_null(o) == 0 and is_tagged_int(o) == 0 and load_i32(o, 8) == PY_TYPE_CLASS:
+        # type_getattro's wording names the class itself, by its tp_name:
+        # "type object 'C' has no attribute 'x'".
+        class_name = load_ptr(o, PYCLASSOBJECT_NAME_OFFSET)
+        if ptr_is_null(class_name) == 0:
+            class_buf = malloc(strlen(class_name) + strlen(attr) + 48)
+            if ptr_is_null(class_buf) == 0:
+                class_pos: int = _cstr_append(class_buf, 0, cstr("type object '"))
+                class_pos = _cstr_append(class_buf, class_pos, class_name)
+                class_pos = _cstr_append(class_buf, class_pos, cstr("' has no attribute '"))
+                class_pos = _cstr_append(class_buf, class_pos, attr)
+                class_pos = _cstr_append(class_buf, class_pos, cstr("'"))
+                store_i8(class_buf, class_pos, 0)
+                py_raise_owned(py_exc_new(6, class_buf))  # PY_EXC_ATTRIBUTEERROR
+                free(class_buf)
+                return null()
     type_name = cstr("object")
     if ptr_is_null(o) == 0:
         if is_tagged_int(o) != 0:
@@ -2812,6 +3524,9 @@ def _raise_attribute_error(o, name):
                     if ptr_is_null(cls_name) == 0:
                         type_name = cls_name
                         resolved = 1
+            elif tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
+                type_name = cstr("frozenset")
+                resolved = 1
             if resolved == 0:
                 candidate = _type_name_cstr_for_tag(tag)
                 if ptr_is_null(candidate) == 0:
@@ -2831,6 +3546,50 @@ def _raise_attribute_error(o, name):
     py_raise_owned(py_exc_new(6, buf))  # PY_EXC_ATTRIBUTEERROR
     free(buf)
     return null()
+
+
+@c_abi_export("py_hash_key_error")
+def py_hash_key_error(key, dict_key: int) -> None:
+    """Name the container in a failed key hash, as CPython 3.15 does.
+
+    set_unhashable_type and dict_unhashable_type replace a pending exact
+    TypeError with "cannot use '<type>' as a set element (<error>)", or
+    "as a dict key"; any other exception, a TypeError subclass included,
+    passes through unchanged. Call it right after the hash failed.
+    """
+    if py_err_occurred() == 0:
+        return
+    error = py_current_exception()
+    if py_exc_is_exactly(error, py_exc_builtin_class(3)) == 0:  # TypeError
+        return
+    type_name = _obj_type_name_cstr(key)
+    py_incref(error)
+    py_clear_exception()
+    text = py_obj_str(error)
+    if ptr_is_null(text) != 0:
+        # str() of a builtin TypeError failed (out of memory): keep that
+        # failure, which is already pending.
+        py_decref(error)
+        return
+    detail = py_str_utf8(text)
+    where = cstr("' as a set element (")
+    if dict_key != 0:
+        where = cstr("' as a dict key (")
+    buf = malloc(strlen(type_name) + strlen(detail) + strlen(where) + 16)
+    if ptr_is_null(buf) != 0:
+        py_decref(text)
+        py_raise_owned(error)
+        return
+    pos: int = _cstr_append(buf, 0, cstr("cannot use '"))
+    pos = _cstr_append(buf, pos, type_name)
+    pos = _cstr_append(buf, pos, where)
+    pos = _cstr_append(buf, pos, detail)
+    pos = _cstr_append(buf, pos, cstr(")"))
+    store_i8(buf, pos, 0)
+    py_decref(text)
+    py_decref(error)
+    py_raise_owned(py_exc_new(3, buf))  # TypeError
+    free(buf)
 
 
 def _raise_attribute_status(o, name) -> int:
@@ -2951,28 +3710,20 @@ def _py_lock_method_bound(o, which: int):
     # typed lock, the sibling of the `__enter__`/`__exit__` case below:
     # `freeze()` walks `self._locks` and calls `acquire()` on each element,
     # which the static lowering cannot type.
-    # Every allocation below may run a moving collection: the receiver, the
-    # captures and the method stay pinned until the method owns them, the
-    # protocol of _py_sync_method_bound. An unpinned fresh captures tuple
-    # moved under py_func_new_bound left the method holding its old address.
-    prior: int = _py_sync_pin(o)
+    # Every allocation below may run a collection; the one collector never
+    # moves the receiver, the captures or the method meanwhile.
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     if which == 0:
         wrapped = _py_sync_signature_captures(
             captures, 2, cstr("blocking"), 8, global_load_ptr("py_True"),
             cstr("timeout"), 7, py_int_from_i64(-1),
         )
-        pcc_gc_pin(wrapped)
-        pcc_gc_unpin(captures)
         py_decref(captures)
         captures = wrapped
         if ptr_is_null(captures):
-            _py_sync_unpin(o, prior)
             return null()
     if which == 2:
         fn = py_func_new_bound(_py_lock_locked_entry, captures, cstr("locked"), o)
@@ -2980,11 +3731,7 @@ def _py_lock_method_bound(o, which: int):
         fn = py_func_new_bound(_py_lock_release_entry, captures, cstr("release"), o)
     else:
         fn = py_func_new_bound(_py_lock_acquire_entry, captures, cstr("acquire"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
 
 
@@ -3092,27 +3839,11 @@ def _py_sync_captured(captures):
     return py_tuple_get(captures, 0)
 
 
-def _py_sync_pin(o) -> int:
-    prior: int = 64
-    if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
-        prior = load_i32(o, 12) & 64
-        if prior == 0:
-            pcc_gc_pin(o)
-    return prior
-
-
-def _py_sync_unpin(o, prior: int) -> None:
-    if prior == 0:
-        pcc_gc_unpin(o)
-
-
 def _py_sync_call_captured(captures, op: int):
     o = _py_sync_captured(captures)
     if ptr_is_null(o):
         return null()
-    prior: int = _py_sync_pin(o)
     result = _py_sync_invoke(o, op)
-    _py_sync_unpin(o, prior)
     # tuple_get owns its result; __enter__ transfers that reference, other
     # methods consume it. Do not leak a receiver for every dynamic call.
     if ptr_eq(result, o) == 0:
@@ -3180,16 +3911,12 @@ def _py_sync_wait_entry(captures, args):
     o = _py_sync_captured(captures)
     if ptr_is_null(o):
         return null()
-    prior: int = _py_sync_pin(o)
     timeout = py_tuple_get(args, 0)
-    timeout_prior: int = _py_sync_pin(timeout)
     if load_i32(o, 8) == PY_TYPE_THREAD_CONDITION:
         result = _py_sync_rc_bool(py_threading_condition_wait_timeout(o, timeout))
     else:
         result = _py_sync_rc_bool(py_threading_event_wait_args(o, timeout))
-    _py_sync_unpin(timeout, timeout_prior)
     py_decref(timeout)
-    _py_sync_unpin(o, prior)
     py_decref(o)
     return result
 
@@ -3206,12 +3933,10 @@ def _py_sync_signature_parameter(names, kinds, has_defaults, defaults, index: in
     formal = py_str_new(name, name_len)
     if ptr_is_null(formal):
         return 0
-    pcc_gc_pin(formal)
     py_tuple_set_item(names, index, formal)
     py_tuple_set_item(kinds, index, py_int_from_i64(0))
     py_tuple_set_item(has_defaults, index, global_load_ptr("py_True"))
     py_tuple_set_item(defaults, index, default)
-    pcc_gc_unpin(formal)
     py_decref(formal)
     return 1
 
@@ -3225,13 +3950,9 @@ def _py_sync_signature_captures(captures, count: int, first, first_len: int, fir
     threading-only kwargs transport. NULL on allocation failure.
     """
     names = py_tuple_new(count)
-    pcc_gc_pin(names)
     kinds = py_tuple_new(count)
-    pcc_gc_pin(kinds)
     has_defaults = py_tuple_new(count)
-    pcc_gc_pin(has_defaults)
     defaults = py_tuple_new(count)
-    pcc_gc_pin(defaults)
     signature = null()
     wrapper = null()
     if ptr_is_null(names) == 0 and ptr_is_null(kinds) == 0 and ptr_is_null(has_defaults) == 0 and ptr_is_null(defaults) == 0:
@@ -3244,10 +3965,8 @@ def _py_sync_signature_captures(captures, count: int, first, first_len: int, fir
             )
         if complete != 0:
             signature = py_tuple_new(5)
-            pcc_gc_pin(signature)
             if ptr_is_null(signature) == 0:
                 magic = py_str_new(cstr("__pcc_func_signature_v1__"), 25)
-                pcc_gc_pin(magic)
                 if ptr_is_null(magic) == 0:
                     py_tuple_set_item(signature, 0, magic)
                     py_tuple_set_item(signature, 1, names)
@@ -3255,23 +3974,15 @@ def _py_sync_signature_captures(captures, count: int, first, first_len: int, fir
                     py_tuple_set_item(signature, 3, has_defaults)
                     py_tuple_set_item(signature, 4, defaults)
                     wrapper = py_tuple_new(2)
-                    pcc_gc_pin(wrapper)
                     if ptr_is_null(wrapper) == 0:
                         py_tuple_set_item(wrapper, 0, captures)
                         py_tuple_set_item(wrapper, 1, signature)
-                pcc_gc_unpin(magic)
                 py_decref(magic)
-    pcc_gc_unpin(signature)
     py_decref(signature)
-    pcc_gc_unpin(defaults)
     py_decref(defaults)
-    pcc_gc_unpin(has_defaults)
     py_decref(has_defaults)
-    pcc_gc_unpin(kinds)
     py_decref(kinds)
-    pcc_gc_unpin(names)
     py_decref(names)
-    pcc_gc_unpin(wrapper)
     return wrapper
 
 
@@ -3315,12 +4026,9 @@ def _py_sync_method_bound(o, tag: int, name):
     op: int = _py_sync_method_op(tag, name)
     if op < 0:
         return null()
-    prior: int = _py_sync_pin(o)
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     # Methods with arguments bind them through a native signature, as
     # CPython's positional-or-keyword parameters with their defaults.
@@ -3344,12 +4052,9 @@ def _py_sync_method_bound(o, tag: int, name):
         )
         wrap = 1
     if wrap != 0:
-        pcc_gc_pin(wrapped)
-        pcc_gc_unpin(captures)
         py_decref(captures)
         captures = wrapped
         if ptr_is_null(captures):
-            _py_sync_unpin(o, prior)
             return null()
     # Each entry is named directly in the extern call: that is what lowers a
     # function to its code address (as a pcc argument it becomes an object).
@@ -3377,11 +4082,7 @@ def _py_sync_method_bound(o, tag: int, name):
         fn = py_func_new_bound(_py_sync_notify_all_entry, captures, cstr("notify_all"), o)
     else:
         fn = py_func_new_bound(_py_sync_notify_entry, captures, cstr("notify"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
 
 
@@ -3392,23 +4093,15 @@ def _py_lock_context_bound(o, want_exit: int):
     # (`self._locks[shard]`) reaches the generic attribute path -- which had
     # no `__enter__`, so a self-hosted parallel link died with
     # "'object' object has no attribute '__enter__'".
-    # Pinned across the allocations exactly as in _py_lock_method_bound.
-    prior: int = _py_sync_pin(o)
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     if want_exit != 0:
         fn = py_func_new_bound(_py_lock_exit_entry, captures, cstr("__exit__"), o)
     else:
         fn = py_func_new_bound(_py_lock_enter_entry, captures, cstr("__enter__"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
 
 
@@ -3435,9 +4128,6 @@ def _bound_list_adopt(slots, tokens, index: int) -> int:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(7, cstr("bound list method owner lease failed")))
         return -1
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("bound list method allocation failed")))
@@ -3494,20 +4184,13 @@ def _bound_list_finish(borrowed, slots, tokens, status: int):
         _bound_list_clear(slots, tokens, _BOUND_LIST_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
     token: int = load_i64(tokens, _BOUND_LIST_RESULT * C_POINTER_SIZE)
     if token >= 0 and pcc_gc_foreign_lease_release(result, token) != 0:
         pcc_platform_abort()
         return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
 def _py_list_append_bound_entry(captures, args):
@@ -3635,62 +4318,53 @@ def _py_dict_pop_bound_entry(captures, args):
 
 
 def _py_set_pop_bound_entry(captures, args):
-    s = py_tuple_get(captures, 0)
-    if ptr_is_null(s) != 0:
-        return null()
-    nargs: int = 0
-    if ptr_is_null(args) == 0:
-        if is_tagged_int(args) == 0:
-            if load_i32(args, 8) == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
-                nargs = py_tuple_len(args)
-    if nargs > 0:
-        py_decref(s)
-        exc = py_exc_new(3, cstr("set.pop expected no arguments"))
-        py_raise_owned(exc)
-        return null()
-    out = py_set_pop(s)
-    py_decref(s)
-    return out
+    # Each NEW owner is published before retiring the previous one. In
+    # particular receiver cleanup may finalize a key or trigger moving GC.
+    borrowed = stack_alloc(_BOUND_LIST_INPUT_COUNT * C_POINTER_SIZE)
+    store_ptr(borrowed, _BOUND_LIST_INPUT0 * C_POINTER_SIZE, captures)
+    store_ptr(borrowed, _BOUND_LIST_INPUT1 * C_POINTER_SIZE, args)
+    slots = stack_alloc(_BOUND_LIST_SLOT_COUNT * C_POINTER_SIZE)
+    tokens = stack_alloc(_BOUND_LIST_SLOT_COUNT * C_POINTER_SIZE)
+    status: int = _bound_list_begin(borrowed, slots, tokens)
+    if status == 0:
+        actual = load_ptr(slots, _BOUND_LIST_INPUT1 * C_POINTER_SIZE)
+        if ptr_is_null(actual) == 0 and is_tagged_int(actual) == 0 and load_i32(actual, 8) == PY_TYPE_TUPLE:
+            if py_tuple_len(actual) != 0:
+                py_raise_owned(py_exc_new(3, cstr("set.pop expected no arguments")))
+                status = -1
+    if status == 0:
+        store_ptr(slots, _BOUND_LIST_VALUE * C_POINTER_SIZE,
+                  py_tuple_get(load_ptr(slots, _BOUND_LIST_INPUT0 * C_POINTER_SIZE), 0))
+        status = _bound_list_adopt(slots, tokens, _BOUND_LIST_VALUE)
+    if status == 0:
+        store_ptr(slots, _BOUND_LIST_RESULT * C_POINTER_SIZE,
+                  py_set_pop(load_ptr(slots, _BOUND_LIST_VALUE * C_POINTER_SIZE)))
+        status = _bound_list_adopt(slots, tokens, _BOUND_LIST_RESULT)
+    return _bound_list_finish(borrowed, slots, tokens, status)
 
 
 def _py_list_pop_bound(o):
-    # Pinned across both allocations as in _py_lock_method_bound.
-    prior: int = _py_sync_pin(o)
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     fn = py_func_new_bound(_py_list_pop_bound_entry, captures, cstr("pop"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
 
 
 def _py_dict_pop_bound(o):
-    # Pinned across both allocations as in _py_lock_method_bound.
-    prior: int = _py_sync_pin(o)
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     fn = py_func_new_bound(_py_dict_pop_bound_entry, captures, cstr("pop"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
 
 
-# Generic dict/list methods and exact bytes/bytearray.find bind here when the compiler could not
-# type the receiver (d.get, d.items, l.extend, getattr(d, "keys"), ...), as
+# Generic dict/list/set methods and exact bytes/bytearray.find bind here when the compiler could not
+# type the receiver (d.get, d.items, l.extend, s.remove, getattr(d, "keys"), ...), as
 # CPython's method descriptors do. A call roots its receiver and arguments
 # in one frame and runs the runtime entry the typed lowering uses.
 _BOUND_METHOD_INPUT0 = 0
@@ -3716,9 +4390,6 @@ def _bound_method_adopt(slots, tokens, index: int) -> int:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(7, cstr("bound method owner lease failed")))
         return -1
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(load_ptr(slot, 0)) != 0:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("bound method allocation failed")))
@@ -3777,23 +4448,17 @@ def _bound_method_finish(borrowed, slots, tokens, status: int):
         _bound_method_clear(slots, tokens, _BOUND_METHOD_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
     token: int = load_i64(tokens, _BOUND_METHOD_RESULT * C_POINTER_SIZE)
     if token >= 0 and pcc_gc_foreign_lease_release(result, token) != 0:
         pcc_platform_abort()
         return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
 
 
-# Operations: dict 1..11, list 21..28, bytes/bytearray find 31.
+# Operations: dict 1..11, list 21..28, bytes/bytearray find 31, bytearray pop 32, set 41..49
+# and the set algebra 50..57 (50 + py_set_call_method_slots's method code).
 def _bound_method_operation(tag: int, name) -> int:
     if tag == PY_TYPE_DICT:
         if strcmp(name, cstr("get")) == 0:
@@ -3838,6 +4503,43 @@ def _bound_method_operation(tag: int, name) -> int:
     elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         if strcmp(name, cstr("find")) == 0:
             return 31
+        if tag == PY_TYPE_BYTEARRAY and strcmp(name, cstr("pop")) == 0:
+            return 32
+    elif tag == PY_TYPE_SET:
+        if strcmp(name, cstr("add")) == 0:
+            return 41
+        if strcmp(name, cstr("remove")) == 0:
+            return 42
+        if strcmp(name, cstr("discard")) == 0:
+            return 43
+        if strcmp(name, cstr("clear")) == 0:
+            return 44
+        if strcmp(name, cstr("copy")) == 0:
+            return 45
+        if strcmp(name, cstr("issubset")) == 0:
+            return 46
+        if strcmp(name, cstr("issuperset")) == 0:
+            return 47
+        if strcmp(name, cstr("isdisjoint")) == 0:
+            return 48
+        if strcmp(name, cstr("__contains__")) == 0:
+            return 49
+        if strcmp(name, cstr("union")) == 0:
+            return 50
+        if strcmp(name, cstr("intersection")) == 0:
+            return 51
+        if strcmp(name, cstr("difference")) == 0:
+            return 52
+        if strcmp(name, cstr("update")) == 0:
+            return 53
+        if strcmp(name, cstr("intersection_update")) == 0:
+            return 54
+        if strcmp(name, cstr("difference_update")) == 0:
+            return 55
+        if strcmp(name, cstr("symmetric_difference")) == 0:
+            return 56
+        if strcmp(name, cstr("symmetric_difference_update")) == 0:
+            return 57
     return 0
 
 
@@ -3876,6 +4578,42 @@ def _bound_method_name(operation: int):
         return cstr("count")
     if operation == 31:
         return cstr("find")
+    if operation == 32:
+        return cstr("pop")
+    if operation == 41:
+        return cstr("add")
+    if operation == 42:
+        return cstr("remove")
+    if operation == 43:
+        return cstr("discard")
+    if operation == 44:
+        return cstr("clear")
+    if operation == 45:
+        return cstr("copy")
+    if operation == 46:
+        return cstr("issubset")
+    if operation == 47:
+        return cstr("issuperset")
+    if operation == 48:
+        return cstr("isdisjoint")
+    if operation == 49:
+        return cstr("__contains__")
+    if operation == 50:
+        return cstr("union")
+    if operation == 51:
+        return cstr("intersection")
+    if operation == 52:
+        return cstr("difference")
+    if operation == 53:
+        return cstr("update")
+    if operation == 54:
+        return cstr("intersection_update")
+    if operation == 55:
+        return cstr("difference_update")
+    if operation == 56:
+        return cstr("symmetric_difference")
+    if operation == 57:
+        return cstr("symmetric_difference_update")
     return cstr("reverse")
 
 
@@ -3885,7 +4623,7 @@ def _bound_method_arity(operation: int) -> int:
     # 2 "expected at least/at most", 3 "expected N arguments".
     if operation == 1 or operation == 5:
         return 212
-    if operation == 7:
+    if operation == 7 or operation == 32:
         return 201
     if operation == 10 or operation == 11 or operation == 21 or operation == 23 or operation == 25:
         return 111
@@ -3893,6 +4631,12 @@ def _bound_method_arity(operation: int) -> int:
         return 322
     if operation == 24 or operation == 31:
         return 213
+    if operation == 41 or operation == 42 or operation == 43 or (
+            operation >= 46 and operation <= 49):
+        return 111
+    if operation >= 50:
+        # The set algebra binds its own variadic arguments.
+        return -1
     return 0
 
 
@@ -3929,7 +4673,12 @@ def _bound_method_arity_error(operation: int, kind: int, minimum: int,
     message = stack_alloc(160)
     at: int = 0
     if kind == 0 or kind == 1:
-        at = _cstr_append(message, at, cstr("dict.") if operation < 20 else cstr("list."))
+        if operation < 20:
+            at = _cstr_append(message, at, cstr("dict."))
+        elif operation < 40:
+            at = _cstr_append(message, at, cstr("list."))
+        else:
+            at = _cstr_append(message, at, cstr("set."))
         at = _cstr_append(message, at, _bound_method_name(operation))
         if kind == 0:
             at = _cstr_append(message, at, cstr("() takes no arguments ("))
@@ -3969,6 +4718,8 @@ def _bound_method_body(slots, tokens) -> int:
         if load_i32(args, 8) == PY_TYPE_TUPLE:
             nargs = py_tuple_len(args)
     arity: int = _bound_method_arity(operation)
+    if arity < 0:
+        return _bound_method_set_algebra(slots, tokens, captures, args, operation - 50)
     kind: int = unsigned_div_i64(arity, 100)
     minimum: int = unsigned_div_i64(arity, 10) - kind * 10
     maximum: int = arity - unsigned_div_i64(arity, 10) * 10
@@ -4087,17 +4838,75 @@ def _bound_method_body(slots, tokens) -> int:
     elif operation == 28:
         py_list_clear(receiver)
         returns_none = 1
+    elif operation == 32:
+        # Only omission means "last". An explicit argument must implement
+        # __index__ and fit Py_ssize_t before the existing shrink kernel runs.
+        if nargs != 0:
+            normalized = ptr_add(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE)
+            if py_obj_index_slots(ptr_add(slots, _BOUND_METHOD_ARG0 * C_POINTER_SIZE),
+                                  normalized) != 0:
+                return -1
+            if _bound_method_adopt(slots, tokens, _BOUND_METHOD_ARG1) != 0:
+                return -1
+            overflow = stack_alloc(4)
+            py_int_to_i64(load_ptr(normalized, 0), overflow)
+            if load_i32(overflow, 0) != 0:
+                py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
+                return -1
+        result = py_bytearray_pop(load_ptr(slots, _BOUND_METHOD_RECEIVER * C_POINTER_SIZE),
+                                  load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE))
+    elif operation == 41:
+        py_set_add(receiver, argument)
+        returns_none = 1
+    elif operation == 42 or operation == 43:
+        removed: int = py_set_remove(receiver, argument)
+        if py_err_occurred() != 0:
+            return -1
+        if removed < 0 and operation == 42:
+            # KeyError carries the missing key, as CPython's set_remove.
+            py_raise_owned(py_exc_new_with_value(
+                4, load_ptr(slots, _BOUND_METHOD_ARG0 * C_POINTER_SIZE)))
+            return -1
+        returns_none = 1
+    elif operation == 44:
+        py_set_clear(receiver)
+        if py_err_occurred() != 0:
+            return -1
+        returns_none = 1
+    elif operation == 45:
+        if py_set_is_frozen(receiver) != 0:
+            # frozenset.copy() is the frozenset itself.
+            py_incref(receiver)
+            result = receiver
+        else:
+            result = py_set_from_iterable(receiver)
+    elif operation == 46 or operation == 47 or operation == 48:
+        contained: int = 0
+        if operation == 46:
+            contained = py_set_issubset(receiver, argument)
+        elif operation == 47:
+            contained = py_set_issuperset(receiver, argument)
+        else:
+            contained = py_set_isdisjoint(receiver, argument)
+        if py_err_occurred() != 0:
+            return -1
+        result = py_bool_from_bit(1 if contained != 0 else 0)
+    elif operation == 49:
+        member: int = py_set_contains(receiver, argument)
+        if py_err_occurred() != 0:
+            return -1
+        result = py_bool_from_bit(1 if member != 0 else 0)
     elif operation == 31:
         # Binary find binds both slice bounds before validating its needle.
         # Each conversion can call user code; reload only from leased roots.
         start: int = 0
         stop: int = 9223372036854775807
         if nargs >= 2:
-            start = py_slice_index_i64(load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE), 0)
+            start = py_method_bound_i64(load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE), 0)
             if py_err_occurred() != 0:
                 return -1
         if nargs >= 3:
-            stop = py_slice_index_i64(load_ptr(slots, _BOUND_METHOD_ARG2 * C_POINTER_SIZE), stop)
+            stop = py_method_bound_i64(load_ptr(slots, _BOUND_METHOD_ARG2 * C_POINTER_SIZE), stop)
             if py_err_occurred() != 0:
                 return -1
         indexed: int = py_obj_has_index(load_ptr(slots, _BOUND_METHOD_ARG0 * C_POINTER_SIZE))
@@ -4132,6 +4941,32 @@ def _bound_method_body(slots, tokens) -> int:
     return _bound_method_adopt(slots, tokens, _BOUND_METHOD_RESULT)
 
 
+def _bound_method_set_algebra(slots, tokens, captures, args, method: int) -> int:
+    """union/intersection/difference/update families from a bound method.
+
+    py_set_call_method_slots binds the variadic positional iterables exactly
+    as the typed lowering does, from rooted slots; this frame owns them.
+    """
+    store_ptr(slots, _BOUND_METHOD_RECEIVER * C_POINTER_SIZE, py_tuple_get(captures, 0))
+    if _bound_method_adopt(slots, tokens, _BOUND_METHOD_RECEIVER) != 0:
+        return -1
+    args_index: int = _BOUND_METHOD_INPUT1
+    if ptr_is_null(args) != 0 or is_tagged_int(args) != 0 or load_i32(args, 8) != PY_TYPE_TUPLE:
+        store_ptr(slots, _BOUND_METHOD_ARG0 * C_POINTER_SIZE, py_tuple_new(0))
+        if _bound_method_adopt(slots, tokens, _BOUND_METHOD_ARG0) != 0:
+            return -1
+        args_index = _BOUND_METHOD_ARG0
+    # ARG1 stays empty: a bound method call carries no keyword arguments.
+    if py_set_call_method_slots(
+            ptr_add(slots, _BOUND_METHOD_RECEIVER * C_POINTER_SIZE), method,
+            ptr_add(slots, args_index * C_POINTER_SIZE),
+            ptr_add(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE),
+            ptr_add(slots, _BOUND_METHOD_RESULT * C_POINTER_SIZE)) != 0:
+        return -1
+    return _bound_method_adopt(slots, tokens, _BOUND_METHOD_RESULT)
+
+
+@c_abi_export("pcc_container_bound_method_entry")
 def _py_bound_method_entry(captures, args):
     borrowed = stack_alloc(_BOUND_METHOD_INPUT_COUNT * C_POINTER_SIZE)
     store_ptr(borrowed, _BOUND_METHOD_INPUT0 * C_POINTER_SIZE, captures)
@@ -4142,6 +4977,40 @@ def _py_bound_method_entry(captures, args):
     if status == 0:
         status = _bound_method_body(slots, tokens)
     return _bound_method_finish(borrowed, slots, tokens, status)
+
+
+@c_abi_export("py_bound_dict_update_keywords")
+def py_bound_dict_update_keywords(fn, args, kwargs):
+    """`d.update(other, **kwargs)` through a bound `dict.update`, the one
+    container method a bound wrapper serves that takes keyword arguments.
+
+    The positional argument is applied first, then the keywords, as
+    dict.update does (Library Reference, Mapping Types). Returns a new
+    reference to None, or NULL with an exception; NULL without an exception
+    when `fn` is not a bound `dict.update`, whose caller rejects keywords.
+    The caller keeps `fn`, which holds the captures, and `kwargs` rooted.
+    """
+    if ptr_eq(load_ptr(fn, 56), function_addr("pcc_container_bound_method_entry")) == 0:
+        return null()
+    captures = load_ptr(fn, 64)
+    if ptr_is_null(captures) != 0:
+        return null()
+    # The operation is a small int held by the captures tuple (see
+    # _bound_method_body); 7 is dict.update.
+    operation: int = py_int_value_i64(
+        load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE))
+    if operation != 7:
+        return null()
+    result = _py_bound_method_entry(captures, args)
+    if ptr_is_null(result) != 0:
+        return null()
+    receiver = py_tuple_get(captures, 0)
+    py_dict_update(receiver, kwargs)
+    py_decref(receiver)
+    if py_err_occurred() != 0:
+        py_decref(result)
+        return null()
+    return result
 
 
 def _py_bound_method(o, operation: int):
@@ -4170,22 +5039,207 @@ def _py_bound_method(o, operation: int):
     return _bound_method_finish(borrowed, slots, tokens, status)
 
 
+def _unbound_type_name(tag: int):
+    if tag == PY_TYPE_LIST:
+        return cstr("list")
+    if tag == PY_TYPE_SET:
+        return cstr("set")
+    if tag == -6:
+        return cstr("frozenset")
+    if tag == PY_TYPE_BYTEARRAY:
+        return cstr("bytearray")
+    return cstr("bytes")
+
+
+def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
+    """CPython's method-descriptor TypeErrors: no receiver, or a receiver of
+    another type ("descriptor 'intersection' for 'set' objects doesn't apply
+    to a 'list' object")."""
+    type_name = _unbound_type_name(tag)
+    method_name = _bound_method_name(operation)
+    other = cstr("")
+    if ptr_is_null(receiver) == 0:
+        other = _obj_type_name_cstr(receiver)
+    buf = malloc(strlen(type_name) + strlen(method_name) + strlen(other) + 80)
+    if ptr_is_null(buf) != 0:
+        py_raise_owned(py_exc_new(3, cstr("unbound method called with a wrong receiver")))
+        return
+    pos: int = 0
+    if ptr_is_null(receiver) != 0:
+        pos = _cstr_append(buf, pos, cstr("unbound method "))
+        pos = _cstr_append(buf, pos, type_name)
+        pos = _cstr_append(buf, pos, cstr("."))
+        pos = _cstr_append(buf, pos, method_name)
+        pos = _cstr_append(buf, pos, cstr("() needs an argument"))
+    else:
+        pos = _cstr_append(buf, pos, cstr("descriptor '"))
+        pos = _cstr_append(buf, pos, method_name)
+        pos = _cstr_append(buf, pos, cstr("' for '"))
+        pos = _cstr_append(buf, pos, type_name)
+        pos = _cstr_append(buf, pos, cstr("' objects doesn't apply to a '"))
+        pos = _cstr_append(buf, pos, other)
+        pos = _cstr_append(buf, pos, cstr("' object"))
+    store_i8(buf, pos, 0)
+    py_raise_owned(py_exc_new(3, buf))
+    free(buf)
+
+
+def _py_unbound_method_entry(captures, args):
+    # ``set.intersection(a, *rest)``: the builtin type's method descriptor.
+    # The first argument must be an instance of exactly that builtin type;
+    # its bound method is then called with the remaining arguments.
+    tag: int = py_int_value_i64(py_tuple_get(captures, 0))
+    operation: int = py_int_value_i64(py_tuple_get(captures, 1))
+    count: int = py_tuple_len(args)
+    if count <= 0:
+        _raise_unbound_method_error(tag, operation, null())
+        return null()
+    receiver = py_tuple_get(args, 0)
+    if ptr_is_null(receiver) != 0:
+        return null()
+    receiver_tag: int = -1
+    if is_tagged_int(receiver) == 0:
+        receiver_tag = load_i32(receiver, 8)  # the header type tag
+        if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
+            receiver_tag = -6  # frozenset's descriptors take only frozensets
+    if receiver_tag != tag:
+        _raise_unbound_method_error(tag, operation, receiver)
+        py_decref(receiver)
+        return null()
+    bound = _py_bound_method(receiver, operation)
+    py_decref(receiver)
+    if ptr_is_null(bound) != 0:
+        return null()
+    rest = py_tuple_new(count - 1)
+    if ptr_is_null(rest) != 0:
+        py_decref(bound)
+        return null()
+    index: int = 1
+    while index < count:
+        item = py_tuple_get(args, index)
+        py_tuple_set_item(rest, index - 1, item)
+        py_decref(item)
+        index = index + 1
+    result = py_obj_call(bound, rest, null())
+    py_decref(rest)
+    py_decref(bound)
+    return result
+
+
+def _builtin_type_unbound_method(cls, name):
+    """A builtin container type's method is its unbound descriptor
+    (``set.intersection``), for the methods its instances bind; NULL
+    without an error otherwise."""
+    # dict serves its methods from its own native namespace (py_class_getattr).
+    builtin_tag: int = py_builtin_type_class_tag(cls)
+    descriptor_tag: int = builtin_tag
+    if builtin_tag == -6:
+        # frozenset's methods are set's read-only ones; the descriptor keeps
+        # -6, so it takes only frozenset receivers.
+        if _set_mutator_name(name) != 0:
+            return null()
+        builtin_tag = PY_TYPE_SET
+    if (builtin_tag != PY_TYPE_LIST and builtin_tag != PY_TYPE_SET
+            and builtin_tag != PY_TYPE_BYTES and builtin_tag != PY_TYPE_BYTEARRAY):
+        return null()
+    operation: int = _bound_method_operation(builtin_tag, name)
+    if operation == 0:
+        return null()
+    return _py_unbound_method(descriptor_tag, operation)
+
+
+def _py_unbound_method(tag: int, operation: int):
+    captures = py_tuple_new(2)
+    if ptr_is_null(captures) != 0:
+        return null()
+    py_tuple_set_item(captures, 0, py_int_from_i64(tag))
+    py_tuple_set_item(captures, 1, py_int_from_i64(operation))
+    result = py_func_new_bound(
+        _py_unbound_method_entry, captures, _bound_method_name(operation), null(),
+    )
+    py_decref(captures)
+    return result
+
+
 def _py_set_pop_bound(o):
-    # Pinned across both allocations as in _py_lock_method_bound.
-    prior: int = _py_sync_pin(o)
     captures = py_tuple_new(1)
     if ptr_is_null(captures) != 0:
-        _py_sync_unpin(o, prior)
         return null()
-    pcc_gc_pin(captures)
     py_tuple_set_item(captures, 0, o)
     fn = py_func_new_bound(_py_set_pop_bound_entry, captures, cstr("pop"), o)
-    pcc_gc_pin(fn)
-    pcc_gc_unpin(captures)
     py_decref(captures)
-    _py_sync_unpin(o, prior)
-    pcc_gc_unpin(fn)
     return fn
+
+
+def _shifted_int(value: int, shift: int):
+    """The int VALUE << SHIFT as a new arbitrary-precision int object."""
+    base = py_int_from_i64(value)
+    if ptr_is_null(base) != 0 or shift == 0:
+        return base
+    count = py_int_from_i64(shift)
+    if ptr_is_null(count) != 0:
+        py_decref(base)
+        return null()
+    result = py_obj_lshift(base, count)
+    py_decref(count)
+    py_decref(base)
+    return result
+
+
+def _float_bits_integer_ratio(bits: int):
+    """float.as_integer_ratio() of the IEEE-754 binary64 BITS.
+
+    The exact value m * 2**e as (numerator, denominator) in lowest terms with
+    a positive denominator: the significand's trailing zero bits cancel a
+    negative exponent's powers of two. Infinity raises OverflowError and NaN
+    ValueError, as CPython does; both zeros give (0, 1).
+    """
+    exponent_bits: int = (bits >> 52) & 0x7ff
+    significand: int = bits & 0xfffffffffffff
+    if exponent_bits == 0x7ff:
+        if significand != 0:
+            py_raise_owned(py_exc_new(2, cstr("cannot convert NaN to integer ratio")))
+        else:
+            py_raise_owned(py_exc_new(15, cstr("cannot convert Infinity to integer ratio")))
+        return null()
+    exponent: int = -1074
+    if exponent_bits != 0:
+        significand = significand | 0x10000000000000
+        exponent = exponent_bits - 1075
+    if significand == 0:
+        exponent = 0
+    while exponent < 0 and (significand & 1) == 0:
+        significand = significand >> 1
+        exponent = exponent + 1
+    if bits < 0:
+        significand = 0 - significand
+    numerator_shift: int = 0
+    denominator_shift: int = 0
+    if exponent > 0:
+        numerator_shift = exponent
+    else:
+        denominator_shift = 0 - exponent
+    numerator = _shifted_int(significand, numerator_shift)
+    if ptr_is_null(numerator) != 0:
+        return null()
+    denominator = _shifted_int(1, denominator_shift)
+    if ptr_is_null(denominator) != 0:
+        py_decref(numerator)
+        return null()
+    result = py_tuple_new(2)
+    if ptr_is_null(result) == 0:
+        py_tuple_set_item(result, 0, numerator)
+        py_tuple_set_item(result, 1, denominator)
+    py_decref(denominator)
+    py_decref(numerator)
+    return result
+
+
+@c_abi_export("py_float_as_integer_ratio")
+def py_float_as_integer_ratio(value):
+    """float.as_integer_ratio() of the exact float ``value``, NEW (the float
+    type's member, py_number_members, calls it)."""
+    return _float_bits_integer_ratio(load_i64(value, PYFLOATOBJECT_VALUE_OFFSET))
 
 
 _PROPERTY_ACCESSOR_OWNER = 0
@@ -4247,24 +5301,74 @@ def _property_accessor_get(descriptor, field_offset: int):
         _property_accessor_clear(slots, tokens, _PROPERTY_ACCESSOR_RESULT)
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
     token = load_i64(tokens, _PROPERTY_ACCESSOR_RESULT * C_POINTER_SIZE)
     if token >= 0 and pcc_gc_foreign_lease_release(result, token) != 0:
         pcc_platform_abort()
         return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
+
+
+@c_abi_export("py_obj_getattr_for_call")
+def py_obj_getattr_for_call(o, name, out_self):
+    # Preserve the ordinary dispatch for special and extension objects.
+    # Native instances and exact str, bytes, bytearray, int, bool and float
+    # receivers use the shared unbound resolution.
+    if ptr_is_null(o) != 0 or ptr_is_null(name) != 0:
+        return py_obj_getattr(o, name)
+    if is_tagged_int(o) != 0:
+        return _builtin_getattr_for_call(o, name, out_self)
+    if _cstr_is_dunder_class(name) != 0:
+        return py_obj_getattr(o, name)
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        if atomic_load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "relaxed") != 0:
+            pcc_diagnostics_runtime_log_event_code(7, 5, tag, 0, o)
+        result = py_instance_getattr_for_call(o, name, out_self)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+        return _raise_attribute_error(o, name)
+    if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT
+            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
+        return _builtin_getattr_for_call(o, name, out_self)
+    return py_obj_getattr(o, name)
+
+
+def _builtin_getattr_for_call(o, name, out_self):
+    """A builtin receiver's method for an immediate call: its type's
+    unbound native method with ``o`` stored as self, as LOAD_METHOD loads a
+    method descriptor; any other attribute is loaded as before."""
+    method = py_builtin_method_for_call(o, name)
+    if ptr_is_null(method) == 0:
+        store_ptr(out_self, 0, o)
+        return method
+    return py_obj_getattr(o, name)
+
+
+def _getattr_missing(o, name, fallback):
+    # Only a proven ordinary lookup miss can select this already-evaluated
+    # Python object. A user exception or a broken producer's bare NULL
+    # still goes through the existing result/error contract.
+    if ptr_is_null(fallback) != 0:
+        return _raise_attribute_error(o, name)
+    if py_err_occurred() != 0:
+        return null()
+    py_incref(fallback)
+    return fallback
 
 
 @c_abi_export("py_obj_getattr")
 def py_obj_getattr(o, name):
+    return _py_obj_getattr_impl(o, name, null())
+
+
+@c_abi_export("py_obj_getattr_with_default")
+def py_obj_getattr_with_default(o, fallback, name):
+    return _py_obj_getattr_impl(o, name, fallback)
+
+
+def _py_obj_getattr_impl(o, name, fallback):
     if ptr_is_null(o) != 0:
         return _raise_attribute_error(o, name)
     if ptr_is_null(name) != 0:
@@ -4272,10 +5376,16 @@ def py_obj_getattr(o, name):
     if _cstr_is_dunder_class(name) != 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
-        return _raise_attribute_error(o, name)
+        result = py_number_getattr(o, name, PY_TYPE_INT)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+        return _getattr_missing(o, name, fallback)
 
     tag: int = load_i32(o, 8)
-    pcc_diagnostics_runtime_log_event_code(7, 5, tag, 0, o)
+    # The log function's own first test, made here: with the log off (the
+    # common case) no call is made.
+    if atomic_load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "relaxed") != 0:
+        pcc_diagnostics_runtime_log_event_code(7, 5, tag, 0, o)
 
     # A pcc instance is never a C-API type object, list, lock or str, so the
     # hooks below cannot answer for it; C-extension objects carry tags from
@@ -4288,7 +5398,10 @@ def py_obj_getattr(o, name):
             return result
         if py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
+
+    if tag == PY_TYPE_MEMORYVIEW and strcmp(name, cstr("obj")) == 0:
+        return py_memoryview_exporter(o)
 
     if tag == PY_TYPE_PROPERTY:
         field_offset: int = -1
@@ -4319,7 +5432,7 @@ def py_obj_getattr(o, name):
         result = pcc_capi_cext_object_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
 
     if tag == PY_TYPE_THREAD_LOCK or tag == PY_TYPE_THREAD_RLOCK:
         if _cstr_is_dunder_enter(name) != 0:
@@ -4342,6 +5455,14 @@ def py_obj_getattr(o, name):
             return sync_method
     if tag == PY_TYPE_LIST and strcmp(name, cstr("append")) == 0:
         return _py_list_append_bound(o)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT:
+        # Their type namespaces carry the numeric members (py_number_members).
+        result = py_number_getattr(o, name, tag)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+    if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0 and _set_mutator_name(name) != 0:
+        # frozenset has none of set's mutators.
+        return _getattr_missing(o, name, fallback)
     if _cstr_is_pop(name) != 0:
         if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
             return _py_list_pop_bound(o)
@@ -4349,7 +5470,7 @@ def py_obj_getattr(o, name):
             return _py_dict_pop_bound(o)
         if tag == PY_TYPE_SET:  # PY_TYPE_SET
             return _py_set_pop_bound(o)
-    if (tag == PY_TYPE_DICT or tag == PY_TYPE_LIST
+    if (tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
             or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
@@ -4360,11 +5481,16 @@ def py_obj_getattr(o, name):
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
 
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        result = py_bytes_getattr(o, name)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+
     if tag == PY_TYPE_TUPLE:
         result = py_tuple_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
 
     if _is_instance_tag(tag) != 0:
         result = py_instance_getattr(o, name)
@@ -4372,14 +5498,17 @@ def py_obj_getattr(o, name):
             return result
         if py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
+        unbound = _builtin_type_unbound_method(o, name)
+        if ptr_is_null(unbound) == 0 or py_err_occurred() != 0:
+            return unbound
         result = py_class_getattr(o, name)
         if ptr_is_null(result) == 0:
             return result
         if py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
         attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
         if _cstr_is_dunder_dict(name) != 0:
@@ -4399,6 +5528,17 @@ def py_obj_getattr(o, name):
             py_decref(key)
             if ptr_is_null(value) == 0:
                 return value
+        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2:
+            # A bound method answers __self__ and __func__ itself and every
+            # other attribute from its function, as CPython's method type
+            # does: __module__, __qualname__, __code__, __doc__ ...
+            original = py_bound_method_function(o)
+            if ptr_is_null(original) == 0:
+                if strcmp(name, cstr("__func__")) == 0:
+                    return original
+                forwarded = py_obj_getattr(original, name)
+                py_decref(original)
+                return forwarded
         func_name = load_ptr(o, 72)
         if (
             _cstr_is_dunder_name(name) != 0
@@ -4417,6 +5557,13 @@ def py_obj_getattr(o, name):
             none = global_load_ptr("py_None")
             py_incref(none)
             return none
+        if strcmp(name, cstr("__annotations__")) == 0:
+            return _func_annotations(o)
+        if strcmp(name, cstr("__annotate__")) == 0:
+            # Set by the definition when it has annotations (the dict above).
+            none = global_load_ptr("py_None")
+            py_incref(none)
+            return none
         if _cstr_is_dunder_self(name) != 0:
             if ptr_is_null(load_ptr(o, 16)) == 0:
                 self_obj = pcc_gc_load_ptr(o, ptr_add(o, 24))
@@ -4425,7 +5572,7 @@ def py_obj_getattr(o, name):
             if ptr_is_null(self_obj) == 0:
                 py_incref(self_obj)
                 return self_obj
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_WEAKREF:  # PY_TYPE_WEAKREF
         target = py_weakref_call(o)
         if ptr_is_null(target) != 0:
@@ -4449,6 +5596,15 @@ def py_obj_getattr(o, name):
     if tag == PY_TYPE_GEN:
         if _cstr_is_send(name) != 0:
             return py_coroutine_bound_method(o, 0)
+        gen_qualname = py_gen_qualname(o)
+        if ptr_is_null(gen_qualname) == 0:
+            # __qualname__ is the generator function's (outer.<locals>.gen);
+            # __name__ is its last dotted part.
+            if strcmp(name, cstr("__qualname__")) == 0:
+                return py_str_new(gen_qualname, strlen(gen_qualname))
+            if strcmp(name, cstr("__name__")) == 0:
+                gen_name = _cstr_after_last_dot(gen_qualname)
+                return py_str_new(gen_name, strlen(gen_name))
         if strcmp(name, cstr("throw")) == 0:
             return py_coroutine_bound_method(o, 1)
         if strcmp(name, cstr("close")) == 0:
@@ -4468,7 +5624,7 @@ def py_obj_getattr(o, name):
             return result
         if py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_CONTINUATION:
         result = null()
         if _cstr_is_dunder_class(name) != 0:
@@ -4478,18 +5634,18 @@ def py_obj_getattr(o, name):
             return result
         if py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FILE:
         result = py_file_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
         if _cstr_is_real(name) != 0:
             return py_complex_real(o)
         if _cstr_is_imag(name) != 0:
             return py_complex_imag(o)
-        return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         if _cstr_is_args(name) != 0:
             return py_exc_get_args(o)
@@ -4497,13 +5653,13 @@ def py_obj_getattr(o, name):
             result = py_exc_get_legacy_value(o)
             if ptr_is_null(result) == 0:
                 return result
-            return _raise_attribute_error(pcc_gc_note_relocation_read(o), name)
+            return _getattr_missing(o, name, fallback)
         os_field: int = _os_error_attribute_index(name)
         if (load_i32(o, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
             if os_field >= 0:
                 return py_os_error_get_field(o, os_field)
         elif os_field > 0 and _is_os_error(o) != 0:
-            return py_os_error_get_field(pcc_gc_note_relocation_read(o), os_field)
+            return py_os_error_get_field(o, os_field)
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             field: int = _unicode_error_attribute_index(name)
             if field >= 0:
@@ -4520,7 +5676,7 @@ def py_obj_getattr(o, name):
             if ptr_is_null(result) != 0:
                 result = global_load_ptr("py_None")
         elif strcmp(name, cstr("__suppress_context__")) == 0:
-            o = pcc_gc_note_relocation_read(o)
+            o = o
             suppressed: int = atomic_load_i32(o, 12, "relaxed") & PY_FLAG_EXC_SUPPRESS_CONTEXT
             return py_bool_from_bit(1 if suppressed != 0 else 0)
         elif strcmp(name, cstr("__traceback__")) == 0:
@@ -4533,29 +5689,165 @@ def py_obj_getattr(o, name):
             result = pcc_gc_load_ptr(o, ptr_add(o, 24))
             if ptr_is_null(result) != 0:
                 result = global_load_ptr("py_None")
-        elif _cstr_is_msg(name) != 0:
-            # CPython exposes `.msg` on ImportError/ModuleNotFoundError only
-            # (it is args[0]); numpy's `_core` re-init recovery reads it. Keep
-            # it scoped so a bare RuntimeError does not grow a `.msg`.
-            imp = py_exc_builtin_class(20)  # PY_EXC_IMPORTERROR
-            if ptr_is_null(imp) == 0 and py_isinstance(o, imp) != 0:
-                result = pcc_gc_load_ptr(o, ptr_add(o, 24))
-                if ptr_is_null(result) != 0:
-                    result = global_load_ptr("py_None")
-            else:
-                return _raise_attribute_error(o, name)
+        elif _exc_member_name(o, name) != 0:
+            # ImportError's name, path, name_from and msg (numpy's `_core`
+            # re-init recovery reads msg), AttributeError's name and obj,
+            # NameError's name: members, ahead of the instance dict. Any
+            # other exception's ``name`` or ``msg`` is a dict attribute.
+            return _exc_member_get(o, name)
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result
         if py_err_occurred() != 0:
+            return result
+        # The instance dict, ahead of the non-data native members.
+        if _cstr_is_dunder_dict(name) != 0:
+            return py_exc_dict(o, 1)
+        result = _exc_dict_lookup(o, name)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
         # The builtin exception classes' native members (BaseException.__str__,
         # add_note, ...), bound to this exception.
         member = py_builtin_exception_member(o, name)
         if ptr_is_null(member) == 0 or py_err_occurred() != 0:
             return member
-        return _raise_attribute_error(o, name)
-    return _raise_attribute_error(o, name)
+        return _getattr_missing(o, name, fallback)
+    return _getattr_missing(o, name, fallback)
+
+
+def _exc_state_member(name) -> int:
+    """BaseException's data members: 1 __cause__, 2 __context__,
+    3 __suppress_context__, 4 __traceback__, 5 args; 0 for any other name."""
+    if _cstr_is_args(name) != 0:
+        return 5
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return 0
+    if _cstr_is_dunder_cause(name) != 0:
+        return 1
+    if _cstr_is_dunder_context(name) != 0:
+        return 2
+    if strcmp(name, cstr("__suppress_context__")) == 0:
+        return 3
+    if strcmp(name, cstr("__traceback__")) == 0:
+        return 4
+    return 0
+
+
+@c_abi_export("py_exc_state_attr")
+def py_exc_state_attr(exc, name):
+    """``exc.<name>`` for BaseException's args, __cause__, __context__,
+    __suppress_context__ and __traceback__ on a user exception instance, a
+    NEW reference; NULL with no exception set for any other name. They are
+    read from the instance's state object; an instance made without one
+    has their defaults."""
+    member: int = _exc_state_member(name)
+    if member == 0:
+        if py_exc_has_member(exc, name) == 0:
+            return null()
+        # ImportError's, AttributeError's and NameError's members.
+        state = py_exc_state(exc)
+        if ptr_is_null(state) == 0:
+            return _exc_member_get(state, name)
+        result = global_load_ptr("py_None")
+        py_incref(result)
+        return result
+    state = py_exc_state(exc)
+    if ptr_is_null(state) == 0:
+        return py_obj_getattr(state, name)
+    if member == 5:
+        return py_tuple_new(0)
+    result = global_load_ptr("py_None")
+    if member == 3:
+        result = global_load_ptr("py_False")
+    py_incref(result)
+    return result
+
+
+@c_abi_export("py_exc_state_setattr")
+def py_exc_state_setattr(exc, name, v) -> int:
+    """Assign ``v`` to, or with NULL ``v`` delete, BaseException's args,
+    __cause__, __context__, __suppress_context__ or __traceback__ on
+    ``exc``, a builtin exception object or a user exception instance: 0
+    when done, -1 with an exception set, -2 for any other name. CPython's
+    getset rules: args takes tuple(v); a cause or context is None or an
+    exception, and setting the cause also suppresses the context; the
+    suppress flag takes a bool; a traceback is a traceback object or None
+    (None drops the recorded frames); none of them can be deleted."""
+    member: int = _exc_state_member(name)
+    if member == 0:
+        if py_exc_has_member(exc, name) == 0:
+            return -2
+        # ImportError's, AttributeError's and NameError's members take any
+        # value; deleting one unsets it.
+        member = 6
+    if ptr_is_null(v) != 0 and member != 6:
+        if member == 3:
+            py_raise_owned(py_exc_new(3, cstr("can't delete numeric/char attribute")))
+            return -1
+        message = stack_alloc(64)
+        pos: int = _cstr_append(message, 0, name)
+        pos = _cstr_append(message, pos, cstr(" may not be deleted"))
+        store_i8(message, pos, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return -1
+    none = global_load_ptr("py_None")
+    if member == 1 or member == 2:
+        if ptr_eq(v, none) == 0 and ptr_is_null(py_exc_state(v)) != 0:
+            base = py_exc_builtin_class(0)  # PY_EXC_BASE
+            if ptr_is_null(base) != 0 or py_isinstance(v, base) == 0:
+                if py_err_occurred() != 0:
+                    return -1
+                if member == 1:
+                    py_raise_owned(py_exc_new(3, cstr("exception cause must be None or derive from BaseException")))
+                else:
+                    py_raise_owned(py_exc_new(3, cstr("exception context must be None or derive from BaseException")))
+                return -1
+    elif member == 3:
+        if ptr_eq(v, global_load_ptr("py_True")) == 0 and ptr_eq(v, global_load_ptr("py_False")) == 0:
+            py_raise_owned(py_exc_new(3, cstr("attribute value type must be bool")))
+            return -1
+    elif member == 4 and ptr_eq(v, none) == 0 and py_exc_is_traceback(v) == 0:
+        py_raise_owned(py_exc_new(3, cstr("__traceback__ must be a traceback or None")))
+        return -1
+    # A user exception instance made without its state object (a copy)
+    # gets one; the allocation can move both operands.
+    roots = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(roots, 0, exc)
+    store_ptr(roots, C_POINTER_SIZE, v)
+    pcc_gc_frame_enter(global_addr("pcc_exc_state_setattr_borrowed_map"), roots)
+    rc: int = py_exc_state_ensure_slot(roots)
+    state = py_exc_state(load_ptr(roots, 0))
+    v = load_ptr(roots, C_POINTER_SIZE)
+    if rc >= 0 and ptr_is_null(state) != 0:
+        rc = -2
+    if rc == 0:
+        value = v
+        if ptr_eq(value, none) != 0:
+            value = null()
+        if member == 5:
+            rc = py_exc_set_args(state, v)
+        elif member == 1:
+            py_exc_set_cause(state, value)
+        elif member == 2:
+            py_exc_set_context(state, value)
+        elif member == 3:
+            if ptr_eq(v, global_load_ptr("py_True")) != 0:
+                atomic_rmw_i32("or", state, 12, PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
+            else:
+                atomic_rmw_i32("and", state, 12, ~PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
+        elif member == 6:
+            rc = _exc_member_store(state, name, v)
+        elif ptr_is_null(value) != 0:
+            py_exc_clear_traceback(state)
+        else:
+            # The records are rebuilt from the traceback object, which
+            # __traceback__ then reads back.
+            rc = py_exc_set_traceback(state, v)
+    pcc_gc_frame_leave(roots)
+    return rc
+
+
+define_global_i32("pcc_exc_state_setattr_borrowed_map", -2)
 
 
 @c_abi_export("py_obj_getattr_default")
@@ -4567,6 +5859,9 @@ def py_obj_getattr_default(o, name):
     if _cstr_is_dunder_class(name) != 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
+        result = py_number_getattr(o, name, PY_TYPE_INT)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
         return _raise_attribute_error(o, name)
 
     tag: int = load_i32(o, 8)
@@ -4580,6 +5875,9 @@ def py_obj_getattr_default(o, name):
             return result
         return _raise_attribute_error(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
+        unbound = _builtin_type_unbound_method(o, name)
+        if ptr_is_null(unbound) == 0 or py_err_occurred() != 0:
+            return unbound
         result = py_class_getattr(o, name)
         if ptr_is_null(result) == 0:
             return result
@@ -4594,8 +5892,7 @@ def py_obj_getattr_default(o, name):
 # WITHOUT constructing the AttributeError those callers immediately clear.
 # User __getattr__ still runs and its real exceptions still surface (NULL
 # with the error set).  Other tags fall back to the raising py_obj_getattr,
-# whose exception the callers clear exactly as before.  Mirror of the C
-# implementation in src/py_obj_ops_dispatch.c; keep both in sync.
+# whose exception the callers clear exactly as before.
 @c_abi_export("py_obj_getattr_maybe")
 def py_obj_getattr_maybe(o, name):
     if ptr_is_null(o) != 0:
@@ -4605,7 +5902,8 @@ def py_obj_getattr_maybe(o, name):
     if _cstr_is_dunder_class(name) != 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
-        return null()
+        # NULL without an error when int has no such member.
+        return py_number_getattr(o, name, PY_TYPE_INT)
 
     tag: int = load_i32(o, 8)
     pcc_diagnostics_runtime_log_event_code(7, 5, tag, 2, o)
@@ -4632,6 +5930,11 @@ def py_obj_getattr_maybe(o, name):
     if _is_instance_tag(tag) != 0:
         return py_instance_getattr(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
+        # A builtin container type's method descriptors (set.union), as
+        # py_obj_getattr finds them: hasattr must agree with getattr.
+        unbound = _builtin_type_unbound_method(o, name)
+        if ptr_is_null(unbound) == 0 or py_err_occurred() != 0:
+            return unbound
         return py_class_getattr(o, name)
     return py_obj_getattr(o, name)
 
@@ -4716,6 +6019,138 @@ def _os_error_attribute_index(name) -> int:
     return -1
 
 
+def _exc_dict_lookup(o, name):
+    """``name`` in builtin exception ``o``'s instance dict, a NEW reference;
+    NULL without an exception when it is not there."""
+    attrs = py_exc_dict(o, 0)
+    if ptr_is_null(attrs) != 0:
+        return null()
+    key = py_str_new(name, strlen(name))
+    result = null()
+    if ptr_is_null(key) == 0:
+        result = py_dict_get(attrs, key)
+        py_decref(key)
+    py_decref(attrs)
+    return result
+
+
+def _exc_dict_setattr(o, name, v) -> int:
+    """Store attribute ``name`` of builtin exception ``o`` in its instance
+    dict, made on first use, as CPython's BaseException does; ``__dict__``
+    itself takes a dict and ``__class__`` cannot change."""
+    if _cstr_is_dunder_dict(name) != 0:
+        if _type_of(v) != PY_TYPE_DICT:
+            message = stack_alloc(96)
+            pos: int = _cstr_append(message, 0, cstr("__dict__ must be set to a dictionary, not a '"))
+            pos = _cstr_append(message, pos, _obj_type_name_cstr(v))
+            pos = _cstr_append(message, pos, cstr("'"))
+            store_i8(message, pos, 0)
+            py_raise_owned(py_exc_new(3, message))
+            return -1
+        py_exc_replace_dict(o, v)
+        return 0
+    if _cstr_is_dunder_class(name) != 0:
+        py_raise_owned(py_exc_new(3, cstr(
+            "__class__ assignment only supported for mutable types or ModuleType subclasses")))
+        return -1
+    attrs = py_exc_dict(o, 1)
+    if ptr_is_null(attrs) != 0:
+        return -1
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        py_decref(attrs)
+        return -1
+    py_dict_set(attrs, key, v)
+    py_decref(key)
+    py_decref(attrs)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _exc_dict_delattr(o, name) -> int:
+    """Delete attribute ``name`` of builtin exception ``o`` from its
+    instance dict: CPython's AttributeError when it is not there."""
+    if _cstr_is_dunder_dict(name) != 0:
+        py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
+        return -1
+    attrs = py_exc_dict(o, 0)
+    rc: int = -1
+    if ptr_is_null(attrs) == 0:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) == 0:
+            rc = py_dict_del(attrs, key)
+            py_decref(key)
+        py_decref(attrs)
+    if rc != 0 and py_err_occurred() == 0:
+        _raise_attribute_error(o, name)
+    return 0 if rc == 0 else -1
+
+
+def _exc_keyword_member(family: int, name) -> int:
+    """1 when builtin exception family ``family`` (py_exc_member_family)
+    takes ``name`` by keyword: ImportError's name, path and name_from,
+    AttributeError's name and obj, NameError's name."""
+    if family == 0:
+        return 0
+    if strcmp(name, cstr("name")) == 0:
+        return 1
+    if family == 20:
+        return 1 if strcmp(name, cstr("path")) == 0 or strcmp(name, cstr("name_from")) == 0 else 0
+    if family == 6:
+        return 1 if strcmp(name, cstr("obj")) == 0 else 0
+    return 0
+
+
+def _exc_member_name(o, name) -> int:
+    """1 when ``name`` is a member of builtin exception object ``o``'s
+    family (py_exc_has_member)."""
+    return py_exc_has_member(o, name)
+
+
+def _exc_member_get(o, name):
+    """Member ``name`` of builtin exception ``o``, a NEW reference: the value
+    set, else None. ImportError's msg, until set, is its one argument."""
+    members = py_exc_members(o, 0)
+    if ptr_is_null(members) == 0:
+        key = py_str_new(name, strlen(name))
+        result = null()
+        if ptr_is_null(key) == 0:
+            result = py_dict_get(members, key)
+            py_decref(key)
+        py_decref(members)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+    result = global_load_ptr("py_None")
+    if _cstr_is_msg(name) != 0:
+        message = pcc_gc_load_ptr(o, ptr_add(o, 24))
+        if ptr_is_null(message) == 0 and (load_i32(o, 12) & PY_FLAG_EXC_ARGS_TUPLE) == 0:
+            result = message
+    py_incref(result)
+    return result
+
+
+def _exc_member_store(o, name, v) -> int:
+    """Set member ``name`` of builtin exception ``o`` to ``v``; NULL ``v``
+    unsets it, as deleting a CPython member does (it reads as None again;
+    a deleted msg stays None)."""
+    members = py_exc_members(o, 1)
+    if ptr_is_null(members) != 0:
+        return -1
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        py_decref(members)
+        return -1
+    if ptr_is_null(v) == 0:
+        py_dict_set(members, key, v)
+    elif _cstr_is_msg(name) != 0:
+        py_dict_set(members, key, global_load_ptr("py_None"))
+    else:
+        # A member that is not set is no error to unset.
+        py_dict_del(members, key)
+    py_decref(key)
+    py_decref(members)
+    return -1 if py_err_occurred() != 0 else 0
+
+
 @c_abi_export("py_obj_setattr")
 def py_obj_setattr(o, name, v) -> int:
     if ptr_is_null(o) != 0:
@@ -4723,31 +6158,25 @@ def py_obj_setattr(o, name, v) -> int:
     if ptr_is_null(name) != 0:
         return _raise_attribute_status(o, name)
     if is_tagged_int(o) != 0:
-        return _raise_attribute_status(o, name)
+        return _builtin_attribute_store_error(o, name)
     tag: int = load_i32(o, 8)
     pcc_diagnostics_runtime_log_event_code(7, 6, tag, 0, o)
 
     if tag == PY_TYPE_EXC:
         os_field: int = _os_error_attribute_index(name)
         if os_field >= 0 and _is_os_error(o) != 0:
-            return py_os_error_set_field(pcc_gc_note_relocation_read(o), os_field, pcc_gc_note_relocation_read(v))
+            return py_os_error_set_field(o, os_field, v)
 
     if tag == PY_TYPE_EXC and (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
         field: int = _unicode_error_attribute_index(name)
         if field >= 0:
             return py_unicode_error_set_field(o, field, v)
 
-    if tag == PY_TYPE_EXC and strcmp(name, cstr("__suppress_context__")) == 0:
-        if ptr_eq(v, global_load_ptr("py_True")) != 0:
-            o = pcc_gc_note_relocation_read(o)
-            atomic_rmw_i32("or", o, 12, PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
-            return 0
-        if ptr_eq(v, global_load_ptr("py_False")) != 0:
-            o = pcc_gc_note_relocation_read(o)
-            atomic_rmw_i32("and", o, 12, ~PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
-            return 0
-        py_raise_owned(py_exc_new(3, cstr("attribute value type must be bool")))
-        return -1
+    if tag == PY_TYPE_EXC:
+        state_rc: int = py_exc_state_setattr(o, name, v)
+        if state_rc != -2:
+            return state_rc
+        return _exc_dict_setattr(o, name, v)
 
     if pcc_capi_is_cext_type_tag(tag) != 0:
         rc: int = pcc_capi_cext_object_setattr(o, name, v)
@@ -4756,7 +6185,21 @@ def py_obj_setattr(o, name, v) -> int:
         if py_err_occurred() != 0:
             return rc
         return _raise_attribute_status(o, name)
+    if tag == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:
+        # A C extension type: setattr(cls, name, value) writes its class
+        # dict, through its metatype's tp_setattro.
+        rc: int = pcc_capi_type_object_setattr(o, name, v)
+        if rc == 0:
+            return rc
+        if py_err_occurred() != 0:
+            return rc
+        return _raise_attribute_status(o, name)
     if _is_instance_tag(tag) != 0:
+        refused: int = _builtin_instance_setattr_error(
+            o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
+        )
+        if refused <= 0:
+            return refused
         rc: int = py_instance_setattr(o, name, v)
         if rc == 0:
             return rc
@@ -4794,7 +6237,9 @@ def py_obj_setattr(o, name, v) -> int:
         if attrs_created != 0:
             py_decref(attrs)
         return 0
-    return _raise_attribute_status(o, name)
+    if tag == PY_TYPE_CLASS:
+        return _raise_attribute_status(o, name)
+    return _builtin_attribute_store_error(o, name)
 
 
 @c_abi_export("py_obj_delattr")
@@ -4804,19 +6249,57 @@ def py_obj_delattr(o, name) -> int:
     if ptr_is_null(name) != 0:
         return -1
     if is_tagged_int(o) != 0:
-        return -1
+        return _builtin_attribute_store_error(o, name)
     tag: int = load_i32(o, 8)
     pcc_diagnostics_runtime_log_event_code(7, 7, tag, 0, o)
 
-    if tag == PY_TYPE_EXC and strcmp(name, cstr("__suppress_context__")) == 0:
-        py_raise_owned(py_exc_new(3, cstr("can't delete numeric/char attribute")))
-        return -1
+    if tag == PY_TYPE_EXC:
+        state_rc: int = py_exc_state_setattr(o, name, null())
+        if state_rc != -2:
+            return state_rc
+        return _exc_dict_delattr(o, name)
 
     if _is_instance_tag(tag) != 0:
-        return py_instance_delattr(o, name)
+        refused: int = _builtin_instance_setattr_error(
+            o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
+        )
+        if refused <= 0:
+            return refused
+        return _delattr_status(o, name, py_instance_delattr(o, name))
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
-        return py_class_delattr(o, name)
-    return -1
+        return _delattr_status(o, name, py_class_delattr(o, name))
+    if tag == PY_TYPE_FUNC:
+        return _func_delattr(o, name)
+    return _builtin_attribute_store_error(o, name)
+
+
+def _func_delattr(o, name) -> int:
+    """Delete ``name`` from function ``o``'s attribute dict, where
+    py_obj_setattr keeps it: CPython's AttributeError when it is not
+    there, and its TypeError for ``__dict__`` itself."""
+    if _cstr_is_dunder_dict(name) != 0:
+        py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
+        return -1
+    attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
+    rc: int = -1
+    if ptr_is_null(attrs) == 0:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) != 0:
+            return -1
+        rc = py_dict_del(attrs, key)
+        py_decref(key)
+    if rc != 0 and py_err_occurred() == 0:
+        return _raise_attribute_status(o, name)
+    return 0 if rc == 0 else -1
+
+
+def _delattr_status(o, name, rc: int) -> int:
+    """``rc`` of a delete that may fail without setting an exception (an
+    attribute or unset slot that is not there): CPython's AttributeError
+    then, so no caller sees a bare failure."""
+    if rc != 0 and py_err_occurred() == 0:
+        return _raise_attribute_status(o, name)
+    return rc
 
 
 def _require_call_result(result, callee, message):
@@ -4861,6 +6344,9 @@ def _not_callable_message(tag: int):
 
 def _raise_not_callable(callable, tag: int):
     pcc_diagnostics_runtime_log_event_code(7, 10, tag, 0, callable)
+    if tag == PY_TYPE_SET and py_set_is_frozen(callable) != 0:
+        py_raise_owned(py_exc_new(3, cstr("'frozenset' object is not callable")))
+        return null()
     py_raise_owned(py_exc_new(3, _not_callable_message(tag)))
     return null()
 
@@ -4871,6 +6357,15 @@ def _instance_is_of_class(obj, cls) -> int:
         return 0
     if is_tagged_int(obj) != 0:
         return 0
+    if load_i32(obj, 8) == PY_TYPE_CLASS:
+        # A metaclass's __new__ made a class: it is an instance of its
+        # metaclass, so the metaclass's __init__ runs on it.
+        metaclass = py_class_metaclass(obj)
+        if ptr_is_null(metaclass) != 0:
+            return 0
+        made: int = ptr_eq(metaclass, cls)
+        py_decref(metaclass)
+        return made
     if _is_instance_tag(load_i32(obj, 8)) == 0:
         return 0
     owner = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
@@ -4890,6 +6385,113 @@ def _builtin_exception_class_tag(cls) -> int:
             return tag
         tag = tag + 1
     return -1
+
+
+define_global_i32("pcc_exception_call_owned_map", 1)
+
+
+def _exc_check_keywords(cls, type_name, kwargs) -> int:
+    """Check keyword arguments ``kwargs`` (a dict, None or NULL) of the
+    __init__ of exception class ``cls``: only ImportError, AttributeError
+    and NameError (and their subclasses) take keywords, their members. 0,
+    or -1 with CPython's TypeError: a keyword that is not a str, no keyword
+    taken (named after ``type_name``, the instance's type) or one that is
+    not a member (named after the family)."""
+    if ptr_is_null(kwargs) != 0 or _type_of(kwargs) != PY_TYPE_DICT or py_dict_len(kwargs) == 0:
+        return 0
+    keys = py_dict_keys(kwargs)
+    if ptr_is_null(keys) != 0:
+        return -1
+    count: int = py_list_len(keys)
+    family: int = py_exc_member_family(cls)
+    rc: int = 0
+    index: int = 0
+    while index < count and rc == 0:
+        key = py_list_get(keys, index)
+        if ptr_is_null(key) != 0:
+            rc = -1
+        elif _type_of(key) != PY_TYPE_STR:
+            py_raise_owned(py_exc_new(3, cstr("keywords must be strings")))
+            rc = -1
+        py_decref(key)
+        index = index + 1
+    index = 0
+    while index < count and rc == 0:
+        key = py_list_get(keys, index)
+        message = stack_alloc(192)
+        end: int = 0
+        if family == 0:
+            if strlen(type_name) < 128:
+                end = _cstr_append(message, 0, type_name)
+            end = _cstr_append(message, end, cstr("() takes no keyword arguments"))
+            rc = -1
+        elif _exc_keyword_member(family, py_str_utf8(key)) == 0:
+            if family == 20:
+                end = _cstr_append(message, 0, cstr("ImportError"))
+            elif family == 6:
+                end = _cstr_append(message, 0, cstr("AttributeError"))
+            else:
+                end = _cstr_append(message, 0, cstr("NameError"))
+            end = _cstr_append(message, end, cstr("() got an unexpected keyword argument '"))
+            if strlen(py_str_utf8(key)) < 64:
+                end = _cstr_append(message, end, py_str_utf8(key))
+            end = _cstr_append(message, end, cstr("'"))
+            rc = -1
+        py_decref(key)
+        if rc != 0:
+            store_i8(message, end, 0)
+            py_raise_owned(py_exc_new(3, message))
+        index = index + 1
+    py_decref(keys)
+    return rc
+
+
+def _exc_set_keywords(target, kwargs) -> int:
+    """Set each checked keyword member in ``kwargs`` on exception ``target``."""
+    if ptr_is_null(kwargs) != 0 or _type_of(kwargs) != PY_TYPE_DICT or py_dict_len(kwargs) == 0:
+        return 0
+    keys = py_dict_keys(kwargs)
+    if ptr_is_null(keys) != 0:
+        return -1
+    count: int = py_list_len(keys)
+    rc: int = 0
+    index: int = 0
+    while index < count and rc == 0:
+        key = py_list_get(keys, index)
+        value = py_dict_get(kwargs, key)
+        rc = -1
+        if ptr_is_null(value) == 0:
+            rc = py_obj_setattr(target, py_str_utf8(key), value)
+            py_decref(value)
+        py_decref(key)
+        index = index + 1
+    py_decref(keys)
+    return rc
+
+
+@c_abi_export("py_exc_bind_keywords")
+def py_exc_bind_keywords(target, cls, kwargs) -> int:
+    """Bind the keyword arguments ``kwargs`` of exception class ``cls``'s
+    __init__ to exception ``target`` (_exc_check_keywords): 0, or -1 with
+    the exception set."""
+    if _exc_check_keywords(cls, _obj_type_name_cstr(target), kwargs) != 0:
+        return -1
+    return _exc_set_keywords(target, kwargs)
+
+
+def _builtin_exception_call_keywords(cls, args, nargs: int, kwargs):
+    """``category(*args, **kwargs)`` for a builtin exception class. The
+    keywords are checked first: OSError's remapping cannot rename the
+    error."""
+    if _exc_check_keywords(cls, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), kwargs) != 0:
+        return null()
+    owned = stack_alloc(C_POINTER_SIZE)
+    store_ptr(owned, 0, _builtin_exception_call(cls, args, nargs))
+    pcc_gc_frame_enter(global_addr("pcc_exception_call_owned_map"), owned)
+    if ptr_is_null(load_ptr(owned, 0)) == 0 and _exc_set_keywords(load_ptr(owned, 0), kwargs) != 0:
+        pcc_gc_store_root(owned, null())
+    pcc_gc_frame_leave(owned)
+    return pcc_gc_take_slot(owned)
 
 
 def _builtin_exception_call(cls, args, nargs: int):
@@ -4913,6 +6515,16 @@ def _builtin_exception_call(cls, args, nargs: int):
     e = py_exc_new_with_class(cls, null())
     if ptr_is_null(e) != 0:
         return null()
+    if nargs > 1:
+        # Two or more arguments keep the whole tuple. The new exception is
+        # rooted across the store, which takes the graph lock.
+        owned = stack_alloc(C_POINTER_SIZE)
+        store_ptr(owned, 0, e)
+        pcc_gc_frame_enter(global_addr("pcc_exception_call_owned_map"), owned)
+        if py_exc_set_args(load_ptr(owned, 0), args) != 0:
+            pcc_gc_store_root(owned, null())
+        pcc_gc_frame_leave(owned)
+        return pcc_gc_take_slot(owned)
     value = py_tuple_get(args, 0)
     pcc_gc_store_ptr(e, ptr_add(e, 24), value)
     py_decref(value)
@@ -4942,9 +6554,6 @@ def _descriptor_call_adopt(slots, tokens, index: int) -> int:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(7, cstr("descriptor constructor owner lease failed")))
         return -1
-    pcc_py_gc_minor_graph_lock()
-    pcc_gc_note_slot_write_barrier(null(), slot, load_ptr(slot, 0))
-    pcc_py_gc_minor_graph_unlock()
     return -1 if py_err_occurred() != 0 else 0
 
 
@@ -5455,6 +7064,10 @@ def _exception_new_args(inst, args):
             ptr_add(slots, _EXC_NEW_ARGS * C_POINTER_SIZE),
             ptr_add(slots, _EXC_NEW_KWARGS * C_POINTER_SIZE),
         )
+    if status == 0:
+        # BaseException.__new__ also gives the instance its state object.
+        if py_exc_state_ensure_slot(ptr_add(slots, _EXC_NEW_RECEIVER * C_POINTER_SIZE)) < 0:
+            status = -1
     owned_args = load_ptr(slots, _EXC_NEW_ARGS * C_POINTER_SIZE)
     if ptr_is_null(owned_args) == 0:
         py_decref(owned_args)
@@ -5538,20 +7151,44 @@ def _descriptor_type_call(args, kwargs, tag: int):
         index = index - 1
     py_clear_exception()
     py_tls_exc_swap_slot(error)
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), result)
-    prior: int = 0
-    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
-        prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & 64
-        pcc_gc_pin(value)
-    pcc_py_gc_minor_graph_unlock()
     token = load_i64(tokens, _DESCRIPTOR_RESULT * C_POINTER_SIZE)
     if token >= 0 and pcc_gc_foreign_lease_release(result, token) != 0:
         pcc_platform_abort()
         return null()
     pcc_gc_frame_leave(slots)
     pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_pinned_slot(result, prior)
+    return pcc_gc_take_slot(result)
+
+
+@c_abi_export("py_builtin_type_construct")
+def py_builtin_type_construct(tag: int, args, kwargs):
+    """``T(*args, **kwargs)`` for the builtin int or float type ``tag``: the
+    exact value, NEW (int.__new__ and float.__new__ of a subclass)."""
+    return _descriptor_type_call(args, kwargs, tag)
+
+
+def _metaclass_type_new(metatype, args, kwargs):
+    """``type.__new__(metatype, name, bases, namespace)`` for a call of a
+    metaclass: the new class records ``metatype`` as its metaclass."""
+    nargs: int = 0
+    if ptr_is_null(args) == 0:
+        nargs = py_tuple_len(args)
+    if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
+        if _type_of(kwargs) == PY_TYPE_DICT and py_dict_len(kwargs) != 0:
+            # CPython hands class keywords to __init_subclass__; this entry has none.
+            py_raise_owned(py_exc_new(11, cstr("pcc metaclass(name, bases, namespace) does not take class keywords")))
+            return null()
+    if nargs != 3:
+        py_raise_owned(py_exc_new(3, cstr("type.__new__() takes exactly 3 arguments")))
+        return null()
+    name = py_tuple_get(args, 0)
+    bases = py_tuple_get(args, 1)
+    namespace = py_tuple_get(args, 2)
+    out = py_type_new_from_objects(metatype, name, bases, namespace)
+    py_decref(namespace)
+    py_decref(bases)
+    py_decref(name)
+    return out
 
 
 def _class_call_new(callable_obj, args, kwargs):
@@ -5563,6 +7200,9 @@ def _class_call_new(callable_obj, args, kwargs):
     new_method = py_class_lookup(callable_obj, cstr("__new__"))
     if ptr_is_null(new_method) != 0 and py_class_is_str_subclass(callable_obj) != 0:
         return py_str_subclass_new(callable_obj, args, kwargs)
+    if ptr_is_null(new_method) != 0 and py_class_derives_type(callable_obj) != 0:
+        # A metaclass without a __new__ of its own inherits type.__new__.
+        return _metaclass_type_new(callable_obj, args, kwargs)
     if ptr_is_null(new_method) != 0 or is_tagged_int(new_method) != 0:
         return _require_call_result(
             py_instance_new(callable_obj),
@@ -5712,6 +7352,8 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             owner = cstr("tuple")
         elif descriptor_tag == PY_TYPE_SET:
             owner = cstr("set")
+        elif descriptor_tag == -6:
+            owner = cstr("frozenset")
         if ptr_is_null(owner) == 0:
             if nkwargs != 0:
                 keyword_message = stack_alloc(64)
@@ -5743,6 +7385,11 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                     out = py_set_new()
                 else:
                     out = py_set_from_iterable(arg)
+            elif descriptor_tag == -6:
+                if ptr_is_null(arg) != 0:
+                    out = py_frozenset_new()
+                else:
+                    out = py_frozenset_from_iterable(arg)
             else:
                 if ptr_is_null(arg) != 0:
                     out = py_tuple_new(0)
@@ -5767,22 +7414,8 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                 py_decref(arg)
             return out
         exception_tag: int = _builtin_exception_class_tag(callable)
-        if nkwargs != 0 and (exception_tag == 14 or (exception_tag >= 34 and exception_tag <= 48)):
-            # Static table strings do not move while constructing the error.
-            # The bounded builtin names plus this suffix fit in 96 bytes.
-            name = load_ptr(global_addr("PY_EXC_BUILTIN_NAMES"), exception_tag * C_POINTER_SIZE)
-            message = stack_alloc(96)
-            end: int = _cstr_append(message, 0, name)
-            end = _cstr_append(message, end, cstr("() takes no keyword arguments"))
-            store_i8(message, end, 0)
-            py_raise_owned(py_exc_new(3, message))
-            return null()
-        if nkwargs != 0 and exception_tag == 58:
-            py_raise_owned(py_exc_new(3, cstr("UnicodeDecodeError() takes no keyword arguments")))
-            return null()
-        if nkwargs != 0 and exception_tag == 59:
-            py_raise_owned(py_exc_new(3, cstr("UnicodeEncodeError() takes no keyword arguments")))
-            return null()
+        if nkwargs != 0 and exception_tag >= 0:
+            return _builtin_exception_call_keywords(callable, args, nargs, kwargs)
         if nkwargs == 0 and exception_tag >= 0:
             return _builtin_exception_call(callable, args, nargs)
         # CPython: ``obj = cls.__new__(cls, *args)`` first.  Going straight
@@ -5792,6 +7425,12 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         # never been passed in.
         if py_class_is_tuple_subclass(callable) != 0:
             return py_tuple_class_call(callable, args, kwargs)
+        if ptr_eq(callable, global_load_ptr("pcc_slice_cls")) != 0:
+            return _slice_call(args, kwargs)
+        adapter: int = py_iter_adapter_class_kind(callable)
+        if adapter >= 0:
+            # map, filter, zip, enumerate, reversed: CPython's argument rules.
+            return py_iter_adapter_call(adapter, args, kwargs)
         inst = _class_call_new(callable, args, kwargs)
         if ptr_is_null(inst) != 0:
             return null()
@@ -5808,6 +7447,14 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             if ptr_is_null(inst) != 0:
                 return null()
         init_method = py_class_lookup(callable, cstr("__init__"))
+        if (ptr_is_null(init_method) != 0
+                and (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
+            # dict is not an MRO entry of its subclasses: with no __init__ of
+            # their own, dict.__init__ fills the new instance's items.
+            if _dict_subclass_default_init(inst, args, kwargs) != 0:
+                py_decref(inst)
+                return null()
+            return inst
         if ptr_is_null(init_method) == 0:
             if is_tagged_int(init_method) == 0:
                 if load_i32(init_method, 8) == PY_TYPE_FUNC:  # PY_TYPE_FUNC
@@ -5847,22 +7494,11 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                         return null()
                     py_decref(out)
         elif nkwargs != 0 and (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
-            # No class defines __init__, so BaseException.__init__ runs, and
-            # it takes no keyword arguments.
-            class_name = load_ptr(callable, PYCLASSOBJECT_NAME_OFFSET)
-            if ptr_is_null(class_name) != 0:
-                class_name = cstr("BaseException")
-            text = malloc(strlen(class_name) + 32)
-            if ptr_is_null(text) == 0:
-                end: int = _cstr_append(text, 0, class_name)
-                end = _cstr_append(text, end, cstr("() takes no keyword arguments"))
-                store_i8(text, end, 0)
-                py_raise_owned(py_exc_new(3, text))
-                free(text)
-            else:
-                py_raise_owned(py_exc_new(3, cstr("BaseException.__init__() takes no keyword arguments")))
-            py_decref(inst)
-            return null()
+            # No class defines __init__, so the builtin base's runs: only
+            # ImportError's, AttributeError's and NameError's take keywords.
+            if py_exc_bind_keywords(inst, callable, kwargs) != 0:
+                py_decref(inst)
+                return null()
         return inst
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
         checked_result = py_func_call_kwargs(callable, args, kwargs)
@@ -5951,8 +7587,91 @@ def py_obj_call_method1(o, name, arg):
     return out
 
 
+def _dict_subclass_default_init(inst, args, kwargs) -> int:
+    """Run dict.__init__(inst, *args, **kwargs) on a dict subclass instance."""
+    init = py_dict_subclass_getattr(inst, cstr("__init__"))
+    if ptr_is_null(init) != 0:
+        _require_call_result(null(), cstr("dict.__init__"),
+                             cstr("dict subclass has no native dict.__init__"))
+        return -1
+    out = py_obj_call(init, args, kwargs)
+    py_decref(init)
+    if ptr_is_null(out) != 0:
+        return -1
+    py_decref(out)
+    return 0
+
+
+def _builtin_subclass_instance(o, cls, tag: int) -> int:
+    """Whether ``o`` instantiates a user subclass of the builtin type ``cls``.
+
+    An instance of ``class D(dict)`` carries its own class, whose MRO names
+    the builtin type object; any other value answers by its own tag.
+    """
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        return py_isinstance(o, cls)
+    return 0
+
+
+def _instance_special_check(checker, obj, name) -> int:
+    """isinstance's ``__instancecheck__`` and issubclass's ``__subclasscheck__``
+    of a classinfo that is an instance, or a class whose metaclass is not
+    type: CPython looks the method up on ``type(checker)`` and returns the
+    truth of ``checker.<name>(obj)``. -2 when ``type(checker)`` defines no
+    such method (type's own check is the caller's), -1 with the exception."""
+    if is_tagged_int(checker) != 0:
+        return -2
+    tag: int = load_i32(checker, 8)
+    metaclass = null()
+    if tag == PY_TYPE_CLASS:
+        # NULL when the metaclass is type: CPython skips the lookup for an
+        # exact type ("we know what type's __instancecheck__ does").
+        metaclass = py_class_metaclass(checker)
+        if ptr_is_null(metaclass) != 0:
+            return -2
+        owner = metaclass
+    elif _is_instance_tag(tag) != 0:
+        owner = pcc_gc_load_ptr(checker, ptr_add(checker, PYINSTANCEOBJECT_CLS_OFFSET))
+    else:
+        return -2
+    method = py_class_lookup(owner, name)
+    if ptr_is_null(method) != 0:
+        if ptr_is_null(metaclass) == 0:
+            py_decref(metaclass)
+        return -2
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        if ptr_is_null(metaclass) == 0:
+            py_decref(metaclass)
+        return -1
+    py_tuple_set_item(args, 0, obj)
+    result = _dispatch_call_method_with_args(method, checker, args, null())
+    py_decref(args)
+    if ptr_is_null(metaclass) == 0:
+        py_decref(metaclass)
+    if ptr_is_null(result) != 0:
+        return -1
+    truth: int = py_obj_truthy(result)
+    py_decref(result)
+    if py_err_occurred() != 0:
+        return -1
+    return truth
+
+
 @c_abi_export("py_obj_isinstance")
 def py_obj_isinstance(o, cls) -> int:
+    return _obj_isinstance(o, cls, 1)
+
+
+@c_abi_export("py_obj_isinstance_real")
+def py_obj_isinstance_real(o, cls) -> int:
+    """type.__instancecheck__: isinstance without asking any
+    ``__instancecheck__`` (CPython's _PyObject_RealIsInstance)."""
+    return _obj_isinstance(o, cls, 0)
+
+
+def _obj_isinstance(o, cls, hooks: int) -> int:
+    """isinstance(o, cls); ``hooks`` 0 skips every ``__instancecheck__``."""
     if ptr_is_null(o) != 0:
         return 0
     if ptr_is_null(cls) != 0:
@@ -5967,7 +7686,7 @@ def py_obj_isinstance(o, cls) -> int:
         index: int = 0
         while index < count:
             candidate = py_tuple_get(cls, index)
-            matched: int = py_obj_isinstance(o, candidate)
+            matched: int = _obj_isinstance(o, candidate, hooks)
             py_decref(candidate)
             if matched != 0:
                 return matched
@@ -5975,16 +7694,70 @@ def py_obj_isinstance(o, cls) -> int:
         return 0
     if load_i32(cls, 8) != PY_TYPE_CLASS:  # PY_TYPE_CLASS
         if pcc_capi_is_type_object_value(cls) != 0:
-            # Keep the existing extension-class path separate from invalid
-            # classinfo; native object identity is handled below.
-            return 0
+            # An extension instance matches its type and every tp_base above
+            # it (PyObject_TypeCheck); other values are never instances of a
+            # C extension type here.
+            if is_tagged_int(o) == 0 and pcc_capi_is_cext_type_tag(load_i32(o, 8)) != 0:
+                cext_matched: int = pcc_capi_type_object_issubclass(pcc_capi_cext_type_for_object(o), cls)
+                if cext_matched != 0 or pcc_capi_type_has_class(cls) == 0:
+                    return cext_matched
+            elif is_tagged_int(o) == 0 and pcc_capi_is_type_object_value(o) != 0:
+                # A C class is an instance of its metatype (type by default).
+                return pcc_capi_type_object_issubclass(pcc_capi_type(o), cls)
+            if pcc_capi_type_has_class(cls) == 0:
+                return 0
+            # A builtin token or a pcc class's type object stands for its
+            # class.
+            klass = pcc_capi_type_to_class(cls)
+            class_matched: int = _obj_isinstance(o, klass, hooks)
+            py_decref(klass)
+            return class_matched
+        union_args = _type_union_args(cls)
+        if ptr_is_null(union_args) == 0:
+            # A union of types checks its members (isinstance(x, int | str)).
+            union_matched: int = _obj_isinstance(o, union_args, hooks)
+            py_decref(union_args)
+            return union_matched
+        if py_err_occurred() != 0:
+            return -1
+        if hooks != 0:
+            special: int = _instance_special_check(cls, o, cstr("__instancecheck__"))
+            if special != -2:
+                return special
         py_raise_owned(py_exc_new(3, cstr("isinstance() arg 2 must be a type, a tuple of types, or a union")))
         return -1
+    # CPython's quick test: an instance of exactly cls, before any hook.
+    if is_tagged_int(o) == 0 and _is_instance_tag(load_i32(o, 8)) != 0:
+        if ptr_eq(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), cls) != 0:
+            return 1
+    # A metaclass's __instancecheck__ decides for its classes.
+    if hooks != 0:
+        class_special: int = _instance_special_check(cls, o, cstr("__instancecheck__"))
+        if class_special != -2:
+            return class_special
     # Every Python value, including tagged integers and class objects, is an
     # object. Those values do not carry an instance-class/MRO payload.
     if ptr_eq(cls, global_load_ptr("py_object_root_cache")) != 0:
         return 1
+    if is_tagged_int(o) == 0 and pcc_capi_is_cext_type_tag(load_i32(o, 8)) != 0:
+        # An instance of a C class whose bases include pcc classes (a class
+        # a metatype's type_new made, such as upb's messages).  No match
+        # falls through: an ABC may still claim it.
+        native_match: int = pcc_capi_type_native_base_issubclass(
+            pcc_capi_cext_type_for_object(o), cls
+        )
+        if native_match != 0:
+            return native_match
     tag: int = _type_of(o)
+    if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        # Iterator classes share one tag: compare the class itself. No match
+        # falls through, since an ABC (Iterator) may still claim it.
+        iter_cls = _iter_type_class(o)
+        iter_matched: int = ptr_eq(iter_cls, cls)
+        if ptr_is_null(iter_cls) == 0:
+            py_decref(iter_cls)
+        if iter_matched != 0:
+            return 1
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_type")) != 0:
         if tag == PY_TYPE_CLASS:
             return 1
@@ -6000,54 +7773,106 @@ def py_obj_isinstance(o, cls) -> int:
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_method")) != 0:
         return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 2 else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_staticmethod")) != 0:
-        return 1 if tag == PY_TYPE_STATICMETHOD else 0
+        if tag == PY_TYPE_STATICMETHOD:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_classmethod")) != 0:
-        return 1 if tag == PY_TYPE_CLASSMETHOD else 0
+        if tag == PY_TYPE_CLASSMETHOD:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_property")) != 0:
-        return 1 if tag == PY_TYPE_PROPERTY else 0
+        if tag == PY_TYPE_PROPERTY:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_bool")) != 0:
         return 1 if tag == PY_TYPE_BOOL else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
-        return 1 if tag == PY_TYPE_BOOL or tag == PY_TYPE_INT else 0
+        if tag == PY_TYPE_BOOL or tag == PY_TYPE_INT:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_float")) != 0:
-        return 1 if tag == PY_TYPE_FLOAT else 0
+        if tag == PY_TYPE_FLOAT:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_str")) != 0:
         return py_str_check(o)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_list")) != 0:
-        return 1 if tag == PY_TYPE_LIST else 0
+        if tag == PY_TYPE_LIST:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
-        return 1 if tag == PY_TYPE_DICT else 0
+        if tag == PY_TYPE_DICT:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_tuple")) != 0:
-        return 1 if tag == PY_TYPE_TUPLE else 0
+        if tag == PY_TYPE_TUPLE:
+            return 1
+        return _builtin_subclass_instance(o, cls, tag)
     # The remaining value classes match their own tag; anything else (a user
     # subclass instance, say) keeps the MRO check below.
     cls_tag: int = py_builtin_type_class_tag(cls)
-    if cls_tag == PY_TYPE_COMPLEX or cls_tag == PY_TYPE_SET or cls_tag == PY_TYPE_BYTES:
+    if cls_tag == PY_TYPE_SET or cls_tag == -6:
+        if tag == PY_TYPE_SET and _set_kind_is(o, cls_tag) != 0:
+            return 1
+    elif cls_tag == PY_TYPE_COMPLEX or cls_tag == PY_TYPE_BYTES:
         if tag == cls_tag:
             return 1
     elif cls_tag == PY_TYPE_BYTEARRAY or cls_tag == PY_TYPE_MEMORYVIEW or cls_tag == PY_TYPE_NONE:
         if tag == cls_tag:
             return 1
+    if tag == PY_TYPE_CLASS:
+        # A class is an instance of its metaclass and of that metaclass's
+        # bases. No match falls through: an ABC may still claim it.
+        metaclass = py_class_metaclass(o)
+        if ptr_is_null(metaclass) == 0:
+            meta_matched: int = _obj_issubclass(metaclass, cls, 0)
+            py_decref(metaclass)
+            if meta_matched != 0:
+                return meta_matched
     pcc_diagnostics_runtime_log_event_code(7, 9, _type_of(o), _type_of(cls), o)
     return py_isinstance(o, cls)
 
 
 @c_abi_export("py_obj_issubclass")
 def py_obj_issubclass(derived, cls) -> int:
+    return _obj_issubclass(derived, cls, 1)
+
+
+@c_abi_export("py_obj_issubclass_real")
+def py_obj_issubclass_real(derived, cls) -> int:
+    """type.__subclasscheck__: issubclass without asking any
+    ``__subclasscheck__`` (CPython's _PyObject_RealIsSubclass)."""
+    return _obj_issubclass(derived, cls, 0)
+
+
+def _obj_issubclass(derived, cls, hooks: int) -> int:
+    """issubclass(derived, cls); ``hooks`` 0 skips every ``__subclasscheck__``
+    (and the tuple and union forms, which only the hooked call takes)."""
     # An empty tuple has no candidate to validate, even for an invalid first
     # argument. Nonempty/nested tuples validate in their short-circuit order.
-    if ptr_is_null(cls) == 0 and is_tagged_int(cls) == 0:
+    if hooks != 0 and ptr_is_null(cls) == 0 and is_tagged_int(cls) == 0:
+        union_args = _type_union_args(cls)
+        if ptr_is_null(union_args) == 0:
+            union_matched: int = _obj_issubclass(derived, union_args, hooks)
+            py_decref(union_args)
+            return union_matched
+        if py_err_occurred() != 0:
+            return -1
         if load_i32(cls, 8) == PY_TYPE_TUPLE:
             count: int = py_tuple_len(cls)
             index: int = 0
             while index < count:
                 candidate = py_tuple_get(cls, index)
-                matched: int = py_obj_issubclass(derived, candidate)
+                matched: int = _obj_issubclass(derived, candidate, hooks)
                 py_decref(candidate)
                 if matched != 0:
                     return matched
                 index += 1
             return 0
+        if ptr_is_null(derived) == 0:
+            special: int = _instance_special_check(cls, derived, cstr("__subclasscheck__"))
+            if special != -2:
+                return special
     if ptr_is_null(derived) != 0 or is_tagged_int(derived) != 0:
         py_raise_owned(py_exc_new(3, cstr("issubclass() arg 1 must be a class")))
         return -1
@@ -6062,16 +7887,37 @@ def py_obj_issubclass(derived, cls) -> int:
     if cls_is_capi_type == 0 and load_i32(cls, 8) != PY_TYPE_CLASS:  # PY_TYPE_CLASS
         py_raise_owned(py_exc_new(3, cstr("issubclass() arg 2 must be a class, a tuple of classes, or a union")))
         return -1
+    # A builtin token or a pcc class's type object stands for its class.
+    if derived_is_capi_type != 0 and pcc_capi_type_has_class(derived) != 0:
+        derived_class = pcc_capi_type_to_class(derived)
+        derived_matched: int = _obj_issubclass(derived_class, cls, hooks)
+        py_decref(derived_class)
+        return derived_matched
+    if cls_is_capi_type != 0 and pcc_capi_type_has_class(cls) != 0:
+        cls_class = pcc_capi_type_to_class(cls)
+        cls_matched: int = _obj_issubclass(derived, cls_class, hooks)
+        py_decref(cls_class)
+        return cls_matched
     # Validate derived before this universal match, including extension types.
     if ptr_eq(cls, global_load_ptr("py_object_root_cache")) != 0:
         return 1
     if derived_is_capi_type != 0 or cls_is_capi_type != 0:
-        if derived_is_capi_type == 0 or cls_is_capi_type == 0:
+        if derived_is_capi_type != 0 and cls_is_capi_type == 0:
+            builtin_token = pcc_capi_builtin_type_token(cls)
+            if ptr_is_null(builtin_token) == 0 and ptr_eq(builtin_token, cls) == 0:
+                # A builtin class such as type: its C-API token's subtypes.
+                return pcc_capi_type_object_issubclass(derived, builtin_token)
+            return pcc_capi_type_native_base_issubclass(derived, cls)
+        if derived_is_capi_type == 0:
             return 0
         return pcc_capi_type_object_issubclass(derived, cls)
-    derived = pcc_gc_note_relocation_read(derived)
-    cls = pcc_gc_note_relocation_read(cls)
+    derived = derived
+    cls = cls
     if ptr_eq(derived, cls) != 0:
+        return 1
+    # dict is not an MRO entry of its subclasses; their classes carry the flag.
+    if (ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0
+            and (load_i32(derived, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
         return 1
     n_mro: int = load_i32(derived, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(derived, PYCLASSOBJECT_MRO_OFFSET)

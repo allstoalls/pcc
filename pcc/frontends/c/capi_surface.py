@@ -558,6 +558,9 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PySet_CheckExact", "setobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyAnySet_Check", "setobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyAnySet_CheckExact", "setobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyFrozenSet_New", "setobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyFrozenSet_Check", "setobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyFrozenSet_CheckExact", "setobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyBytes_FromString", "bytesobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(
         "PyBytes_FromStringAndSize", "bytesobject.h", CApiPriority.RUNTIME_CORE, True

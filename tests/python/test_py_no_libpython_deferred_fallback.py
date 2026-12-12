@@ -29,7 +29,6 @@ def test_deferred_cpython_fallback_becomes_native_error_stub(tmp_path, monkeypat
         str(src),
         str(exe),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     run = subprocess.run(
@@ -77,7 +76,6 @@ def test_deferred_method_and_generator_fallbacks_become_native_stubs(
         str(src),
         str(exe),
         backend="self",
-        libpython_mode="off",
         ir_scaffold_mode="on",
     )
     run = subprocess.run(
@@ -102,8 +100,10 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
     The slot-call path refused such a name with "slot-call CPython name
     requires an output-slot bridge", which failed the whole compile (most
     often a value from a module without a native provider, like ``array``).
-    The function already holds CPython-backed code, so it becomes the same
-    fail-closed stub as any other deferred fallback.
+    A native value converted out of one, ``str()`` of it, was refused for
+    lacking an immediate owned-result handoff, since the bridge's cleanup
+    follows the conversion. The function already holds CPython-backed code,
+    so it becomes the same fail-closed stub as any other deferred fallback.
     """
     src = tmp_path / "deferred_operand.py"
     src.write_text(
@@ -117,8 +117,12 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
                     names = locals()
                     return iter(names)
 
+            def converted(value):
+                names = locals()
+                return "names: " + str(names)
+
             print("imported")
-            for call in (deferred, Deferred().method):
+            for call in (deferred, Deferred().method, converted):
                 try:
                     call("1")
                 except NotImplementedError as exc:
@@ -128,7 +132,7 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
     )
     exe = tmp_path / "deferred_operand.out"
     python_program_compiler(
-        str(src), str(exe), backend="self", libpython_mode="off",
+        str(src), str(exe), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
@@ -138,6 +142,53 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
         "imported",
         "no-libpython function unavailable: deferred_operand.deferred",
         "no-libpython function unavailable: deferred_operand.method",
+        "no-libpython function unavailable: deferred_operand.converted",
+    ]
+
+
+def test_cpython_value_at_a_slot_call_defers_its_generator(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    """The same operand inside a generator body stubs the generator.
+
+    A generator body is lowered into its resume function, which the wrapper
+    stubs when it holds CPython-backed code. The refusal stopped that body
+    half-way and failed the whole compile instead, as it did for
+    ``os.walk`` loops in pcc.package when each module compiles alone.
+    """
+    src = tmp_path / "deferred_generator.py"
+    src.write_text(
+        textwrap.dedent("""
+            from pathlib import Path
+
+
+            def deferred(value):
+                for key, item in locals().items():
+                    yield Path(key)
+
+
+            print("imported")
+            values = deferred("1")
+            print("created")
+            try:
+                next(values)
+            except NotImplementedError as exc:
+                print(str(exc))
+            """),
+        encoding="utf-8",
+    )
+    exe = tmp_path / "deferred_generator.out"
+    python_program_compiler(
+        str(src), str(exe), backend="self",
+        runtime_archive=str(pcc_runtime_archive),
+    )
+    run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == [
+        "imported",
+        "created",
+        "no-libpython function unavailable: deferred_generator.deferred",
     ]
 
 
@@ -181,7 +232,7 @@ def test_class_module_init_does_not_demand_libpython(
 
     exe = tmp_path / "main.out"
     python_program_compiler(
-        str(main), str(exe), backend="self", libpython_mode="off",
+        str(main), str(exe), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)

@@ -159,7 +159,8 @@ def test_compound_statement_becomes_a_hidden_function_and_its_call():
 @pytest.mark.parametrize("statement", (
     "    if True:\n        class Inner:\n            pass\n",
     "    if (n := 1):\n        pass\n",
-    "    if True:\n        global g\n",
+    # A class statement cannot bind a name the class declares global.
+    "    global g\n    class g:\n        pass\n",
 ))
 def test_unmodelled_shapes_fail_closed(statement):
     from pcc.frontends.python.py_lift import LiftError
@@ -179,10 +180,10 @@ def test_class_body_compound_statements_match_cpython_on_five_collectors(
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "class_blocks"
     python_program_compiler(
-        str(source), str(binary), backend="self", libpython_mode="off",
+        str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in range(5):
+    for backend in (0,):
         environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
         environment.pop("LC_ALL", None)
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
