@@ -3,6 +3,7 @@
 from dataclasses import replace
 import io
 import sys
+import weakref
 
 import pytest
 
@@ -178,6 +179,62 @@ def test_source_replay_refusal_precedes_payload_allocation_and_closes_both_store
     assert all(file.closed for file in files)
     assert rows.stream is store.stream is None
     assert budget.retained_bytes == 137
+
+
+@pytest.mark.parametrize("phase", [
+    "Mach-O staged name validation", "Mach-O retained preparation owners",
+])
+def test_staged_symbol_budget_rejects_before_allocation(monkeypatch, phase):
+    budget = _factory_budget()
+    budget.retained_bytes = 137
+    staged = _stage((lambda: _data(),), budget)
+    _, rows, store = staged
+    check = budget.check_peak
+
+    def refuse(raw, *, records=0, entries=0, label="stack-map"):
+        if label == phase:
+            budget.limit_bytes = raw + budget.retained_bytes - 1
+        return check(raw, records=records, entries=entries, label=label)
+
+    def unexpected(*args):
+        pytest.fail("allocated beyond the admitted symbol phase")
+
+    monkeypatch.setattr(budget, "check_peak", refuse)
+    if phase == "Mach-O staged name validation":
+        monkeypatch.setattr(native, "_validate_source_section_names", unexpected)
+    monkeypatch.setattr(native, "_final_symbol_rows", unexpected)
+    with pytest.raises(maps.PreciseStackMapError, match=phase):
+        _source(staged, budget)
+    assert store.read_bytes == 0
+    assert rows.stream is store.stream is None
+    assert budget.retained_bytes == 137
+
+
+def test_staged_symbol_validation_retires_names_before_index_build(monkeypatch):
+    budget = _factory_budget()
+    symbols = tuple(obj.TextSymbol("_alias" + str(i), 0) for i in range(1024))
+    staged = _stage((lambda: replace(_data(), symbols=symbols),), budget)
+    # Enough for the rows and index, but not another concurrent name table.
+    budget.limit_bytes = 3 * 1024 * 1024
+    original_names = native._validate_source_undefined_names
+    original_rows = native._final_symbol_rows
+    references = []
+
+    def validate(names, seen):
+        original_names(names, seen)
+        references.append(weakref.ref(seen))
+
+    def build(*args):
+        assert len(references) == 1 and references[0]() is None
+        return original_rows(*args)
+
+    monkeypatch.setattr(native, "_validate_source_undefined_names", validate)
+    monkeypatch.setattr(native, "_final_symbol_rows", build)
+    source = _source(staged, budget)
+    try:
+        assert [row["name"] for row in source.symbols()] == [s.name for s in symbols]
+    finally:
+        host.close_staged_source_rows(source)
 
 
 def test_source_recounts_surviving_metadata_before_opening_payload_window(monkeypatch):

@@ -28,7 +28,9 @@ hashes separately. Keep the other qualification requirements in #186.
 
 Publication is blocked. The [Stage1 build](https://github.com/allstoalls/pcc/actions/runs/49000899886)
 at `23a193a14` failed to link Darwin-only process calls on Linux and Windows.
-Verify the target guards from `015d74b1a` by rebuilding all four wheels together. The
+On macOS, the symbol tables exceeded the host linker's preparation budget.
+Rebuild all four wheels together to verify target selection and the lifetime
+of temporary symbol tables under the existing memory guard. The
 [full validation](https://github.com/allstoalls/pcc/actions/runs/49001062588) also needs
 passing source checks, ordinary and integration tests, and Stage2 and Stage3 on
 the same revision. Require every distribution file to fit the

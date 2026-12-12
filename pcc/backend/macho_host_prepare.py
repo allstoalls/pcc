@@ -782,9 +782,9 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
                                      row_storage, payload_storage):
     """Publish metadata, validating one exact payload and row replay at a time.
 
-    The construction allowance is unchanged. Once its temporary name sets have
-    actually retired, recount the surviving metadata before opening any payload
-    window. The canonical section/relocation validators still see all bytes.
+    Admit name validation separately from constructing the canonical rows and
+    index. Recount surviving metadata before opening any payload window. The
+    canonical section and relocation validators still see all bytes.
     """
     from .macho_host_output import _ValidationBudget, _require_uninstrumented_owner, _source_bytes
     from .macho_host_payload import _StagedSectionPayloads as payload_type
@@ -813,7 +813,12 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
                 + row_storage.metadata_bytes + payload_storage.metadata_bytes
                 + row_storage.max_window_bytes + 2 * ledger.sequence(len(sections)))
     symbols_count = sum(len(section.symbols) for section in sections) + len(undefined)
-    ledger.keep(retained + 4 * ledger.mapping(symbols_count) + ledger.mapping(len(sections)))
+    # Only the duplicate checks need the full name set. Its keys borrow the
+    # strings already charged in the source metadata. Reserve the undefined
+    # tuple separately since it survives both phases.
+    metadata_bytes = retained + ledger.mapping(len(sections)) + ledger.sequence(len(undefined))
+    symbol_table = ledger.mapping(symbols_count)
+    ledger.check(metadata_bytes + symbol_table, label="Mach-O staged name validation")
     previous = budget.retained_bytes
     payload = raw_rows = real_section = adapter = records = patch = None
     section_rows = symbol_rows = symbol_names = first_target_error = None
@@ -830,6 +835,12 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
             native._validate_source_section_names(metadata, seen, seen_zerofill)
         undefined_names = tuple(undefined)
         native._validate_source_undefined_names(undefined_names, seen)
+        seen = seen_zerofill = None
+        # Keep full table allowances for row dictionaries, sort scratch and
+        # the reusable index. The weak-name set is bounded by its own input.
+        # The subset check can build another set from undefined_names before
+        # any row or index exists, covered by one of those table allowances.
+        ledger.keep(metadata_bytes + 3 * symbol_table + budget._set_bytes(len(weak_undefined)))
         weak_names = set(weak_undefined)
         if not weak_names.issubset(undefined_names):
             raise native.NativeObjectError("weak references must name undefined symbols")
@@ -844,6 +855,7 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
             sections, None, addrs, counts, payload_sizes=sizes,
         )
         symbol_rows = native._final_symbol_rows(sections, undefined_names, weak_names, addrs)
+        weak_names = None
         symbol_index = {symbol["name"]: index for index, symbol in enumerate(symbol_rows)}
         section_by_name = {(section.segname, section.sectname): section for section in sections}
         section_index = {key: index for index, key in enumerate(section_by_name, 1)}
@@ -851,10 +863,8 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
         addresses = {key: addrs[index] for index, key in enumerate(order)}
         targets = tuple(section.section_targets for section in sections)
         layout = (targets, order, addresses)
-        # No validation frame retains seen/weak_names while the largest payload
-        # is read. The numeric index now serves canonical membership validation
-        # and is the exact table published in the final view.
-        seen = seen_zerofill = weak_names = None
+        # The numeric index serves canonical membership validation and is
+        # the exact table published in the final view.
         ledger.retained = retained + sum(_model_bytes(owner, budget) for owner in (
             undefined_names, addrs, sizes, counts, section_rows, symbol_rows,
             symbol_index, section_index, layout,
