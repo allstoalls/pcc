@@ -105,6 +105,11 @@ class _OrderingModel:
             _named_convert=self._convert,
             _named_binary=self._named_binary,
             _type_of=self._tag,
+            _slice_instance=lambda obj: int(type(obj) is slice),
+            _slice_key=lambda obj: (obj.start, obj.stop, obj.step),
+            py_obj_richcompare=lambda a, b, op: ORACLES[op](a, b),
+            global_load_ptr={"py_True": True}.__getitem__,
+            py_decref=lambda obj: None,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             py_str_payload=lambda obj: str.__str__(obj) if isinstance(obj, str) else None,
             py_tuple_payload=lambda obj: tuple(obj) if isinstance(obj, tuple) else None,
@@ -128,7 +133,8 @@ class _OrderingModel:
         )
         _load_bodies(
             self.namespace, "pcc/runtime/py/py_obj_ops_compare.py",
-            {"_user_order", "_obj_order", "_builtin_order", "_order_payload",
+            {"_slice_pair", "_slice_compare_bit", "_slice_richcompare",
+             "_user_order", "_obj_order", "_builtin_order", "_order_payload",
              "_order_verdict", "_is_number_tag", "_bytes_orderable",
              *(entry for entry, _, _, _, _ in OPS)},
             ("_ORDER_",),
@@ -243,6 +249,15 @@ class _OrderingModel:
 
     def compare(self, entry, left, right):
         return self.namespace[entry](left, right)
+
+
+@pytest.mark.parametrize("entry,op,oracle,name,rname", OPS, ids=["lt", "le", "gt", "ge"])
+def test_slice_pair_compares_bounds_before_user_dispatch(entry, op, oracle, name, rname):
+    model = _OrderingModel()
+    left, right = slice(1, 3, 1), slice(1, 4, 1)
+    assert model.compare(entry, left, right) == int(oracle(left, right))
+    assert model.error is None
+    assert model.calls == []
 
 
 @pytest.mark.parametrize("entry,op,oracle,name,rname", OPS, ids=["lt", "le", "gt", "ge"])
