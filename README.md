@@ -347,7 +347,7 @@ self-hosting, package compatibility and other platforms are still in progress.
 
 See [current work and blockers](docs/status.md),
 [verification results by revision](docs/verification-status.md), and the
-[development repository's CI runs](https://github.com/ikshengmin/pcc/actions/workflows/pcc1-package-parity.yml).
+[CI runs](https://github.com/allstoalls/pcc/actions/workflows/pcc1-package-parity.yml).
 
 ## Documentation
 

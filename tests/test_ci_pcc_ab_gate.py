@@ -449,7 +449,7 @@ def test_artifact_redirect_does_not_receive_github_token(tmp_path, monkeypatch):
     assert archive.json("receipt.json") == {}
     assert requested[0].get_header("Authorization") == "Bearer test-secret"
     assert requested[1].get_header("Authorization") is None
-    assert requested[0].full_url == "https://api.github.com/repos/ikshengmin/pcc/actions/artifacts/7/zip"
+    assert requested[0].full_url == "https://api.github.com/repos/allstoalls/pcc/actions/artifacts/7/zip"
 
 
 def test_artifact_redirect_to_unrelated_host_is_rejected(tmp_path, monkeypatch):

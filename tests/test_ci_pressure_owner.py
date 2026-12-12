@@ -492,7 +492,7 @@ def test_pressure_owner_keeps_build_and_tests_inside_existing_lock(tmp_path, mon
     manifest_source = {"commit": "a" * 40, "source_sha256": "b" * 64, "clean_commit": True}
     source = dict(manifest_source, source_file_count=1588,
                   source_scope="compiler-runtime-headers-build-harness-v1")
-    lease = {"repository": "ikshengmin/pcc", "run_id": 123, "run_attempt": 1}
+    lease = {"repository": "allstoalls/pcc", "run_id": 123, "run_attempt": 1}
     manifest = {"source": manifest_source, "producer": lease, "platform": "linux-x86_64", "target": "host-target",
                 "paths": {"compiler": "pcc1", "runtime": "ordinary.a"},
                 "files": {p.name: {"sha256": gate.digest(p)} for p in (compiler, original_runtime)}}

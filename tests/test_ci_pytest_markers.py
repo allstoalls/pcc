@@ -687,7 +687,7 @@ def test_admitted_fixture_rechecks_lease_source_and_runtime_bytes(tmp_path, monk
     manifest_source = {'commit': 'a' * 40, 'source_sha256': 'b' * 64, 'clean_commit': True}
     source = dict(manifest_source, source_file_count=1588,
                   source_scope='compiler-runtime-headers-build-harness-v1')
-    lease = {'repository': 'ikshengmin/pcc', 'run_id': 123, 'run_attempt': 1}
+    lease = {'repository': 'allstoalls/pcc', 'run_id': 123, 'run_attempt': 1}
     compiler_rel, runtime_rel = 'build/bootstrap/pcc1', 'build/runtime.a'
     compiler, runtime = tmp_path / compiler_rel, tmp_path / runtime_rel
     compiler.parent.mkdir(parents=True)

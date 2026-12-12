@@ -27,7 +27,7 @@ sets current priorities, including the source frontends.
 
 A bare "推进", "continue" or "proceed" authorizes one round from the
 [work order](docs/status.md#work-order), including issue assignment and
-publication of the result to `shenming/master` under the collaboration rules
+publication of the result to `origin/master` (allstoalls/pcc) under the collaboration rules
 below. A named item, issue or project selects that target. If the target has
 no executable unit, report its blocker and stop. Parallel agents use separate
 worktrees and choose issues with disjoint files. Heavy jobs share the existing
@@ -91,7 +91,7 @@ due and wait for the maintainer.
 ## Shared work and changes
 
 - Commit and push only with current-session authorization. Stage only the task's files, use `[skip ci]`, pull
-  `shenming/master` with rebase, integrate both sides of conflicts and push normally. Repeat if the remote
+  `origin/master` with rebase, integrate both sides of conflicts and push normally. Repeat if the remote
   advances. Trust peers' conflict-free validation and verify actual resolutions. Preserve local changes and
   published history. No force-push, destructive restore/reset/revert/stash/clean or branch switch that
   discards work.

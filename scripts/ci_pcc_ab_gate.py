@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-REPOSITORY = "ikshengmin/pcc"
+REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 MASTER_REF = "refs/heads/master"
