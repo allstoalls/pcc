@@ -8,6 +8,7 @@ from pcc.unsafe import (
     fd_control, load_i32, load_ptr, null, ptr_is_null, stack_alloc, store_ptr,
 )
 import os
+import sys
 
 _pipe = extern("pipe", (c_rawptr,), c_int)
 _errno = extern("pcc_errno_get", (), c_int)
@@ -31,6 +32,8 @@ def _check(code):
 
 
 def _make_pipe():
+    if sys.platform != "darwin":
+        raise NotImplementedError("live pipes require Darwin")
     pair = stack_alloc(8)
     if _pipe(pair) < 0:
         raise OSError(_errno(), "pipe failed")
@@ -51,6 +54,8 @@ def _make_pipe():
 
 
 def _launch(args, environment, cwd, stdin, stdout, stderr):
+    if sys.platform != "darwin":
+        raise NotImplementedError("live process creation requires Darwin")
     actions = stack_alloc(8)
     attributes = stack_alloc(8)
     pid = stack_alloc(4)

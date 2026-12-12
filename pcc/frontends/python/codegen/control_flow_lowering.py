@@ -161,6 +161,18 @@ class ControlFlowLoweringMixin:
             ">=",
         ):
             lhs = expr.lhs
+            # Native sys.platform reads target_sys_platform() from the runtime.
+            # Use the same target here so a guarded platform ABI never reaches
+            # another target's linker, even inside a lazily imported module.
+            if (
+                expr.op in ("==", "!=")
+                and isinstance(lhs, Attr) and lhs.name == "platform"
+                and isinstance(lhs.obj, Name)
+                and self._native_builtin_module_for_name(lhs.obj.ident) == "sys"
+                and isinstance(expr.rhs, StrLit)
+            ):
+                equal = expr.rhs.value == self._target_sys_platform_text()
+                return equal if expr.op == "==" else not equal
             if (
                 expr.op in ("==", "!=")
                 and isinstance(lhs, Attr) and lhs.name == "name"
