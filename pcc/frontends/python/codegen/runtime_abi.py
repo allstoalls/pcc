@@ -1640,10 +1640,8 @@ RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
     "py_gc_get_count": _READONLY_RUNTIME_ATTRS,
     "py_gc_get_threshold": _READONLY_RUNTIME_ATTRS,
     # Not pcc_gc_backend / pcc_gc_telemetry: their first call initializes the
-    # GC configuration from PCC_GC_BACKEND.  Runtime code calls
-    # gc_backend_current() as a statement for exactly that effect, and a
-    # readonly declaration let DCE delete it (frame roots then went
-    # unregistered under GC1-4 when frame entry was the first GC call).
+    # GC configuration. Calls to gc_backend_current() for this side
+    # effect must survive dead code elimination even if the result is unused.
     "pcc_threads_enabled": _READONLY_RUNTIME_ATTRS,
     "pcc_refcount_strategy": _READONLY_RUNTIME_ATTRS,
 }

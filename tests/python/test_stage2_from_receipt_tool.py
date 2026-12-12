@@ -392,15 +392,19 @@ def test_stage2_runner_args_carry_every_resource_envelope_field():
     )
     # run() resolves automatic selection before building this Namespace.
     args.max_tree_rss_bytes = 8 * 1024 * 1024 * 1024
-    runner_args = tool._runner_args(args, {"PCC_GC_BACKEND": "3"})
+    runner_args = tool._runner_args(args, {})
     envelope = tool.stage_ab._resource_envelope(
         args=runner_args, environment={}, process={}
     )
     assert envelope["frontend_jobs"] == 2
-    assert envelope["gc_backend"] == 3
+    assert envelope["gc_backend"] == 0
     assert envelope["self_backend_jobs"] == 2
     assert envelope["max_tree_rss_bytes"] == 8 * 1024 * 1024 * 1024
-    explicit = tool._parser().parse_args(
-        ["--stage1-dir", "/tmp/s1", "--output-dir", "/tmp/s2", "--gc-backend", "1"]
-    )
-    assert tool._runner_args(explicit, {"PCC_GC_BACKEND": "4"}).gc_backend == 1
+    assert tool._runner_args(args, {"PCC_GC_BACKEND": "0"}).gc_backend == 0
+    for old in ("1", "2", "3", "4", "invalid"):
+        with pytest.raises(tool.Stage2ReceiptError, match="collector"):
+            tool._runner_args(args, {"PCC_GC_BACKEND": old})
+    with pytest.raises(SystemExit):
+        tool._parser().parse_args(
+            ["--stage1-dir", "/tmp/s1", "--output-dir", "/tmp/s2", "--gc-backend", "1"]
+        )

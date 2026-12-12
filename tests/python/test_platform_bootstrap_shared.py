@@ -36,16 +36,21 @@ def _fake_platform(tmp_path, monkeypatch):
             output = Path(command[command.index("-o") + 1])
             output.write_bytes(b"\x7fELF immutable compiler")
         elif log_path.name.startswith("canary"):
-            log_path.write_text(env["PCC_GC_BACKEND"] + "\n" + str(2 ** 80 + 42) + "\n")
+            assert "PCC_GC_BACKEND" not in env
+            log_path.write_text("0\n" + str(2 ** 80 + 42) + "\n")
         return {"seconds": 1, "peak_tree_rss": 10, "command": list(command), "log": str(log_path)}
 
     monkeypatch.setattr(platform, "run", run)
     return events
 
 
-def test_all_gc_chains_build_runtime_and_stage1_once_and_verify_each_gc(tmp_path, monkeypatch):
+def test_build_runtime_and_stage1_once_and_verify_current_collector(tmp_path, monkeypatch):
     events = _fake_platform(tmp_path, monkeypatch)
-    receipt = platform.run_matrix(("0", "1", "2", "3", "4"), tmp_path / "matrix")
+    monkeypatch.setenv("PCC_GC_BACKEND", "4")
+    with pytest.raises(ValueError, match="single collector"):
+        platform.run_matrix(("0", "1"), tmp_path / "matrix")
+    assert not events
+    receipt = platform.run_matrix(("0",), tmp_path / "matrix")
     runtime = [event for event in events if "pcc.frontends.python.owned_runtime_build" in event[0]]
     host_stage = [event for event in events if "pcc" in event[0] and "-m" in event[0] and "--ir-scaffold=on" in event[0]]
     assert len(runtime) == len(host_stage) == 1
@@ -131,13 +136,13 @@ def test_invalid_admitted_stage1_worker_budget_never_executes_native_chain(
     assert events == []
 
 
-def test_separate_gc_gates_reuse_one_shared_preparation(tmp_path, monkeypatch):
+def test_separate_gates_reuse_one_shared_preparation(tmp_path, monkeypatch):
     events = _fake_platform(tmp_path, monkeypatch)
     # Exercise mocked provisioning only after replacing platform.run.
     # The real guard and the enclosing launcher environment remain unchanged.
     monkeypatch.delenv("PCC_TEST_NO_NATIVE_PROVISIONING", raising=False)
-    for backend in ("0", "1"):
-        assert platform.run_from_shared(backend, tmp_path / ("gc" + backend))["qualified"]
+    for index in range(2):
+        assert platform.run_from_shared("0", tmp_path / f"run{index}")["qualified"]
     assert sum("pcc.frontends.python.owned_runtime_build" in event[0] for event in events) == 1
 
 
@@ -148,12 +153,12 @@ def test_stage1_deadline_does_not_extend_runtime_later_stages_or_canaries(
 ):
     events = _fake_platform(tmp_path, monkeypatch)
     receipt = platform.run_matrix(
-        ("0", "1", "2", "3", "4"), tmp_path / "matrix",
+        ("0",), tmp_path / "matrix",
         stage_limit=stage_limit, timeout=6000, stage1_timeout=stage1_timeout,
     )
-    assert receipt["gc_backends"] == ["0", "1", "2", "3", "4"]
+    assert receipt["gc_backends"] == ["0"]
     assert receipt["aggregate_rss_limit"] == 17179869184
-    assert receipt["parallel_chains"] == 2
+    assert receipt["parallel_chains"] == 1
     host_builds = canary_runs = 0
     for command, _environment, _rss, native, deadline in events:
         if "--ir-scaffold=on" in command and "-m" in command:
@@ -166,7 +171,7 @@ def test_stage1_deadline_does_not_extend_runtime_later_stages_or_canaries(
             canary_runs += 1
             assert native and deadline == 60
     assert host_builds == 1
-    assert canary_runs == 1 + 5 * stage_limit
+    assert canary_runs == 1 + stage_limit
 
 
 def test_stage1_deadline_survives_run_chain_lock_recursion(tmp_path, monkeypatch):
@@ -223,7 +228,7 @@ def test_same_integration_run_peers_wait_and_reuse_the_common_build(tmp_path, mo
         first = pool.submit(platform.run_from_shared, "0", tmp_path / "gc0", run_id="same-session")
         try:
             assert started.wait(3)
-            second = pool.submit(platform.run_from_shared, "1", tmp_path / "gc1", run_id="same-session")
+            second = pool.submit(platform.run_from_shared, "0", tmp_path / "peer", run_id="same-session")
             assert second_queued.wait(3)
             assert not second.done()
         finally:
@@ -264,7 +269,7 @@ def test_shared_input_drift_is_rejected_before_native_stage(tmp_path, monkeypatc
     Path(shared["compiler_path"]).write_bytes(b"tampered")
     count = len(events)
     with pytest.raises(RuntimeError, match="shared Stage1 identity changed"):
-        platform.run_chain("1", tmp_path / "gc1", shared=shared)
+        platform.run_chain("0", tmp_path / "peer", shared=shared)
     assert len(events) == count
 
 

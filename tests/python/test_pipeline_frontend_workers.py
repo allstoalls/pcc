@@ -432,7 +432,7 @@ def test_summary_plan_uses_the_one_collector_and_measured_driver(monkeypatch):
     assert receipt["worker_peak_reservation_bytes"] == 1012133838
     assert receipt["worker_peak_reservation_bytes"] >= (677199872 * 5 + 3) // 4 + 128 * 1024**2
     assert jobs == 3
-    assert receipt["collector"] == 0 and receipt["worker_env"] == "PCC_GC_BACKEND=0"
+    assert receipt["collector"] == 0 and receipt["worker_env"] == ""
     assert receipt["coordinator_rss_bytes"] == 4425498624
     assert receipt["coordinator_reserve_bytes"] == 4559716352
     assert receipt["pool"] == "fixed-width"
@@ -457,11 +457,11 @@ def test_summary_command_environment_uses_the_admission_snapshot(monkeypatch):
     monkeypatch.setenv("PCC_GC_BACKEND", "0")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     _chunks, _jobs, admission = workers.compiled_native_summary_plan(1, [1024], 1024)
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
+    monkeypatch.delenv("PCC_GC_BACKEND")
     argv, vector = _command_spec(admission["worker_env"] + " child")
     assert argv == ["child"]
     assert admission["collector"] == 0
-    assert dict(item.split("=", 1) for item in vector)["PCC_GC_BACKEND"] == "0"
+    assert not any(item.startswith("PCC_GC_BACKEND=") for item in vector)
 
 
 @pytest.mark.parametrize("root_count", [0, 1, 15])

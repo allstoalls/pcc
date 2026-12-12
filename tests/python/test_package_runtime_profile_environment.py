@@ -26,7 +26,6 @@ from tests.python.package_environment_profile_contract import (
 )
 
 COMBINED_PROFILE = {
-    "PCC_GC_BACKEND": "4",
     "PCC_REFCOUNT_KIND": "cycle",
     "PCC_BACKEND": "self",
     "PCC_WITH_THREADS": "1",
@@ -63,7 +62,7 @@ def test_llvm_and_self_backend_owners_share_one_environment(tmp_path):
 
 
 def test_runtime_profile_reports_declared_axes():
-    profile = runtime_profile(COMBINED_PROFILE)
+    profile = runtime_profile(dict(COMBINED_PROFILE, PCC_GC_BACKEND="4"))
     assert profile["schema"] == RUNTIME_PROFILE_SCHEMA
     assert profile["values"] == COMBINED_PROFILE
     assert runtime_profile({})["values"] == {

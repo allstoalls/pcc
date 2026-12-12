@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time the threading benchmark programs on pcc's collectors and on CPython.
+"""Time the threading benchmark programs on pcc and on CPython.
 
 The programs live in ``tests/benchmarks/threading/programs``. Each prints its
 result fields and, last, the seconds its measured section took. A pcc run must
@@ -7,10 +7,10 @@ print exactly CPython's fields for the same arguments; a mismatch or a failing
 run fails the measurement instead of recording a time. Every measurement is
 appended to ``--out`` as one JSON line as soon as it is taken.
 
-Example (full sizes, GC0 and GC4, three runs each)::
+Example (full sizes, three runs each)::
 
     uv run python scripts/run_threading_benchmarks.py \
-        --out /tmp/threading.jsonl --backends 0,4 --repeats 3
+        --out /tmp/threading.jsonl --backends 0 --repeats 3
 """
 
 from __future__ import annotations
@@ -120,10 +120,12 @@ def run_benchmarks(
     runtime_archive: str | None = None,
     timeout: float = 600.0,
 ) -> list[dict]:
-    """Compile every program once, then measure CPython and each collector
-    for every argument list. Returns the rows it appended to ``out``."""
+    """Measure CPython and PCC for each argument list. Return rows appended to ``out``."""
+    if backends != (0,):
+        raise ValueError("expected the single collector (0)")
     outdir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
+    env.pop("PCC_GC_BACKEND", None)
     rows: list[dict] = []
 
     def emit(row: dict) -> None:
@@ -140,12 +142,8 @@ def run_benchmarks(
             source = str(PROGRAMS / (name + ".py"))
             reference = measure([cpython, source, *args], env, repeats, timeout, None)
             emit({"label": "cpython", "program": name, "args": list(args), **reference})
-            for backend in backends:
-                backend_env = dict(env, PCC_GC_BACKEND=str(backend))
-                result = measure([str(binary), *args], backend_env, repeats, timeout,
-                                 reference["fields"])
-                emit({"label": f"pcc-gc{backend}", "program": name, "args": list(args),
-                      **result})
+            result = measure([str(binary), *args], env, repeats, timeout, reference["fields"])
+            emit({"label": "pcc-gc0", "program": name, "args": list(args), **result})
     return rows
 
 
@@ -160,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-dir", type=Path, default=None,
                         help="where the binaries go (default: next to --out)")
     parser.add_argument("--programs", default=",".join(SINGLE_THREAD + MULTI_THREAD))
-    parser.add_argument("--backends", default="0,1,2,3,4")
+    parser.add_argument("--backends", choices=("0",), default="0")
     parser.add_argument("--threads", default=",".join(str(n) for n in THREAD_COUNTS))
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--small", action="store_true",

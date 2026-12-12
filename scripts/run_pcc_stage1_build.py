@@ -663,7 +663,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--jobs", type=str, default="auto")
     parser.add_argument("--memory-budget-bytes", type=int, default=0)
     parser.add_argument("--self-backend-jobs", type=int, default=8)
-    parser.add_argument("--gc-backend", type=int, default=0, choices=range(5))
+    parser.add_argument("--gc-backend", type=int, default=0, choices=(0,))
     parser.add_argument("--with-threads", type=int, default=1, choices=(1,))
     parser.add_argument("--direct-indexed-emit", action="store_true")
     parser.add_argument(

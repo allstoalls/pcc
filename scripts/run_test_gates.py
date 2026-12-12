@@ -15,11 +15,11 @@ Usage:
   scripts/run_test_gates.py --gate final-language
   scripts/run_test_gates.py --gate coroutine-scheduler-roots
   scripts/run_test_gates.py --gate goal-closure-bundle
-  scripts/run_test_gates.py --gate gc-production-contract [--backends "0 3 4"]
+  scripts/run_test_gates.py --gate gc-production-contract [--backends 0]
   scripts/run_test_gates.py --gate gc-longrun [--out-dir DIR] [--churn-rounds N]
 
 Environment equivalents are preserved: ``GC_BACKENDS`` and
-``GC_CONTRACT_SUITE`` select the GC production-contract matrix.
+``GC_CONTRACT_SUITE`` select the GC production contract.
 """
 
 from __future__ import annotations
@@ -82,6 +82,7 @@ _LONGRUN_WORKLOADS = (
 def _child_env() -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop("LC_ALL", None)
+    environment.pop("PCC_GC_BACKEND", None)
     return environment
 
 
@@ -171,29 +172,15 @@ def gate_gc_production_contract(args) -> int:
     backends = (
         args.backends
         or os.environ.get("GC_BACKENDS")
-        or "0 1 2 3 4"
+        or "0"
     ).split()
     if not (ROOT / suite).is_dir():
         print(f"error: contract suite dir not found: {suite}", file=sys.stderr)
         return 2
-    failed: list[str] = []
-    for backend in backends:
-        print(f"=== PCC_GC_BACKEND={backend} production contract ({suite}) ===")
-        if run_pytest((suite,), extra_env={"PCC_GC_BACKEND": backend}) != 0:
-            print(
-                f"!!! backend #{backend} FAILED the common production contract",
-                file=sys.stderr,
-            )
-            failed.append(backend)
-    if failed:
-        print(
-            "5-GC production contract: FAILED (a production backend is a "
-            "release blocker): " + " ".join(failed),
-            file=sys.stderr,
-        )
-        return 1
-    print(f"5-GC production contract: PASS (all backends {' '.join(backends)})")
-    return 0
+    if backends != ["0"]:
+        print("error: expected the single collector (0)", file=sys.stderr)
+        return 2
+    return run_pytest((suite,))
 
 
 def gate_gc_longrun(args) -> int:
@@ -229,26 +216,24 @@ def gate_gc_longrun(args) -> int:
             return code
         binaries[name] = binary
 
-    # A crashing (workload, backend) pair must not abort the matrix: record
+    # A crashing workload must not abort the remaining cases. Record
     # per-series exit codes in status.tsv and continue.
     status_path = out_dir / "status.tsv"
     rows: list[str] = []
-    for backend in ("0", "1", "2", "3", "4"):
-        for name, _source, rounds_key in _LONGRUN_WORKLOADS:
-            count = str(rounds[rounds_key])
-            print(f"[gc_longrun] {name} backend={backend} rounds={count}", flush=True)
-            environment = _child_env()
-            environment["PCC_GC_BACKEND"] = backend
-            csv_path = out_dir / f"{name}.gc{backend}.csv"
-            with csv_path.open("wb") as stream:
-                completed = subprocess.run(
-                    [str(binaries[name]), count],
-                    cwd=str(ROOT),
-                    env=environment,
-                    stdout=stream,
-                    check=False,
-                )
-            rows.append(f"{name}\tgc{backend}\texit={completed.returncode}")
+    for name, _source, rounds_key in _LONGRUN_WORKLOADS:
+        count = str(rounds[rounds_key])
+        print(f"[gc_longrun] {name} backend=0 rounds={count}", flush=True)
+        environment = _child_env()
+        csv_path = out_dir / f"{name}.gc0.csv"
+        with csv_path.open("wb") as stream:
+            completed = subprocess.run(
+                [str(binaries[name]), count],
+                cwd=str(ROOT),
+                env=environment,
+                stdout=stream,
+                check=False,
+            )
+        rows.append(f"{name}\tgc0\texit={completed.returncode}")
     status_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     print(f"[gc_longrun] done — series under {out_dir} (exit codes: {status_path})")
     return 0

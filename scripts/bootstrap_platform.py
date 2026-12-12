@@ -1,6 +1,6 @@
-"""Portable, source-identified five-GC self-host qualification driver.
+"""Portable, source-identified self-host qualification driver.
 
-Runs a full host -> pcc1 -> pcc2 -> pcc3 chain for every selected GC. Unlike
+Runs a full host -> pcc1 -> pcc2 -> pcc3 chain on the single collector. Unlike
 the Darwin reference harness this entry needs neither Bash nor Mach-O tools.
 """
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import mmap
@@ -19,7 +18,6 @@ import struct
 import tempfile
 import subprocess
 import sys
-import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -363,9 +361,16 @@ def _record_stage2_prepare_refusal(out_dir, source, command, error):
         pass
 
 
+def _require_current_collector(gc_backend):
+    if str(gc_backend) != "0":
+        raise ValueError("only the reference-counting collector (0) is supported")
+
+
 def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
     """Qualification always completes compilation in the supervised process."""
+    _require_current_collector(gc_backend)
     environment = os.environ.copy()
+    environment.pop("PCC_GC_BACKEND", None)
     environment.pop("LC_ALL", None)
     environment.pop("PCC_STAGE2_EXPORT_EVIDENCE_DIR", None)
     # Stage2 sampling launch identity must never reach another stage/canary.
@@ -373,7 +378,7 @@ def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
         if name.startswith("PCC_STAGE2_WORKER_CPU_ASM_") or name == "PCC_BOOTSTRAP_STAGE2_WORKER_CPU_PC":
             environment.pop(name, None)
     environment.update({
-        "PCC_GC_BACKEND": str(gc_backend), "PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
+        "PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
         "PCC_IR_TO_OBJ_EMITTER": "pcc", "PCC_RUNTIME_CC": "pcc", "PCC_RUNTIME_HIGH": "py",
         "PCC_RUNTIME_DIR": str(ROOT / "pcc" / "runtime"),
         "PCC_PY_FRONTEND_IR_CACHE": "0", "PCC_SELF_BACKEND_OBJECT_CACHE": "0",
@@ -431,6 +436,7 @@ def _stage_compiler_environment(environment, out_dir, stage, gc_backend, *, stag
 def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeout=None,
               rss_limit=17179869184, allow_dirty=False, shared=None, jobs=1, lock_held=False, cancel=None,
               runtime_archive=None):
+    _require_current_collector(gc_backend)
     if not lock_held:
         with performance_lock():
             return run_chain(gc_backend, out_dir, stage_limit=stage_limit, timeout=timeout,
@@ -766,6 +772,7 @@ def _same_run_admission(common, run_id, timeout):
 def run_from_shared(gc_backend, out_dir, *, stage_limit=3, timeout=2400,
                     rss_limit=17179869184, allow_dirty=False, run_id=None):
     """Reuse a verified common input for separately selected integration gates."""
+    _require_current_collector(gc_backend)
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     out_dir = Path(out_dir).resolve()
@@ -801,59 +808,37 @@ def run_from_shared(gc_backend, out_dir, *, stage_limit=3, timeout=2400,
 def run_matrix(backends, out_dir, *, stage_limit=3, timeout=2400, stage1_timeout=None,
                rss_limit=17179869184, allow_dirty=False, cpu_budget=4, lock_held=False,
                runtime_archive=None):
-    """One immutable runtime/Stage1, then resource-bounded native chains."""
+    """Build one shared Stage1 and verify the requested native stages."""
+    if tuple(backends) != ("0",):
+        raise ValueError("expected the single collector (0)")
     out_dir = Path(out_dir).resolve()
-    stage1_jobs = shared_stage1_jobs(cpu_budget, rss_limit)
-    slots = min(len(backends), 2, max(1, stage1_jobs // 2),
-                max(1, rss_limit // (4 * 1024 ** 3)))
-    # Preserve the simultaneous-chain bound for legacy matrix callers, but
-    # a sole chain must retain the same admitted CPU ceiling as Stage1.
-    jobs = stage1_jobs if slots == 1 else max(1, min(2, stage1_jobs // slots))
-    chain_rss = rss_limit // max(1, slots)
+    jobs = shared_stage1_jobs(cpu_budget, rss_limit)
     with (contextlib.nullcontext() if lock_held else performance_lock()):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "matrix-receipt.json").unlink(missing_ok=True)
         shared = run_chain("0", out_dir / "shared", stage_limit=1, timeout=timeout,
                            stage1_timeout=stage1_timeout,
                            rss_limit=rss_limit, allow_dirty=allow_dirty,
-                           jobs=stage1_jobs, lock_held=True,
+                           jobs=jobs, lock_held=True,
                            runtime_archive=runtime_archive)
-        cancelled = threading.Event()
-        def execute(backend):
-            if cancelled.is_set():
-                raise RuntimeError("qualification cancelled after a peer failure")
-            return run_chain(backend, out_dir / ("gc" + backend), stage_limit=stage_limit,
-                             timeout=timeout, stage1_timeout=stage1_timeout,
-                             rss_limit=chain_rss, allow_dirty=allow_dirty,
-                             shared=shared, jobs=jobs, lock_held=True, cancel=cancelled)
-        pool = ThreadPoolExecutor(max_workers=slots)
-        futures = {pool.submit(execute, backend): backend for backend in backends}
-        results = {}
-        try:
-            for future in as_completed(futures):
-                results[futures[future]] = future.result()
-        except BaseException:
-            cancelled.set()
-            for future in futures:
-                future.cancel()
-            raise
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
-        receipts = [results[backend] for backend in backends]
+        chain = run_chain("0", out_dir / "gc0", stage_limit=stage_limit,
+                          timeout=timeout, stage1_timeout=stage1_timeout,
+                          rss_limit=rss_limit, allow_dirty=allow_dirty,
+                          shared=shared, jobs=jobs, lock_held=True)
         if source_identity(allow_dirty) != shared["source"]:
-            raise RuntimeError("source changed during five-GC matrix")
+            raise RuntimeError("source changed during bootstrap")
         receipt = {"schema": "pcc.platform-bootstrap-matrix.v1", "source": shared["source"],
-                   "shared": shared, "gc_backends": list(backends), "chains": receipts,
-                   "parallel_chains": slots, "jobs_per_chain": jobs,
+                   "shared": shared, "gc_backends": ["0"], "chains": [chain],
+                   "parallel_chains": 1, "jobs_per_chain": jobs,
                    "aggregate_cpu_budget": cpu_budget, "aggregate_rss_limit": rss_limit,
-                   "qualified": all(item["qualified"] for item in receipts)}
+                   "qualified": chain["qualified"]}
         (out_dir / "matrix-receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
         return receipt
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gc", default="all", choices=("all", "0", "1", "2", "3", "4"))
+    parser.add_argument("--gc", default="0", choices=("all", "0"))
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--stage", type=int, default=3, choices=(1, 2, 3))
     parser.add_argument("--timeout", type=int, default=2400,
@@ -870,17 +855,16 @@ def main(argv=None):
     if (args.timeout <= 0 or (args.stage1_timeout is not None and args.stage1_timeout <= 0)
             or args.rss_limit <= 0 or args.cpu_budget <= 0):
         parser.error("timeout, CPU budget and RSS limit must be positive")
-    backends = ("0", "1", "2", "3", "4") if args.gc == "all" else (args.gc,)
+    backends = ("0",)  # --gc all remains a spelling for every supported collector.
     if not args.inside_matrix:
         with performance_lock():
             out_dir = Path(args.out_dir).resolve()
             out_dir.mkdir(parents=True, exist_ok=True)
             child_args = list(sys.argv[1:] if argv is None else argv)
             command = [sys.executable, str(Path(__file__).resolve()), *child_args, "--inside-matrix", "--lock-held"]
-            rounds = (len(backends) + 1) // 2
             extra_stage1_time = max(0, args.stage1_timeout - args.timeout) if args.stage1_timeout is not None else 0
             return run(command, cwd=ROOT, env=os.environ.copy(), log_path=out_dir / "matrix.log",
-                       timeout=args.timeout * (2 + 2 * rounds) + extra_stage1_time + 300,
+                       timeout=args.timeout * 4 + extra_stage1_time + 300,
                        rss_limit=args.rss_limit)
     return run_matrix(backends, args.out_dir, stage_limit=args.stage, timeout=args.timeout,
                       stage1_timeout=args.stage1_timeout,

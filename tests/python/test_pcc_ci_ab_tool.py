@@ -423,7 +423,7 @@ def _mechanism_result_fixture(tool, mechanism, tmp_path):
             runs = [None]
             binary, command = host, [str(host), str(program)]
         else:
-            runs = range(5)
+            runs = (0,)
             binary = root / (owner + "-binary")
             binary.write_bytes(b"synthetic native output, not executed")
             command = [str(binary)]
@@ -439,7 +439,7 @@ def _mechanism_result_fixture(tool, mechanism, tmp_path):
             out = mechanism.EXPECTED + ("" if gc is None else "GC " + str(gc) + "\n")
             row = {"owner": owner, "gc": gc, "returncode": 0, "stdout": out, "stderr": "", "command": command,
                    "binary_sha256": tool._sha(binary), "environment": {} if gc is None else
-                   {"PCC_GC_BACKEND": str(gc), "PATH": "/nonexistent"}}
+                   {"PATH": "/nonexistent"}}
             for key in ("stdout", "stderr"):
                 path = root / (owner + "-" + str(gc) + "." + key)
                 path.write_text(row[key])
@@ -523,7 +523,7 @@ def test_mechanism_rejects_incomplete_fabricated_or_mutated_evidence(tool, mecha
     elif mutation == "missing_gc":
         result["executions"].pop()
     elif mutation == "wrong_gc_output":
-        result["executions"][-1]["stdout"] = mechanism.EXPECTED + "GC 0\n"
+        result["executions"][-1]["stdout"] = mechanism.EXPECTED + "GC 4\n"
     elif mutation == "missing_owner":
         result["compiles"].pop()
     elif mutation == "host_fallback":

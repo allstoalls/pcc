@@ -31,7 +31,7 @@ HELPER = "_without_attribute_error_handler_imports"
 FIXTURE = "tests/python/conftest.py"
 ARTIFACTS = {
     "identity_cases.py": "e0c038728fa336716565c5a7daaf91f1646fbe8d8db0d5732fd4502b11a2420a",
-    "native_cases.py": "3733fece119c39b9f6410c4d8a504d92c47c659fc64d523740f4246f3f9870fc",
+    "native_cases.py": "787e36628b515f2e5f6e4c80d8677d1d2074f6f8013795fb8949f79d89545008",
 }
 DATA = "scripts/data/ci_ab_import_scan/"
 PHASE_SECONDS = 900
@@ -53,7 +53,7 @@ CONFTEST = (
 PUBLIC_ENV_KEYS = (
     "PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "LANG", "PYTHONHASHSEED", "PYTHONPATH",
     "PYTHONDONTWRITEBYTECODE", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_ADDOPTS",
-    "PCC_GC_BACKEND", "PCC_RUNTIME_CC", "PCC_RUNTIME_HIGH", "PCC_SELF_LINK",
+    "PCC_RUNTIME_CC", "PCC_RUNTIME_HIGH", "PCC_SELF_LINK",
     "PCC_SELF_BACKEND_PUBLISH_SYNC", "PCC_PYTHON_IR_PASSES", "PCC_PYTHON_IR_PASS_JOBS",
     "PCC_PY_FRONTEND_IR_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE", "PCC_PY_FRONTEND_JOBS",
     "PCC_SELF_BACKEND_JOBS", "PCC_MACHO_LINK_JOBS", "PCC_DEBUG_IR_CALL", "PCC_DEBUG_IR_RENDER",
@@ -166,9 +166,9 @@ def validate_result(result, *, request, root):
             or any(row.get("outcome") != "passed" or row.get("wasxfail") is not None for row in reports)):
         raise MechanismError("mechanism requires all setup/call/teardown reports; no skip or xfail")
     executions = result.get("executions", [])
-    if len(executions) != 11:
-        raise MechanismError("mechanism requires CPython plus both owners on five collectors")
-    expected_runs = {("cpython", None)} | {(owner, gc) for owner in ("pcc0", "pcc1") for gc in range(5)}
+    expected_runs = {("cpython", None), ("pcc0", 0), ("pcc1", 0)}
+    if len(executions) != len(expected_runs):
+        raise MechanismError("mechanism requires CPython and both native owners")
     actual_runs = {(row.get("owner"), row.get("gc")) for row in executions}
     if actual_runs != expected_runs:
         raise MechanismError("mechanism owner/collector execution is incomplete")
@@ -177,9 +177,8 @@ def validate_result(result, *, request, root):
         if (row.get("returncode"), row.get("stdout"), row.get("stderr")) != (0, expected_output, ""):
             raise MechanismError("mechanism output differs from the real reference/GC observer")
         if row["owner"] != "cpython" and (
-                row.get("environment", {}).get("PCC_GC_BACKEND") != str(row["gc"])
-                or row.get("environment", {}).get("PATH") != "/nonexistent"):
-            raise MechanismError("mechanism did not preserve native no-fallback collector selection")
+                type(row["gc"]) is not int or row.get("environment", {}).get("PATH") != "/nonexistent"):
+            raise MechanismError("invalid collector observation or native execution path")
         if set(row.get("environment", {})) - set(PUBLIC_ENV_KEYS):
             raise MechanismError("mechanism evidence contains unexpected environment settings")
         for key_name in ("stdout", "stderr"):
@@ -495,7 +494,9 @@ class Recorder:
             compile_row = next(row for row in self.result["compiles"] if row["owner"] == owner)
             if command != [str(self.root / compile_row["binary"])]:
                 raise MechanismError("native observation did not execute its compiled output")
-            environment, gc = env, int(env["PCC_GC_BACKEND"])
+            if "PCC_GC_BACKEND" in env:
+                raise MechanismError("native execution requested a retired collector selector")
+            environment, gc = env, 0
             binary_hash = _sha(Path(command[0]))
         result = self.ab._run_process(command, timeout=self.remaining(timeout), env=environment, cwd=Path(cwd))
         index = len(self.result["executions"])

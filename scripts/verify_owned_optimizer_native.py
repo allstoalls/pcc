@@ -184,9 +184,10 @@ def main():
         if os.environ.get(name):
             parser.error('unexpected override: ' + name)
     archive, output = args.runtime_archive.resolve(), args.output_dir.resolve()
+    os.environ.pop("PCC_GC_BACKEND", None)
     os.environ.update(PCC_SOURCE_ROOT=str(ROOT), PCC_RUNTIME_ARCHIVE=str(archive),
                       PCC_TEST_NO_NATIVE_PROVISIONING='1', PCC_PYTHON_IR_PASSES='off',
-                      PCC_WITH_THREADS='1', PCC_REFCOUNT_KIND='atomic', PCC_NO_AUTO_PCC1='1', PCC_GC_BACKEND='0',
+                      PCC_WITH_THREADS='1', PCC_REFCOUNT_KIND='atomic', PCC_NO_AUTO_PCC1='1',
                       PCC_SELF_BACKEND_OBJECT_CACHE='0', PCC_PY_FRONTEND_IR_CACHE='0')
     from tests.runtime_fixture_provenance import _verified_test_runtime_archive
     from tests.python.process_timeout import run_process_group_timeout

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one source-bound long-running workload across production GC0..4.
+"""Run one source-bound long-running workload on the production collector.
 
 The default 100k-round churn run is manual-only and requires
 ``PCC_GC_LONGRUN=1``. Smaller runs exercise the manifest and measurement
@@ -276,7 +276,9 @@ def run_backend(
     repeat_index: int = 1,
 ) -> dict[str, Any]:
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = str(backend)
+    if backend != 0:
+        raise GCLongrunGateError("expected the single collector (0)")
+    env.pop("PCC_GC_BACKEND", None)
     print(
         f"[gc-longrun] backend={backend} repeat={repeat_index} "
         f"rounds={rounds} start",
@@ -424,7 +426,7 @@ def run_gate(
         )
     if rounds < 600:
         raise GCLongrunGateError("rounds must be at least 600 for three samples")
-    if not backends or any(backend < 0 or backend > 4 for backend in backends):
+    if backends != (0,):
         raise GCLongrunGateError(f"invalid backend set: {backends}")
     if repeats < 1 or repeats > 10:
         raise GCLongrunGateError("repeats must be between 1 and 10")
@@ -433,16 +435,10 @@ def run_gate(
     executable, digest, binary_digest = build_workload(timeout=build_timeout)
     results = []
     for repeat_index in range(1, repeats + 1):
-        for backend in backends:
-            results.append(
-                run_backend(
-                    executable,
-                    backend=backend,
-                    rounds=rounds,
-                    timeout=backend_timeout,
-                    repeat_index=repeat_index,
-                )
-            )
+        results.append(run_backend(
+            executable, backend=0, rounds=rounds, timeout=backend_timeout,
+            repeat_index=repeat_index,
+        ))
     aggregates = _aggregate_results(results, backends)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -482,7 +478,7 @@ def _parse_backends(value: str) -> tuple[int, ...]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=DEFAULT_ROUNDS)
-    parser.add_argument("--backends", type=_parse_backends, default=(0, 1, 2, 3, 4))
+    parser.add_argument("--backends", type=_parse_backends, default=(0,))
     parser.add_argument("--build-timeout", type=int, default=240)
     parser.add_argument("--backend-timeout", type=int, default=180)
     parser.add_argument("--repeats", type=int, default=1)

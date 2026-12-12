@@ -1,13 +1,4 @@
-"""GC backend selector and telemetry for pcc-Python runtime archives.
-
-Names are algorithmic, not project-branded:
-
-0. refcount-cycle
-1. incremental-tricolor
-2. concurrent-mark-sweep
-3. generational-minor-major
-4. colored-relocating
-"""
+"""Reference counting, cycle collection and telemetry for pcc-Python archives."""
 
 __pcc_runtime_port__ = True
 
@@ -495,69 +486,20 @@ def pcc_gc_reclaim_retired_index_tables_if_alone() -> None:
     pcc_gc_reclaim_retired_index_tables()
 
 
-def _nonmoving_count_free_backend(backend: int) -> int:
-    """1 when no object of the collector being fixed moves while a mutator
-    runs, and none is counted.
-
-    The four tracing collectors share one mutator protocol: an object keeps
-    its address for as long as any running thread can name it, a load is a
-    plain load, and a store shades its value during a mark. GC3 is the
-    generational member (its reference is OCaml's minor heap) and promotes
-    a survivor where it is. GC4 is the relocating member: it moves objects
-    only inside a stopped world, rewrites every heap and root reference to
-    them before the world resumes (pcc_gc_relocation_settle_stopped), and
-    leaves in place whatever a thread's stack or registers name.
-    """
-    return 0
-
-
 @c_abi_export("pcc_gc_fix_backend")
 def pcc_gc_fix_backend() -> None:
-    """Fix the collector at the first managed allocation.
-
-    pcc_gc_alloc runs this, and so does registering a raw allocation (a big
-    int, a C-API object, a builtin class or standard stream: malloc'd and
-    flagged PY_FLAG_GC_MALLOC_ALLOC). The configuration is read first, so
-    PCC_GC_BACKEND applies before the first managed object exists; from then
-    on pcc_gc_set_backend refuses every other collector. Data-segment images
-    (compiled literals, the ASCII character table) register without fixing
-    it: no collector moves or frees them, and a C-ABI image's constructor
-    registers its literals before main, ahead of a C program's own choice.
-    """
+    """Publish the tracking policy once at the first managed allocation."""
     if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") != 0:
         return
     _init_config()
-    # Serialize the first allocation's freeze with the backend setter's
-    # commit. A frozen allocator must never race a collector switch.
     _object_graph_lock()
     if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") != 0:
         _object_graph_unlock()
         return
-    # GC0 lists and instance fields lock themselves (py_list, and
-    # pcc_gc_store_field_ptr with its readers). So do the nonmoving
-    # count-free tracers: their marker scans lists and instances under the
-    # same container lock (pcc_gc_trace_referents) and those stores shade
-    # without the graph lock (pcc_gc_note_slot_write_barrier), so carriers
-    # touching different containers no longer serialize on the graph lock.
-    # A relocating collector keeps the graph lock for its copies and remaps,
-    # and the provenance probe's checked lease path takes it inside a list
-    # transaction.
-    container_backend: int = load_i32(global_addr("pcc_gc_backend_selected"), 0)
-    nonmoving: int = _nonmoving_count_free_backend(container_backend)
-    if (
-        load_i32(global_addr('pcc_gc_refcount_provenance_probe'), 0) == 0
-    ):
+    # Lists and instance fields use container locks. The provenance probe
+    # needs the graph lock across the complete transaction.
+    if load_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0) == 0:
         store_i32(global_addr("pcc_gc_list_container_mode"), 0, 1)
-    # The nonmoving count-free tracers find a native entry's raw inputs by
-    # their conservative stopped-world stack scans; no activation frame or
-    # root binding is needed for them.
-    if nonmoving != 0:
-        store_i32(global_addr("pcc_gc_nonmoving_count_free"), 0, 1)
-        # Their allocations register in batches (freestanding_gc_alloc_stage).
-    # GC0 builds cycle candidates from TRACKED flags. Count-free GC1/2 keep
-    # their independent ObjectNode graph for tracing and need tracked nodes
-    # only for cold snapshots. Freeze both representations with this policy;
-    # GC3/4 retain their existing tracking/relocation behavior.
     pcc_gc_tracking_enter_flag_mode()
     atomic_store_i32(global_addr("pcc_gc_backend_frozen"), 0, 1, "release")
     _object_graph_unlock()

@@ -214,7 +214,6 @@ def _write_build_evidence(
             "PCC_SOURCE_ROOT": str(logical_source_root),
             "PCC_REPO_ROOT": str(logical_source_root),
             "PCC_HOST_PYTHON": sys.executable,
-            "PCC_GC_BACKEND": "0",
             "PCC_RUNTIME_HIGH": "py",
             "PCC_SELF_LINK": "pcc",
             "PCC_SELF_BACKEND_PUBLISH_SYNC": "1",
@@ -349,6 +348,17 @@ def test_time_parser_rejects_unavailable_counters(metric, label):
         tool.parse_time_output(complete.replace(f"100 {label}\n", ""))
 
 
+def test_measurement_refuses_retired_collector_before_creating_outputs(tmp_path):
+    tool = _load_tool()
+    with pytest.raises(tool.CompileABError, match="collector"):
+        tool._measurement_env(
+            tmp_path / "runtime.a", 3, host_source_root=tmp_path,
+            host_python=Path(sys.executable), private_root=tmp_path / "private",
+            frontend_jobs=1, self_backend_jobs=1,
+        )
+    assert not (tmp_path / "private").exists()
+
+
 def test_measurement_environment_drops_ambient_pcc_state(monkeypatch, tmp_path):
     tool = _load_tool()
     monkeypatch.setenv("PCC_FORCE_GENERIC_IR_CALLS", "1")
@@ -367,7 +377,7 @@ def test_measurement_environment_drops_ambient_pcc_state(monkeypatch, tmp_path):
         frontend_jobs=10,
         self_backend_jobs=8,
     )
-    assert env["PCC_GC_BACKEND"] == "0"
+    assert "PCC_GC_BACKEND" not in env
     assert env["PCC_PY_FRONTEND_IR_CACHE"] == "0"
     assert env["PCC_SELF_BACKEND_OBJECT_CACHE"] == "0"
     assert "PCC_FORCE_GENERIC_IR_CALLS" not in env

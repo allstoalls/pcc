@@ -143,7 +143,7 @@ def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_has
 import pathlib, sys, os
 flag, source, output, kind = sys.argv[1:]
 assert flag == "--pcc-self-backend-indexed-emit-worker" and kind == "PCO"
-assert os.environ["PCC_GC_BACKEND"] == "3"
+assert "PCC_GC_BACKEND" not in os.environ
 assert os.environ["PATH"] == "/nonexistent"
 assert os.environ["PCC_HOST_PYTHON"] == "/usr/bin/false"
 assert os.environ["PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"] == "1"
@@ -163,7 +163,7 @@ pathlib.Path(output).write_bytes(b"PCCNOBJ\\x01" + pathlib.Path(source).read_byt
     result = subprocess.run(
         [sys.executable, "scripts/pcc_emit_rank.py", "--no-performance-lock", "--compiler", str(compiler),
          "--input-manifest", str(manifest), "--output-dir", str(output),
-         "--input-format", "indexed-pco", "--gc-backend", "3", "--lane", "all",
+         "--input-format", "indexed-pco", "--gc-backend", "0", "--lane", "all",
          "--jobs", "1", "--timeout", "5"],
         capture_output=True, text=True, timeout=20,
         cwd=Path(__file__).resolve().parents[2],

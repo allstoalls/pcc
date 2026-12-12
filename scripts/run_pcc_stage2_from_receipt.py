@@ -293,20 +293,17 @@ def _runner_args(args: argparse.Namespace, receipt_environment: dict) -> argpars
     Every attribute the envelope reads must be present: the first capped Stage2
     that ever COMPLETED (build/inline-edge-stage2-capped-v4, 1350 s, 7.28 GiB)
     then died in ``_resource_envelope`` on a missing ``frontend_jobs`` and lost
-    its receipt.  ``gc_backend`` defaults to the Stage1 receipt's
-    ``PCC_GC_BACKEND`` so the envelope parity key matches the stage it reuses.
+    its receipt. Historical GC0 receipts remain usable.
     """
-    gc_backend = args.gc_backend
-    if gc_backend is None:
-        raw = str(receipt_environment.get("PCC_GC_BACKEND", "0") or "0").strip()
-        gc_backend = int(raw) if raw.isdigit() else 0
+    if args.gc_backend != 0 or receipt_environment.get("PCC_GC_BACKEND", "0") != "0":
+        raise Stage2ReceiptError("incompatible Stage1 collector")
     return argparse.Namespace(
         stage2_timeout=args.stage2_timeout,
         smoke_timeout=args.smoke_timeout,
         self_backend_jobs=args.self_backend_jobs,
         max_tree_rss_bytes=args.max_tree_rss_bytes,
         frontend_jobs=args.frontend_jobs,
-        gc_backend=gc_backend,
+        gc_backend=0,
     )
 
 
@@ -433,10 +430,7 @@ def _parser() -> argparse.ArgumentParser:
     # the auto policy); defaults mirror run_pcc_stage_ab.py so the recorded
     # envelope of a from-receipt Stage2 matches a stage-ab Stage1.
     parser.add_argument("--frontend-jobs", type=int, default=2)
-    parser.add_argument(
-        "--gc-backend", type=int, choices=range(5), default=None,
-        help="default: the Stage1 receipt's PCC_GC_BACKEND",
-    )
+    parser.add_argument("--gc-backend", type=int, choices=(0,), default=0)
     parser.add_argument(
         "--prediction-state",
         default="",

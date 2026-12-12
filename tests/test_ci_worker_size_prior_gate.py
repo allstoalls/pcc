@@ -1524,14 +1524,14 @@ def test_platform_stage1_cli_keeps_the_native_compile_deadline(tmp_path, monkeyp
     monkeypatch.setattr(module, "run_matrix", lambda *args, **kwargs: calls.append((args, kwargs)))
     module.main(["--gc", "all", "--stage", "1", "--out-dir", str(tmp_path),
                  "--timeout", "6000", "--stage1-timeout", "7200", "--inside-matrix", "--lock-held"])
-    assert calls[0][0][0] == ("0", "1", "2", "3", "4")
+    assert calls[0][0][0] == ("0",)
     assert calls[0][1]["stage1_timeout"] == 7200
     assert calls[0][1]["timeout"] == 6000
     assert calls[0][1]["rss_limit"] == 17179869184
 
 
 @pytest.mark.parametrize("gc,timeout,stage1_timeout,expected", (
-    ("all", 6000, 7200, 49500),
+    ("all", 6000, 7200, 25500),
     ("0", 6000, 7200, 25500),
     ("0", 2400, None, 9900),
     ("0", 6000, 3000, 24300),

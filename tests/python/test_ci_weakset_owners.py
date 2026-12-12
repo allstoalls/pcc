@@ -195,7 +195,7 @@ def test_ci_weakset_receipt_records_execution_or_semantic_failure(
         assert (directory / "compile.stdout").read_text() == "partial compile\n"
         assert (directory / "compile.stderr").read_text() == "streamed diagnostics\n"
         return
-    assert calls[1][1]["env"]["PCC_GC_BACKEND"] == "0"
+    assert "PCC_GC_BACKEND" not in calls[1][1]["env"]
     assert receipt["runs"][0]["requested_gc"] == 0
     assert ("observed_gc" in receipt["runs"][0]) is (valid_output is True)
     assert len(admissions) == (2 if valid_output is True else 1)

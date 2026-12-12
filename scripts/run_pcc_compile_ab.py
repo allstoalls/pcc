@@ -678,6 +678,8 @@ def _measurement_env(
     self_backend_jobs: int,
     worker_budget: _WorkerBudget | None = None,
 ) -> dict[str, str]:
+    if gc_backend != 0:
+        raise CompileABError("only the reference-counting collector (0) is supported")
     if frontend_jobs <= 0 or self_backend_jobs <= 0:
         raise CompileABError("measurement worker counts must be positive")
     path = os.environ.get("PATH", "").strip()
@@ -715,7 +717,6 @@ def _measurement_env(
             env[key] = value
     env.update(
         {
-            "PCC_GC_BACKEND": str(gc_backend),
             "PCC_RUNTIME_CC": "/usr/bin/false",
             "PCC_RUNTIME_HIGH": "py",
             "PCC_SELF_LINK": "pcc",
@@ -1904,7 +1905,6 @@ def _load_build_receipt(
     if command != expected_command:
         raise CompileABError(f"{arm} build command is not the strict stage1 protocol")
     required_env = {
-        "PCC_GC_BACKEND": {"0", "1", "2", "3", "4"},
         "PCC_RUNTIME_HIGH": {"py"},
         "PCC_SELF_LINK": {"pcc"},
         "PCC_SELF_BACKEND_PUBLISH_SYNC": {"1"},
@@ -1925,10 +1925,9 @@ def _load_build_receipt(
     pass_jobs = str(environment.get("PCC_PYTHON_IR_PASS_JOBS", ""))
     if not pass_jobs.isdecimal() or int(pass_jobs) < 1:
         raise CompileABError(f"{arm} build environment has invalid PCC_PYTHON_IR_PASS_JOBS")
-    if (
-        expected_gc_backend is not None
-        and environment.get("PCC_GC_BACKEND") != str(expected_gc_backend)
-    ):
+    # A historical GC0 receipt can still identify this collector. Never
+    # relabel a measurement from a retired collector as current evidence.
+    if expected_gc_backend not in (None, 0) or environment.get("PCC_GC_BACKEND", "0") != "0":
         raise CompileABError(
             f"{arm} build GC backend does not match measurement backend"
         )
@@ -2680,7 +2679,6 @@ def _run_experiment(
         "does_not_prove": [
             "host-pcc0-to-pcc1 versus pcc1-to-pcc2 bootstrap parity",
             "pcc2-to-pcc3 fixed point",
-            "five-GC production equality",
         ],
         "status": "IN_PROGRESS",
         "run_token": run_token,
@@ -3126,7 +3124,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-backend-jobs", type=int, default=8)
     parser.add_argument("--unchanged-control", action="store_true",
                         help="run separate baseline/baseline controls on every matched input (at least six)")
-    parser.add_argument("--gc-backend", type=int, default=0, choices=range(5))
+    parser.add_argument("--gc-backend", type=int, default=0, choices=(0,))
     parser.add_argument("--min-speedup-ratio", type=float, default=1.08)
     parser.add_argument("--max-compute-regression-ratio", type=float, default=1.0)
     parser.add_argument("--max-memory-regression-ratio", type=float, default=1.02)

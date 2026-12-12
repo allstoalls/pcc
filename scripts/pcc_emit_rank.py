@@ -201,6 +201,8 @@ def _run_item(
     input_format: str = "llvm-ir",
     gc_backend: int = 0,
 ) -> dict:
+    if gc_backend != 0:
+        raise EmitRankError("only the reference-counting collector (0) is supported")
     item_index = int(item["index"])
     prefix = output_dir / f"item_{item_index:03d}"
     result_path = prefix.with_suffix(".result")
@@ -228,9 +230,9 @@ def _run_item(
         str(compiler),
     ] + worker_arguments
     environment = os.environ.copy()
+    environment.pop("PCC_GC_BACKEND", None)
     environment.update(
         {
-            "PCC_GC_BACKEND": str(gc_backend),
             "PCC_PYTHON_IR_PASSES": "off",
             "PYTHONHASHSEED": "0",
         }
@@ -408,7 +410,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-manifest", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--input-format", choices=("llvm-ir", "indexed-pco"), default="llvm-ir")
-    parser.add_argument("--gc-backend", type=int, choices=range(5), default=0)
+    parser.add_argument("--gc-backend", type=int, choices=(0,), default=0)
     parser.add_argument("--performance-lock", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
         "--lane",

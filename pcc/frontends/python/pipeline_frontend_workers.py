@@ -362,8 +362,8 @@ def compiled_native_summary_plan(jobs: int, ast_sizes, export_bytes: int):
         selected = min(selected, SOURCE_WORKER_AUTO_SAFE_JOBS)
     details = {
         "schema": "pcc.summary-worker-admission.v1", "collector": collector,
-        # The same snapshot must select both cost model and child runtime.
-        "worker_env": "PCC_GC_BACKEND=" + str(collector),
+        # Keep the admission schema without sending a retired selector.
+        "worker_env": "",
         "tree_budget_bytes": budget, "coordinator_rss_bytes": observed_rss,
         "coordinator_reserve_bytes": reserve, "worker_peak_reservation_bytes": largest,
         "effect_wire_bytes": int(export_bytes), "chunks": len(chunks), "jobs": selected,

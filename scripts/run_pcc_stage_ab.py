@@ -1157,6 +1157,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _run(args: argparse.Namespace, *, ab) -> dict[str, Any]:
+    if args.gc_backend != 0:
+        raise StageABError("only the reference-counting collector (0) is supported")
     if getattr(args, "host_indexed_prior_v4", False) and not getattr(args, "host_indexed_process_split", False):
         raise StageABError("--host-indexed-prior-v4 requires --host-indexed-process-split")
     _validate_resource_limits(args)
@@ -1439,7 +1441,7 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_MAX_TREE_RSS_BYTES,
     )
-    parser.add_argument("--gc-backend", type=int, choices=range(5), default=0)
+    parser.add_argument("--gc-backend", type=int, choices=(0,), default=0)
     return parser
 
 

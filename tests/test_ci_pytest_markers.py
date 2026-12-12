@@ -785,11 +785,11 @@ def test_manual_full_chain_keeps_shared_export_stage1_only(tmp_path, monkeypatch
         return receipt
     monkeypatch.setattr(bootstrap_platform, 'run_chain', chain)
     monkeypatch.setattr(bootstrap_platform, 'source_identity', lambda *a: source)
-    result = bootstrap_platform.run_matrix(['0', '1', '2', '3', '4'], tmp_path,
+    result = bootstrap_platform.run_matrix(['0'], tmp_path,
                                            stage_limit=3, lock_held=True)
-    assert len(calls) == 6
+    assert len(calls) == 2
     assert sum(path.name == 'shared' for _, path, _ in calls) == 1
-    assert {gc for gc, path, _ in calls if path.name != 'shared'} == {'0', '1', '2', '3', '4'}
+    assert {gc for gc, path, _ in calls if path.name != 'shared'} == {'0'}
     exported_shared = json.loads((tmp_path / 'shared/receipt.json').read_text())
     assert exported_shared == shared and exported_shared['stages'] == [{'stage': 1}]
     assert all([stage['stage'] for stage in chain['stages']] == [1, 2, 3]

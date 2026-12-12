@@ -37,11 +37,11 @@ def test_production_rounds_require_explicit_manual_gate(monkeypatch):
         raise AssertionError("production longrun gate ran without opt-in")
 
 
-def test_small_source_bound_gc0_to_gc4_manifest(tmp_path, monkeypatch):
+def test_small_source_bound_collector_manifest(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_GC_LONGRUN_CACHE", str(tmp_path / "cache"))
     manifest = run_gate(
         rounds=600,
-        backends=(0, 1, 2, 3, 4),
+        backends=(0,),
         build_timeout=180,
         backend_timeout=60,
     )
@@ -49,10 +49,10 @@ def test_small_source_bound_gc0_to_gc4_manifest(tmp_path, monkeypatch):
     assert manifest["mode"] == "strict-no-libpython-self-backend"
     assert len(manifest["source_sha256"]) == 64
     assert len(manifest["binary_sha256"]) == 64
-    assert manifest["backends"] == [0, 1, 2, 3, 4]
+    assert manifest["backends"] == [0]
     assert manifest["repeats"] == 1
-    assert [result["backend"] for result in manifest["results"]] == [0, 1, 2, 3, 4]
-    assert [row["backend"] for row in manifest["aggregates"]] == [0, 1, 2, 3, 4]
+    assert [result["backend"] for result in manifest["results"]] == [0]
+    assert [row["backend"] for row in manifest["aggregates"]] == [0]
     for result in manifest["results"]:
         summary = result["summary"]
         assert result["repeat_index"] == 1
@@ -71,15 +71,14 @@ def test_small_source_bound_gc0_to_gc4_manifest(tmp_path, monkeypatch):
         assert result["samples_persisted"] == 3
         assert len(result["samples"]) == 3
 
-    # Keep the production row's byte-pinned GC4 bound in the source-bound
-    # churn smoke as well as the manual 100k-round manifests.  This is the
-    # unmodified public span-minus-live metric: the final live dict and its
-    # registered entries payload remain counted.
-    gc4 = next(result for result in manifest["results"] if result["backend"] == 4)
-    assert (
-        gc4["summary"]["zpage_retained_gap_bytes"]
-        <= GC4_RETAINED_ZPAGE_GAP_LIMIT
-    )
+    assert manifest["results"][0]["summary"]["zpage_retained_gap_bytes"] <= GC4_RETAINED_ZPAGE_GAP_LIMIT
+
+
+@pytest.mark.parametrize("backends", [(1,), (0, 2), (0, 0), (4,)])
+def test_retired_or_duplicate_collectors_rejected_before_build(backends, monkeypatch):
+    monkeypatch.setattr(longrun_gate, "build_workload", lambda **kw: pytest.fail("unexpected build"))
+    with pytest.raises(GCLongrunGateError, match="invalid backend set"):
+        run_gate(rounds=600, backends=backends, build_timeout=1, backend_timeout=1)
 
 
 def test_resource_budget_reports_the_exact_backend_and_metric() -> None:
@@ -125,7 +124,7 @@ def test_resource_budget_keeps_the_gc4_retained_gap_byte_pinned() -> None:
     ]
 
 
-def test_run_gate_executes_alternating_repeats_and_aggregates(monkeypatch) -> None:
+def test_run_gate_executes_repeats_and_aggregates(monkeypatch) -> None:
     calls: list[tuple[int, int]] = []
 
     monkeypatch.setattr(longrun_gate, "_child_cpu_usage_us", lambda: (1250000, 500000))
@@ -165,15 +164,15 @@ def test_run_gate_executes_alternating_repeats_and_aggregates(monkeypatch) -> No
     monkeypatch.setattr(longrun_gate, "run_backend", fake_run_backend)
     manifest = run_gate(
         rounds=600,
-        backends=(0, 2),
+        backends=(0,),
         build_timeout=1,
         backend_timeout=1,
         repeats=3,
     )
 
-    assert calls == [(1, 0), (1, 2), (2, 0), (2, 2), (3, 0), (3, 2)]
+    assert calls == [(1, 0), (2, 0), (3, 0)]
     assert manifest["repeats"] == 3
-    assert [row["repeats"] for row in manifest["aggregates"]] == [3, 3]
+    assert [row["repeats"] for row in manifest["aggregates"]] == [3]
     assert manifest["resource_budget"]["status"] == "PASS"
 
 
