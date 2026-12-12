@@ -28,13 +28,16 @@ hashes separately. Keep the other qualification requirements in #186.
 
 Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
 passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
-The [independent validation](https://github.com/allstoalls/pcc/actions/runs/49013636752)
-hit the macOS memory guard during payload transfer. Both Linux targets and
-Windows exhausted the bootstrap budget. Recheck all four targets under the
-existing guards and require complete ordinary and integration results from
-the same revision. Check the installed GUI closure as well. A wildcard
-re-export of a compile-time `extern` declaration can request a missing
-`.modvar` symbol at link time.
+The [validation at `1c81ef1e9`](https://github.com/allstoalls/pcc/actions/runs/49023001246)
+built Stage1 on all four platforms, including macOS after the payload transfer
+fix. Stage2 timed out on every platform before Stage3. Profile native code
+generation and indexed emission on the same input under the existing guards.
+Rerun both pytest selections after the collection fixes. The ordinary jobs
+stopped at a duplicate module name and integration coverage was incomplete.
+Require the package, bootstrap, source frontend and test results at one SHA.
+Recheck the installed GUI closure as well. A wildcard re-export of a
+compile-time `extern` declaration can request a missing `.modvar` symbol
+at link time.
 Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers

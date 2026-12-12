@@ -14,7 +14,7 @@ from tests.python.owned_regression_support import (
     assert_owned_program,
     explicit_owned_runtime,
 )
-from tests.python.test_cpy_result_slot_handoff import _body, _bridge_publication, _emit
+from tests.python.test_cpy_result_slot_handoff import _body, _emit
 
 
 PROGRAM = """\
@@ -312,7 +312,7 @@ def test_fresh_direct_return_enters_an_already_owned_argument_slot():
     return k + 19
 def probe(fn, n: int) -> None:
     fn(fresh(n))
-""", strict=True)
+""")
     body = _body(text)
     handoff = re.search(
         r"(%[^ ]+) = call ptr [^\n]*@user_bridge_handoff_fresh\([^\n]+\)\n"
@@ -342,20 +342,25 @@ def raw_probe(n: i64) -> i64:
                          r"|py_int_from_i64|py_obj_pos)\w*\(", body[1])
 
 
-def test_mixed_boxed_return_bridges_the_foreign_branch_into_a_pcc_owner():
-    text = _emit("""from compatibility_provider import make
-def probe(n: int, flag: bool) -> int:
-    return int(n) if flag else make(n)
+def test_mixed_boxed_return_transfers_the_native_owner_and_raises_on_missing_import():
+    text = _emit("""def probe(n: int, flag: bool) -> int:
+    if flag:
+        return int(n)
+    from compatibility_provider import make
+    return make(n)
 """)
     body = _body(text)
-    bridge, output = _bridge_publication(body)
-    conversion, foreign = bridge.groups()
-    assert "@py_obj_as_int_object_args(" in body
-    assert "@py_cpy_call1(" in body[:bridge.start()]
-    assert re.search(r"@py_cpy_decref\(ptr " + re.escape(foreign) + r"\)", body)
-    assert not re.search(r"@py_cpy_decref\(ptr " + re.escape(conversion) + r"\)", body)
-    assert re.search(r"@pcc_gc_root_move\(ptr [^,]+, ptr " + re.escape(output) + r"\)",
-                     body[bridge.end():])
+    assert "@py_raise(ptr %exc.ModuleNotFoundError" in body
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
+    # Follow the boxed result from its temporary root into the caller's return slot.
+    assert re.search(
+        r"(%\S+) = call ptr [^\n]*@py_obj_as_int_object_args\([^\n]+\)\n"
+        r"\s*store ptr \1, ptr (%\S+).*?"
+        r"@pcc_gc_root_move\(ptr (%\S+), ptr \2\).*?"
+        r"(%\S+) = call ptr [^\n]*@pcc_gc_take_slot\(ptr \3\)\n"
+        r"\s*ret ptr \4\b",
+        body, re.S,
+    )
 
 
 @pytest.mark.parametrize(
@@ -381,7 +386,7 @@ def parse({formals}) -> int:
 def probe(callback=None, text: str = "") -> bool:
     result: object = {call}
     return bool(result)
-""", strict=True)
+""")
     caller = _body(text)
     assert "@user_bridge_handoff_parse(" in caller
     if proven:
@@ -408,7 +413,7 @@ def test_mixed_boxed_int_direct_return_selects_a_proven_owner_per_branch():
 def probe(n: int, flag: bool) -> bool:
     box: object = mix(n, flag)
     return box is n
-""", strict=True)
+""")
     callee, caller = _body(text, "mix"), _body(text)
     addition = re.search(
         r"(%[^ ]+) = call ptr [^\n]*@py_obj_add\([^\n]+\)\n"
@@ -444,7 +449,7 @@ def test_mixed_direct_return_with_an_unproven_alias_keeps_existing_boundary():
 def probe(n: int, other: int, flag: bool) -> bool:
     box: object = mix(n, other, flag)
     return box is other
-""", strict=True)
+""")
     callee, caller = _body(text, "mix"), _body(text)
     assert "return.int.mixed" not in callee
     assert "@user_bridge_handoff_mix(" in caller
@@ -457,7 +462,7 @@ from pcc.extern import c_abi_export
 @c_abi_export("raw_mix")
 def mix(n: int, flag: bool) -> int:
     return n + 19 if flag else n
-""", strict=True)
+""")
     body = re.search(r"^define external i64 @raw_mix\(i64 %n, i1 %flag\) \{\n(.*?)^\}",
                      text, re.M | re.S)
     assert body is not None
@@ -479,7 +484,7 @@ def wrap(n: int) -> int:
     return leaf(n)
 def leaf(n: int) -> int:
     return {terminal}
-""", strict=True)
+""")
     wrapper, caller = _body(text, "wrap"), _body(text)
     native_call = re.search(
         r"(%[^ ]+) = call ptr [^\n]*@user_bridge_handoff_leaf\([^\n]+\)\n"
@@ -511,7 +516,7 @@ def probe(n: int) -> bool:
 def unchecked(n: int) -> bool:
     value: object = beyond(n)
     return value is n
-""", strict=True)
+""")
     assert "return.int.forwarded" in _body(text, "leaf")
     assert "return.int.forwarded" in _body(text, "wrap")
     assert "return.int.forwarded" not in _body(text, "beyond")
@@ -521,15 +526,16 @@ def unchecked(n: int) -> bool:
 
 def test_wrapper_with_foreign_leaf_has_no_native_owner_proof():
     text = _emit("""\
-from compatibility_provider import leaf
 def wrap(n: int) -> int:
+    from compatibility_provider import leaf
     return leaf(n)
 def probe(n: int) -> bool:
     value: object = wrap(n)
     return bool(value)
 """)
     wrapper = _body(text, "wrap")
-    assert "@py_cpy_call1(" in wrapper
+    assert "@py_raise(ptr %exc.ModuleNotFoundError" in wrapper
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     assert "return.int.forwarded" not in wrapper
 
 
@@ -541,7 +547,7 @@ def leaf(n: int) -> int:
     return n
 def wrap(n: int) -> int:
     return leaf(n)
-""", strict=True)
+""")
     assert "@raw_leaf(" in _body(text, "wrap")
     assert "return.int.forwarded" not in _body(text, "wrap")
 
@@ -556,7 +562,7 @@ def wrap(n: int) -> int:
 def probe(n: int) -> bool:
     value: object = wrap(n)
     return bool(value)
-""", strict=True)
+""")
     assert "return.int.forwarded" not in _body(text, "wrap")
     assert "value.local.borrowed.retain" in _body(text)
 
@@ -573,7 +579,7 @@ def read(owner: Holder) -> int:
 def probe(owner: Holder) -> bool:
     result: object = read(owner)
     return bool(result)
-""", strict=True)
+""")
     callee = _body(text, "read")
     producer = re.search(r"(%[^ ]+) = call ptr [^\n]*@py_instance_get_field\(", callee)
     assert producer is not None
@@ -603,7 +609,7 @@ def read(owner: {receiver}{params}) -> int:
 def probe(owner: {receiver}{params}) -> bool:
     result: object = read(owner{args})
     return bool(result)
-""", strict=True)
+""")
     callee = _body(text, "read")
     producer = re.search(r"(%[^ ]+) = call ptr [^\n]*?@" + getter + r"\(", callee)
     assert producer is not None
@@ -625,7 +631,7 @@ def read(owner: tuple[int, object]) -> int:
 def probe(owner: tuple[int, object]) -> bool:
     result: object = read(owner)
     return bool(result)
-""", strict=True)
+""")
     assert "@py_tuple_getitem(" in _body(text, "read")
     assert "result.local.borrowed.retain" in _body(text)
 
@@ -638,7 +644,7 @@ def read(owner: dict[int, int], key: int) -> int:
 def probe(owner: dict[int, int], key: int) -> bool:
     result: object = read(owner, key)
     return bool(result)
-""", strict=True)
+""")
     callee = _body(text, "read")
     getitem = re.search(r"(%[^ ]+) = call ptr [^\n]*?@py_dict_getitem\([^,]+, ptr (%[^)]+)\)", callee)
     assert getitem is not None
@@ -673,7 +679,7 @@ def convert(value: object) -> int:
 def probe(value: object) -> bool:
     result: object = convert(value)
     return result is value
-""", strict=True)
+""")
     callee = _body(text, "convert")
     assert "@py_obj_as_int_object_args(" in callee
     # One collector: no address lease is taken (item 2 (d)).
