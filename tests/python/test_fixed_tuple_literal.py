@@ -179,6 +179,7 @@ class TupleModel(CallObjectLoweringMixin):
     _value_is_never_gc_object = OwnershipLoweringMixin._value_is_never_gc_object
 
     def __init__(self, evaluators, fail_at=None):
+        self._error_expr_span = None
         self.evaluators = evaluators
         self.fail_at = fail_at
         self.events = []

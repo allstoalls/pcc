@@ -355,13 +355,13 @@ def _owned_set_union_results(flow):
     """Prove a fresh set result without making union an identity edge.
 
     The owned py_obj_or dispatch calls py_set_union only when both actual
-    operands are native sets. Constructor provenance proves that case here;
+    operands are native sets. Both registry constructors must produce frozen sets;
     a generic object OR, one missing operand or an unrelated call cannot do so.
     """
     constructors = {result for result, callee, args, instruction in flow.calls
                     if result and instruction.startswith('call ptr ')
-                    and ((callee == 'py_set_new' and not args)
-                         or (callee == 'py_set_from_iterable' and len(args) == 1
+                    and ((callee == 'py_frozenset_new' and not args)
+                         or (callee == 'py_frozenset_from_iterable' and len(args) == 1
                              and args[0].startswith('ptr ')))}
 
     def constructor_origin(argument):
@@ -1890,7 +1890,7 @@ def require_tar_attribute_module(name, source, section, remaining_sections, requ
     if name not in TAR_COMPILER_MODULES:
         return []
     dictionaries = ("py_dict_new", "py_dict_new_presized", "py_dict_from_static_pairs", "py_static_aggregate_build")
-    sets = ("py_set_new", "py_set_from_iterable")
+    sets = ("py_frozenset_new", "py_frozenset_from_iterable")
     tuples = ("py_tuple_new", "py_tuple_from_static_items", "py_static_aggregate_build")
     tables = {
         TAR_COMPILER_MODULES[0]: (("_KERNEL32", sets),),

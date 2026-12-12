@@ -133,9 +133,9 @@ def _import(pool, module, table, index):
 def _fixture(name):
     pool = _Pool()
     tables = {
-        oracle.TAR_COMPILER_MODULES[0]: (('_KERNEL32', 'py_set_from_iterable'),),
+        oracle.TAR_COMPILER_MODULES[0]: (('_KERNEL32', 'py_frozenset_from_iterable'),),
         oracle.CONSTANT_ONLY_MODULE: (('PLATFORM_MACHINE_ABIS', 'py_static_aggregate_build'),),
-        oracle._UNSAFE: (('UNSAFE_INTRINSICS', 'py_set_new'), ('_UNSAFE_INTRINSIC_FAMILIES', 'py_static_aggregate_build')),
+        oracle._UNSAFE: (('UNSAFE_INTRINSICS', 'py_frozenset_new'), ('_UNSAFE_INTRINSIC_FAMILIES', 'py_static_aggregate_build')),
         oracle._WINDOWS: (('_SIGNATURES', 'py_static_aggregate_build'),),
         oracle.TAR_COMPILER_MODULES[5]: (('_UNSAFE_INTRINSIC_RETURN_TYPES', 'py_dict_new_presized'),),
     }
@@ -144,8 +144,8 @@ def _fixture(name):
         slot = '.modvar.' + name.replace('.', '_') + '.' + table
         declarations += f'@"{slot}" = global ptr null\n'
         if name == oracle._UNSAFE and table == 'UNSAFE_INTRINSICS':
-            initialization += ('  %registry_left = call ptr @py_set_new()\n'
-                               '  %registry_right = call ptr @py_set_from_iterable(ptr %metadata)\n'
+            initialization += ('  %registry_left = call ptr @py_frozenset_new()\n'
+                               '  %registry_right = call ptr @py_frozenset_from_iterable(ptr %metadata)\n'
                                '  %table0 = call ptr @py_obj_or(ptr %registry_left, ptr %registry_right)\n')
         else:
             initialization += f'  %table{index} = call ptr @{constructor}()\n'
@@ -303,7 +303,7 @@ def test_six_strict_compiler_modules_require_real_tables_and_consumers(name, rec
 def test_table_oracle_rejects_dormant_or_unbound_tables(name, damage):
     section, remaining = _fixture(name)
     if damage == 'constructor':
-        for call in ('py_dict_new_presized', 'py_set_from_iterable', 'py_set_new', 'py_static_aggregate_build'):
+        for call in ('py_dict_new_presized', 'py_frozenset_from_iterable', 'py_frozenset_new', 'py_static_aggregate_build'):
             section = section.replace('@' + call + '(', '@unowned_constructor(')
     elif damage == 'publication':
         section = section.replace('@py_module_attr_set(', '@not_a_publication(')
@@ -330,17 +330,17 @@ def test_table_oracle_rejects_dormant_or_unbound_tables(name, damage):
 def test_unsafe_registry_requires_its_fresh_owned_set_union(damage):
     section, remaining = _fixture(oracle._UNSAFE)
     replacements = {
-        'left_constructor': ('%registry_left = call ptr @py_set_new()',
+        'left_constructor': ('%registry_left = call ptr @py_frozenset_new()',
                              '%registry_left = call ptr @py_dict_new()'),
-        'right_constructor': ('%registry_right = call ptr @py_set_from_iterable(ptr %metadata)',
+        'right_constructor': ('%registry_right = call ptr @py_frozenset_from_iterable(ptr %metadata)',
                               '%registry_right = call ptr @py_dict_new()'),
-        'missing_left': ('%registry_left = call ptr @py_set_new()', ''),
-        'missing_right': ('%registry_right = call ptr @py_set_from_iterable(ptr %metadata)', ''),
-        'constructor_arity': ('@py_set_from_iterable(ptr %metadata)', '@py_set_from_iterable()'),
-        'constructor_return_type': ('%registry_right = call ptr @py_set_from_iterable(',
-                                    '%registry_right = call i64 @py_set_from_iterable('),
-        'constructor_argument_type': ('@py_set_from_iterable(ptr %metadata)',
-                                      '@py_set_from_iterable(i64 %metadata)'),
+        'missing_left': ('%registry_left = call ptr @py_frozenset_new()', ''),
+        'missing_right': ('%registry_right = call ptr @py_frozenset_from_iterable(ptr %metadata)', ''),
+        'constructor_arity': ('@py_frozenset_from_iterable(ptr %metadata)', '@py_frozenset_from_iterable()'),
+        'constructor_return_type': ('%registry_right = call ptr @py_frozenset_from_iterable(',
+                                    '%registry_right = call i64 @py_frozenset_from_iterable('),
+        'constructor_argument_type': ('@py_frozenset_from_iterable(ptr %metadata)',
+                                      '@py_frozenset_from_iterable(i64 %metadata)'),
         'left_operand': ('@py_obj_or(ptr %registry_left,', '@py_obj_or(ptr %unrelated,'),
         'right_operand': ('@py_obj_or(ptr %registry_left, ptr %registry_right)',
                           '@py_obj_or(ptr %registry_left, ptr %unrelated)'),
@@ -386,9 +386,9 @@ def test_other_table_initializers_do_not_admit_set_union_results():
     name = oracle.TAR_COMPILER_MODULES[0]
     section, remaining = _fixture(name)
     section = section.replace(
-        '%table0 = call ptr @py_set_from_iterable()',
-        '%left = call ptr @py_set_new()\n'
-        '  %right = call ptr @py_set_new()\n'
+        '%table0 = call ptr @py_frozenset_from_iterable()',
+        '%left = call ptr @py_frozenset_new()\n'
+        '  %right = call ptr @py_frozenset_new()\n'
         '  %table0 = call ptr @py_obj_or(ptr %left, ptr %right)',
     )
     with pytest.raises(AssertionError):
@@ -586,7 +586,7 @@ def test_production_unsafe_registry_union_has_owned_strict_ir(tmp_path, monkeypa
         sections[module.name] = section
 
     section = sections[oracle._UNSAFE]
-    tables = (('UNSAFE_INTRINSICS', ('py_set_new', 'py_set_from_iterable')),)
+    tables = (('UNSAFE_INTRINSICS', ('py_frozenset_new', 'py_frozenset_from_iterable')),)
     _, body = oracle._initializer(section, oracle._UNSAFE, tables, require_definition, None)
     flow = oracle._Flow(body)
     constructors = {result for result, callee, _args, _line in flow.calls
@@ -598,6 +598,9 @@ def test_production_unsafe_registry_union_has_owned_strict_ir(tmp_path, monkeypa
     slot = '@.modvar.' + oracle._UNSAFE.replace('.', '_') + '.UNSAFE_INTRINSICS'
     assert not flow.reaches(slot, constructors, rooted=True)
     assert flow.reaches(slot, values, rooted=True)
+    with pytest.raises(AssertionError, match='unbound construction'):
+        oracle._initializer(section.replace('@py_frozenset_from_iterable(', '@py_set_from_iterable('),
+                            oracle._UNSAFE, tables, require_definition, None)
     with pytest.raises(AssertionError, match='unbound construction'):
         oracle._initializer(section.replace('@py_obj_or(', '@py_obj_xor('),
                             oracle._UNSAFE, tables, require_definition, None)

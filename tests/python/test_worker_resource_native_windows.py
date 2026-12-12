@@ -549,12 +549,10 @@ def test_actual_dispatch_ir_projects_strings_without_leases_and_original_posix_c
     text = output.read_text()
     verify_ir_text(text)
     body = _body(text, "user_rss_dispatch__replace_worker_resource")
-    # sys.platform remains a runtime condition here, so both call sites must
-    # exist on every target. The dispatcher model separately verifies selection.
-    assert "@py_os_replace(" in body
-    foreign = body.index("@pcc_worker_resource_replace_detailed(")
-    assert "alloca [24 x i8]" in body
-    projection = body.index("@py_str_utf8(")
+    # The native platform guard is resolved for the compilation target.
+    assert "@py_obj_setattr" not in body
+    assert "worker_resource_host_windows" not in text
+    assert "@py_sys_platform_str(" not in body
     # The one collector never moves an object, so the extern lowering takes
     # no foreign-address lease around the two UTF-8 projections: no lease
     # call, token, acquisition error or cleanup check is emitted (item 2 (d)).
@@ -562,6 +560,14 @@ def test_actual_dispatch_ir_projects_strings_without_leases_and_original_posix_c
     for symbol in ("pcc_gc_foreign_lease_acquire", "pcc_gc_borrowed_lease_acquire",
                    "pcc_gc_foreign_lease_release", "pcc_gc_leases_inert"):
         assert symbol not in body
+    if target != "x86_64-pc-windows-msvc":
+        assert "@py_os_replace(" in body
+        assert "@pcc_worker_resource_replace_detailed(" not in body
+        return
+    assert "@py_os_replace(" not in body
+    foreign = body.index("@pcc_worker_resource_replace_detailed(")
+    assert "alloca [24 x i8]" in body
+    projection = body.index("@py_str_utf8(")
     assert projection < foreign
     assert body[:foreign].count("@py_str_utf8(") == 2
     call = re.search(r"@pcc_worker_resource_replace_detailed\(ptr (%[\w.]+), ptr (%[\w.]+), i64 (%[\w.]+)\)", body)
@@ -577,8 +583,6 @@ def test_actual_dispatch_ir_projects_strings_without_leases_and_original_posix_c
             _assert_diagnostic_address_lane(malformed)
     for value in call.groups()[:2]:
         assert re.search(re.escape(value) + r" = call ptr \(ptr\) @py_str_utf8\(", body[:foreign])
-    assert "@py_obj_setattr" not in body
-    assert "worker_resource_host_windows" not in text
 
 
 @pytest.mark.parametrize("site,stage", [("open", 5), ("rename", 6)])
