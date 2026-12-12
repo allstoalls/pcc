@@ -305,6 +305,33 @@ def test_public_payload_copies_are_fresh_charged_and_prevent_owned_consume():
     assert first == second == b"\x01" * 4096
 
 
+def test_staged_symbol_index_retires_only_under_exclusive_ownership(tmp_path, monkeypatch):
+    paths = _stack_inputs(tmp_path, count=3, records=16, data_bytes=64)
+    init = output._OwnedOutput.__init__
+    observed = []
+
+    def inspect(state, source, budget, *args, **kwargs):
+        init(state, source, budget, *args, **kwargs)
+        observed.append((len(source._symbol_index), len(source._symbols), state.source_bytes))
+
+    monkeypatch.setattr(output._OwnedOutput, "__init__", inspect)
+    images = []
+    for aliased in (True, False):
+        budget = _factory_budget()
+        pending = [host.prepare_executable_from_paths(
+            paths, compact_budget=budget, _staged_rows=True,
+        )]
+        index_alias = pending[0]._symbol_index if aliased else None
+        images.append(output.link_owned_executable(pending.pop(), compact_budget=budget))
+        index_alias = None
+
+    retained, retired = observed
+    assert retained[0] == retained[1] == retired[1] > 0
+    assert retired[0] == 0 and retired[2] < retained[2]
+    assert images[0] == images[1]
+    _signature_matches(images[1], budget)
+
+
 def test_owned_transfers_retire_prior_backings_and_refuse_next_before_allocation(monkeypatch):
     budget = _factory_budget()
     budget.retained_bytes = 137

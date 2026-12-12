@@ -26,15 +26,15 @@ The [release workflow](../.github/workflows/workflow.yml) checks the complete
 set before upload. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
 hashes separately. Keep the other qualification requirements in #186.
 
-Publication is blocked. The [Stage1 build](https://github.com/allstoalls/pcc/actions/runs/49000899886)
-at `23a193a14` failed to link Darwin-only process calls on Linux and Windows.
-On macOS, the symbol tables exceeded the host linker's preparation budget.
-Rebuild all four wheels together to verify target selection and the lifetime
-of temporary symbol tables under the existing memory guard. The
-[full validation](https://github.com/allstoalls/pcc/actions/runs/49001062588) also needs
-passing source checks, ordinary and integration tests, and Stage2 and Stage3 on
-the same revision. Require every distribution file to fit the
-[300 MiB limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
+Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
+passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
+The [independent validation](https://github.com/allstoalls/pcc/actions/runs/49013636752)
+hit the macOS memory guard during payload transfer. Both Linux targets and
+Windows exhausted the bootstrap budget. Recheck all four targets under the
+existing guards and require complete ordinary and integration results from
+the same revision. Check the installed GUI closure as well. A wildcard
+re-export of a compile-time `extern` declaration can request a missing
+`.modvar` symbol at link time.
 Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers

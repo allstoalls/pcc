@@ -2255,7 +2255,8 @@ jobs:
           GIT_CONFIG_KEY_1: "core.eol"
           GIT_CONFIG_VALUE_1: "lf"
         with:
-          ref: 85b0e08cd28e143d87607a5cd76e8f7c350cabd7
+          # Public commit containing the exact FROZEN_SHA256 source blob.
+          ref: ad326384e5950d5f6d2a7374d36b94097fc7cef7
           path: build/pytest-marker-baseline
           sparse-checkout: pcc/ir/optimization/integer_fold_contract.py
           sparse-checkout-cone-mode: false

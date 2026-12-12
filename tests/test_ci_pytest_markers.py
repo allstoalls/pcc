@@ -384,7 +384,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert 'run-id:' not in job and 'github-token:' not in job  # current run only
     assert 'ref: ${{ github.sha }}' in job and 'persist-credentials: false' in job
     guard, checkout_env, baseline_checkout = _frozen_baseline_checkout_contract()
-    assert 'ref: 85b0e08cd28e143d87607a5cd76e8f7c350cabd7' in baseline_checkout
+    assert 'ref: ad326384e5950d5f6d2a7374d36b94097fc7cef7' in baseline_checkout
     assert 'path: build/pytest-marker-baseline' in baseline_checkout
     assert 'sparse-checkout: ' + gate.FROZEN_SOURCE in baseline_checkout
     assert 'sparse-checkout-cone-mode: false' in baseline_checkout

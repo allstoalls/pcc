@@ -909,6 +909,12 @@ def link_owned_executable(source, *, compact_budget, phase_callback=None,
         payloads = getattr(source, "_host_payload_store", None)
         if payloads is not None and payloads.public_copy_bytes:
             raise LinkError("owned output cannot consume staged payloads with public copies")
+        # Staged relocations already carry numeric symbol indices. Their
+        # name lookup table last served source validation. Retire it before
+        # measuring the transferred source, keeping aliased tables charged.
+        if (payloads is not None and type(source._symbol_index) is dict
+                and sys.getrefcount([source._symbol_index].pop()) == 2):
+            source._symbol_index.clear()
         payloads = None
         storage = None
         emit_phase(_phase_callback, "output_model_begin")
