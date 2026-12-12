@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.file_lock import exclusive_file_lock
+from scripts.file_lock import exclusive_file_lock, performance_lock_path
 
 _OUTPUT_SUFFIXES = {".o", ".a", ".so", ".dylib", ".dll", ".exe", ".ll", ".s", ".bc", ".bcode", ".pco", ".pidx"}
 _STAGE_NAMES = {"pcc1", "pcc2", "pcc3", "pcc1.exe", "pcc2.exe", "pcc3.exe"}
@@ -74,7 +74,7 @@ def main(argv=None) -> int:
     parser.add_argument("--scope", choices=("all", "build", "runtime", "root"), default="all")
     parser.add_argument("--apply", action="store_true", help="remove the listed ignored output files")
     args = parser.parse_args(argv)
-    guard = exclusive_file_lock(ROOT / "build" / ".pcc-performance.lock", blocking=False)
+    guard = exclusive_file_lock(performance_lock_path(ROOT), blocking=False)
     try:
         with guard:
             paths = artifact_plan(ROOT, args.scope)

@@ -39,7 +39,6 @@ from common import REPO, identity, write_json  # noqa: E402
 
 STAGES = ("cpython", "pyperformance", "micro", "packages", "languages", "report")
 TIMED = ("pyperformance", "micro")
-LOCK = REPO / "build" / ".pcc-performance.lock"
 
 
 def parser() -> argparse.ArgumentParser:
@@ -111,10 +110,11 @@ def main(argv: list[str] | None = None) -> int:
         module = __import__(f"{stage}_stage")
         lock = contextlib.nullcontext()
         if stage in TIMED:
-            from scripts.file_lock import exclusive_file_lock
+            from scripts.file_lock import exclusive_file_lock, performance_lock_path
 
-            print(f"{stage}: waiting for {LOCK}", flush=True)
-            lock = exclusive_file_lock(LOCK)
+            path = performance_lock_path(REPO)
+            print(f"{stage}: waiting for {path}", flush=True)
+            lock = exclusive_file_lock(path)
         with lock:
             result = module.run(options, out, identity(options))
         write_json(out / f"{stage}.json", result)

@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import ast
-import fcntl
 import gc
 import os
 from pathlib import Path
@@ -194,9 +193,9 @@ def main():
     from pcc.frontends.python import pipeline
     _verified_test_runtime_archive(str(archive), threads=True)
     output.mkdir(parents=True, exist_ok=False)
-    (ROOT / 'build').mkdir(exist_ok=True)
-    with open(ROOT / 'build/.pcc-performance.lock', 'a+') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
+
+    with exclusive_file_lock(performance_lock_path(ROOT), blocking=False):
         with ExitStack() as guards:
             guards.enter_context(patch('subprocess.Popen', _forbidden))
             for name in ('system', 'fork', 'posix_spawn', 'posix_spawnp'):

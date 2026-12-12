@@ -19,6 +19,56 @@ _TOOLS = (
 )
 
 
+def test_main_and_linked_drivers_exclude_each_other(tmp_path, monkeypatch):
+    from scripts import file_lock, pcc_perf
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, timeout=15)
+
+    main = tmp_path / "main checkout"
+    linked = tmp_path / "linked"
+    other = tmp_path / "independent"
+    git("init", "-q", str(main))
+    git("-C", str(main), "-c", "user.email=test@example.org", "-c", "user.name=test",
+        "commit", "--no-gpg-sign", "-q", "--allow-empty", "-m", "base")
+    git("-C", str(main), "worktree", "add", "-q", "--detach", str(linked))
+    git("init", "-q", str(other))
+    expected = main / "build" / ".pcc-performance.lock"
+    assert file_lock.performance_lock_path(linked).resolve() == expected.resolve()
+    snapshot = linked / "snapshot"
+    snapshot.mkdir()
+    assert file_lock.performance_lock_path(snapshot) == snapshot / "build" / expected.name
+
+    def contender(root):
+        # The platform driver must derive the lock from its root, even with
+        # an unrelated working directory and no Git executable on PATH.
+        code = """
+from pathlib import Path
+import sys
+from scripts import bootstrap_platform as driver
+driver.ROOT = Path(sys.argv[1])
+try:
+    with driver.performance_lock():
+        print("OWNED")
+except (BlockingIOError, PermissionError):
+    print("BLOCKED")
+"""
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]), PATH="")
+        run = subprocess.run([sys.executable, "-B", "-c", code, str(root)], cwd=other,
+                             env=env, capture_output=True, text=True, timeout=10)
+        assert run.returncode == 0, run.stderr
+        return run.stdout.strip()
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    for holder, peer in ((main, linked), (linked, main)):
+        monkeypatch.setattr(pcc_perf, "REPO_ROOT", holder)
+        with pcc_perf.performance_lock():
+            assert contender(peer) == "BLOCKED"
+            assert contender(other) == "OWNED"
+        assert contender(peer) == "OWNED"
+    assert not (linked / "build" / expected.name).exists()
+
+
 def _load(tool):
     path = Path(__file__).resolve().parents[1] / "scripts" / (tool + ".py")
     spec = importlib.util.spec_from_file_location("_portable_lock_" + tool, path)
@@ -59,7 +109,8 @@ def test_performance_driver_direct_script_import_fallback(tmp_path, tool):
     environment = os.environ.copy()
     environment.pop("PYTHONPATH", None)
     run = subprocess.run(
-        [sys.executable, "-B", "-c", code, str(script)], cwd=tmp_path,
+        # Ignore editable installs that inject the repository via site .pth files.
+        [sys.executable, "-B", "-S", "-c", code, str(script)], cwd=tmp_path,
         env=environment, capture_output=True, text=True, timeout=10,
     )
     assert run.returncode == 0, run.stdout + run.stderr
@@ -104,7 +155,10 @@ def test_performance_lock_excludes_real_contender_and_flushes_owner(
     failure = RuntimeError("critical-section failure")
     try:
         with module._performance_lock() as value:
-            assert value is None
+            if tool == "run_pcc_compile_ab":
+                assert value is not None and value is module._HELD_PERFORMANCE_LOCK
+            else:
+                assert value is None
             active_bytes = path.read_bytes()
             active = json.loads(active_bytes)
             assert active["active"] is True and active["pid"] == os.getpid()
@@ -117,6 +171,8 @@ def test_performance_lock_excludes_real_contender_and_flushes_owner(
                 raise failure
     except RuntimeError as error:
         assert raise_in_body and error is failure
+    if tool == "run_pcc_compile_ab":
+        assert module._HELD_PERFORMANCE_LOCK is None
     inactive = json.loads(path.read_bytes())
     assert inactive["active"] is False
     assert inactive["pid"] == active["pid"]

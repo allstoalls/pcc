@@ -411,7 +411,7 @@ def verify_pressure_routing(path, compiler, runtime, *, fixture_root=None):
 def execute_pressure_phase(directory):
     """Called only as a child of the original integration process-tree guard."""
     from scripts.bootstrap_platform import source_identity
-    from scripts.file_lock import exclusive_file_lock
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
     from tests.runtime_fixture_provenance import _verified_test_runtime_archive
 
     manifest_path = Path(os.environ["PCC_CI_STAGE1_MANIFEST"])
@@ -445,7 +445,7 @@ def execute_pressure_phase(directory):
         # This owner runs before any ordinary test. The pressure fixture has no
         # performance lock of its own; the builder retains its runtime lock.
         # Lock admission, build, pytest and cleanup share the one outer deadline.
-        with exclusive_file_lock(ROOT / "build/.pcc-performance.lock", blocking=False):
+        with exclusive_file_lock(performance_lock_path(ROOT), blocking=False):
             command = [sys.executable, "-m", "pcc.frontends.python.owned_runtime_build",
                        "--runtime-dir", str(ROOT / "pcc/runtime"), "--target", manifest["target"],
                        "--output", str(runtime)]

@@ -191,30 +191,10 @@ def _image_header_receipt(path):
     return receipt
 
 
-@contextlib.contextmanager
 def performance_lock():
-    path = ROOT / "build" / ".pcc-performance.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as stream:
-        if os.name == "nt":
-            import msvcrt
-            stream.seek(0)
-            if stream.read(1) == b"":
-                stream.write(b"0")
-                stream.flush()
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
+
+    return exclusive_file_lock(performance_lock_path(ROOT), blocking=False)
 
 
 def _source_snapshot():

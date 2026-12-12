@@ -25,15 +25,15 @@ from pathlib import Path
 
 
 try:
-    from scripts.file_lock import exclusive_file_lock
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
 except ModuleNotFoundError as exc:
     if exc.name != "scripts":
         raise
-    from file_lock import exclusive_file_lock
+    from file_lock import exclusive_file_lock, performance_lock_path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-LOCK_PATH = REPO_ROOT / "build" / ".pcc-performance.lock"
+LOCK_PATH = performance_lock_path(REPO_ROOT)
 
 
 class LinkABError(RuntimeError):

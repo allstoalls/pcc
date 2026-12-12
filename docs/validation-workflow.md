@@ -52,12 +52,12 @@ In a standard linked worktree, the parent of the directory reported by
 `git rev-parse --path-format=absolute --git-common-dir` is the main checkout.
 Freeze inputs, isolate outputs and record the expected cache/time envelope.
 
-Check the launcher before starting. Some scripts resolve the lock under their
-own source tree. Use a main-checkout launcher with explicit frozen inputs when
-supported. If a launcher takes a different local lock, have its parent hold
-the main lock with [`exclusive_file_lock`](../scripts/file_lock.py) while
-the guarded job runs. Avoid acquiring the same lock twice. Keep the watchdog
-and RSS limits in either case.
+Use [`performance_lock_path(root)`](../scripts/file_lock.py) in build and
+measurement drivers. It follows linked worktree metadata without invoking Git.
+Independent clones and source snapshots without Git metadata have their own
+lock. When measuring a snapshot, hold the checkout lock in the supervising
+driver throughout the run. Keep nested workers under that guard and avoid
+acquiring the same lock twice.
 
 Freeze source with one `git archive <rev> <paths>` snapshot per source
 identity under test, outside the repository. Archive only what the run reads

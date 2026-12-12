@@ -17,6 +17,35 @@ from pathlib import Path
 from typing import IO, Iterator
 
 
+def main_checkout(root: Path) -> Path:
+    """Find the checkout owning a linked worktree, even with Git off PATH.
+
+    Git stores a linked tree's private admin directory in its .git file
+    and the shared directory in that admin directory's commondir file.
+    Read only this tree's metadata. A source snapshot can be nested in
+    an unrelated repository and must never inherit that repository's lock.
+    """
+    marker = root / ".git"
+    if not marker.is_file():
+        return root
+    gitfile = os.fsdecode(marker.read_bytes()).rstrip("\r\n")
+    if not gitfile.startswith("gitdir: "):
+        raise ValueError(f"invalid Git worktree file: {marker}")
+    admin = (root / gitfile.removeprefix("gitdir: ")).resolve(strict=True)
+    common = admin / "commondir"
+    if not common.exists():  # e.g. a submodule with a separate git directory
+        return root
+    shared = os.fsdecode(common.read_bytes()).rstrip("\r\n")
+    if not shared:
+        raise ValueError(f"empty Git common directory: {common}")
+    return (admin / shared).resolve(strict=True).parent
+
+
+def performance_lock_path(root: Path) -> Path:
+    """Share only the performance lock. Outputs still belong to each tree."""
+    return main_checkout(root) / "build" / ".pcc-performance.lock"
+
+
 def _acquire(stream: IO[bytes], blocking: bool) -> None:
     if os.name == "nt":  # pragma: no cover - Windows host
         import msvcrt

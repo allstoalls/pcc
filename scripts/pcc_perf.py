@@ -455,17 +455,10 @@ def main_checkout() -> Path:
     """The repository's main checkout: REPO_ROOT, or for a linked worktree
     the checkout that owns its common git directory. The project
     environment (.venv) and the sibling pcc-gateway live beside it."""
-    try:
-        common = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "--path-format=absolute",
-             "--git-common-dir"],
-            capture_output=True, text=True, timeout=30, check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return REPO_ROOT
-    if not common:
-        return REPO_ROOT
-    return Path(common).parent
+    sys.path.insert(0, str(REPO_ROOT))
+    from scripts.file_lock import main_checkout as checkout_for
+
+    return checkout_for(REPO_ROOT)
 
 
 def project_environment() -> Path:
@@ -478,10 +471,9 @@ def performance_lock():
     """The lock heavy builds and measurements share: wait for the holder
     (a bootstrap, another arm or measurement) instead of contending."""
     sys.path.insert(0, str(REPO_ROOT))
-    from scripts.file_lock import exclusive_file_lock
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
 
-    (REPO_ROOT / "build").mkdir(exist_ok=True)
-    lock = REPO_ROOT / "build/.pcc-performance.lock"
+    lock = performance_lock_path(REPO_ROOT)
     try:
         with exclusive_file_lock(str(lock), blocking=False):
             pass

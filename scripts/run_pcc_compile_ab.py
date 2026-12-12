@@ -34,11 +34,11 @@ from typing import Any
 
 
 try:
-    from scripts.file_lock import exclusive_file_lock
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
 except ModuleNotFoundError as exc:
     if exc.name != "scripts":
         raise
-    from file_lock import exclusive_file_lock
+    from file_lock import exclusive_file_lock, performance_lock_path
 
 
 SCHEMA_VERSION = 2
@@ -2411,7 +2411,7 @@ def _verify_build_evidence(bundle: dict[str, Any]) -> None:
 @contextmanager
 def _performance_lock():
     global _HELD_PERFORMANCE_LOCK
-    lock_path = REPO_ROOT / "build" / ".pcc-performance.lock"
+    lock_path = performance_lock_path(REPO_ROOT)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as held:
         try:

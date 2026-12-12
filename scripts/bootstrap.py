@@ -1291,10 +1291,13 @@ def verify_fixed_point(options: Options) -> int:
 
 
 def run_chain(options: Options) -> int:
-    from scripts.file_lock import exclusive_file_lock
+    from scripts.file_lock import exclusive_file_lock, performance_lock_path
 
     # Receipt-bound callers already supervise and lock the complete tree.
-    guard = contextlib.nullcontext() if options.external_memory_guard == "1" else exclusive_file_lock(ROOT / "build" / ".pcc-performance.lock", blocking=False)
+    guard = (
+        contextlib.nullcontext() if options.external_memory_guard == "1"
+        else exclusive_file_lock(performance_lock_path(ROOT), blocking=False)
+    )
     with guard:
         return _run_locked_chain(options)
 

@@ -440,10 +440,10 @@ def guarded(command, directory, timeout, env):
     directory.mkdir(parents=True, exist_ok=False)
     save(directory / "command.json", {"argv": command, "timeout": timeout})
     if sys.platform == "win32":
-        from scripts.file_lock import exclusive_file_lock
+        from scripts.file_lock import exclusive_file_lock, performance_lock_path
         from scripts.platform_process_watchdog import run
         child_env = dict(env, PCC_WORKER_TREE_BUDGET_BYTES="17179869184")
-        with exclusive_file_lock(ROOT / "build/.pcc-performance.lock", blocking=False):
+        with exclusive_file_lock(performance_lock_path(ROOT), blocking=False):
             result = run(command, cwd=ROOT, env=child_env, log_path=directory / "target.stdout",
                          timeout=timeout, rss_limit=17179869184)
         assert result["command"] == list(command) and 0 <= result["peak_tree_rss"] <= 17179869184

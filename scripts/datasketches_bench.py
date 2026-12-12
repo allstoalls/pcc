@@ -35,10 +35,10 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.datasketches_reference_toolchains import load_receipt  # noqa: E402
 from scripts.datasketches_sources import LOCK_SHA256, PROJECTS, ROOT as PROJECT_ROOT, load_project  # noqa: E402
-from scripts.file_lock import exclusive_file_lock  # noqa: E402
+from scripts.file_lock import exclusive_file_lock, performance_lock_path  # noqa: E402
 
 WORKLOAD = ROOT / "benchmarks" / "datasketches"
-LOCK_PATH = ROOT / "build" / ".pcc-performance.lock"
+LOCK_PATH = performance_lock_path(ROOT)
 FAMILIES = ("hll8_lg12", "theta_lg12", "kll_double_k200")
 RUST_FEATURES = ("bloom", "countmin", "cpc", "frequencies", "hll", "kll", "req", "tdigest", "theta", "tuple")
 # The owned frontends' current first blockers (tests/test_datasketches_projects.py).
