@@ -18,6 +18,9 @@ import venv
 import zipfile
 
 
+# Per distribution file, as granted in https://github.com/pypi/support/issues/12429
+PYPI_FILE_LIMIT = 300 * 1024 * 1024
+
 RELEASE_TARGETS = {
     "macos-arm64": ("macosx_12_0_arm64", "arm64-apple-darwin"),
     "linux-x86_64": ("manylinux_2_17_x86_64", "x86_64-unknown-linux-gnu"),
@@ -39,8 +42,12 @@ def _verify_release_set(directory: Path, version: str) -> None:
         raise RuntimeError(f"release files differ: missing={sorted(expected - actual)}, "
                            f"unexpected={sorted(actual - expected)}")
     for name in sorted(expected):
-        with (directory / name).open("rb") as stream:
-            print(hashlib.file_digest(stream, "sha256").hexdigest(), name)
+        path = directory / name
+        size = path.stat().st_size
+        if size > PYPI_FILE_LIMIT:
+            raise RuntimeError(f"{name} is {size} bytes, exceeds PyPI file limit of {PYPI_FILE_LIMIT} bytes")
+        with path.open("rb") as stream:
+            print(hashlib.file_digest(stream, "sha256").hexdigest(), name, f"bytes={size}")
 
 
 def _verify_release_wheel(archive: zipfile.ZipFile, platform: str, version: str,

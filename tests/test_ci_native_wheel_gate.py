@@ -61,6 +61,21 @@ def test_release_bundle_requires_all_four_tags_and_matching_sdist(tmp_path):
         gate._verify_release_set(tmp_path, "1.2.3")
 
 
+@pytest.mark.parametrize("suffix", [".tar.gz", "-py3-none-win_amd64.whl"])
+def test_pypi_size_limit_applies_per_archive(tmp_path, monkeypatch, suffix):
+    assert gate.PYPI_FILE_LIMIT == 314_572_800
+    monkeypatch.setattr(gate, "PYPI_FILE_LIMIT", 8)
+    for tag, _ in gate.RELEASE_TARGETS.values():
+        (tmp_path / f"python_cc-1.2.3-py3-none-{tag}.whl").write_bytes(b"x" * 8)
+    (tmp_path / "python_cc-1.2.3.tar.gz").write_bytes(b"x" * 8)
+    gate._verify_release_set(tmp_path, "1.2.3")
+    oversized = tmp_path / ("python_cc-1.2.3" + suffix)
+    oversized.write_bytes(b"x" * 9)
+    with pytest.raises(RuntimeError, match="exceeds PyPI file limit") as error:
+        gate._verify_release_set(tmp_path, "1.2.3")
+    assert oversized.name in str(error.value)
+
+
 def test_only_the_verified_release_bundle_can_be_published():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/workflow.yml").read_text()
     jobs, publish = workflow.split("\n  pypi-publish:\n")
