@@ -63,7 +63,7 @@ def _native_header(platform_id="linux-x86_64"):
 
 @pytest.fixture(autouse=True)
 def lease_env(monkeypatch):
-    for key, value in {"GITHUB_REPOSITORY": "owner/pcc", "GITHUB_WORKFLOW_REF": "owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/master",
+    for key, value in {"GITHUB_REPOSITORY": "owner/pcc", "GITHUB_WORKFLOW_REF": "owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/main",
                        "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": COMMIT}.items():
         monkeypatch.setenv(key, value)
 

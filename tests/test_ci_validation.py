@@ -175,10 +175,10 @@ def test_skipped_shared_commit_before_validation_only_tip_is_in_full_batch(monke
 
 
 def test_successful_base_requires_same_workflow_master_success_and_ancestry():
-    valid = {"event": "push", "head_branch": "master", "status": "completed", "conclusion": "success",
+    valid = {"event": "push", "head_branch": "main", "status": "completed", "conclusion": "success",
              "path": ".github/workflows/pcc1-package-parity.yml", "head_sha": "1" * 40, "id": 42}
     for change in ({"conclusion": "failure"}, {"status": "in_progress"}, {"event": "pull_request"},
-                   {"head_branch": "other"}, {"path": ".github/workflows/workflow.yml"}):
+                   {"head_branch": "master"}, {"head_branch": "other"}, {"path": ".github/workflows/workflow.yml"}):
         assert plan.qualified_base([dict(valid, **change)], "2" * 40, lambda *_: True) is None
     assert plan.qualified_base([valid], "2" * 40, lambda *_: False) is None
     assert plan.qualified_base([valid], "2" * 40, lambda *_: True)["id"] == 42

@@ -24,7 +24,7 @@ on:
         options: [both, integration, not integration]
         default: both
       performance_ab:
-        description: "Opt in to bounded compiler A/B on master or the reserved scanner candidate dispatch ref; uses the master push queue"
+        description: "Opt in to bounded compiler A/B on main or the reserved scanner candidate dispatch ref; uses the main push queue"
         type: boolean
         default: false
       ab_baseline_sha:
@@ -37,7 +37,7 @@ on:
         description: "Tracked reviewed pcc.ci-ab-inputs.v1 corpus JSON path; required with performance_ab"
         type: string
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - "**"  # The planner, not a stale whitelist, classifies every purposeful push.
       - "pcc/**"
@@ -608,9 +608,9 @@ permissions:
 # Let active native qualification finish, with queue:max retaining pending runs.
 # Ordinary manual runs, PRs and reruns keep their original independent groups.
 # Every explicit A/B dispatch and rerun, including reserved candidate refs, joins
-# the exact master initial-push queue rather than a separate branch queue.
+# the exact main initial-push queue rather than a separate branch queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'push' || github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/master' || github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'push' || github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/main' || github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: false
   queue: max
 
@@ -822,7 +822,7 @@ jobs:
         # failure the original shared tests still run; the new ABI gate fails.
         if: ${{ !cancelled() && steps.source_native_download.outcome == 'success' }}
         env:
-          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
+          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform linux-x86_64 --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation" ${{ matrix.domain == 'shared' && matrix.lane == 'integration' && '--java-managed-input "$RUNNER_TEMP/source-java-managed-input"' || '' }}
       - name: Retain raw inventory, prerequisite UNRUN, failures and resource receipts
         if: always()
@@ -982,7 +982,7 @@ jobs:
       - name: Execute exact source-platform native ownership partition
         if: ${{ !cancelled() && steps.source_macos_native_download.outcome == 'success' }}
         env:
-          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
+          PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation"
       - name: Retain original node outcomes and platform evidence
         if: always()
@@ -2068,9 +2068,9 @@ jobs:
           # Opt in only this Stage1 build; the bridge gate runs independently.
           PCC_HOST_INDEXED_PROCESS_SPLIT: "1"
           PCC_MACHO_LINK_PHASE_EVENTS: "1"
-          # A single ordinary tagged master checkpoint may request the existing
+          # A single ordinary tagged main checkpoint may request the existing
           # guarded experiment. Retries, dispatches and later commits stay v3.
-          PCC_MAC_STAGE1_PRIOR_V4_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_attempt == '1' && ((((contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')) || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') || contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')))) && 'conflict') || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && 'adaptive') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]') && 'backend-only') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && '1')) || '0' }}"
+          PCC_MAC_STAGE1_PRIOR_V4_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && ((((contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')) || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') || contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]')))) && 'conflict') || (contains(github.event.head_commit.message, '[mac-stage1-prior-adaptive]') && 'adaptive') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4-backend-only]') && 'backend-only') || (contains(github.event.head_commit.message, '[mac-stage1-prior-v4]') && '1')) || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py --out-dir build/worker-prior-gate --phase stage1
 
       - name: Export the admitted native Stage1 identity

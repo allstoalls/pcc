@@ -1866,10 +1866,10 @@ def assert_workflow_paths_cover(text, paths):
         header = triggers[0]
         assert len(re.findall(r"(?m)^  " + event + r":$", header)) == 1, event
         body = workflow_job(header, event)
-        # Preserve master pushes and unrestricted PR branches. Path coverage
+        # Preserve main pushes and unrestricted PR branches. Path coverage
         # cannot compensate for a disabled event or an added branch/type gate,
         # including a quoted YAML key. Every noncomment body line is consumed.
-        prefix = ("    branches: [master]\n" if event == "push" else "") + "    paths:\n"
+        prefix = ("    branches: [main]\n" if event == "push" else "") + "    paths:\n"
         assert body.startswith(prefix), event
         entries = body[len(prefix):]
         patterns = []
@@ -2006,7 +2006,7 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     control = "tests/python/test_future_contract.py"
 
     def workflow(push, pull_request):
-        return ("on:\n  push:\n    branches: [master]\n    paths:\n"
+        return ("on:\n  push:\n    branches: [main]\n    paths:\n"
                 + "".join('      - "' + pattern + '"\n' for pattern in push)
                 + "  pull_request:\n    paths:\n"
                 + "".join('      - "' + pattern + '"\n' for pattern in pull_request))
@@ -2024,7 +2024,7 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     complete = workflow(["**"], ["**"])
     for broken in (complete.replace("  push:", "  ignored_push:"),
                    complete.replace("  pull_request:", "  ignored_pull_request:"),
-                   complete.replace("branches: [master]", "branches: [other]"),
+                   complete.replace("branches: [main]", "branches: [other]"),
                    complete.replace("  pull_request:\n", "  pull_request:\n    branches: [other]\n"),
                    complete.replace("  pull_request:\n", '  pull_request:\n    "branches": [other]\n'),
                    complete.replace("  pull_request:\n", '  pull_request:\n    "types": [closed]\n'),
@@ -2217,7 +2217,7 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     assert concurrency == (
         "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' "
         "&& inputs.performance_ab && 'push' || github.event_name }}-"
-        "${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/master' "
+        "${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/main' "
         "|| github.event_name == 'push' && github.run_attempt == 1 && github.ref "
         "|| format('{0}-{1}', github.run_id, github.run_attempt) }}\n"
         "  cancel-in-progress: false\n"
@@ -2231,13 +2231,13 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     # Retain one active run and up to 100 pending in each selected group.
     # GitHub orders arrivals at the group, not commits, and can cancel overflow.
     assert queue == "max"
-    base = dict(workflow="gate", event_name="push", ref="refs/heads/master",
+    base = dict(workflow="gate", event_name="push", ref="refs/heads/main",
                 run_id="101", run_attempt="1")
     for changes, expected_group, expected_cancel in (
-        ({}, "gate-push-refs/heads/master", False),
-        ({"run_id": "102"}, "gate-push-refs/heads/master", False),
+        ({}, "gate-push-refs/heads/main", False),
+        ({"run_id": "102"}, "gate-push-refs/heads/main", False),
         ({"ref": "refs/heads/topic"}, "gate-push-refs/heads/topic", False),
-        ({"workflow": "other"}, "other-push-refs/heads/master", False),
+        ({"workflow": "other"}, "other-push-refs/heads/main", False),
         ({"run_attempt": "2"}, "gate-push-101-2", False),
         ({"run_attempt": "3"}, "gate-push-101-3", False),
         ({"event_name": "workflow_dispatch"}, "gate-workflow_dispatch-101-1", False),
@@ -2279,7 +2279,7 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
                                       lambda match: str(evaluate(match.group(1))), group)
                 selected_group = expected_group
                 if github.event_name == "workflow_dispatch" and performance_ab:
-                    selected_group = f"{github.workflow}-push-refs/heads/master"
+                    selected_group = f"{github.workflow}-push-refs/heads/main"
                 assert actual_group == selected_group
                 assert json.loads(cancel) is expected_cancel
     for name in ("macos-pcc0-regressions", "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split"):

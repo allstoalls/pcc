@@ -35,10 +35,10 @@ def inputs():
 
 
 def environment():
-    return dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/master",
+    return dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                 GITHUB_SHA="c" * 40, GITHUB_RUN_ID="456", GITHUB_RUN_ATTEMPT="3",
                 GITHUB_REPOSITORY=gate.REPOSITORY, GITHUB_WORKFLOW_SHA="c" * 40,
-                GITHUB_WORKFLOW_REF=gate.REPOSITORY + "/" + gate.WORKFLOW + "@refs/heads/master")
+                GITHUB_WORKFLOW_REF=gate.REPOSITORY + "/" + gate.WORKFLOW + "@refs/heads/main")
 
 
 def event(data=None, env=None):
@@ -62,7 +62,7 @@ def install_selection(tmp_path, monkeypatch, env=None, data=None):
     return path
 
 
-def provider_context(ref=gate.MASTER_REF):
+def provider_context(ref=gate.DEFAULT_REF):
     return dict(candidate_ref=ref, workflow=dict(id=99))
 
 
@@ -78,7 +78,7 @@ def test_explicit_sources_are_not_the_coverage_base():
     ("performance_ab", "false"), ("performance_ab", False), ("performance_ab", None),
     ("performance_ab", 1), ("performance_ab", 1.0), ("full_chain", 0), ("full_chain", 0.0),
     ("expected_sha", ""), ("expected_sha", "d" * 40), ("expected_sha", "HEAD"),
-    ("ab_baseline_sha", "master"), ("ab_baseline_sha", "c" * 40),
+    ("ab_baseline_sha", "main"), ("ab_baseline_sha", "c" * 40),
     ("ab_baseline_run", "123"), ("ab_baseline_run", "123:0"),
     ("ab_input_manifest", "../arbitrary.sh"), ("ab_input_manifest", "/tmp/claim.json"),
     ("full_chain", "true"), ("pytest_selection", "not integration"),
@@ -140,21 +140,21 @@ def test_native_source_owner_is_a_mandatory_ab_prerequisite(tmp_path, monkeypatc
 
 def test_concurrency_routes_only_explicit_ab_to_the_existing_initial_push_group():
     text = WORKFLOW.read_text()
-    expected = "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'push' || github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/master' || github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}"
+    expected = "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'push' || github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.performance_ab && 'refs/heads/main' || github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}"
     assert expected in text
     assert "  cancel-in-progress: false\n  queue: max" in text
     def old(event, attempt, run, ref):
         return f"PCC validation-{event}-" + (ref if event == "push" and attempt == 1 else f"{run}-{attempt}")
     def new(event, attempt, run, ref, opt_in):
         ab = event == "workflow_dispatch" and opt_in
-        return "PCC validation-" + ("push" if ab else event) + "-" + (gate.MASTER_REF if ab else ref if event == "push" and attempt == 1 else f"{run}-{attempt}")
+        return "PCC validation-" + ("push" if ab else event) + "-" + (gate.DEFAULT_REF if ab else ref if event == "push" and attempt == 1 else f"{run}-{attempt}")
     for event_name in ("push", "pull_request", "workflow_dispatch", "schedule"):
         for attempt in (1, 2, 3):
             for selected in (False, True):
-                for ref in (gate.MASTER_REF, candidate_selection()[0]["GITHUB_REF"], "refs/heads/topic", "refs/tags/tag"):
+                for ref in (gate.DEFAULT_REF, candidate_selection()[0]["GITHUB_REF"], "refs/heads/topic", "refs/tags/tag"):
                     actual = new(event_name, attempt, 100, ref, selected)
                     if event_name == "workflow_dispatch" and selected:
-                        assert actual == old("push", 1, 999, gate.MASTER_REF)
+                        assert actual == old("push", 1, 999, gate.DEFAULT_REF)
                     else:
                         assert actual == old(event_name, attempt, 100, ref)
 
@@ -187,7 +187,7 @@ def arm():
 def run_row(candidate=False):
     return dict(id=42, run_attempt=2, workflow_id=99, head_sha="a" * 40, path=gate.WORKFLOW,
                 repository=dict(full_name=gate.REPOSITORY), head_repository=dict(full_name=gate.REPOSITORY),
-                head_branch="master", event="workflow_dispatch" if candidate else "push",
+                head_branch="main", event="workflow_dispatch" if candidate else "push",
                 status="in_progress" if candidate else "completed", conclusion=None if candidate else "success")
 
 
@@ -201,7 +201,7 @@ def test_current_candidate_can_be_active_but_baseline_must_be_complete():
 @pytest.mark.parametrize("key,value", [
     ("id", 43), ("head_sha", "b" * 40), ("run_attempt", 1), ("workflow_id", 100), ("path", ".github/workflows/workflow.yml"),
     ("repository", {"full_name": "foreign/pcc"}), ("head_repository", {"full_name": "foreign/pcc"}),
-    ("event", "pull_request"), ("head_branch", "other"), ("status", "queued"), ("conclusion", "failure"),
+    ("event", "pull_request"), ("head_branch", "master"), ("head_branch", "other"), ("status", "queued"), ("conclusion", "failure"),
 ])
 def test_provider_run_mismatch_never_qualifies(key, value):
     row = run_row()
@@ -401,7 +401,7 @@ def test_failure_before_request_creation_retains_error_metadata(tmp_path, monkey
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     event = tmp_path / "event.json"
-    event.write_text(json.dumps(dict(inputs=inputs(), ref=gate.MASTER_REF)))
+    event.write_text(json.dumps(dict(inputs=inputs(), ref=gate.DEFAULT_REF)))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setenv("PCC_AB_NEEDS", json.dumps({name: dict(result="success") for name in gate.ORIGINAL_JOBS[:-1]}))
     output = tmp_path / "request.json"
@@ -415,7 +415,7 @@ def test_failure_before_request_creation_retains_error_metadata(tmp_path, monkey
 
 def test_missing_original_receipts_cannot_be_replaced_by_caller_pass(tmp_path, monkeypatch):
     env = dict(environment(), GITHUB_REPOSITORY=gate.REPOSITORY,
-               GITHUB_WORKFLOW_REF=gate.REPOSITORY + "/" + gate.WORKFLOW + "@refs/heads/master")
+               GITHUB_WORKFLOW_REF=gate.REPOSITORY + "/" + gate.WORKFLOW + "@refs/heads/main")
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(gate, "set_deadline", lambda value: None)
@@ -484,7 +484,7 @@ def test_candidate_dispatch_uses_one_adapter_and_all_nine_existing_inputs():
         assert "current_selection()" in body
         assert 'event["inputs"]' not in body
     workflow = WORKFLOW.read_text()
-    assert "    branches: [master]" in workflow
+    assert "    branches: [main]" in workflow
     assert "ci-ab/scanner/**" not in workflow
     header = workflow.split("  push:", 1)[0]
     assert re.findall(r"^      ([a-z_]+):$", header, re.M) == [
@@ -521,7 +521,7 @@ def test_candidate_namespace_and_explicit_selectors_cannot_disagree(key, value):
     ("GITHUB_REF", "refs/tags/ci-ab/scanner"), ("GITHUB_REF", "refs/heads/ci-ab/scanner/arbitrary"),
     ("GITHUB_SHA", "d" * 40), ("GITHUB_RUN_ID", "0"), ("GITHUB_RUN_ATTEMPT", "03"),
     ("GITHUB_RUN_ATTEMPT", "1" * 21), ("GITHUB_REPOSITORY", "foreign/pcc"),
-    ("GITHUB_WORKFLOW_SHA", "b" * 40), ("GITHUB_WORKFLOW_REF", "foreign/workflow@refs/heads/master"),
+    ("GITHUB_WORKFLOW_SHA", "b" * 40), ("GITHUB_WORKFLOW_REF", "foreign/workflow@refs/heads/main"),
 ])
 def test_candidate_actual_event_ref_workflow_run_and_attempt_are_bound(key, value):
     env, data = candidate_selection()
@@ -530,7 +530,7 @@ def test_candidate_actual_event_ref_workflow_run_and_attempt_are_bound(key, valu
         gate.selected_dispatch(env, data)
 
 
-@pytest.mark.parametrize("replacement", ["refs/heads/master", "refs/heads/topic", "", None])
+@pytest.mark.parametrize("replacement", ["refs/heads/main", "refs/heads/topic", "", None])
 def test_payload_ref_must_equal_actual_candidate_ref(replacement):
     env, data = candidate_selection()
     data["ref"] = replacement
@@ -543,7 +543,7 @@ def test_candidate_provider_must_match_branch_and_baseline_remains_master_only()
     context = provider_context(ref)
     row = dict(run_row(True), head_branch=ref[len("refs/heads/"):])
     gate.validate_run(row, arm(), candidate=True, context=context)
-    for key, value in (("head_branch", "master"), ("id", 43), ("run_attempt", 3),
+    for key, value in (("head_branch", "main"), ("id", 43), ("run_attempt", 3),
                        ("head_sha", "b" * 40), ("workflow_id", 100), ("path", "wrong"),
                        ("event", "push"), ("status", "completed"), ("conclusion", "success")):
         with pytest.raises(ValueError):
@@ -572,7 +572,7 @@ class ContextAPI:
             "/actions/workflows/" + gate.WORKFLOW.rsplit("/", 1)[1]: dict(id=99, path=gate.WORKFLOW, state="active"),
             "/git/ref/" + selection["source_selection"]["candidate_ref"][len("refs/"):]: dict(
                 ref=selection["source_selection"]["candidate_ref"], object=dict(type="commit", sha=data["candidate"]["sha"])),
-            "/git/ref/heads/master": dict(ref=gate.MASTER_REF, object=dict(type="commit",
+            "/git/ref/heads/main": dict(ref=gate.DEFAULT_REF, object=dict(type="commit",
                 sha=data["baseline"]["sha"] if selection["source_selection"]["route"] == "scanner-candidate" else data["candidate"]["sha"])),
         }
         arm = data["candidate"]
@@ -745,14 +745,14 @@ def test_dispatch_payload_accepts_only_exact_short_or_full_selected_branch():
             gate.selected_dispatch(env, dict(data, ref=bad))
 
 
-def add_advanced_master(api, master="d" * 40):
+def add_advanced_master(api, main="d" * 40):
     baseline = api.selection["qualification"]["baseline"]["sha"]
-    path = "/compare/" + baseline + "..." + master
+    path = "/compare/" + baseline + "..." + main
     comparison = dict(url="https://api.github.com/repos/" + gate.REPOSITORY + path,
                       base_commit=dict(sha=baseline), merge_base_commit=dict(sha=baseline),
                       status="ahead", ahead_by=3, behind_by=0, total_commits=3)
     api.rows[path + "?per_page=1"] = comparison
-    api.rows["/git/ref/heads/master"]["object"]["sha"] = master
+    api.rows["/git/ref/heads/main"]["object"]["sha"] = main
     return comparison
 
 
@@ -775,7 +775,7 @@ def test_advanced_master_admits_only_authenticated_historical_pair(tmp_path, mon
     del api.rows["/compare/" + "b" * 40 + "..." + "d" * 40 + "?per_page=1"]
     add_advanced_master(api, "f" * 40)
     for later in ("d" * 40, "f" * 40, "b" * 40):
-        api.rows["/git/ref/heads/master"]["object"]["sha"] = later
+        api.rows["/git/ref/heads/main"]["object"]["sha"] = later
         result = gate.finish_campaign(proof)
         assert result["observed_master_ancestry"] == context["observed_master_ancestry"]
         if later == "b" * 40:
@@ -837,10 +837,10 @@ def test_legacy_master_dispatch_remains_source_bound_and_cannot_follow_new_maste
     selected = gate.selected_dispatch(environment(), event())
     api = ContextAPI(selected)
     context = gate.authenticate_context(api, selected, *source_pair())
-    assert context["candidate_ref"] == gate.MASTER_REF
+    assert context["candidate_ref"] == gate.DEFAULT_REF
     assert context["expected_master"] == "c" * 40
     assert context["observed_master_ancestry"] is None
-    api.rows["/git/ref/heads/master"]["object"]["sha"] = "d" * 40
+    api.rows["/git/ref/heads/main"]["object"]["sha"] = "d" * 40
     with pytest.raises(ValueError, match="candidate ref moved"):
         gate.authenticate_context(api, selected, *source_pair())
 
@@ -939,13 +939,13 @@ def test_legacy_finish_rejects_master_moving_between_final_identity_reads(tmp_pa
     observed = []
     values = iter(("c" * 40, "d" * 40))
     def changing_ref(path):
-        if path == "/git/ref/heads/master":
+        if path == "/git/ref/heads/main":
             value = next(values)
             observed.append(value)
-            return dict(ref=gate.MASTER_REF, object=dict(type="commit", sha=value))
+            return dict(ref=gate.DEFAULT_REF, object=dict(type="commit", sha=value))
         return original_get(path)
     monkeypatch.setattr(api, "get", changing_ref)
-    with pytest.raises(ValueError, match="master candidate ref moved"):
+    with pytest.raises(ValueError, match="main candidate ref moved"):
         gate.finish_campaign(proof)
     assert observed == ["c" * 40, "d" * 40]
 

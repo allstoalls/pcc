@@ -53,7 +53,7 @@ def native_header(platform_id):
 @pytest.fixture
 def env(monkeypatch):
     values = {"GITHUB_REPOSITORY": "owner/pcc", "GITHUB_SHA": COMMIT,
-              "GITHUB_WORKFLOW_REF": "owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/master",
+              "GITHUB_WORKFLOW_REF": "owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/main",
               "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
     for key, value in values.items():
         monkeypatch.setenv(key, value)
@@ -180,7 +180,7 @@ def test_wrong_or_incomplete_identity_is_never_published(fixture, monkeypatch, f
     elif fault == "tree": monkeypatch.setattr(diagnostic, "_tree", lambda *args: "e" * 40)
     elif fault == "repo":
         monkeypatch.setenv("GITHUB_REPOSITORY", "other/pcc")
-        monkeypatch.setenv("GITHUB_WORKFLOW_REF", "other/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/master")
+        monkeypatch.setenv("GITHUB_WORKFLOW_REF", "other/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/main")
     elif fault == "run": monkeypatch.setenv("GITHUB_RUN_ID", "124")
     elif fault == "attempt": monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "3")
     elif fault == "event": monkeypatch.setenv("GITHUB_SHA", "e" * 40)

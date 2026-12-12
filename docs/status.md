@@ -113,7 +113,7 @@ evidence. They confer no approval for those changes.
 The existing ordinary checkpoint is due after ten compiler/runtime commits
 since the previous checkpoint or when an item 2 result lands. The designated
 publisher uses the previous validation's source SHA from Actions as the base
-and current master as the expected SHA. Check the workflow queue before
+and current main as the expected SHA. Check the workflow queue before
 dispatch. A queued or active validation serves the batch it covers. Publish
 further fixes with `[skip ci]` and wait for the queue to drain before another
 dispatch. Full-chain and performance A/B dispatches need separate approval.

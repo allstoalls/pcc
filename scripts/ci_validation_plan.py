@@ -20,6 +20,7 @@ except ImportError:
     from ci_validation_owners import additional_campaigns, read_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BRANCH = "main"
 LANGUAGES = ("cpp", "rust", "java", "go")
 LANES = ("ordinary", "integration", "reference")
 SCOPES = ("auto", "frontends", "cpp", "rust", "java", "go", "shared", "legacy", "all")
@@ -185,7 +186,7 @@ def qualified_base(runs, after, ancestor=is_ancestor):
     """Only an actual successful validation run, never the previous push tip."""
     for run in runs:
         sha = run.get("head_sha", "")
-        if (run.get("event") == "push" and run.get("head_branch") == "master" and
+        if (run.get("event") == "push" and run.get("head_branch") == DEFAULT_BRANCH and
                 run.get("status") == "completed" and run.get("conclusion") == "success" and
                 run.get("path", "").split("@", 1)[0] == ".github/workflows/pcc1-package-parity.yml" and
                 SHA.fullmatch(sha) and sha != after and ancestor(sha, after)):
@@ -198,7 +199,7 @@ def successful_validation_base(after):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("invalid repository identity")
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-    query = urllib.parse.urlencode({"branch": "master", "event": "push", "status": "success", "per_page": 100})
+    query = urllib.parse.urlencode({"branch": DEFAULT_BRANCH, "event": "push", "status": "success", "per_page": 100})
     url = api + "/repos/" + repository + "/actions/workflows/pcc1-package-parity.yml/runs?" + query
     request = urllib.request.Request(url, headers={
         "Authorization": "Bearer " + os.environ["GH_TOKEN"],

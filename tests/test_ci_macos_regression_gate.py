@@ -176,7 +176,7 @@ def _assert_macos_stage1_step_contracts(stage1):
         'PCC_PROFILE_COORDINATOR_MEMORY: "1"',
         'PCC_HOST_INDEXED_PROCESS_SPLIT: "1"',
         'PCC_MACHO_LINK_PHASE_EVENTS: "1"',
-        'PCC_MAC_STAGE1_PRIOR_V4_REQUESTED: "${{ github.event_name == \'push\' && github.ref == \'refs/heads/master\' && github.run_attempt == \'1\' && ((((contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') && contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\')) || (contains(github.event.head_commit.message, \'[mac-stage1-prior-adaptive]\') && (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') || contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\')))) && \'conflict\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-adaptive]\') && \'adaptive\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\') && \'backend-only\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') && \'1\')) || \'0\' }}"',
+        'PCC_MAC_STAGE1_PRIOR_V4_REQUESTED: "${{ github.event_name == \'push\' && github.ref == \'refs/heads/main\' && github.run_attempt == \'1\' && ((((contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') && contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\')) || (contains(github.event.head_commit.message, \'[mac-stage1-prior-adaptive]\') && (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') || contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\')))) && \'conflict\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-adaptive]\') && \'adaptive\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4-backend-only]\') && \'backend-only\') || (contains(github.event.head_commit.message, \'[mac-stage1-prior-v4]\') && \'1\')) || \'0\' }}"',
     ]
     assert _workflow_step_scalar(build, "run") == (
         "uv run --frozen --no-sync python scripts/ci_worker_size_prior_gate.py "
@@ -246,7 +246,7 @@ def _assert_macos_stage1_step_contracts(stage1):
                  id="build-env-on-next-step"),
     pytest.param("build", "--phase stage1", "--phase pcc1", id="wrong-build-phase"),
     pytest.param("build", "github.event_name == 'push'", "github.event_name != 'push'", id="prior-not-push-only"),
-    pytest.param("build", "github.ref == 'refs/heads/master'", "github.ref != 'refs/heads/master'", id="prior-not-master-only"),
+    pytest.param("build", "github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'", id="prior-not-main-only"),
     pytest.param("build", "github.run_attempt == '1'", "github.run_attempt == '2'", id="prior-rerun-enabled"),
     pytest.param("build", "[mac-stage1-prior-v4]') && '1'", "[other-tag]') && '1'", id="wrong-prior-tag"),
     pytest.param("build", "&& '1')) || '0'", "&& '1')) || '1'", id="prior-default-on"),

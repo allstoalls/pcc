@@ -37,7 +37,7 @@ class ValidationCheckoutTests(unittest.TestCase):
             root = Path(directory)
             origin = root / "origin"
             origin.mkdir()
-            git(origin, "init", "-b", "master")
+            git(origin, "init", "-b", "main")
             git(origin, "config", "user.name", "CI fixture")
             git(origin, "config", "user.email", "ci@example.invalid")
             git(origin, "config", "uploadpack.allowFilter", "true")
@@ -70,14 +70,14 @@ class ValidationCheckoutTests(unittest.TestCase):
             git(origin, "checkout", "-b", "feature", base)
             put("pcc/frontends/cpp/parser.py", b"feature\n")
             commit("PR feature")
-            git(origin, "checkout", "master")
+            git(origin, "checkout", "main")
             git(origin, "merge", "--no-ff", "feature", "-m", "PR merge")
             merge = git(origin, "rev-parse", "HEAD")
             git(origin, "checkout", "--orphan", "unrelated")
             git(origin, "rm", "-rf", ".")
             put("other.txt", b"not an ancestor\n")
             unrelated = commit("unrelated successful run")
-            git(origin, "checkout", "master")
+            git(origin, "checkout", "main")
 
             full, sparse = root / "full", root / "sparse"
             git(root, "clone", "--no-checkout", origin.as_uri(), str(full))
@@ -97,7 +97,7 @@ class ValidationCheckoutTests(unittest.TestCase):
             sparse_bytes = sum(path.stat().st_size for path in (sparse / ".git/objects/pack").glob("*.pack"))
             self.assertGreater(full_bytes, 262144)
             self.assertLess(sparse_bytes, full_bytes)
-            valid = dict(event="push", head_branch="master", status="completed",
+            valid = dict(event="push", head_branch="main", status="completed",
                          conclusion="success", path=".github/workflows/pcc1-package-parity.yml")
             for event, before, after in (("push", base, tip), ("pull_request", tip, merge),
                                          ("workflow_dispatch", base, merge)):

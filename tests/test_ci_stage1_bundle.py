@@ -226,7 +226,7 @@ def test_tampered_receipt_rehashed_in_bundle_still_rejected(product):
 
 
 def test_workflow_lease_is_canonical_and_requires_every_binding():
-    env={'GITHUB_REPOSITORY':'owner/pcc','GITHUB_WORKFLOW_REF':'owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/master',
+    env={'GITHUB_REPOSITORY':'owner/pcc','GITHUB_WORKFLOW_REF':'owner/pcc/.github/workflows/pcc1-package-parity.yml@refs/heads/main',
          'GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'2','GITHUB_SHA':COMMIT}
     assert bundle.workflow_lease(env)==LEASE
     for key in env:

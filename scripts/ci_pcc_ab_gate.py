@@ -29,7 +29,9 @@ import zipfile
 REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
-MASTER_REF = "refs/heads/master"
+# Keep the existing master_* receipt keys readable across the branch rename.
+DEFAULT_BRANCH = "main"
+DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
 SCANNER_CORPUS = "benchmarks/ci_ab/import_scan/manifest.json"
 CANDIDATE_REF = re.compile(
     r"refs/heads/ci-ab/scanner/b(?P<baseline>[0-9a-f]{40})"
@@ -320,7 +322,7 @@ def validate_run(run, arm, *, candidate, context):
             and run.get("head_sha") == arm["sha"] and run.get("path") == WORKFLOW
             and run.get("repository", {}).get("full_name") == REPOSITORY
             and run.get("head_repository", {}).get("full_name") == REPOSITORY
-            and run.get("head_branch") == (context["candidate_ref"][len("refs/heads/"):] if candidate else "master")
+            and run.get("head_branch") == (context["candidate_ref"][len("refs/heads/"):] if candidate else DEFAULT_BRANCH)
             and run.get("workflow_id") == context["workflow"]["id"],
             "provider run/source/repository/attempt/workflow differs")
     if candidate:
@@ -685,9 +687,9 @@ def selected_dispatch(environ, event):
             "performance opt-in not selected")
     ref = environ.get("GITHUB_REF", "")
     match = CANDIDATE_REF.fullmatch(ref)
-    require(ref == MASTER_REF or match is not None, "not a reserved scanner candidate or master ref")
+    require(ref == DEFAULT_REF or match is not None, "not a reserved scanner candidate or main ref")
     # GitHub's payload schema allows a branch name; the runtime ref must still
-    # be the exact full master/reserved ref. No arbitrary-ref normalization.
+    # be the exact full main/reserved ref. No arbitrary-ref normalization.
     require(event.get("ref") in (ref, ref[len("refs/heads/"):]), "dispatch event/ref differs")
     require(sha(inputs.get("expected_sha"), 40) and inputs["expected_sha"] == environ.get("GITHUB_SHA"),
             "A/B requires explicit expected_sha matching the current checkout")
@@ -725,7 +727,7 @@ def selected_dispatch(environ, event):
                 baseline=dict(sha=baseline, run_id=run_id, run_attempt=attempt),
                 candidate=dict(sha=inputs["expected_sha"], run_id=current[0], run_attempt=current[1])),
                 input_manifest=manifest,
-                source_selection=dict(route="scanner-candidate" if match is not None else "master",
+                source_selection=dict(route="scanner-candidate" if match is not None else DEFAULT_BRANCH,
                                       candidate_ref=ref, event="workflow_dispatch",
                                       workflow_ref=environ["GITHUB_WORKFLOW_REF"],
                                       workflow_sha=environ["GITHUB_WORKFLOW_SHA"]))
@@ -747,16 +749,16 @@ def validate_source_pair(baseline, candidate):
 
 
 def read_ref(api, ref):
-    require(ref == MASTER_REF or CANDIDATE_REF.fullmatch(ref) is not None, "unapproved source ref")
+    require(ref == DEFAULT_REF or CANDIDATE_REF.fullmatch(ref) is not None, "unapproved source ref")
     row = api.get("/git/ref/" + ref[len("refs/"):])
     require(row.get("ref") == ref and row.get("object", {}).get("type") == "commit"
             and sha(row["object"].get("sha"), 40), "missing/malformed current provider ref")
     return row["object"]["sha"]
 
 
-def baseline_ancestry(api, baseline, master):
-    """Authenticate only ancestry of the immutable observed master, not its CI."""
-    path = "/compare/" + baseline + "..." + master
+def baseline_ancestry(api, baseline, main):
+    """Authenticate only ancestry of the immutable observed main, not its CI."""
+    path = "/compare/" + baseline + "..." + main
     comparison = api.get(path + "?per_page=1")
     require(comparison.get("url") == "https://api.github.com/repos/" + REPOSITORY + path
             and comparison.get("base_commit", {}).get("sha") == baseline
@@ -765,8 +767,8 @@ def baseline_ancestry(api, baseline, master):
             and comparison["behind_by"] == 0 and type(comparison.get("ahead_by")) is int
             and comparison["ahead_by"] > 0 and type(comparison.get("total_commits")) is int
             and comparison["total_commits"] == comparison["ahead_by"],
-            "observed master is not authenticated baseline ancestry; historical admission refused")
-    return dict(baseline_sha=baseline, observed_master_sha=master, provider_url=comparison["url"],
+            "observed main is not authenticated baseline ancestry; historical admission refused")
+    return dict(baseline_sha=baseline, observed_master_sha=main, provider_url=comparison["url"],
                 merge_base_sha=baseline, status="ahead", ahead_by=comparison["ahead_by"],
                 behind_by=0, total_commits=comparison["total_commits"])
 
@@ -786,31 +788,31 @@ def authenticate_context(api, selected, baseline_files, candidate_files):
             and workflow.get("path") == WORKFLOW and workflow.get("state") == "active",
             "provider workflow identity differs or is inactive")
     require(read_ref(api, selection["candidate_ref"]) == candidate, "candidate ref moved from selected SHA")
-    master = read_ref(api, MASTER_REF)
-    expected_master = baseline if selection["route"] == "scanner-candidate" else candidate
+    main = read_ref(api, DEFAULT_REF)
+    expected_main = baseline if selection["route"] == "scanner-candidate" else candidate
     ancestry = None
-    if master != expected_master:
-        require(selection["route"] == "scanner-candidate", "master candidate ref moved")
-        ancestry = baseline_ancestry(api, baseline, master)
+    if main != expected_main:
+        require(selection["route"] == "scanner-candidate", "main candidate ref moved")
+        ancestry = baseline_ancestry(api, baseline, main)
     require(WORKFLOW in baseline_files and WORKFLOW in candidate_files, "missing common workflow source")
     return dict(schema="pcc.ci-ab-source-context.v1", **selection, qualification=data,
                 workflow=dict(id=workflow["id"], path=WORKFLOW, ref=selection["workflow_ref"],
                               sha=selection["workflow_sha"], sha256=candidate_files[WORKFLOW]["sha256"]),
                 candidate_parent=baseline, candidate_tree=commit["tree"]["sha"],
-                master_observations=[dict(phase="admission", sha=master)],
-                expected_master=expected_master, observed_master_ancestry=ancestry,
-                master_status="UNCHANGED_AT_ADMISSION" if master == expected_master else "STALE_FOR_PROMOTION",
-                acceptance_scope="EXACT_B_C_PAIR_ONLY" if master == expected_master else "HISTORICAL_B_C_PAIR_ONLY",
+                master_observations=[dict(phase="admission", sha=main)],
+                expected_master=expected_main, observed_master_ancestry=ancestry,
+                master_status="UNCHANGED_AT_ADMISSION" if main == expected_main else "STALE_FOR_PROMOTION",
+                acceptance_scope="EXACT_B_C_PAIR_ONLY" if main == expected_main else "HISTORICAL_B_C_PAIR_ONLY",
                 promotion="NOT_AUTHORIZED", transfer_to_new_master=False)
 
 
 def finish_campaign(proof):
     """Outside timed pairs, inside the same deadline. Never promote anything.
 
-    A changed candidate ref or unauthenticated master ancestry fails terminal
-    acceptance. A proved advanced master does not invalidate immutable B/C
+    A changed candidate ref or unauthenticated main ancestry fails terminal
+    acceptance. A proved advanced main does not invalidate immutable B/C
     evidence, but that result is historical only and cannot establish acceptance
-    of the newer master or authorize promotion.
+    of the newer main or authorize promotion.
     """
     verify_frozen_campaign(proof)
     context = proof["admission"]["source_context"]
@@ -824,20 +826,20 @@ def finish_campaign(proof):
     run = api.get(f"/actions/runs/{candidate['run_id']}/attempts/{candidate['run_attempt']}")
     validate_run(run, candidate, candidate=True, context=context)
     require(read_ref(api, context["candidate_ref"]) == candidate["sha"], "candidate ref moved during campaign")
-    master = read_ref(api, MASTER_REF)
-    require(context["route"] != "master" or master == candidate["sha"],
-            "master candidate ref moved during final identity reads")
+    main = read_ref(api, DEFAULT_REF)
+    require(context["route"] != DEFAULT_BRANCH or main == candidate["sha"],
+            "main candidate ref moved during final identity reads")
     ancestry = None
     baseline = context["qualification"]["baseline"]["sha"]
-    if context["route"] == "scanner-candidate" and master != baseline:
+    if context["route"] == "scanner-candidate" and main != baseline:
         admitted = context["observed_master_ancestry"]
         if (admitted is not None and admitted["baseline_sha"] == baseline
-                and admitted["observed_master_sha"] == master):
+                and admitted["observed_master_sha"] == main):
             # This exact immutable comparison is bound by the full frozen proof.
             ancestry = admitted
         else:
-            ancestry = baseline_ancestry(api, baseline, master)
-    observations = context["master_observations"] + [dict(phase="completed", sha=master)]
+            ancestry = baseline_ancestry(api, baseline, main)
+    observations = context["master_observations"] + [dict(phase="completed", sha=main)]
     stale = any(row["sha"] != context["expected_master"] for row in observations)
     return dict(context, master_observations=observations, final_master_ancestry=ancestry,
                 final_identity_status="EXACT_PAIR_REAUTHENTICATED",

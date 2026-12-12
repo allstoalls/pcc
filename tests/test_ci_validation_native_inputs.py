@@ -14,7 +14,7 @@ from tests.test_ci_stage1_bundle import COMMIT, LEASE, SOURCE, product
 
 def environment():
     return {'GITHUB_REPOSITORY': LEASE['repository'],
-            'GITHUB_WORKFLOW_REF': LEASE['repository'] + '/' + LEASE['workflow'] + '@refs/heads/master',
+            'GITHUB_WORKFLOW_REF': LEASE['repository'] + '/' + LEASE['workflow'] + '@refs/heads/main',
             'GITHUB_RUN_ID': str(LEASE['run_id']), 'GITHUB_RUN_ATTEMPT': str(LEASE['run_attempt']),
             'GITHUB_SHA': COMMIT}
 
