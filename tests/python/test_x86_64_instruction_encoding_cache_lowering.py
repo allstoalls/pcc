@@ -128,5 +128,5 @@ def test_instruction_cache_added_shapes_lower_with_real_cross_module_exports(tmp
     assert re.match(r"define (?:external )?ptr ", lookup)
     wrapper = _body(defining, "user_" + provider_name.replace(".", "_") + "_encode_instruction")
     assert "@py_type_builtin(" in wrapper
-    assert re.search(r"\bcall [^\n]*@py_set_from_iterable\(", defining)
+    assert re.search(r"\bcall [^\n]*@py_frozenset_from_iterable\(", defining)
     _body(texts[consumer_name], "user_" + consumer_name.replace(".", "_") + "_probe")
