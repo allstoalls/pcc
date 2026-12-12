@@ -48,7 +48,7 @@ TOOLS = (
     "scripts/run_pcc_stage1_build.py", "scripts/run_pcc_compile_ab.py",
     "scripts/run_pcc_stage_ab.py", "scripts/bootstrap.py",
     "scripts/run_pcc_native_deferred.py", "scripts/pcc_stage_ab_acceptance.py",
-    "scripts/run_process_tree_sample.py", "scripts/file_lock.py",
+    "scripts/run_process_tree_sample.py", "scripts/file_lock.py", "scripts/darwin_libproc.py",
     "pcc/tools/runtime_archive_provenance.py",
     "scripts/pcc_ci_ab_mechanism.py",
     "scripts/data/ci_ab_import_scan/identity_cases.py",

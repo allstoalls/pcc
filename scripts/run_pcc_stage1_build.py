@@ -164,12 +164,8 @@ def _snapshot_producer_tools(output_dir: Path, ab) -> tuple[dict[str, Any], dict
     root.mkdir()
     evidence: dict[str, Any] = {}
     live_receipts: dict[str, Any] = {}
-    for name, source in (
-        ("run_pcc_stage1_build.py", Path(__file__).resolve(strict=True)),
-        ("run_pcc_compile_ab.py", AB_TOOL.resolve(strict=True)),
-        ("file_lock.py", (REPO_ROOT / "scripts/file_lock.py").resolve(strict=True)),
-        ("run_process_tree_sample.py", (REPO_ROOT / "scripts/run_process_tree_sample.py").resolve(strict=True)),
-    ):
+    for name in ("run_pcc_stage1_build.py", *ab.SAMPLER_SUPPORT):
+        source = (REPO_ROOT / "scripts" / name).resolve(strict=True)
         target = root / name
         live_receipts[name] = ab._copy_frozen(source, target, "build producer tool")
         target.chmod(0o444)

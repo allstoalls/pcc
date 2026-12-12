@@ -78,7 +78,7 @@ GUARDED_PRODUCER_FILES = (
     "scripts/run_pcc_stage_ab.py", "scripts/run_pcc_stage1_build.py",
     "scripts/run_pcc_compile_ab.py", "scripts/run_process_tree_sample.py",
     "scripts/bootstrap.py", "scripts/run_pcc_native_deferred.py",
-    "scripts/file_lock.py",
+    "scripts/file_lock.py", "scripts/darwin_libproc.py",
 )
 
 
@@ -1211,9 +1211,9 @@ def _run_prepared(args, *, ab, context, output, manifest_path):
         for source in (baseline_source, candidate_source):
             bootstrap_text = (source / "scripts/bootstrap.py").read_text(encoding="utf-8")
             if ('COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"' not in bootstrap_text
-                    or ab.sha256_path(source / "scripts/run_process_tree_sample.py") != ab.sha256_path(PROCESS_SAMPLER)
-                    or ab.sha256_path(source / "scripts/run_pcc_compile_ab.py") != ab.sha256_path(COMPILE_AB_TOOL)
-                    or ab.sha256_path(source / "scripts/file_lock.py") != ab.sha256_path(REPO_ROOT / "scripts/file_lock.py")):
+                    or any(ab.sha256_path(source / "scripts" / name)
+                           != ab.sha256_path(REPO_ROOT / "scripts" / name)
+                           for name in ab.SAMPLER_SUPPORT)):
                 raise StageABError("source snapshot does not support this compile-window producer identity")
     stage1._validate_source_root(str(baseline_source), ab)
     stage1._validate_source_root(str(candidate_source), ab)

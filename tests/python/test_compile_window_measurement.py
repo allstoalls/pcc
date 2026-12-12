@@ -472,7 +472,7 @@ def _source_fixture(tool, root, *, supports_measurement):
         (root / "scripts" / "bootstrap.py").write_text(
             'COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"\n'
         )
-        for name in ("run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py"):
+        for name in ("run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py"):
             (root / "scripts" / name).write_text("# frozen measurement fixture\n")
 
 
@@ -480,7 +480,8 @@ def test_measurement_capable_source_freezes_sampler_and_import_dependency(tmp_pa
     tool = _load("run_pcc_compile_ab")
     _source_fixture(tool, tmp_path, supports_measurement=True)
     names = {path.relative_to(tmp_path).as_posix() for path in tool.build_source_files(tmp_path)}
-    assert {"scripts/run_process_tree_sample.py", "scripts/run_pcc_compile_ab.py", "scripts/file_lock.py"} <= names
+    assert {"scripts/run_process_tree_sample.py", "scripts/run_pcc_compile_ab.py", "scripts/file_lock.py",
+            "scripts/darwin_libproc.py"} <= names
 
 
 def test_historical_snapshot_keeps_original_source_closure(tmp_path):
@@ -490,9 +491,10 @@ def test_historical_snapshot_keeps_original_source_closure(tmp_path):
     assert "scripts/run_process_tree_sample.py" not in names
     assert "scripts/run_pcc_compile_ab.py" not in names
     assert "scripts/file_lock.py" not in names
+    assert "scripts/darwin_libproc.py" not in names
 
 
-@pytest.mark.parametrize("missing", ["run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py"])
+@pytest.mark.parametrize("missing", ["run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py"])
 def test_measurement_snapshot_with_missing_support_fails_closed(tmp_path, missing):
     tool = _load("run_pcc_compile_ab")
     _source_fixture(tool, tmp_path, supports_measurement=True)
@@ -507,7 +509,7 @@ def test_producer_snapshot_and_live_tool_map_include_identical_sampler_identity(
     snapshot, live = stage1._snapshot_producer_tools(tmp_path, ab)
     current, current_live = ab.current_producer_tool_evidence()
     assert set(snapshot) == set(current) == {
-        "run_pcc_stage1_build.py", "run_pcc_compile_ab.py", "run_process_tree_sample.py", "file_lock.py",
+        "run_pcc_stage1_build.py", "run_pcc_compile_ab.py", "run_process_tree_sample.py", "file_lock.py", "darwin_libproc.py",
     }
     assert snapshot == current
     assert set(live) == set(snapshot) and len(current_live) == len(snapshot)
@@ -543,7 +545,7 @@ def test_frozen_source_support_imports_from_its_own_closure(tmp_path, entry):
     ab = _load("run_pcc_compile_ab")
     source = tmp_path / "source"
     _source_fixture(ab, source, supports_measurement=True)
-    for name in ("bootstrap.py", "run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py"):
+    for name in ("bootstrap.py", "run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py"):
         shutil.copyfile(ROOT / "scripts" / name, source / "scripts" / name)
     snapshot = tmp_path / "snapshot"
     for original in ab.build_source_files(source):

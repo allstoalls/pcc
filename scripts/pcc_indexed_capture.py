@@ -489,7 +489,7 @@ class _Context:
         self.tools = [ab._path_receipt(REPO_ROOT / name) for name in (
             "scripts/pcc_emit_rank.py", "scripts/pcc_indexed_capture.py",
             "scripts/run_pcc_compile_ab.py", "scripts/run_process_tree_sample.py",
-            "scripts/file_lock.py")]
+            "scripts/file_lock.py", "scripts/darwin_libproc.py")]
         self.files, self.trees = [], []
 
     def verify(self):

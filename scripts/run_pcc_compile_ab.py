@@ -146,6 +146,7 @@ IMPORT_SCAN_SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # all helper/source lookups on the common frozen baseline; this does not admit
 # changes to host helpers or measure a host-Python implementation change.
 COMPILER_VARIABLE_SOURCES = frozenset({PRIMARY_SOURCE, IMPORT_SCAN_SOURCE})
+SAMPLER_SUPPORT = ("run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py")
 BUILD_SOURCE_SUPPORT = (
     "AGENTS.md",
     "pyproject.toml",
@@ -394,7 +395,7 @@ def build_source_files(source_root: Path) -> list[Path]:
             'COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"' in bootstrap.read_text(encoding="utf-8")):
         # Historical snapshots keep their original closure. Measurement-capable
         # snapshots freeze the observer and its import dependency explicitly.
-        support += ["scripts/run_process_tree_sample.py", "scripts/run_pcc_compile_ab.py", "scripts/file_lock.py"]
+        support += ["scripts/" + name for name in SAMPLER_SUPPORT]
     for name in support:
         path = root / name
         if path.is_symlink():
@@ -1418,7 +1419,7 @@ def host_python_runtime_evidence(host_python: Path) -> dict[str, Any]:
 def current_producer_tool_evidence() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     evidence: dict[str, Any] = {}
     live: list[dict[str, Any]] = []
-    for name in ("run_pcc_stage1_build.py", "run_pcc_compile_ab.py", "run_process_tree_sample.py", "file_lock.py"):
+    for name in ("run_pcc_stage1_build.py", *SAMPLER_SUPPORT):
         path = REPO_ROOT / "scripts" / name
         receipt = _path_receipt(path.resolve(strict=True))
         live.append(receipt)
