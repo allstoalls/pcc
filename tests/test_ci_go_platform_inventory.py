@@ -46,5 +46,8 @@ def test_go_cli_collects_same_program_ids_and_gates_only_unsupported_panic(monke
             assert tuple(selected) == tuple(name for name in PROGRAM_NAMES if name != "negative-shift" or negative_available)
         # Darwin's explicit negative frontier is still independently owned.
         diagnostic = model["test_dynamic_signed_shift_panic_stays_explicit_on_apple_arm64"]
-        boundary = next(mark for mark in diagnostic.pytestmark if mark.name == "skipif")
-        assert boundary.args == (not host.endswith("apple-darwin"),)
+        assert [mark.name for mark in diagnostic.pytestmark] == ["pcc_gate"]
+        item = SimpleNamespace(iter_markers=lambda name: (
+            mark for mark in diagnostic.pytestmark if mark.name == name
+        ))
+        assert (_pcc_gate_blocked_reason(item) is None) == host.endswith("apple-darwin")
