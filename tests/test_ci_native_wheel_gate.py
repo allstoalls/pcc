@@ -5,10 +5,72 @@ import os
 from pathlib import Path
 import subprocess
 import venv
+import zipfile
 
 import pytest
 
 from scripts import ci_native_wheel_gate as gate
+
+
+@pytest.mark.parametrize("platform", gate.RELEASE_TARGETS)
+def test_release_requires_the_exact_stage1_and_target(tmp_path, platform):
+    tag, target = gate.RELEASE_TARGETS[platform]
+    version = "1.2.3"
+    tag = "py3-none-" + tag
+    binary = "pcc1.exe" if platform.startswith("windows-") else "pcc1"
+    compiler = tmp_path / binary
+    compiler.write_bytes(b"admitted stage1 fixture")
+    wheel = tmp_path / f"python_cc-{version}-{tag}.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.write(compiler, f"python_cc-{version}.data/scripts/{binary}")
+        archive.writestr("pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
+                         json.dumps({"target_triple": target}))
+    with zipfile.ZipFile(wheel) as archive:
+        gate._verify_release_wheel(archive, platform, version, [tag], compiler)
+        with pytest.raises(RuntimeError, match="tagged"):
+            gate._verify_release_wheel(archive, platform, version, ["py3-none-any"], compiler)
+        compiler.write_bytes(b"unrelated compiler")
+        with pytest.raises(RuntimeError, match="admitted Stage1"):
+            gate._verify_release_wheel(archive, platform, version, [tag], compiler)
+    compiler.write_bytes(b"admitted stage1 fixture")
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.write(compiler, f"python_cc-{version}.data/scripts/{binary}")
+        archive.writestr("pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
+                         json.dumps({"target_triple": "wrong"}))
+    with zipfile.ZipFile(wheel) as archive, pytest.raises(RuntimeError, match="runtime"):
+        gate._verify_release_wheel(archive, platform, version, [tag], compiler)
+
+
+def test_release_bundle_requires_all_four_tags_and_matching_sdist(tmp_path):
+    names = ["python_cc-1.2.3.tar.gz"] + [
+        f"python_cc-1.2.3-py3-none-{tag}.whl"
+        for tag in ("macosx_12_0_arm64", "manylinux_2_17_aarch64",
+                    "manylinux_2_17_x86_64", "win_amd64")
+    ]
+    for name in names:
+        (tmp_path / name).write_bytes(b"fixture")
+    gate._verify_release_set(tmp_path, "1.2.3")
+    for name in names:
+        path = tmp_path / name
+        path.unlink()
+        with pytest.raises(RuntimeError, match="missing="):
+            gate._verify_release_set(tmp_path, "1.2.3")
+        path.write_bytes(b"fixture")
+    (tmp_path / "python_cc-1.2.2.tar.gz").touch()
+    with pytest.raises(RuntimeError, match="unexpected="):
+        gate._verify_release_set(tmp_path, "1.2.3")
+
+
+def test_only_the_verified_release_bundle_can_be_published():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/workflow.yml").read_text()
+    jobs, publish = workflow.split("\n  pypi-publish:\n")
+    assert "PCC_RELEASE_PLATFORM: ${{ matrix.platform }}" in jobs
+    verify = jobs.split("\n  verify-release:\n")[1]
+    assert "needs: [sdist, native-wheel]" in verify and "always()" not in verify
+    assert "ci_native_wheel_gate.py --release-set dist" in verify
+    assert "needs: verify-release" in publish and "always()" not in publish
+    assert "github.event_name == 'release'" in publish
+    assert "artifact-ids: ${{ needs.verify-release.outputs.artifact }}" in publish
 
 
 def test_install_environment_removes_checkout_and_pip_routes_without_mutation():

@@ -22,8 +22,8 @@ at the candidate SHA. Start with the first missing or failing platform check.
 Require an sdist and tested wheels for macOS arm64, Linux x86_64, Linux arm64
 and Windows x86_64 from that revision. Check the [installed pcc1 test](../scripts/ci_native_wheel_gate.py)
 on each platform and downstream dependencies with local overrides disabled.
-The [upload job](../.github/workflows/workflow.yml) can publish a subset of
-the wheels. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
+The [release workflow](../.github/workflows/workflow.yml) checks the complete
+set before upload. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
 hashes separately. Keep the other qualification requirements in #186.
 Update this section when the candidate changes or mark it inactive when complete.
 

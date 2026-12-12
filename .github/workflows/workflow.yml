@@ -35,10 +35,8 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # Each wheel bundles the pcc1 that this job's own Stage1 built, tagged
-  # py3-none-<platform> by hatch_build.py. A platform whose Stage1 (and on
-  # Linux/Windows its five-collector canary) or installed-wheel execution
-  # fails uploads nothing, so only passing platforms are published.
+  # Each wheel bundles this job's Stage1. Keep independent platform results
+  # for diagnosis and require the complete set before publication.
   native-wheel:
     name: Native wheel / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -87,6 +85,8 @@ jobs:
         run: python -m build --wheel --no-isolation --outdir dist
 
       - name: Install wheel and execute native output on the runner
+        env:
+          PCC_RELEASE_PLATFORM: ${{ matrix.platform }}
         run: python scripts/ci_native_wheel_gate.py dist
 
       # The images install the wheel on the requires-python floor (3.13);
@@ -139,10 +139,35 @@ jobs:
             build/worker-prior-gate/**/*.json
             build/worker-prior-gate/**/*.log
 
+  verify-release:
+    name: Verify sdist and four native wheels
+    needs: [sdist, native-wheel]
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: python scripts/ci_native_wheel_gate.py --release-set dist
+      - uses: actions/upload-artifact@v6
+        id: bundle
+        with:
+          name: verified-release-${{ github.run_attempt }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
   pypi-publish:
     name: Upload release to PyPI
-    needs: [sdist, native-wheel]
-    if: ${{ always() && github.event_name == 'release' && needs.sdist.result == 'success' }}
+    needs: verify-release
+    if: ${{ github.event_name == 'release' && needs.verify-release.outputs.artifact != '' }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -150,14 +175,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          pattern: dist-*
+          artifact-ids: ${{ needs.verify-release.outputs.artifact }}
           path: dist
           merge-multiple: true
-
-      - name: Require at least one platform wheel
-        run: |
-          ls -l dist
-          ls dist/*.whl
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

@@ -13,8 +13,55 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 import venv
 import zipfile
+
+
+RELEASE_TARGETS = {
+    "macos-arm64": ("macosx_12_0_arm64", "arm64-apple-darwin"),
+    "linux-x86_64": ("manylinux_2_17_x86_64", "x86_64-unknown-linux-gnu"),
+    "linux-aarch64": ("manylinux_2_17_aarch64", "aarch64-unknown-linux-gnu"),
+    "windows-x86_64": ("win_amd64", "x86_64-pc-windows-msvc"),
+}
+
+
+def _release_version() -> str:
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    return tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
+
+
+def _verify_release_set(directory: Path, version: str) -> None:
+    expected = {f"python_cc-{version}.tar.gz"}
+    expected.update(f"python_cc-{version}-py3-none-{tag}.whl" for tag, _ in RELEASE_TARGETS.values())
+    actual = {path.name for path in directory.iterdir() if path.is_file()}
+    if actual != expected:
+        raise RuntimeError(f"release files differ: missing={sorted(expected - actual)}, "
+                           f"unexpected={sorted(actual - expected)}")
+    for name in sorted(expected):
+        with (directory / name).open("rb") as stream:
+            print(hashlib.file_digest(stream, "sha256").hexdigest(), name)
+
+
+def _verify_release_wheel(archive: zipfile.ZipFile, platform: str, version: str,
+                          tags: list[str], stage1: Path) -> None:
+    tag, target = RELEASE_TARGETS[platform]
+    expected = f"py3-none-{tag}"
+    prefix = f"python_cc-{version}"
+    if tags != [expected] or Path(archive.filename).name != f"{prefix}-{expected}.whl":
+        raise RuntimeError(f"expected {prefix} wheel tagged {expected}, found {tags!r}")
+    binary = "pcc1.exe" if platform == "windows-x86_64" else "pcc1"
+    scripts = [name for name in archive.namelist()
+               if name.endswith((".data/scripts/pcc1", ".data/scripts/pcc1.exe"))]
+    if scripts != [f"{prefix}.data/scripts/{binary}"]:
+        raise RuntimeError(f"unexpected native compiler entries: {scripts!r}")
+    with archive.open(scripts[0]) as bundled, stage1.open("rb") as original:
+        if hashlib.file_digest(bundled, "sha256").digest() != hashlib.file_digest(original, "sha256").digest():
+            raise RuntimeError("wheel compiler differs from the admitted Stage1")
+    runtime = "pcc/runtime/libpy_runtime_pcc_py.a"
+    manifest = json.loads(archive.read(runtime + ".provenance.json"))
+    if manifest.get("target_triple") != target:
+        raise RuntimeError(f"wheel runtime does not target {target}")
 
 
 def _run(command: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> str:
@@ -104,8 +151,11 @@ def _installed_identity(
 
 
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--release-set":
+        _verify_release_set(Path(sys.argv[2]), _release_version())
+        return
     if len(sys.argv) != 2:
-        raise SystemExit("usage: ci_native_wheel_gate.py WHEEL_DIRECTORY")
+        raise SystemExit("usage: ci_native_wheel_gate.py [--release-set] DIRECTORY")
     wheels = sorted(Path(sys.argv[1]).resolve().glob("python_cc-*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"expected one python-cc wheel, found {wheels!r}")
@@ -128,6 +178,11 @@ def main() -> None:
             for line in archive.read(wheel_metadata[0]).decode("utf-8").splitlines()
             if line.startswith("Tag: ")
         ]
+        platform = os.environ.get("PCC_RELEASE_PLATFORM")
+        if platform:
+            if wheel_version != _release_version():
+                raise RuntimeError("wheel version differs from the source candidate")
+            _verify_release_wheel(archive, platform, wheel_version, tags, Path(os.environ["PCC_BUILD_PCC1"]))
     if not tags:
         raise RuntimeError("wheel metadata has no compatibility tag")
     if sys.platform.startswith("linux") and not any(
