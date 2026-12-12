@@ -748,9 +748,9 @@ def test_nonmac_shared_stage1_still_executes_requested_later_stages(tmp_path, mo
         calls.append((gc, directory, options))
         return {'dispatch_only': True}
     monkeypatch.setattr(bootstrap_platform, 'run_chain', chain)
-    result = bootstrap_platform.run_from_shared('4', tmp_path / 'gc4', stage_limit=3)
+    result = bootstrap_platform.run_from_shared('0', tmp_path / 'gc0', stage_limit=3)
     assert result == {'dispatch_only': True} and len(calls) == 1
-    assert calls[0][0] == '4' and calls[0][2]['stage_limit'] == 3
+    assert calls[0][0] == '0' and calls[0][2]['stage_limit'] == 3
     assert calls[0][2]['shared'] == shared
     assert calls[0][2]['jobs'] == shared['worker_jobs'] == 4
 

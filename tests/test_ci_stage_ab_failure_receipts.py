@@ -36,7 +36,7 @@ def _fixture(tmp_path, monkeypatch, *, pairs=1, stages="stage1-stage2"):
         "--pairs", str(pairs), "--stages", stages,
         "--stage1-timeout", "17", "--stage2-timeout", "23",
         "--smoke-timeout", "3", "--max-tree-rss-bytes", "104857600",
-        "--frontend-jobs", "1", "--self-backend-jobs", "2", "--gc-backend", "4",
+        "--frontend-jobs", "1", "--self-backend-jobs", "2", "--gc-backend", "0",
     ])
     ab = SimpleNamespace(_performance_lock=nullcontext, sha256_path=lambda path: "runtime")
     producer = SimpleNamespace(
@@ -112,7 +112,7 @@ def test_stage2_failure_retains_stage1_before_downstream_call(tmp_path, monkeypa
     assert receipt["resource_limits"] == {
         "stage1_timeout_s": 17, "stage2_timeout_s": 23, "smoke_timeout_s": 3,
         "max_tree_rss_bytes": 104857600, "frontend_jobs": 1,
-        "self_backend_jobs": 2, "gc_backend": 4,
+        "self_backend_jobs": 2, "gc_backend": 0,
     }
     active = receipt["active_pair"]
     assert active["baseline"]["stage_status"] == {"stage1": "COMPLETE", "stage2": expected}

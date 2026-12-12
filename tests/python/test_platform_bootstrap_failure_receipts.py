@@ -198,7 +198,7 @@ def test_later_launch_failure_keeps_only_prior_validated_stages(tmp_path, monkey
     assert not (out / "receipt.json").exists()
 
 
-def test_reused_compiler_does_not_borrow_another_gc_canary(tmp_path, monkeypatch):
+def test_reused_compiler_does_not_borrow_the_shared_canary(tmp_path, monkeypatch):
     _fake_platform(tmp_path, monkeypatch)
     shared = platform.run_chain("0", tmp_path / "shared", stage_limit=1, lock_held=True)
     original_canary = shared["stages"][0]["canary"]
@@ -208,9 +208,9 @@ def test_reused_compiler_does_not_borrow_another_gc_canary(tmp_path, monkeypatch
         raise error
 
     monkeypatch.setattr(platform, "run", fail_launch)
-    out = tmp_path / "gc1"
+    out = tmp_path / "gc0"
     with pytest.raises(OSError) as raised:
-        platform.run_chain("1", out, stage_limit=1, shared=shared, lock_held=True)
+        platform.run_chain("0", out, stage_limit=1, shared=shared, lock_held=True)
     assert raised.value is error
     pending = json.loads((out / "failure.json").read_text())["incomplete_stage"]
     assert pending["reused"] and pending["canary_status"] == "pending"

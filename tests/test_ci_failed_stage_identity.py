@@ -68,7 +68,7 @@ def fixture(tmp_path, monkeypatch, env):
         root = tmp_path / platform_id
         suffix = ".exe" if platform_id.startswith("windows") else ""
         compiler = root / "build/platform-qualification/shared" / ("pcc1" + suffix)
-        out = root / "build/platform-qualification/gc1"
+        out = root / "build/platform-qualification/gc0"
         runtime = root / bundle.RUNTIME
         for parent in (compiler.parent, out, runtime.parent):
             parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ def fixture(tmp_path, monkeypatch, env):
         error = subprocess.CalledProcessError(returncode, command, output=PRIVATE, stderr=PRIVATE)
         monkeypatch.setattr(diagnostic, "_verify_runtime", lambda *args: None)
         return {"context": context, "root": root, "out_dir": out, "source": source,
-                "current_source": lambda: source, "target": target, "gc": "1", "incomplete": incomplete,
+                "current_source": lambda: source, "target": target, "gc": "0", "incomplete": incomplete,
                 "runtime_identity": runtime_identity, "phase": phase, "command": command, "error": error}
     return make
 
@@ -185,7 +185,7 @@ def test_wrong_or_incomplete_identity_is_never_published(fixture, monkeypatch, f
     elif fault == "attempt": monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "3")
     elif fault == "event": monkeypatch.setenv("GITHUB_SHA", "e" * 40)
     elif fault == "target": case["target"] = TARGETS["linux-aarch64"]
-    elif fault == "gc": case["gc"] = "../gc1"
+    elif fault == "gc": case["gc"] = "../gc0"
     elif fault == "phase": case["phase"] = "compiler_build"
     elif fault == "partial": case["incomplete"] = None
     elif fault == "later_stage": case["incomplete"]["stage"] = 2
@@ -194,7 +194,7 @@ def test_wrong_or_incomplete_identity_is_never_published(fixture, monkeypatch, f
     elif fault == "canary_pass": case["incomplete"]["canary_status"] = "PASS"
     elif fault == "missing_image": case["incomplete"].pop("image")
     elif fault == "image_path": case["incomplete"]["image"]["path"] = "/private/pcc1"
-    elif fault == "traversal": case["out_dir"] = case["out_dir"] / ".." / "gc1"
+    elif fault == "traversal": case["out_dir"] = case["out_dir"] / ".." / "gc0"
     elif fault == "runtime_path": case["runtime_identity"]["path"] = "/private/runtime.a"
     elif fault == "missing_capi_hash": case["runtime_identity"].pop("capi_inventory_sha256")
     elif fault == "bad_image_hash": case["incomplete"]["sha256"] = PRIVATE
@@ -395,7 +395,7 @@ def test_early_failure_removes_stale_identity_without_rebinding_it(tmp_path, mon
     assert not stale.exists()
 
 
-def test_actual_shared_then_reused_gc1_failure_keeps_its_own_identity_and_limits(fixture, monkeypatch):
+def test_actual_shared_then_reused_gc0_failure_keeps_its_own_identity_and_limits(fixture, monkeypatch):
     case = fixture()
     root = case["root"]
     _fake_platform(root, monkeypatch)
@@ -428,7 +428,7 @@ def test_actual_shared_then_reused_gc1_failure_keeps_its_own_identity_and_limits
     assert [item[1] for item in seen] == [654, 321, 60]
     seen.clear()
     with pytest.raises(subprocess.CalledProcessError) as raised:
-        producer.run_chain("1", case["out_dir"], stage_limit=1, lock_held=True, shared=shared,
+        producer.run_chain("0", case["out_dir"], stage_limit=1, lock_held=True, shared=shared,
                            timeout=321, stage1_timeout=654, rss_limit=1073741824)
     assert raised.value is original_error
     expected = [str(compiler), str(case["out_dir"] / "canary.py"), "-o",
@@ -442,7 +442,7 @@ def test_actual_shared_then_reused_gc1_failure_keeps_its_own_identity_and_limits
     assert pending["sha256"] == shared["stages"][0]["sha256"]
     identity = json.loads(output(case).read_text())
     assert diagnostic.validate_identity(identity) == identity
-    assert identity["gc"] == 1 and identity["stage"] == 1
+    assert identity["gc"] == 0 and identity["stage"] == 1
     assert identity["hashes"]["compiler_sha256"] == shared["stages"][0]["sha256"]
     assert identity["failure"] == {"phase": "canary_compile", "returncode": -6, "signal": 6, "exit_code": None}
     assert not (case["out_dir"] / "receipt.json").exists()
@@ -699,7 +699,7 @@ def _modeled_producer(case, monkeypatch, *, child_fails):
 
 
 def _run_modeled_producer(case):
-    return producer.run_chain("1", case["out_dir"], stage_limit=1, lock_held=True,
+    return producer.run_chain("0", case["out_dir"], stage_limit=1, lock_held=True,
         runtime_archive=Path(case["runtime_identity"]["path"]), timeout=321,
         stage1_timeout=654, rss_limit=1073741824)
 
