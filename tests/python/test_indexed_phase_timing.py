@@ -800,8 +800,16 @@ def _elf_image_timing_skeleton():
     assert ast.unparse(regions[4][0]) == "if _input_store is not None:\n    _input_store.clear()"
     assert isinstance(regions[4][-1], ast.For) and ast.unparse(regions[4][-1].iter) == "program_headers"
     assert sum(map(len, regions)) + len(guards) + 4 == len(function.body)
+    # The packed ELF relocation reader checks host endianness. Only that
+    # attribute load is independent of the coordinator's timing policy.
+    byte_order_reads = {
+        node.value for node in ast.walk(regions[3][-1])
+        if isinstance(node, ast.Attribute) and node.attr == "byteorder"
+        and isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Name)
+        and node.value.id == "sys"
+    }
     assert not any(isinstance(node, ast.Name) and node.id in ("CoarsePhaseTiming", "time", "sys")
-                   for node in ast.walk(function))
+                   and node not in byte_order_reads for node in ast.walk(function))
     public = _source_function("pcc/backend/elf_x86_64.py", "link_static_executable")
     assert "coordinator_timing" not in ast.unparse(public)
     skeleton = [function.body[1]]
