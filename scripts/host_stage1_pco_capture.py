@@ -41,7 +41,7 @@ INPUT_CAP = 2048
 IMAGE_CAP = 2**31
 ANCHOR = "        if input_receipt_link is not None:"
 SOURCE_BLOBS = {
-    "pcc/frontends/python/pipeline.py": "7c7127e1a1610e35b9803a8a44da34b4deaa5e20",
+    "pcc/frontends/python/pipeline.py": "655f0981fb0eb2e1ceb8656e019775e210a0fdbb",
     "pcc/backend/owned_elf_link.py": "f0ae5b6ecc58ca3c049af64fb2e2bd95f7c28527",
     "pcc/backend/owned_elf_inputs.py": "7b91d266835474a1a7e6cf3dcf2f864c8f208ee7",
     "pcc/frontends/python/pipeline_self_backend_link.py": "3054fe59d26b302e0281673efec7b5d324965a4a",

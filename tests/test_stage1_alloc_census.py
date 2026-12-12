@@ -46,6 +46,16 @@ def test_alloc_census_rejects_empty_or_truncated_export(tmp_path):
         decode.parse(p, tmp_path/'missing-image', tmp_path/'missing-map')
 
 
+@pytest.mark.parametrize('relative', sorted(sources.OWNERS))
+def test_allocation_overlay_matches_current_owner(relative):
+    raw = (ROOT / relative).read_bytes()
+    overlay = sources.overlay_source(relative, raw)
+    if Path(relative).name.startswith('py_'):
+        assert overlay != raw and b'pcc_perf_' in overlay
+    else:
+        assert overlay == raw  # The allocator and _start only receive IR edits.
+
+
 def test_owner_drift_rejected():
     for rel in sources.OWNERS:
         with pytest.raises(ValueError, match='owner drift'):
