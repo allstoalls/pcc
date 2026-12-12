@@ -97,6 +97,9 @@ due and wait for the maintainer.
   advances. Trust peers' conflict-free validation and verify actual resolutions. Preserve local changes and
   published history. No force-push, destructive restore/reset/revert/stash/clean or branch switch that
   discards work.
+- Default to one commit per independently verifiable outcome. Group related small fixes, regression
+  tests and documentation for the same goal, including fixes found in one CI run. Split changes
+  when they need independent review or rollback. Keep unrelated work separate.
 - One designated publisher integrates batches with exact file contents and modes. The current CI-only
   instruction supersedes local pre-push testing. Save authorized source-reviewed batches promptly, run
   affected-language checks in CI and label unrun gates. Keep ordinary, integration and reference results

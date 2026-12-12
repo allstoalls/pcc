@@ -62,7 +62,7 @@ def simulation(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     monkeypatch.setenv("LC_ALL", "C")
     monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
-    monkeypatch.delenv("PCC_GC_BACKEND", raising=False)
+    monkeypatch.setenv("PCC_GC_BACKEND", "2")
     monkeypatch.setattr(harness, "codegen_checksum", lambda: "host-only-codegen")
     compile_ticks = iter((100, 160))
     execution_ticks = itertools.count(1000, 10)
@@ -91,8 +91,9 @@ def simulation(tmp_path, monkeypatch):
     compile_program.__module__ = "pcc.frontends.python.pipeline"
     monkeypatch.setattr(pipeline, "compile_python", compile_program)
 
-    def native_compile(command, *, env, timeout):
-        assert timeout == 300
+    def native_compile(command, *, env, timeout, stderr_path):
+        assert timeout == 400
+        assert stderr_path == command[-1] + ".compile.stderr"
         assert command[0] == str(native_compiler)
         assert env["PCC_NO_AUTO_PCC1"] == "1"
         compile_program(
@@ -105,15 +106,15 @@ def simulation(tmp_path, monkeypatch):
 
     def execute(command, *, env, timeout):
         assert timeout == 10 and "LC_ALL" not in env
-        backend = env.get("PCC_GC_BACKEND")
-        label = "reference" if backend is None else "gc" + backend
+        assert "PCC_GC_BACKEND" not in env
+        label = "gc0" if "PCC_LOG_FILE" in env else "reference"
         state.execution_calls.append((label, command, env))
-        if backend is not None:
+        if label == "gc0":
             assert command == [str(directory / "program.out")]
             assert env["PATH"] == ""
             assert env["PCC_HOST_PYTHON"] == "/nonexistent/host-python"
             assert env["PCC_HOST_PCC"] == "/nonexistent/host-pcc"
-            observed = 99 if state.wrong_collector == int(backend) else int(backend)
+            observed = 99 if state.wrong_collector == 0 else 0
             Path(env["PCC_LOG_FILE"]).write_text(json.dumps({
                 "category": "gc", "event": "collect_start", "value1": observed,
             }) + "\n")
@@ -186,8 +187,9 @@ def test_host_profile_and_each_existing_execution_are_recorded(simulation, case_
     assert record["compile_profile"] == _PROFILE == simulation.profile
     _assert_timing(record["compile_timing"], start=100, elapsed=60)
     assert len(simulation.compile_calls) == len(simulation.captures) == 1
-    assert len(simulation.execution_calls) == 6
-    for index, label in enumerate(("reference", *(f"gc{gc}" for gc in (0,)))):
+    assert [row[0] for row in simulation.execution_calls] == ["reference", "gc0"]
+    assert record["requested_collectors"] == [0]
+    for index, label in enumerate(("reference", "gc0")):
         row = json.loads((simulation.directory / (label + ".json")).read_text())
         _assert_timing(row, start=1000 + index * 20, elapsed=10)
         assert row["returncode"] == 0
@@ -207,7 +209,8 @@ def test_non_host_compilers_receive_only_original_keywords(simulation, mode):
     assert "compile_profile" not in record and simulation.profile is None
     _assert_timing(record["compile_timing"], start=100, elapsed=60)
     assert len(simulation.compile_calls) == len(simulation.captures) == 1
-    assert len(simulation.execution_calls) == 6
+    assert [row[0] for row in simulation.execution_calls] == ["reference", "gc0"]
+    assert record["requested_collectors"] == [0]
 
 
 @pytest.mark.parametrize("error", (
@@ -248,7 +251,7 @@ def test_unserializable_profile_is_explicit_diagnostic_loss(simulation, failure)
     assert len(simulation.compile_calls) == len(simulation.captures) == 1
 
 
-@pytest.mark.parametrize("label", ("reference", "gc2"))
+@pytest.mark.parametrize("label", ("reference", "gc0"))
 def test_timeout_returncode_is_preserved_as_failure(simulation, label):
     simulation.returncodes[label] = 124
     with pytest.raises(AssertionError):
@@ -261,11 +264,11 @@ def test_timeout_returncode_is_preserved_as_failure(simulation, label):
     if label == "reference":
         assert not simulation.compile_calls
     else:
-        assert len(record["executions"]) == 5
-        assert [row["status"] for row in record["executions"]] == ["PASS", "PASS", "FAIL", "PASS", "PASS"]
+        assert len(record["executions"]) == 1
+        assert [row["status"] for row in record["executions"]] == ["FAIL"]
 
 
-@pytest.mark.parametrize("label", ("reference", "gc2"))
+@pytest.mark.parametrize("label", ("reference", "gc0"))
 def test_execution_exception_retains_the_existing_failure_path(simulation, label):
     error = subprocess.TimeoutExpired(["program"], 10, output=b"partial\n", stderr=b"timeout\n")
     simulation.error_label = label
@@ -279,27 +282,27 @@ def test_execution_exception_retains_the_existing_failure_path(simulation, label
         assert record["status"] == "REFERENCE_FAILED" and not simulation.compile_calls
         assert not (simulation.directory / "reference.json").exists()
     else:
-        assert record["status"] == "FAIL" and len(record["executions"]) == 5
-        row = record["executions"][2]
+        assert record["status"] == "FAIL" and len(record["executions"]) == 1
+        row = record["executions"][0]
         assert row["status"] == "FAIL" and row["returncode"] is None
         assert row["stdout"] == "partial\n" and row["stderr"] == "timeout\n"
         assert "start_ns" not in row  # No completed execution result was returned.
 
 
 def test_actual_collector_witness_is_still_required(simulation):
-    simulation.wrong_collector = 2
+    simulation.wrong_collector = 0
     with pytest.raises(AssertionError):
         simulation.invoke()
     record = simulation.receipt()
-    assert record["status"] == "FAIL" and len(record["executions"]) == 5
-    assert record["executions"][2]["observed_gc"] == [99]
-    assert record["executions"][2]["status"] == "FAIL"
+    assert record["status"] == "FAIL" and len(record["executions"]) == 1
+    assert record["executions"][0]["observed_gc"] == [99]
+    assert record["executions"][0]["status"] == "FAIL"
 
 
 def test_existing_evidence_allowlist_preserves_timing_and_profile(simulation, tmp_path):
     simulation.invoke()
     gate.collect_evidence(tmp_path)
-    for name in ("ownership-regression.json", "reference.json", *(f"gc{gc}.json" for gc in (0,))):
+    for name in ("ownership-regression.json", "reference.json", "gc0.json"):
         assert name in gate.RECEIPT_NAMES
         saved = tmp_path / "evidence/root-joins/tests/case" / (name + ".gz")
         assert gzip.decompress(saved.read_bytes()) == (simulation.directory / name).read_bytes()

@@ -280,84 +280,97 @@ def test_self_backend_data_plane_uses_closed_world_probe_policy():
     assert pipeline.contextual_per_module_modules(modules) == list(modules)
 
 
-def test_self_backend_native_data_plane_closed_world_fallback_zero():
-    """The migrated kernel consumers are native with their real schemas."""
-    import importlib.util as _imputil
-
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_native_data_plane_fallbacks",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    srcs, mods = probe_mod._tightened_closure(
-        str(_REPO_ROOT / "pcc" / "__main__.py")
-    )
-    targets = {
-        "pcc.backend.self_backend_aarch64_darwin_flow",
-        "pcc.backend.self_backend_aarch64_darwin_materialize",
-        "pcc.backend.self_backend_aarch64_darwin_regalloc",
-        "pcc.backend.self_backend_emit",
-        "pcc.backend.self_backend_kernel",
-        "pcc.backend.self_backend_precise_stackmaps",
-        "pcc.backend.self_backend_stackprep",
-        "pcc.backend.self_backend_target_passes",
-        "pcc.backend.self_backend_verify",
-    }
-
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        targets,
-        ir_scaffold_mode="on",
-    )
-
-    assert counts == {module_name: 0 for module_name in targets}
+def _focus(*modules, emit_ir=False):
+    """Declare the strict ON modules needed by one focused regression."""
+    def annotate(test):
+        test.focus_modules = frozenset(modules)
+        test.focus_emit_ir = emit_ir
+        return test
+    return annotate
 
 
-def test_native_object_encoding_closed_world_fallback_zero(tmp_path):
-    """Owned encoding siblings consume actual arena/relocation export schemas."""
-    from scripts.probe_stage1_closure import _tightened_closure
+@pytest.fixture(scope="module")
+def focused_batch(request, tmp_path_factory):
+    """Use one full export pass for the selected probes on this worker.
+
+    Keep only scalar counts and optional IR files after codegen. Sharing a
+    live compiler context here would retain every module during later phases.
+    """
+    selected = [
+        item.obj for item in request.session.items
+        if isinstance(item, pytest.Function) and item.module is request.module
+        and hasattr(item.obj, "focus_modules")
+    ]
+    return _compile_focused(selected, tmp_path_factory)
+
+
+def _compile_focused(selected, tmp_path_factory):
     from pcc.frontends.python.pipeline import compile_contextual_per_module_fallback_counts
 
-    srcs, mods = _tightened_closure(str(_REPO_ROOT / "pcc" / "__main__.py"))
-    targets = {
-        "pcc.backend.arm64_asm_driver",
-        "pcc.backend.arm64_encode",
-        "pcc.backend.native_object",
-        "pcc.backend.macho_spec",
-    }
+    targets = set().union(*(test.focus_modules for test in selected))
+    assert targets
+    srcs, mods = _closure_sources()
     assert targets <= set(mods)
+    directory = None
+    if any(test.focus_emit_ir for test in selected):
+        directory = tmp_path_factory.mktemp("contextual")
     counts = compile_contextual_per_module_fallback_counts(
         srcs, mods, targets, ir_scaffold_mode="on",
-        emit_ir_dir=str(tmp_path),
+        emit_ir_dir=str(directory) if directory is not None else None,
     )
-    assert counts == {name: 0 for name in targets}
+    assert set(counts) == targets
+    return counts, directory
 
 
-def test_pipeline_feature_surfaces_remain_native_in_real_context(tmp_path):
+@pytest.fixture
+def focused_counts(request, focused_batch):
+    counts, _ = focused_batch
+    return {name: counts[name] for name in request.function.focus_modules}
+
+
+@_focus(
+    "pcc.backend.self_backend_aarch64_darwin_flow",
+    "pcc.backend.self_backend_aarch64_darwin_materialize",
+    "pcc.backend.self_backend_aarch64_darwin_regalloc",
+    "pcc.backend.self_backend_emit",
+    "pcc.backend.self_backend_kernel",
+    "pcc.backend.self_backend_precise_stackmaps",
+    "pcc.backend.self_backend_stackprep",
+    "pcc.backend.self_backend_target_passes",
+    "pcc.backend.self_backend_verify",
+)
+def test_self_backend_native_data_plane_closed_world_fallback_zero(focused_counts):
+    """The migrated kernel consumers are native with their real schemas."""
+    assert set(focused_counts.values()) == {0}, focused_counts
+
+
+@_focus(
+    "pcc.backend.arm64_asm_driver",
+    "pcc.backend.arm64_encode",
+    "pcc.backend.native_object",
+    "pcc.backend.macho_spec",
+    emit_ir=True,
+)
+def test_native_object_encoding_closed_world_fallback_zero(focused_counts):
+    """Owned encoding siblings consume actual arena/relocation export schemas."""
+    assert set(focused_counts.values()) == {0}, focused_counts
+
+
+_FEATURE_OWNERS = {
+    "pcc.frontends.python.pipeline_context": "build_closed_world_context",
+    "pcc.frontends.python.pipeline_closed_world": "_closed_world_module_dependencies",
+    "pcc.frontends.python.pipeline_frontend_parallel": "_load_noop_action_result",
+    "pcc.frontends.python.pipeline_frontend_worker_execution": "run_codegen_worker",
+}
+
+
+@_focus(*_FEATURE_OWNERS, emit_ir=True)
+def test_pipeline_feature_surfaces_remain_native_in_real_context(focused_counts, focused_batch):
     """Standalone import artifacts must have real native feature bodies."""
-    from scripts.probe_stage1_closure import _tightened_closure
-    from pcc.frontends.python.pipeline import compile_contextual_per_module_fallback_counts
-
-    owners = {
-        "pcc.frontends.python.pipeline_context": "build_closed_world_context",
-        "pcc.frontends.python.pipeline_closed_world": "_closed_world_module_dependencies",
-        "pcc.frontends.python.pipeline_frontend_parallel": "_load_noop_action_result",
-        "pcc.frontends.python.pipeline_frontend_worker_execution": "run_codegen_worker",
-    }
-    srcs, mods = _tightened_closure(str(_REPO_ROOT / "pcc" / "__main__.py"))
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs, mods, set(owners), ir_scaffold_mode="on",
-        emit_ir_dir=str(tmp_path),
-    )
-    assert counts == {name: 0 for name in owners}
-    for module, name in owners.items():
-        text = (tmp_path / (module.replace(".", "_") + ".ll")).read_text()
+    assert set(focused_counts.values()) == {0}, focused_counts
+    _, directory = focused_batch
+    for module, name in _FEATURE_OWNERS.items():
+        text = (directory / (module.replace(".", "_") + ".ll")).read_text()
         symbol = "user_" + module.replace(".", "_") + "_" + name
         body = re.search(
             r"^define[^\n]*@" + re.escape(symbol)
@@ -515,7 +528,8 @@ def test_l1_codegen_active_handler_stack_is_initialized():
     assert codegen._active_handler_excs == []
 
 
-def test_pipeline_contextual_cross_module_exports_stay_clean():
+@_focus("pcc.frontends.python.pipeline")
+def test_pipeline_contextual_cross_module_exports_stay_clean(focused_counts):
     """Focused regression for stale frontend closure export metadata.
 
     ``pipeline.py`` is now a facade over many sibling owner modules.  A raw
@@ -524,30 +538,7 @@ def test_pipeline_contextual_cross_module_exports_stay_clean():
     multi-file path supplies the contextual host contract; that exact mode
     must resolve every cross-module helper without a CPython bridge.
     """
-    import importlib.util as _imputil
-
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_stage1_pipeline_context",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    srcs, mods = probe_mod._tightened_closure(
-        str(_REPO_ROOT / "pcc" / "__main__.py")
-    )
-    target = "pcc.frontends.python.pipeline"
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        {target},
-        ir_scaffold_mode="on",
-    )
-
-    assert counts[target] == 0
+    assert set(focused_counts.values()) == {0}, focused_counts
 
 
 def test_pipeline_subprocess_run_kwargs_resolve_without_cpython_bridge():
@@ -1063,9 +1054,9 @@ _CLOSURE_SOURCES = None
 def _closure_sources():
     """Discover the closure once; the OFF and ON fixtures share it."""
     global _CLOSURE_SOURCES
-    sys.path.insert(0, str(_REPO_ROOT))
-    sys.path.insert(0, str(_REPO_ROOT / "scripts"))
     if _CLOSURE_SOURCES is None:
+        sys.path.insert(0, str(_REPO_ROOT))
+        sys.path.insert(0, str(_REPO_ROOT / "scripts"))
         probe_mod = _load_closure_probe()
         entry = str(_REPO_ROOT / "pcc" / "__main__.py")
         srcs, mods = probe_mod._tightened_closure(entry)
@@ -1152,7 +1143,13 @@ def test_fallback_gate_file_states_zero_tolerance():
         assert gate[key] == {}, key
 
 
-def test_contextual_for_target_domain_join_cleanup_names_compile():
+@_focus(
+    "pcc.frontends.python.codegen.lambda_callback_lowering",
+    "pcc.frontends.python.codegen.lambda_helpers_lowering",
+    "pcc.frontends.python.codegen.native_virtual_thread",
+    "pcc.frontends.python.codegen.numeric_builtin_lowering",
+)
+def test_contextual_for_target_domain_join_cleanup_names_compile(focused_counts):
     """Cleanup loops must not shadow CPython-backed builder temporaries.
 
     In contextual OFF mode, calls through the host IR builder intentionally
@@ -1162,119 +1159,45 @@ def test_contextual_for_target_domain_join_cleanup_names_compile():
     their loop targets must have distinct source bindings.  Strict ON mode
     remains the production zero-fallback contract.
     """
-    import importlib.util as _imputil
+    from pcc.frontends.python.pipeline import compile_contextual_per_module_fallback_counts
 
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_contextual_cleanup_target_names",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    srcs, mods = probe_mod._tightened_closure(
-        str(_REPO_ROOT / "pcc" / "__main__.py")
-    )
-    targets = {
-        "pcc.frontends.python.codegen.lambda_callback_lowering",
-        "pcc.frontends.python.codegen.lambda_helpers_lowering",
-        "pcc.frontends.python.codegen.native_virtual_thread",
-        "pcc.frontends.python.codegen.numeric_builtin_lowering",
-    }
-
+    srcs, mods = _closure_sources()
+    targets = set(focused_counts)
     off_counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        targets,
-        ir_scaffold_mode="off",
+        srcs, mods, targets, ir_scaffold_mode="off",
     )
-    on_counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        targets,
-        ir_scaffold_mode="on",
-    )
-
     assert set(off_counts) == targets
     assert all(count >= 0 for count in off_counts.values()), off_counts
-    assert on_counts == {module_name: 0 for module_name in targets}
+    assert set(focused_counts.values()) == {0}, focused_counts
 
 
-def test_contextual_valueclass_arity_projection_remains_native():
+@_focus(
+    "pcc.frontends.python.codegen.class_gen",
+    "pcc.frontends.python.codegen.type_abi_lowering",
+)
+def test_contextual_valueclass_arity_projection_remains_native(focused_counts):
     """The dynamic struct-arity path must stay inside the strict closure."""
-    import importlib.util as _imputil
-
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_contextual_valueclass_arity",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    srcs, mods = probe_mod._tightened_closure(
-        str(_REPO_ROOT / "pcc" / "__main__.py")
-    )
-    targets = {
-        "pcc.frontends.python.codegen.class_gen",
-        "pcc.frontends.python.codegen.type_abi_lowering",
-    }
-
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        targets,
-        ir_scaffold_mode="on",
-    )
-
-    assert counts == {module_name: 0 for module_name in targets}
+    assert set(focused_counts.values()) == {0}, focused_counts
 
 
-def test_contextual_frontend_type_tag_aliases_remain_native():
+@_focus(
+    "pcc.frontends.python.codegen.compare_membership_lowering",
+    "pcc.frontends.python.codegen.dict_lowering",
+    "pcc.frontends.python.codegen.guarded_loop_lowering",
+    "pcc.frontends.python.codegen.isinstance_lowering",
+    "pcc.frontends.python.codegen.list_method_lowering",
+    "pcc.frontends.python.codegen.method_call_expression_lowering",
+    "pcc.frontends.python.codegen.method_call_lowering",
+    "pcc.frontends.python.codegen.name_lowering",
+    "pcc.frontends.python.codegen.native_virtual_thread",
+    "pcc.frontends.python.codegen.numeric_builtin_lowering",
+    "pcc.frontends.python.codegen.set_lowering",
+    "pcc.frontends.python.codegen.stmt_misc_lowering",
+    "pcc.frontends.python.codegen.string_method_lowering",
+)
+def test_contextual_frontend_type_tag_aliases_remain_native(focused_counts):
     """Generated compiler tag aliases must not add contextual fallbacks."""
-    import importlib.util as _imputil
-
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_contextual_frontend_type_tags",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    srcs, mods = probe_mod._tightened_closure(
-        str(_REPO_ROOT / "pcc" / "__main__.py")
-    )
-    targets = {
-        "pcc.frontends.python.codegen.compare_membership_lowering",
-        "pcc.frontends.python.codegen.dict_lowering",
-        "pcc.frontends.python.codegen.guarded_loop_lowering",
-        "pcc.frontends.python.codegen.isinstance_lowering",
-        "pcc.frontends.python.codegen.list_method_lowering",
-        "pcc.frontends.python.codegen.method_call_expression_lowering",
-        "pcc.frontends.python.codegen.method_call_lowering",
-        "pcc.frontends.python.codegen.name_lowering",
-        "pcc.frontends.python.codegen.native_virtual_thread",
-        "pcc.frontends.python.codegen.numeric_builtin_lowering",
-        "pcc.frontends.python.codegen.set_lowering",
-        "pcc.frontends.python.codegen.stmt_misc_lowering",
-        "pcc.frontends.python.codegen.string_method_lowering",
-    }
-
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        targets,
-        ir_scaffold_mode="on",
-    )
-
-    assert counts == {module_name: 0 for module_name in targets}
+    assert set(focused_counts.values()) == {0}, focused_counts
 
 
 # ---- ON-mode gates -----------------------------------------------------
@@ -1335,37 +1258,15 @@ def test_on_mode_isinstance_helper_contextual_fallback_zero(
     assert actual == 0
 
 
-def test_on_mode_assignment_statement_contextual_fallback_zero():
+@_focus("pcc.frontends.python.codegen.assignment_statement_lowering")
+def test_on_mode_assignment_statement_contextual_fallback_zero(focused_counts):
     """Keep AST-use walking inside the self-host-safe helper surface.
 
     ``assignment_statement_lowering`` is compiled as a contextual L1CodeGen
     mixin. Its literal dispatch analysis must not call host-only dataclasses
     reflection helpers and reintroduce ``py_cpy_*`` into the strict closure.
     """
-    import importlib.util as _imputil
-
-    from pcc.frontends.python.pipeline import (
-        compile_contextual_per_module_fallback_counts,
-    )
-
-    spec = _imputil.spec_from_file_location(
-        "_probe_stage1_closure_assignment",
-        str(_REPO_ROOT / "scripts" / "probe_stage1_closure.py"),
-    )
-    probe_mod = _imputil.module_from_spec(spec)
-    spec.loader.exec_module(probe_mod)
-    entry = str(_REPO_ROOT / "pcc" / "__main__.py")
-    srcs, mods = probe_mod._tightened_closure(entry)
-    target = "pcc.frontends.python.codegen.assignment_statement_lowering"
-
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs,
-        mods,
-        {target},
-        ir_scaffold_mode="on",
-    )
-
-    assert counts[target] == 0
+    assert set(focused_counts.values()) == {0}, focused_counts
 
 
 def test_marshal_raw_per_module_fallbacks_are_zero():

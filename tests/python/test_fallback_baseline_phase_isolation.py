@@ -164,3 +164,49 @@ def test_failed_multi_result_is_cached_without_manufacturing_counts(phase_harnes
     assert result["ir_lines"] == 0
     assert result["multi_ok"] is False
     assert [phase for phase, _mode in harness.events] == ["closure", "multi"]
+
+
+@pytest.mark.parametrize("emit_ir", [False, True])
+def test_focused_batch_only_compiles_selected_modules_once(phase_harness, monkeypatch,
+                                                          tmp_path_factory, emit_ir):
+    from pcc.frontends.python import pipeline
+
+    baseline = phase_harness.module
+    calls = []
+
+    @baseline._focus("shared", "first")
+    def first():
+        pass
+
+    @baseline._focus("shared", "second", emit_ir=emit_ir)
+    def second():
+        pass
+
+    def compile_counts(srcs, mods, targets, **options):
+        calls.append((targets, options))
+        return {"first": 0, "shared": 0, "second": -1}
+
+    monkeypatch.setattr(baseline, "_closure_sources",
+                        lambda: ([], ["first", "shared", "second", "unrequested"]))
+    monkeypatch.setattr(pipeline, "compile_contextual_per_module_fallback_counts", compile_counts)
+    batch = baseline._compile_focused([first, second], tmp_path_factory)
+    _, directory = batch
+    assert (directory is not None) == emit_ir
+    assert calls == [({"first", "shared", "second"}, {
+        "ir_scaffold_mode": "on", "emit_ir_dir": str(directory) if emit_ir else None,
+    })]
+    select = baseline.focused_counts.__wrapped__
+    assert select(SimpleNamespace(function=first), batch) == {"shared": 0, "first": 0}
+    assert select(SimpleNamespace(function=second), batch) == {"shared": 0, "second": -1}
+
+
+def test_focused_batch_rejects_missing_counts(phase_harness, monkeypatch, tmp_path_factory):
+    from pcc.frontends.python import pipeline
+
+    baseline = phase_harness.module
+    probe = SimpleNamespace(focus_modules={"owner"}, focus_emit_ir=False)
+    monkeypatch.setattr(pipeline, "compile_contextual_per_module_fallback_counts",
+                        lambda *args, **kwargs: {})
+    with pytest.raises(AssertionError):
+        baseline._compile_focused([probe], tmp_path_factory)
+    assert phase_harness.events == [("closure", None)]

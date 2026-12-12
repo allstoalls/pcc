@@ -25,6 +25,14 @@ on each platform and downstream dependencies with local overrides disabled.
 The [release workflow](../.github/workflows/workflow.yml) checks the complete
 set before upload. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
 hashes separately. Keep the other qualification requirements in #186.
+
+Publication is blocked. The [Stage1 build](https://github.com/allstoalls/pcc/actions/runs/49000899886)
+at `23a193a14` failed to link Darwin-only process calls on Linux and Windows.
+Verify the target guards from `015d74b1a` by rebuilding all four wheels together. The
+[full validation](https://github.com/allstoalls/pcc/actions/runs/49001062588) also needs
+passing source checks, ordinary and integration tests, and Stage2 and Stage3 on
+the same revision. Require every distribution file to fit the
+[300 MiB limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
 Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers
