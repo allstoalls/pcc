@@ -6,9 +6,9 @@ a requirement for a local improvement. [Compiler contracts](compiler-contract.md
 specify the dependency/public-entry boundaries; [AGENTS.md](../AGENTS.md)
 specifies the working procedure.
 
-The goals below remain requirements. Implementation-status observations in
-this original text describe its recorded revision (`d87f8594`); verify current
-capability in source and matching execution. References to the retired goal
+The collector requirements reflect the [2026-11-24 decision](../AGENTS.md#project-intent).
+Other implementation observations describe the original revision (`d87f8594`).
+Verify current capability in source and matching execution. References to the retired goal
 protocol identify the historical track/gate mapping, not an active task queue.
 
 > This section is the top-level design contract. It exists to keep autonomous
@@ -33,8 +33,7 @@ is just another speedup tool; with them it is a system rebuilding Python
 
 ```text
 1. pcc1 -> pcc2 -> pcc3 self-hosted fixed point
-2. five-GC comparative runtime (refcount/cycle, incremental, concurrent,
-   generational, relocating) — a research program, not one collector
+2. one reference-counting collector with generational cycle collection
 3. opt-in value model — identity-free immutable payloads for hot paths, with no
    theft of ordinary-class semantics (Java's Project Valhalla is a conceptual
    reference only, not pcc's brand or design constraint)
@@ -86,10 +85,9 @@ parenthetical is where it is actually enforced:
    link metadata / perf-only / diagnostic), not patched around. pcc2/pcc3
    stability is a core correctness signal. (§0.10, §19.2)
 
-6. Runtime design is part of the research goal. The five GC backends are a
-   comparative program; none may win by weakening finalizers, weakrefs,
-   resurrection, suspended coroutine frames, scheduler queues, C-extension
-   refs, or value payloads. Measure efficiency as a long-running property.
+6. Runtime design is part of the research goal. Preserve finalizers, weakrefs,
+   resurrection and the lifetimes of suspended coroutine frames, scheduler
+   queues, C-extension refs and value payloads. Measure long-running efficiency.
    (G-track/§12, T-track/§13)
 
 7. The value model is the performance bridge, not a syntax gimmick. Ordinary
@@ -113,7 +111,7 @@ parenthetical is where it is actually enforced:
 -> C-API/ABI gap; Linux deploy failure -> self-backend target gap; long-running
 service regression -> GC/runtime benchmark; perf miss -> value-model gap), and
 research artifacts are industrial trust (fixed-point bootstrap -> reproducibility;
-five-GC matrix -> runtime credibility; valueclass benchmarks -> performance
+collector lifecycle tests -> runtime credibility; valueclass benchmarks -> performance
 proof; package ABI reports -> ecosystem trust). The industrial thesis ("adopt
 pcc where native artifacts, no-libpython deploy, package-aware diagnostics, and
 hot-path specialization beat CPython") and the academic thesis ("a
@@ -137,7 +135,7 @@ fixed-shape kernels, **local-machine and hardware-gated**. What is **not**
 provided: whole-program GPU, executing `import tvm` / `import tilelang`
 (only a fail-closed parser of a TileLang-*shaped* DSL subset exists), external
 framework interop, and any real distributed/ds4 runtime (`gpu_gc`/`dist` are
-CPU oracles). This thread **must not displace the self-host -> 5-GC -> value ->
+CPU oracles). This thread **must not displace the self-host -> GC -> value ->
 runtime-efficiency spine**: it is M5 breadth, and calling a GPU slice "done"
 requires the same mode-labeled claim hygiene as every pillar.
 
@@ -145,7 +143,7 @@ requires the same mode-labeled claim hygiene as every pillar.
 the low-level kernel.** The long-term goal is not a smaller hand-written C
 runtime. Allocation, object headers, atomics/refcount barriers, platform
 syscalls, threading primitives, dynamic loading, extension ABI entrypoints,
-safepoints/stack maps, and all five GC implementations migrate to a strict
+safepoints/stack maps, and the collector migrate to a strict
 freestanding pcc-Python subset and are compiled by pcc into native code. The
 machine boundary is compiler-owned raw-memory/syscall/atomic intrinsics and a
 specified ABI, not a permanently hand-maintained C kernel. Existing C and
@@ -165,9 +163,8 @@ C/libc sources        REMOVE from the production dependency after differential
 
 This is stronger than no-libpython: the final Linux zero-libc claim requires no
 production C/libc runtime dependency either. Darwin may still enter the OS
-through named libSystem ABI calls and must not be labeled zero-libc. The
-**5-GC Production Equality Rule** (`docs/archive/goal/goal-prompt-through-2026-09-06.md`, G-track) still
-requires every backend to consume ONE slot-based trace/update contract
+through named libSystem ABI calls and must not be labeled zero-libc. Keep
+one slot-based trace/update contract for the collector and its callers
 (`py_obj_visit_slots` / `py_obj_update_slot` / root + frame + native-handle
 registration). During migration the C oracle and pcc-Python implementation must
 stay differential-equal; completion removes the C implementation from the

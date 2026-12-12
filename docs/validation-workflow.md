@@ -34,9 +34,9 @@ Check these invariants in current source when the corresponding path changes:
 - Derive layouts from runtime declarations. Preserve pointer barriers, error
   checks, finalization/resurrection and root state at CFG joins; an unreachable
   block can still participate in stack-map analysis.
-- Each changed GC backend needs a focused gate while preserving backend 0 and
-  C/pcc-Python differential equality. Keep backend-specific PR scope separate.
-  Consult the relevant upstream implementation when changing its ported algorithm.
+- Exercise changed reference-counting and cycle-collection paths with focused
+  lifecycle tests. Preserve C/pcc-Python differential equality where both
+  implementations exist. Consult the upstream source for ported algorithms.
 - Self-backend record-family changes require
   `tests/python/test_pcc_record_inventory_tool.py`. Classify new classes and
   adapters with their normal-path policy; do not relax the inventory to hide
@@ -46,9 +46,18 @@ Check these invariants in current source when the corresponding path changes:
 
 ## Heavy builds, timing and bootstrap
 
-Use the [existing tools](development-tools.md). Heavy runs hold
-`build/.pcc-performance.lock`, freeze relevant source/runtime inputs and use
-isolated outputs. Record the expected cache/time envelope.
+Use the [existing tools](development-tools.md). Heavy runs on a shared host
+hold the main checkout's `build/.pcc-performance.lock` for the entire run.
+In a standard linked worktree, the parent of the directory reported by
+`git rev-parse --path-format=absolute --git-common-dir` is the main checkout.
+Freeze inputs, isolate outputs and record the expected cache/time envelope.
+
+Check the launcher before starting. Some scripts resolve the lock under their
+own source tree. Use a main-checkout launcher with explicit frozen inputs when
+supported. If a launcher takes a different local lock, have its parent hold
+the main lock with [`exclusive_file_lock`](../scripts/file_lock.py) while
+the guarded job runs. Avoid acquiring the same lock twice. Keep the watchdog
+and RSS limits in either case.
 
 Freeze source with one `git archive <rev> <paths>` snapshot per source
 identity under test, outside the repository. Archive only what the run reads
@@ -79,8 +88,9 @@ Do not discover bugs with five cold chains or keep widening timeouts. Diagnose
 one backend/worker, then use normal independent scheduling for final validation.
 
 Critical parser/frontend/self-backend/runtime-object/bootstrap changes require
-relevant native/bootstrap qualification. The five files
-`tests/python/gc/test_pcc_bootstrap_full_gc{0..4}.py` are integration gates.
+relevant native/bootstrap qualification. For the authorized full collector
+gate, select [the bootstrap integration test](../tests/python/gc/test_pcc_bootstrap_full_gc0.py)
+with `-m integration`. The filename retains the original collector number.
 Recorded baseline checks do not replace a new-source fixed point.
 
 Commit qualification includes:

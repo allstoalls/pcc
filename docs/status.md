@@ -7,10 +7,25 @@ repository carries the assignment, current blocker and next step. Update this
 page when the choice of work changes. Keep it within 200 lines. The
 [round procedure](../AGENTS.md#continuing-on-推进) applies to every host.
 
-**First priority is to reduce the failing CI baseline.** Choose a failing
+**For a core round, first reduce the failing CI baseline.** Choose a failing
 producer or upstream project test, fix its cause and validate that same path.
 Independent frontend work can continue. The numbered targets below keep their
 existing identities for requests such as “推进 3” or “推进 Go”.
+
+### Release candidate
+
+The pending candidate for workspace and release requests is **`python-cc 0.1.8`**
+([#186](https://github.com/allstoalls/pcc/issues/186)). Check the version in
+[pyproject.toml](../pyproject.toml) and look for a [wheel run](https://github.com/allstoalls/pcc/actions/workflows/workflow.yml)
+at the candidate SHA. Start with the first missing or failing platform check.
+
+Require an sdist and tested wheels for macOS arm64, Linux x86_64, Linux arm64
+and Windows x86_64 from that revision. Check the [installed pcc1 test](../scripts/ci_native_wheel_gate.py)
+on each platform and downstream dependencies with local overrides disabled.
+The [upload job](../.github/workflows/workflow.yml) can publish a subset of
+the wheels. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
+hashes separately. Keep the other qualification requirements in #186.
+Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers
 
@@ -26,7 +41,7 @@ existing identities for requests such as “推进 3” or “推进 Go”.
 Examples of original failures are in the [Stage1 producer](https://github.com/ikshengmin/pcc/actions/runs/46812309723/job/143225450559),
 [Java reference](https://github.com/ikshengmin/pcc/actions/runs/46812309723/job/143225450703)
 and [Go integration](https://github.com/ikshengmin/pcc/actions/runs/46812309723/job/143225450833)
-jobs. Use the [live validation workflow](https://github.com/ikshengmin/pcc/actions/workflows/pcc1-package-parity.yml)
+jobs. Use the [live validation workflow](https://github.com/allstoalls/pcc/actions/workflows/pcc1-package-parity.yml)
 to check whether the same failure persists before taking it. The Stage2
 emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
 
@@ -92,9 +107,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
 
 ### Assignment and transition
 
-Use the existing issue for the unit, in [allstoalls/pcc](https://github.com/allstoalls/pcc/issues),
-[ikshengmin/pcc](https://github.com/ikshengmin/pcc/issues), or its sibling
-project. Open one only when a distinct actionable fix needs a home. Choose an
+Use the existing issue in [allstoalls/pcc](https://github.com/allstoalls/pcc/issues)
+or the owning public sibling project. Links to the former mirror preserve
+historical evidence only. Open an issue only for a distinct actionable fix. Choose an
 unassigned issue, assign yourself and confirm sole ownership. If assignments
 race, the first assignment event takes the unit and the other agent releases
 its own assignment. Shared-login sessions take distinct issues. If a unit is

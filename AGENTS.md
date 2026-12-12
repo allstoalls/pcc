@@ -13,6 +13,8 @@ sets current priorities, including the source frontends.
 
 ## Start with current code
 
+- For cross-project requests, read the coordinating workspace's `AGENTS.md` when available,
+  including when starting in a linked worktree.
 - Check `git status --short`. Trace the selected entrypoint, effective configuration, implementation and
   tests. To certify a change, execute the changed case and read its output. Check the revision, flags and
   artifacts before reusing an earlier result.
@@ -149,7 +151,8 @@ due and wait for the maintainer.
 
 - For authorized local execution, use `uv run`, the checked-in `.python-version` and timeouts. Keep `LC_ALL`
   unless diagnosing a locale problem. Full suites and bootstrap require explicit approval. Heavy jobs share
-  `build/.pcc-performance.lock`, frozen inputs, isolated outputs, a process-tree RSS cap and a watchdog.
+  [one lock in the main checkout](docs/validation-workflow.md#heavy-builds-timing-and-bootstrap).
+  Use frozen inputs, isolated outputs, a process-tree RSS cap and a watchdog.
   Preserve the measured input closure and terminate only your own children.
 - Run pytest with `-x`. Only complete bounded whole-language enumeration may use `-x --maxfail=0`. Keep the
   default six workers and 90-second/1-GiB language-gate guards. For long runs log each completed node with

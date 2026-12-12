@@ -71,18 +71,16 @@ This is a required product contract, not a claim that the current implementation
 has completed every surface. The dependency ownership contract above still
 applies; do not implement the native entrypoint by delegating to CPython.
 
-## Garbage collection and extension ownership (maintainer directive, 2026-11-19)
+## Garbage collection and extension ownership
 
-The product destination is one collector. Count-free generational tracing
-with incremental marking, heap pacing, and eligible generational relocation
-is the candidate to measure, not a proven throughput result. The two
-temporary GC3 experiments precede the decision to implement the full
-collector. Keep GC0–GC4 and `PCC_GC_BACKEND` unchanged during that decision
-and the migration. GC0 remains the reference for immediate refcount-based
-finalization in migration tests.
+The [2026-11-24 decision](../AGENTS.md#project-intent) supersedes the
+2026-11-19 collector selection and retirement plan. PCC uses [one
+collector](../README.md#garbage-collection) with reference counting and
+generational cycle collection. Do not restore the selector or read
+`PCC_GC_BACKEND`.
 
-- The unified collector does not promise that `__del__` or weakref callbacks
-  run immediately when a reference is dropped. They run during collection.
+- Check finalization, weakref callbacks and resurrection on both the last
+  reference release and the collection of unreachable cycles.
 - Explicit `gc.collect()` is a synchronization point. Before it returns, all
   unreachable objects' finalizers and weakref callbacks due to the collection
   must have completed, including callbacks deferred until the world resumes.
@@ -92,19 +90,13 @@ finalization in migration tests.
   callbacks ran, not a particular incidental number of other objects.
 - CPython C-API objects keep counted compatibility ownership via the existing
   `CpyHandle` boundary, including the NumPy extension chain. The observable
-  `Py_INCREF` / `Py_DECREF` ownership contract must hold even if normal
-  PCC-managed objects use a count-free collector. Test this boundary in each
-  migration layer; ordinary heap ownership is not a substitute for C-API tests.
+  `Py_INCREF` / `Py_DECREF` ownership contract needs dedicated C-API tests
+  in each migration layer alongside ordinary heap ownership tests.
 
-Retire modes only after all three gates pass: unchanged upstream-project and
-relevant CPython lifecycle tests (including the NumPy extension chain);
-throughput above frozen GC0 with no worse maximum pause or peak memory,
-checked with five same-input `pcc_perf.py` A/B pairs at one and four HTTP
-workers; and all five migration controls, including local macOS and the
-macOS CI gate. Before any removal, get maintainer approval on draft changes
-to `AGENTS.md` and `docs/project-intent.md`. Until approved, do not remove
-any legacy mode or change the runtime selector. This records required
-behavior and retirement gates, not current qualification.
+Validate against unchanged upstream projects and relevant CPython lifecycle
+tests, including the NumPy extension chain. Follow the [collector measurement
+rules](status.md#collector-measurement-rules) for throughput, pause and
+peak memory comparisons. Keep local macOS and CI evidence separate.
 
 ## Public CLI parity contract (maintainer directive, 2026-09-08)
 
