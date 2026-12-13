@@ -1824,10 +1824,14 @@ class OwnedMergedSourceView:
                     raise NativeObjectError(
                         "relocation offset exceeds signed r_address range"
                     )
-                order.append((0x7FFFFFFF - offset) * index_base + index)
+                # The range checks above prove a nonnegative signed-i64 key.
+                # Compute it before the dynamic arena method takes its operand.
+                key: int = (0x7FFFFFFF - offset) * index_base + index
+                order.append(key)
             order.sort_nonnegative_radix()
             for index in range(count):
-                indices.append(int(order.get_unchecked(index)) & index_mask)
+                row_index: int = int(order.get_unchecked(index)) & index_mask
+                indices.append(row_index)
         finally:
             order.close()
         return indices
@@ -2149,23 +2153,6 @@ def decode_packed_native_object(data: bytes) -> PackedNativeObject:
         _validate_count(data_in_code_count, "data-in-code", allow_zero=True)
         data_offset = reader.skip(data_size)
         relocation_offset = reader.skip(relocation_count * _RELOCATION.size)
-        previous_offset: int | None = None
-        ascending = True
-        descending = True
-        for _relocation_index in range(relocation_count):
-            relocation_offset_value = _relocation_offset_at(
-                data, relocation_offset + _relocation_index * _RELOCATION.size,
-            )
-            if previous_offset is not None:
-                ascending = ascending and previous_offset <= relocation_offset_value
-                descending = descending and previous_offset >= relocation_offset_value
-            previous_offset = relocation_offset_value
-        if descending:
-            relocation_order = -1
-        elif ascending:
-            relocation_order = 1
-        else:
-            relocation_order = 0
         regions: list[tuple[int, int, int]] = []
         for _region_index in range(data_in_code_count):
             regions.append(reader.unpack(_DATA_IN_CODE))
@@ -2180,7 +2167,8 @@ def decode_packed_native_object(data: bytes) -> PackedNativeObject:
             relocation_offset=relocation_offset,
             relocation_count=relocation_count,
             data_in_code=tuple(regions),
-            relocation_order=relocation_order,
+            # Provisional until validation of the complete section table.
+            relocation_order=1 if relocation_count > 1 else -1,
         ))
     if not reader.at_end:
         raise NativeObjectError("trailing bytes after pcc-native object")
@@ -2393,6 +2381,7 @@ def _validate_packed_native_object(
     seen_zerofill_segments: set[str] = set()
     vm_cursor = 0
     targeted_symbols: set[int] = set()
+    validated_sections = []
     for section_index, section in enumerate(sections):
         _validate_name(section.segname, "segment")
         _validate_name(section.sectname, "section")
@@ -2467,10 +2456,16 @@ def _validate_packed_native_object(
                     f"symbol {symbol.name!r} offset {symbol.offset} is not "
                     "instruction-aligned"
                 )
-        targeted_symbols.update(
-            _validate_packed_relocations(packed, section_index)
-        )
+        order = _validate_packed_relocations(packed, section_index, targeted_symbols)
         _validate_packed_special_section(packed, section_index)
+        if order != section.relocation_order:
+            section = PackedNativeSection(
+                section.segname, section.sectname, section.flags, section.align_log2,
+                section.zerofill_size, section.data_offset, section.data_size,
+                section.relocation_offset, section.relocation_count, section.data_in_code, order,
+            )
+        validated_sections.append(section)
+    packed.sections = tuple(validated_sections)
     return frozenset(targeted_symbols)
 
 
@@ -2519,14 +2514,94 @@ def _validate_packed_data_in_code(section: PackedNativeSection) -> None:
             )
 
 
+def _ascending_symbol_targets(data: bytes, start: int, count: int,
+                              data_size: int, symbol_count: int):
+    """Prove the emitter's common increasing, aligned extern rows in one pass.
+
+    A strict increase proves offset uniqueness without a bitmap. Any other
+    order, shape or range defers the entire section to the general validator,
+    which owns diagnostics, inline data, addends and companion records.
+    """
+    if start < 0 or count <= 0 or count > (len(data) - start) // 44:
+        return None
+    native = _NATIVE_PAYLOAD_READS
+    cursor: int = start
+    if native:
+        cursor += abi_constant("object.bytes.data_offset")
+    targets: set[int] = set()
+    previous: int = -1
+    unsigned: int = int(spec.ARM64_RELOC_UNSIGNED)
+    branch: int = int(spec.ARM64_RELOC_BRANCH26)
+    page: int = int(spec.ARM64_RELOC_PAGE21)
+    pageoff: int = int(spec.ARM64_RELOC_PAGEOFF12)
+    got: int = int(spec.ARM64_RELOC_GOT_LOAD_PAGE21)
+    gotoff: int = int(spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12)
+    end: int = cursor + count * 44
+    while cursor < end:
+        if native:
+            # Keep the byte owner live. Never retain an interior pointer over
+            # the set insertion. Negative signed loads include high-bit u64s.
+            offset: int = load_i64(data, cursor)
+            symbol: int = load_i32(data, cursor + 8) & 0xFFFFFFFF
+            kind: int = load_i32(data, cursor + 12) & 0xFFFFFFFF
+            pcrel: int = load_i8(data, cursor + 16) & 0xFF
+            length: int = load_i8(data, cursor + 17) & 0xFF
+            if (load_i64(data, cursor + 20) != 0
+                    or load_i64(data, cursor + 28) != -1
+                    or load_i64(data, cursor + 36) != -1):
+                return None
+        else:
+            fields = _RELOCATION.unpack_from(data, cursor)
+            if fields[5] or fields[6] != _NONE_INDEX or fields[7] != _NONE_INDEX or fields[8] != -1:
+                return None
+            offset = int(fields[0])
+            symbol = int(fields[1])
+            kind = int(fields[2])
+            pcrel = int(fields[3])
+            length = int(fields[4])
+        if (offset <= previous or offset > 0x7FFFFFFF or offset & 3
+                or symbol >= symbol_count):
+            return None
+        if kind == unsigned:
+            if pcrel != 0 or length != 3 or offset > data_size - 8:
+                return None
+        else:
+            if length != 2 or offset > data_size - 4:
+                return None
+            if kind == branch or kind == page or kind == got:
+                if pcrel != 1:
+                    return None
+            elif kind == pageoff or kind == gotoff:
+                if pcrel != 0:
+                    return None
+            else:
+                return None
+        targets.add(symbol)
+        previous = offset
+        cursor += 44
+    return targets
+
+
 def _validate_packed_relocations(
     packed: PackedNativeObject,
     section_index: int,
-) -> set[int]:
+    targeted_symbols: set[int],
+) -> int:
     section = packed.sections[section_index]
+    if section.relocation_count == 0:
+        return -1
+    targets = _ascending_symbol_targets(
+        packed.encoded, section.relocation_offset, section.relocation_count,
+        section.data_size, len(packed.symbols),
+    )
+    if targets is not None:
+        targeted_symbols.update(targets)
+        return 1 if section.relocation_count > 1 else -1
     seen_offsets: set[int] = set()
     offset_bitmap = _relocation_offset_bitmap(section.data_size, section.relocation_count)
-    targeted_symbols: set[int] = set()
+    previous_offset = -1
+    ascending = True
+    descending = True
     for relocation_index in range(section.relocation_count):
         fields = _packed_relocation_fields_at(packed, section, relocation_index)
         (
@@ -2646,7 +2721,13 @@ def _validate_packed_relocations(
                 f"multiple relocation requests at offset {offset} in "
                 f"{section.segname},{section.sectname}"
             )
-    return targeted_symbols
+        if relocation_index:
+            ascending = ascending and previous_offset < offset
+            descending = descending and previous_offset > offset
+        previous_offset = offset
+    if descending:
+        return -1
+    return 1 if ascending else 0
 
 
 def _validate_packed_special_section(

@@ -724,6 +724,61 @@ def test_packed_relocation_order_preserves_all_fields(monkeypatch, offsets, nati
     assert packed.relocation_target_indices == (frozenset({1}) if offsets else frozenset())
 
 
+@pytest.mark.parametrize("native_reads", [False, True])
+def test_monotone_symbol_rows_prove_order_and_targets_together(monkeypatch, native_reads):
+    codec = native_object_module
+    if native_reads:
+        _use_host_payload_loads(monkeypatch)
+    none = 0xFFFFFFFF
+    for count in (16, 64, 256):
+        rows = b"".join(codec._RELOCATION.pack(
+            i * 8, i % 5, kind, pcrel, width, 0, none, none, -1,
+        ) for i, (kind, pcrel, width) in enumerate((
+            (spec.ARM64_RELOC_UNSIGNED, 0, 3), (spec.ARM64_RELOC_BRANCH26, 1, 2),
+            (spec.ARM64_RELOC_PAGE21, 1, 2), (spec.ARM64_RELOC_PAGEOFF12, 0, 2),
+            (spec.ARM64_RELOC_GOT_LOAD_PAGE21, 1, 2), (spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12, 0, 2),
+        ) * count))
+        assert codec._ascending_symbol_targets(b"!" + rows, 1, count * 6, count * 48, 5) == set(range(5))
+        assert codec._ascending_symbol_targets(rows[:-1], 0, count * 6, count * 48, 5) is None
+        assert codec._ascending_symbol_targets(rows, -1, count * 6, count * 48, 5) is None
+
+    section = Section(
+        sectname="__text", segname="__TEXT", data=_BL_PLACEHOLDER * 3,
+        align_log2=2, flags=TEXT_SECTION_FLAGS, symbols=(TextSymbol("_main", 0),),
+        relocations=tuple(Relocation(i, "_helper", spec.ARM64_RELOC_BRANCH26, True)
+                          for i in (0, 4, 8)),
+    )
+    data = encode_native_object_from_sections([section], undefined=["_helper"])
+    def no_second_scan(*args):
+        pytest.fail("validated ascending extern rows should be read once")
+    with monkeypatch.context() as guard:
+        guard.setattr(codec, "_relocation_offset_at", no_second_scan)
+        guard.setattr(codec, "_packed_relocation_fields_at", no_second_scan)
+        packed = decode_packed_native_object(data)
+        assert packed.sections[0].relocation_order == 1
+        assert packed.relocation_target_indices == frozenset({1})
+    base = packed.sections[0].relocation_offset
+    start = base + codec._RELOCATION.size
+    # A bad second record must still produce the general decoder's first
+    # diagnostic, even after a valid symbol was collected for the first.
+    for field, value in ((0, 0), (0, 2), (0, 12), (0, 1 << 63), (1, 2), (1, none),
+                         (2, none), (2, spec.ARM64_RELOC_SUBTRACTOR), (3, 2),
+                         (3, 0), (4, 3), (5, 1), (6, 1), (7, 0), (8, 0)):
+        changed = bytearray(data)
+        values = list(codec._RELOCATION.unpack_from(data, start))
+        values[field] = value
+        codec._RELOCATION.pack_into(changed, start, *values)
+        payload = bytes(changed)
+        assert codec._ascending_symbol_targets(payload, base, 3, 12, 2) is None
+        with monkeypatch.context() as guard:
+            guard.setattr(codec, "_ascending_symbol_targets", lambda *args: None)
+            with pytest.raises(NativeObjectError) as expected:
+                decode_packed_native_object(payload)
+        with pytest.raises(NativeObjectError) as actual:
+            decode_packed_native_object(payload)
+        assert str(actual.value) == str(expected.value)
+
+
 def test_fixed_relocation_reads_execute_natively_under_all_collectors(
     tmp_path, monkeypatch, python_program_compiler, pcc_runtime_archive,
 ):
@@ -1569,12 +1624,16 @@ def test_final_link_row_kernels_lower_to_integer_loops():
     )
     method_calls = ("@py_obj_call_method", "@py_obj_load_method", "@py_obj_call_loaded_method")
     calls = _native_object_layer1_functions(
-        _FINAL_LINK_KERNELS + ("OwnedMergedSourceView__section_relocation_index_list",)
+        _FINAL_LINK_KERNELS + (
+            "OwnedMergedSourceView__section_relocation_index_list", "_ascending_symbol_targets",
+        )
     )
     for name in _FINAL_LINK_KERNELS:
         assert not [call for call in calls[name] if any(op in call for op in generic_arithmetic + method_calls)], name
     index_list = calls["OwnedMergedSourceView__section_relocation_index_list"]
     assert not [call for call in index_list if any(op in call for op in generic_arithmetic)]
+    validation = calls["_ascending_symbol_targets"]
+    assert not [call for call in validation if any(op in call for op in generic_arithmetic)]
 
 
 def test_final_link_row_kernels_execute_natively(
