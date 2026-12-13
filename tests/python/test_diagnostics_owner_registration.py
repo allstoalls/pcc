@@ -70,6 +70,23 @@ def test_leaf_imports_do_not_initialize_compiler_owners(tmp_path):
     ''')
 
 
+def test_linker_source_closure_keeps_diagnostics_without_the_python_compiler():
+    from pcc.frontends.python.pipeline import _collect_relative_module_closure
+
+    _, modules = _collect_relative_module_closure(
+        str(ROOT / "pcc/backend/owned_link_driver.py"),
+        include_same_package_absolute=True,
+        recurse_same_package_absolute=True,
+    )
+    assert "pcc.diagnostics.wiring" in modules
+    assert "pcc.backend.macho_exec" in modules
+    assert "pcc.backend.owned_elf_link" in modules
+    assert not set(modules).intersection({
+        "pcc.frontends.python.pipeline", "pcc.frontends.python.py_lift",
+        "pcc.frontends.python.type_infer", "pcc.frontends.python.codegen.layer1",
+    })
+
+
 @pytest.mark.parametrize("first", range(len(OWNERS)))
 def test_each_owner_registers_before_import_returns_and_only_once(tmp_path, first):
     order = OWNERS[first:] + OWNERS[:first]
@@ -196,11 +213,25 @@ def test_diagnostic_flags_stay_dynamic_after_owner_import(tmp_path):
         import os
         from pathlib import Path
         from pcc.frontends.python import pipeline, ir_pass_pipeline
+        from pcc.frontends.python import py_lift, type_infer
+        from pcc.frontends.python.codegen import layer1
         from pcc.driver import cli_core, project
 
+        targets = (
+            (py_lift, "parse_and_lift"), (type_infer, "infer_module"),
+            (layer1.L1CodeGen, "generate"), (ir_pass_pipeline, "run_python_ir_pass_pipeline"),
+            (pipeline, "_collect_relative_module_closure"),
+        )
+        originals = [getattr(obj, name) for obj, name in targets]
         # Call the real profile wrapper, but stop at the existing routed boundary
         # before compiler/native work. Its original callable and exception survive.
         def fail(*args, **kwargs):
+            for (obj, name), original in zip(targets, originals):
+                current = getattr(obj, name)
+                if "PCC_PROFILE_JSON" in os.environ:
+                    assert current._pcc_phase_wrapped and current.__wrapped__ is original
+                else:
+                    assert current is original
             raise ValueError("routed sentinel")
         pipeline._compile_python_routed = fail
         os.environ["PCC_PROFILE_JSON"] = "profile.json"
@@ -211,6 +242,7 @@ def test_diagnostic_flags_stay_dynamic_after_owner_import(tmp_path):
         else:
             raise AssertionError("profile wrapper swallowed the exception")
         data = json.loads(Path("profile.json").read_text())
+        assert [getattr(obj, name) for obj, name in targets] == originals
         assert data["metadata"]["entry"] == "pcc.frontends.python.pipeline.compile_python"
         os.environ.pop("PCC_PROFILE_JSON")
         Path("profile.json").unlink()

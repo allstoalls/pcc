@@ -204,7 +204,7 @@ def _install_pipeline_profile(pipeline) -> None:
             if key in kwargs:
                 recorder.set_metadata(key, kwargs[key])
         with ExitStack() as stack:
-            _patch_pipeline_phase_functions(stack, recorder)
+            _patch_pipeline_phase_functions(pipeline, stack, recorder)
             try:
                 with recorder.phase("pipeline.total"):
                     return original(*args, **kwargs)
@@ -216,7 +216,7 @@ def _install_pipeline_profile(pipeline) -> None:
     pipeline._pcc_diagnostics_profile_registered = True
 
 
-def _patch_pipeline_phase_functions(stack: ExitStack, recorder: ProfileRecorder) -> None:
+def _patch_pipeline_phase_functions(pipeline, stack: ExitStack, recorder: ProfileRecorder) -> None:
     def patch_attr(obj: object, name: str, phase: str) -> None:
         if not hasattr(obj, name):
             return
@@ -233,38 +233,12 @@ def _patch_pipeline_phase_functions(stack: ExitStack, recorder: ProfileRecorder)
         setattr(obj, name, wrapped)
         stack.callback(setattr, obj, name, fn)
 
+    # The owner supplies its phase targets. Importing those owners here
+    # would pull the Python compiler into every native package closure.
+    register = getattr(pipeline, "_register_profile_phases", None)
+    if register is not None:
+        register(patch_attr)
     try:
-        from pcc.frontends.python import py_lift
-        patch_attr(py_lift, "parse_and_lift", "parse")
-    except Exception:
-        pass
-    try:
-        from pcc.frontends.python import type_infer
-        patch_attr(type_infer, "infer_module", "type_infer")
-    except Exception:
-        pass
-    try:
-        from pcc.frontends.python.codegen import layer1
-        orig_generate = layer1.L1CodeGen.generate
-
-        @functools.wraps(orig_generate)
-        def generate_wrapped(self, *args, **kwargs):
-            with recorder.phase("codegen.layer1"):
-                return orig_generate(self, *args, **kwargs)
-
-        if not getattr(orig_generate, "_pcc_phase_wrapped", False):
-            generate_wrapped._pcc_phase_wrapped = True
-            layer1.L1CodeGen.generate = generate_wrapped
-            stack.callback(setattr, layer1.L1CodeGen, "generate", orig_generate)
-    except Exception:
-        pass
-    try:
-        from pcc.frontends.python import ir_pass_pipeline
-        patch_attr(ir_pass_pipeline, "run_python_ir_pass_pipeline", "ir_passes")
-    except Exception:
-        pass
-    try:
-        from pcc.frontends.python import pipeline as pipeline_mod
         for name, phase in (
             ("_collect_relative_module_closure", "source_closure"),
             ("_collect_multi_source_relative_closure", "source_closure"),
@@ -272,7 +246,7 @@ def _patch_pipeline_phase_functions(stack: ExitStack, recorder: ProfileRecorder)
             ("_build_runtime_archive", "runtime_archive"),
             ("_link_with_self_backend", "self_backend"),
         ):
-            patch_attr(pipeline_mod, name, phase)
+            patch_attr(pipeline, name, phase)
     except Exception:
         pass
     import subprocess

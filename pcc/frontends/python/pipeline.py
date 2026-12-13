@@ -4933,6 +4933,30 @@ def compile_python_multi(
     _profile_end(profile, "compile_python_multi_total", total_start)
 
 
+def _register_profile_phases(patch_attr) -> None:
+    """Expose lazy phase owners only during a profiled Python compile."""
+    try:
+        from pcc.frontends.python import py_lift
+        patch_attr(py_lift, "parse_and_lift", "parse")
+    except Exception:
+        pass
+    try:
+        from pcc.frontends.python import type_infer
+        patch_attr(type_infer, "infer_module", "type_infer")
+    except Exception:
+        pass
+    try:
+        from pcc.frontends.python.codegen import layer1
+        patch_attr(layer1.L1CodeGen, "generate", "codegen.layer1")
+    except Exception:
+        pass
+    try:
+        from pcc.frontends.python import ir_pass_pipeline
+        patch_attr(ir_pass_pipeline, "run_python_ir_pass_pipeline", "ir_passes")
+    except Exception:
+        pass
+
+
 # Register only this fully defined owner before from-imports capture its hooks.
 # Optional diagnostics must not make an otherwise valid owner import fail.
 try:
