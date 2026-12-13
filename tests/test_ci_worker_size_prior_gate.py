@@ -1166,6 +1166,9 @@ def test_strict_body_accepts_only_catch_class_references(indexed, shape):
     local_body = body.replace('pcc_gc_frame_enter', 'pcc_gc_frame_enter_local')
     local_body = local_body.replace('pcc_gc_frame_leave', 'pcc_gc_frame_leave_local')
     _strict_check_body(local_body, indexed, actual=shape == 'actual-source-ir')
+    mapped_body = local_body.replace('pcc_gc_frame_enter_local', 'pcc_gc_frame_enter_local_mapped')
+    mapped_body = mapped_body.replace('pcc_gc_frame_leave_local', 'pcc_gc_frame_leave_local_mapped')
+    _strict_check_body(mapped_body, indexed, actual=shape == 'actual-source-ir')
     if shape in ('rooted', 'anonymous', 'restore-current', 'actual-source-ir'):
         # Run the actual production transform on the old transport, including
         # the byte-pinned historical source IR, rather than hand-authoring an
@@ -1174,7 +1177,21 @@ def test_strict_body_accepts_only_catch_class_references(indexed, shape):
         symbol, fused, changed = _fused_catch_text(local_body, actual=shape == 'actual-source-ir')
         assert changed and '@.pcc.gc.null.slot = internal constant ptr null' in fused
         _strict_check_section(fused, symbol, indexed)
+        symbol, mapped, changed = _fused_catch_text(mapped_body, actual=shape == 'actual-source-ir')
+        assert changed
+        _strict_check_section(mapped, symbol, indexed)
     if shape == 'rooted':
+        for old, new in (
+            ('enter_local_mapped', 'enter_local'),
+            ('leave_local_mapped', 'leave_local'),
+            ('leave_local_mapped(ptr %frame.slot)', 'leave_local_mapped(ptr %empty.slot)'),
+            ('ptr @frame_map, ptr %frame.slot', 'ptr %class.live, ptr %frame.slot'),
+            ('call void (ptr, ptr) @pcc_gc_frame_enter_local_mapped', '%bad = call ptr @pcc_gc_frame_enter_local_mapped'),
+            ('ret ptr null', 'call void @py_raise(ptr %class.live)\n ret ptr null'),
+        ):
+            assert old in mapped_body
+            with pytest.raises(AssertionError):
+                _strict_check_body(mapped_body.replace(old, new, 1), indexed)
         # The #658 actual failure is a null comparison on the ROOT ADDRESS,
         # not a comparison (or other use) of the caught exception CLASS.
         # Match the exact three production operations and prove the gate still

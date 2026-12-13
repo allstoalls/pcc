@@ -155,6 +155,7 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
                                           for item in addresses.get(pointer, ()))
 
     caught = set()
+    mapped_entries, mapped_exits, other_frames = set(), set(), set()
     for result, operation, callee, pointers, bitcast, select, load, store in instructions:
         tokens = set(_TOKEN.findall(operation))
         if not (tokens & values.keys() or any(rooted(token) for token in tokens)):
@@ -181,17 +182,17 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
             valid = rooted(pointers[0]) and (pointers[1] == 'null' or pointers[1] in values)
         elif callee == 'pcc_gc_load_ptr' and len(pointers) == 2:
             valid = pointers[0] == 'null' and rooted(pointers[1]) and result in values
-        elif callee == 'pcc_gc_frame_enter_local' and len(pointers) == 2:
+        elif callee in ('pcc_gc_frame_enter_local', 'pcc_gc_frame_enter_local_mapped') and len(pointers) == 2:
             # The activation-private ABI is void(map, slots), not a class
             # consumer or a returned frame-node handle. Keep the exact void
             # call shape and the same disjoint map/local-root roles.
             valid = (result is None
-                     and re.fullmatch(r'call void(?: \(ptr, ptr\))? @"?pcc_gc_frame_enter_local"?\(.*\)', operation) is not None
+                     and re.fullmatch(r'call void(?: \(ptr, ptr\))? @"?' + callee + r'"?\(.*\)', operation) is not None
                      and pointers[0] != 'null' and pointers[0] not in values
                      and not rooted(pointers[0]) and rooted(pointers[1]))
-        elif callee == 'pcc_gc_frame_leave_local' and len(pointers) == 1:
+        elif callee in ('pcc_gc_frame_leave_local', 'pcc_gc_frame_leave_local_mapped') and len(pointers) == 1:
             valid = (result is None
-                     and re.fullmatch(r'call void(?: \(ptr\))? @"?pcc_gc_frame_leave_local"?\(.*\)', operation) is not None
+                     and re.fullmatch(r'call void(?: \(ptr\))? @"?' + callee + r'"?\(.*\)', operation) is not None
                      and rooted(pointers[0]))
         elif callee == 'pcc_gc_frame_enter' and len(pointers) == 2:
             valid = pointers[0] is not None and pointers[0] not in values and not rooted(pointers[0]) and rooted(pointers[1])
@@ -202,6 +203,18 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
             if valid:
                 caught.update(values[pointers[1]])
         assert valid, (symbol, 'non-catch NotImplementedError use', operation)
+        if callee and callee.startswith('pcc_gc_frame_'):
+            physical = slots(pointers[-1])
+            if callee == 'pcc_gc_frame_enter_local_mapped':
+                assert len(physical) == 1 and physical.isdisjoint(mapped_entries), (symbol, operation)
+                mapped_entries.update(physical)
+            elif callee == 'pcc_gc_frame_leave_local_mapped':
+                # Several exits may retire the same activation-private root.
+                assert len(physical) == 1 and physical <= mapped_entries, (symbol, operation)
+                mapped_exits.update(physical)
+            else:
+                other_frames.update(physical)
+    assert mapped_entries == mapped_exits and mapped_entries.isdisjoint(other_frames), (symbol, 'mismatched mapped catch root')
     assert caught == classes, (symbol, 'unmatched NotImplementedError class')
     # Keep the previous name-level defense for globals, calls, literals, and
     # identifiers outside the proved class-value/local-root transport above.
