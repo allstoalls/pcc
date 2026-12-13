@@ -150,9 +150,11 @@ class CompilerIntArena:
             required = self._length + 2
             if required > self._capacity:
                 self._grow(required)
-            address = int_to_ptr(self._address)
-            store_i64(address, self._length * 8, first)
-            store_i64(address, (self._length + 1) * 8, second)
+            # Growth can move storage. Derive the record base only after
+            # reserving every lane, then use constant byte displacements.
+            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+            store_i64(address, 0, first)
+            store_i64(address, 8, second)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
@@ -165,10 +167,10 @@ class CompilerIntArena:
             required = self._length + 3
             if required > self._capacity:
                 self._grow(required)
-            address = int_to_ptr(self._address)
-            store_i64(address, self._length * 8, first)
-            store_i64(address, (self._length + 1) * 8, second)
-            store_i64(address, (self._length + 2) * 8, third)
+            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+            store_i64(address, 0, first)
+            store_i64(address, 8, second)
+            store_i64(address, 16, third)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
@@ -188,11 +190,11 @@ class CompilerIntArena:
             required = self._length + 4
             if required > self._capacity:
                 self._grow(required)
-            address = int_to_ptr(self._address)
-            store_i64(address, self._length * 8, first)
-            store_i64(address, (self._length + 1) * 8, second)
-            store_i64(address, (self._length + 2) * 8, third)
-            store_i64(address, (self._length + 3) * 8, fourth)
+            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+            store_i64(address, 0, first)
+            store_i64(address, 8, second)
+            store_i64(address, 16, third)
+            store_i64(address, 24, fourth)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
@@ -270,21 +272,21 @@ class CompilerIntArena:
     def get2_unchecked(self, record_index: int) -> CompilerInt2:
         index = record_index * 2
         if self._address != 0:
-            address = int_to_ptr(self._address)
+            address = ptr_add(int_to_ptr(self._address), index * 8)
             return CompilerInt2(
-                load_i64(address, index * 8),
-                load_i64(address, (index + 1) * 8),
+                load_i64(address, 0),
+                load_i64(address, 8),
             )
         return CompilerInt2(self._values[index], self._values[index + 1])
 
     def get3_unchecked(self, record_index: int) -> CompilerInt3:
         index = record_index * 3
         if self._address != 0:
-            address = int_to_ptr(self._address)
+            address = ptr_add(int_to_ptr(self._address), index * 8)
             return CompilerInt3(
-                load_i64(address, index * 8),
-                load_i64(address, (index + 1) * 8),
-                load_i64(address, (index + 2) * 8),
+                load_i64(address, 0),
+                load_i64(address, 8),
+                load_i64(address, 16),
             )
         return CompilerInt3(
             self._values[index],
@@ -295,12 +297,12 @@ class CompilerIntArena:
     def get4_unchecked(self, record_index: int) -> CompilerInt4:
         index = record_index * 4
         if self._address != 0:
-            address = int_to_ptr(self._address)
+            address = ptr_add(int_to_ptr(self._address), index * 8)
             return CompilerInt4(
-                load_i64(address, index * 8),
-                load_i64(address, (index + 1) * 8),
-                load_i64(address, (index + 2) * 8),
-                load_i64(address, (index + 3) * 8),
+                load_i64(address, 0),
+                load_i64(address, 8),
+                load_i64(address, 16),
+                load_i64(address, 24),
             )
         return CompilerInt4(
             self._values[index],
@@ -339,10 +341,10 @@ class CompilerIntArena:
         """Overwrite three contiguous compiler-proven in-range scalars."""
 
         if self._address != 0:
-            address = int_to_ptr(self._address)
-            store_i64(address, index * 8, first)
-            store_i64(address, (index + 1) * 8, second)
-            store_i64(address, (index + 2) * 8, third)
+            address = ptr_add(int_to_ptr(self._address), index * 8)
+            store_i64(address, 0, first)
+            store_i64(address, 8, second)
+            store_i64(address, 16, third)
         else:
             self._values[index] = first
             self._values[index + 1] = second
@@ -352,9 +354,9 @@ class CompilerIntArena:
         """Overwrite two contiguous compiler-proven in-range scalars."""
 
         if self._address != 0:
-            address = int_to_ptr(self._address)
-            store_i64(address, index * 8, first)
-            store_i64(address, (index + 1) * 8, second)
+            address = ptr_add(int_to_ptr(self._address), index * 8)
+            store_i64(address, 0, first)
+            store_i64(address, 8, second)
         else:
             self._values[index] = first
             self._values[index + 1] = second

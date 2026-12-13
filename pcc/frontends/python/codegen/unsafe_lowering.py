@@ -673,6 +673,13 @@ class UnsafeIntrinsicMixin:
         return self.builder.inttoptr(address_bits, _CSTR, name=self._fresh("unsafe.dyn.addr"))
 
     def _unsafe_i64_arg(self, expr: Expr) -> ir.Value:
+        # This operand is consumed as a machine word. A tagged literal has
+        # no allocation, conversion error or object lifetime to preserve.
+        # Keep wide integers and computed operands on the checked path.
+        if type(expr) is IntLit:
+            value = expr.value
+            if type(value) is int and self._STATIC_TAGGED_INT_MIN <= value <= self._STATIC_TAGGED_INT_MAX:
+                return ir.Constant(_I64, value)
         return self._unsafe_checked_i64_value(self._emit_expr(expr), expr)
 
     def _unsafe_checked_i64_value(self, value: ir.Value, expr: Expr) -> ir.Value:

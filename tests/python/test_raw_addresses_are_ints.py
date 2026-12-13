@@ -233,6 +233,39 @@ _PROBE = """
 _PROBE_EXPECTED = "84 84\n3\n33\nFalse True\n104 121\nTrue 3\nTrue\nrc 0\n"
 
 
+def test_raw_word_literals_use_immediates_and_keep_checked_offsets(tmp_path):
+    source = tmp_path / "raw_word.py"
+    output = tmp_path / "raw_word.ll"
+    source.write_text("""from pcc.unsafe import load_i64, store_i64, ptr_add
+def fixed(base: int):
+    store_i64(base, 16, 42)
+    return load_i64(base, 16)
+
+def variable(base: int, offset: int):
+    return load_i64(base, offset)
+
+def wide(base: int):
+    return ptr_add(base, 18446744073709551616)
+""")
+    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
+                   backend="self", ir_scaffold_mode="on")
+    text = output.read_text()
+
+    def body(name):
+        return text.split("@user_raw_word_" + name + "(", 1)[1].split("\n}", 1)[0]
+
+    fixed = body("fixed")
+    assert len([line for line in fixed.splitlines()
+                if "getelementptr i8" in line and line.endswith(", i64 16")]) == 2
+    assert "store i64 42," in fixed
+    for name in ("variable", "wide"):
+        checked = body(name)
+        assert "unsafe.integer.argument" in checked
+        # Both the integer address and the offset require a conversion.
+        assert checked.count("@py_int_to_i64_lane(") >= 2
+        assert "unsafe.integer.cleanup" in checked
+
+
 def test_raw_addresses_execute_as_ints_on_the_self_backend(tmp_path: Path) -> None:
     src = tmp_path / "raw_addresses_probe.py"
     exe = tmp_path / "raw_addresses_probe"
