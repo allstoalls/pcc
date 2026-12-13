@@ -114,6 +114,11 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
     owner = os.getpid()
     budget = 512 * MIB
     tree = tmp_path / "tree.tsv"
+    # A hint can be lost or ignored. Even with a listener present every
+    # original freshness, recovery and frozen-publication case must hold.
+    listener = tmp_path / "tree.tsv.refresh"
+    listener.mkdir()
+    hints = []
     tasks = [
         {"class": "cadence", "inputs": [2 - index], "estimate_bytes": 64 * MIB,
          "report_path": str(tmp_path / ("rss" + str(index))), "depends_on": index - 1}
@@ -138,6 +143,10 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
 
     def advance(target):
         assert clock.now <= target < initial + 10.0
+        marker = listener / "pending"
+        if marker.is_dir():
+            hints.append((clock.now, list(live)))
+            marker.rmdir()
         while next_publication[0] <= target:
             clock.now = next_publication[0]
             if not frozen:
@@ -210,6 +219,7 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
     monkeypatch.setattr(pool, "_retire_resource_worker", retire)
     monkeypatch.setattr(pool, "_stop_resource_worker", stop)
     monkeypatch.setenv(policy.TREE_STATE_ENV, str(tree))
+    monkeypatch.setenv("PCC_WORKER_TREE_REFRESH", str(tree))
     if recovery:
         monkeypatch.setenv(policy.TREE_RECOVERY_ENV,
                            "pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t120.0")
@@ -224,6 +234,9 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
     except policy.WorkerMemoryError as error:
         failure = str(error)
     assert not live and not stopped
+    # The only available slot was blocked by the post-retirement barrier.
+    # No notification storm while the sample stays missing or incompatible.
+    assert hints == [(initial + 1.051269, [])]
     assert any(detail["reason"] == "active_missing" for _, detail, _ in reads)
     assert any(detail["reason"] == "before_barrier" and not active
                for _, detail, active in reads)

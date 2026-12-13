@@ -133,8 +133,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    directly when requested.
 8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and
    matching public behavior across pcc, python -m pcc and pcc1. Compare the
-   same source, workers and cache state. Track the six-worker Stage1 target of
-   300 seconds and Stage2 time and peak RSS against Stage1. GPU M2 and the
+   same source, workers and cache state. Target at most 500 seconds per stage,
+   including execution checks. Keep the shared 1,800-second integration
+   budget and compare Stage2 time and peak RSS against Stage1. GPU M2 and the
    proof checker's stage 3 depend on current pcc1.
    [Self-host](https://github.com/allstoalls/pcc/issues/200) ·
    [CLI parity](https://github.com/allstoalls/pcc/issues/199)

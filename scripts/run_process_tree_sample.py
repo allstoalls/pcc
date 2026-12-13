@@ -1264,6 +1264,46 @@ def _stage2_checkpoint_lease(args, environment):
     return (fd,)
 
 
+@contextlib.contextmanager
+def _worker_refresh_listener(state_path):
+    """One coalesced wakeup per tree, independent of the read-only RSS file."""
+    directory = Path(state_path + ".refresh")
+    try:
+        directory.mkdir(mode=0o700)
+    except OSError:
+        yield None
+        return
+    marker = directory / "pending"
+    try:
+        yield marker
+    finally:
+        for path in (marker, directory):
+            with contextlib.suppress(OSError):
+                path.rmdir()
+
+
+def _wait_for_sample(interval, marker):
+    """A waiting worker pool can shorten the sleep, never supply a sample."""
+    if marker is None:
+        time.sleep(interval)
+        return False
+    until = time.monotonic() + interval
+    while True:
+        # Consume before starting ps. A request racing that observation
+        # stays pending for a new sample with a later start timestamp.
+        if marker.is_dir():
+            try:
+                marker.rmdir()
+                return True
+            except OSError:
+                time.sleep(max(0.0, until - time.monotonic()))
+                return False
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.01, remaining))
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     global _INTERRUPT_REQUESTED
     _INTERRUPT_REQUESTED = False
@@ -1396,6 +1436,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             _persist(result_path, payload)
             raise ProcessTreeSampleError(message) from exc
     if args.max_tree_rss_bytes > 0 and not preserve_worker_budget:
+        environment.pop("PCC_WORKER_TREE_REFRESH", None)
         environment["PCC_WORKER_TREE_STATE_PATH"] = worker_state_path
         environment["PCC_WORKER_TREE_BUDGET_BYTES"] = str(args.max_tree_rss_bytes)
         # Bind recovery to this guard's actual retry policy and ORIGINAL
@@ -1484,6 +1525,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise ProcessTreeSampleError(
                 "performance lock rejected before target launch: " + str(exc)
             ) from exc
+        refresh_marker = None
+        if args.max_tree_rss_bytes > 0 and not preserve_worker_budget:
+            refresh_marker = launch_context.enter_context(_worker_refresh_listener(worker_state_path))
+            if refresh_marker is not None:
+                environment["PCC_WORKER_TREE_REFRESH"] = worker_state_path
+                payload["environment"] = _recorded_environment(environment)
+                payload["worker_refresh_count"] = 0
         with contextlib.ExitStack() as output_context:
             opened_artifacts = {}
             try:
@@ -1723,7 +1771,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
                         # therefore subsequent cap/timeout enforcement.
                         if process_rss_history is not None:
                             process_rss_history.record(sampled_at, sample, tree, history_identities)
-                    time.sleep(args.interval)
+                    if _wait_for_sample(args.interval, refresh_marker):
+                        payload["worker_refresh_count"] += 1
             except KeyboardInterrupt:
                 terminate_with_evidence()
                 interrupted = True

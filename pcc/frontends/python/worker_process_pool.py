@@ -188,6 +188,15 @@ def _stop_resource_workers(active):
         raise first_error
 
 
+def _request_tree_refresh(tree_path):
+    # mkdir coalesces requests from sibling pools. Only the guard consumes
+    # this hint. The next read still has to prove every active PID and RSS.
+    try:
+        os.mkdir(tree_path + ".refresh/pending")
+    except OSError:
+        pass  # Already pending or unavailable: periodic sampling continues.
+
+
 def _resource_event(path, event, index, pid, reservation, available, peak):
     if path:
         with open(path, "a", encoding="utf-8") as stream:
@@ -346,6 +355,8 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
     # The inventory owns these until verified completion or a bounded retry.
     argv, vector = [], []
     tree_path = str(os.environ.get(TREE_STATE_ENV, "") or "")
+    can_refresh = bool(tree_path) and os.environ.get("PCC_WORKER_TREE_REFRESH", "") == tree_path
+    requested_after = -1.0
     recovery_allowance = STATE_MAX_AGE_SECONDS
     guard_deadline = -1.0
     configured_recovery = False
@@ -537,12 +548,17 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                     # Poll/reap and valid peak collection continue above.
                     if configured_recovery:
                         available = 0
+                    if (can_refresh and pending and len(active) < width
+                            and requested_after != fresh_after):
+                        _request_tree_refresh(tree_path)
+                        requested_after = fresh_after
                     time.sleep(0.01)
                     continue
             # Processing/launch time before the first rejected observation
             # is not a continuous state outage. Reader freshness is separate.
             unavailable_since = -1.0
             outage_expiry = -1.0
+            requested_after = -1.0
             outside = 0 if state is None else state[0]
             available = available_worker_bytes(tree_budget, owner_rss, outside)
             if state is not None:

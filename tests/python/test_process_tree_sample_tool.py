@@ -374,6 +374,37 @@ def test_process_rss_history_gap_preserves_existing_failure_status(
     assert "process RSS history " + history["status"] in capsys.readouterr().err
 
 
+def test_guard_refresh_coalesces_requests_without_changing_periodic_sampling(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pcc.frontends.python import worker_process_pool as pool
+
+    tool = _load_tool_module()
+    state = str(tmp_path / "state")
+    clock = SimpleNamespace(now=100.0)
+    clock.monotonic = lambda: clock.now
+    clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+    monkeypatch.setattr(tool, "time", clock)
+    with tool._worker_refresh_listener(state) as marker:
+        assert marker is not None
+        pool._request_tree_refresh(state)
+        pool._request_tree_refresh(state)
+        assert tool._wait_for_sample(0.25, marker)
+        assert clock.now < 100.05
+        before = clock.now
+        assert not tool._wait_for_sample(0.25, marker)
+        assert clock.now == pytest.approx(before + 0.25)
+        pool._request_tree_refresh(state)
+    assert not marker.parent.exists()
+    pool._request_tree_refresh(state)
+    assert not marker.parent.exists()
+    # An occupied path is never adopted or removed.
+    marker.parent.mkdir()
+    marker.mkdir()
+    with tool._worker_refresh_listener(state) as unavailable:
+        assert unavailable is None
+    assert marker.is_dir()
+
+
 def test_nested_session_cleanup_excludes_reused_pids_and_unrelated_sessions(monkeypatch):
     tool = _load_tool_module()
     identity = tool._ProcessIdentity
