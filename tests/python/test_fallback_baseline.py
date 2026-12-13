@@ -266,6 +266,7 @@ def test_self_backend_data_plane_uses_closed_world_probe_policy():
     modules = (
         "pcc.backend.self_backend_kernel",
         "pcc.backend.self_backend_precise_stackmaps",
+        "pcc.backend.self_backend_stackmap_encoding",
         "pcc.backend.arm64_asm_driver",
         "pcc.backend.arm64_encode",
         "pcc.backend.native_object",
@@ -335,6 +336,7 @@ def focused_counts(request, focused_batch):
     "pcc.backend.self_backend_emit",
     "pcc.backend.self_backend_kernel",
     "pcc.backend.self_backend_precise_stackmaps",
+    "pcc.backend.self_backend_stackmap_encoding",
     "pcc.backend.self_backend_stackprep",
     "pcc.backend.self_backend_target_passes",
     "pcc.backend.self_backend_verify",
@@ -347,6 +349,7 @@ def test_self_backend_native_data_plane_closed_world_fallback_zero(focused_count
 @_focus(
     "pcc.backend.arm64_asm_driver",
     "pcc.backend.arm64_encode",
+    "pcc.backend.coff_x86_64_layout",
     "pcc.backend.native_object",
     "pcc.backend.macho_spec",
     emit_ir=True,
@@ -1267,6 +1270,14 @@ def test_on_mode_assignment_statement_contextual_fallback_zero(focused_counts):
     reflection helpers and reintroduce ``py_cpy_*`` into the strict closure.
     """
     assert set(focused_counts.values()) == {0}, focused_counts
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_coff_layout_standalone_fallbacks_are_zero(mode):
+    # Keep the stricter independent probe in addition to the linker closure.
+    name = "pcc.backend.coff_x86_64_layout"
+    src = _REPO_ROOT / "pcc/backend/coff_x86_64_layout.py"
+    assert _standalone_module_counts(str(src), name, mode) == (0, 0, 0)
 
 
 def test_marshal_raw_per_module_fallbacks_are_zero():

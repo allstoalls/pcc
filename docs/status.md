@@ -34,11 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-On local macOS arm64 at `a2cd06cec`, cold Stage1 and Stage2 produced identical
-images in 941 s and 1,175 s including execution checks (6 and 10 workers,
-4.03 and 8.13 GiB peak tree RSS). Stage3 was deferred. About 624 s remained.
-Stage2 workers took 836 s and linking took 194 s. Reduce emitted work and
-measure native backend finalization on matching inputs. Check the native
+On local macOS arm64 at `40fe169b4`, cold Stage1 and Stage2 produced identical
+images in 909 s and 1,116 s including execution checks (6 and 10 workers,
+3.94 and 9.05 GiB peak tree RSS). All 783 modules compiled without action
+cache hits. Stage2 captured 25,083,699 records with zero fallbacks. Stage3
+was deferred with 684 s left. Stage2 workers took 801 s and linking took
+173 s. Reduce backend passes and peak memory during the merge. The local
+[packed-link test](../tests/python/test_native_object_fastpath.py) still hits the 1 GiB guard in `arm64_encode`. Check the native
 [traceback provider](../tests/python/test_traceback_current_provider.py)
 and both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 again on the candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
