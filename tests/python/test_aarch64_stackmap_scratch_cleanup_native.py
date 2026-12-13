@@ -57,8 +57,8 @@ def _copied_source(expected_payload, expected_relocations):
     prefix, body = arena.split("class CompilerIntArena:", 1)
     # Keep imports and intrinsic provenance unchanged. Only calls inside the
     # real class go through observers, avoiding rebinding imported intrinsic
-    # names that the compiler may resolve statically. Wrappers have c_ptr
-    # parameters/returns: raw pointers never cross a managed-object argument.
+    # names that the compiler may resolve statically. Normal Python modules
+    # use integer addresses for malloc, realloc, and free.
     instrumented = body
     for name in ("malloc", "realloc", "free"):
         instrumented = instrumented.replace(name + "(", "_observed_" + name + "(")
@@ -170,9 +170,9 @@ def _recover_private_allocations() -> bool:
     _outstanding.clear()
     return True
 
-def _observed_malloc(size: int) -> c_ptr:
+def _observed_malloc(size: int) -> int:
     global _allocations
-    pointer: c_ptr = _real_malloc(size)
+    pointer: int = _real_malloc(size)
     if _track:
         try:
             address = ptr_to_int(pointer)
@@ -184,7 +184,7 @@ def _observed_malloc(size: int) -> c_ptr:
             _invalidate_observer()
     return pointer
 
-def _observed_realloc(pointer: c_ptr, size: int) -> c_ptr:
+def _observed_realloc(pointer: int, size: int) -> int:
     global _allocations, _releases, _reallocations, _inject_observer_failure
     global _observer_failure_triggered
     old_address = 0
@@ -193,7 +193,7 @@ def _observed_realloc(pointer: c_ptr, size: int) -> c_ptr:
             old_address = ptr_to_int(pointer)
         except BaseException:
             _invalidate_observer()
-    result: c_ptr = _real_realloc(pointer, size)
+    result: int = _real_realloc(pointer, size)
     if _track:
         try:
             address = ptr_to_int(result)
@@ -213,7 +213,7 @@ def _observed_realloc(pointer: c_ptr, size: int) -> c_ptr:
             _invalidate_observer()
     return result
 
-def _observed_free(pointer: c_ptr) -> None:
+def _observed_free(pointer: int) -> None:
     global _releases, _external_frees, _fail_one_free, _cleanup_faults
     inject_failure = False
     if _track:

@@ -635,9 +635,9 @@ def _read_invalidate_observer() -> None:
     _read_observer_invalid = True
     _read_track = False
 
-def _read_observed_malloc(size: int) -> c_ptr:
+def _read_observed_malloc(size: int) -> int:
     global _read_address, _read_allocations
-    pointer: c_ptr = _read_real_malloc(size)
+    pointer: int = _read_real_malloc(size)
     if _read_track:
         try:
             address = ptr_to_int(pointer)
@@ -652,14 +652,14 @@ def _read_observed_malloc(size: int) -> c_ptr:
             _read_invalidate_observer()
     return pointer
 
-def _read_observed_realloc(pointer: c_ptr, size: int) -> c_ptr:
+def _read_observed_realloc(pointer: int, size: int) -> int:
     # Constructor capacity equals the requested count, so growth is forbidden
     # for this witness. Invalidate BEFORE realloc can make any address stale.
     if _read_track:
         _read_invalidate_observer()
     return _read_real_realloc(pointer, size)
 
-def _read_observed_free(pointer: c_ptr) -> None:
+def _read_observed_free(pointer: int) -> None:
     global _read_address, _read_releases
     if _read_track:
         try:
