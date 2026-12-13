@@ -2321,8 +2321,11 @@ def _maybe_fold_str_to_float(s: str):
     if lowered in ("-inf", "-infinity"):
         return -1e309
     if lowered in ("nan", "+nan", "-nan"):
+        # Invalid arithmetic can produce a negative NaN on x86.
+        # Only the spelling of the literal supplies its sign.
         inf = 1e309
-        return inf - inf
+        nan = abs(inf - inf)
+        return -nan if lowered == "-nan" else nan
     return _parse_simple_decimal_float(stripped)
 
 

@@ -366,6 +366,14 @@ def test_windows_sample_reuses_existing_rss_and_image_handles(monkeypatch):
     assert events.index(("memory",110))<events.index(("cpu",110,71))<events.index(("close",110))
     assert events.count(("close",110))==events.count(("close",111))==1
 
+    # The missing PID and failed working-set read invalidate the entire
+    # scheduler snapshot, without changing the watchdog's own samples.
+    job.ntdll = SimpleNamespace()
+    monkeypatch.setattr(watchdog, "_windows_parent_pid", lambda *args: 9)
+    tree = {}
+    assert job.sample(worker_tree=tree) == baseline
+    assert not tree
+
 
 @pytest.mark.parametrize("observe,native,outcome", [
     (True, False, "complete"), (False, False, "complete"),
@@ -440,3 +448,92 @@ def test_real_windows_own_cpu_observation(tmp_path):
             else:
                 assert user is None and kernel is None
     assert any(len(values) >= 2 and values[-1] > values[0] for values in measured.values()), measured
+
+
+@pytest.mark.parametrize("fault", [None, "foreign", "query", "short", "pid"])
+def test_windows_worker_parent_uses_the_measured_job_handle(fault):
+    import ctypes
+
+    def membership(handle, job, value):
+        assert (handle, job) == (68, 71)
+        value._obj.value = fault != "foreign"
+        return True
+
+    def query(handle, kind, buffer, size, used):
+        assert fault != "foreign"
+        assert (handle, kind, size) == (68, 0, 6 * ctypes.sizeof(ctypes.c_void_p))
+        fields = (ctypes.c_size_t * 6).from_buffer(buffer._obj)
+        fields[4] = 13 if fault == "pid" else 12
+        fields[5] = 11
+        used._obj.value = size - int(fault == "short")
+        return -1 if fault == "query" else 0
+
+    actual = watchdog._windows_parent_pid(
+        SimpleNamespace(IsProcessInJob=membership), SimpleNamespace(NtQueryInformationProcess=query),
+        68, 71, 12,
+    )
+    assert actual == (None if fault else 11)
+
+
+def test_windows_worker_tree_round_trip_and_held_reader(tmp_path, monkeypatch):
+    from pcc.frontends.python import worker_resource_plan as policy
+
+    path = tmp_path / "stage2.worker-rss.tsv"
+    tree = {11: (10, 300), 12: (11, 200), 13: (12, 50), 14: (11, 75)}
+    monkeypatch.setattr(policy, "time", SimpleNamespace(monotonic=lambda: 100.5))
+    watchdog._publish_worker_tree(path, 100, 1000, 11, tree)
+    assert policy.read_tree_state(str(path), 1000, 11, [12], include_owner=True) == (
+        75, {11: 300, 12: 250},
+    )
+    assert policy.read_tree_state(str(path), 1000, 11, [13], include_owner=True) is None
+    before = path.read_bytes()
+    watchdog._publish_worker_tree(path, 100.1, 1000, 11, {12: (11, 10)})
+    watchdog._publish_worker_tree(path, 100.2, 1000, 11, {11: (10, 0)})
+    assert path.read_bytes() == before
+
+    def blocked(*args):
+        exc = PermissionError("in use")
+        exc.winerror = 32
+        raise exc
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(watchdog.os, "replace", blocked)
+        watchdog._publish_worker_tree(path, 100.3, 1000, 11, tree)
+    assert path.read_bytes() == before and not path.with_suffix(".tmp").exists()
+    assert policy.read_tree_state(str(path), 1000, 11, [12], not_before=100.3) is None
+    watchdog._publish_worker_tree(path, 100.4, 1000, 11, tree)
+    assert policy.read_tree_state(str(path), 1000, 11, [12], not_before=100.3)
+
+
+@pytest.mark.pcc_gate(probe=lambda: sys.platform == "win32")
+def test_real_windows_job_publishes_the_child_parent_and_working_set(tmp_path):
+    # Exercise the same suspended launch, Job membership and PID query as
+    # the bootstrap guard without treating a host test as a native compiler.
+    import time
+    from pcc.frontends.python import worker_resource_plan as policy
+
+    budget = 256 * 1024**2
+    job = watchdog.WindowsJob(budget)
+    process = None
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import time\ntime.sleep(10)"], creationflags=0x204,
+        )
+        job.attach(process)
+        path = tmp_path / "state.tsv"
+        for _ in range(20):
+            tree = {}
+            now = time.monotonic()
+            job.sample(worker_tree=tree)
+            if process.pid in tree and tree[process.pid][1] > 0:
+                break
+            time.sleep(0.1)
+        assert tree[process.pid][0] == os.getpid()
+        watchdog._publish_worker_tree(path, now, budget, process.pid, tree)
+        state = policy.read_tree_state(str(path), budget, process.pid, [], include_owner=True)
+        assert state[1][process.pid] > 0
+    finally:
+        job.kill()
+        job.close()
+        if process is not None:
+            process.wait(timeout=10)

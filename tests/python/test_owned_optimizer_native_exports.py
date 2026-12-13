@@ -208,6 +208,31 @@ def test_standalone_owned_dispatch_binds_native_providers(tmp_path):
     assert none_arg[1] + " = load ptr, ptr @py_None" in text
 
 
+def _assert_import_error_cleanup(top, call, next_call, root_count):
+    # Trace actual successors. The traceback and import-error blocks can
+    # appear after the success continuation in the serialized module.
+    blocks = dict(re.findall(r"(?ms)^([\w.]+):\n(.*?)(?=^[\w.]+:|^}|\Z)", top))
+    guard = top[call.end():next_call.start()].split("\n\n", 1)[0]
+    check = re.search(
+        r"(%[\w.]+) = call i64 \(\) @py_err_occurred\(\)\n"
+        r"\s*(%[\w.]+) = icmp ne i64 \1, 0\n"
+        r"\s*br i1 \2, label %([\w.]+), label %([\w.]+)", guard,
+    )
+    assert check and next_call[0] in blocks[check[4]]
+    target = check[3]
+    for prefix in ("err.frame.", "import.from.error."):
+        if target.startswith(prefix):
+            branch = re.search(r"br label %([\w.]+)\s*$", blocks[target])
+            assert branch
+            target = branch[1]
+    assert target.startswith("call.slot.cleanup.")
+    cleanup = blocks[target]
+    helper = "one_root" if root_count == 1 else "two_roots"
+    assert f"@py_cleanup_{helper}_preserving_exception(" in cleanup
+    assert cleanup.count("@pcc_gc_frame_leave_lifo_local(") == root_count
+    assert cleanup.rstrip().endswith("br label %err.exit")
+
+
 def test_strict_standalone_jump_thread_keeps_real_owner_import(tmp_path):
     from pcc.backend.self_backend_parse import parse_self_backend_module
     from pcc.backend.self_backend_verify import verify_parsed_module
@@ -236,9 +261,8 @@ def test_strict_standalone_jump_thread_keeps_real_owner_import(tmp_path):
     member = re.search(r"\bcall ptr[^\n]*@py_obj_getattr\([^\n]*@\.pyattr\.jump_thread_text,", top)
     publish = re.search(r"\bcall i64[^\n]*@py_module_attr_set\([^\n]*@\.pyattr\.jump_thread_text,", top)
     assert call and member and publish and imported.end() < call.start() < member.start() < publish.start()
-    for begin, end in ((call.end(), member.start()), (member.end(), publish.start())):
-        guarded = top[begin:end]
-        assert "@py_err_occurred()" in guarded and "br i1" in guarded and "label %call.slot.cleanup." in guarded
+    _assert_import_error_cleanup(top, call, member, 1)
+    _assert_import_error_cleanup(top, member, publish, 2)
 
     dispatch = re.search(rf"(?ms)^define [^\n]*@user_{owner_prefix}_run_owned_passes\(.*?^\}}", text)[0]
     assert re.search(rf"\bcall ptr[^\n]*@{JUMP_THREAD_SYMBOL}\(ptr %[^,\s)]+\)", dispatch)

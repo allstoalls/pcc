@@ -31,8 +31,15 @@ passed the installed Stage1 checks and the [300 MiB per-file limit](https://gith
 The [validation at `86f2d2332`](https://github.com/allstoalls/pcc/actions/runs/49055865003)
 built Stage1 on all four platforms. Stage2 exhausted the 1,800 s integration
 budget on Linux x86_64, Linux arm64 and Windows. On macOS the next worker
-after `class_gen` needed a 2.60 GB reservation with 2.34 GB available. Measure
-that worker under the CI memory cap. Stage3 remains unqualified in CI.
+after `class_gen` requested 2.60 GB with 2.34 GB available. Keep the same
+shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
+
+Recheck [guarded admission](../tests/python/test_worker_current_rss.py) on
+macOS and [Windows Job monitoring](../scripts/platform_process_watchdog.py)
+on the same build. A local replay with a 2.45 GB ceiling emitted identical
+object bytes. Verify actual worker overlap on Windows and the signed NaN,
+decorator state and optimizer import checks on Linux. Stage3 remains
+unqualified in CI.
 
 Rerun Windows collection and the [two-root ownership test](../tests/python/test_slot_call_exception_cleanup.py)
 after the checkpoint import, directory address and indexed traceback fixes.
@@ -42,8 +49,8 @@ qualification. Require package, bootstrap, frontend and both pytest
 selections at one release SHA.
 
 On macOS arm64 the [directory address fix](../tests/python/test_raw_addresses_are_ints.py)
-and [stack-map reuse](../tests/python/test_aarch64_physical_frame.py) passed
-local self-backend bootstrap with a 16 GiB tree ceiling. All three images
+and [stack-map reuse](../tests/python/test_aarch64_physical_frame.py) at
+`6153720c4` passed local self-backend bootstrap with a 16 GiB tree ceiling. All three images
 matched byte for byte. Stage2 took 1,532 s versus 1,297 s for Stage1
 with their default worker settings. Keep the speed target open. The rebuilt
 Stage1 compiled and ran the isolated GUI and Gateway probes after the

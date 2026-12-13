@@ -141,7 +141,7 @@ def test_non_tool_names_are_not_mistaken_for_forbidden_owners(name):
     assert not watchdog.is_forbidden_native_owner(name)
 
 
-def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
+def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True, publish=False):
     events = []
     clock = [0.0]
     process = SimpleNamespace(pid=101, returncode=None, polls=0)
@@ -177,7 +177,9 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
             before_resume()
             events.append(("resume",))
 
-        def sample(self):
+        def sample(self, *, worker_tree=None):
+            if worker_tree is not None:
+                worker_tree[process.pid] = (99, 4096)
             return [(process.pid, 4096, image)]
 
         def kill(self):
@@ -193,6 +195,7 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
         SimpleNamespace(
             name="nt" if windows else "posix",
             path=os.path,
+            replace=os.replace,
             kill=kill,
             killpg=kill,
         ),
@@ -205,11 +208,16 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
             sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
         ),
     )
+    def launch(*args, **kwargs):
+        if publish:
+            assert kwargs["env"]["PCC_WORKER_TREE_STATE_PATH"] == str(tmp_path / "model.worker-rss.tsv")
+        return process
+
     monkeypatch.setattr(
         watchdog,
         "subprocess",
         SimpleNamespace(
-            Popen=lambda *args, **kwargs: process,
+            Popen=launch,
             STDOUT=subprocess.STDOUT,
             CalledProcessError=subprocess.CalledProcessError,
         ),
@@ -224,11 +232,12 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
         result = watchdog.run(
             ["pcc1", "input.cpp"],
             cwd=tmp_path,
-            env={},
+            env={"PCC_WORKER_TREE_BUDGET_BYTES": "8192"} if publish else {},
             log_path=log,
             timeout=10,
             rss_limit=8192,
             native=native,
+            publish_worker_tree=publish,
         )
     except RuntimeError as exc:
         error = exc
@@ -237,6 +246,15 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True):
         for line in log.with_suffix(".resources.jsonl").read_text().splitlines()
     ]
     return SimpleNamespace(error=error, result=result, events=events, rows=rows)
+
+
+def test_native_windows_guard_publishes_the_sample_it_enforces(tmp_path, monkeypatch):
+    result = _model_run(tmp_path, monkeypatch, windows=True, image="pcc1.exe", publish=True)
+    assert result.error is None
+    header, timestamp, cap, process = (tmp_path / "model.worker-rss.tsv").read_text().splitlines()
+    assert header == "pcc.worker-tree-rss.v1" and float(timestamp) == 0.2
+    assert cap == "8192" and process == "101\t99\t4096"
+    assert result.result["peak_tree_rss"] == 4096
 
 
 @pytest.mark.parametrize(

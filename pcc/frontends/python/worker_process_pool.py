@@ -699,8 +699,13 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                             size = int(stream.tell())
                         tasks[item]["inputs"] = [size]
                         cost = tasks[item].get("input_cost", [])
-                        if cost:
-                            tasks[item]["estimate_bytes"] = cost[0] + size * cost[1] // 1000000
+                        # input-cost-v1 already charges the full forecast in
+                        # task_startup_prior_bytes. Copying it into the hard
+                        # minimum blocks even a guarded exclusive calibration.
+                        if cost and tasks[item].get("startup_prior_model", "") != "input-cost-v1":
+                            tasks[item]["estimate_bytes"] = max(
+                                tasks[item]["estimate_bytes"], cost[0] + size * cost[1] // 1000000,
+                            )
                         from pcc.frontends.python.pipeline_stage1_checkpoint import file_sha256
                         tasks[item]["source_identity"] = file_sha256(input_path)
                         tasks[item]["input_ready"] = True

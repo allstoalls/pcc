@@ -64,7 +64,7 @@ def _bits_to_float64(bits) -> float:
         inf = 1e309
         if mantissa == 0:
             return -inf if sign else inf
-        nan = inf - inf
+        nan = abs(inf - inf)
         return -nan if sign else nan
     if biased_exp == 0:
         if mantissa == 0:
@@ -163,7 +163,7 @@ def _narrow_bits_to_float64(
     if exponent == maximum_exponent:
         if fraction == 0:
             return -inf if sign else inf
-        nan = inf - inf
+        nan = abs(inf - inf)
         return -nan if sign else nan
     if exponent == 0:
         if fraction == 0:

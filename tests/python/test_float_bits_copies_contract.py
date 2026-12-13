@@ -79,3 +79,25 @@ def test_nan_round_trips_through_both_copies():
     bits = struct.unpack("<Q", struct.pack("<d", math.nan))[0]
     assert math.isnan(compiler_copy._bits_to_float64(bits))
     assert math.isnan(provider_copy._bits_to_float64(bits))
+
+
+@pytest.mark.parametrize("width", [16, 32, 64])
+@pytest.mark.parametrize("negative", [False, True])
+def test_quiet_nan_round_trip_keeps_the_encoded_sign(width, negative):
+    quiet = {16: 0x7E00, 32: 0x7FC00000, 64: 0x7FF8000000000000}[width]
+    bits = quiet | (int(negative) << (width - 1))
+    for module in (compiler_copy, provider_copy):
+        value = getattr(module, f"_bits_to_float{width}")(bits)
+        assert math.isnan(value)
+        assert math.copysign(1.0, value) == (-1.0 if negative else 1.0)
+        assert getattr(module, f"_float{width}_to_bits")(value) == bits
+
+
+@pytest.mark.parametrize("text", ["nan", " +NaN ", "-NAN"])
+def test_folded_nan_sign_matches_python(text):
+    from pcc.frontends.python.codegen import call_expression_lowering, layer1_support
+
+    for module in (call_expression_lowering, layer1_support):
+        folded = module._maybe_fold_str_to_float(text)
+        assert math.isnan(folded)
+        assert struct.pack(">f", folded) == struct.pack(">f", float(text))

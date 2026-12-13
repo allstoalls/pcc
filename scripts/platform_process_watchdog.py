@@ -140,6 +140,53 @@ def _publish_windows_root_guard(path, process, limit, deadline):
     os.replace(temporary, path)
 
 
+class _ProcessBasicInformation(ctypes.Structure):
+    # PROCESS_BASIC_INFORMATION from winternl.h. Use the PID and parent
+    # from the same process handle whose working set we just measured.
+    _fields_ = [
+        ("exit_status", ctypes.c_int32), ("peb", ctypes.c_void_p),
+        ("affinity", ctypes.c_size_t), ("priority", ctypes.c_int32),
+        ("pid", ctypes.c_size_t), ("parent", ctypes.c_size_t),
+    ]
+
+
+def _windows_parent_pid(kernel, ntdll, handle, job, pid):
+    from ctypes import wintypes as w
+
+    member = w.BOOL()
+    if not kernel.IsProcessInJob(handle, job, ctypes.byref(member)) or not member.value:
+        return None
+    info = _ProcessBasicInformation()
+    size = ctypes.sizeof(info)
+    used = ctypes.c_uint32()
+    status = ntdll.NtQueryInformationProcess(
+        handle, 0, ctypes.byref(info), size, ctypes.byref(used),
+    )
+    if status != 0 or used.value != size or info.pid != pid:
+        return None
+    return info.parent
+
+
+def _publish_worker_tree(path, sampled_at, budget, root, tree):
+    # A disappearing process can invalidate a sample. Let the existing
+    # freshness barrier wait for a complete snapshot, never publish a subset.
+    if root not in tree or any(rss <= 0 for parent, rss in tree.values()):
+        return
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(f"pcc.worker-tree-rss.v1\n{sampled_at}\n{budget}\n")
+        for pid, (parent, rss) in tree.items():
+            stream.write(f"{pid}\t{parent}\t{rss}\n")
+    try:
+        os.replace(temporary, path)
+    except PermissionError as exc:
+        # A reader may hold the previous file without FILE_SHARE_DELETE.
+        # Retry on the next tick without stalling the enclosing watchdog.
+        if getattr(exc, "winerror", None) not in (5, 32):
+            raise
+        temporary.unlink()
+
+
 class WindowsJob:
     def __init__(self, limit):
         from ctypes import wintypes as w
@@ -170,6 +217,10 @@ class WindowsJob:
         self.kernel.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
         self.kernel.GetProcessTimes.restype = w.BOOL
         self.ntdll.NtResumeProcess.argtypes = [w.HANDLE]
+        self.ntdll.NtQueryInformationProcess.argtypes = [
+            w.HANDLE, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
+        ]
+        self.ntdll.NtQueryInformationProcess.restype = ctypes.c_int32
         self.psapi = ctypes.WinDLL("psapi", use_last_error=True)
         self.psapi.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
         self.kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
@@ -196,7 +247,7 @@ class WindowsJob:
             self.kill()
             raise RuntimeError("NtResumeProcess failed")
 
-    def sample(self, *, cpu_observations=None):
+    def sample(self, *, cpu_observations=None, worker_tree=None):
         from ctypes import wintypes as w
         capacity = 4096
         buffer = ctypes.create_string_buffer(8 + capacity * ctypes.sizeof(ctypes.c_size_t))
@@ -224,10 +275,16 @@ class WindowsJob:
                 length = w.DWORD(len(name))
                 self.kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(length))
                 rows.append((pid, memory.working_set, name.value))
+                if worker_tree is not None:
+                    parent = _windows_parent_pid(self.kernel, self.ntdll, handle, self.handle, pid)
+                    if parent is not None:
+                        worker_tree[pid] = (parent, memory.working_set)
                 if cpu_observations is not None:
                     cpu_observations.append((pid, *_windows_job_own_cpu_times(self.kernel, handle, self.handle)))
             finally:
                 self.kernel.CloseHandle(handle)
+        if worker_tree is not None and len(worker_tree) != count:
+            worker_tree.clear()
         return rows
 
     def kill(self):
@@ -384,7 +441,7 @@ def linux_sample(root, known, *, cpu_observations=None):
 
 
 def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel=None,
-        observe_stage1=False, observe_stage2_launch=None):
+        observe_stage1=False, observe_stage2_launch=None, publish_worker_tree=False):
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -394,8 +451,16 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
     # Never inherit evidence for a different guard or a POSIX invocation.
     child_env.pop(WINDOWS_GUARD_ENV, None)
     guard_path = log_path.with_suffix(".windows-job.json")
+    worker_state = None
     if os.name == "nt":
         child_env[WINDOWS_GUARD_ENV] = str(guard_path.absolute())
+        if publish_worker_tree:
+            if not native or child_env.get("PCC_WORKER_TREE_BUDGET_BYTES") != str(rss_limit):
+                raise ValueError("native worker tree must match the enclosing Windows Job budget")
+            worker_state = log_path.with_suffix(".worker-rss.tsv").absolute()
+            if worker_state.exists():
+                raise ValueError("refusing to reuse a worker tree snapshot")
+            child_env["PCC_WORKER_TREE_STATE_PATH"] = str(worker_state)
     launch_command, child_env = _direct_host_launch(command, child_env, native=native)
     observation = _stage1_observation(child_env, sys.platform) if observe_stage1 and not native else None
     observation_written = False
@@ -425,7 +490,11 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
                 if cancel is not None and cancel.is_set():
                     raise RuntimeError("qualification cancelled after a peer failure")
                 cpu_rows = [] if observation is not None and observation["cpu_status"] == "sampled" else None
-                if cpu_rows is None:
+                if worker_state is not None:
+                    sampled_at = time.monotonic()
+                    tree = {}
+                    rows = job.sample(worker_tree=tree)
+                elif cpu_rows is None:
                     rows = job.sample() if job else _tree_sample(process.pid, known)
                 elif job:
                     rows = job.sample(cpu_observations=cpu_rows)
@@ -449,6 +518,8 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
                     raise RuntimeError("process-tree RSS cap exceeded")
                 if time.monotonic() - started > timeout:
                     raise TimeoutError("stage deadline exceeded")
+                if worker_state is not None:
+                    _publish_worker_tree(worker_state, sampled_at, rss_limit, process.pid, tree)
                 time.sleep(0.2)
             if process.returncode:
                 raise subprocess.CalledProcessError(process.returncode, command)

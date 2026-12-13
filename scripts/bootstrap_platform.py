@@ -601,7 +601,9 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                         except Exception:
                             pass
                     output.unlink(missing_ok=True)
-                    stage2_observation = {}
+                    stage_options = {}
+                    if stage > 1 and os.name == "nt":
+                        stage_options["publish_worker_tree"] = True
                     if (stage2_worker_cpu_pc in ("1", "backend") and stage == 2 and str(gc_backend) == "0"
                             and target == "x86_64-unknown-linux-gnu" and shared is not None):
                         try:
@@ -615,13 +617,13 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                                 sample_env, observe = ci_stage2_worker_cpu_asm.prepare(
                                     command, source, runtime, out_dir / f"stage{stage}.log")
                             stage_env.update(sample_env)
-                            stage2_observation["observe_stage2_launch"] = observe
+                            stage_options["observe_stage2_launch"] = observe
                         except Exception as exc:
                             # Do not change the ordinary stage's route or result.
                             _record_stage2_prepare_refusal(out_dir,source,command,exc)
                     record = guarded(command, cwd=ROOT, env=stage_env, log_path=out_dir / f"stage{stage}.log",
                                  timeout=stage1_timeout if stage == 1 and stage1_timeout is not None else timeout,
-                                 rss_limit=rss_limit, native=stage > 1, observe_stage1=stage == 1, **stage2_observation)
+                                 rss_limit=rss_limit, native=stage > 1, observe_stage1=stage == 1, **stage_options)
                     if profile_directory is not None:
                         # A killed worker may have claimed the sole attempt but
                         # left no terminal stats. Never call this baseline data.

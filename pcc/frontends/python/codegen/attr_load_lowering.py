@@ -46,7 +46,7 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 _MATH_INF = 1e308 * 10.0
-_MATH_NAN = (1e308 * 10.0) * 0.0
+_MATH_NAN = abs((1e308 * 10.0) * 0.0)
 
 
 def _same_type_kind(a: Type, b: Type) -> bool:

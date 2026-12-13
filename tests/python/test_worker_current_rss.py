@@ -82,7 +82,7 @@ def test_missing_worker_stays_outside_and_cannot_authorize_continuation(tmp_path
 def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
                    worker_peak, worker_current, outside=32 * MIB, peer=False,
                    with_state=True, guard_deadline=None, missing_until=None,
-                   finish_after=None):
+                   finish_after=None, first_task=None):
     """Run the real policy/report parsers; replace only time and processes."""
     owner_pid = os.getpid()
     tree = tmp_path / "tree"
@@ -91,6 +91,8 @@ def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
     tasks = [{"class": "current-rss-first", "inputs": [2], "estimate_bytes": 0,
               "report_path": str(tmp_path / "rss0"), "restartable": True,
               "calibrate_before_peers": True}]
+    if first_task is not None:
+        tasks[0] = first_task
     if peer:
         tasks.append({"class": "current-rss-peer", "inputs": [1],
                       "estimate_bytes": 64 * MIB, "report_path": str(tmp_path / "rss1"),
@@ -184,6 +186,40 @@ def _run_mock_pool(tmp_path, monkeypatch, *, budget, owner_peak, owner_current,
     events = [line.split("\t") for line in trace.read_text().splitlines()] if trace.exists() else []
     assert not live
     return failure, observations, events, stopped, reaped, tasks
+
+
+@pytest.mark.parametrize("guarded,minimum,allowed", [
+    (True, 0, True), (False, 0, False), (True, 2_340_159_489, False),
+])
+def test_deferred_pco_uses_live_calibration_only_for_a_soft_forecast(
+    tmp_path, monkeypatch, guarded, minimum, allowed,
+):
+    from pcc.frontends.python import deferred_frontend_schedule as schedule
+
+    # The first Mac Stage2 object in run 49055865003 had 2,340,159,488
+    # bytes available. The 2,596,471,131 byte prior is not a measured peak.
+    path = tmp_path / "input.pidx"
+    with path.open("wb") as stream:
+        stream.truncate(102_675_611)
+    task = schedule._pco_resource_tasks([str(path)])[0]
+    task["estimate_bytes"] = minimum
+    budget = 3_234_906_112
+    owner = budget - policy.RSS_HEADROOM_BYTES - 2_340_159_488
+    failure, observations, events, stopped, reaped, tasks = _run_mock_pool(
+        tmp_path, monkeypatch, budget=budget, owner_peak=owner, owner_current=owner,
+        worker_peak=1_265_811_456, worker_current=1_265_811_456, outside=0,
+        with_state=guarded, first_task=task,
+    )
+    if not allowed:
+        assert failure and "cannot admit" in failure
+        assert not observations and not reaped
+        return
+    assert not failure and not stopped and len(reaped) == 1
+    prior = schedule.indexed_pco_floor_bytes(path.stat().st_size)
+    assert prior > 2_340_159_488
+    assert events[0][0] == "calibrate" and int(events[0][3]) == prior
+    assert observations[0][3] == ("input-cost-v1", prior)
+    assert policy.minimum_task_bytes(tasks[0]) == minimum
 
 
 @pytest.mark.parametrize("owner_peak,owner_current,worker_current", [

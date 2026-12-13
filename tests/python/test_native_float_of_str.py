@@ -16,10 +16,14 @@ import textwrap
 
 
 PROGRAM = textwrap.dedent("""
+    import math
+
     def ident(s):
         return s
 
     def main() -> None:
+        print(math.copysign(1.0, float("nan")), math.copysign(1.0, float("-NaN")))
+        print(math.copysign(1.0, float("+nan")), math.copysign(1.0, math.nan))
         print(float(ident("1e100")))
         print(float(ident("6.022e23")))
         print(float(ident("3.14")))

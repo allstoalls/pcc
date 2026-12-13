@@ -48,7 +48,7 @@ _DOUBLE = ir.DoubleType()
 _VOID = ir.VoidType()
 
 _MATH_INF = 1e308 * 10.0
-_MATH_NAN = (1e308 * 10.0) * 0.0
+_MATH_NAN = abs((1e308 * 10.0) * 0.0)
 
 
 def _native_builtin_type_value_names():

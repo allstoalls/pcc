@@ -177,8 +177,8 @@ def task_startup_prior_bytes(task) -> int:
         return peak_reservation(64 * mib + variable)
     if model == "input-cost-v1":
         # The task's declared [fixed, per input MB] cost, charged on the size
-        # of its one input once that input exists: the reservation the pool
-        # already records as estimate_bytes. Without a model, completed
+        # of its one input once that input exists. Keep this forecast
+        # separate from explicit minimums. Without a model, completed
         # samples used the covering envelope, which charged the largest
         # completed input's padded peak to every smaller one. Native Stage2
         # PCO at 002aeff9d: the 100 MB sidecar's 2.44 GB to each later
