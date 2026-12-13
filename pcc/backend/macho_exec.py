@@ -813,16 +813,22 @@ def link_executable(
     _direct_source_view: bool = False,
     link_receipt=None,
     export_symbols=(),
+    coordinator_timing=None,
 ) -> bytes:
     # Finish only after the preparation frame has returned. In a compiled
     # caller, temporary arguments may stay owned until that frame exits.
     receipt = {} if link_receipt is not None else None
-    plan = _prepare_executable_inputs(
+    plan, image_started = _prepare_executable_inputs(
         objects, archives, entry, minos, identifier, semantic_manifest,
         _consume_inputs, _direct_source_view, receipt,
         export_symbols=export_symbols,
+        coordinator_timing=coordinator_timing,
     )
-    image = _finish_executable_image(plan, identifier, None)
+    if coordinator_timing is None:
+        image = _finish_executable_image(plan, identifier, None)
+    else:
+        image = _finish_executable_image(plan, identifier, None, coordinator_timing=coordinator_timing)
+        coordinator_timing.complete("macho_link_image", image_started)
     if link_receipt is not None:
         import hashlib
         receipt["image_sha256"] = hashlib.sha256(image).hexdigest()
@@ -837,7 +843,7 @@ def _link_shared_template(objects, *, entry, identifier, host_import_symbols=())
     A public executable cannot import undefined names from another main
     executable. The temporary image is therefore never returned by that API.
     """
-    plan = _prepare_executable_inputs(
+    plan, _image_started = _prepare_executable_inputs(
         objects, (), entry, (12, 0), identifier, None, False, False,
         host_import_symbols=host_import_symbols,
     )
@@ -847,7 +853,7 @@ def _link_shared_template(objects, *, entry, identifier, host_import_symbols=())
 def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
                                semantic_manifest, consume_inputs,
                                direct_source_view, link_receipt=None,
-                               export_symbols=(), host_import_symbols=()):
+                               export_symbols=(), host_import_symbols=(), coordinator_timing=None):
     # Preserve fail-closed option validation before parsing potentially large
     # inputs.  ``link_prepared_executable`` validates again for direct users.
     minos = _validate_minos(minos)
@@ -856,17 +862,25 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
     selections = [] if link_receipt is not None else None
     if link_receipt is not None:
         link_receipt["archive_members"] = selections
-    return _prepare_executable_image(
-        prepare_executable_object(
-            objects,
-            archives=archives,
-            semantic_manifest=semantic_manifest,
-            _consume_inputs=consume_inputs,
-            _source_view=direct_source_view,
-            archive_selections=selections,
-            required_symbols=export_symbols,
-            runtime_main=entry == "_main",
-        ),
+    image_started = 0
+    if coordinator_timing is not None:
+        prepare_started = coordinator_timing.begin("macho_prepare_inputs")
+    merged = prepare_executable_object(
+        objects,
+        archives=archives,
+        semantic_manifest=semantic_manifest,
+        _consume_inputs=consume_inputs,
+        _source_view=direct_source_view,
+        archive_selections=selections,
+        required_symbols=export_symbols,
+        runtime_main=entry == "_main",
+        coordinator_timing=coordinator_timing,
+    )
+    if coordinator_timing is not None:
+        coordinator_timing.complete("macho_prepare_inputs", prepare_started)
+        image_started = coordinator_timing.begin("macho_link_image")
+    plan = _prepare_executable_image(
+        merged,
         entry=entry,
         minos=minos,
         identifier=identifier,
@@ -874,6 +888,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         export_symbols=export_symbols,
         host_import_symbols=host_import_symbols,
     )
+    return plan, image_started
 
 
 def link_prepared_executable(

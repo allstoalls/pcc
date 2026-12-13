@@ -30,9 +30,31 @@ def _inputs(tmp_path):
     return object_file, manifest
 
 
-def test_owned_link_driver_manifest_matches_direct_pco(tmp_path, monkeypatch):
+def _check_link_phases(stderr):
+    events = [dict(part.split("=", 1) for part in line.split() if "=" in part)
+              for line in stderr.splitlines() if line.startswith("pcc coarse phase scope=coordinator")]
+    assert events and all(event["clock_ok"] == "1" for event in events)
+    pending = []
+    completed = []
+    for event in events:
+        if event["event"] == "begin":
+            pending.append(event["phase"])
+        else:
+            assert event["event"] == "complete"
+            assert pending.pop() == event["phase"]
+            completed.append(event["phase"])
+    assert not pending
+    assert completed == [
+        "macho_stage_inputs", "macho_prepare_validate", "macho_prepare_archives",
+        "macho_prepare_merge", "macho_prepare_inputs", "macho_sign",
+        "macho_link_image", "macho_write_image", "artifact_link",
+    ]
+
+
+def test_owned_link_driver_manifest_matches_direct_pco(tmp_path, monkeypatch, capsys):
     object_file, manifest = _inputs(tmp_path)
     outputs = []
+    monkeypatch.delenv("PCC_STAGE2_LINK_PHASE_TIMING", raising=False)
     for flag, value in (("--native-object", object_file), ("--internal-input-manifest", manifest)):
         output = tmp_path / ("linked" + str(len(outputs)))
         monkeypatch.setattr(sys, "argv", ["link", flag, str(value), "--out", str(output)])
@@ -41,6 +63,12 @@ def test_owned_link_driver_manifest_matches_direct_pco(tmp_path, monkeypatch):
         run = subprocess.run([str(output)], capture_output=True, timeout=10)
         assert run.returncode == 42, run.stderr
     assert outputs[0] == outputs[1]
+    assert "pcc coarse phase" not in capsys.readouterr().err
+    monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING", "1")
+    timed = tmp_path / "timed"
+    owned_link_driver.main(["link", "--internal-input-manifest", str(manifest), "--out", str(timed)])
+    assert timed.read_bytes() == outputs[0]
+    _check_link_phases(capsys.readouterr().err)
 
 
 def test_owned_link_driver_rejects_mixed_manifest_and_direct_input(tmp_path, monkeypatch):
@@ -99,3 +127,13 @@ def test_owned_link_driver_large_relocations_execute_natively(
         assert output.read_bytes() == golden
         emitted = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
         assert emitted.returncode == 42, (backend, emitted.stderr)
+        manifest = tmp_path / "large.manifest"
+        manifest.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(source) + "\n")
+        timed = tmp_path / "timed"
+        run = subprocess.run(
+            [str(linker), "--internal-input-manifest", str(manifest), "--out", str(timed)],
+            env=dict(env, PCC_STAGE2_LINK_PHASE_TIMING="1"), capture_output=True, timeout=60,
+        )
+        assert run.returncode == 0, run.stderr
+        assert timed.read_bytes() == golden
+        _check_link_phases(run.stderr.decode())

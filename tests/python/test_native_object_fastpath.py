@@ -609,7 +609,8 @@ def _validate_minos(value):
     return value
 def prepare_executable_object(objects, *, archives, semantic_manifest, _consume_inputs,
                               _source_view=False, archive_selections=None,
-                              required_symbols=(), runtime_main=False):
+                              required_symbols=(), runtime_main=False, coordinator_timing=None):
+    assert coordinator_timing is None
     return Graph()
 def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None,
                               export_symbols=(), host_import_symbols=()):
