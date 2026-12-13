@@ -17,7 +17,9 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python_multi
 
-PROVIDER = '''events = []
+PROVIDER = '''import gc
+
+events = []
 
 class Base:
     def __init__(self, value: str):
@@ -64,6 +66,14 @@ class TempProperty(Base):
 class Plain:
     def __init__(self, value: str):
         self.value = value
+
+    def keep(self, first, second=42):
+        gc.collect()
+        return [first is second, second]
+
+    def fail(self, value):
+        events.append(value)
+        raise ValueError("body")
 
     def read(self, key: str, default=None):
         return self.value + ":" + key
@@ -157,6 +167,20 @@ def plain_shadow(obj: Plain, value: str):
 def plain_mutation(obj: Plain):
     return obj.read(callback(obj))
 
+def rebind(obj, value):
+    obj.keep = independent
+    gc.collect()
+    return value
+
+def snapshot_alias(obj: Plain, value):
+    return obj.keep(rebind(obj, value), value)
+
+def snapshot_default(obj: Plain, value):
+    return obj.keep(rebind(obj, value))
+
+def snapshot_error(obj: Plain, value):
+    return obj.fail(value + 1)
+
 def plain_unbound(obj: Plain, condition: bool):
     if condition:
         value = "present"
@@ -183,6 +207,14 @@ def main():
     out.append(plain_box(PlainProperty("property"), "p"))
     out.append(plain_shadow(Plain("shadow"), "s"))
     out.append(plain_mutation(Plain("mut")))
+    saved = Plain("lookup")
+    out.append(snapshot_alias(saved, [7]))
+    out.append(saved.keep("after"))
+    out.append(snapshot_default(Plain("default"), 4))
+    try:
+        snapshot_error(Plain("once"), 11)
+    except ValueError as exc:
+        out.append(str(exc))
     out.append([plain_unbound(plain, False), plain_unbound(plain, True)])
     gc.collect()
     out.append(events)
@@ -309,6 +341,10 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     assert _calls(body, "py_obj_call_method_snapshot") == 1
     assert _calls(body, "py_obj_call_slots") == 1
     assert _calls(body, "py_obj_getattr") == 0
+    for name in ("snapshot_alias", "snapshot_default", "snapshot_error"):
+        body = _body(text, name)
+        assert _calls(body, "py_obj_load_method_snapshot") == 1, name
+        assert _calls(body, "py_obj_call_method_snapshot") == 1, name
     for name in ("classes", "escaping"):
         body = _body(text, name)
         assert ".loaded.invoke" not in body, name

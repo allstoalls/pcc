@@ -2630,6 +2630,19 @@ def py_func_try_vector_call_method(method, self_obj, args, handled_out):
     throughout the call. Only the tuple's elements, not the tuple, are
     visible to the entry.
     """
+    return _try_vector_tuple_call(method, self_obj, args, null(), handled_out)
+
+
+@c_abi_export("py_func_try_vector_call_snapshot")
+def py_func_try_vector_call_snapshot(method, self_obj, args, snapshot, handled_out):
+    """Use the caller's lookup-time owners for an exact positional method."""
+    if ptr_is_null(snapshot) != 0 or ptr_is_null(self_obj) != 0 or py_err_occurred() != 0:
+        store_i64(handled_out, 0, 0)
+        return null()
+    return _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out)
+
+
+def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
     store_i64(handled_out, 0, 0)
     if ptr_is_null(method) != 0 or is_tagged_int(method) != 0:
         return null()
@@ -2658,9 +2671,31 @@ def py_func_try_vector_call_method(method, self_obj, args, handled_out):
     # Already-bound forwarding is a separate ABI, not a positional call.
     if receiver_count == 0 and (context & 2) != 0:
         return null()
-    captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
-    if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
-        return null()
+    if ptr_is_null(snapshot) != 0:
+        captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
+        if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+            return null()
+    else:
+        # Argument evaluation may have replaced the signature. Never read it
+        # back from the function. Verify the saved binder would have returned
+        # the same positional arguments, including the implicit receiver.
+        if (context & 2) != 0 or ptr_is_null(load_ptr(method, 56)) != 0:
+            return null()
+        if _prepared_method_captures_valid(snapshot) == 0:
+            return null()
+        sig = _tuple_borrow_known(snapshot, 1)
+        kinds = _tuple_borrow_known(sig, 2)
+        if py_tuple_len(kinds) != n + 1:
+            return null()
+        i: int = 0
+        while i < n:
+            kind = _tuple_borrow_known(kinds, i + 1)
+            if ptr_eq(kind, int_to_ptr(1)) == 0 and ptr_eq(kind, int_to_ptr(3)) == 0:
+                return null()
+            if ptr_is_null(_tuple_borrow_known(args, i)) != 0:
+                return null()
+            i = i + 1
+        captures = snapshot
     store_i64(handled_out, 0, 1)
     entry_name = load_ptr(method, 72)
     frame = stack_alloc(_VECTOR_FRAME_BYTES)

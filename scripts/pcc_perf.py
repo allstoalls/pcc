@@ -116,7 +116,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).absolute().parents[1]
-HOME = Path(os.environ.get("PCC_PERF_HOME", "~/.cache/pcc/perf")).expanduser()
+HOME = Path(os.environ.get("PCC_PERF_HOME", "~/.cache/pcc/perf")).expanduser().resolve()
 SEALED = (
     "pcc", "tests", "scripts", "utils", "benchmarks", "conftest.py", "run.py",
     "pyproject.toml", "uv.lock", "hatch_build.py", ".python-version",
@@ -138,7 +138,7 @@ ALLOCATIONS = 0
 # compiled code, so the clock read between batches is not what is measured.
 PRIMITIVES = (
     ("loop", 200000), ("range", 200000), ("call", 100000), ("kwcall", 100000),
-    ("call_value", 10000), ("loaded_method", 10000),
+    ("call_value", 10000), ("loaded_method", 10000), ("snapshot_method", 10000),
     ("method", 100000), ("attr", 100000), ("instance", 20000), ("tuple", 20000),
     ("list", 20000), ("dict", 10000), ("dict_get", 50000), ("dict_set", 50000),
     ("list_append", 32000), ("list_iter", 160000), ("str_concat", 20000),
@@ -545,7 +545,7 @@ def build_child(arm: Path) -> int:
     from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
 
     source = arm / "source"
-    assert Path(pcc.__file__).resolve().parents[1] == source, pcc.__file__
+    assert Path(pcc.__file__).resolve().parents[1] == source.resolve(), pcc.__file__
     identity = json.loads((arm / "source.json").read_text())
 
     def digest(path) -> str:
@@ -1118,7 +1118,21 @@ def _load_module(path: Path):
 
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    if path.name == "primitive_ops.py":
+        # The reference must import the receiver from this arm, including
+        # when two sealed arms are checked by the same parent interpreter.
+        missing = object()
+        previous = sys.modules.pop("primitive_receiver", missing)
+        sys.path.insert(0, str(path.parent))
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.pop(0)
+            sys.modules.pop("primitive_receiver", None)
+            if previous is not missing:
+                sys.modules["primitive_receiver"] = previous
+    else:
+        spec.loader.exec_module(module)
     return module
 
 

@@ -319,13 +319,39 @@ HANDLER = ROOT / "benchmarks/handler"
 # its loop (for example ``loop`` adds 0..63).
 SUMS = {
     "loop": 2016, "range": 2016, "call": 2016, "kwcall": 6048, "method": 192,
-    "call_value": 2016, "loaded_method": 192,
+    "call_value": 2016, "loaded_method": 192, "snapshot_method": 2272,
     "attr": 2016, "instance": 64, "tuple": 64, "list": 64, "dict": 128,
     "dict_get": 128, "dict_set": 2, "list_append": 64, "list_iter": 544,
     "str_concat": 448, "int_str": 118, "fstring": 374, "encode": 64,
     "json": 5504, "closure": 2080, "try": 2080, "raise": 64,
     "generator": 2080, "clock": 64,
 }
+
+
+def test_perf_home_survives_child_working_directory_and_symlink(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    home = "alias/perf"
+    try:
+        (tmp_path / "alias").symlink_to(storage, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        # A restricted Windows token can still exercise the relative root.
+        home = "storage/perf"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PCC_PERF_HOME", home)
+    perf = _load()
+    monkeypatch.chdir(storage)
+    assert perf.HOME == storage.resolve() / "perf"
+
+
+@pytest.mark.parametrize("previous", [None, object()])
+def test_snapshot_reference_restores_shadowed_receiver(monkeypatch, previous):
+    monkeypatch.setitem(sys.modules, "primitive_receiver", previous)
+    module = PERF._load_module(HANDLER / "primitive_ops.py")
+    assert module.OPS["snapshot_method"](64) == SUMS["snapshot_method"]
+    assert sys.modules["primitive_receiver"] is previous
 
 
 def test_the_primitive_table_names_every_primitive_once():

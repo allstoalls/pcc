@@ -14,6 +14,8 @@ depends on every iteration.
 import json
 import time
 
+from primitive_receiver import SnapshotReceiver
+
 
 class Point:
     def __init__(self, x: int, y: int) -> None:
@@ -87,6 +89,20 @@ def _call_method(obj, count: int) -> int:
 
 def op_loaded_method(count: int) -> int:
     return _call_method(Point(1, 2), count)
+
+
+def _call_snapshot_method(obj: SnapshotReceiver, count: int) -> int:
+    # Resolve the method before evaluating a nontrivial positional argument.
+    total = 0
+    index = 0
+    while index < count:
+        total += obj.plus(index + 1)
+        index += 1
+    return total
+
+
+def op_snapshot_method(count: int) -> int:
+    return _call_snapshot_method(SnapshotReceiver(), count)
 
 
 def op_kwcall(count: int) -> int:
@@ -317,6 +333,7 @@ OPS = {
     "call": op_call,
     "call_value": op_call_value,
     "loaded_method": op_loaded_method,
+    "snapshot_method": op_snapshot_method,
     "kwcall": op_kwcall,
     "method": op_method,
     "attr": op_attr,

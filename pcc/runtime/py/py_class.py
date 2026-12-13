@@ -214,6 +214,9 @@ py_func_call_kwargs_snapshot = extern("py_func_call_kwargs_snapshot", (c_ptr, c_
 py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_func_try_vector_call_snapshot = extern(
+    "py_func_try_vector_call_snapshot", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_call_validate_kwargs = extern("py_call_validate_kwargs", (c_ptr,), c_int64)
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
@@ -9203,6 +9206,11 @@ def py_obj_call_method_snapshot(method, self_obj, args, kwargs, snapshot):
     if ptr_is_null(self_obj) != 0 or ptr_is_null(snapshot) != 0:
         _special_error(cstr("missing prepared method snapshot"))
         return null()
+    if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
+        handled = stack_alloc(8)
+        result = py_func_try_vector_call_snapshot(method, self_obj, args, snapshot, handled)
+        if load_i64(handled, 0) != 0:
+            return result
     slots = stack_alloc(3 * C_POINTER_SIZE)
     memset(slots, 0, 3 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_method_snapshot_frame_map"), slots)
