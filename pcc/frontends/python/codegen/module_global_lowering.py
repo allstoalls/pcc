@@ -8,7 +8,7 @@ from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolLit, DynTyp
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.pipeline_import_policy import native_builtin_import_from_owns
+from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_import_from_owns
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -422,7 +422,7 @@ class ModuleGlobalLoweringMixin:
                     ):
                         exports = (self._native_module_exports or {}).get(module_name, {})
                         for imported, alias in self._filter_runtime_import_from_names(s):
-                            if imported == "*" or exports.get(imported, {}).get("kind") == "typing_metadata":
+                            if imported == "*" or compile_time_export(exports.get(imported, {})):
                                 continue
                             if module_name == "pcc" and imported in ("valueclass", "i64", "u64"):
                                 continue

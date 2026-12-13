@@ -2107,11 +2107,7 @@ class CallExpressionLoweringMixin:
 
         # Extern-C direct call (P6C.1): name bound to extern("symbol"...).
         extern_decls = getattr(self, "_extern_decls", {})
-        if name in extern_decls:
-            if expr.kwargs:
-                raise NotImplementedError(
-                    "Layer 1 extern-C calls do not accept keyword args"
-                )
+        if name in extern_decls and name not in self.env:
             return self._emit_extern_call(extern_decls[name], expr.args, expr)
 
         # User class instantiation: ``MyClass(args)``.

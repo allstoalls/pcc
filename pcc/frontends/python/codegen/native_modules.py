@@ -11,7 +11,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
-from pcc.frontends.python.pipeline_import_policy import native_builtin_dispatch_owns
+from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_dispatch_owns
 from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Lambda, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -1896,6 +1896,13 @@ class NativeModuleAliasMixin:
         kind = info.get("kind")
         owning_module = info.get("owning_module", src_module)
         export_name = info.get("export_name", attr_name)
+        if kind == "extern":
+            if not self._compile_time_import_name_is_assigned(local_name):
+                self._extern_decls[local_name] = info["declaration"]
+            return True
+        if kind == "extern_marker":
+            self._extern_bindings[local_name] = info["marker"]
+            return True
         if kind == "function":
             self._note_function_import_alias(local_name)
             semantic_functions = self._cross_module_semantic_functions
@@ -2264,10 +2271,7 @@ class NativeModuleAliasMixin:
                     self._copy_native_module_global_import(
                         local_name, src_module, attr_name, info,
                     )
-                if (
-                    self.current_func_def is None
-                    and info.get("kind") != "typing_metadata"
-                ):
+                if self.current_func_def is None and not compile_time_export(info):
                     # A statically bound direct-call/class/constant import is
                     # still an ordinary module-namespace binding.  Load the
                     # initialized sibling's stable object and publish it so
@@ -3764,6 +3768,14 @@ class NativeModuleAliasMixin:
             export = self._native_module_expr_export_info(attr.obj, attr.name, True)
             if export is not None:
                 module_name, info = export
+                # A C declaration never publishes a callable object. Require
+                # a single module import, no local shadow and no attribute store.
+                if (info.get("kind") == "extern" and isinstance(attr.obj, Name)
+                        and self._native_module_aliases.get(attr.obj.ident) == module_name
+                        and attr.obj.ident not in self.env
+                        and self.class_lowering.module_binding_counts().get(attr.obj.ident) == 1
+                        and self._native_module_attr_global_if_exists(module_name, attr.name) is None):
+                    return self._emit_extern_call(info["declaration"], expr.args, expr)
                 if (info.get("kind") == "function"
                         and bool(info.get("needs_object", False))
                         and bool(info.get("single_definition", False))
@@ -3806,6 +3818,8 @@ class NativeModuleAliasMixin:
             )
         module_name, info = export
         kind = info.get("kind")
+        if kind == "extern":
+            return self._emit_extern_call(info["declaration"], expr.args, expr)
         if kind == "function":
             if info.get("semantic_decorator"):
                 return self._emit_compiled_module_object_call(module_name, attr, expr)

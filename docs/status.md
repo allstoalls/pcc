@@ -35,9 +35,9 @@ generation and indexed emission on the same input under the existing guards.
 Rerun both pytest selections after the collection fixes. The ordinary jobs
 stopped at a duplicate module name and integration coverage was incomplete.
 Require the package, bootstrap, source frontend and test results at one SHA.
-Recheck the installed GUI closure as well. A wildcard re-export of a
-compile-time `extern` declaration can request a missing `.modvar` symbol
-at link time.
+The GUI closure links and runs with the host compiler after the
+[extern re-export fix](../tests/python/test_extern_reexport.py). Recheck
+the same closure with the installed Stage1 from the release revision.
 Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers

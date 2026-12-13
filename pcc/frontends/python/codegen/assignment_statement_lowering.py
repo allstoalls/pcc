@@ -980,6 +980,9 @@ class AssignmentStatementLoweringMixin:
         # ``my_fn = extern("symbol", ...)`` — pcc.extern scaffold
         # declaration. No runtime IR emitted; just record the decl.
         if self._maybe_register_extern_assign(stmt):
+            # The local scan reserved a slot before seeing the declaration.
+            # It will never receive an object and must not shadow this C call.
+            self.env.pop(target.ident, None)
             return
 
         typevar_name = self._typing_typevar_name(stmt.value)

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, BoolLit, Call, DynType, IntType, Name, RawPointerType, StrLit, TupleExpr
+from pcc.frontends.python.extern_declarations import register_extern_assignment
+from pcc.frontends.python.py_ast import Assign, Call, DynType, IntType, Name, RawPointerType
 from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 
 
@@ -51,70 +52,7 @@ class ExternScaffoldMixin:
         """If the RHS is a call to the imported ``extern`` factory,
         record the decl and suppress runtime emission. Returns True if
         handled."""
-        bindings = getattr(self, "_extern_bindings", {})
-        if not bindings:
-            return False
-        value = stmt.value
-        # ``LLVMContextRef = c_ptr`` / ``c_int_alias = c_int`` —
-        # module-level alias of an extern-imported type marker. pcc
-        # doesn't materialise the marker at runtime, so treat the
-        # assignment as a no-op. Also register the alias so later
-        # ``LLVMContextRef`` references (e.g. in extern(...) decls)
-        # resolve back to the same type marker.
-        if (
-            isinstance(value, Name)
-            and value.ident in bindings
-            and len(stmt.targets) == 1
-            and isinstance(stmt.targets[0], Name)
-        ):
-            bindings[stmt.targets[0].ident] = bindings[value.ident]
-            return True
-        if not isinstance(value, Call) or not isinstance(value.func, Name):
-            return False
-        if bindings.get(value.func.ident) != "extern":
-            return False
-        if not value.args:
-            return False
-        symbol_expr = value.args[0]
-        if not isinstance(symbol_expr, StrLit):
-            return False
-        symbol = symbol_expr.value
-        # Parse argtypes tuple and restype from kwargs or positional.
-        argtype_exprs: tuple = ()
-        restype_name: str = "c_void"
-        variadic = False
-        for k, kv in value.kwargs:
-            if k == "argtypes" and isinstance(kv, TupleExpr):
-                argtype_exprs = kv.elems
-            elif k == "restype" and isinstance(kv, Name):
-                restype_name = kv.ident
-            elif k == "variadic" and isinstance(kv, BoolLit):
-                variadic = kv.value
-        if not argtype_exprs and len(value.args) >= 2:
-            a = value.args[1]
-            if isinstance(a, TupleExpr):
-                argtype_exprs = a.elems
-        if restype_name == "c_void" and len(value.args) >= 3:
-            rt = value.args[2]
-            if isinstance(rt, Name):
-                restype_name = rt.ident
-        argtype_names: list[str] = []
-        for ae in argtype_exprs:
-            if not isinstance(ae, Name):
-                return False
-            argtype_names.append(ae.ident)
-        for target in stmt.targets:
-            if not isinstance(target, Name):
-                continue
-            if not hasattr(self, "_extern_decls"):
-                self._extern_decls: dict[str, tuple[str, list[str], str, bool]] = {}
-            self._extern_decls[target.ident] = (
-                symbol,
-                argtype_names,
-                restype_name,
-                variadic,
-            )
-        return True
+        return register_extern_assignment(stmt, self._extern_bindings, self._extern_decls)
 
     def _emit_extern_call(
         self,
@@ -122,6 +60,8 @@ class ExternScaffoldMixin:
         args: tuple,
         call_expr: Call | None = None,
     ) -> ir.Value:
+        if call_expr is not None and call_expr.kwargs:
+            raise NotImplementedError("Layer 1 extern-C calls do not accept keyword args")
         # Only application c_obj declares a new managed owner. Runtime/port
         # pointer lanes and c_rawptr retain their existing raw ABI contract.
         if decl[2] != "c_obj" or not self._raw_addresses_are_ints():

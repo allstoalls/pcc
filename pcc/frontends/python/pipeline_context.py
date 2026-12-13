@@ -20,6 +20,7 @@ from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.vthread_effect_analysis import annotate_closed_world_vthread_effect_summaries, annotate_closed_world_vthread_effects, build_closed_world_vthread_effect_summary, closed_world_vthread_effect_export_surface, read_closed_world_vthread_effect_summary, write_closed_world_vthread_effect_summary
 from pcc.frontends.python.export_meta import encode_type
+from pcc.frontends.python.extern_declarations import register_extern_assignment
 from pcc.frontends.python.method_decorators import implicit_classmethod
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, verified_c_abi_export_symbol
@@ -397,7 +398,13 @@ def build_closed_world_context(
             if local_int_proofs_closed else []
         )
         freestanding_int_abi = manual_pointer_abi
+        extern_bindings = {}
+        extern_declarations = {}
         for stmt in ast_body:
+            if (_closed_world_is_node(stmt, _ImportFrom)
+                    and stmt.module == "pcc.extern" and not stmt.level):
+                for attr_name, alias in stmt.names:
+                    extern_bindings[alias or attr_name] = attr_name
             if _closed_world_is_node(stmt, _FuncDef):
                 function_box_int_abi = module_box_int_abi or _export_func_has_python_int_signature(stmt)
                 if (
@@ -466,6 +473,27 @@ def build_closed_world_context(
                 if not _py_ast_field_value(stmt, "has_value", True):
                     continue
                 stmt_targets = _py_ast_field_value(stmt, "targets", ())
+                # Only the declarations suppressed by lowering lack a .modvar.
+                # Re-export their C ABI so consumers can bind calls statically.
+                if extern_bindings and register_extern_assignment(
+                    stmt, extern_bindings, extern_declarations,
+                ):
+                    for target in stmt_targets:
+                        if not _closed_world_is_node(target, _Name):
+                            continue
+                        name = target.ident
+                        known_scalar_names.pop(name, None)
+                        if name in extern_declarations:
+                            exports[name] = {
+                                "kind": "extern", "owning_module": mod_name,
+                                "export_name": name, "declaration": extern_declarations[name],
+                            }
+                        else:
+                            exports[name] = {
+                                "kind": "extern_marker", "owning_module": mod_name,
+                                "export_name": name, "marker": extern_bindings[name],
+                            }
+                    continue
                 if len(stmt_targets) != 1 or not _closed_world_is_node(
                     stmt_targets[0], _Name
                 ):
