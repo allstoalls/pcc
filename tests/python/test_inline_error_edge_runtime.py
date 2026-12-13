@@ -91,6 +91,37 @@ try:
     reraise('q')
 except ValueError as exc:
     print('outer caught', str(exc))
+
+
+def join(a, b):
+    return a.tag + b.tag
+
+
+def reuse_operands(f, obj):
+    print(f(T('a'), T('b')))
+    print(f(T('c'), T('d')))
+    try:
+        print(f(T('error'), obj.missing))
+    except AttributeError:
+        print('caught missing')
+    print(f(T('e'), T('f')))
+
+
+class Raises:
+    @property
+    def tag(self):
+        raise ValueError('getter failure')
+
+
+def read_tag(obj):
+    return obj.tag
+
+
+reuse_operands(join, T('obj'))
+try:
+    read_tag(Raises())
+except ValueError as exc:
+    print('preserved', str(exc))
 print('before uncaught')
 outer('zzz')
 print('unreachable')
@@ -115,6 +146,7 @@ def _build(tmp_path, *, direct: bool):
         env.pop(name, None)
     if direct:
         env.update(_FLAGS)
+    env["PCC_PYTHON_IR_PASSES"] = "off"
     build = subprocess.run(
         [
             "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
@@ -163,3 +195,9 @@ def test_inline_error_edges_match_text_oracle_on_gc0_3_4(tmp_path):
     assert "line 27, in two_sites" in direct.stdout
     assert "line 28, in two_sites" in direct.stdout
     assert "caught KeyError 'missing'" in direct.stdout
+    assert "caught missing" in direct.stdout
+    assert "preserved getter failure" in direct.stdout
+    for value in ("ab", "cd", "ef"):
+        assert value in direct.stdout.splitlines()
+    for tag in ("a", "b", "c", "d", "error", "e", "f"):
+        assert direct.stdout.splitlines().count("freed " + tag) == 1

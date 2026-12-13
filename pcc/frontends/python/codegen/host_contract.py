@@ -283,6 +283,10 @@ L1_CODEGEN_HOST_ATTRS = (
     "_slot_call_cleanup_function",
     "_slot_call_cleanup_blocks",
     "_owned_frozen_scope_input",
+    "_operand_scratch_function",
+    "_operand_scratch_entry",
+    "_operand_scratch_slots",
+    "_operand_scratch_cursor",
 )
 L1_CODEGEN_HOST_METHODS = (
     "_store_unpack_root_target",
@@ -825,6 +829,10 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_frame_rooted_object_compare",
     "_frame_root_slot_for_operand",
     "_emit_frame_rooted_membership",
+    "_try_inline_error_edge",
+    "_failure_report_helper",
+    "_emit_failure_report",
+    "_emit_attribute_failure",
 )
 
 

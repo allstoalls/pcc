@@ -174,7 +174,7 @@ def _callback_lifetime_program(failing_argument=False):
 # reporter must then retire its NEW owner before borrowing TLS for traceback.
 _STATUS_REPORTER_CALLS = frozenset((
     "py_err_occurred", "py_exc_new", "py_raise", "pcc_gc_release",
-    "py_current_exception", "py_exc_append_frame_source",
+    "py_current_exception", "py_exc_append_frame_carets",
 ))
 
 
@@ -197,14 +197,14 @@ def _status_reporters(module):
         assert calls and all(not ins.data[3] and ins.data[2] in _STATUS_REPORTER_CALLS
                              for ins in calls), "unmodeled slot-status reporter body"
         assert not fn.is_global and fn.ret_type.is_void
-        assert len(fn.args) == 6 and not fn.is_vararg
+        assert len(fn.args) == 7 and not fn.is_vararg
         assert all(arg.type.is_ptr for arg in fn.args[:4])
         assert all(arg.type.is_int and arg.type.width == width
-                   for arg, width in zip(fn.args[4:], (32, 1)))
-        message, function_name, filename, source_line, line, has_frame = [arg.name for arg in fn.args]
+                   for arg, width in zip(fn.args[4:], (32, 1, 64)))
+        message, function_name, filename, source_line, line, has_frame, carets = [arg.name for arg in fn.args]
         reports = [block for block in blocks if any(called(ins, "py_exc_new")
                                                    for ins in block.instructions)]
-        frames = [block for block in blocks if any(called(ins, "py_exc_append_frame_source")
+        frames = [block for block in blocks if any(called(ins, "py_exc_append_frame_carets")
                                                   for ins in block.instructions)]
         exits = [block for block in blocks if block.terminator.kind == "ret_void"]
         assert len(reports) == len(exits) == 1
@@ -239,8 +239,8 @@ def _status_reporters(module):
         assert len(raised_frame.instructions) == 2
         pending_current, pending_appended = raised_frame.instructions
         assert called(pending_current, "py_current_exception") and not args(pending_current)
-        assert called(pending_appended, "py_exc_append_frame_source") and args(pending_appended) == [
-            pending_current.data[0], function_name, filename, source_line, line,
+        assert called(pending_appended, "py_exc_append_frame_carets") and args(pending_appended) == [
+            pending_current.data[0], function_name, filename, source_line, line, carets,
         ], "pending frame must use the borrowed TLS exception and source arguments"
         assert raised_frame.terminator.kind == "br" and raised_frame.terminator.data == (done.name,)
         assert len(report.instructions) == 4 and all(
@@ -260,8 +260,8 @@ def _status_reporters(module):
         ), "status reporter traceback must follow its has-frame parameter"
         assert len(frame.instructions) == 1
         appended = frame.instructions[0]
-        assert called(appended, "py_exc_append_frame_source") and args(appended) == [
-            current.data[0], function_name, filename, source_line, line,
+        assert called(appended, "py_exc_append_frame_carets") and args(appended) == [
+            current.data[0], function_name, filename, source_line, line, carets,
         ], "status reporter frame must use the borrowed TLS exception and source arguments"
         assert frame.terminator.kind == "br" and frame.terminator.data == (done.name,)
         reporters.add(fn.name)
@@ -306,7 +306,7 @@ def _assert_callback_exception_owner_path(
                     "pcc_gc_frame_enter_lifo", "pcc_gc_frame_leave_lifo",
                     "py_tls_exc_swap_slot", "py_clear_exception", "py_err_occurred",
                     "pcc_gc_foreign_lease_release", "pcc_gc_store_root",
-                    "py_current_exception", "py_exc_append_frame_source",
+                    "py_current_exception", "py_exc_append_frame_carets",
                 )) or (ins.data[2] in reporters and not ins.data[3]), (
                     "unmodeled runtime call on protected cleanup path"
                 )
@@ -318,7 +318,7 @@ def _assert_callback_exception_owner_path(
                     "status report must precede every cleanup step"
                 )
                 trace.append((block.name, "report-selecting-exception", "TLS"))
-            elif called(ins, "py_current_exception") or called(ins, "py_exc_append_frame_source"):
+            elif called(ins, "py_current_exception") or called(ins, "py_exc_append_frame_carets"):
                 # The error edge appends this frame to the selecting exception,
                 # borrowed from TLS, before any cleanup step saves or replaces it.
                 assert (tls is incoming and not saved and not registered
@@ -917,6 +917,8 @@ def test_callback_exception_owner_contract_rejects_unmodeled_status_reporter():
     ("double-release", "release its NEW owner once"),
     ("overwrite-pending-exception", "leave a pending exception unchanged"),
     ("wrong-frame-owner", "frame must use the borrowed TLS exception"),
+    ("wrong-frame-carets", "frame must use the borrowed TLS exception and source arguments"),
+    ("wrong-pending-carets", "pending frame must use the borrowed TLS exception and source arguments"),
 ))
 def test_callback_status_reporter_rejects_wrong_owner_protocol(mutation, diagnostic):
     import re
@@ -948,9 +950,14 @@ def test_callback_status_reporter_rejects_wrong_owner_protocol(mutation, diagnos
         assert "label %raised, label %report" in lines[branch]
         lines[branch] = lines[branch].replace("label %raised, label %report",
                                             "label %report, label %report")
+    elif mutation in ("wrong-frame-carets", "wrong-pending-carets"):
+        frames = [index for index, line in enumerate(lines) if "@py_exc_append_frame_carets(" in line]
+        assert len(frames) == 2
+        frame = frames[1] if mutation == "wrong-pending-carets" else frames[0]
+        lines[frame] = re.sub(r", i64 %[^)]+\)", ", i64 0)", lines[frame])
     else:
-        frame = next(index for index, line in enumerate(lines) if "@py_exc_append_frame_source(" in line)
-        lines[frame] = re.sub(r"(@py_exc_append_frame_source\(ptr )[^,]+",
+        frame = next(index for index, line in enumerate(lines) if "@py_exc_append_frame_carets(" in line)
+        lines[frame] = re.sub(r"(@py_exc_append_frame_carets\(ptr )[^,]+",
                              lambda found: found[1] + owner, lines[frame])
     mutated = text[:match.start()] + "".join(lines) + text[match.end():]
     assert mutated != text, "reporter negative control must change the real IR"

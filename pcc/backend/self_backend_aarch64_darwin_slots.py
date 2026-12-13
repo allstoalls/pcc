@@ -25,7 +25,11 @@ from .self_backend_aarch64_darwin_mem import (
     stack_load_op,
     stack_store_op,
 )
-from .self_backend_aarch64_darwin_regs import append_add_offset, emit_add_offset, pick_scratch_gpr
+from .self_backend_aarch64_darwin_regs import (
+    append_add_offset_parts,
+    emit_add_offset,
+    pick_scratch_gpr,
+)
 from .self_backend_ir import (
     ParsedFunction,
     SlotInfo,
@@ -85,7 +89,7 @@ def append_slot_base_address_parts(
     offset: int,
     reg: str,
 ) -> None:
-    append_add_offset(owner, fragment, reg, "x29", -offset)
+    append_add_offset_parts(owner, fragment, reg, "x29", -offset, None)
 
 
 def emit_slot_base_address(slot: SlotInfo, reg: str) -> list[str]:

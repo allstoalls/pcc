@@ -749,15 +749,15 @@ def test_frontend_ir_module_helpers_have_matching_static_exports():
 
 
 def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
-    """Dynamic call/value-box helpers ``symbol`` runs outside two cold paths.
+    """Find dynamic calls on the native path, including inside loops.
 
     A guarded cross-module void method loads the live method and takes its
     direct native body only for the exact loaded entry; the other branch
     calls the loaded callable so a rebound method keeps Python semantics.
     That branch is the code reachable from ``method.<name>.live_void.dynamic``
     and not from its direct branch. ``raise C(...)`` constructs the exception
-    through the ordinary call protocol (``%raise.construct.*``). Every other
-    ``py_obj_call*``/``py_valuebox_*`` call counts.
+    through the ordinary call protocol (``%raise.construct.*``). Live imports
+    need an exact entry guard and a real direct call to the matching body.
     """
     body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
     assert body is not None, symbol
@@ -774,7 +774,7 @@ def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
         name: re.findall(r"label %([\w.$-]+)", "\n".join(lines)) for name, lines in blocks.items()
     }
 
-    def reachable(start: str) -> set:
+    def reachable(start: str, skip_edge=None) -> set:
         seen: set = set()
         pending = [start]
         while pending:
@@ -782,10 +782,36 @@ def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
             if name in seen:
                 continue
             seen.add(name)
-            pending.extend(successors.get(name, ()))
+            pending.extend(dest for dest in successors.get(name, ()) if (name, dest) != skip_edge)
         return seen
 
     fallback: set = set()
+    # A loop can revisit the guard from either arm. Cut just its negative
+    # edge and keep every block still reachable through another predecessor.
+    entry = next(iter(blocks))
+    ordinary = reachable(entry)
+    for name, lines in blocks.items():
+        if len(successors[name]) != 2 or ".import.dynamic." not in successors[name][1]:
+            continue
+        guard = re.search(
+            r"(%[-\w.$]+) = bitcast ptr @(user_[\w.$]+)_native_adapter to ptr\n"
+            r"  (%[-\w.$]+) = call i64 (?:\(ptr, ptr\) )?@py_func_slot_has_native_entry"
+            r"\(ptr (%[-\w.$]+), ptr \1\)\n"
+            r"  (%[-\w.$]+) = icmp ne i64 \3, 0\n"
+            r"  br i1 \5, label %([-\w.$]+\.import\.direct\.\d+), label %([-\w.$]+\.import\.dynamic\.\d+)",
+            "\n".join(lines),
+        )
+        if guard is None:
+            continue
+        direct, dynamic = successors[name]
+        assert (direct, dynamic) == guard.group(6, 7)
+        cold = ordinary - reachable(entry, (name, dynamic))
+        fast = ordinary - reachable(entry, (name, direct))
+        assert any("call " in line and "@" + guard[2] + "(" in line
+                   for block in fast for line in blocks[block]), direct
+        assert any("@py_obj_call_slots(ptr " + guard[4] + "," in line
+                   for block in cold for line in blocks[block]), dynamic
+        fallback.update(cold)
     for name in blocks:
         guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
         if guard is None:
@@ -804,6 +830,62 @@ def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
                 continue
             hot.append((name, call.group(1)))
     return hot
+
+
+def test_hot_calls_require_the_matching_live_import_guard():
+    body = """define void @probe(ptr %slot) {
+entry:
+  br label %loop
+loop:
+  %adapter = bitcast ptr @user_f_native_adapter to ptr
+  %valid = call i64 (ptr, ptr) @py_func_slot_has_native_entry(ptr %slot, ptr %adapter)
+  %ok = icmp ne i64 %valid, 0
+  br i1 %ok, label %f.import.direct.1, label %f.import.dynamic.2
+f.import.direct.1:
+  call void @user_f()
+  br label %done
+f.import.dynamic.2:
+  call i64 @py_obj_call_slots(ptr %slot, ptr null, ptr null, ptr null)
+  br label %done
+done:
+  br label %loop
+}"""
+    assert _hot_dynamic_calls(body, "probe") == []
+    unguarded = body.replace("icmp ne", "icmp eq")
+    assert _hot_dynamic_calls(unguarded, "probe") == [("f.import.dynamic.2", "py_obj_call_slots")]
+    common = body.replace("done:\n", "done:\n  call ptr @py_valuebox_new(ptr null)\n")
+    assert _hot_dynamic_calls(common, "probe") == [("done", "py_valuebox_new")]
+    with pytest.raises(AssertionError, match="f.import.direct"):
+        _hot_dynamic_calls(body.replace("call void @user_f()", "call void @user_g()"), "probe")
+
+
+def _check_module_span_reads(ir_text, symbol, calls):
+    """Only the two fields of the stored destination may be unboxed, outside the loop."""
+    body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)[0]
+    assert [op for _, op in calls] == ["py_valuebox_get_field"] * 2, calls
+    blocks = dict(re.findall(r"^([-\w.$]+):\n(.*?)(?=^[-\w.$]+:|^})", body, re.M | re.S))
+    source = re.search(
+        r"(%[-\w.$]+) = load ptr, ptr (%value\.unbox\.source\.operand\.[-\w.$]+)\n"
+        r"  %attr\.module_span\.missing\.[-\w.$]+ = icmp eq ptr \1, null", body,
+    )
+    assert source is not None
+    assert "@user_pcc_backend_self_backend_aarch64_fragments_AArch64EmissionFragments_extend_fragment(" in body
+    for index, (name, _) in enumerate(calls):
+        assert re.search(
+            r"(%[-\w.$]+) = load ptr, ptr " + re.escape(source[2]) + r"\n"
+            r"  %[-\w.$]+ = call ptr (?:\(ptr, i32\) )?@py_valuebox_get_field"
+            r"\(ptr \1, i32 " + str(index) + r"\)", blocks[name],
+        ), name
+        seen = set()
+        pending = [name]
+        while pending:
+            block = pending.pop()
+            if block in seen:
+                continue
+            seen.add(block)
+            successors = re.findall(r"label %([-\w.$]+)", blocks[block])
+            assert name not in successors, "boxed module span read inside record loop"
+            pending.extend(successors)
 
 
 def _kernel_signature(function) -> dict:
@@ -1379,7 +1461,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         ("self_backend_aarch64_darwin", "_NativeAArch64Emission_publish_fragment",
          "user_pcc_backend_self_backend_value_arena_CompilerIntArena_get4_unchecked"),
         ("self_backend_aarch64_darwin_slots", "append_slot_base_address_parts",
-         "user_pcc_backend_self_backend_aarch64_darwin_regs_append_add_offset"),
+         "user_pcc_backend_self_backend_aarch64_darwin_regs_append_add_offset_parts"),
         ("self_backend_precise_stackmaps", "FunctionStackMapPlan__append_reload_span_packed",
          "user_pcc_backend_self_backend_aarch64_darwin_slots_append_load_slot_to_reg_parts"),
     )
@@ -1388,7 +1470,13 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         symbol = "user_pcc_backend_" + module_name + "_" + function_name
         function = IrSummary.parse(ir_text).functions[symbol]
         assert callee in function.calls, symbol
-        assert _hot_dynamic_calls(ir_text, symbol) == [], symbol
+        calls = _hot_dynamic_calls(ir_text, symbol)
+        if function_name == "_NativeAArch64Emission_publish_fragment" and calls:
+            _check_module_span_reads(ir_text, symbol, calls)
+            with pytest.raises(AssertionError):
+                _check_module_span_reads(ir_text.replace("attr.module_span.", "attr.other."), symbol, calls)
+        else:
+            assert calls == [], symbol
     kernel_ir = (tmp_path / "pcc_backend_self_backend_kernel.ll").read_text(encoding="utf-8")
     for getter in (
         "block_fact", "block_phi_fact", "call_arg", "call_header", "call_span",
@@ -1410,10 +1498,21 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         tmp_path / "pcc_frontends_python_pipeline.ll"
     ).read_text(encoding="utf-8")
     assert "classgen.arg.ARM64_RELOC_UNSIGNED" not in assembler_ir
-    assert not re.search(
-        r"py_obj_getattr\([^\n]*@\.pyattr\.ARM64_RELOC_UNSIGNED",
+    # The alias in "from . import macho_spec as spec" is a live global.
+    # Every relocation lookup must read that rooted binding, including
+    # inside a constructor operand. A folded constant would miss rebinding.
+    spec_slots = set(re.findall(
+        r"(%[-\w.$]+) = call ptr [^\n]*@py_module_attr_get_site\("
+        r"ptr @\.pcc\.module\.attr\.site\.pcc\.backend\.arm64_asm_driver\.spec,[^\n]*\n"
+        r"  store ptr \1, ptr (%[-\w.$]+)", assembler_ir,
+    ))
+    reads = re.findall(
+        r"(%[-\w.$]+) = load ptr, ptr (%[-\w.$]+)\n"
+        r"  %[-\w.$]+ = call ptr [^\n]*@py_obj_getattr\(ptr \1, [^\n]*@\.pyattr\.ARM64_RELOC_UNSIGNED,",
         assembler_ir,
     )
+    assert len(reads) == 4
+    assert all(slot in {s for _, s in spec_slots} for _, slot in reads)
     assert re.search(r"call ptr .*@py_obj_and\(", assembler_ir)
     assert re.search(r"call ptr .*@py_int_shl\(", assembler_ir)
     assert not re.search(r"shl i64 1, %mul\.", assembler_ir)
@@ -1423,7 +1522,14 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         r"\{\nstrict\.nolib\.stub:",
         pipeline_ir,
     )
-    assert "json.load.read" in pipeline_ir
+    profile = re.search(
+        r"^define external void @user_pcc_frontends_python_pipeline__record_macho_link_profile"
+        r"\([^\n]*\) \{.*?^}", pipeline_ir, re.M | re.S,
+    )
+    assert profile is not None
+    assert "@user_json_load_native_adapter" in profile[0]
+    assert re.search(r"call ptr [^\n]*@user_json_load\(ptr ", profile[0])
+    assert re.search(r"%json\.load\.import\.invoke\.[^\n]*@py_obj_call_slots\(", profile[0])
     assert all("strict.nolib.stub:" not in module_ir for module_ir in worker_pco_ir)
     uint64_global = "@.modvar.pcc_backend_native_object._UINT64_MAX"
     assert uint64_global + " = global ptr null" in native_object_ir
@@ -1447,6 +1553,22 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
             r"\bcall [^\n]*@" + re.escape(method_symbol) + r"\(",
             caller_ir,
         ), method_name
+        # Keep the runtime binding authoritative even for unbound calls
+        # through an imported compiler class. Both branches must use the
+        # captured callable, including after argument-side rebinding.
+        prefix = re.escape("DirectIndexedFunctionBuilder." + method_name + ".import.")
+        guard = re.search(
+            r"(%[-\w.$]+) = bitcast ptr @" + re.escape(method_symbol) + r"_method_native_adapter to ptr\n"
+            r"  %" + prefix + r"is\.static\.[-\w.$]+ = call i64 [^\n]*@py_func_slot_has_native_entry"
+            r"\(ptr (%[-\w.$]+), ptr \1\)", caller_ir,
+        )
+        assert guard is not None, method_name
+        assert re.search(
+            r"%" + prefix + r"invoke\.[-\w.$]+ = call i64 [^\n]*@py_obj_call_slots\(ptr "
+            + re.escape(guard[2]) + r",", caller_ir,
+        ), method_name
+        assert re.search(r"^define [^\n]*@" + re.escape(method_symbol)
+                         + r"_method_native_adapter\(", callee_ir, re.M), method_name
         assert "define external" in callee_ir
         assert "@" + method_symbol + "(" in callee_ir
     assert not re.search(

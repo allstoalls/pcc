@@ -1182,52 +1182,7 @@ class ExceptionLoweringMixin:
             ir.Constant(_CSTR, None),
             name=self._fresh(f"attr.{attr_name}.missing"),
         )
-        err_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"attr.{attr_name}.err"),
-        )
-        ok_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"attr.{attr_name}.ok"),
-        )
-        self.builder.cbranch(missing, err_bb, ok_bb)
-        self.builder.position_at_end(err_bb)
-        pending = self.builder.call(
-            self.runtime["py_err_occurred"],
-            [],
-            name=self._fresh(f"attr.{attr_name}.pending"),
-        )
-        has_pending = self.builder.icmp_signed(
-            "!=",
-            pending,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"attr.{attr_name}.has_pending"),
-        )
-        propagate_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"attr.{attr_name}.propagate"),
-        )
-        raise_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"attr.{attr_name}.raise"),
-        )
-        self.builder.cbranch(has_pending, propagate_bb, raise_bb)
-
-        self.builder.position_at_end(propagate_bb)
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("attr.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, span)
-        err_target = self._current_try_err_block()
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
-
-        self.builder.position_at_end(raise_bb)
-        self._emit_builtin_exception_and_branch(
-            "AttributeError",
-            f"object has no attribute {attr_name}",
-            span,
-        )
-        self.builder.position_at_end(ok_bb)
+        self._emit_attribute_failure(missing, attr_name, span, False)
 
     def _emit_attribute_error_if_status_failed(
         self,
@@ -1241,30 +1196,48 @@ class ExceptionLoweringMixin:
             ir.Constant(_I64, 0),
             name=self._fresh(f"setattr.{attr_name}.failed"),
         )
+        self._emit_attribute_failure(failed, attr_name, span, True)
+
+    def _emit_attribute_failure(
+        self, failed: ir.Value, attr_name: str, span: Optional[SourceSpan], setting: bool,
+    ) -> None:
+        prefix = "setattr" if setting else "attr"
         err_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"setattr.{attr_name}.err"),
+            name=self._fresh(f"{prefix}.{attr_name}.err"),
         )
+        # Without an explicit span, pending and synthesized exceptions
+        # can have different traceback policies. Keep the original CFG in
+        # that case and when checking individual releases.
+        if (span is not None and not self._debug_release_checks and not self._freestanding_module
+                and self._try_inline_error_edge(failed, err_bb, span, -1)):
+            resume = self.builder._block
+            self.builder.position_at_end(err_bb)
+            self._emit_failure_report(
+                f"object has no attribute {attr_name}", self._error_site_span(span), True,
+            )
+            self.builder.position_at_end(resume)
+            return
         ok_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"setattr.{attr_name}.ok"),
+            name=self._fresh(f"{prefix}.{attr_name}.ok"),
         )
         self.builder.cbranch(failed, err_bb, ok_bb)
         self.builder.position_at_end(err_bb)
         pending = self.builder.call(
             self.runtime["py_err_occurred"],
             [],
-            name=self._fresh(f"setattr.{attr_name}.pending"),
+            name=self._fresh(f"{prefix}.{attr_name}.pending"),
         )
         has_pending = self.builder.icmp_signed(
             "!=",
             pending,
             ir.Constant(_I64, 0),
-            name=self._fresh(f"setattr.{attr_name}.has_pending"),
+            name=self._fresh(f"{prefix}.{attr_name}.has_pending"),
         )
         propagate_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"setattr.{attr_name}.propagate"),
+            name=self._fresh(f"{prefix}.{attr_name}.propagate"),
         )
         raise_bb = self.current_function.append_basic_block(
-            name=self._fresh(f"setattr.{attr_name}.raise"),
+            name=self._fresh(f"{prefix}.{attr_name}.raise"),
         )
         self.builder.cbranch(has_pending, propagate_bb, raise_bb)
 
@@ -1272,7 +1245,7 @@ class ExceptionLoweringMixin:
         frame_exc = self.builder.call(
             self.runtime["py_current_exception"],
             [],
-            name=self._fresh("attr.status.frame.exc"),
+            name=self._fresh("attr.status.frame.exc" if setting else "attr.frame.exc"),
         )
         self._emit_exception_frame(frame_exc, span)
         err_target = self._current_try_err_block()
@@ -1990,6 +1963,22 @@ class ExceptionLoweringMixin:
             ],
         )
 
+    def _try_inline_error_edge(
+        self, condition: ir.Value, target: ir.Block, span: Optional[SourceSpan], payload: int,
+    ) -> bool:
+        if not IRBuilder_try_inline_error_edge(
+            self.builder, condition, target, 0 if span is None else int(span.line), 0, payload,
+        ):
+            return False
+        parent_fn = self.current_function
+        if (self._entry_inline_edge_anchor_function is not parent_fn
+                and self.builder._block is parent_fn.blocks[0]):
+            # Hoisted root enters must precede the first exceptional edge
+            # even when it is an attribute or slot status check.
+            self._entry_inline_edge_anchor_function = parent_fn
+            self._entry_inline_edge_anchor_record = condition._instr
+        return True
+
     def _emit_post_call_err_check(
         self,
         span: Optional[SourceSpan] = None,
@@ -2089,23 +2078,9 @@ class ExceptionLoweringMixin:
                 name=self._fresh("call.err.cleanup")
             )
         edge_dest = error_dest if cleanup is None else cleanup
-        if inline_edge and IRBuilder_try_inline_error_edge(
-            self.builder,
-            cmp,
-            edge_dest,
-            0 if span is None else int(span.line),
-            0,
-            -1 if cleanup is not None else payload,
+        if inline_edge and self._try_inline_error_edge(
+            cmp, edge_dest, span, -1 if cleanup is not None else payload,
         ):
-            if (
-                self._entry_inline_edge_anchor_function is not parent_fn
-                and self.builder._block is parent_fn.blocks[0]
-            ):
-                # Entry-hoisted root enters/initializers must precede the
-                # first exceptional edge out of the entry block; see
-                # ``_position_at_entry_hoist_point``.
-                self._entry_inline_edge_anchor_function = parent_fn
-                self._entry_inline_edge_anchor_record = cmp._instr
             if cleanup is not None:
                 resume_block = self.builder._block
                 resume_pos = self.builder._pos

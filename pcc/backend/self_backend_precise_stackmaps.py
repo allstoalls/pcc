@@ -72,7 +72,7 @@ from .precise_stackmap import (
     _RECORD as _STACK_MAP_RECORD_CODEC,
 )
 from .self_backend_aarch64_fragments import AArch64EmissionFragments
-from .self_backend_aarch64_darwin_regs import append_add_offset, emit_add_offset
+from .self_backend_aarch64_darwin_regs import append_add_offset_parts, emit_add_offset
 from .self_backend_aarch64_darwin_slots import (
     append_load_slot_to_reg_parts,
     append_store_reg_to_slot_parts,
@@ -2028,7 +2028,7 @@ class FunctionStackMapPlan:
             append_load_slot_to_reg_parts(
                 owner, fragment, -source_offset, False, 64, "x16",
             )
-            append_add_offset(owner, fragment, "x16", "x16", derived_offset)
+            append_add_offset_parts(owner, fragment, "x16", "x16", derived_offset, None)
             append_store_reg_to_slot_parts(
                 owner, fragment, "x16", -destination_offset, False, 64,
             )

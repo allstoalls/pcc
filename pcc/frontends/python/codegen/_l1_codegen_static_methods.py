@@ -776,6 +776,10 @@ def _part_66(out):
     _append_method(out, '_emit_frame_rooted_object_compare', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_frame_root_slot_for_operand', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_frame_rooted_membership', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
+    _append_method(out, '_try_inline_error_edge', (('self', 'pos', False), ('condition', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('payload', 'pos', False)))
+    _append_method(out, '_failure_report_helper', (('self', 'pos', False), ('attribute', 'pos', False)))
+    _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
+    _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False)))
 
 
 def _build_static_methods():

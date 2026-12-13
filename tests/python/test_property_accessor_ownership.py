@@ -185,9 +185,9 @@ def _owners_and_cfg(body, expected):
         )
         error_lines = [line for line in blocks[error] if line]
         assert len(error_lines) == 2 and re.fullmatch(
-            r"call void (?:\(ptr, ptr, ptr, ptr, i32, i1\) )?"
+            r"call void (?:\(ptr, ptr, ptr, ptr, i32, i1, i64\) )?"
             r"@pcc_slot_call_status_report\.\d+\(ptr [^,()]+, ptr [^,()]+, "
-            r"ptr [^,()]+, ptr [^,()]+, i32 -?\d+, i1 [01]\)", error_lines[0],
+            r"ptr [^,()]+, ptr [^,()]+, i32 -?\d+, i1 [01], i64 -?\d+\)", error_lines[0],
         ), ("property publication reporter", root, error)
         cleanup = re.fullmatch(r"br label %([-\w.$]+)", error_lines[1])
         assert cleanup and cleanup[1] in reachable and cleanup[1] != ready, (

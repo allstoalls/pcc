@@ -8,8 +8,9 @@ from typing import Optional
 
 from pcc.diagnostics import DiagnosticSpan
 from pcc.ir.compat import ir
+from pcc.ir.ir import IRBuilder_can_inline_error_edge
 
-from pcc.frontends.python.py_ast import Expr, Module, Stmt
+from pcc.frontends.python.py_ast import Assign, AugAssign, Expr, ExprStmt, Module, Return, Stmt
 from pcc.frontends.python.codegen.expr_dispatch_lowering import ExprDispatchLoweringMixin
 from pcc.frontends.python.codegen.errors import CodegenDiagnosticError, L1CodegenError
 from pcc.frontends.python.codegen.generation_lowering import GenerationLoweringMixin
@@ -392,6 +393,24 @@ class L1CodeGenEntrypointMixin:
         previous_error_span = self._error_expr_span
         if _sp is not None:
             self._error_expr_span = _sp
+        # Only ordinary, non-suspending leaf statements retire every lexical
+        # call operand before their successor. Keep the cursor monotonic
+        # through nested evaluation, including both arms of a conditional.
+        # A compound statement may retain an operand across its body.
+        saved_cursor = self._operand_scratch_cursor
+        if saved_cursor != -1:
+            # A synthesized statement nested inside an operand must not
+            # reset its parent's cursor, even through further recursion.
+            self._operand_scratch_cursor = -2
+        elif (not payload_scope and not self._generator_ctx_stack
+                and isinstance(stmt, (Assign, AugAssign, ExprStmt, Return))
+                and IRBuilder_can_inline_error_edge(self.builder)):
+            if (self._operand_scratch_function is not scope_function
+                    or self._operand_scratch_entry is not self._current_entry_block):
+                self._operand_scratch_function = scope_function
+                self._operand_scratch_entry = self._current_entry_block
+                self._operand_scratch_slots = []
+            self._operand_scratch_cursor = 0
         try:
             spill = plan_generator_statement_spills(self, stmt)
             if spill is None:
@@ -418,6 +437,7 @@ class L1CodeGenEntrypointMixin:
             self._codegen_trace_dump(exc)
             raise
         finally:
+            self._operand_scratch_cursor = saved_cursor
             self._error_expr_span = previous_error_span
             if lexical_context is not None:
                 lexical_context["lexical_slot_operands"] = previous_lexical

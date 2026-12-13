@@ -31,6 +31,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     function_import_conflict_names,
 )
 from pcc.frontends.python.codegen.self_module_contracts import (
+    IR_PROVIDER_BINDING_CONTRACT,
     PY_AST_FIELD_CONSTRUCTOR_CONTRACT,
     module_has_contract,
 )
@@ -3795,6 +3796,41 @@ class NativeModuleAliasMixin:
                     )
                     if direct is not None:
                         return self._dynamic_export_call_value(expr, direct)
+            # The IR provider publishes through Class.method(builder, ...).
+            # Resolve only the candidate body here. The slot-call guard
+            # captures the live descriptor before evaluating any argument
+            # and verifies the unbound method adapter before a direct call.
+            if (export is None and isinstance(attr.obj, Name)
+                    and module_has_contract(self.ast_module.name, IR_PROVIDER_BINDING_CONTRACT)):
+                info = self.class_lowering.classes.get(attr.obj.ident)
+                if (info is not None and info.owning_module and not info.valueclass
+                        and info.owning_module != self.ast_module.name
+                        and info.export_class_name == attr.obj.ident
+                        and info.method_kinds.get(attr.name) == "instance"
+                        and not attr.name.startswith("__")):
+                    owner = info.owning_module
+                    class_name = info.export_class_name
+                    fn = info.methods.get(attr.name)
+                    fd = self._native_class_method_def(info, attr.name)
+                    symbol = "user_" + self._module_symbol_suffix(owner) + "_" + class_name + "_" + attr.name
+                    provider = self._native_module_exports.get(owner, {})
+                    rows = provider.get(class_name, {}).get("methods", ())
+                    matches = [row for row in rows if row.get("name") == attr.name]
+                    if (len(matches) == 1 and fn is not None and fn.name == symbol
+                            and matches[0].get("symbol") == symbol
+                            and matches[0].get("kind") == "instance"
+                            and matches[0].get("manual_pointer_abi") is False
+                            and matches[0].get("is_async") is False
+                            and matches[0].get("may_park") is False
+                            and class_name + "_" + attr.name + "_method" not in provider
+                            and fd is not None and len(fd.args) == len(fn.function_type.args)
+                            and self._static_import_call_abi(fn)):
+                        direct = self._emit_slot_call_guarded_native(
+                            expr, class_name + "." + attr.name, fn, fd,
+                            symbol + "_method_native_adapter",
+                        )
+                        if direct is not None:
+                            return self._dynamic_export_call_value(expr, direct)
             # Imported computed values keep a dynamic type and a live binding.
             # Reuse ordinary dictionary method guards before materializing the
             # callable: they load that binding once and preserve normal method

@@ -291,6 +291,18 @@ def append_add_offset(
     *,
     scratch_reg: str | None = None,
 ) -> None:
+    append_add_offset_parts(owner, fragment, dest_reg, base_reg, offset, scratch_reg)
+
+
+def append_add_offset_parts(
+    owner: AArch64EmissionFragments,
+    fragment: CompilerInt2,
+    dest_reg: str,
+    base_reg: str,
+    offset: int,
+    scratch_reg: str | None,
+) -> None:
+    """Fixed-arity entry for callers passing an unboxed fragment handle."""
     if offset == 0:
         if dest_reg != base_reg:
             owner.append_move(fragment, dest_reg, base_reg)

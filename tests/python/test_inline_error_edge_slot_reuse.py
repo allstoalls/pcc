@@ -21,6 +21,47 @@ from pcc.frontends.python.pipeline_context import build_closed_world_context
 from pcc.frontends.python.type_infer import infer_module
 
 
+def _operand_kernel(tmp_path, monkeypatch, body):
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    source = tmp_path / "chain.py"
+    source.write_text("def chain(f, x):\n" + body + "    return x\n")
+    modules, exports, derived = build_closed_world_context([str(source)], ["chain"])
+    typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
+    codegen = L1CodeGen(typed, ir_scaffold_mode="on")
+    codegen.module.triple = "arm64-apple-darwin"
+    codegen.generate(typed)
+    prepared = prepare_parsed_module_for_target(
+        codegen._direct_indexed_module,
+        aggregate_returned_indirect=_aggregate_returned_indirect,
+        aggregate_returned_indirect_indexed=_aggregate_returned_indirect_indexed,
+        materialize_legacy_slots=False,
+    )
+    from pcc.backend.self_backend_precise_stackmaps import build_stack_map_plans
+    build_stack_map_plans(prepared.functions, prepared.globals_, target="aarch64-darwin")
+    return next(fn.indexed_kernel for fn in prepared.functions if fn.name.endswith("_chain"))
+
+
+def test_sibling_statements_share_only_retired_operand_storage(tmp_path, monkeypatch):
+    statement = "    x = f(f(x), f(x))\n"
+    single = _operand_kernel(tmp_path, monkeypatch, statement)
+    repeated = _operand_kernel(tmp_path, monkeypatch, statement * 16)
+    for prefix in ("call.slot.cleanup.", "err.frame.land."):
+        count = sum(name.startswith(prefix) for name in single.block_names)
+        assert count > 0
+        assert sum(name.startswith(prefix) for name in repeated.block_names) == count
+
+
+def test_direct_attribute_and_status_checks_keep_the_hot_block(tmp_path, monkeypatch):
+    kernel = _operand_kernel(tmp_path, monkeypatch, "    x = f(x.attr)\n    x = x.attr\n")
+    assert any(name.startswith("call.slot.error.") for name in kernel.block_names)
+    assert any(name.startswith("attr.attr.err.") for name in kernel.block_names)
+    assert not any(name.startswith(("attr.attr.ok.", "attr.attr.raise.", "attr.attr.propagate.",
+                                    "call.slot.ready.")) for name in kernel.block_names)
+
+
 def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")

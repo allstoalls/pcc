@@ -91,6 +91,10 @@ def test_fragment_offset_preserves_scratch_and_large_immediate_choices(dest, bas
     owner = RecordingFragments()
     regs.append_add_offset(owner, owner.fragment, dest, base, offset)
     owner.assert_matches(regs.emit_add_offset(dest, base, offset))
+    for scratch in (None, "x13"):
+        owner = RecordingFragments()
+        regs.append_add_offset_parts(owner, owner.fragment, dest, base, offset, scratch)
+        owner.assert_matches(regs.emit_add_offset(dest, base, offset, scratch_reg=scratch))
 
 
 @pytest.mark.parametrize("offset", (0, 255, 256, 4096, 0x123456))
@@ -266,6 +270,7 @@ def test_empty_routes_and_other_targets_do_not_mutate_populated_fragment(packed_
 def test_native_reload_helper_chain_has_no_list_text_or_type_projection():
     functions = (
         regs.append_const_to_reg_bits, regs.append_const_to_reg, regs.append_add_offset,
+        regs.append_add_offset_parts,
         slots.append_slot_base_address_parts, slots.append_load_slot_to_reg_parts,
         slots.append_store_reg_to_slot_parts,
         stackmaps.FunctionStackMapPlan._append_reload_span_packed,

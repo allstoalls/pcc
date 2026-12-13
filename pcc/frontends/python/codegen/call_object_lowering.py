@@ -558,7 +558,6 @@ class CallObjectLoweringMixin:
         """
         if getattr(self, "_freestanding_module", False):
             raise L1CodegenError("slot-call roots require the managed runtime")
-        name = self._fresh(label + ".operand")
         flag = None
         generator_contexts = getattr(self, "_generator_ctx_stack", ())
         generator_resume = bool(generator_contexts) and (
@@ -570,6 +569,21 @@ class CallObjectLoweringMixin:
         # registered until the existing release/take/error protocol leaves it.
         lexical_scope = generator_resume and generator_contexts[-1].get("lexical_slot_operands", False)
         lifo = not generator_resume or synchronous_lexical or lexical_scope
+        # Only the physical alloca and its ownership record survive across
+        # statements. Each activation still enters a fresh frame. Both
+        # take/release and every exceptional cleanup empty the slot before
+        # the next statement can execute.
+        cursor = getattr(self, "_operand_scratch_cursor", -1)
+        reuse = (cursor >= 0 and not generator_resume
+                 and self._operand_scratch_function is self.current_function
+                 and self._operand_scratch_entry is self._current_entry_block)
+        if reuse:
+            self._operand_scratch_cursor = cursor + 1
+            if cursor < len(self._operand_scratch_slots):
+                slot = self._operand_scratch_slots[cursor]
+                self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
+                return slot
+        name = self._fresh(label + ".operand")
         if lifo:
             slot = self._alloca_in_entry(_CSTR, name=name, init_null=True)
         else:
@@ -600,6 +614,8 @@ class CallObjectLoweringMixin:
         if not hasattr(self, "_slot_call_root_record_index"):
             self._slot_call_root_record_index = {}
         self._slot_call_root_record_index[id(slot)] = (record_index, record)
+        if reuse:
+            self._operand_scratch_slots.append(slot)
         return slot
 
     def _slot_call_root_is_registered(self, slot) -> bool:
@@ -868,18 +884,26 @@ class CallObjectLoweringMixin:
         return cleanup
 
     def _slot_call_status_report_helper(self) -> ir.Function:
+        return self._failure_report_helper(False)
+
+    def _failure_report_helper(self, attribute: bool) -> ir.Function:
         # Keep this private generated function in the existing module-owned
         # declaration map. A new generation replaces that map together with
         # its IR module; no native host-layout field or runtime ABI is added.
         key = "__pcc_slot_call_status_report"
+        prefix = "_pcc_slot_call_status_report"
+        if attribute:
+            key = "__pcc_attribute_error_report"
+            prefix = "_pcc_attribute_error_report"
         existing = self.runtime.get(key)
         if existing is not None:
             if existing.module is not self.module:
                 raise L1CodegenError("slot-status reporter belongs to another module")
             return existing
-        name = self._fresh("_pcc_slot_call_status_report")
+        tag = _BUILTIN_EXC_TAG["AttributeError" if attribute else "RuntimeError"]
+        name = self._fresh(prefix)
         while name in self.module.globals:
-            name = self._fresh("_pcc_slot_call_status_report")
+            name = self._fresh(prefix)
         helper: ir.Function = ir.Function(
             self.module,
             ir.FunctionType(ir.VoidType(), [_CSTR, _CSTR, _CSTR, _CSTR, _I32, _I1, _I64]),
@@ -912,7 +936,7 @@ class CallObjectLoweringMixin:
             )
             self.builder.position_at_end(report)
             exception = self.builder.call(
-                self.runtime["py_exc_new"], [ir.Constant(_I64, 7), message],
+                self.runtime["py_exc_new"], [ir.Constant(_I64, tag), message],
             )
             # Preserve the original borrowed py_raise protocol and call order.
             # py_runtime_error_if_unset uses py_raise_owned and adds its own
@@ -971,14 +995,20 @@ class CallObjectLoweringMixin:
             return
         failed = self.builder.icmp_signed("<", status, ir.Constant(_I64, 0))
         error = self.current_function.append_basic_block(self._fresh("call.slot.error"))
-        ready = self.current_function.append_basic_block(self._fresh("call.slot.ready"))
-        self.builder.cbranch(failed, error, ready)
+        ready = self.builder._block
+        if not self._try_inline_error_edge(failed, error, span, -1):
+            ready = self.current_function.append_basic_block(self._fresh("call.slot.ready"))
+            self.builder.cbranch(failed, error, ready)
         self.builder.position_at_end(error)
+        self._emit_failure_report("slot-call " + operation + " failed", span, False)
+        self.builder.position_at_end(ready)
+
+    def _emit_failure_report(self, text: str, span, attribute: bool) -> None:
         target = self._current_try_err_block()
         if target is None:
             target = self._ensure_fn_err_exit()
-        helper: ir.Function = self._slot_call_status_report_helper()
-        message = self._pooled_cstr_ptr("slot-call " + operation + " failed", ".exc.msg")
+        helper: ir.Function = self._failure_report_helper(attribute)
+        message = self._pooled_cstr_ptr(text, ".exc.msg")
         function_name = ir.Constant(_CSTR, None)
         filename = ir.Constant(_CSTR, None)
         source_line = ir.Constant(_CSTR, None)
@@ -1000,7 +1030,6 @@ class CallObjectLoweringMixin:
              ir.Constant(_I1, 1 if span is not None else 0), carets],
         )
         self.builder.branch(target)
-        self.builder.position_at_end(ready)
 
     def _slot_call_copy_source(self, destination, source, borrowed=False, span=None) -> None:
         registry = getattr(self, "_fn_gc_root_slot_registry", {}).get(

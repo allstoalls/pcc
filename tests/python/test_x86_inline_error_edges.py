@@ -52,8 +52,13 @@ def _direct_module(tmp_path, monkeypatch, triple):
 
 
 def _function_body(asm, name):
-    start = asm.index(name + ":\n")
-    return asm[start:asm.index(".size", start)].splitlines()
+    # A code-frame data label also ends in ".<name>:". Only the exact
+    # function label and its own size directive bound executable code.
+    lines = asm.splitlines()
+    start = lines.index(name + ":")
+    end = next(i for i in range(start + 1, len(lines))
+               if lines[i].startswith(".size " + name + ","))
+    return lines[start:end]
 
 
 @pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])

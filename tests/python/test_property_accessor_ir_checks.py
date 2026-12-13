@@ -175,7 +175,7 @@ def test_cleanup_trampoline_preserves_failure_route(property_body):
 @pytest.mark.parametrize('mutation', (
     'missing-publication', 'wrong-status', 'wrong-predicate', 'unused-condition',
     'reversed-edges', 'missing-reporter', 'wrong-reporter', 'comment-reporter',
-    'skip-error-cleanup', 'trampoline-to-ready',
+    'missing-carets', 'narrow-carets', 'skip-error-cleanup', 'trampoline-to-ready',
 ))
 def test_property_publication_must_guard_its_own_status(property_body, mutation):
     publication, guard, error = publication_guard(property_body)
@@ -203,6 +203,8 @@ def test_property_publication_must_guard_its_own_status(property_body, mutation)
         changed_reporter = {
             'missing-reporter': '',
             'wrong-reporter': reporter.replace('@pcc_slot_call_status_report.', '@unrelated.'),
+            'missing-carets': re.sub(r', i64 -?\d+\)$', ')', reporter),
+            'narrow-carets': re.sub(r', i64 (-?\d+)\)$', r', i32 \1)', reporter),
             'comment-reporter': '  ; ' + reporter.strip(),
         }[mutation]
         changed = replace_once(property_body, error, error.replace(reporter, changed_reporter))
