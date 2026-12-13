@@ -476,6 +476,34 @@ def test_pcc1_threaded_runtime_fixture_is_not_rebuilt_by_every_xdist_worker():
     assert 'xdist_group(name="pcc1_threaded_gc")' in source
 
 
+@pytest.mark.parametrize("system,machine,admitted", (
+    ("darwin", "arm64", True), ("linux", "x86_64", True),
+    ("linux", "aarch64", True), ("win32", "AMD64", True),
+    ("win32", "arm64", False), ("linux", "riscv64", False),
+))
+def test_oracle_platform_and_executable_name(monkeypatch, system, machine, admitted):
+    from tests.python import test_self_host_oracle_diff as oracle
+
+    monkeypatch.setattr(oracle, "sys", SimpleNamespace(platform=system))
+    monkeypatch.setattr(oracle, "platform", SimpleNamespace(machine=lambda: machine))
+    assert oracle._supported_self_host() is admitted
+    assert oracle._stage_filename("pcc2") == ("pcc2.exe" if system == "win32" else "pcc2")
+
+
+def test_oracle_checks_windows_python_imports(monkeypatch, tmp_path):
+    from scripts import verify_nolibpython
+    from tests.python import test_self_host_oracle_diff as oracle
+
+    binary = tmp_path / "pcc2.exe"
+    binary.write_bytes(b"MZ")
+    monkeypatch.setattr(oracle, "sys", SimpleNamespace(platform="win32"))
+    imports = ["kernel32.dll"]
+    monkeypatch.setattr(verify_nolibpython, "linked_libraries", lambda data: imports)
+    assert not oracle._links_libpython(binary)
+    imports.append("Python315.dll")
+    assert oracle._links_libpython(binary)
+
+
 def test_self_host_oracle_stages_are_shared_across_xdist_workers():
     source = (ROOT / "tests/python/test_self_host_oracle_diff.py").read_text(
         encoding="utf-8"
@@ -487,7 +515,10 @@ def test_self_host_oracle_stages_are_shared_across_xdist_workers():
     assert "self_backend_object_cache_key()" in source
     assert "PCC_PY_FRONTEND_IR_CACHE_IDENTITY" in source
     assert "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY" in source
-    assert "fcntl.flock" in source
+    from scripts.file_lock import exclusive_file_lock
+    from tests.python import test_self_host_oracle_diff as oracle
+
+    assert oracle._self_host_artifact_lock is exclusive_file_lock
     assert "os.replace(temporary, pcc1)" in source
     assert "os.replace(temporary, pcc2)" in source
     assert "os.replace(temporary, pcc3)" in source

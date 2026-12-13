@@ -2,7 +2,7 @@
 """Test-only Flow-inspired contracts over REAL emitted PCC shared-return IR.
 
 The production emitter is unchanged. The inline control selects its existing
-target=None cleanup branch, disabling only pinned suffix sharing. No native
+target=None cleanup branch, disabling only fresh-root suffix sharing. No native
 program, collector, bootstrap, or optimizer pass is executed by this experiment.
 """
 
@@ -145,32 +145,18 @@ def parsed_functions(text):
 
 
 def _cleanup_sequence(block, addresses, *, strict):
-    """Recognize actual load/unpin/clear instructions, not symbolic fake IR."""
-    instructions = list(block.instructions)
-    loads = [(index, ins) for index, ins in enumerate(instructions)
-             if ins.kind == "load" and ins.data[0].startswith("gc.root.cleanup.unpin.")]
+    """Each fresh-root leave consumes the exact physical slot once."""
+    calls = [ins for ins in block.instructions if ins.kind == "call"]
     sequence = []
-    used_calls = set()
-    for position, load in loads:
-        value = load.data[0]
-        # Parsed loads carry (destination, result type, pointer type, address).
-        slot = addresses.slot(load.data[3])
-        calls = [(index, ins) for index, ins in enumerate(instructions[position + 1:], position + 1)
-                 if ins.kind == "call"]
-        assert len(calls) >= 2, "pinned cleanup is missing unpin or root clear"
-        unpin_index, unpin = calls[0]
-        clear_index, clear = calls[1]
-        assert addresses.called(unpin, "pcc_gc_unpin"), "pinned cleanup must unpin before clearing"
-        assert addresses.args(unpin) == [value], "unpin must consume this slot's current load"
-        assert addresses.called(clear, "pcc_gc_store_root"), "pinned cleanup is missing root clear"
-        clear_slot, replacement = addresses.args(clear)
-        assert addresses.slot(clear_slot) == slot and replacement == "null", "cleanup must clear the same physical slot"
-        used_calls.update((unpin_index, clear_index))
-        sequence.append(slot)
+    for call in calls:
+        if not addresses.called(call, "pcc_gc_temp_root_leave_fresh"):
+            continue
+        assert not call.data[3] and call.data[1].is_void
+        assert len(call.data[4]) == 1 and call.data[4][0][0].is_ptr
+        sequence.append(addresses.slot(addresses.args(call)[0]))
     if strict:
-        assert len(loads) == 1, "a shared suffix node must contain one current slot load"
-        actual_calls = {index for index, ins in enumerate(instructions) if ins.kind == "call"}
-        assert actual_calls == used_calls, "shared suffix contains an unmodeled effect"
+        assert len(sequence) == 1, "each shared suffix must retire one fresh root"
+        assert len(calls) == 1, "shared suffix contains an unmodeled effect"
     return tuple(sequence)
 
 
@@ -188,8 +174,15 @@ def check_contract(module, functions, snapshots, *, inline=False, require_nonemp
         if check_frames:
             addresses.assert_frame_exits()  # Existing checker, including LIFO joins.
         by_name = {block.name: block for block in blocks}
-        physical_roots = [dest for dest in addresses.allocas if dest.startswith("literal.splat.list.tmp.root.")]
-        ranks = {(dest, 0): index for index, dest in enumerate(physical_roots)}
+        # A function root group owns several distinct byte offsets. Track
+        # each slot in definition order, including standalone allocations.
+        physical_roots = [
+            addresses.slot(ins.data[0])
+            for block in blocks for ins in block.instructions
+            if ins.kind in ("alloca", "gep") and ins.data[0].startswith("literal.splat.list.tmp.root.")
+        ]
+        ranks = {slot: index for index, slot in enumerate(physical_roots)}
+        assert len(ranks) == len(physical_roots), "distinct cleanup roots alias one cell"
         selected = [snapshot for snapshot in snapshots if snapshot.function == name]
         assert selected, "fixture needs observed production return paths"
         path_signatures = []
@@ -205,7 +198,7 @@ def check_contract(module, functions, snapshots, *, inline=False, require_nonemp
                 actual, seen = [], set()
                 head = snapshot.head
                 while head != snapshot.target:
-                    assert head not in seen, "shared pinned suffix must terminate"
+                    assert head not in seen, "shared fresh-root suffix must terminate"
                     seen.add(head)
                     node = by_name[head]
                     assert node.name.startswith("ret.shared.unpin."), "unexpected cleanup path effect"
@@ -223,9 +216,9 @@ def check_contract(module, functions, snapshots, *, inline=False, require_nonemp
             calls = [ins for ins in tail.instructions if ins.kind == "call"]
             if snapshot.rooted:
                 assert len(calls) >= 3
-                assert [ins.data[2] for ins in calls[:3]] == [
-                    "pcc_gc_load_ptr", "pcc_gc_store_root", "pcc_gc_frame_leave_lifo",
-                ], "rooted return must reload before clearing and leaving its LIFO root"
+                assert addresses.called(calls[0], "pcc_gc_load_ptr")
+                assert addresses.called(calls[1], "pcc_gc_store_return_root")
+                assert addresses.called(calls[2], "pcc_gc_frame_leave_lifo")
                 root = addresses.slot(addresses.args(calls[0])[1])
                 assert addresses.slot(addresses.args(calls[1])[0]) == root
                 assert addresses.args(calls[1])[1] == "null"
@@ -250,7 +243,7 @@ def check_contract(module, functions, snapshots, *, inline=False, require_nonemp
                 if ins.kind == "call":
                     counts["static_calls"] += 1
                     counts["call:" + ins.data[2]] += 1
-    counts["cleanup_path_unpins"] = sum(len(sequence) for values in signatures.values() for _, sequence in values)
+    counts["cleanup_path_leaves"] = sum(len(sequence) for values in signatures.values() for _, sequence in values)
     return signatures, dict(counts)
 
 
@@ -277,15 +270,16 @@ def mutate(text, snapshots, kind):
     assert len(matches) == 1, "mutation needs one exact generated suffix"
     match = matches[0]
     lines = match.group("body").splitlines(keepends=True)
-    if kind in ("delete_unpin", "delete_clear", "clear_before_unpin"):
-        unpin = next(i for i, line in enumerate(lines) if "@pcc_gc_unpin(" in line)
-        clear = next(i for i, line in enumerate(lines) if "@pcc_gc_store_root(" in line)
-        if kind == "delete_unpin":
-            del lines[unpin]
-        elif kind == "delete_clear":
-            del lines[clear]
+    if kind in ("delete_leave", "double_leave", "wrong_slot"):
+        leave = next(i for i, line in enumerate(lines) if "@pcc_gc_temp_root_leave_fresh(" in line)
+        if kind == "delete_leave":
+            del lines[leave]
+        elif kind == "double_leave":
+            lines.insert(leave, lines[leave])
         else:
-            lines[unpin], lines[clear] = lines[clear], lines[unpin]
+            later = next(s for s in snapshots if s.function == chosen.function and len(s.slots) > 1)
+            other = next(slot for slot in later.slots if slot not in chosen.slots)
+            lines[leave] = lines[leave].replace("%" + chosen.slots[0] + ")", "%" + other + ")")
         changed = text[:match.start("body")] + "".join(lines) + text[match.end("body"):]
     elif kind in ("bypass_suffix", "add_late_cleanup"):
         target = chosen.target
@@ -305,7 +299,7 @@ def mutate(text, snapshots, kind):
     return changed
 
 
-NEGATIVE_CASES = ("delete_unpin", "delete_clear", "clear_before_unpin", "bypass_suffix", "add_late_cleanup")
+NEGATIVE_CASES = ("delete_leave", "double_leave", "wrong_slot", "bypass_suffix", "add_late_cleanup")
 
 
 def negative_controls(text, snapshots):
@@ -378,7 +372,7 @@ def experiment(*, roots=(1, 2, 4, 8), samples=5, source_revision):
         "boundary": "real PCC host frontend emission and owned-IR checks; NO native/GC execution",
         "source_revision": source_revision, "python": platform.python_version(),
         "platform": platform.platform(), "samples_per_variant": samples,
-        "control": "production inline pinned cleanup; shared frame exits remain enabled",
+        "control": "production inline fresh-root cleanup; shared frame exits remain enabled",
         "rows": rows, "rejected_real_ir_mutations": negatives,
         "performance_limit": "static call savings do not imply fewer calls on an executed path or native speedup",
     }

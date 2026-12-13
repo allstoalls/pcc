@@ -10,12 +10,12 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from pcc.diagnostics.macho_normalize import normalize_macho_metadata
+from scripts.file_lock import exclusive_file_lock as _self_host_artifact_lock
 from tests.host_pcc_pcc1_parity import (
     ParityContractError,
     load_applicability_manifest,
@@ -4300,6 +4300,8 @@ def _supported_self_host() -> bool:
     if sys.platform == "darwin":
         return machine in {"arm64", "aarch64"}
     if sys.platform.startswith("linux"):
+        return machine in {"x86_64", "amd64", "aarch64", "arm64"}
+    if sys.platform == "win32":
         return machine in {"x86_64", "amd64"}
     return False
 
@@ -4311,17 +4313,8 @@ def _shared_self_host_oracle_dir(tmp_path_factory, worker_id: str) -> Path:
     return cached_self_host_oracle_dir()
 
 
-@contextmanager
-def _self_host_artifact_lock(path: Path):
-    import fcntl
-
-    stream = open(path, "a+", encoding="utf-8")
-    try:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-        stream.close()
+def _stage_filename(name: str) -> str:
+    return name + ".exe" if sys.platform == "win32" else name
 
 
 def _selected_pcc1_receipt_path(pcc1: Path) -> Path:
@@ -4335,7 +4328,7 @@ def _selected_pcc1_receipt_path(pcc1: Path) -> Path:
 @pytest.fixture(scope="session")
 def pcc1_self_host_binary(tmp_path_factory, worker_id):
     if not _supported_self_host():
-        pytest.fail("self backend oracle supports macOS arm64 and Linux x86_64")
+        pytest.fail(f"unsupported self-host platform {sys.platform}/{platform.machine()}")
     explicit_pcc1 = os.environ.get("PCC1_BINARY")
     if explicit_pcc1:
         pcc1 = Path(explicit_pcc1).resolve()
@@ -4352,7 +4345,7 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
             pytest.fail(f"PCC1_BINARY is not receipt-verified: {exc}")
         return pcc1
     out_dir = _shared_self_host_oracle_dir(tmp_path_factory, worker_id)
-    pcc1 = out_dir / "pcc1"
+    pcc1 = out_dir / _stage_filename("pcc1")
     receipt = pcc1_receipt_path(pcc1)
     source_key = self_host_source_key()
     object_cache_identity = self_backend_object_cache_key()
@@ -4369,7 +4362,7 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
                 pass
             else:
                 return pcc1
-        temporary = out_dir / f".pcc1.{os.getpid()}.tmp"
+        temporary = out_dir / _stage_filename(f".pcc1.{os.getpid()}.tmp")
         try:
             try:
                 result = subprocess.run(
@@ -4461,10 +4454,10 @@ def pcc2_self_host_binary(tmp_path_factory, worker_id, pcc1_self_host_binary):
         assert pcc2.is_file(), f"PCC2_BINARY does not exist: {pcc2}"
         return pcc2
     out_dir = _shared_self_host_oracle_dir(tmp_path_factory, worker_id)
-    pcc2 = out_dir / "pcc2"
+    pcc2 = out_dir / _stage_filename("pcc2")
     with _self_host_artifact_lock(out_dir / "pcc2.lock"):
         if not pcc2.is_file():
-            temporary = out_dir / f".pcc2.{os.getpid()}.tmp"
+            temporary = out_dir / _stage_filename(f".pcc2.{os.getpid()}.tmp")
             try:
                 _build_next_stage(pcc1_self_host_binary, temporary)
                 os.replace(temporary, pcc2)
@@ -4482,10 +4475,10 @@ def pcc3_self_host_binary(tmp_path_factory, worker_id, pcc2_self_host_binary):
         assert pcc3.is_file(), f"PCC3_BINARY does not exist: {pcc3}"
         return pcc3
     out_dir = _shared_self_host_oracle_dir(tmp_path_factory, worker_id)
-    pcc3 = out_dir / "pcc3"
+    pcc3 = out_dir / _stage_filename("pcc3")
     with _self_host_artifact_lock(out_dir / "pcc3.lock"):
         if not pcc3.is_file():
-            temporary = out_dir / f".pcc3.{os.getpid()}.tmp"
+            temporary = out_dir / _stage_filename(f".pcc3.{os.getpid()}.tmp")
             try:
                 _build_next_stage(pcc2_self_host_binary, temporary)
                 os.replace(temporary, pcc3)
@@ -4508,6 +4501,12 @@ def test_000_self_host_oracle_stage_cache_warmup(
 
 
 def _links_libpython(binary: Path) -> bool:
+    if sys.platform == "win32":
+        from scripts.verify_nolibpython import linked_libraries
+
+        imports = linked_libraries(binary.read_bytes())
+        return any(re.fullmatch(r"(?:lib)?python[0-9._a-z]*[.]dll", name.lower())
+                   for name in imports)
     cmd = (
         ["otool", "-L", str(binary)]
         if sys.platform == "darwin"

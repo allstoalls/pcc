@@ -28,14 +28,17 @@ def emitted():
 
 def test_actual_source_has_nonempty_suffixes_and_both_return_kinds(emitted):
     shared, snapshots, signature, counts, *_ = emitted
-    assert "ret.shared.unpin." in shared and counts["suffix_blocks"] == 6
+    # Three slots each for object, None, and void return tails.
+    assert "ret.shared.unpin." in shared and counts["suffix_blocks"] == 9
     assert {item.rooted for item in snapshots} == {False, True}
     assert len(signature) == 2 and counts["return_paths"] == 16
     expected = ((), (0,), (0,), (1, 0), (1, 0), (2, 1, 0), (2, 1, 0), (2, 1, 0))
     for name, paths in signature.items():
         assert paths[0][1] == ()
         assert tuple(sequence for _, sequence in paths) == expected
-        assert all(rooted == (name == "user_flow_experiment_probe") for rooted, _ in paths)
+        # The two literal None returns do not transfer a managed owner.
+        middle = name == "user_flow_experiment_probe"
+        assert [rooted for rooted, _ in paths] == [False] + [middle] * 6 + [False]
 
 
 def test_actual_shared_and_existing_inline_production_paths_agree(emitted):
@@ -52,9 +55,9 @@ def test_timed_unobserved_emission_is_exactly_the_validated_real_ir(emitted):
 
 def test_static_savings_do_not_claim_executed_path_savings(emitted):
     _, _, _, shared, _, _, _, inline = emitted
-    assert shared["cleanup_path_unpins"] == inline["cleanup_path_unpins"] == 30
-    assert inline["static_calls"] - shared["static_calls"] == 48
-    assert shared["blocks"] - inline["blocks"] == 6
+    assert shared["cleanup_path_leaves"] == inline["cleanup_path_leaves"] == 30
+    assert inline["static_calls"] - shared["static_calls"] == 30 - 9
+    assert shared["blocks"] - inline["blocks"] == 9
 
 
 @pytest.mark.parametrize("kind", experiment.NEGATIVE_CASES)
