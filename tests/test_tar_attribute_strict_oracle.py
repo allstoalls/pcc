@@ -262,6 +262,7 @@ def test_six_strict_compiler_modules_require_real_tables_and_consumers(name, rec
         record_property("type_infer_owned_dict_get_controls", _check_type_infer_owned_dict_get())
     if name == oracle._WINDOWS:
         record_property("windows_owned_signature_subscript_controls", _check_windows_owned_signature_subscript())
+        _check_windows_builder_snapshot()
     if name == oracle._UNSAFE:
         assert oracle.MUTATION_METHOD in required and oracle.DISPATCH_METHOD in required
         assert len(required) == 6
@@ -757,6 +758,43 @@ err.exit:
         '%value = call ptr (ptr, ptr) @pcc_gc_load_ptr(ptr null, ptr %ret)',
         '%value.pcc.null = icmp eq ptr %ret, null\n  %value.pcc.slot = select i1 %value.pcc.null, ptr @.pcc.gc.null.slot, ptr %ret\n  %value = load ptr, ptr %value.pcc.slot')
     oracle._require_type_infer_owned_dict_get(source, fused_section, fused)
+    # The current lowering tests the tag error once, then calls a loaded
+    # method with its bound-self flag instead of materializing kwargs.
+    loaded = fused.replace('%kwargs = alloca ptr', '%scratch = alloca ptr').replace(
+        'store ptr null, ptr %kwargs', 'store ptr null, ptr %scratch')
+    loaded = loaded[:loaded.index('tag2:\n')].replace('label %tag2', 'label %tagcheck') + loaded[loaded.index('tagcheck:\n'):]
+    loaded = loaded.replace('@py_obj_getattr(', '@py_obj_load_method(').replace(
+        'ptr @.pyattr.get, i32 0, i32 0))', 'ptr @.pyattr.get, i32 0, i32 0), ptr %scratch)')
+    loaded = loaded.replace('attrcheck:\n', """attrcheck:
+  %self_value = load ptr, ptr %scratch
+  %bound = icmp ne ptr %self_value, null
+  %flag = zext i1 %bound to i64
+""")
+    loaded = loaded[:loaded.index('genericinvoke:\n')] + """genericinvoke:
+  %method = load ptr, ptr %callable
+  %owner = load ptr, ptr %receiver
+  %tuple = load ptr, ptr %args
+  %invoke = call ptr @py_obj_call_loaded_method(ptr %method, ptr %owner, ptr %tuple, i64 %flag)
+  store ptr %invoke, ptr %result
+""" + loaded[loaded.index('  %pending5 ='):]
+    loaded = '\n'.join(line for line in loaded.splitlines() if '%kwargs' not in line)
+    loaded = loaded.replace('_lifo_local(', '_lifo_local_mapped(')
+    oracle._require_type_infer_owned_dict_get(source, fused_section, loaded)
+    for old, new in (
+        ('label %copyerr, label %tagcheck', 'label %tagcheck, label %copyerr'),
+        ('i32 0), ptr %scratch)', 'i32 0), ptr %args)'),
+        ('load ptr, ptr %scratch', 'load ptr, ptr %receiver'),
+        ('icmp ne ptr %self_value', 'icmp eq ptr %self_value'),
+        ('ptr %owner, ptr %tuple', 'ptr %tuple, ptr %owner'),
+        ('i64 %flag)', 'i64 1)'),
+        ('store ptr %invoke, ptr %result', 'store ptr %invoke, ptr %args'),
+        ('%pending5bad, label %invokefail', '%pending5bad, label %genericok'),
+        ('@pcc_gc_frame_leave_lifo_local_mapped(ptr %args)', '@pcc_gc_frame_leave_lifo_local(ptr %args)'),
+        ('%current = load', 'call void @escape(ptr %scratch)\n  %current = load'),
+    ):
+        assert old in loaded
+        with pytest.raises(AssertionError):
+            oracle._require_type_infer_owned_dict_get(source, fused_section, loaded.replace(old, new, 1))
     mutations = (
         ('ptr ' + table + ')', 'ptr @wrong)'),
         ('icmp slt i64 %copy, 0', 'icmp sgt i64 %copy, 0'),
@@ -918,6 +956,101 @@ done:
     return 2 + len(damages)
 
 
+def _loaded_site(suffix, names, target_name, arguments, tail, *, snapshot=False):
+    f, a, k, out, receiver, bound, scratch = names
+    roots = (f, a, k, out, receiver, bound)
+    load_extra = call_extra = extra_reads = variant = mapped = ""
+    if snapshot:
+        variant = "_snapshot"
+        mapped = "_mapped"
+        signature = f"%signature{suffix}"
+        roots += (signature,)
+        load_extra = f", ptr {signature}"
+        call_extra = f", ptr %loaded_k{suffix}, ptr %loaded_sig{suffix}"
+        extra_reads = (f"  %loaded_k{suffix} = load ptr, ptr {k}\n"
+                       f"  %loaded_sig{suffix} = load ptr, ptr {signature}\n")
+    registrations = ''.join(
+        f'  call void @pcc_gc_frame_enter_lifo_local{mapped}(ptr @frame, ptr {root})\n'
+        for root in roots)
+    return f"""start{suffix}:
+{registrations}  store ptr %self, ptr {receiver}
+  %receiver_value{suffix} = load ptr, ptr {receiver}
+  %getter{suffix} = call ptr @py_obj_load_method{variant}(ptr %receiver_value{suffix}, ptr {target_name}, ptr {scratch}{load_extra})
+  store ptr %getter{suffix}, ptr {f}
+  %scratch_value{suffix} = load ptr, ptr {scratch}
+  %lookup_bound{suffix} = icmp ne ptr %scratch_value{suffix}, null
+  store ptr null, ptr {scratch}
+  br i1 %lookup_bound{suffix}, label %move{suffix}, label %ready{suffix}
+move{suffix}:
+  %move_value{suffix} = load ptr, ptr {receiver}
+  br i1 %scalar{suffix}, label %move_scalar{suffix}, label %move_heap{suffix}
+move_scalar{suffix}:
+  store ptr %move_value{suffix}, ptr {bound}
+  store ptr null, ptr {receiver}
+  br label %ready{suffix}
+move_heap{suffix}:
+  %move_status{suffix} = call i64 @pcc_gc_root_move(ptr {bound}, ptr {receiver})
+  br label %ready{suffix}
+ready{suffix}:
+  call void @pcc_gc_store_root(ptr {receiver}, ptr null)
+  call void @pcc_gc_frame_leave_lifo_local{mapped}(ptr {receiver})
+{arguments}  %bound_value{suffix} = load ptr, ptr {bound}
+  %has_bound{suffix} = icmp ne ptr %bound_value{suffix}, null
+  br i1 %has_bound{suffix}, label %loaded{suffix}, label %fallback{suffix}
+loaded{suffix}:
+  %loaded_f{suffix} = load ptr, ptr {f}
+  %loaded_self{suffix} = load ptr, ptr {bound}
+  %loaded_args{suffix} = load ptr, ptr {a}
+{extra_reads}  %raw{suffix} = call ptr @py_obj_call_method{variant}(ptr %loaded_f{suffix}, ptr %loaded_self{suffix}, ptr %loaded_args{suffix}{call_extra})
+  store ptr %raw{suffix}, ptr {out}
+  %raw_error{suffix} = call i64 @py_err_occurred()
+  %raw_failed{suffix} = icmp ne i64 %raw_error{suffix}, 0
+  br i1 %raw_failed{suffix}, label %failure{suffix}, label %loaded_done{suffix}
+loaded_done{suffix}:
+  br label %invoke_join{suffix}
+fallback{suffix}:
+  %invoke{suffix} = call i64 @py_obj_call_slots(ptr {f}, ptr {a}, ptr {k}, ptr {out})
+  %fallback_failed{suffix} = icmp slt i64 %invoke{suffix}, 0
+  br i1 %fallback_failed{suffix}, label %failure{suffix}, label %fallback_check{suffix}
+fallback_check{suffix}:
+  %fallback_error{suffix} = call i64 @py_err_occurred()
+  %fallback_pending{suffix} = icmp ne i64 %fallback_error{suffix}, 0
+  br i1 %fallback_pending{suffix}, label %failure{suffix}, label %fallback_done{suffix}
+fallback_done{suffix}:
+  br label %invoke_join{suffix}
+failure{suffix}:
+  ret ptr null
+invoke_join{suffix}:
+{tail}"""
+
+
+def _check_windows_builder_snapshot():
+    pool = _Pool()
+    slots = ('%fn', '%args', '%kwargs', '%out', '%receiver', '%bound', '%scratch')
+    body = 'entry:\n' + ''.join(f'  {s} = alloca ptr\n' for s in (*slots, '%signature0'))
+    body += '  store ptr null, ptr %scratch\n  br label %start0\n'
+    body += _loaded_site('0', slots, pool.name('call'), """  %pack = call i64 @py_tuple_from_owned_roots(ptr %array, i64 2, ptr %args)
+  %dict = call ptr @py_dict_new()
+  store ptr %dict, ptr %kwargs
+  %kw = load ptr, ptr %kwargs
+  call void @py_dict_set(ptr %kw, ptr %name, ptr %value)
+""", '  %result = call ptr @pcc_gc_take_slot(ptr %out)\n  ret ptr %result\n',
+        snapshot=True).replace('store ptr %self,', 'store ptr %builder,')
+    oracle._require_windows_builder_call(pool.declarations, body, {'%builder'})
+    for old, new in (
+        ('store ptr %builder,', 'store ptr %owner,'),
+        ('ptr %array, i64 2', 'ptr %array, i64 1'),
+        ('@py_dict_set(ptr %kw,', '@py_dict_set(ptr %other,'),
+        ('load ptr, ptr %signature0', 'load ptr, ptr %kwargs'),
+        ('ptr %loaded_self0,', 'ptr %loaded_args0,'),
+        ('store ptr %raw0, ptr %out', 'store ptr %raw0, ptr %args'),
+        ('label %loaded0, label %fallback0', 'label %fallback0, label %loaded0'),
+    ):
+        assert old in body
+        with pytest.raises(AssertionError):
+            oracle._require_windows_builder_call(pool.declarations, body.replace(old, new, 1), {'%builder'})
+
+
 def _check_owned_pointer_argument_calls():
     source = (Path(__file__).resolve().parents[1]
               / "pcc/frontends/python/codegen/unsafe_lowering.py").read_text()
@@ -979,7 +1112,36 @@ def _check_owned_pointer_argument_calls():
         'self._unsafe_ptr_arg(expr.args[0])', 'self._unsafe_ptr_arg(expr.args[1])', 1)
     with pytest.raises(AssertionError):
         oracle._require_bound_unsafe_ptr_arguments(changed, pool.declarations, body)
-    return 1 + len(damages) + 1
+
+    snapshots = []
+    for n, original in enumerate(calls):
+        names = tuple(f'%{part}{n}' for part in (
+            'fn', 'items', 'kwargs', 'out', 'receiver', 'bound', 'scratch'))
+        setup.extend(f'  {root} = alloca ptr' for root in (*names[-3:], f'%signature{n}'))
+        setup.append(f'  store ptr null, ptr %scratch{n}')
+        arguments = (f'  %args{n} = call ptr @py_instance_get_field(ptr %expr, i32 3)\n'
+                     + original[original.index(f'  %index{n} ='):original.index(f'  %invoke{n} =')])
+        tail = original[original.index(f'  %take{n} ='):]
+        snapshots.append(_loaded_site(n, names, method, arguments, tail, snapshot=True))
+    typed = ('entry:\n' + '\n'.join(setup) + '\n'
+             + ''.join(snapshots[:8]) + pair + ''.join(snapshots[8:]))
+    oracle._require_bound_unsafe_ptr_arguments(source, pool.declarations, typed)
+    snapshot_damages = [
+        ('ptr %expr, i32 3', 'ptr %expr, i32 2'),
+        ('ptr %expr, i32 3', 'ptr %self, i32 3'),
+        ('ptr %scratch7, ptr %signature7', 'ptr %scratch7, ptr %signature6'),
+        ('ptr %loaded_k7, ptr %loaded_sig7', 'ptr %loaded_sig7, ptr %loaded_k7'),
+        ('ptr @frame, ptr %signature7', 'ptr @foreign, ptr %signature7'),
+        ('store ptr %raw7, ptr %out7', 'store ptr %foreign, ptr %out7'),
+        ('ptr %path, ptr %times, ptr %name', 'ptr %times, ptr %path, ptr %name'),
+        ('br i1 %has_bound7, label %loaded7, label %fallback7',
+         'br i1 %has_bound7, label %fallback7, label %loaded7'),
+    ]
+    for old, new in snapshot_damages:
+        assert old in typed
+        with pytest.raises(AssertionError):
+            oracle._require_bound_unsafe_ptr_arguments(source, pool.declarations, typed.replace(old, new, 1))
+    return 3 + len(damages) + len(snapshot_damages)
 
 
 def _check_bound_platform_and_dispatch_calls():
@@ -1113,61 +1275,6 @@ tail:
     # The nonescaping route must prove both loaded and descriptor fallback
     # paths. Preserve every original getter control above; add these controls
     # inside the same existing test node and keep exact hosted inventory.
-    def loaded_site(suffix, names, target_name, arguments, tail):
-        f, a, k, out, receiver, bound, scratch = names
-        roots = (f, a, k, out, receiver, bound)
-        registrations = ''.join(f'  call void @pcc_gc_frame_enter_lifo_local(ptr @frame, ptr {root})\n' for root in roots)
-        return f"""start{suffix}:
-{registrations}  store ptr %self, ptr {receiver}
-  %receiver_value{suffix} = load ptr, ptr {receiver}
-  %getter{suffix} = call ptr @py_obj_load_method(ptr %receiver_value{suffix}, ptr {target_name}, ptr {scratch})
-  store ptr %getter{suffix}, ptr {f}
-  %scratch_value{suffix} = load ptr, ptr {scratch}
-  %lookup_bound{suffix} = icmp ne ptr %scratch_value{suffix}, null
-  store ptr null, ptr {scratch}
-  br i1 %lookup_bound{suffix}, label %move{suffix}, label %ready{suffix}
-move{suffix}:
-  %move_value{suffix} = load ptr, ptr {receiver}
-  br i1 %scalar{suffix}, label %move_scalar{suffix}, label %move_heap{suffix}
-move_scalar{suffix}:
-  store ptr %move_value{suffix}, ptr {bound}
-  store ptr null, ptr {receiver}
-  br label %ready{suffix}
-move_heap{suffix}:
-  %move_status{suffix} = call i64 @pcc_gc_root_move(ptr {bound}, ptr {receiver})
-  br label %ready{suffix}
-ready{suffix}:
-  call void @pcc_gc_store_root(ptr {receiver}, ptr null)
-  call void @pcc_gc_frame_leave_lifo_local(ptr {receiver})
-{arguments}  %bound_value{suffix} = load ptr, ptr {bound}
-  %has_bound{suffix} = icmp ne ptr %bound_value{suffix}, null
-  br i1 %has_bound{suffix}, label %loaded{suffix}, label %fallback{suffix}
-loaded{suffix}:
-  %loaded_f{suffix} = load ptr, ptr {f}
-  %loaded_self{suffix} = load ptr, ptr {bound}
-  %loaded_args{suffix} = load ptr, ptr {a}
-  %raw{suffix} = call ptr @py_obj_call_method(ptr %loaded_f{suffix}, ptr %loaded_self{suffix}, ptr %loaded_args{suffix})
-  store ptr %raw{suffix}, ptr {out}
-  %raw_error{suffix} = call i64 @py_err_occurred()
-  %raw_failed{suffix} = icmp ne i64 %raw_error{suffix}, 0
-  br i1 %raw_failed{suffix}, label %failure{suffix}, label %loaded_done{suffix}
-loaded_done{suffix}:
-  br label %invoke_join{suffix}
-fallback{suffix}:
-  %invoke{suffix} = call i64 @py_obj_call_slots(ptr {f}, ptr {a}, ptr {k}, ptr {out})
-  %fallback_failed{suffix} = icmp slt i64 %invoke{suffix}, 0
-  br i1 %fallback_failed{suffix}, label %failure{suffix}, label %fallback_check{suffix}
-fallback_check{suffix}:
-  %fallback_error{suffix} = call i64 @py_err_occurred()
-  %fallback_pending{suffix} = icmp ne i64 %fallback_error{suffix}, 0
-  br i1 %fallback_pending{suffix}, label %failure{suffix}, label %fallback_done{suffix}
-fallback_done{suffix}:
-  br label %invoke_join{suffix}
-failure{suffix}:
-  ret ptr null
-invoke_join{suffix}:
-{tail}"""
-
     loaded_setup = list(platform_setup)
     loaded_sites = []
     for n, old_site in enumerate(platform_calls):
@@ -1177,7 +1284,7 @@ invoke_join{suffix}:
         start = old_site.index(f'  %empty{n} =')
         end = old_site.index(f'  %invoke{n} =')
         tail = old_site[old_site.index(f'  %take{n} ='):]
-        loaded_sites.append(loaded_site(n, names, target, old_site[start:end], tail))
+        loaded_sites.append(_loaded_site(n, names, target, old_site[start:end], tail))
     loaded_platform = 'entry:\n' + '\n'.join(loaded_setup) + '\n' + ''.join(loaded_sites)
     oracle._require_bound_platform_text(source, pool.declarations, loaded_platform)
     loaded_platform_damages = [
@@ -1213,7 +1320,7 @@ invoke_join{suffix}:
     loaded_dispatch = (dispatch[:dispatch.index('  %getter =')]
                        + ''.join(f'  {root} = alloca ptr\n' for root in loaded_names[-3:])
                        + '  store ptr null, ptr %scratch\n'
-                       + loaded_site('D', loaded_names, mutation,
+                       + _loaded_site('D', loaded_names, mutation,
                                      dispatch[dispatch.index('  store ptr %intrinsic,'):dispatch.index('  %invoke =')],
                                      dispatch[dispatch.index('  %take ='):]))
     oracle._require_bound_file_mutation_dispatch(source, pool.declarations, loaded_dispatch)
@@ -1329,6 +1436,10 @@ published:
   ret void
 """
     oracle._require_owned_registry_copy(section, body)
+    mapped = body.replace('_lifo_local(', '_lifo_local_mapped(')
+    oracle._require_owned_registry_copy(section, mapped)
+    with pytest.raises(AssertionError):
+        oracle._require_owned_registry_copy(section, mapped.replace('leave_lifo_local_mapped(', 'leave_lifo_local(', 1))
     damages = (
         (f'@pcc_gc_root_copy(ptr %slot, ptr {registry})', '@pcc_gc_root_copy(ptr %slot, ptr %foreign)'),
         (f'@pcc_gc_root_copy(ptr %slot, ptr {registry})', f'@pcc_gc_root_copy(ptr %foreign, ptr {registry})'),

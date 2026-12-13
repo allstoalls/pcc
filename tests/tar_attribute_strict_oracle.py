@@ -706,7 +706,7 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
             assignments[token] = match[2]
     names = _binding_cstrings(section, '_unsafe_ptr_arg')
     arg_names = _binding_cstrings(section, 'args')
-    assert names and arg_names
+    assert names
     whole = _Flow(body, exact_addresses=True)
 
     def unique(rows):
@@ -725,6 +725,18 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     getters = [(result, args, instruction) for result, callee, args, instruction in whole.calls
                if callee == 'py_obj_getattr' and result and len(args) == 2
                and has_address(args[1], names, 16)]
+    loaders = [(result, args, line) for result, callee, args, line in whole.calls
+               if result and callee == 'py_obj_load_method_snapshot' and len(args) >= 2
+               and has_address(args[1], names, 16)]
+    if loaders:
+        assert not getters and len(loaders) == len(indices)
+        # Check both sides of the bound-self branch, including the shared
+        # result, before proving the one-item source tuples below.
+        sites = _exact_loaded_bound_method_sites(
+            section, body, '_unsafe_ptr_arg', len(indices), assignments, whole, loaders)
+        getters = loaders
+    else:
+        assert arg_names
     assert len(getters) == len(indices), 'missing or duplicate bound pointer argument lookup'
     starts = [unique([i for i, line in enumerate(lines) if line.strip().endswith(instruction)
                       and line.strip().startswith(result + ' = ')])
@@ -734,18 +746,23 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     result_values = []
     for pos, ((getter, arguments, _instruction), index) in enumerate(zip(getters, indices)):
         assert _binding_origin(whole, arguments[0], {'%self'}) == '%self'
-        start = starts[pos]
-        end = starts[pos + 1] if pos + 1 < len(starts) else len(lines)
-        part = '\n'.join(lines[start:end])
-        flow = _Flow(part, exact_addresses=True)
+        if loaders:
+            _, part, flow, checked_take, _ = next(sites)
+        else:
+            start = starts[pos]
+            end = starts[pos + 1] if pos + 1 < len(starts) else len(lines)
+            part = '\n'.join(lines[start:end])
+            flow = _Flow(part, exact_addresses=True)
         _invoke, operands = unique([(result, args) for result, callee, args, line in flow.calls
             if result and callee == 'py_obj_call_slots' and line.startswith('call i64 ')
             and len(args) == 4 and _binding_origin(flow, args[0], {getter}, rooted=True) == getter])
         invoke_position = unique([i for i, row in enumerate(flow.calls) if row[0] == _invoke])
         earlier = flow.calls[:invoke_position]
-        argv_get, argv_operands, _ = unique([(result, args, line) for result, callee, args, line in earlier
-            if result and callee == 'py_obj_getattr' and len(args) == 2
-            and has_address(args[1], arg_names, 5)])
+        # The typed Call layout is (span, ty, func, args, ...).
+        argv_get, argv_operands = unique([(result, args) for result, callee, args, _ in earlier
+            if result and len(args) == 2 and (
+                (loaders and callee == 'py_instance_get_field' and args[1] == 'i32 3')
+                or (callee == 'py_obj_getattr' and has_address(args[1], arg_names, 5)))])
         assert _binding_origin(whole, argv_operands[0], {'%expr'}) == '%expr'
         item, item_operands = unique([(result, args) for result, callee, args, _ in earlier
             if result and callee == 'py_obj_subscript' and len(args) == 2
@@ -757,7 +774,8 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
         # These outputs belong exclusively to their explicit owned ABI calls;
         # a separate non-null store would make their provenance ambiguous.
         assert not flow.edges.get('*' + argument_slot)
-        assert not flow.edges.get('*' + result_slot)
+        if not loaders:
+            assert not flow.edges.get('*' + result_slot)
         assert _binding_origin(flow, operands[2], {'*@py_None'}, rooted=True) == '*@py_None'
         transfer, transfer_args = unique([(result, args) for result, callee, args, line in earlier
             if result and callee == 'py_tuple_from_owned_roots' and line.startswith('call i64 ')
@@ -771,6 +789,8 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
         assert _binding_origin(flow, item_slot, {item}, rooted=True) == item
         take = unique([result for result, callee, args, _ in flow.calls
             if result and callee == 'pcc_gc_take_slot' and args == [operands[3]]])
+        if loaders:
+            assert take == checked_take
         resolve = unique([result for result, callee, args, _ in flow.calls
             if result and callee == 'pcc_gc_resolve_owned_ptr' and args == ['ptr ' + take]])
         ordered = [unique([i for i, row in enumerate(flow.calls) if row[0] == value])
@@ -796,8 +816,27 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     assert _binding_origin(pair, args[3], set(result_values[6:8])) == result_values[7]
 
 
-def _exact_loaded_bound_method_sites(section, body, method, count, assignments, whole, loaders):
-    """Prove the complete immediate-positional dual invocation ABI, never a loose getter alias."""
+def _require_windows_builder_call(section, body, builders):
+    """Bind the call to owner.builder, including the snapshot keyword ABI."""
+    assignments = dict(re.findall(r'^\s*(%[\w.$]+) = (.*)$', body, re.M))
+    whole = _Flow(body, exact_addresses=True)
+    names = _binding_cstrings(section, 'call')
+    loaders = [(r,a,row) for r,c,a,row in whole.calls
+               if r and c == 'py_obj_load_method_snapshot' and len(a) >= 2
+               and _exact_address(a[1], assignments, names, '[5 x i8]')]
+    if not loaders:
+        _dynamic_attribute_call(section, body, 'call', receiver=builders)
+        return
+    assert len(loaders) == 1
+    sites = _exact_loaded_bound_method_sites(
+        section, body, 'call', 1, assignments, whole, loaders, owners=builders)
+    assert len(list(sites)) == 1
+
+
+def _exact_loaded_bound_method_sites(section, body, method, count, assignments, whole, loaders, *, owners=None):
+    """Prove the complete dual invocation ABI, never a loose getter alias."""
+    if owners is None:
+        owners = {'%self'}
     lines = body.splitlines()
     blocks, result_blocks = {}, {}
     block = None
@@ -882,9 +921,15 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
               for result, _args, instruction in loaders]
     assert starts == sorted(set(starts))
     seen = set()
+    snapshot = method in ('_unsafe_ptr_arg', 'call')
+    invocation = 'py_obj_call_method_snapshot' if snapshot else 'py_obj_call_method'
+    registration = 'pcc_gc_frame_enter_lifo_local'
+    registrations = [(c, a) for _r, c, a, _ in whole.calls
+                     if c in (registration, registration + '_mapped')]
     for pos, (getter, args, getter_instruction) in enumerate(loaders):
-        assert len(args) == 3 and getter_instruction.startswith('call ptr ')
-        assert _binding_origin(whole, args[0], {'%self'}) == '%self'
+        assert len(args) == (4 if snapshot else 3) and getter_instruction.startswith('call ptr ')
+        origin = _binding_origin(whole, args[0], owners)
+        assert origin is not None
         receiver = load_slot(args[0])
         scratch = slot(args[2])
         part = '\n'.join(lines[starts[pos]:starts[pos + 1] if pos + 1 < count else len(lines)])
@@ -894,19 +939,24 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
             and _binding_origin(flow, a[0], {getter}, rooted=True) == getter])
         method_root, arg_slot, kwargs_slot, out_slot = map(slot, operands)
         loaded, loaded_args = unique([(r, a) for r, c, a, line in flow.calls
-            if r and c == 'py_obj_call_method' and len(a) == 3 and line.startswith('call ptr ')
+            if r and c == invocation and len(a) == (5 if snapshot else 3) and line.startswith('call ptr ')
             and _binding_origin(flow, a[0], {getter}) == getter])
-        loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args)
+        loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args[:3])
         assert (loaded_method, loaded_args_slot) == (method_root, arg_slot)
-        assert _binding_origin(whole, 'ptr ' + receiver, {'%self'}, rooted=True) == '%self'
-        assert _binding_origin(whole, 'ptr ' + bound_self, {'%self'}, rooted=True) == '%self'
+        assert _binding_origin(whole, 'ptr ' + receiver, owners, rooted=True) == origin
+        assert _binding_origin(whole, 'ptr ' + bound_self, owners, rooted=True) == origin
         roots = (receiver, method_root, bound_self, arg_slot, kwargs_slot, out_slot)
-        assert len(set((*roots, scratch))) == 7 and not seen.intersection((*roots, scratch))
+        if snapshot:
+            signature = slot(args[3])
+            assert tuple(map(load_slot, loaded_args[3:])) == (kwargs_slot, signature)
+            assert not flow.edges.get('*' + signature)
+            roots += (signature,)
+        assert len(set((*roots, scratch))) == len(roots) + 1 and not seen.intersection((*roots, scratch))
         seen.update((*roots, scratch))
-        registrations = [a for _r, c, a, _line in whole.calls if c == 'pcc_gc_frame_enter_lifo_local']
-        maps = [unique([a[0] for a in registrations if len(a) == 2 and a[1] == 'ptr ' + root]) for root in roots]
+        maps = [unique([(c, a[0]) for c, a in registrations if len(a) == 2 and a[1] == 'ptr ' + root]) for root in roots]
         assert len(set(maps)) == 1
-        assert not any(a[-1] == 'ptr ' + scratch for a in registrations)
+        leave = maps[0][0].replace('enter', 'leave')
+        assert not any(a[-1] == 'ptr ' + scratch for _, a in registrations)
         assert re.search(r'^\s*store ptr null, ptr ' + re.escape(scratch) + '$', '\n'.join(lines[:starts[pos]]), re.M)
         getter_block = result_blocks[getter]
         lookup_store = 'store ptr ' + getter + ', ptr ' + method_root
@@ -928,15 +978,25 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
         receiver_clear = unique([i for i, row in enumerate(blocks[ready]) if re.fullmatch(
             r'call void (?:\(ptr, ptr\) )?@"?pcc_gc_store_root"?\(ptr ' + re.escape(receiver) + r', ptr null\)', row)])
         receiver_leave = unique([i for i, row in enumerate(blocks[ready]) if re.fullmatch(
-            r'call void (?:\(ptr\) )?@"?pcc_gc_frame_leave_lifo_local"?\(ptr ' + re.escape(receiver) + r'\)', row)])
+            r'call void (?:\(ptr\) )?@"?' + leave + r'"?\(ptr ' + re.escape(receiver) + r'\)', row)])
         assert receiver_clear < receiver_leave
         # Exact original argument owners, tuple arity and fallback kwargs.
-        assert _binding_origin(flow, operands[2], {'*@py_None'}, rooted=True) == '*@py_None'
+        if method == 'call':
+            dictionaries = {r for r,c,a,_ in flow.calls if r and c == 'py_dict_new' and not a}
+            kwargs = _binding_origin(flow, operands[2], dictionaries, rooted=True)
+            assert kwargs is not None
+            unique([a for _,c,a,_ in flow.calls if c == 'py_dict_set' and len(a) == 3
+                    and _binding_origin(flow, a[0], dictionaries) == kwargs])
+            unique([a for r,c,a,_ in flow.calls if r and c == 'py_tuple_from_owned_roots'
+                    and len(a) == 3 and a[1:] == ['i64 2', operands[1]]])
+            assert not flow.edges.get('*' + arg_slot)
+        else:
+            assert _binding_origin(flow, operands[2], {'*@py_None'}, rooted=True) == '*@py_None'
         if method == '_target_sys_platform_text':
             unique([r for r, c, a, line in flow.calls if r and c == 'py_tuple_new'
                     and a == ['i64 0'] and line.startswith('call ptr ')
                     and _binding_origin(flow, operands[1], {r}, rooted=True) == r])
-        else:
+        elif not snapshot:
             assert not flow.edges.get('*' + arg_slot)
             transfer, transfer_args = unique([(r, a) for r, c, a, line in flow.calls
                 if r and c == 'py_tuple_from_owned_roots' and len(a) == 3
@@ -1344,8 +1404,38 @@ def require_tar_unsafe_methods(source, section, initializer_body, require_defini
     return [MUTATION_METHOD, DISPATCH_METHOD, *adapters, *pointer_symbols]
 
 
+def _canonical_local_frames(body):
+    """Prove mapped local-frame pairs before using the same slot-flow checks."""
+    if '_lifo_local_mapped(' not in body:
+        return body
+    enters, leaves, maps = {}, {}, {}
+    for raw in body.splitlines():
+        if not re.search(r'@pcc_gc_frame_(enter|leave)_lifo_local(?:_mapped)?\(', raw):
+            continue
+        enter = re.fullmatch(
+            r'\s*call void (?:\(ptr, ptr\) )?@pcc_gc_frame_enter_lifo_local(_mapped)?'
+            r'\(ptr ([@%][\w.$]+), ptr (%[\w.$]+)\)', raw)
+        if enter:
+            if enter[3] in enters:
+                assert enter[3].startswith('%ret.shared.')
+                assert (maps[enter[3]], enters[enter[3]]) == (enter[2], bool(enter[1]))
+            maps[enter[3]] = enter[2]
+            enters[enter[3]] = bool(enter[1])
+        else:
+            leave = re.fullmatch(
+                r'\s*call void (?:\(ptr\) )?@pcc_gc_frame_leave_lifo_local(_mapped)?'
+                r'\(ptr (%[\w.$]+)\)', raw)
+            assert leave
+            if leave[2] in leaves:
+                assert leaves[leave[2]] == bool(leave[1])
+            leaves[leave[2]] = bool(leave[1])
+    assert enters and enters == leaves, 'mismatched local frame registration and cleanup'
+    return re.sub(r'(@pcc_gc_frame_(?:enter|leave)_lifo_local)_mapped\(', r'\1(', body)
+
+
 def _require_owned_registry_copy(section, body):
     """Only the class registry's exact authoritative-global root-copy seam."""
+    body = _canonical_local_frames(body)
     lines = body.splitlines()
     assignments, blocks = {}, {}
     block = None
@@ -1451,6 +1541,7 @@ def _require_owned_registry_copy(section, body):
 
 def _require_windows_signature_subscript(source, section, body):
     """Exact owned-global copy and tuple-unpack seam in windows_platform.emit."""
+    body = _canonical_local_frames(body)
     tree = ast.parse(source)
     emit = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'emit']
     assert len(emit) == 1 and [a.arg for a in emit[0].args.args] == ['owner', 'intrinsic', 'expr']
@@ -1624,6 +1715,7 @@ def _require_windows_signature_subscript(source, section, body):
 
 def _require_type_infer_owned_dict_get(source, section, body):
     """Prove the exact type-inference dict.get guarded native and generic arms."""
+    body = _canonical_local_frames(body)
     owner = TAR_COMPILER_MODULES[5]
     function = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)
                 and n.name == '_unsafe_intrinsic_return_type']
@@ -1764,9 +1856,15 @@ def _require_type_infer_owned_dict_get(source, section, body):
     assert where(tag+' = '+row)==ready
     fail, tagcheck = pending_success(ready)
     cleanup(fail,[receiver])
-    fail, tagcheck = pending_success(tagcheck)
-    cleanup(fail,[receiver])
-    native, generic = branch(assigned('icmp eq i64 '+tag+', 6'),tagcheck)
+    # The fused route checks the tag call's pending error once. The
+    # original route also checked it on the next continuation.
+    is_dict = assigned('icmp eq i64 '+tag+', 6')
+    compare_block = where(is_dict + ' = ' + assignments[is_dict])
+    if tagcheck != compare_block:
+        fail, tagcheck = pending_success(tagcheck)
+        cleanup(fail,[receiver])
+    assert tagcheck == compare_block
+    native, generic = branch(is_dict,tagcheck)
     assert native != generic
 
     name_root = one([m[1] for row in lines if (m:=re.fullmatch(r'store ptr %name, ptr (%[\w.$]+)',row))])
@@ -1792,22 +1890,35 @@ def _require_type_infer_owned_dict_get(source, section, body):
     dominates(native,b); dominates(ready,b)
     none=one([m[1] for row in blocks[b] if (m:=re.fullmatch(r'store ptr (%[\w.$]+), ptr '+re.escape(default),row))])
     assert assignments[none]=='load ptr, ptr @py_None'
-    no_other_stores(default,['null',none]); no_other_stores(result,['null'])
+    no_other_stores(default,['null',none])
     cleanup(fail,[receiver,key,default,result])
     fail,ok=pending_success(ok); cleanup(fail,[receiver,key,default,result])
     for s in (default,key): clear(s,ok)
     native_success=ok
     join=edge(ok)
 
-    attr,a,row=call('py_obj_getattr',lambda r,a: r is not None and len(a)==2
-        and assignments.get(a[0][4:])=='load ptr, ptr '+receiver)
+    attr,kind,a,row=one([(r,c,a,row) for r,c,a,row in flow.calls
+        if r is not None and (c,len(a)) in (('py_obj_getattr',2),('py_obj_load_method',3))
+        and assignments.get(a[0][4:])=='load ptr, ptr '+receiver])
     assert where(attr+' = '+row)==generic
     assert _exact_address(a[1], assignments, _binding_cstrings(section,'get'), '[4 x i8]')
+    scratch=slot(a[2]) if kind=='py_obj_load_method' else None
     callable_slot=one([m[1] for row in blocks[generic] if
         (m:=re.fullmatch(r'store ptr '+re.escape(attr)+r', ptr (%[\w.$]+)',row))])
     slot('ptr '+callable_slot); enters(callable_slot,generic)
     no_other_stores(callable_slot,['null',attr])
     fail,attrcheck=pending_success(generic); cleanup(fail,[receiver,result,callable_slot])
+    if scratch:
+        # out_self is an unrooted scratch pointer, used only to decide whether
+        # the original, still-rooted receiver must supply the implicit self.
+        self_value = assigned('load ptr, ptr ' + scratch)
+        bound = assigned('icmp ne ptr ' + self_value + ', null')
+        flag = assigned('zext i1 ' + bound + ' to i64')
+        assert [line for line in lines if scratch in _tokens(line)] == [
+            scratch + ' = alloca ptr', 'store ptr null, ptr ' + scratch, attr + ' = ' + row,
+            self_value + ' = ' + assignments[self_value]]
+        expected = [v + ' = ' + assignments[v] for v in (self_value, bound, flag)]
+        assert [line for line in blocks[attrcheck] if line in expected] == expected
     current=one([r for r,rhs in assignments.items() if rhs=='load ptr, ptr '+callable_slot
                  and r+' = '+rhs in blocks[attrcheck]])
     bad,good=branch(assigned('icmp eq ptr '+current+', null'),attrcheck)
@@ -1826,28 +1937,48 @@ def _require_type_infer_owned_dict_get(source, section, body):
     no_other_stores(args_slot,['null'])
     _,fail,ok=status(r,row); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
     fail,ok=pending_success(ok); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
-    r,a,row=call('py_obj_call_slots',lambda r,a: len(a)==4 and a[0]=='ptr '+callable_slot)
-    assert a[1]=='ptr '+args_slot and a[3]=='ptr '+result
-    kwargs=slot(a[2]); enters(kwargs,ok)
-    none=one([m[1] for row in blocks[ok] if (m:=re.fullmatch(r'store ptr (%[\w.$]+), ptr '+re.escape(kwargs),row))])
-    assert assignments[none]=='load ptr, ptr @py_None'; no_other_stores(kwargs,['null',none])
-    invoke_block,fail,ok=status(r,row)
+    release=[args_slot,callable_slot]
+    if scratch:
+        r,a,row=call('py_obj_call_loaded_method',lambda r,a: r is not None and len(a)==4
+            and assignments.get(a[0][4:])=='load ptr, ptr '+callable_slot)
+        invoke_block=where(r+' = '+row)
+        assert invoke_block==ok and row.startswith('call ptr ')
+        rows=blocks[ok]
+        invoke_index=rows.index(r+' = '+row)
+        for arg,s in zip(a[:3],(callable_slot,receiver,args_slot)):
+            loaded(arg,s)
+            assert arg[4:]+' = '+assignments[arg[4:]] in rows[:invoke_index]
+        assert a[3]=='i64 '+flag
+        no_other_stores(result,['null',r])
+        assert invoke_index + 1 < len(rows) and rows[invoke_index+1]=='store ptr '+r+', ptr '+result
+        assert any('@py_err_occurred(' in line for line in rows[invoke_index+2:])
+    else:
+        no_other_stores(result,['null'])
+        r,a,row=call('py_obj_call_slots',lambda r,a: len(a)==4 and a[0]=='ptr '+callable_slot)
+        assert a[1]=='ptr '+args_slot and a[3]=='ptr '+result
+        kwargs=slot(a[2]); enters(kwargs,ok)
+        none=one([m[1] for row in blocks[ok] if (m:=re.fullmatch(r'store ptr (%[\w.$]+), ptr '+re.escape(kwargs),row))])
+        assert assignments[none]=='load ptr, ptr @py_None'; no_other_stores(kwargs,['null',none])
+        invoke_block,fail,ok=status(r,row)
+        release.insert(0,kwargs)
+        cleanup(fail,[receiver,result,*release])
     assert invoke_block in reachable(good) and invoke_block not in reachable(native, (join,))
     dominates(good,invoke_block)
-    cleanup(fail,[receiver,result,callable_slot,args_slot,kwargs])
-    fail,ok=pending_success(ok); cleanup(fail,[receiver,result,callable_slot,args_slot,kwargs])
-    for s in (kwargs,args_slot,callable_slot): clear(s,ok)
+    fail,ok=pending_success(ok); cleanup(fail,[receiver,result,*release])
+    for s in release: clear(s,ok)
     assert edge(ok)==join
     assert {b for b, targets in successors.items() if join in targets} == {ok, native_success}
     dominates(copy_block,join)
-    owned = {receiver,key,default,result,callable_slot,item,args_slot,kwargs}
-    assert len(owned) == 8
+    owned = {receiver,key,default,result,item,*release}
+    assert len(owned) == 5+len(release) and scratch not in owned
     # Each slot may participate only in the exact local protocol operations
     # witnessed above, and may never be overwritten by another call.
     allowed = {'pcc_gc_frame_enter_lifo_local', 'pcc_gc_frame_leave_lifo_local',
                'pcc_gc_root_copy', 'pcc_gc_root_copy_local',
-               'py_dict_get_default_slots', 'py_obj_call_slots',
+               'py_dict_get_default_slots',
                'py_tuple_from_owned_roots', 'pcc_gc_take_slot', 'pcc_gc_store_root'}
+    if not scratch:
+        allowed.add('py_obj_call_slots')
     for _r, callee, args, row in flow.calls:
         involved = set().union(*(_tokens(arg) for arg in args)) & owned
         if involved:
@@ -1954,7 +2085,7 @@ def require_tar_attribute_module(name, source, section, remaining_sections, requ
                     if result and callee == 'py_obj_getattr' and len(operands) == 2
                     and flow.reaches(operands[0], owner) and flow.reaches(operands[1], builder_names)}
         assert builders, 'missing owner.builder lookup'
-        _dynamic_attribute_call(section, body, "call", receiver=builders)
+        _require_windows_builder_call(section, body, builders)
     if name == _UNSAFE:
         tree = ast.parse(source)
         owner = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'UnsafeIntrinsicMixin')
