@@ -92,6 +92,7 @@ SHARED = {
         "tests/python/test_native_object_fastpath.py::test_fixed_relocation_reads_execute_natively_under_all_collectors[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc0]",
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
+        "tests/python/test_native_object_fastpath.py::test_final_link_row_kernels_execute_natively[pcc1]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
     ],
