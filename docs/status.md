@@ -28,21 +28,21 @@ hashes separately. Keep the other qualification requirements in #186.
 
 Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
 passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
-The [validation at `dc0424232`](https://github.com/allstoalls/pcc/actions/runs/49087196255)
+The [validation at `5c2884209`](https://github.com/allstoalls/pcc/actions/runs/49109097974)
 built Stage1 on all four platforms. All four timed out during Stage2. Keep
 the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
-The [macOS job](https://github.com/allstoalls/pcc/actions/runs/49087196255/job/150995472756)
-completed the previously rejected worker. A separate guarded local replay
-with 2.45 GB available emitted identical bytes. Windows code generation
-reached four concurrent workers but still finished only six modules.
-Measure native worker CPU time on matching inputs before tuning further.
+Across nine modules completed on all four targets, direct emission used
+66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-On local macOS arm64 at `dc0424232`, Stage2 matched Stage1 byte for byte
-but took 1,562 s versus 1,317 s. Stage3 ran out of time. Check the native
+On local macOS arm64 at `a2cd06cec`, cold Stage1 and Stage2 produced identical
+images in 941 s and 1,175 s including execution checks (6 and 10 workers,
+4.03 and 8.13 GiB peak tree RSS). Stage3 was deferred. About 624 s remained.
+Stage2 workers took 836 s and linking took 194 s. Reduce emitted work and
+measure native backend finalization on matching inputs. Check the native
 [traceback provider](../tests/python/test_traceback_current_provider.py)
 and both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
-again on the candidate. The [preflight at `08e4423fd`](https://github.com/allstoalls/pcc/actions/runs/49097922977)
-also needs a separate [explicit closure check](../tests/integration/test_worker_size_prior_closed_world.py).
+again on the candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
+at `060017bb2` verified 197 modules and 34 objects locally on macOS arm64.
 Require the live sys module for value uses while preserving the small
 [import corpus](../tests/test_ci_ab_import_scan_corpus.py) and every linked
 object receipt. A local Windows-target IR check cannot qualify Windows execution.
