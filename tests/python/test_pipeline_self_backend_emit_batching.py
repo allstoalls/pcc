@@ -688,6 +688,24 @@ def test_pipeline_wrapper_forwards_only_diagnostic_small_sizes(monkeypatch):
     )
 
 
+def test_host_emit_stays_in_process_when_the_tree_cannot_hold_a_worker(monkeypatch):
+    from pcc.frontends.python import pipeline
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+
+    choose = pipeline._source_self_backend_emit_workers_worthwhile
+    floor = workers.WORKER_COORDINATOR_RESERVE_BYTES
+    base = emit.HOST_EMIT_WORKER_BASE_BYTES
+    for inputs in (["small"] * 4, ["x" * 1_000_000]):
+        for budget in (floor, floor + base - 1):
+            monkeypatch.setenv(workers.WORKER_TREE_BUDGET_ENV, str(budget))
+            assert not choose(inputs)
+        monkeypatch.setenv(workers.WORKER_TREE_BUDGET_ENV, str(16 << 30))
+        assert choose(inputs)
+        monkeypatch.delenv(workers.WORKER_TREE_BUDGET_ENV)
+        assert choose(inputs)
+        assert not choose(["small"] * 3)
+
+
 @pytest.mark.parametrize("declared", [False, True])
 def test_weighted_worker_commands_take_the_declared_child_budget(monkeypatch, declared):
     from pcc.frontends.python import pipeline_frontend_workers as workers

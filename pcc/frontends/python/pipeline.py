@@ -1423,6 +1423,15 @@ def _emit_self_objects_many_in_process(
 
 
 def _source_self_backend_emit_workers_worthwhile(ir_texts: list[str]) -> bool:
+    # The host can emit in this process. Avoid committing its IR to a
+    # child-only cache plan when even the minimum child cannot be admitted.
+    # The outer tree guard still covers emission and the owned linker.
+    budget = _pipeline_frontend_workers.worker_tree_budget_bytes(
+        os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, "")
+    )
+    if 0 < budget < (_pipeline_frontend_workers.WORKER_COORDINATOR_RESERVE_BYTES
+                     + _pipeline_self_backend_emit.HOST_EMIT_WORKER_BASE_BYTES):
+        return False
     if len(ir_texts) >= 4:
         return True
     total_bytes = 0
