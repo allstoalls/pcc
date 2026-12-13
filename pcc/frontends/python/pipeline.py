@@ -3012,7 +3012,8 @@ def _compile_python_routed(
     _profile_end(profile, "detect_native_extension_exports", t)
 
     runtime_port_abi_exports = None
-    if python_library and _is_py_runtime_library_source(src_path):
+    runtime_library = python_library and _is_py_runtime_library_source(src_path)
+    if runtime_library:
         runtime_port_abi_exports = _copy_native_module_exports(
             PORT_ABI_NATIVE_EXPORTS
         )
@@ -3062,7 +3063,7 @@ def _compile_python_routed(
     if python_library:
         codegen._python_library = True
         codegen._skip_program_main = True
-        if freestanding_module or _is_py_runtime_library_source(src_path):
+        if freestanding_module or runtime_library:
             codegen._suppress_implicit_gc_roots = True
             codegen._suppress_borrowed_return_retain = True
     # Layer1 codegen returns IR text here.  Do not defensively call

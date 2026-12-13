@@ -8,6 +8,32 @@ import sys
 import pytest
 
 
+def test_runtime_library_source_checks_physical_owner(tmp_path):
+    from pcc.frontends.python.pipeline_runtime_archive import is_library_source
+
+    runtime = tmp_path / "runtime"
+    py = runtime / "py"
+    py.mkdir(parents=True)
+    module = py / "unit.py"
+    module.write_text("value = 1\n")
+    other = runtime / "py-other"
+    other.mkdir()
+    foreign = other / "unit.py"
+    foreign.write_text("value = 2\n")
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(runtime, target_is_directory=True)
+        (py / "outside.py").symlink_to(foreign)
+    except OSError as error:
+        if sys.platform != "win32":
+            raise
+        pytest.skip(f"Windows symlinks unavailable: {error}")
+    assert is_library_source(str(runtime), str(alias / "py" / "unit.py"))
+    assert is_library_source(str(alias), str(module))
+    assert not is_library_source(str(runtime), str(foreign))
+    assert not is_library_source(str(runtime), str(py / "outside.py"))
+
+
 @pytest.fixture
 def darwin_archive_policy(monkeypatch):
     """Exercise the retained Make reference policy on every test host.

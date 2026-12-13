@@ -97,8 +97,11 @@ def compiler_sources_newer_than(
 
 
 def is_library_source(runtime_dir: str, src_path: str) -> bool:
-    runtime_py_dir = os.path.abspath(os.path.join(runtime_dir, "py"))
-    source_path = os.path.abspath(src_path)
+    # A runtime port receives ABI constants and owns its own root protocol.
+    # Resolve both sides, including aliases such as /tmp on Darwin. A link
+    # under runtime/py pointing at an ordinary module must not grant that ABI.
+    runtime_py_dir = os.path.realpath(os.path.join(runtime_dir, "py"))
+    source_path = os.path.realpath(src_path)
     if source_path.startswith(runtime_py_dir + os.sep):
         return True
     parts = source_path.split(os.sep)
