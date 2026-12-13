@@ -48,6 +48,13 @@ def _return_type(typed, function_name: str):
 
 _INTRINSIC_SOURCE = """
     from pcc.unsafe import malloc, ptr_add, stack_alloc, load_i64, int_to_ptr, null
+    from pcc.unsafe import directory_open, directory_next
+
+    def open_stream(path):
+        return directory_open(path)
+
+    def read_entry(stream):
+        return directory_next(stream)
 
     def fresh(size: int):
         return malloc(size)
@@ -68,7 +75,7 @@ _INTRINSIC_SOURCE = """
 
 def test_pointer_intrinsics_type_as_int_in_application_modules() -> None:
     typed = _infer(_INTRINSIC_SOURCE)
-    for name in ("fresh", "shifted", "on_stack", "zero"):
+    for name in ("fresh", "shifted", "on_stack", "zero", "open_stream", "read_entry"):
         assert isinstance(_return_type(typed, name), IntType), name
     assert isinstance(_return_type(typed, "word"), IntType)
 
@@ -76,7 +83,7 @@ def test_pointer_intrinsics_type_as_int_in_application_modules() -> None:
 @pytest.mark.parametrize("directive", ["__pcc_freestanding__", "__pcc_runtime_port__"])
 def test_pointer_lane_modules_keep_pointer_intrinsics_dynamic(directive: str) -> None:
     typed = _infer(directive + " = True\n" + textwrap.dedent(_INTRINSIC_SOURCE))
-    for name in ("fresh", "shifted", "on_stack", "zero"):
+    for name in ("fresh", "shifted", "on_stack", "zero", "open_stream", "read_entry"):
         assert isinstance(_return_type(typed, name), DynType), name
 
 
@@ -270,6 +277,48 @@ main()
                               capture_output=True, text=True, timeout=20)
         assert done.returncode == 0, f"GC{backend}: {done.stdout}{done.stderr}"
         assert done.stdout.strip() == "ADDRESS_DIFFERENCE_OK"
+
+
+def test_directory_entry_keeps_its_byte_address(tmp_path, pcc_runtime_archive):
+    # Darwin places d_name 21 bytes into the record. Treating its low bit
+    # as a boxed integer tag would shift the address before the first load.
+    src = tmp_path / "directory.py"
+    exe = tmp_path / "directory_probe"
+    directory = tmp_path / "entries"
+    directory.mkdir()
+    (directory / "x").write_bytes(b"")
+    src.write_text("""from pcc.unsafe import (
+    cstr, directory_close, directory_entry_type, directory_error,
+    directory_next, directory_open, load_i8, ptr_is_null,
+)
+
+def classify(stream, entry):
+    return directory_entry_type(stream, entry)
+
+def main():
+    stream = directory_open(cstr("."))
+    assert not ptr_is_null(stream)
+    found = 0
+    try:
+        while True:
+            entry = directory_next(stream)
+            if ptr_is_null(entry):
+                assert directory_error(stream) == 0
+                break
+            if load_i8(entry, 0) == 120 and load_i8(entry, 1) == 0:
+                assert classify(stream, entry) in (0, 1)
+                found += 1
+    finally:
+        assert directory_close(stream) == 0
+    print(found)
+
+main()
+""")
+    compile_python(str(src), str(exe), ir_scaffold_mode="on",
+                   backend="self", runtime_archive=str(pcc_runtime_archive))
+    done = subprocess.run([str(exe)], cwd=directory, capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "1\n"
 
 
 def test_runtime_port_sibling_keeps_the_pointer_lane_when_compiled_in_a_closure(tmp_path: Path) -> None:

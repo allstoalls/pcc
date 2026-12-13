@@ -28,15 +28,23 @@ hashes separately. Keep the other qualification requirements in #186.
 
 Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
 passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
-The [validation at `1c81ef1e9`](https://github.com/allstoalls/pcc/actions/runs/49023001246)
-built Stage1 on all four platforms, including macOS after the payload transfer
-fix. Stage2 timed out on every CI platform before Stage3. Rerun both
-pytest selections after the collection fixes. Require the package,
-bootstrap, source frontend and test results at one release SHA.
+The [validation at `86f2d2332`](https://github.com/allstoalls/pcc/actions/runs/49055865003)
+built Stage1 on all four platforms. Stage2 exhausted the 1,800 s integration
+budget on Linux x86_64, Linux arm64 and Windows. On macOS the next worker
+after `class_gen` needed a 2.60 GB reservation with 2.34 GB available. Measure
+that worker under the CI memory cap. Stage3 remains unqualified in CI.
 
-On macOS arm64, [stack-map reuse](../tests/python/test_aarch64_physical_frame.py)
-passed the local self-backend bootstrap with a 16 GiB tree ceiling. All three
-images matched byte for byte. Stage2 took 1,542 s versus 1,291 s for Stage1
+Rerun Windows collection and the [two-root ownership test](../tests/python/test_slot_call_exception_cleanup.py)
+after the checkpoint import, directory address and indexed traceback fixes.
+Local macOS compilation and execution now succeed, but the four object
+files exceed the 2 MiB capture limit. The missing link receipt still blocks
+qualification. Require package, bootstrap, frontend and both pytest
+selections at one release SHA.
+
+On macOS arm64 the [directory address fix](../tests/python/test_raw_addresses_are_ints.py)
+and [stack-map reuse](../tests/python/test_aarch64_physical_frame.py) passed
+local self-backend bootstrap with a 16 GiB tree ceiling. All three images
+matched byte for byte. Stage2 took 1,532 s versus 1,297 s for Stage1
 with their default worker settings. Keep the speed target open. The rebuilt
 Stage1 compiled and ran the isolated GUI and Gateway probes after the
 [extern re-export fix](../tests/python/test_extern_reexport.py). Recheck

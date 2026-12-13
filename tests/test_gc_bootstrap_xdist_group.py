@@ -16,18 +16,16 @@ def test_full_gc_bootstraps_remain_independently_schedulable(tmp_path: Path) -> 
     probe = tmp_path / "test_full_gc_group_probe.py"
     probe.write_text(
         """
-import fcntl
 import os
 from pathlib import Path
+from scripts.file_lock import exclusive_file_lock
 
 
 def _record_worker() -> None:
     path = Path(os.environ["PCC_XDIST_GROUP_PROBE"])
-    with path.open("a", encoding="utf-8") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-        stream.write(os.environ.get("PYTEST_XDIST_WORKER", "controller") + "\\n")
-        stream.flush()
-        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    with exclusive_file_lock(path.with_suffix(".lock")):
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(os.environ.get("PYTEST_XDIST_WORKER", "controller") + "\\n")
 
 
 def test_full_three_stage_bootstrap_probe_gc0() -> None:

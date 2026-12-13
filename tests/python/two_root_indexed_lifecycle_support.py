@@ -34,6 +34,12 @@ _LOCAL_SUFFIXES = ("_local", "_local_mapped")
 _MAX_MODULE_BYTES = 2 * 1024 * 1024
 _MAX_DUMP_FILES = 128
 
+# Both ownership programs use the same probe. Its traceback can have three
+# entries on one line. Only fail() has four tildes followed by two carets
+# at this offset in the dedented source.
+_PROBE_SOURCE = b"return callee(make(), fail())"
+_FAIL_CARETS = _PROBE_SOURCE.index(b"fail()") | (4 << 16) | (2 << 32)
+
 
 @dataclass(frozen=True)
 class _Instruction:
@@ -298,11 +304,11 @@ def _landing(graph, block, payload, source_line):
              and call.symbol == "py_exc_append_frame_indexed"]
     assert len(calls) == 1, "unsupported shared landing consumer"
     call = calls[0]
-    assert (not call.indirect and not call.vararg and call.fixed_args == 6
-            and len(call.args) == 6 and graph.is_type(call.result_type, "void")
-            and all(graph.is_type(ty, "ptr") for ty, _ in call.args[:5])
-            and graph.is_type(call.args[5][0], "int", 32)
-            and call.args[5][1] == load.dest), "landing does not consume its payload"
+    assert (not call.indirect and not call.vararg and call.fixed_args == 7
+            and len(call.args) == 7 and graph.is_type(call.result_type, "void")
+            and all(graph.is_type(ty, "ptr") for ty, _ in call.args[:6])
+            and graph.is_type(call.args[6][0], "int", 32)
+            and call.args[6][1] == load.dest), "landing does not consume its payload"
     lines = graph.global_(call.args[3][1])
     sources = graph.global_(call.args[4][1])
     assert (lines.is_internal and lines.is_constant and not lines.tls_model
@@ -311,17 +317,37 @@ def _landing(graph, block, payload, source_line):
     assert (sources.is_internal and sources.is_constant and not sources.tls_model
             and sources.type.kind == "array" and sources.type.elem.kind == "ptr"
             and sources.type.count == lines.type.count), "invalid traceback source table"
+    carets = graph.global_(call.args[5][1])
+    assert (carets.is_internal and carets.is_constant and not carets.tls_model
+            and carets.type.kind == "array" and carets.type.elem.kind == "int"
+            and carets.type.elem.width == 64 and carets.type.count == lines.type.count), (
+        "invalid traceback caret table"
+    )
+    caret_initializer = carets.initializer.strip()
+    assert caret_initializer.startswith("[") and caret_initializer.endswith("]"), (
+        "unsupported traceback caret initializer"
+    )
+    caret_entries = caret_initializer[1:-1].split(",")
+    assert len(caret_entries) == carets.type.count, "traceback caret cardinality"
+    caret_values = []
+    for entry in caret_entries:
+        match = re.fullmatch(r"\s*i64\s+([0-9]{1,20})\s*", entry)
+        assert match and int(match[1]) < 2**64, "invalid packed traceback carets"
+        caret_values.append(int(match[1]))
     source_initializer = sources.initializer.strip()
     assert source_initializer.startswith("[") and source_initializer.endswith("]"), (
         "unsupported traceback source initializer"
     )
     source_entries = source_initializer[1:-1].split(",")
     assert len(source_entries) == sources.type.count, "traceback source cardinality"
+    source_values = []
     for entry in source_entries:
         match = re.fullmatch(r"\s*ptr\s+(null|@([\w.$-]+))\s*", entry)
         assert match is not None, "traceback source entry is not a typed pointer"
         name = match[2]
-        if name is not None:
+        if name is None:
+            source_values.append(None)
+        else:
             referenced = [item for item in graph.module.globals_ if item.name == name]
             assert len(referenced) == 1, "missing or ambiguous traceback source global"
             source = referenced[0]
@@ -334,6 +360,7 @@ def _landing(graph, block, payload, source_line):
             assert len(data) == source.type.count and data.endswith(b"\0"), (
                 "invalid traceback source global bytes"
             )
+            source_values.append(data[:-1])
     initializer = lines.initializer.strip()
     assert initializer.startswith("[") and initializer.endswith("]"), "unsupported line table"
     entries = initializer[1:-1].split(",")
@@ -343,8 +370,10 @@ def _landing(graph, block, payload, source_line):
         match = re.fullmatch(r"\s*i32\s+([0-9]+)\s*", entry)
         assert match is not None, "unsupported traceback line"
         values.append(int(match[1]))
-    assert values[payload] == source_line, "landing payload belongs to another error site"
-    assert values.count(source_line) == 1, "ambiguous shared landing source line"
+    sites = list(zip(values, source_values, caret_values, strict=True))
+    expected = (source_line, _PROBE_SOURCE, _FAIL_CARETS)
+    assert sites[payload] == expected, "landing payload belongs to another error site"
+    assert sites.count(expected) == 1, "ambiguous shared landing error site"
     graph.no_edges(block)
     term = kernel.terminator_header(block)
     assert term.first == BR, "conditional shared landing continuation"

@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Intrinsics whose lowering returns a raw pointer although type inference
 # leaves their result dynamic (they are not in _POINTER_INTRINSICS).
 _DYNAMIC_RAW_POINTER_INTRINSICS = frozenset({
-    "windows_full_path", "windows_real_path", "directory_open", "directory_next",
+    "windows_full_path", "windows_real_path",
 })
 
 

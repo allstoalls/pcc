@@ -10,7 +10,7 @@ def emit(owner, intrinsic, expr):
     if intrinsic == "directory_entry_type":
         return _entry_type(owner, expr)
     owner._unsafe_expect_arity(intrinsic, expr, 1)
-    argument = owner._unsafe_ptr_arg(expr.args[0])
+    argument = owner._unsafe_address_arg(expr.args[0])
     result_type = pointer if intrinsic in ("directory_open", "directory_next") else i64
     platform = owner._target_sys_platform_text()
     if platform in ("linux", "win32"):
@@ -39,8 +39,8 @@ def emit(owner, intrinsic, expr):
 
 def _entry_type(owner, expr):
     owner._unsafe_expect_arity("directory_entry_type", expr, 2)
-    stream = owner._unsafe_ptr_arg(expr.args[0])
-    entry = owner._unsafe_ptr_arg(expr.args[1])
+    stream = owner._unsafe_address_arg(expr.args[0])
+    entry = owner._unsafe_address_arg(expr.args[1])
     platform = owner._target_sys_platform_text()
     i8, i32, i64 = ir.IntType(8), ir.IntType(32), ir.IntType(64)
     if platform in ("linux", "darwin"):

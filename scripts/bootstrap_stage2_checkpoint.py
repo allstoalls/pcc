@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import os
 from pathlib import Path
 import platform
@@ -77,6 +76,8 @@ def _validate_route(options, command):
 
 
 def _lease(root):
+    import fcntl
+
     path = root / ".lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:

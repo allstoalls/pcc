@@ -637,6 +637,7 @@ _POINTER_INTRINSICS: frozenset[str] = frozenset({
     "malloc", "calloc", "realloc", "cstr", "global_addr", "function_addr",
     "global_load_ptr", "ptr_add", "int_to_ptr", "null", "frame_address",
     "capture_gc_registers", "load_ptr", "memset",
+    "directory_open", "directory_next",
     "memcpy", "memmove", "getcwd", "stack_alloc", "dynamic_library_open",
     "dynamic_library_open_global", "dynamic_library_symbol",
     "darwin_libsystem_symbol", "page_alloc", "va_arg_ptr", "va_cursor",

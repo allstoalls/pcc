@@ -15,7 +15,6 @@ the original hard cap. Interrupted replay attempts are never reused.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -406,6 +405,8 @@ def main():
         valid = sum(reusable(root, i, row, plan) for i, row in enumerate(plan["entries"]))
         print(f"captured {valid}/{len(plan['entries'])} successful objects; diagnostic only")
     else:
+        import fcntl
+
         require(options.limit > 0, "limit must be positive")
         with (root / "replay.lock").open("a") as lock:
             try:

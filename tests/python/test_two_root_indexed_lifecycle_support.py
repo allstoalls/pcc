@@ -152,13 +152,14 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         lines = ir.GlobalVariable(module, lines_type, name="traceback.lines")
         lines.linkage = "internal"
         lines.global_constant = True
-        lines.initializer = ir.Constant(lines_type, [ir.Constant(i32, 42), ir.Constant(i32, 99)])
+        lines.initializer = ir.Constant(lines_type, [ir.Constant(i32, 42), ir.Constant(i32, 42)])
         sources_type = ir.ArrayType(ptr, 2)
         sources = ir.GlobalVariable(module, sources_type, name="traceback.sources")
         sources.linkage = "internal"
         sources.global_constant = True
         source_values = []
-        for name, data in (("first", b"x\0"), ("second", b"y\0")):
+        data = b"return callee(make(), fail())\0"
+        for name in ("first", "second"):
             source_type = ir.ArrayType(ir.IntType(8), len(data))
             source = ir.GlobalVariable(module, source_type, name="traceback.source." + name)
             source.linkage = "internal"
@@ -166,12 +167,23 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
             source.initializer = ir.Constant(source_type, bytearray(data))
             source_values.append(ir.Constant(ptr, source))
         sources.initializer = ir.Constant(sources_type, source_values)
-        append = declaration("py_exc_append_frame_indexed", void, [ptr] * 5 + [i32])
+        carets_type = ir.ArrayType(i64, 2)
+        carets = ir.GlobalVariable(module, carets_type, name="traceback.carets")
+        carets.linkage = "internal"
+        carets.global_constant = True
+        # Two sites on the same line with distinct spans for fail() and make().
+        carets.initializer = ir.Constant(carets_type, [
+            ir.Constant(i64, 0x0002_0004_0016), ir.Constant(i64, 0x0002_0004_000e),
+        ])
+        append = declaration("py_exc_append_frame_indexed", void, [ptr] * 6 + [i32])
         builder.position_at_end(landing_block)
         index = builder.load(payload_slot, name="payload.value")
         lines_ptr = builder.bitcast(lines, ptr, name="lines.ptr")
         sources_ptr = builder.bitcast(sources, ptr, name="sources.ptr")
-        builder.call(append, [null, null, null, lines_ptr, sources_ptr, index])
+        carets_ptr = builder.bitcast(carets, ptr, name="carets.ptr")
+        if fault == "constant_index":
+            index = ir.Constant(i32, 0)
+        builder.call(append, [null, null, null, lines_ptr, sources_ptr, carets_ptr, index])
         builder.branch(cleanup if landing_before else done)
     builder.position_at_end(done)
     builder.ret(ir.Constant(i64, 0))
@@ -325,7 +337,9 @@ def test_scalar_arena_mutations_fail_closed(tmp_path, monkeypatch, fault):
         assert_indexed_compiler_two_root_error_edge([_raw(tmp_path, module)])
 
 
-@pytest.mark.parametrize("fault", ["payload", "source_line", "slot", "stored_payload"])
+@pytest.mark.parametrize("fault", [
+    "payload", "source_line", "slot", "stored_payload", "constant_index",
+])
 def test_shared_landing_rejects_wrong_site_payload(tmp_path, monkeypatch, fault):
     module = _module(monkeypatch, landing=True, landing_before=fault != "stored_payload",
                      fault=fault)
@@ -337,6 +351,46 @@ def test_shared_landing_rejects_wrong_site_payload(tmp_path, monkeypatch, fault)
     elif fault == "slot":
         kernel.error_landing_scalars.set_unchecked(1, kernel.value_id("x.args.operand.0"))
     with pytest.raises(AssertionError):
+        _assert_probe(_Graph(module, module.functions[0]))
+    with pytest.raises(_REJECTED):
+        assert_indexed_compiler_two_root_error_edge([_raw(tmp_path, module)])
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("mutable", "invalid traceback caret table"),
+    ("wrong_width", "invalid traceback caret table"),
+    ("truncated", "caret cardinality"),
+    ("mistyped", "invalid packed traceback carets"),
+    ("overflow", "invalid packed traceback carets"),
+    ("other_site", "another error site"),
+    ("duplicate", "ambiguous shared landing error site"),
+    ("wrong_source", "another error site"),
+])
+def test_shared_landing_checks_the_exact_fail_span(tmp_path, monkeypatch, fault, reason):
+    module = _module(monkeypatch, landing=True, landing_before=True)
+    changed = []
+    for item in module.globals_:
+        if item.name == "traceback.carets":
+            if fault == "mutable":
+                item = replace(item, is_constant=False)
+            elif fault == "wrong_width":
+                lines = next(g for g in module.globals_ if g.name == "traceback.lines")
+                item = replace(item, type=lines.type, initializer=lines.initializer)
+            elif fault in ("truncated", "mistyped", "overflow", "other_site", "duplicate"):
+                first, second = item.initializer.strip()[1:-1].split(",")
+                bad = {
+                    "truncated": f"[{first}]",
+                    "mistyped": f"[{first}, i32 0]",
+                    "overflow": f"[{first}, i64 {2**64}]",
+                    "other_site": f"[{second}, {first}]",
+                    "duplicate": f"[{first}, {first}]",
+                }
+                item = replace(item, initializer=bad[fault])
+        if item.name == "traceback.sources" and fault == "wrong_source":
+            item = replace(item, initializer="[ptr null, ptr @traceback.source.second]")
+        changed.append(item)
+    module = replace(module, globals_=tuple(changed))
+    with pytest.raises(AssertionError, match=reason):
         _assert_probe(_Graph(module, module.functions[0]))
     with pytest.raises(_REJECTED):
         assert_indexed_compiler_two_root_error_edge([_raw(tmp_path, module)])

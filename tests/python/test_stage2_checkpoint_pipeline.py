@@ -13,6 +13,16 @@ from pcc.frontends.python import pipeline_stage2_checkpoint as checkpoint
 from scripts import bootstrap, bootstrap_stage2_checkpoint as host, run_process_tree_sample as guard
 
 
+def test_checkpoint_modules_import_without_posix_locks():
+    # Windows collects the portable checkpoint tests without running a Linux lease.
+    subprocess.run(
+        [sys.executable, "-c",
+         "import sys\nsys.modules['fcntl'] = None\n"
+         "from scripts import bootstrap_stage2_checkpoint, resume_stage2_workers"],
+        cwd=Path(__file__).resolve().parents[2], check=True, timeout=20,
+    )
+
+
 def _image(path):
     path.write_bytes(emit_relocatable(assemble_file(
         ".intel_syntax noprefix\n.text\n.globl f\nf:\n    ret\n")))
