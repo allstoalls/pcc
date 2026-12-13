@@ -8,6 +8,24 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, _mangle_type, _substitution
 
 
+def mangle_function_arguments(parameters, arguments, substitutions):
+    """Encode the declaration of a dependent non-type parameter before its value."""
+    from pcc.frontends.cpp.templates import IntegralArgument, ValueParameter, dependent, mangle_argument
+
+    parts = []
+    for index, argument in enumerate(arguments):
+        if isinstance(argument, IntegralArgument):
+            parameter = parameters[index]
+            if isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
+                # The declaration's type can be substituted again in later
+                # arguments, the return type and the function parameters.
+                parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions))
+            parts.append(mangle_argument(argument))
+        else:
+            parts.append(_mangle_type(argument, substitutions))
+    return ''.join(parts)
+
+
 def mangle_template_type(dtype, substitutions):
     from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, IntegralArgument, mangle_argument, type_key
     if isinstance(dtype, IntegralArgument):

@@ -383,14 +383,12 @@ def mangle_argument(argument):
 
 def mangle_instance(function, arguments):
     """Namespace-owned function template ABI, sharing all substitution entries."""
-    from pcc.frontends.cpp.types import _mangle_type
-    from pcc.frontends.cpp.template_abi import mangle_template_type
+    from pcc.frontends.cpp.template_abi import mangle_function_arguments, mangle_template_type
     path = function.owner.namespace_path() if function.owner is not None else ()
     substitutions = [('namespace-prefix', path[:i + 1])
                      for i in range(len(path)) if path[:i + 1] != ('std',)]
     substitutions.append(('function-template-prefix', function))
-    encoded_arguments = ''.join(mangle_argument(a) if isinstance(a, IntegralArgument)
-                                else _mangle_type(a, substitutions) for a in arguments)
+    encoded_arguments = mangle_function_arguments(function.template_parameters, arguments, substitutions)
     name = str(len(function.name)) + function.name + 'I' + encoded_arguments + 'E'
     if path == ('std',):
         name = 'St' + name

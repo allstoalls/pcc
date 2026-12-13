@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TARGET, compile_host_cpp
 from tests.cpp.sizeof_execution import execute_row_pair
 from tests.cpp.test_cpp_integral_template_arguments import CASES, NEGATIVE_CASES
 
@@ -64,12 +64,12 @@ def test_integral_nttp_itanium_exports_match_explicit_reference(tmp_path, monkey
     assert compiler, "explicit C++17 ABI reference is required"
     unit, output = tmp_path / "value-abi.cpp", tmp_path / "reference.s"
     unit.write_text(source)
-    result = subprocess.run([compiler, "-std=c++17", "-pedantic-errors", "-O0", "-S",
+    result = subprocess.run([compiler, "--target=" + TARGET, "-std=c++17", "-pedantic-errors", "-O0", "-S",
                              str(unit), "-o", str(output)], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     reference = set(re.findall(r"^\s*\.(?:weak|globl)\s+(_Z\w+)", output.read_text(), re.MULTILINE))
     actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
               if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
     expected = {"_Z3negILin7EEiv", "_Z4flagILb1EEiv", "_Z4wideILy18446744073709551615EEiv",
-                "_Z5mixedIlLl2EET_S0_", "_Z14cpp_test_entryv"}
+                "_Z5mixedIlTnT_Ll2EES0_S0_", "_Z14cpp_test_entryv"}
     assert actual == reference == expected

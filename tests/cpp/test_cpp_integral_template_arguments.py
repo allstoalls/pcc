@@ -99,7 +99,20 @@ def test_renamed_forward_declarations_merge_and_use_definition_parameter_identit
     origin = parser.scope.lookup("f").overloads[0]
     assert len(parser.scope.lookup("f").overloads) == 1
     assert origin.pattern.children[0].children[0].node.value.name == "M"
-    assert set(bodies(tree)) == {"_Z3runv", "_Z1fIiLi42EET_v"}
+    assert set(bodies(tree)) == {"_Z3runv", "_Z1fIiTnT_Li42EES0_v"}
+
+
+def test_dependent_value_parameter_uses_the_shared_function_substitution_table():
+    _, tree = parse(
+        "template<class T,T A,T B> T multi(T x){return x+A+B;}"
+        "template<class T,int N> T fixed(T x){return x+N;}"
+        "struct X{template<class T,T N> T member(T x){return x+N;}};"
+        "int run(){X t;return multi<int,4,5>(6)+int(fixed<long,2>(3))+t.member<int,2>(3);}"
+    )
+    assert set(bodies(tree)) == {
+        "_Z3runv", "_Z5multiIiTnT_Li4ETnS0_Li5EES0_S0_",
+        "_Z5fixedIlLi2EET_S0_", "_ZN1X6memberIiTnT_Li2EEES1_S1_",
+    }
 
 
 def test_explicit_type_prefix_converts_but_remaining_types_are_deduced():

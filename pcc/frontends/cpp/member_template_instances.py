@@ -7,13 +7,12 @@ only the final C projection prepends the real this pointer.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.templates import IntegralArgument, mangle_argument
 from pcc.frontends.cpp.types import ReferenceType, _mangle_type
 
 
 def mangle_member_instance(origin, arguments):
     """Itanium nested-name: cv owner + template-id + original return/parameters."""
-    from pcc.frontends.cpp.template_abi import mangle_template_type
+    from pcc.frontends.cpp.template_abi import mangle_function_arguments, mangle_template_type
     owner = origin.class_owner
     if not origin.name.isidentifier():
         raise CppDiagnostic('cpp.unsupported.member-templates',
@@ -27,8 +26,7 @@ def mangle_member_instance(origin, arguments):
         prefix = prefix[1:-1]
     name = str(len(origin.name)) + origin.name
     substitutions.append(('member-function-template-prefix', origin))
-    args = ''.join(mangle_argument(a) if isinstance(a, IntegralArgument)
-                   else _mangle_type(a, substitutions) for a in arguments)
+    args = mangle_function_arguments(origin.template_parameters, arguments, substitutions)
     result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
     result += mangle_template_type(origin.dtype, substitutions)
     result += ''.join(mangle_template_type(t, substitutions) for t in origin.parameters) or 'v'
