@@ -82,6 +82,12 @@ class AttrLoadLoweringMixin:
             override = self._native_module_attr_global_if_exists(module, expr.name)
             if override is not None:
                 return ("source", override)
+            if module == "sys":
+                # A provider supplies the module as a value. Its globals
+                # must not displace intrinsic values such as version_info.
+                projection = self._native_sys_attribute_projection(expr.name)
+                if projection is not None:
+                    return projection
         if export is not None and export[0] != self.ast_module.name:
             if export[1].get("kind") in ("constant", "module_global", "function", "class"):
                 return ("module", export[0], expr.name)
@@ -146,8 +152,6 @@ class AttrLoadLoweringMixin:
             return ("runtime", "py_tempfile_mkdtemp_function", ())
         if module == "tempfile" and expr.name == "NamedTemporaryFile":
             return ("runtime", "py_namedtempfile_function", ())
-        if module == "sys":
-            return self._native_sys_attribute_projection(expr.name)
         return None
 
     def _native_sys_attribute_projection(self, name):

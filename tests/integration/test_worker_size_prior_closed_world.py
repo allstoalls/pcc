@@ -55,6 +55,21 @@ _DEFINITION_BODY = re.compile(
 _RECEIPT_MAX_BYTES = 1024 * 1024
 
 
+def require_native_bundle(text):
+    """Reject the first fallback without asking pytest to render the bundle."""
+    offset = text.find("strict.nolib.stub")
+    if offset < 0:
+        call = re.search(r'\b(?:call|invoke)\b[^\n]*@"?py_cpy_', text)
+        if call is None:
+            return
+        offset = call.start()
+    # A rewritten containment assertion can format hundreds of MB of IR
+    # before truncation. Only retain the offending definition and offset.
+    start = text.rfind("\ndefine ", 0, offset) + 1
+    header = text[start:start + 200].partition("\n")[0]
+    raise AssertionError(f"native IR fallback at offset {offset} in {header}")
+
+
 def _index_definition_bodies(text):
     bodies = {}
     for match in _DEFINITION_BODY.finditer(text):
@@ -273,8 +288,7 @@ def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch)
         _record_closed_world_progress(receipt_path, receipt, started, "compile", "complete")
         _record_closed_world_progress(receipt_path, receipt, started, "whole-verify", "started")
         text = output.read_text()
-        assert "strict.nolib.stub" not in text
-        assert not re.search(r'\b(?:call|invoke)\b[^\n]*@"?py_cpy_', text)
+        require_native_bundle(text)
         markers = list(SECTION.finditer(text))
         names = [match.group(1) for match in markers]
         assert len(names) == len(set(names)) and set(MODULES) <= set(names)

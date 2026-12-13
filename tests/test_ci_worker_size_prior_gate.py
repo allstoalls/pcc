@@ -3044,6 +3044,22 @@ def test_elf_staging_collection_deselects_only_unavailable_native_cases(tmp_path
             gate.verify_pytest(tmp_path, [gate.ELF_STAGING_TEST], (expected,))
 
 
+def test_strict_bundle_rejects_fallbacks_without_rendering_the_full_ir():
+    from tests.integration.test_worker_size_prior_closed_world import require_native_bundle
+
+    class Bundle(str):
+        def __repr__(self):
+            raise RuntimeError("attempted to format the full IR")
+
+    prefix = "; " + "x" * 100000 + "\ndefine ptr @caller() {\n"
+    require_native_bundle(Bundle(prefix + "  call ptr @owned()\n}"))
+    for failure in ("strict.nolib.stub:", "call ptr @py_cpy_import()",
+                    'invoke ptr @"py_cpy_import"()'):
+        with pytest.raises(AssertionError, match="@caller") as error:
+            require_native_bundle(Bundle(prefix + failure + "\n}"))
+        assert len(str(error.value)) < 300
+
+
 # Frozen test-only controls for the original repeated scans.
 def _original_require_definition(text, symbol):
     pattern = (r'^define[^\n]*@"?' + re.escape(symbol)

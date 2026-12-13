@@ -2129,6 +2129,9 @@ def _expand_recursive_stdlib(
         # This covers module-init factories without admitting arbitrary host
         # stdlib/optional dependency trees into the no-libpython closure.
         for lazy_name in lazy_import_names:
+            if (lazy_name == "sys" and lazy_name not in seen and lazy_name not in import_names
+                    and not _pipeline_import_scan.sys_import_needs_module(source)):
+                continue
             lazy_provider = _locate_native_stdlib_module_source(lazy_name)
             if (
                 lazy_provider is not None
@@ -2217,10 +2220,13 @@ def _expand_required_native_builtin_providers(
                     or _native_stdlib_root_for_path(provider) is None
                 ):
                     continue
-                if (
-                    provider_name in _NATIVE_BUILTIN_IMPORTS
-                    and provider_name not in _REQUIRED_COMPILED_STDLIB_PROVIDERS
-                ):
+                if provider_name == "sys":
+                    # An explicit module list can itself contain providers
+                    # that pass sys as a value, even without recursive stdlib.
+                    if not _pipeline_import_scan.sys_import_needs_module(source):
+                        continue
+                elif (provider_name in _NATIVE_BUILTIN_IMPORTS
+                      and provider_name not in _REQUIRED_COMPILED_STDLIB_PROVIDERS):
                     continue
             provider = str(os.path.abspath(provider))
             seen[provider_name] = provider

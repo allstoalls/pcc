@@ -641,6 +641,31 @@ def _false_implementation_guard(line, alias, implementation):
     return False
 
 
+def sys_import_needs_module(source):
+    """Keep direct builtin projections cheap in a shallow or deferred import.
+
+    A bare use of the module (including as a call argument) requires the
+    actual provider. Prove the simple dotted-only case without an AST.
+    Complex imports and uncertain uses conservatively keep the provider.
+    """
+    if source.count("import sys") != 1:
+        return True
+    for line in _source_import_discovery_text(source).splitlines():
+        if "import sys" not in line:
+            continue
+        parts = line.split()
+        if parts == ["import", "sys"]:
+            alias = "sys"
+        elif len(parts) == 4 and parts[:3] == ["import", "sys", "as"]:
+            alias = parts[3]
+        else:
+            return True
+        # Consult unmasked text for uses: an f-string can carry the module
+        # itself. Extra matches in comments can only add a dependency.
+        return source.count(alias) != 1 + source.count(alias + ".")
+    return True
+
+
 def _without_inactive_implementation_imports(source, *, implementation="pcc"):
     """Mask a proven-false implementation suite for dependency discovery.
 

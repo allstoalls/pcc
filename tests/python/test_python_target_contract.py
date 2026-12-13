@@ -16,10 +16,14 @@ from tests.python.python_target_canary import PYTHON_TARGET_SOURCE, PYTHON_TARGE
 class VersionEmitter(NativeSystemLoweringMixin):
     def __init__(self):
         self.builder = self
+        self.owned_values = []
         self.runtime = {
             name: name
             for name in ("py_tuple_new", "py_tuple_set_item", "py_int_from_i64")
         }
+
+    def _note_owned_object_value(self, value):
+        self.owned_values.append(value)
 
     def _fresh(self, name):
         return name
@@ -61,6 +65,7 @@ def test_version_literals_emission_and_provider_agree():
         )
         == target
     )
+    assert tuple(emitter.owned_values) == target
     assert tuple(sys.version_info) == target
     assert (
         sys.version_info.major,
@@ -130,13 +135,12 @@ def test_provider_closure_admits_target_constants_only(
 
 
 def test_host_pcc_emits_native_python_target_contract_with_c_runtime(
-    tmp_path, monkeypatch
+    tmp_path, pcc_runtime_archive
 ):
     from pcc.frontends.python.pipeline import compile_python
 
     # This is the cheap host->native semantic gate; fresh pcc1/runtime ownership
     # and bootstrap are separate release gates using the identical program.
-    monkeypatch.delenv("PCC_RUNTIME_ARCHIVE", raising=False)
     source = tmp_path / "semantic_target.py"
     output = tmp_path / "semantic_target"
     source.write_text(PYTHON_TARGET_SOURCE)
@@ -146,6 +150,7 @@ def test_host_pcc_emits_native_python_target_contract_with_c_runtime(
         backend="self",
         ir_scaffold_mode="on",
         recursive_stdlib=True,
+        runtime_archive=str(pcc_runtime_archive),
     )
     environment = os.environ.copy()
     environment["PCC_HOST_PYTHON"] = "/usr/bin/false"

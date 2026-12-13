@@ -41,7 +41,11 @@ On local macOS arm64 at `dc0424232`, Stage2 matched Stage1 byte for byte
 but took 1,562 s versus 1,317 s. Stage3 ran out of time. Check the native
 [traceback provider](../tests/python/test_traceback_current_provider.py)
 and both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
-again on the candidate. Verify the worker inventory on every runner.
+again on the candidate. The [preflight at `08e4423fd`](https://github.com/allstoalls/pcc/actions/runs/49097922977)
+also needs a separate [explicit closure check](../tests/integration/test_worker_size_prior_closed_world.py).
+Require the live sys module for value uses while preserving the small
+[import corpus](../tests/test_ci_ab_import_scan_corpus.py) and every linked
+object receipt. A local Windows-target IR check cannot qualify Windows execution.
 
 Rerun Windows collection and the [two-root ownership test](../tests/python/test_slot_call_exception_cleanup.py)
 after the checkpoint import, directory address and indexed traceback fixes.
