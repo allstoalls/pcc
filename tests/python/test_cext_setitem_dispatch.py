@@ -16,6 +16,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.python.cext_link_oracle import (
+    cext_oracle_command,
+    cext_oracle_environment as _cext_oracle_environment,
+)
+
 REPO = Path(__file__).absolute().parents[2]
 
 pytestmark = pytest.mark.xdist_group(name="pcc_heavy_llvm")
@@ -178,29 +183,9 @@ def test_cext_mapping_assignment_for_vander_shaped_keys(
     main.write_text(MAIN_SOURCE, encoding="utf-8")
     executable = tmp_path / "main_bin"
 
-    env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    env["PCC_PACKAGE_SITE"] = str(site)
-    # The program is self-backend/no-libpython, but loading a native extension
-    # requires export anchors that the pcc-owned final linker deliberately
-    # rejects until it implements that public link surface.  Select the system
-    # linker explicitly so this regression remains about runtime slot dispatch.
-    env["PCC_SELF_LINK"] = "cc"
-    env["PCC_RUNTIME_CC"] = "pcc"
-    env["PCC_RUNTIME_ARCHIVE"] = str(pcc_runtime_archive)
-
+    env = _cext_oracle_environment(site, pcc_runtime_archive)
     compile_proc = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(main),
-            "-o",
-            str(executable),
-        ],
+        cext_oracle_command(main, executable),
         text=True,
         capture_output=True,
         timeout=300,

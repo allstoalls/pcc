@@ -24,6 +24,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.python.cext_link_oracle import (
+    cext_oracle_command,
+    cext_oracle_environment as _cext_oracle_environment,
+)
+
 REPO = Path(__file__).absolute().parents[2]
 
 pytestmark = pytest.mark.xdist_group(name="pcc_heavy_llvm")
@@ -120,24 +125,9 @@ def test_len_and_str_use_cext_slots(tmp_path, pcc_runtime_archive):
     main.write_text(MAIN_SOURCE, encoding="utf-8")
     exe = tmp_path / "main_bin"
 
-    env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    env["PCC_PACKAGE_SITE"] = str(site)
-    env["PCC_RUNTIME_ARCHIVE"] = str(pcc_runtime_archive)
-    # Keep the program self-backend/no-libpython while selecting the explicit
-    # system final-link oracle for native-extension export anchors.  The
-    # pcc-owned final linker correctly rejects that public surface until it is
-    # implemented; this regression is about runtime len/str slot dispatch.
-    env["PCC_SELF_LINK"] = "cc"
-
+    env = _cext_oracle_environment(site, pcc_runtime_archive)
     compile_proc = subprocess.run(
-        [
-            "uv", "run", "pcc",
-            "--backend", "self",
-            "--ir-scaffold=on",
-            str(main),
-            "-o", str(exe),
-        ],
+        cext_oracle_command(main, exe),
         text=True,
         capture_output=True,
         timeout=300,

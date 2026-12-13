@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,11 +28,15 @@ def test_cext_oracle_environment_selects_text_without_changing_host(
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, inherited)
+    monkeypatch.setenv("PCC_TEST_COMPILER", str(tmp_path / "pcc1"))
     monkeypatch.setenv("PCC_SELF_LINK", "pcc")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     original = dict(os.environ)
     site, archive = tmp_path / "site", tmp_path / "runtime.a"
     environment = fixture._cext_oracle_environment(site, archive)
+    command = fixture.cext_oracle_command(tmp_path / "probe.py", tmp_path / "probe")
+    assert command[:3] == [sys.executable, "-m", "pcc"]
+    assert environment["PCC_TEST_COMPILER"] == original["PCC_TEST_COMPILER"]
     assert dict(os.environ) == original
     assert environment["PCC_SELF_LINK"] == "cc"
     assert environment["PCC_RUNTIME_CC"] == "pcc"
