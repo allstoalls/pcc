@@ -6610,6 +6610,26 @@ def _sort_final_stack_map_records(records: CompilerIntArena) -> None:
         ordered += 1
     if ordered == count:
         return
+    # Most unordered host plans are a few long runs of *distinct* PCs.
+    # Sort just the lane offsets, then apply that permutation one lane
+    # at a time. Bound temporary host storage for unusually large plans.
+    # Leave repeated PCs completely untouched until the original two-key
+    # heap sort below, including its tie order for malformed duplicates.
+    import sys
+    if sys.implementation.name == "cpython" and count <= 65536 and type(records) is CompilerIntArena:
+        words = records._values
+        if type(words) is list and len(words) == count * 4:
+            offsets = list(range(0, count * 4, 4))
+            offsets.sort(key=words.__getitem__)
+            distinct = True
+            for index in range(1, count):
+                if words[offsets[index - 1]] == words[offsets[index]]:
+                    distinct = False
+                    break
+            if distinct:
+                for lane in range(4):
+                    words[lane::4] = [words[offset + lane] for offset in offsets]
+                return
     start = count // 2 - 1
     while start >= 0:
         root = start
@@ -6811,25 +6831,12 @@ def build_aarch64_stack_map_section(
                 pcrel=False,
                 length=3,
             ))
-            # Every record is validated below; rootless ones are not written.
+            # Reserve the header's exact location. Count records at the one
+            # point that actually writes them, after validating every PC.
+            header_index = len(chunks)
+            chunks.append(b"")
+            payload_size += _STACK_MAP_FUNCTION_CODEC.size
             kept_records = 0
-            kept_scan = 0
-            while kept_scan < len(final_records) // 4:
-                if not _packed_record_is_rootless(
-                    packed_records, final_records.get_unchecked(kept_scan * 4 + 2)
-                ):
-                    kept_records += 1
-                kept_scan += 1
-            function_chunk = _STACK_MAP_FUNCTION_CODEC.pack(
-                plan.function_id,
-                0,
-                code_size,
-                plan.frame_size,
-                kept_records,
-                0,
-            )
-            chunks.append(function_chunk)
-            payload_size += len(function_chunk)
 
             local_location_indices: dict[int, int] = {}
             previous_pc = -1
@@ -6908,6 +6915,7 @@ def build_aarch64_stack_map_section(
                             location_offset += 1
                     local_location_indices[location_group_id] = location_index
                 if not _packed_record_is_rootless(packed_records, record_index):
+                    kept_records += 1
                     if packed_record_path:
                         packed_record_scalars.append4(
                             record_id,
@@ -6937,6 +6945,9 @@ def build_aarch64_stack_map_section(
                         ))
                     payload_size += _STACK_MAP_RECORD_CODEC.size
                 final_record_index += 1
+            chunks[header_index] = _STACK_MAP_FUNCTION_CODEC.pack(
+                plan.function_id, 0, code_size, plan.frame_size, kept_records, 0,
+            )
             if packed_record_path and len(packed_record_scalars):
                 chunks.append(_pack_stack_map_record_arena(packed_record_scalars))
                 packed_record_scalars.clear()

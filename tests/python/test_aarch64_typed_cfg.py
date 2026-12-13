@@ -70,6 +70,12 @@ class Events:
         return [self.events[record][0] for record in records]
 
 
+def _sparse_thread(ctx, records, metadata=()):
+    events = [i for i, r in enumerate(records) if not ctx.opcode(r)]
+    branches = [i for i, r in enumerate(records) if typed._branch(ctx, r) is not None]
+    return typed._thread_trampoline_branches_host(ctx, records, metadata, (events, branches))
+
+
 # tbz/tbnz reach +/-32 KiB like cbz/cbnz, so both owners give them the same
 # 6000-event guard (9e9a0e175 added the test branches to both passes).
 @pytest.mark.parametrize("padding", [0, 5995, 5996, 5997])
@@ -82,6 +88,7 @@ def test_threading_uses_all_event_distances(opcode, padding):
     records += [ctx.mark("L_target"), ctx.add("  ret", "ret"), ctx.mark("L_finish")]
     expected = reference._thread_trampoline_branches(ctx.text(records))
     assert ctx.text(typed.thread_trampoline_branches_records(ctx, records)) == expected
+    assert ctx.text(_sparse_thread(ctx, records)) == expected
 
 
 @pytest.mark.parametrize("protect", [False, True])
@@ -96,6 +103,37 @@ def test_module_threading_cycles_metadata_and_fallthrough(protect, cycle):
     expected = reference._thread_trampoline_branches(ctx.text(records), metadata)
     actual = typed.thread_trampoline_branches_records(ctx, records, [ctx.intern(name) for name in metadata])
     assert ctx.text(actual) == expected
+    assert ctx.text(_sparse_thread(ctx, records, {ctx.intern(name) for name in metadata})) == expected
+
+
+def test_sparse_thread_repeated_labels_keep_dense_diagnostics():
+    ctx = Events()
+    records = [ctx.mark("_f"), ctx.branch("b", "L_a"), ctx.mark("L_a"),
+               ctx.branch("b", "L_end"), ctx.mark("L_a"), ctx.add("  ret", "ret"),
+               ctx.mark("L_end"), ctx.add("  ret", "ret")]
+    dense = typed.thread_trampoline_branches_records(ctx, records)
+    assert ctx.text(_sparse_thread(ctx, records)) == ctx.text(dense)
+
+
+def test_sparse_thread_visits_branch_references_once(monkeypatch):
+    original = typed._branch
+    for size in (16, 64, 256):
+        ctx = Events()
+        records = [ctx.mark("_f")] + [ctx.branch("b.ne", "L_end") for _ in range(size)]
+        records += [ctx.branch("b", "L_a"), ctx.mark("L_a"), ctx.branch("b", "L_end"),
+                    ctx.mark("L_end"), ctx.add("  ret", "ret")]
+        expected = ctx.text(typed.thread_trampoline_branches_records(ctx, records))
+        visits = []
+        def counted(owner, record):
+            visits.append(record)
+            return original(owner, record)
+        with monkeypatch.context() as patch:
+            patch.setattr(typed, "_branch", counted)
+            result = typed._thread_trampoline_branches_host(
+                ctx, records, (), ([0, size + 2, size + 4], [*range(1, size + 2), size + 3]))
+        assert ctx.text(result) == expected
+        assert visits.count(records[1]) == 1
+        assert len(visits) <= size + 5
 
 
 @pytest.mark.parametrize("padding", [0, 1, 16, 256])

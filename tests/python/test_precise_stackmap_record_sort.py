@@ -93,6 +93,25 @@ def test_equal_keys_retain_the_original_heap_order():
     assert _records(arena) == [(4, 11, 1, 17), (4, 11, 0, -1)]
 
 
+def test_distinct_final_pcs_sort_all_four_lanes_without_heap_swaps(monkeypatch):
+    def unexpected_swap(*args):
+        raise AssertionError("host should sort offsets for distinct PCs")
+
+    monkeypatch.setattr(stackmaps, "_swap_final_stack_map_records", unexpected_swap)
+    for size in (16, 64, 256):
+        rows = [(4 * i, (1 << 60) + i, i, -i - 1) for i in range(size)]
+        order = list(rows)
+        random.Random(size).shuffle(order)
+        arena = CompilerIntArena()
+        try:
+            for row in order:
+                arena.append4(*row)
+            stackmaps._sort_final_stack_map_records(arena)
+            assert _records(arena) == rows
+        finally:
+            arena.close()
+
+
 def test_ordered_fast_path_and_heap_fallback_execute_under_all_collectors(
     tmp_path, monkeypatch, python_program_compiler, pcc_runtime_archive,
 ):

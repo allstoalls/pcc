@@ -294,58 +294,69 @@ def thread_trampoline_branches_records(ctx, records, metadata_labels=()):
 def _thread_trampoline_branches_host(ctx, records, metadata_labels, candidates):
     trampolines = {}
     label_index = {}
+    repeated_label = False
     event_positions, branch_positions = candidates
     for index in event_positions:
         record_id = records[index]
         label = _local(ctx, record_id)
         if label is None:
             continue
+        if label in label_index:
+            repeated_label = True
         label_index[label] = index
         if ctx.symbol(label).startswith("L_pcc_smap"):
             continue
-        body = []
+        # The only eligible body is one unconditional branch. A label,
+        # directive or barrier is never a branch, even at the first event.
         following = index + 1
-        while following < len(records) and not _boundary(ctx, records[following]):
-            if not ctx.is_empty(records[following]):
-                body.append(records[following])
-                # Only a single nonempty instruction can be a trampoline.
-                if len(body) > 1:
-                    break
+        while following < len(records) and ctx.is_empty(records[following]):
             following += 1
-        if len(body) == 1:
-            branch = _branch(ctx, body[0])
-            if branch is not None and branch[0] == "b" and branch[1] != label:
-                trampolines[label] = branch[1]
+        if following == len(records):
+            continue
+        branch = _branch(ctx, records[following])
+        if branch is None or branch[0] != "b" or branch[1] == label:
+            continue
+        following += 1
+        while following < len(records) and ctx.is_empty(records[following]):
+            following += 1
+        if following == len(records) or _boundary(ctx, records[following]):
+            trampolines[label] = branch[1]
     if not trampolines:
         return records
+    # The dense contract retains every occurrence of a repeated label
+    # while using its last position for distance proofs.
+    if repeated_label:
+        return thread_trampoline_branches_records(ctx, records, metadata_labels)
     rewritten = list(records)
+    referenced = set(metadata_labels)
     for index in branch_positions:
         record_id = records[index]
         branch = _branch(ctx, record_id)
         if branch is None:
             continue
         opcode, target = branch
-        resolved = target
-        seen = set()
-        while resolved in trampolines and resolved not in seen:
-            seen.add(resolved)
-            resolved = trampolines[resolved]
+        resolved = trampolines.get(target)
+        if resolved is None:
+            referenced.add(target)
+            continue
+        if resolved in trampolines:
+            seen = {target}
+            while resolved in trampolines and resolved not in seen:
+                seen.add(resolved)
+                resolved = trampolines[resolved]
         limit = 6000 if opcode in ("cbz", "cbnz", "tbz", "tbnz") else (200000 if opcode.startswith("b.") else 0)
         if not (resolved == target or (limit and
                 (resolved not in label_index or abs(label_index[resolved] - index) > limit))):
             rewritten[index] = _retarget(ctx, record_id, resolved)
-    referenced = set(metadata_labels)
-    for index in branch_positions:
-        branch = _branch(ctx, rewritten[index])
-        if branch is not None:
-            referenced.add(branch[1])
+            target = resolved
+        referenced.add(target)
     out = []
     cursor = 0
-    for index in event_positions:
-        if index < cursor:
-            continue
-        label = _local(ctx, rewritten[index])
-        if label is not None and label in trampolines and label not in referenced:
+    # Insertion order is the original event order. A retained label can
+    # never be inside a removed body because labels are boundaries.
+    for label in trampolines:
+        index = label_index[label]
+        if index >= cursor and label not in referenced:
             # Copy the preceding run at the next removable candidate, not
             # every retained event individually. Skipped bodies retain the
             # original boundary and fallthrough proofs.
@@ -819,9 +830,15 @@ def run_aarch64_typed_cfg_passes(
             _window_mask = _observe_window_mask(_window_mask, phase_timing)
             if _midpoint_retirement is not None:
                 _observe_peephole_boundary_permission(_midpoint_retirement, phase_timing)
-        result = fold_cond_branch_to_fallthrough(
-            fragments, semantics, result, (), source_edge_index=source_edge_index,
-        )
+        if _window_mask is not None and not source_edge_index:
+            # Only the private, fully validated stream can take this path.
+            # With no cold-edge proof the fold cannot change any branch.
+            semantics.require_complete(fragments.records, len(fragments.symbol_names))
+            result = _snapshot_unchanged_window_span(fragments, result)
+        else:
+            result = fold_cond_branch_to_fallthrough(
+                fragments, semantics, result, (), source_edge_index=source_edge_index,
+            )
         if phase_timing is not None:
             if _midpoint_retirement is not None:
                 _observe_peephole_boundary_permission(_midpoint_retirement, phase_timing)
