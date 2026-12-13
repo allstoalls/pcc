@@ -3564,6 +3564,11 @@ class CallObjectLoweringMixin:
         return output
 
     def _emit_call_arg_object(self, arg: Expr) -> ir.Value:
+        # An unsafe import may put locals on the scalar scaffold. At this
+        # object boundary a Python literal still owns its full precision.
+        # Materializing an i64 first would turn e.g. 2**64 into zero.
+        if isinstance(arg, IntLit) and isinstance(arg.ty, IntType) and arg.ty.name == "int":
+            return self._emit_int_literal_object(arg.value)
         valueclass_payload = self._maybe_emit_valueclass_constructor_payload(
             arg.ty,
             arg,

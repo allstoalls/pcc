@@ -88,6 +88,10 @@ def _copied_native_source():
     # ABI constants/codecs/native-read selection and the exact complete packed
     # validator are production source, rather than a test imitation of checks.
     wire_prefix = Path(wire.__file__).read_text().split("@dataclass(frozen=True)", 1)[0]
+    # The payload validator takes an explicit architecture. The compiler-only
+    # host target selection helpers are not part of its application imports.
+    wire_prefix = (wire_prefix[:wire_prefix.index("def precise_stackmap_target_publishes_tables(")]
+                   + wire_prefix[wire_prefix.index('MAGIC = b"PCCSMAP1"'):])
     text += "\n" + wire_prefix.replace("from __future__ import annotations\n", "")
     for function in (wire._check_uint, wire._register_limit, wire._take,
                      wire.validate_stack_map_payload):

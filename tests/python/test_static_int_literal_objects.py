@@ -122,3 +122,58 @@ def test_static_int_literals_are_registered_managed_objects(tmp_path):
         assert "unmanaged pointer" not in result.stderr, f"GC{gc}: {result.stderr}"
         assert result.returncode == 0, f"GC{gc}: {result.stderr}"
         assert result.stdout == expected, f"GC{gc}: {result.stdout}"
+
+
+_RAW_MODULE_CALLS = dedent('''
+    from pcc.unsafe import malloc, free, store_i64, load_i64
+
+
+    def save(value):
+        if value > 0x7fffffffffffffff:
+            value -= 0x10000000000000000
+        buf = malloc(8)
+        try:
+            store_i64(buf, 0, value)
+            print(load_i64(buf, 0))
+        finally:
+            free(buf)
+
+
+    def main():
+        for item in (1, 0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff):
+            save(item)
+
+
+    main()
+''')
+
+
+def test_raw_module_keeps_wide_integer_at_object_call_boundary(tmp_path):
+    source = tmp_path / "raw_literals.py"
+    source.write_text(_RAW_MODULE_CALLS)
+    ll = tmp_path / "raw_literals.ll"
+    compile_python(str(source), str(ll), ir_scaffold_mode="on", backend="self",
+                   emit_llvm_only=True)
+    text = ll.read_text()
+    assert "@py_int_from_i64(i64 18446744073709551616)" not in text
+    assert re.search(r"^@\.pyint\.obj\.\d+ = internal global", text, re.M)
+
+
+@pytest.mark.integration
+def test_raw_module_uint64_to_signed_matches_cpython(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    source = tmp_path / "raw_literals.py"
+    source.write_text(_RAW_MODULE_CALLS)
+    binary = tmp_path / ("raw_literals.exe" if sys.platform == "win32" else "raw_literals")
+    # CPython cannot call the unsafe intrinsics. Decode the same unsigned
+    # words as signed bytes independently of the compiler's subtraction.
+    expected = [
+        str(int.from_bytes(word.to_bytes(8, "little"), "little", signed=True))
+        for word in (1, (1 << 63) - 1, 1 << 63, (1 << 64) - 1)
+    ]
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == expected
