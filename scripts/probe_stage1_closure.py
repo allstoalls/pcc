@@ -145,8 +145,7 @@ def _record_provider_admission(records, *, lexical_only):
     previous = closure._stdlib_module_compiles
 
     def observe_admission(source, module):
-        # Only owned stdlib sources bypass production's trial-codegen branch.
-        trial_codegen = closure._native_stdlib_root_for_path(source) is None
+        trial_codegen = closure._provider_requires_trial_codegen(source, module)
         record = {"module": module, **_source_identity(source),
                   "trial_codegen": trial_codegen, "status": "ERROR"}
         records.append(record)

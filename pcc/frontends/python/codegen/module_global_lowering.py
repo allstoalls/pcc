@@ -7,7 +7,9 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolLit, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntLit, IntType, ListExpr, Name, Stmt, Try, Type, TupleExpr, UnaryOp, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.import_lowering import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.codegen.import_lowering import (
+    _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
+)
 from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_import_from_owns
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
 from pcc.frontends.python.py_ast import assignment_storage_annotation
@@ -121,6 +123,11 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
             {},
         ).get(target.obj.ident)
     if module_name is None:
+        return
+    if (module_name == "sys" and module_name in getattr(host, "_sibling_module_inits", ())
+            and host._native_sys_attribute_projection(target.name) is None):
+        # Optional attributes live on the shared module, never in a
+        # per-importer override slot.
         return
     host._native_module_attr_global(module_name, target.name)
 
@@ -402,6 +409,8 @@ class ModuleGlobalLoweringMixin:
                         if module_name.split(".", 1)[0] in ("__future__", "typing", "abc", "click"):
                             continue
                         if self._imports_own_native_builtin(module_name):
+                            continue
+                        if uses_static_sys_import(self, module_name, alias):
                             continue
                         if (module_name in getattr(self, "_sibling_module_inits", ())
                                 or self._resolve_pcc_native_extension_path(module_name) is not None):

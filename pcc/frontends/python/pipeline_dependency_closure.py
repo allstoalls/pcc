@@ -2027,9 +2027,22 @@ def _stdlib_absolute_imports_in(
     return out
 
 
+def _provider_requires_trial_codegen(src_path: str, mod_name: str) -> bool:
+    """Trial-compile host providers only, never mandatory PCC components.
+
+    Recursive discovery can reach the same component as shallow discovery
+    through a provider (e.g. sys imports pcc.driver.python_target). The
+    production compile must report any error in that component directly.
+    """
+    if _native_stdlib_root_for_path(src_path) is not None:
+        return False
+    component = _locate_pcc_owned_component_source(mod_name)
+    return component is None or os.path.abspath(component) != os.path.abspath(src_path)
+
+
 def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
     """Fail-soft recursive-stdlib codegen probe."""
-    if _native_stdlib_root_for_path(src_path) is not None:
+    if not _provider_requires_trial_codegen(src_path, mod_name):
         return True
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.codegen.layer1 import L1CodeGen

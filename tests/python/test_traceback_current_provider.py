@@ -260,6 +260,11 @@ def test_managed_provider_calls_do_not_use_lexical_exception_intrinsic(tmp_path,
         assert body
         assert '@' + runtime + '(' in body.group(1)
         assert 'strict.nolib' not in body.group(1)
+    # print_last reads optional attributes of the live sys module. Builtin
+    # attribute dispatch alone used to stub the entire function.
+    last = re.search(r'^define[^\n]*@user_traceback_print_last\([^\n]*\)[^\n]*\{\n(.*?)^}', text, re.M | re.S)
+    assert last and '@py_builtin_hasattr(' in last.group(1)
+    assert 'strict.nolib' not in last.group(1) and '@py_cpy_' not in last.group(1)
     for helper in ['module_helper', 'imported_helper', 'alias_helper', 'local_helper']:
         body = re.search(r'^define[^\n]*@user_route_' + helper + r'\([^\n]*\)[^\n]*\{\n(.*?)^}', text, re.M | re.S)
         assert body
@@ -296,8 +301,25 @@ def test_native_provider_print_defaults_and_options_match_cpython(tmp_path, pcc_
 
     source = tmp_path / 'options.py'
     source.write_text('''import traceback
+import sys as system
+
+def check_alias(module):
+    assert module is module.modules["sys"]
+    assert module.platform == system.platform
+    assert module.executable == system.executable
 
 def main():
+    check_alias(system)
+    assert str(getattr(system, "executable", "") or "") == system.executable
+    assert system is system.modules["sys"]
+    try:
+        traceback.print_last()
+    except ValueError as error:
+        assert str(error) == "no last exception"
+    else:
+        raise AssertionError("unexpected last exception")
+    system.last_exc = ValueError("last-provider")
+    traceback.print_last(limit=0)
     try:
         raise ValueError("print-provider")
     except ValueError:
@@ -322,6 +344,7 @@ main()
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)
     assert actual.returncode == expected.returncode == 0, actual.stderr
     assert actual.stdout == expected.stdout == 'TRACEBACK_OPTIONS_OK\n'
+    assert expected.stderr.startswith('ValueError: last-provider\n')
     assert expected.stderr.count('Traceback (most recent call last):') == 1
     assert expected.stderr.endswith('ValueError: print-provider\nValueError: print-provider\n')
     assert actual.stderr == expected.stderr

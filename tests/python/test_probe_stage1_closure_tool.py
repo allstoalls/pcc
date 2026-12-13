@@ -143,7 +143,12 @@ def test_host_provider_trial_codegen_fails_closed_and_restores_admission(
 ):
     from pcc.frontends.python import pipeline_dependency_closure as closure
 
-    host = tmp_path / "host_provider.py"
+    # A file beside discovery_package is a local application module. Keep
+    # the simulated host stdlib outside that import root so the provider
+    # really reaches the production trial-codegen boundary.
+    host = tmp_path / "host-stdlib" / "host_provider.py"
+    host.parent.mkdir()
+    assert closure._provider_requires_trial_codegen(str(host), "pcc.driver.python_target")
     host.write_text("VALUE = 42\n", encoding="utf-8")
     with package_entry.open("a", encoding="utf-8") as stream:
         stream.write("import host_provider\n")
@@ -210,6 +215,8 @@ def test_main_only_discovers_and_hashes_the_production_nodes(
     assert tool.main(["--entry", str(package_entry), "--json", str(receipt_path)]) == 0
     receipt = json.loads(receipt_path.read_text())
     assert receipt["scope"] == "source_discovery"
+    assert receipt["provider_trial_codegen_count"] == 0
+    assert {"sys", "pcc.driver.python_target"} <= {node["module"] for node in receipt["nodes"]}
     assert receipt["stage1_qualified"] is False
     assert set((node["module"], node["path"]) for node in receipt["nodes"]) == production
     for node in receipt["nodes"]:

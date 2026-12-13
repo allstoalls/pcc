@@ -73,10 +73,13 @@ stdout: _Stream = _Stream("stdout")
 stderr: _Stream = _Stream("stderr")
 
 
-# pcc only ships darwin/linux at the moment. The real platform is
-# stamped in by the build via an environment variable or a generated
-# constant file; this default is the development fallback.
-platform: str = "darwin"
+# A local import or a module passed as an argument reads these fields
+# through the live object. Use the same runtime values as direct sys reads.
+modules = _native_sys.modules
+executable = _native_sys.executable
+platform = _native_sys.platform
+stdin = _native_sys.stdin
+path = _native_sys.path
 byteorder: str = "little"
 
 # CPython keeps hexversion in step with version_info (a final release).  C

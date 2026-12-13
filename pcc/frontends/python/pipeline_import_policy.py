@@ -208,8 +208,11 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # and yacc validators call getmodule, getsourcefile and getsourcelines,
     # and value_model walks currentframe(), so each of those functions was
     # a fail-closed no-libpython stub.
+    # sys: direct attributes retain builtin dispatch. Passing the module
+    # itself to hasattr (as traceback.print_last does) needs its live object
+    # in the executable closure. Keep shallow IR export graphs unchanged.
     {"os", "platform", "subprocess", "contextvars", "contextlib", "functools",
-     "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect"}
+     "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect", "sys"}
 )
 
 

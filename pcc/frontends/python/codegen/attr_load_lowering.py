@@ -1552,6 +1552,9 @@ class AttrLoadLoweringMixin:
                         expr.name,
                         info,
                     )
+                if builtin_module == "sys" and builtin_module in getattr(self, "_sibling_module_inits", ()):
+                    slot = self._emit_slot_call_module_value("sys", expr.name, expr.span, "sys.attribute")
+                    return self._take_slot_call_root(slot)
                 return self._emit_cpy_attr(
                     self._emit_cpython_module_value(builtin_module),
                     expr.name,

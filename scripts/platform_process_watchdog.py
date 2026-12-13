@@ -10,6 +10,7 @@ evidence and source-route review; an empty denied list is not ownership proof.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -18,6 +19,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from scripts import darwin_libproc
@@ -451,22 +453,28 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
     # Never inherit evidence for a different guard or a POSIX invocation.
     child_env.pop(WINDOWS_GUARD_ENV, None)
     guard_path = log_path.with_suffix(".windows-job.json")
-    worker_state = None
     if os.name == "nt":
         child_env[WINDOWS_GUARD_ENV] = str(guard_path.absolute())
         if publish_worker_tree:
             if not native or child_env.get("PCC_WORKER_TREE_BUDGET_BYTES") != str(rss_limit):
                 raise ValueError("native worker tree must match the enclosing Windows Job budget")
-            worker_state = log_path.with_suffix(".worker-rss.tsv").absolute()
-            if worker_state.exists():
-                raise ValueError("refusing to reuse a worker tree snapshot")
-            child_env["PCC_WORKER_TREE_STATE_PATH"] = str(worker_state)
     launch_command, child_env = _direct_host_launch(command, child_env, native=native)
     observation = _stage1_observation(child_env, sys.platform) if observe_stage1 and not native else None
     observation_written = False
     known = {}
     peak = 0
-    with log_path.open("wb") as log, log_path.with_suffix(".resources.jsonl").open("w") as samples:
+    # The live scheduler snapshot belongs to this Job only. Keep the
+    # resource log and guard receipt as the durable evidence for this stage.
+    with (
+        log_path.open("wb") as log,
+        log_path.with_suffix(".resources.jsonl").open("w") as samples,
+        (tempfile.TemporaryDirectory(prefix="pcc-worker-")
+         if os.name == "nt" and publish_worker_tree else contextlib.nullcontext()) as state_dir,
+    ):
+        worker_state = None
+        if state_dir is not None:
+            worker_state = Path(state_dir).absolute() / "tree.tsv"
+            child_env["PCC_WORKER_TREE_STATE_PATH"] = str(worker_state)
         # Acquire the Job only after all pure preparation/file opens. Popen
         # failures must close it too; no suspended child may escape cleanup.
         job = WindowsJob(rss_limit) if os.name == "nt" else None

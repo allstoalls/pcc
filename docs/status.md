@@ -28,18 +28,20 @@ hashes separately. Keep the other qualification requirements in #186.
 
 Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
 passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
-The [validation at `86f2d2332`](https://github.com/allstoalls/pcc/actions/runs/49055865003)
-built Stage1 on all four platforms. Stage2 exhausted the 1,800 s integration
-budget on Linux x86_64, Linux arm64 and Windows. On macOS the next worker
-after `class_gen` requested 2.60 GB with 2.34 GB available. Keep the same
-shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
+The [validation at `dc0424232`](https://github.com/allstoalls/pcc/actions/runs/49087196255)
+built Stage1 on all four platforms. All four timed out during Stage2. Keep
+the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
+The [macOS job](https://github.com/allstoalls/pcc/actions/runs/49087196255/job/150995472756)
+completed the previously rejected worker. A separate guarded local replay
+with 2.45 GB available emitted identical bytes. Windows code generation
+reached four concurrent workers but still finished only six modules.
+Measure native worker CPU time on matching inputs before tuning further.
 
-Recheck [guarded admission](../tests/python/test_worker_current_rss.py) on
-macOS and [Windows Job monitoring](../scripts/platform_process_watchdog.py)
-on the same build. A local replay with a 2.45 GB ceiling emitted identical
-object bytes. Verify actual worker overlap on Windows and the signed NaN,
-decorator state and optimizer import checks on Linux. Stage3 remains
-unqualified in CI.
+On local macOS arm64 at `dc0424232`, Stage2 matched Stage1 byte for byte
+but took 1,562 s versus 1,317 s. Stage3 ran out of time. Check the native
+[traceback provider](../tests/python/test_traceback_current_provider.py)
+and both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
+again on the candidate. Verify the worker inventory on every runner.
 
 Rerun Windows collection and the [two-root ownership test](../tests/python/test_slot_call_exception_cleanup.py)
 after the checkpoint import, directory address and indexed traceback fixes.

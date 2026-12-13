@@ -7,6 +7,7 @@ prove that a native compiler has no short-lived/renamed external tool route.
 import json
 import os
 import platform
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -154,6 +155,8 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True, publ
 
     def wait(timeout):
         events.append(("wait", timeout))
+        if publish:
+            process.snapshot = process.worker_state.read_text()
         return process.returncode
 
     def kill(pid, signal):
@@ -208,9 +211,11 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True, publ
             sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
         ),
     )
+
     def launch(*args, **kwargs):
         if publish:
-            assert kwargs["env"]["PCC_WORKER_TREE_STATE_PATH"] == str(tmp_path / "model.worker-rss.tsv")
+            process.worker_state = Path(kwargs["env"]["PCC_WORKER_TREE_STATE_PATH"])
+            assert process.worker_state.is_absolute() and not process.worker_state.exists()
         return process
 
     monkeypatch.setattr(
@@ -245,13 +250,14 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True, publ
         json.loads(line)
         for line in log.with_suffix(".resources.jsonl").read_text().splitlines()
     ]
-    return SimpleNamespace(error=error, result=result, events=events, rows=rows)
+    return SimpleNamespace(error=error, result=result, events=events, rows=rows, process=process)
 
 
 def test_native_windows_guard_publishes_the_sample_it_enforces(tmp_path, monkeypatch):
     result = _model_run(tmp_path, monkeypatch, windows=True, image="pcc1.exe", publish=True)
     assert result.error is None
-    header, timestamp, cap, process = (tmp_path / "model.worker-rss.tsv").read_text().splitlines()
+    assert not result.process.worker_state.parent.exists()
+    header, timestamp, cap, process = result.process.snapshot.splitlines()
     assert header == "pcc.worker-tree-rss.v1" and float(timestamp) == 0.2
     assert cap == "8192" and process == "101\t99\t4096"
     assert result.result["peak_tree_rss"] == 4096

@@ -26,6 +26,17 @@ _Name = Name
 _CSTR = ir.IntType(8).as_pointer()
 
 
+def uses_static_sys_import(host, module_name, alias) -> bool:
+    """Keep ordinary sys intrinsics when its module object is also linked.
+
+    A live import slot would turn sys._getframe, sys.exit and platform
+    queries into ordinary lookups on the provider. A rebound name needs
+    that slot so it reads the replacement instead.
+    """
+    return (module_name == "sys"
+            and not host._compile_time_import_name_is_assigned(alias or module_name))
+
+
 def _program_leaves_out_compiler_module(host, module_name) -> bool:
     """Whether a program module outside the pcc tree imports a pcc module
     that its closure does not contain.
@@ -1096,7 +1107,10 @@ class ImportLoweringMixin:
                     mod_name in getattr(self, "_sibling_module_inits", ())
                     and not self._imports_own_native_builtin(mod_name)
                 ):
-                    self._emit_compiled_module_import(mod_name, as_name or mod_name)
+                    if self.current_func_def is None and uses_static_sys_import(self, mod_name, as_name):
+                        self._emit_compiled_module_ensure_initialized(mod_name)
+                    else:
+                        self._emit_compiled_module_import(mod_name, as_name or mod_name)
                 self._register_native_builtin_module_alias(
                     as_name or mod_name,
                     mod_name,

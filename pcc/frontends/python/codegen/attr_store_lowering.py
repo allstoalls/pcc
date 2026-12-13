@@ -34,7 +34,9 @@ def rooted_attribute_store(host, target):
             # Their actual module/object namespace owns a replacement value.
             return True
     if isinstance(target.obj, Name):
-        return False
+        return ("sys" in getattr(host, "_sibling_module_inits", ())
+                and host._native_builtin_module_for_name(target.obj.ident) == "sys"
+                and host._native_sys_attribute_projection(target.name) is None)
     # A computed receiver can produce a new owner and can run callbacks while
     # evaluating. Root the RHS first, then the receiver, and retire both on
     # normal and exceptional exits. Native values keep their existing field
