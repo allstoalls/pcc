@@ -156,13 +156,14 @@ def test_single_use_masked_tests_become_tst(monkeypatch):
 # owned Darwin arm64 execution
 @pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("registers", ("0", "1"))
-def test_fused_tests_take_each_branch(tmp_path, monkeypatch, registers):
+@pytest.mark.parametrize("optimize", (False, True))
+def test_fused_tests_take_each_branch(tmp_path, monkeypatch, registers, optimize):
     from pcc.backend.native_object import NativeObject
     from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
     from pcc.backend.self_backend_parse import parse_self_backend_module
     monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", registers)
     transport = emit_aarch64_darwin_indexed_transport(parse_self_backend_module(SOURCE),
-                                                    optimize=True, structured_instructions=True)
+                                                    optimize=optimize, structured_instructions=True)
     sections, undefined = transport.assemble_sections()
     data = NativeObject.from_sections(sections, undefined=undefined).to_macho()
     output = tmp_path / "tst"

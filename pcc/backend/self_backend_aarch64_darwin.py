@@ -853,7 +853,9 @@ class _NativeAArch64Emission:
             if family == self._family_call:
                 word = 0x94000000
                 kind = self._fixup_call
-            elif kind < 0 and kind not in (-26, -19):
+            elif kind < 0 and kind not in (
+                STRUCTURED_FIXUP_BRANCH26, STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH14,
+            ):
                 raise BackendUnavailable("direct instruction relocation kind is invalid")
             if kind != 0:
                 if symbol_id < 0 or symbol_id >= len(self.direct_symbols):
@@ -1666,7 +1668,9 @@ def _emit_prepared_aarch64_darwin_lines_active(
                     word = 0x94000000
                     relocation_kind = STRUCTURED_FIXUP_CALL
                     structured_call_count += 1
-                elif relocation_kind < 0 and relocation_kind not in (-26, -19):
+                elif relocation_kind < 0 and relocation_kind not in (
+                    STRUCTURED_FIXUP_BRANCH26, STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH14,
+                ):
                     raise BackendUnavailable(
                         "direct instruction relocation kind is invalid"
                     )
