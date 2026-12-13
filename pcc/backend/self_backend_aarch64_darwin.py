@@ -91,7 +91,7 @@ from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block,
     plan_aarch64_tail_calls,
 )
-from .self_backend_aarch64_frame import compact_aarch64_frame
+from .self_backend_aarch64_frame import compact_aarch64_frame, try_remap_owned_stack_map_plan
 from .self_backend_aarch64_darwin_regalloc import (
     note_aarch64_reload_destinations,
     allocate_aarch64_block_registers,
@@ -1413,10 +1413,14 @@ def _emit_prepared_aarch64_darwin_lines_active(
             note_aarch64_reload_destinations(func, stack_map_plans[func.name])
             allocate_aarch64_block_registers(func)
             if sys.implementation.name == "cpython":
-                if reuse_frame_plan and flat_methods_stable():
-                    frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name], _capture_remaps=True)
-                else:
-                    frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name])
+                capture_remaps = reuse_frame_plan and flat_methods_stable()
+            else:
+                # Only a private, single-use indexed emission owns the plan.
+                capture_remaps = native_sink is not None and close_native_tables
+            if capture_remaps:
+                frame_layout = compact_aarch64_frame(
+                    func, stack_map_plans[func.name], _capture_remaps=True,
+                )
             else:
                 frame_layout = compact_aarch64_frame(func, stack_map_plans[func.name])
             try:
@@ -1424,9 +1428,9 @@ def _emit_prepared_aarch64_darwin_lines_active(
                     previous_plan = stack_map_plans[func.name]
                     remapped = None
                     if sys.implementation.name == "cpython":
-                        if reuse_frame_plan and flat_methods_stable():
-                            from .self_backend_aarch64_frame import try_remap_owned_stack_map_plan
-                            remapped = try_remap_owned_stack_map_plan(func, previous_plan, frame_layout)
+                        capture_remaps = capture_remaps and flat_methods_stable()
+                    if capture_remaps:
+                        remapped = try_remap_owned_stack_map_plan(func, previous_plan, frame_layout)
                     if remapped is None:
                         stack_map_plans[func.name] = build_function_stack_map_plan(
                             func, globals_, target="aarch64-darwin",

@@ -3,6 +3,7 @@
 The collect fixture is emitted production IR, not a replacement runtime. The
 standalone native test owns its tiny root-rewrite fixture in ordinary IR.
 """
+from itertools import product
 from pathlib import Path
 import re
 import platform
@@ -314,7 +315,8 @@ def _assert_indexed_frame_remap(source, tmp_path, monkeypatch):
     original_size=func.frame_size
     original_slots=kernel.slot_scalars.diagnostic_values()
     try:
-        for case in ("geometry","cached","public","allocation","success"):
+        cases = ("geometry", "cached", "public", "allocation", "success")
+        for storage, case in product(("host", "arena"), cases):
             previous=plan(func,prepared)
             note_aarch64_reload_destinations(func,previous)
             allocate_aarch64_block_registers(func)
@@ -325,13 +327,36 @@ def _assert_indexed_frame_remap(source, tmp_path, monkeypatch):
             before=(loc._values,reload._values)
             snapshot=tuple(list(values) for values in before)
             with monkeypatch.context() as patch:
+                staged = []
+                if storage == "arena":
+                    # Exercise the compiler's arena transfer on the host oracle.
+                    # Scope the implementation selector to the frame module.
+                    from types import SimpleNamespace
+                    patch.setattr(frame, "sys", SimpleNamespace(
+                        implementation=SimpleNamespace(name="pcc"),
+                    ))
                 if case=="geometry":layout._owned_physical_remaps=[(0,8,-func.frame_size)]
                 elif case=="cached":packed.location_group_keys.append("already observed")
                 elif case=="public":patch.setattr(func,"indexed_slot_projection",False)
                 elif case=="allocation":
                     def fail(*a,**k):raise MemoryError("proof")
-                    patch.setattr(frame,"replace",fail)
+                    if storage == "host":
+                        patch.setattr(frame, "replace", fail)
+                    else:
+                        arena = frame.CompilerIntArena
+
+                        def fail_second_lane(capacity):
+                            if staged:
+                                raise MemoryError("reload allocation")
+                            staged.append(arena(capacity))
+                            return staged[0]
+
+                        patch.setattr(frame, "CompilerIntArena", fail_second_lane)
                 result=frame.try_remap_owned_stack_map_plan(func,previous,layout)
+                if storage == "arena" and case == "allocation":
+                    assert len(staged) == 1 and staged[0]._closed
+                if storage == "arena" and case == "success":
+                    assert loc._closed and reload._closed
                 if case=="success":
                     assert result is not None and result.packed_records is packed
                     reference=plan(func,prepared)

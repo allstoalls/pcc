@@ -30,14 +30,17 @@ Publication is blocked. At `d15db3988`, the [four-platform build](https://github
 passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
 The [validation at `1c81ef1e9`](https://github.com/allstoalls/pcc/actions/runs/49023001246)
 built Stage1 on all four platforms, including macOS after the payload transfer
-fix. Stage2 timed out on every platform before Stage3. Profile native code
-generation and indexed emission on the same input under the existing guards.
-Rerun both pytest selections after the collection fixes. The ordinary jobs
-stopped at a duplicate module name and integration coverage was incomplete.
-Require the package, bootstrap, source frontend and test results at one SHA.
-The GUI closure links and runs with the host compiler after the
+fix. Stage2 timed out on every CI platform before Stage3. Rerun both
+pytest selections after the collection fixes. Require the package,
+bootstrap, source frontend and test results at one release SHA.
+
+On macOS arm64, [stack-map reuse](../tests/python/test_aarch64_physical_frame.py)
+passed the local self-backend bootstrap with a 16 GiB tree ceiling. All three
+images matched byte for byte. Stage2 took 1,542 s versus 1,291 s for Stage1
+with their default worker settings. Keep the speed target open. The rebuilt
+Stage1 compiled and ran the isolated GUI and Gateway probes after the
 [extern re-export fix](../tests/python/test_extern_reexport.py). Recheck
-the same closure with the installed Stage1 from the release revision.
+both after installing the candidate wheels on the target platforms.
 Update this section when the candidate changes or mark it inactive when complete.
 
 ### CI and guard blockers
@@ -46,7 +49,7 @@ Update this section when the candidate changes or mark it inactive when complete
 
 | Target | Observable outcome |
 | --- | --- |
-| Native self-hosting on all four targets | #685 produced and admitted all four Stage1 compilers. Stage2 still timed out before link. Reduce the first measured producer bottlenecks; retain the exact fixed-point and resource obligations. |
+| Native self-hosting on all four targets | The local macOS fixed point still needs confirmation under CI limits. Verify Stage2 and Stage3 on every target and compare speed and peak memory with Stage1. |
 | Source-language CI | Fix the first failing assertion or compiler diagnostic on the unchanged input. Java reference failures include single-static-import method selection. The complete Go math/bits test still fails on the owned path. |
 | Stage1 RSS observation | A temporarily late snapshot pauses new worker launches. Active work survives and scheduling resumes after a valid fresh sample. The tree cap, process identity checks and overall deadline still apply. |
 | Performance-arm memory preflight | Size the default reserve for the host. A 16 GiB machine with sufficient headroom can admit the capped arm. Insufficient memory, disk space or unsafe swap pressure still prevents launch. |

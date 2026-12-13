@@ -19,6 +19,12 @@ from .self_backend_ir import (
     parsed_function_publish_value_slot,
 )
 from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_value_arena import CompilerIntArena
+
+if sys.implementation.name == "cpython":
+    from dataclasses import replace
+    from .self_backend_ir import ParsedFunction
+    from .self_backend_kernel import IndexedFunctionKernel
 
 
 @dataclass
@@ -29,6 +35,7 @@ class PhysicalFrameLayout:
     original_reloads: list[int]
     padding: list[tuple[int, int]]
     moved: bool
+    _owned_physical_remaps: list[tuple[int, int, int]] | None = None
 
     def restore(self, func) -> None:
         """A reused prepared module retains its target-neutral input layout."""
@@ -70,7 +77,7 @@ def compact_aarch64_frame(func, plan, *, _capture_remaps: bool = False) -> Physi
     Unused scalar slots keep their nominal offsets just as in the existing
     frameless proof: no emitted access may use them. Any shared slot needed by
     one value remains physical for all aliases. The caller must rebuild the
-    stackmap plan unless the private host remap is proven equivalent;
+    stackmap plan unless the private remap is proven equivalent;
     do not rerun register allocation.
     """
     kernel = get_indexed_function_kernel(func)
@@ -172,140 +179,174 @@ def compact_aarch64_frame(func, plan, *, _capture_remaps: bool = False) -> Physi
         result.moved = result.moved or new_offset != offset
     func.frame_size = new_size
     _refresh_legacy_slots(func, kernel)
-    if sys.implementation.name == "cpython":
-        if _capture_remaps:
-            result._owned_physical_remaps = remaps
+    if _capture_remaps:
+        result._owned_physical_remaps = remaps
     return result
 
 
-if sys.implementation.name == "cpython":
-    from bisect import bisect_left
-    from dataclasses import replace
-    from .self_backend_value_arena import CompilerIntArena
-    from .self_backend_kernel import IndexedFunctionKernel
-    from .self_backend_ir import ParsedFunction
+def try_remap_owned_stack_map_plan(func, plan, layout):
+    """Leave the original plan intact on an unproven layout or memory refusal."""
+    try:
+        return _try_remap_owned_stack_map_plan(func, plan, layout)
+    except MemoryError:
+        return None
 
-    def try_remap_owned_stack_map_plan(func, plan, layout):
-        # No partial publication on an allocation failure anywhere in the
-        # proof. The original rebuild owns the fallback error semantics.
-        try:
-            return _try_remap_owned_stack_map_plan(func, plan, layout)
-        except MemoryError:
-            return None
 
-    def _try_remap_owned_stack_map_plan(func, plan, layout):
-        """Reuse a private canonical plan after monotonic physical compaction.
+def _try_remap_owned_stack_map_plan(func, plan, layout):
+    """Translate a freshly built private plan before consuming its kernel.
 
-        Whole addressable allocas and all prior physical root/reload cells are
-        kept by compact_aarch64_frame. The strictly order-preserving,
-        injective translation preserves location equality, root provenance,
-        reload deduplication/order, and every logical state/route/ordinal.
-        Validate the exact geometry and all materialized lane values before
-        publishing either new lane owner. The public path never calls here.
-        """
-        from .self_backend_precise_stackmaps import FunctionStackMapPlan, PackedPlannedSafepoints
-        if (type(func) is not ParsedFunction or func.blocks
-                or not func.indexed_slot_projection or type(plan) is not FunctionStackMapPlan
+    Compaction keeps every addressable alloca, root and reload endpoint.
+    Disjoint intervals retain their order and each moves as a unit. Thus a
+    bijection on the kept cells preserves the dataflow facts and route IDs.
+    Only physical offsets and the frame size change. Return None to request
+    a full rebuild for any other plan or an unproven translation.
+    """
+    from .self_backend_precise_stackmaps import FunctionStackMapPlan, PackedPlannedSafepoints
+
+    if sys.implementation.name == "cpython":
+        if (type(func) is not ParsedFunction or type(plan) is not FunctionStackMapPlan
                 or type(layout) is not PhysicalFrameLayout
-                or plan.target != "aarch64-darwin" or plan.frame_size != layout.original_size
-                or plan.function_name != func.name):
+                or type(plan.packed_records) is not PackedPlannedSafepoints
+                or type(get_indexed_function_kernel(func)) is not IndexedFunctionKernel):
             return None
-        packed = plan.packed_records
-        kernel = get_indexed_function_kernel(func)
-        if (type(packed) is not PackedPlannedSafepoints
-                or type(kernel) is not IndexedFunctionKernel
-                or packed.block_names is not kernel.block_names
-                or plan.records or plan.block_entry_labels or plan.instruction_suffix_labels
-                or plan.terminator_prefix_labels or packed.location_group_keys
-                or packed.location_identity_index or packed.location_content_index):
+    packed = plan.packed_records
+    remaps = layout._owned_physical_remaps
+    if (not layout.moved or remaps is None or packed is None or func.blocks
+            or not func.indexed_slot_projection or plan.target != "aarch64-darwin"
+            or plan.frame_size != layout.original_size or plan.function_name != func.name
+            or func.frame_size < 0 or func.frame_size % 16
+            or packed.block_names is not get_indexed_function_kernel(func).block_names
+            or plan.records or plan.block_entry_labels or plan.instruction_suffix_labels
+            or plan.terminator_prefix_labels or packed.location_group_keys
+            or packed.location_identity_index or packed.location_content_index):
+        return None
+    locations = packed.location_scalars
+    reloads = packed.reload_scalars
+    if sys.implementation.name == "cpython":
+        if type(remaps) is not list:
             return None
-        loc, reload = packed.location_scalars, packed.reload_scalars
-        for a, width in ((loc, 2), (reload, 3)):
-            if (type(a) is not CompilerIntArena or a._address != 0 or a._closed
-                    or type(a._values) is not list or a._length != len(a._values)
-                    or a._length % width):
+        for arena in (locations, reloads):
+            if (type(arena) is not CompilerIntArena or arena._closed or arena._address != 0
+                    or type(arena._values) is not list or arena._length != len(arena._values)):
                 return None
-        remaps = getattr(layout, "_owned_physical_remaps", None)
-        if type(remaps) is not list or not layout.moved or func.frame_size < 0 or func.frame_size % 16:
-            return None
-        # Physical spans are disjoint, sorted, shift by a constant within
-        # each interval, and remain disjoint in the same order after packing.
-        highs = []
-        old_end = 0
-        new_end = 0
-        for row in remaps:
+    if len(locations) % 2 or len(reloads) % 3:
+        return None
+
+    old_end = 0
+    new_end = 0
+    for row in remaps:
+        if sys.implementation.name == "cpython":
             if type(row) is not tuple or len(row) != 3 or any(type(v) is not int for v in row):
                 return None
-            lo, hi, shift = row
-            if not (old_end <= lo < hi <= layout.original_size
-                    and new_end <= lo-shift < hi-shift <= func.frame_size):
-                return None
-            highs.append(hi)
-            old_end = hi
-            new_end = hi-shift
-        def interval(offset):
-            i=bisect_left(highs,offset)
-            if i < len(remaps):
-                lo,hi,shift=remaps[i]
-                if lo < offset <= hi:
-                    return i
-            return -1
-        # Every full old alloca remains one translated interval (not merely
-        # the materialized root rows). This covers root states never emitted,
-        # aliases that enter/leave and all root provenance before liveness.
-        for value_id, old in layout.original_allocas:
-            width = kernel.type_span(kernel.alloca_type_id(value_id)).third
-            new = kernel.alloca_offset(value_id)
-            if width < 0 or new < 0:
-                return None
-            if width:
-                i=interval(old)
-                if (i < 0 or interval(old-width+1)!=i
-                        or remaps[i][2] % 8 or new!=old-remaps[i][2]):
-                    return None
-        cache={}
-        def translate(negative):
-            if type(negative) is not int or negative >= 0 or negative % 8:
-                return None
-            old=-negative
-            prior=cache.get(old)
-            if prior is not None:
-                return prior
-            i=interval(old)
-            if i < 0:
-                return None
-            new=old-remaps[i][2]
-            if new<=0 or new>func.frame_size or new%8:
-                return None
-            result=-new
-            cache[old]=result
-            return result
-        # The old packed owners remain unchanged until both full lanes and
-        # the replacement frozen plan have been prepared. Memory refusal is
-        # merely a declined optimization, not a partially remapped plan.
-        try:
-            locations=loc._values.copy()
-            reloads=reload._values.copy()
-            for i in range(0,len(locations),2):
-                v=translate(locations[i])
-                if v is None or type(locations[i+1]) is not int or locations[i+1] not in (0,1):
-                    return None
-                locations[i]=v
-            for i in range(0,len(reloads),3):
-                source=translate(reloads[i])
-                dest=translate(reloads[i+1])
-                if source is None or dest is None or type(reloads[i+2]) is not int:
-                    return None
-                reloads[i]=source
-                reloads[i+1]=dest
-            replacement=replace(plan,frame_size=func.frame_size)
-        except MemoryError:
+        low, high, shift = row
+        if (not old_end <= low < high <= layout.original_size
+                or not new_end <= low - shift < high - shift <= func.frame_size):
             return None
-        loc._values=locations
-        reload._values=reloads
+        old_end = high
+        new_end = high - shift
+
+    def interval(old: int) -> int:
+        first = 0
+        last = len(remaps)
+        while first < last:
+            middle = (first + last) // 2
+            if remaps[middle][1] < old:
+                first = middle + 1
+            else:
+                last = middle
+        if first < len(remaps) and remaps[first][0] < old:
+            return first
+        return -1
+
+    # An alloca can contain interior roots even when no safepoint was
+    # emitted for a particular state. Require the whole object to move together.
+    kernel = get_indexed_function_kernel(func)
+    for value_id, old in layout.original_allocas:
+        span = kernel.type_span(kernel.alloca_type_id(value_id))
+        width = span.third
+        new_offset = kernel.alloca_offset(value_id)
+        if width < 0 or new_offset < 0:
+            return None
+        if width:
+            index = interval(old)
+            if (index < 0 or old - width < remaps[index][0] or remaps[index][2] % 8
+                    or new_offset != old - remaps[index][2]):
+                return None
+
+    offsets = {}
+
+    def translate(negative: int) -> int:
+        if type(negative) is not int or negative >= 0 or negative % 8:
+            return 0
+        cached = offsets.get(negative, 0)
+        if cached:
+            return cached
+        index = interval(-negative)
+        if index < 0:
+            return 0
+        start, _, delta = remaps[index]
+        if -negative - 8 < start or delta % 8:
+            return 0
+        offsets[negative] = negative + delta
+        return negative + delta
+
+    if sys.implementation.name == "cpython":
+        # Host arenas use lists. Keep the validated host storage and avoid
+        # per-element arena dispatch when staging its private replacement.
+        mapped_locations = locations._values.copy()
+        mapped_reloads = reloads._values.copy()
+        for i in range(0, len(mapped_locations), 2):
+            root = translate(mapped_locations[i])
+            kind = mapped_locations[i + 1]
+            if not root or type(kind) is not int or kind not in (0, 1):
+                return None
+            mapped_locations[i] = root
+        for j in range(0, len(mapped_reloads), 3):
+            source = translate(mapped_reloads[j])
+            destination = translate(mapped_reloads[j + 1])
+            if not source or not destination or type(mapped_reloads[j + 2]) is not int:
+                return None
+            mapped_reloads[j] = source
+            mapped_reloads[j + 1] = destination
+        replacement = replace(plan, frame_size=func.frame_size)
+        locations._values = mapped_locations
+        reloads._values = mapped_reloads
         return replacement
 
+    # Keep the old owners intact until both lanes and their plan are ready.
+    new_locations = CompilerIntArena(len(locations))
+    new_reloads = None
+    try:
+        new_reloads = CompilerIntArena(len(reloads))
+        for i in range(0, len(locations), 2):
+            root = translate(locations.get_unchecked(i))
+            kind = locations.get_unchecked(i + 1)
+            if not root or kind not in (0, 1):
+                return None
+            new_locations.append2(root, kind)
+        for j in range(0, len(reloads), 3):
+            source = translate(reloads.get_unchecked(j))
+            destination = translate(reloads.get_unchecked(j + 1))
+            if not source or not destination:
+                return None
+            new_reloads.append3(source, destination, reloads.get_unchecked(j + 2))
+        replacement = FunctionStackMapPlan(
+            plan.function_name, plan.function_id, func.frame_size, plan.end_label,
+            (), (), (), (), plan.target, packed,
+        )
+        packed.location_scalars = new_locations
+        packed.reload_scalars = new_reloads
+    finally:
+        if packed.location_scalars is not new_locations:
+            new_locations.close()
+        if new_reloads is not None and packed.reload_scalars is not new_reloads:
+            new_reloads.close()
+    locations.close()
+    reloads.close()
+    return replacement
 
+
+if sys.implementation.name == "cpython":
     from .self_backend_aarch64_host_flat_sequence import register_flat_methods
     register_flat_methods(sys.modules[__name__], (
         "compact_aarch64_frame", "try_remap_owned_stack_map_plan",

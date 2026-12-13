@@ -192,13 +192,18 @@ def test_canonical_differential_rejects_wrong_entry(optimize, structured):
         )
 
 
-def test_generated_222_function_indexed_production_differential(tmp_path):
+def test_generated_222_function_indexed_production_differential(tmp_path, monkeypatch):
     source = _generated_source(222)
     parsed = parse_self_backend_module(source)
     verify_parsed_module(parsed)
     pidx = tmp_path / "generated-production.pidx"
     encode_indexed_module_file(str(pidx), parsed)
-    assert_indexed_production_differential(pidx, 222)
+    host = assert_indexed_production_differential(pidx, 222)
+    # Run the arena ownership path on the same input and check it against
+    # both the unchanged canonical rebuild and the host list projection.
+    from types import SimpleNamespace
+    monkeypatch.setattr(frame, "sys", SimpleNamespace(implementation=SimpleNamespace(name="pcc")))
+    assert assert_indexed_production_differential(pidx, 222) == host
 
 
 @pytest.mark.integration
