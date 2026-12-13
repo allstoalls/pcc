@@ -96,3 +96,32 @@ def test_namespaces_and_probes_do_not_mutate_cached_templates(scalar):
     left["IndexedFunctionKernel"].cache_contract_marker = True
     assert not hasattr(right["IndexedFunctionKernel"], "cache_contract_marker")
     assert {path: ast.dump(scalar._tree(path), include_attributes=True) for path in paths} == before
+
+
+def test_function_index_tracks_contents_and_keeps_extractions_independent(scalar, tmp_path, monkeypatch):
+    monkeypatch.setattr(scalar, "ROOT", tmp_path)
+    source = tmp_path / "module.py"
+    source.write_text("def a(): return 1\ndef b(): return 2\n")
+    scalar._function("module.py", "a").name = "changed"
+    assert scalar._function("module.py", "b").name == "b"
+    assert scalar._function_index.cache_info().misses == 1
+    assert scalar._function_index.cache_info().hits == 1
+    source.write_text("def a(): return 3\ndef b(): return 2\n")
+    assert scalar._function("module.py", "a").body[0].value.value == 3
+
+
+def test_liveness_instrumentation_leaves_shared_trees_untouched():
+    from tests.python import test_managed_liveness_dirty_rows as rows
+    from tests.python import test_managed_scratch_retirement as fixtures
+
+    texts = [path.read_text() for path in (rows.ARENA, rows.KERNEL, rows.SOURCE)]
+    templates = [fixtures._source_tree(text) for text in texts]
+    measured, _ = rows._runtime(instrument=True)
+    plain, _ = rows._runtime(instrument=False)
+    for name in ("CompilerIntArena", "IndexedFunctionKernel", "PackedManagedLiveness"):
+        assert measured[name] is not plain[name]
+    for text, template in zip(texts, templates):
+        assert fixtures._source_tree(text) is template
+        assert ast.dump(template, include_attributes=True) == ast.dump(
+            ast.parse(text), include_attributes=True,
+        )

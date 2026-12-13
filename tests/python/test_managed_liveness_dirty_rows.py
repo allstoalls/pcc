@@ -38,7 +38,7 @@ CFG_METHODS = (
 def _function(original=False):
     if original:
         return reference_function()
-    return copy.deepcopy(next(node for node in ast.parse(SOURCE.read_text()).body
+    return copy.deepcopy(next(node for node in fixtures._source_tree(SOURCE.read_text()).body
                               if isinstance(node, ast.FunctionDef)
                               and node.name == "_native_managed_liveness"))
 
@@ -105,7 +105,7 @@ def _runtime(original=False, *, fault=None, instrument=True):
                      _phase=phase, _label=label, _tick=tick, _row=row,
                      _cfg_result=cfg_result, _close=close, _alive=alive,
                      _operation=operation, _construct=construct, _work_fault=work_fault)
-    arena_tree = ast.parse(ARENA.read_text())
+    arena_tree = fixtures._source_tree(ARENA.read_text())
     namespace.update({alias.asname or alias.name: fixtures._forbidden
                       for node in arena_tree.body if isinstance(node, ast.ImportFrom)
                       for alias in node.names})
@@ -138,7 +138,7 @@ def _runtime(original=False, *, fault=None, instrument=True):
             method.body.insert(0, ast.parse("_operation(self, " + repr(method.name) + ")").body[0])
             method.body.insert(0, ast.parse("_alive(self)").body[0])
     fixtures._exec(nodes, namespace)
-    kernel_tree = ast.parse(KERNEL.read_text())
+    kernel_tree = fixtures._source_tree(KERNEL.read_text())
     kernel_source = next(node for node in kernel_tree.body
                          if isinstance(node, ast.ClassDef) and node.name == "IndexedFunctionKernel")
     methods = [copy.deepcopy(node) for node in kernel_source.body
@@ -155,12 +155,16 @@ def _runtime(original=False, *, fault=None, instrument=True):
                                             index, node.value], keywords=[])
                 return node
         ObserveCFG().visit(method)
-    kernel = copy.deepcopy(kernel_source)
-    kernel.body = [node for node in kernel.body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "__slots__" for target in node.targets)] + methods
+    # Discard unused methods before cloning the class. Each instrumented
+    # method above is already private to this execution.
+    kernel = copy.copy(kernel_source)
+    kernel.body = [node for node in kernel_source.body if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "__slots__" for target in node.targets)]
+    kernel = copy.deepcopy(kernel)
+    kernel.body.extend(methods)
     plain = copy.deepcopy(next(node for node in kernel_tree.body if isinstance(node, ast.FunctionDef)
                                and node.name == "_scalar_window_is_complete"))
-    packed = copy.deepcopy(next(node for node in ast.parse(SOURCE.read_text()).body
+    packed = copy.deepcopy(next(node for node in fixtures._source_tree(SOURCE.read_text()).body
                                 if isinstance(node, ast.ClassDef) and node.name == "PackedManagedLiveness"))
     native = _function(original)
 
@@ -583,7 +587,7 @@ def test_dirty_rows_success_cleanup_failure_still_attempts_other_owned_arena(whi
 
 
 def test_incoming_only_transfer_preserves_all_writes_and_native_call_shape():
-    arena = next(node for node in ast.parse(ARENA.read_text()).body
+    arena = next(node for node in fixtures._source_tree(ARENA.read_text()).body
                  if isinstance(node, ast.ClassDef) and node.name == "CompilerIntArena")
     methods = {node.name: copy.deepcopy(node) for node in arena.body
                if isinstance(node, ast.FunctionDef)}

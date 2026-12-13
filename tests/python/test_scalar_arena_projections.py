@@ -95,15 +95,23 @@ def _tree(path):
     return _source_tree((ROOT / path).read_text())
 
 
+@lru_cache(maxsize=2)
+def _function_index(tree):
+    # One walk per template. Retain the last match, as IndexedFunctionSeed
+    # precedes IndexedFunctionKernel in the shared source.
+    return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+
+@lru_cache(maxsize=1)
+def _reference_functions(text):
+    return json.loads(text)["functions"]
+
+
 def _function(path, name, *, original=False):
     if original:
-        entry = json.loads(REFERENCE.read_text())["functions"][path + ":" + name]
+        entry = _reference_functions(REFERENCE.read_text())[path + ":" + name]
         return ast.parse(entry["source"]).body[0]
-    tree = _tree(path)
-    candidates = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-                  and node.name == name]
-    # IndexedFunctionSeed precedes IndexedFunctionKernel in the shared file.
-    return copy.deepcopy(candidates[-1])
+    return copy.deepcopy(_function_index(_tree(path))[name])
 
 
 def _execute_nodes(nodes, namespace):
@@ -123,14 +131,14 @@ def _namespace(*, original=False):
     arena_tree = _tree("pcc/backend/self_backend_value_arena.py")
     records = [copy.deepcopy(node) for node in arena_tree.body
                if isinstance(node, ast.ClassDef) and node.name in ("CompilerInt2", "CompilerInt4")]
-    arena = copy.deepcopy(next(node for node in arena_tree.body
-                               if isinstance(node, ast.ClassDef) and node.name == "CompilerIntArena"))
+    arena = copy.copy(next(node for node in arena_tree.body
+                           if isinstance(node, ast.ClassDef) and node.name == "CompilerIntArena"))
     allowed = {"__len__", "get_unchecked", "get2_unchecked", "get4_unchecked",
                "set_unchecked", "set2_unchecked", "set3_unchecked", "append", "clear"}
     arena.body = [node for node in arena.body if isinstance(node, ast.Assign)
                   or isinstance(node, ast.FunctionDef) and node.name in allowed]
     namespace.update({name: _forbidden for name in ("load_i64", "store_i64", "int_to_ptr", "free")})
-    _execute_nodes([*records, arena], namespace)
+    _execute_nodes([*records, copy.deepcopy(arena)], namespace)
     methods = [_function(KERNEL, name, original=original and name in _CENTRAL)
                for name in (*_SNAPSHOTS, *_CENTRAL)]
     kernel = ast.ClassDef(name="IndexedFunctionKernel", bases=[], keywords=[],
@@ -208,7 +216,7 @@ def _probe(site, namespace, *, original=False):
                         and isinstance(node.value.func, ast.Attribute)
                         and node.value.func.attr == accessor), key=lambda node: node.lineno)
         # Unchanged multifield calls can appear between changed calls.
-        source_line = site["line"] - json.loads(REFERENCE.read_text())["functions"][site["path"] + ":" + site["owner"]]["lineno"] + 1
+        source_line = site["line"] - _reference_functions(REFERENCE.read_text())[site["path"] + ":" + site["owner"]]["lineno"] + 1
         statement = next(node for node in calls if node.lineno <= source_line <= node.end_lineno)
         variable = statement.target.id if isinstance(statement, ast.AnnAssign) else statement.targets[0].id
         statement.value.args = [ast.Name(id="record_id", ctx=ast.Load())]

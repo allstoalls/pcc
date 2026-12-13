@@ -3,6 +3,7 @@
 import ast
 import copy
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -20,10 +21,17 @@ MATRICES = ("uses", "definitions", "live_out")
 RETAINED = ("tracked_values", "tracked_index", "live_in", "scratch")
 
 
+@lru_cache(maxsize=3)
+def _source_tree(text):
+    # The arena, kernel and stack-map sources are shared by many probes.
+    # Key by the file contents and copy selected nodes before instrumentation.
+    return ast.parse(text)
+
+
 def _function(name, original=False):
     if original:
         return ast.parse(json.loads(REFERENCE.read_text())["functions"][name]).body[0]
-    return copy.deepcopy(next(node for node in ast.parse(SOURCE.read_text()).body
+    return copy.deepcopy(next(node for node in _source_tree(SOURCE.read_text()).body
                               if isinstance(node, ast.FunctionDef) and node.name == name))
 
 
@@ -48,7 +56,7 @@ def _namespace(*, original=False, checkpoint=False):
                      PARSED_INSTRUCTION_KIND_BR_COND=3, PARSED_INSTRUCTION_KIND_SWITCH=4,
                      CALL_FLAG_FRAME_PROTOCOL=8, TYPE_KIND_PTR=3, POINTER_SIZE=8,
                      NO_OFFSET=-(1 << 62), get_indexed_function_kernel=lambda func: func.kernel)
-    arena_tree = ast.parse(ARENA.read_text())
+    arena_tree = _source_tree(ARENA.read_text())
     classes = [copy.deepcopy(node) for node in arena_tree.body if isinstance(node, ast.ClassDef)
                and node.name in ("CompilerInt2", "CompilerInt3", "CompilerInt4", "CompilerIntArena")]
     namespace.update({(node.asname or node.name): _forbidden for item in arena_tree.body if isinstance(item, ast.ImportFrom)
@@ -107,7 +115,7 @@ def _namespace(*, original=False, checkpoint=False):
             base.close(self)
 
     namespace["CompilerIntArena"] = TrackingArena
-    stackmap_tree = ast.parse(SOURCE.read_text())
+    stackmap_tree = _source_tree(SOURCE.read_text())
     constants = [copy.deepcopy(node) for node in stackmap_tree.body if isinstance(node, ast.Assign)
                  and any(isinstance(target, ast.Name) and target.id.startswith(("_ORIGIN_", "_TRANSFER_"))
                          for target in node.targets)]
