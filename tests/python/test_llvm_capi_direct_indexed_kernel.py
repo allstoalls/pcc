@@ -4,6 +4,8 @@ import re
 
 import pytest
 
+from tests.python.guarded_call_ir import hot_dynamic_calls as _hot_dynamic_calls
+
 from pcc.backend import BackendUnavailable
 from pcc.backend.arm64_asm_driver import assemble_file, assemble_lines
 from pcc.backend.native_object import NativeObject, encode_native_object
@@ -746,90 +748,6 @@ def test_frontend_ir_module_helpers_have_matching_static_exports():
                 + str(len(real_params))
             )
     assert not problems, problems
-
-
-def _hot_dynamic_calls(ir_text: str, symbol: str) -> list:
-    """Find dynamic calls on the native path, including inside loops.
-
-    A guarded cross-module void method loads the live method and takes its
-    direct native body only for the exact loaded entry; the other branch
-    calls the loaded callable so a rebound method keeps Python semantics.
-    That branch is the code reachable from ``method.<name>.live_void.dynamic``
-    and not from its direct branch. ``raise C(...)`` constructs the exception
-    through the ordinary call protocol (``%raise.construct.*``). Live imports
-    need an exact entry guard and a real direct call to the matching body.
-    """
-    body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
-    assert body is not None, symbol
-    blocks: dict = {}
-    label = ""
-    for line in body.group(0).splitlines()[1:]:
-        heading = re.match(r"^([\w.$-]+):", line)
-        if heading:
-            label = heading.group(1)
-            blocks[label] = []
-        else:
-            blocks.setdefault(label, []).append(line)
-    successors = {
-        name: re.findall(r"label %([\w.$-]+)", "\n".join(lines)) for name, lines in blocks.items()
-    }
-
-    def reachable(start: str, skip_edge=None) -> set:
-        seen: set = set()
-        pending = [start]
-        while pending:
-            name = pending.pop()
-            if name in seen:
-                continue
-            seen.add(name)
-            pending.extend(dest for dest in successors.get(name, ()) if (name, dest) != skip_edge)
-        return seen
-
-    fallback: set = set()
-    # A loop can revisit the guard from either arm. Cut just its negative
-    # edge and keep every block still reachable through another predecessor.
-    entry = next(iter(blocks))
-    ordinary = reachable(entry)
-    for name, lines in blocks.items():
-        if len(successors[name]) != 2 or ".import.dynamic." not in successors[name][1]:
-            continue
-        guard = re.search(
-            r"(%[-\w.$]+) = bitcast ptr @(user_[\w.$]+)_native_adapter to ptr\n"
-            r"  (%[-\w.$]+) = call i64 (?:\(ptr, ptr\) )?@py_func_slot_has_native_entry"
-            r"\(ptr (%[-\w.$]+), ptr \1\)\n"
-            r"  (%[-\w.$]+) = icmp ne i64 \3, 0\n"
-            r"  br i1 \5, label %([-\w.$]+\.import\.direct\.\d+), label %([-\w.$]+\.import\.dynamic\.\d+)",
-            "\n".join(lines),
-        )
-        if guard is None:
-            continue
-        direct, dynamic = successors[name]
-        assert (direct, dynamic) == guard.group(6, 7)
-        cold = ordinary - reachable(entry, (name, dynamic))
-        fast = ordinary - reachable(entry, (name, direct))
-        assert any("call " in line and "@" + guard[2] + "(" in line
-                   for block in fast for line in blocks[block]), direct
-        assert any("@py_obj_call_slots(ptr " + guard[4] + "," in line
-                   for block in cold for line in blocks[block]), dynamic
-        fallback.update(cold)
-    for name in blocks:
-        guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
-        if guard is None:
-            continue
-        direct = [other for other in blocks if other.startswith(guard.group(1) + ".direct.")]
-        assert len(direct) == 1, name
-        assert any(re.search(r"\bcall [^\n]*@user_", line) for line in blocks[direct[0]]), name
-        fallback |= reachable(name) - reachable(direct[0])
-    hot = []
-    for name, lines in blocks.items():
-        if name in fallback:
-            continue
-        for line in lines:
-            call = re.search(r"\bcall [^\n]*?@(py_obj_call\w*|py_valuebox_\w+)\(", line)
-            if call is None or re.match(r"\s*%raise\.construct\.", line):
-                continue
-            hot.append((name, call.group(1)))
-    return hot
 
 
 def test_hot_calls_require_the_matching_live_import_guard():

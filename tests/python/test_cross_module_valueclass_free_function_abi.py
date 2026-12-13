@@ -4,6 +4,8 @@ import re
 
 import pytest
 
+from tests.python.guarded_call_ir import hot_dynamic_calls
+
 
 @pytest.fixture
 def valueclass_function_modules(tmp_path):
@@ -129,7 +131,11 @@ def test_cross_module_valueclass_function_positional_and_keyword_calls_use_paylo
         function = functions["user_consumer_" + name]
         assert "user_provider_relay" in function.calls
         assert "py_obj_call" not in function.calls
-        assert "py_valuebox_new" not in function.calls
+        # Live rebinding needs a box only on the nonmatching adapter arm.
+        assert "py_func_slot_has_native_entry" in function.calls
+        assert "py_obj_call_slots" in function.calls
+        assert function.calls.count("py_valuebox_new") == 1
+        assert hot_dynamic_calls(consumer_ir, function.name) == []
         assert "py_valuebox_get_field" not in function.calls
     assert len(re.findall(r"call (?:ptr|i64) \(\{ i64, i64 \},[^\n]+@user_provider_relay\(\{ i64, i64 \}", consumer_ir)) == 2
     assert "strict.nolib.stub" not in consumer_ir

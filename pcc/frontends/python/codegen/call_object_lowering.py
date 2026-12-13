@@ -47,6 +47,7 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.builtin_exceptions import (
     BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
@@ -203,9 +204,7 @@ def _guarded_import_payload_arguments(host, expr, name, fn, fd, combined=False):
             or host.functions.get(name) is not fn
             or getattr(host, "_generator_ctx_stack", ())
             or getattr(host, "_hoisted_capture_params", {}).get(name)
-            or fd.decorators or expr.kwargs or fn.function_type.var_arg
-            or len(expr.args) != len(fd.args)
-            or len(fd.args) != len(fn.function_type.args)):
+            or fd.decorators or fn.function_type.var_arg):
         return None
     ret = fn.function_type.return_type
     if combined:
@@ -218,13 +217,48 @@ def _guarded_import_payload_arguments(host, expr, name, fn, fd, combined=False):
     elif not (isinstance(ret, (ir.PointerType, ir.DoubleType, ir.VoidType))
               or isinstance(ret, ir.IntType) and ret.width in (1, 64)):
         return None
+    # A bare '*' marks the boundary but occupies no ABI position. Map
+    # each operand to its formal without reordering evaluation or passing
+    # omitted defaults to a replacement callable.
+    formals = []
+    positions = {}
+    for formal in fd.args:
+        if not formal.name and formal.kind == "kw_only":
+            continue
+        if (not formal.name or formal.kind not in ("pos", "pos_only", "kw_only")
+                or formal.name in positions or isinstance(formal.annotation, RawPointerType)):
+            return None
+        positions[formal.name] = len(formals)
+        formals.append(formal)
+    if len(formals) != len(fn.function_type.args) or len(expr.args) > len(formals):
+        return None
+    bound = [False] * len(formals)
+    order = []
+    for index in range(len(expr.args)):
+        if formals[index].kind == "kw_only":
+            return None
+        order.append(index)
+        bound[index] = True
+    for keyword, _value in expr.kwargs:
+        index = positions.get(keyword)
+        if index is None or bound[index] or formals[index].kind == "pos_only":
+            return None
+        order.append(index)
+        bound[index] = True
+    for index, formal in enumerate(formals):
+        if not bound[index] and (
+                not formal.has_default or not _static_default_literal(formal.default)
+                or host._is_valueclass_payload_type(formal.annotation)
+                or isinstance(fn.function_type.args[index], ir.LiteralStructType)):
+            return None
     payloads = {}
     preceding_lexical_reads = True
-    for index, formal in enumerate(fd.args):
-        if (not formal.name or formal.kind not in ("pos", "pos_only")
-                or formal.default is not None or formal.has_default
-                or isinstance(formal.annotation, RawPointerType)):
-            return None
+    for source_index, index in enumerate(order):
+        formal = formals[index]
+        if source_index < len(expr.args):
+            argument = expr.args[source_index]
+        else:
+            argument = expr.kwargs[source_index - len(expr.args)][1]
         abi = fn.function_type.args[index]
         if isinstance(abi, ir.LiteralStructType):
             # Do not retain a compile-time slot across an earlier expression
@@ -238,16 +272,16 @@ def _guarded_import_payload_arguments(host, expr, name, fn, fd, combined=False):
             expected = host._valueclass_payload_ir_type(declared)
             if not _pointer_free_valueclass_layout_matches(abi, expected):
                 return None
-            slot = _explicit_lexical_valueclass_argument(host, expr.args[index], declared, abi)
+            slot = _explicit_lexical_valueclass_argument(host, argument, declared, abi)
             if slot is None:
                 return None
-            payloads[index] = (declared, slot)
+            payloads[source_index] = (declared, slot, abi)
         elif not (isinstance(abi, (ir.PointerType, ir.DoubleType))
                   or isinstance(abi, ir.IntType) and abi.width in (1, 64)):
             return None
         elif host._is_valueclass_payload_type(formal.annotation):
             return None
-        if not isinstance(expr.args[index], (Name, IntLit, BoolLit, FloatLit, NoneLit, StrLit)):
+        if not isinstance(argument, (Name, IntLit, BoolLit, FloatLit, NoneLit, StrLit)):
             preceding_lexical_reads = False
     return payloads if payloads else None
 
@@ -2934,6 +2968,8 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             positional = []
             positional_roots = []
+            keywords = []
+            keyword_roots = []
             payload_snapshots = None
             if payload_arguments is None:
                 for argument in expr.args:
@@ -2943,42 +2979,49 @@ class CallObjectLoweringMixin:
                     self._cpy_operand_cleanup_block = self._try_err_block
                     positional.append(bind(root))
                     positional_roots.append(root)
+                for keyword, argument in expr.kwargs:
+                    root = self._emit_slot_call_operand(argument, label + ".kwarg")
+                    roots.append(root)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    keywords.append((keyword, bind(root)))
+                    keyword_roots.append((keyword, root))
             else:
                 payload_snapshots = {}
-                for index, argument in enumerate(expr.args):
+                for index in range(len(expr.args) + len(expr.kwargs)):
+                    keyword = None
+                    if index < len(expr.args):
+                        argument = expr.args[index]
+                    else:
+                        keyword, argument = expr.kwargs[index - len(expr.args)]
                     payload = payload_arguments.get(index)
                     if payload is not None:
-                        declared, source = payload
+                        declared, source, abi = payload
                         # Capture the value now, not from the original Name on
                         # the direct or fallback arm after later arguments ran.
                         # The late native-entry guard remains after all operands.
                         check_local_bound(self, argument)
-                        abi = fn.function_type.args[index]
                         snapshot = self._alloca_in_entry(abi, name=self._fresh(label + ".payload.arg"))
                         raw = self.builder.load(source, name=self._fresh(label + ".payload.arg.value"))
                         self.builder.store(raw, snapshot)
                         placeholder = self._fresh(".import.payload.operand")
                         self.env[placeholder] = (snapshot, abi, declared)
                         placeholders.append(placeholder)
-                        positional.append(Name(span=span, ty=declared, ident=placeholder))
-                        positional_roots.append(None)
+                        operand = Name(span=span, ty=declared, ident=placeholder)
+                        root = None
                         payload_snapshots[index] = (snapshot, declared)
-                        continue
-                    root = self._emit_slot_call_operand(argument, label + ".arg")
-                    roots.append(root)
-                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                    positional.append(bind(root))
-                    positional_roots.append(root)
-            keywords = []
-            keyword_roots = []
-            for keyword, argument in expr.kwargs:
-                root = self._emit_slot_call_operand(argument, label + ".kwarg")
-                roots.append(root)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                keywords.append((keyword, bind(root)))
-                keyword_roots.append((keyword, root))
+                    else:
+                        root = self._emit_slot_call_operand(argument, label + ".arg")
+                        roots.append(root)
+                        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                        self._cpy_operand_cleanup_block = self._try_err_block
+                        operand = bind(root)
+                    if keyword is None:
+                        positional.append(operand)
+                        positional_roots.append(root)
+                    else:
+                        keywords.append((keyword, operand))
+                        keyword_roots.append((keyword, root))
             adapter = self.module.globals.get(adapter_name)
             if not isinstance(adapter, ir.Function):
                 adapter = ir.Function(
@@ -3039,7 +3082,7 @@ class CallObjectLoweringMixin:
                 # valueclass has no identity/finalizer/weakref and these payloads
                 # contain only scalar leaves. Box the captured values in source
                 # argument order, never reread a mutable lexical slot.
-                for index in range(len(positional_roots)):
+                for index in range(len(positional_roots) + len(keyword_roots)):
                     snapshot = payload_snapshots.get(index)
                     if snapshot is None:
                         continue
@@ -3050,7 +3093,11 @@ class CallObjectLoweringMixin:
                         slot, (), declared, False, label + ".payload.arg.box", span,
                     )
                     dynamic_roots.append(root)
-                    positional_roots[index] = root
+                    if index < len(positional_roots):
+                        positional_roots[index] = root
+                    else:
+                        offset = index - len(positional_roots)
+                        keyword_roots[offset] = (keyword_roots[offset][0], root)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(dynamic_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 self._emit_slot_call_from_roots(

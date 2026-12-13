@@ -466,12 +466,25 @@ def managed_score(value: Managed, n: int) -> int:
 
 def default_score(pair: Pair, n: int = 2) -> int:
     return pair.first + n
+
+
+def keyword_score(pair: Pair, n: int = 2, *, flag: bool = False) -> int:
+    return pair.first + n if flag else pair.second + n
+
+
+def other_keyword_score(pair: Pair, n: int = 40, *, flag: bool = True) -> int:
+    return pair.first + n if flag else pair.second + n
+
+
+def mutable_score(pair: Pair, values=[]) -> int:
+    return pair.first + len(values)
 """
 
 ARGUMENT_MAIN = """
 from sicall_value_prov import (
     Pair, Managed, score, score as original_score,
     alternate_score, managed_score, default_score, relay,
+    keyword_score, other_keyword_score, mutable_score,
 )
 
 events = []
@@ -504,6 +517,14 @@ def use_default_arg(pair: Pair) -> int:
     return default_score(pair)
 
 
+def use_keyword_arg(pair: Pair) -> int:
+    return keyword_score(flag=True, pair=pair)
+
+
+def use_mutable_arg(pair: Pair) -> int:
+    return mutable_score(pair)
+
+
 def use_aggregate_result_arg(pair: Pair) -> int:
     result: Pair = relay(pair)
     return result.first
@@ -532,6 +553,9 @@ def main():
     print(use_local(1, 2, 3))
     print(use_inferred_arg(1, 2, 3), use_object_arg(1, 2, 3))
     print(use_managed_arg(Managed("owned", 7), 2), use_default_arg(Pair(4, 5)))
+    print(use_keyword_arg(Pair(4, 5)), use_mutable_arg(Pair(4, 5)))
+    globals()["keyword_score"] = other_keyword_score
+    print(use_keyword_arg(Pair(4, 5)))
     print(use_rebind_arg(), events)
     print(use_local(1, 2, 3))
     print(use_snapshot_arg())
@@ -552,7 +576,7 @@ main()
 """
 
 ARGUMENT_EXPECTED = (
-    "123\n123\n123 123\n9 6\n345 [5]\n1203\n6708\n678\n"
+    "123\n123\n123 123\n9 6\n6 4\n44\n345 [5]\n1203\n6708\n678\n"
     "caught negative score\nunbound [5]\n"
 )
 
@@ -597,8 +621,14 @@ def test_live_import_pointer_free_valueclass_arguments_keep_snapshot_and_fallbac
     assert re.search(r"call \{ i64, i64 \}[^\n]*@user_sicall_value_prov_relay\(\{ i64, i64 \}", combined)
     assert "relay.import.payload.arg" in combined and "relay.import.payload.dynamic" in combined
     assert "@py_obj_call_slots(" in combined and "@py_obj_isinstance(" in combined
+    for name, target in (("use_default_arg", "default_score"), ("use_keyword_arg", "keyword_score")):
+        body = _function_body(text, name)
+        assert "@user_sicall_value_prov_" + target + "({ i64, i64 }" in body
+        assert body.index(".import.payload.arg.value") < body.index("@py_func_slot_has_native_entry(")
+        assert body.index(".import.dynamic.") < body.index("@py_valuebox_new(")
+        assert "@py_obj_call_slots(" in body
     for name in ("use_inferred_arg", "use_object_arg", "use_managed_arg",
-                 "use_default_arg"):
+                 "use_mutable_arg"):
         assert ".import.payload.arg" not in _function_body(text, name), name
     assert "strict.nolib.stub" not in text
 
