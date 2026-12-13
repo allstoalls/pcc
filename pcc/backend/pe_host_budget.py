@@ -264,7 +264,7 @@ class PEHostBudget(CompactStackMapBudget):
             raise
 
     def _reserve_metadata(self, objects, imports):
-        from .coff_x86_64 import CoffError
+        from .coff_x86_64_layout import CoffError
 
         sections = maps = functions = fixups = pdata = names = 0
         section_bytes = pdata_bytes = 0

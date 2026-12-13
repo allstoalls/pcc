@@ -6,7 +6,7 @@ external linkers and host interpreters do not participate in this boundary.
 
 import struct
 
-from .coff_x86_64 import (
+from .coff_x86_64_layout import (
     CoffError, CoffObject, CoffSection, CoffSymbol, ADDR64, ADDR32, ADDR32NB,
     REL32, SECREL, SECTION, parse_object,
 )

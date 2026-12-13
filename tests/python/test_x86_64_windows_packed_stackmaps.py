@@ -13,6 +13,7 @@ import pytest
 from pcc.backend import BackendUnavailable
 from pcc.backend import coff_x86_64 as coff
 from pcc.backend import self_backend_precise_stackmaps as maps
+from pcc.backend import self_backend_stackmap_encoding as encoding
 from pcc.backend import self_backend_x86_64_linux as emitter
 from pcc.backend import x86_64_asm_driver as assembler
 from pcc.backend.precise_stackmap import (
@@ -157,7 +158,7 @@ def test_consumption_retires_plans_before_finishing_sections(monkeypatch):
     plans = list(original)
     references = [weakref.ref(plan) for plan in original]
     del original
-    real_pack = maps.build_x86_64_stack_map_payload
+    real_pack = encoding.build_x86_64_stack_map_payload
     real_finish = assembler._finish_section
     packed = []
     observed = []
@@ -174,7 +175,7 @@ def test_consumption_retires_plans_before_finishing_sections(monkeypatch):
         observed.append(True)
         return real_finish(*args, **kwargs)
 
-    monkeypatch.setattr(maps, "build_x86_64_stack_map_payload", pack)
+    monkeypatch.setattr(encoding, "build_x86_64_stack_map_payload", pack)
     monkeypatch.setattr(assembler, "_finish_section", finish)
     assert coff.assemble_object(
         assembly, stack_map_plans=plans, consume_stack_map_plans=True,

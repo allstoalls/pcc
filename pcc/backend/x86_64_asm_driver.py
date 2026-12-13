@@ -760,7 +760,7 @@ def _assemble_file(
         phase_timing.complete_assembly(13, started)
     started = phase_timing.begin_assembly(14) if phase_timing is not None else 0
     if stack_map_plans:
-        from .self_backend_precise_stackmaps import build_x86_64_stack_map_payload
+        from .self_backend_stackmap_encoding import build_x86_64_stack_map_payload
 
         stack_section = sections.get(".pcc_stackmaps")
         if stack_section is None or stack_section.size != 0:

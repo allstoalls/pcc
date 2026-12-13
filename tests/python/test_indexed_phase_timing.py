@@ -581,7 +581,7 @@ def test_owned_elf_assemble_forwards_timer_only_to_x86(monkeypatch, target, enab
 @pytest.mark.parametrize("packed", (False, True))
 @pytest.mark.parametrize("enabled", (False, True))
 def test_coff_plain_and_packed_routes_retain_markers_and_forward_timer(monkeypatch, packed, enabled):
-    from pcc.backend import coff_x86_64
+    from pcc.backend import coff_x86_64, coff_x86_64_layout
 
     timer = Probe() if enabled else None
     plans, symbol, label, output = [], object(), object(), object()
@@ -614,9 +614,9 @@ def test_coff_plain_and_packed_routes_retain_markers_and_forward_timer(monkeypat
           assemble_file_keeping_labels=assemble,
           assemble_file_with_stack_maps_keeping_labels=assemble)
     _stub(monkeypatch, "pcc.backend.self_backend_x86_64_linux", _asm_symbol=symbol, _block_label=label)
-    monkeypatch.setattr(coff_x86_64, "_unwind_source", lambda text: ("clean", procedures))
-    monkeypatch.setattr(coff_x86_64, "_append_unwind", unwind)
-    monkeypatch.setattr(coff_x86_64, "CoffObject", final)
+    monkeypatch.setattr(coff_x86_64_layout, "_unwind_source", lambda text: ("clean", procedures))
+    monkeypatch.setattr(coff_x86_64_layout, "_append_unwind", unwind)
+    monkeypatch.setattr(coff_x86_64_layout, "CoffObject", final)
     assert coff_x86_64.assemble("text", stack_map_plans=plans if packed else None,
                                consume_stack_map_plans=True, phase_timing=timer) is output
     assert calls == ["assemble", "unwind", "final"]

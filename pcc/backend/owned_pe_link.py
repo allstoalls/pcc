@@ -2,10 +2,11 @@
 
 import os
 
-from .coff_x86_64 import assemble, parse_object, CoffError
+from .coff_x86_64_layout import (
+    CoffError, assemble_text as assemble, parse_object, stack_probe_assembly,
+)
 from .pe_x86_64 import link_executable
 from .macho_internal_inputs import read_internal_input_manifest
-from .self_backend_x86_64_windows import stack_probe_assembly
 
 
 def link_inputs(*, output, assembly=(), objects=(), archives=(), manifest="",

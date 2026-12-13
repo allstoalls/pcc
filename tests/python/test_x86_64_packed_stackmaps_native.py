@@ -16,6 +16,7 @@ import pytest
 
 from pcc.backend import precise_stackmap as wire
 from pcc.backend import self_backend_precise_stackmaps as maps
+from pcc.backend import self_backend_stackmap_encoding as encoding
 from pcc.backend import self_backend_value_arena as arena_module
 from pcc.backend import x86_64_asm_driver as assembler
 from tests.python.test_x86_64_packed_stackmaps import _fixture, _symbol, _block, NOTE
@@ -293,7 +294,7 @@ def test_production_packed_builder_executes_with_native_arenas_under_all_collect
         "copied_production_sources": {
             str(Path(module.__file__)):
             hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-            for module in (arena_module, wire, maps)
+            for module in (arena_module, encoding, wire, maps)
         },
         "gc_runs": [],
     }

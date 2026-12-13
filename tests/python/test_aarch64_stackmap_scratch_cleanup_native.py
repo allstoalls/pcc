@@ -26,6 +26,7 @@ from pcc.backend import BackendUnavailable
 from pcc.backend import macho_obj
 from pcc.backend import precise_stackmap as wire
 from pcc.backend import self_backend_precise_stackmaps as maps
+from pcc.backend import self_backend_stackmap_encoding as encoding
 from pcc.backend import self_backend_value_arena as arena_module
 from tests.python.test_aarch64_stackmap_scratch_cleanup import (
     _LEGACY_WRITER_SOURCE,
@@ -574,7 +575,7 @@ def test_exact_writer_releases_native_scratch_under_all_collectors(
         "instrumentation": "real arena malloc/realloc/free call seams; unchanged writer and used helpers",
         "production_sha256": {
             str(Path(module.__file__)): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-            for module in (arena_module, maps, wire, macho_obj)
+            for module in (arena_module, encoding, maps, wire, macho_obj)
         },
         "cpython_reference": None,
         "gc_runs": [],

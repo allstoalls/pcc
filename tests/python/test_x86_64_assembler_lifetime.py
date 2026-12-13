@@ -322,7 +322,7 @@ payload:
 
 def test_owned_encoding_releases_copied_stack_map_payload(monkeypatch):
     from pcc.backend import x86_64_asm_driver as assembler
-    from pcc.backend import self_backend_precise_stackmaps as maps
+    from pcc.backend import self_backend_stackmap_encoding as encoding
     from pcc.backend import self_backend_x86_64_linux as emitter
     from pcc.backend.self_backend_parse import parse_self_backend_module
     from pcc.backend.target_objects import emit_indexed_assembly
@@ -341,7 +341,7 @@ def test_owned_encoding_releases_copied_stack_map_payload(monkeypatch):
     class TrackedPayload(bytes):
         def __del__(self):
             released.append(True)
-    build = maps.build_x86_64_stack_map_payload
+    build = encoding.build_x86_64_stack_map_payload
     def tracked_build(*args, **kwargs):
         packed, relocations = build(*args, **kwargs)
         payload_sizes.append(len(packed))
@@ -357,7 +357,7 @@ def test_owned_encoding_releases_copied_stack_map_payload(monkeypatch):
             assert released == [True], 'packed payload overlaps its final section copy'
         return bytes(value)
     monkeypatch.setattr(assembler, 'bytes', checked_bytes, raising=False)
-    monkeypatch.setattr(maps, 'build_x86_64_stack_map_payload', tracked_build)
+    monkeypatch.setattr(encoding, 'build_x86_64_stack_map_payload', tracked_build)
     monkeypatch.setattr(assembler, 'ElfObject', checked_object)
     actual = emit_relocatable(assembler.assemble_file_with_stack_maps(text, plans, **keywords))
     assert actual == expected

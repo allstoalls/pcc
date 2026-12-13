@@ -2,6 +2,7 @@ import gc
 import weakref
 
 from pcc.backend import self_backend_precise_stackmaps as maps
+from pcc.backend import self_backend_stackmap_encoding as encoding
 from pcc.backend import self_backend_x86_64_linux as emitter
 from pcc.backend.self_backend_prepare import prepare_module_for_target
 from tests.python.test_x86_64_emission_lifetime import ROOTED_PROGRAM
@@ -21,9 +22,9 @@ def test_record_chunks_retire_before_next_function_header(monkeypatch):
                 offsets[emitter._block_label(plan.function_name, record.exceptional_block)] = position + 1
         position += 4
         offsets[plan.end_label] = position
-    expected = maps.build_x86_64_stack_map_payload(plans, offsets, function_symbol=emitter._asm_symbol, block_label=emitter._block_label)
-    record_codec = maps._STACK_MAP_RECORD_CODEC
-    function_codec = maps._STACK_MAP_FUNCTION_CODEC
+    expected = encoding.build_x86_64_stack_map_payload(plans, offsets, function_symbol=emitter._asm_symbol, block_label=emitter._block_label)
+    record_codec = encoding._STACK_MAP_RECORD_CODEC
+    function_codec = encoding._STACK_MAP_FUNCTION_CODEC
     references = []
     headers = []
 
@@ -51,9 +52,9 @@ def test_record_chunks_retire_before_next_function_header(monkeypatch):
             headers.append(args[0])
             return function_codec.pack(*args)
 
-    monkeypatch.setattr(maps, '_STACK_MAP_RECORD_CODEC', RecordCodec())
-    monkeypatch.setattr(maps, '_STACK_MAP_FUNCTION_CODEC', FunctionCodec())
-    actual = maps.build_x86_64_stack_map_payload(plans, offsets, function_symbol=emitter._asm_symbol, block_label=emitter._block_label)
+    monkeypatch.setattr(encoding, '_STACK_MAP_RECORD_CODEC', RecordCodec())
+    monkeypatch.setattr(encoding, '_STACK_MAP_FUNCTION_CODEC', FunctionCodec())
+    actual = encoding.build_x86_64_stack_map_payload(plans, offsets, function_symbol=emitter._asm_symbol, block_label=emitter._block_label)
     assert len(headers) > 1 and references
     assert all(reference() is None for reference in references)
     assert actual == expected

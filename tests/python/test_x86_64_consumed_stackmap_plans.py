@@ -2,7 +2,7 @@ import weakref
 
 import pytest
 
-from pcc.backend import self_backend_precise_stackmaps as maps
+from pcc.backend import self_backend_stackmap_encoding as encoding
 from pcc.backend import self_backend_x86_64_linux as emitter
 from pcc.backend import x86_64_asm_driver as assembler
 from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
@@ -29,7 +29,7 @@ def test_explicit_consumer_releases_plans_before_finishing_sections_and_preserve
     references = [weakref.ref(plan) for plan in plans]
     packed = False
     sections_after_pack = 0
-    real_pack = maps.build_x86_64_stack_map_payload
+    real_pack = encoding.build_x86_64_stack_map_payload
     real_finish = assembler._finish_section
 
     def observe_pack(*args, **kwargs):
@@ -46,7 +46,7 @@ def test_explicit_consumer_releases_plans_before_finishing_sections_and_preserve
         sections_after_pack += 1
         return real_finish(*args, **kwargs)
 
-    monkeypatch.setattr(maps, 'build_x86_64_stack_map_payload', observe_pack)
+    monkeypatch.setattr(encoding, 'build_x86_64_stack_map_payload', observe_pack)
     monkeypatch.setattr(assembler, '_finish_section', observe_finish)
     actual = encode_assembly_object(assembly, TARGET, stack_map_plans=plans, consume_stack_map_plans=True)
     assert packed and sections_after_pack

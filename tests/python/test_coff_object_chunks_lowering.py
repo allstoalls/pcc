@@ -42,7 +42,7 @@ def test_coff_chunks_lower_to_owned_join_and_list_operations(tmp_path, monkeypat
         "def probe():\n"
         "    headers = bytearray(b'head')\n"
         "    chunks = [headers]\n"
-        "    pending = []\n"
+        "    pending: list[bytes] = []\n"
         "    data = _coff_section_payload(b'abc')\n"
         "    size = _append_coff_chunk(chunks, pending, 0, data)\n"
         "    data = _coff_section_payload(bytearray(b'x' * 8192))\n"
