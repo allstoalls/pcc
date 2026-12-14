@@ -670,15 +670,24 @@ def run_codegen_worker(
                     _direct_owned_pass_names(module_name)
                     if emit_direct or emit_text_control else []
                 )
-                codegen.module._direct_indexed_retain_text = bool(direct_passes)
-                # With passes off, publish directly without retaining a text
-                # graph. Selected owned passes need their canonical text input;
-                # their transformed result is the indexed emitter's input.
+                indexed_passes = False
+                telemetry = ""
+                if direct_passes and emit_direct and not validate_direct and not emit_text_control:
+                    from pcc.frontends.python.pipeline_pass_config import indexed_slot_passes
+
+                    indexed_passes = indexed_slot_passes(direct_passes)
+                    if indexed_passes:
+                        codegen.module._direct_indexed_passes = tuple(direct_passes)
+                        telemetry = os.environ.get("PCC_PYTHON_IR_PASS_TELEMETRY_PATH", "").strip()
+                        if telemetry:
+                            codegen.module._direct_indexed_decisions = []
+                text_passes = bool(direct_passes) and not indexed_passes
+                codegen.module._direct_indexed_retain_text = text_passes
                 render_ir_text = not (
                     emit_direct
                     and not validate_direct
                     and not emit_text_control
-                    and not direct_passes
+                    and not text_passes
                 )
                 phase_started = phase_timing.start() if phase_timing is not None else 0
                 # This worker owns a fresh instance and has only configured
@@ -730,7 +739,21 @@ def run_codegen_worker(
                 if closure_message:
                     raise _worker_failure(closure_message)
                 ir_text = str(generated_module) if render_ir_text else ""
-                if direct_passes:
+                if indexed_passes:
+                    seconds = codegen.module._direct_indexed_pass_seconds
+                    if telemetry:
+                        from pcc.frontends.python.compiled_owned_passes import record_indexed_passes
+
+                        record_indexed_passes(telemetry, codegen.module, module_name, direct_passes)
+                    publish_worker_resource("passes:" + str(index))
+                    if worker_timing:
+                        sys.stderr.write(
+                            "pcc direct owned passes module=" + module_name
+                            + " passes=" + ",".join(direct_passes)
+                            + " representation=indexed promoted=" + str(codegen.module._direct_indexed_promotions)
+                            + " elapsed_ms=" + str(int(seconds * 1000)) + "\n"
+                        )
+                elif text_passes:
                     from pcc.frontends.python.compiled_owned_passes import run_module_passes
 
                     pass_started = time.monotonic()
@@ -759,7 +782,7 @@ def run_codegen_worker(
                     )
                     from pcc.backend.self_backend_dispatch import emit_self_asm
                     if validate_direct or emit_direct:
-                        if direct_passes:
+                        if text_passes:
                             from pcc.backend.self_backend_parse import parse_self_backend_module
 
                             # Only the transformed program needs an indexed

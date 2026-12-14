@@ -881,3 +881,53 @@ def test_backend_v3_historical_sealed_shapes_keep_fixed_cost_unscaled():
                 # In these held-out samples the initial slope six is sufficient:
                 # none of the preceding completions increases it.
                 assert forecast == floor + 6 * var
+
+
+def test_direct_singleton_prior_includes_full_peak_margin():
+    item = task("host-direct-module-v1")
+    item["inputs"] = [4096, 4096, 32768, 32768, 2 * MIB, 1]
+    estimate = policy.task_startup_prior_bytes(item)
+    assert estimate == policy.peak_reservation(88 * MIB + 448 * (4096 + 32768))
+    assert estimate * 2 < 689 * MIB
+    for lane, invalid in ((5, 2), (0, 0), (2, MIB + 1), (4, 4 * MIB + 1)):
+        altered = dict(item, inputs=list(item["inputs"]))
+        altered["inputs"][lane] = invalid
+        with pytest.raises(policy.WorkerMemoryError, match="outside measured"):
+            policy.task_startup_prior_bytes(altered)
+
+
+@pytest.mark.parametrize("platform,guard,model", [
+    ("darwin", True, "host-direct-module-v1"),
+    ("darwin", False, "host-codegen-module-v1"),
+    ("linux", True, "host-codegen-module-v1"),
+])
+def test_small_tree_prior_requires_guarded_host_direct_codegen(
+    tmp_path, monkeypatch, platform, guard, model,
+):
+    from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
+
+    monkeypatch.setattr(workers.sys, "platform", platform)
+    for key in ("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "PCC_TEXT_INDEXED_KERNEL_EMIT",
+                "PCC_DIRECT_INDEXED_SIDECAR", "PCC_WORKER_TREE_RECOVERY",
+                "PCC_HOST_INDEXED_PROCESS_SPLIT"):
+        monkeypatch.delenv(key, raising=False)
+    for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+                "PCC_DIRECT_INDEXED_NATIVE_OBJECT"):
+        monkeypatch.setenv(key, "1")
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(1024 * MIB))
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", str(tmp_path / "state"))
+    if guard:
+        monkeypatch.setenv("PCC_WORKER_TREE_RECOVERY", "guard")
+    manifest = dict(assigned_indices=[0], job_kind="codegen", ast_dir=str(tmp_path),
+                    exports_path=str(tmp_path / "exports.json"),
+                    src_paths=["one.py"], module_names=["pkg.one"])
+    monkeypatch.setattr(workers, "read_worker_manifest", lambda path: manifest)
+    monkeypatch.setattr(workers, "_artifact_size",
+                        lambda path: 2 * MIB if str(path).endswith("exports.json") else 4096)
+    monkeypatch.setattr(checkpoint, "file_sha256", lambda path: "a" * 64)
+    command = shlex.join([sys.executable, "-m", "pcc", "--pcc-python-multi-codegen-worker",
+                          str(tmp_path / "manifest")])
+    assert workers.resource_tasks_for_commands([command])[0]["startup_prior_model"] == model
+    monkeypatch.setenv("PCC_HOST_INDEXED_PROCESS_SPLIT", "1")
+    split = workers.resource_tasks_for_commands([command])[0]
+    assert split["startup_prior_model"] == "host-codegen-module-v1"

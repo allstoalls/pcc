@@ -179,6 +179,7 @@ def test_frontend_worker_routes_use_the_same_optimizer(
 
     class FrontendModule:
         _direct_indexed_fallback_records = 0
+        globals = {}
 
         def __str__(self):
             return text

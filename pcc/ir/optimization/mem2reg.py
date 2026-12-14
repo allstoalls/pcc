@@ -851,10 +851,23 @@ def _rename(
     Returns the plan the caller applies: which instructions to delete, which
     phi lines to insert, and what each removed load result becomes.
     """
-    taken = function.defined_names()
-    block_order: dict[str, int] = {}
-    for index, block in enumerate(function.blocks):
-        block_order[block.name] = index
+    plan = plan_slot_values(
+        uses, successors, predecessors, frontiers, children, entry, reachable,
+        costs, function.defined_names(), -1,
+    )
+    if plan is None:
+        return None
+    return _text_plan(plan, uses, predecessors)
+
+
+def plan_slot_values(uses, successors, predecessors, frontiers, children,
+                     entry, reachable, costs, taken, first_phi_id):
+    """Share pruned placement, budget and renaming across the two IRs.
+
+    Indexed clients pass numeric operands and reserve contiguous IDs for
+    new PHIs. They can inspect the plan before publishing any mutations.
+    """
+    indexed = first_phi_id >= 0
 
     # phi_for[block][alloca] = phi ssa name
     phi_for: dict[str, dict] = {}
@@ -891,7 +904,7 @@ def _rename(
             if name in slot:
                 continue
             phi_name = _fresh_name(name + ".phi", taken)
-            slot[name] = phi_name
+            slot[name] = first_phi_id + len(phi_sequence) if indexed else phi_name
             phi_sequence.append((block_name, name, phi_name))
 
     # Per-block, per-alloca load and store events, addressed by instruction
@@ -911,7 +924,7 @@ def _rename(
 
     current: dict[str, str] = {}
     for name in names:
-        current[name] = "undef"
+        current[name] = None if indexed else "undef"
 
     # Explicit stack: [block, child cursor, values from before this block's
     # first writes]. Untouched slots already have the parent frame's value.
@@ -931,7 +944,7 @@ def _rename(
             if slot is not None:
                 for name in sorted(slot.keys()):
                     saved[name] = current[name]
-                    current[name] = "%" + slot[name]
+                    current[name] = slot[name] if indexed else "%" + slot[name]
             block_events = events.get(block_name)
             if block_events is not None:
                 for index in sorted(block_events.keys()):
@@ -947,7 +960,9 @@ def _rename(
                 if successor_slot is None:
                     continue
                 for name in sorted(successor_slot.keys()):
-                    incoming[successor_slot[name]].append(
+                    ref = successor_slot[name]
+                    key = phi_sequence[ref - first_phi_id][2] if indexed else ref
+                    incoming[key].append(
                         (block_name, current[name])
                     )
         child_list = children.get(block_name, [])
@@ -961,11 +976,22 @@ def _rename(
             current[name] = restore[name]
         stack.pop()
 
+    return {
+        "removals": removals,
+        "allocas": names,
+        "phi_sequence": phi_sequence,
+        "incoming": incoming,
+        "replacements": replacements,
+    }
+
+
+def _text_plan(plan, uses, predecessors):
+    incoming = plan["incoming"]
     # Every phi must name each predecessor edge exactly once.  An edge from a
     # block the entry cannot reach never executes, so ``undef`` is the honest
     # incoming value; leaving the edge out would be invalid IR.
     phi_lines: dict[str, list] = {}
-    for block_name, name, phi_name in phi_sequence:
+    for block_name, name, phi_name in plan["phi_sequence"]:
         seen: dict[str, str] = {}
         for pred, value in incoming[phi_name]:
             seen[pred] = value
@@ -991,10 +1017,10 @@ def _rename(
         lines.append(line)
 
     return {
-        "removals": removals,
+        "removals": plan["removals"],
         "phi_lines": phi_lines,
-        "replacements": _resolve(replacements),
-        "allocas": names,
+        "replacements": _resolve(plan["replacements"]),
+        "allocas": plan["allocas"],
     }
 
 

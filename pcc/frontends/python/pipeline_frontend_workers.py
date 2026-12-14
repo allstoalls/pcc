@@ -1123,6 +1123,19 @@ def resource_tasks_for_commands(commands):
     worker_arg = "--pcc-python-multi-codegen-worker"
     preload_arg = "--pcc-preload-delta-worker"
     own_prefixes = own_worker_prefixes()
+    guarded_direct = (
+        sys.implementation.name == "cpython" and sys.platform == "darwin"
+        and bool(os.environ.get("PCC_WORKER_TREE_STATE_PATH"))
+        and bool(os.environ.get("PCC_WORKER_TREE_RECOVERY"))
+        and 0 < worker_tree_budget_bytes(os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", "")) <= 1024 ** 3
+        and os.environ.get("PCC_DIRECT_INDEXED_KERNEL_CAPTURE") == "1"
+        and os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT") == "1"
+        and os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") == "1"
+        and os.environ.get("PCC_HOST_INDEXED_PROCESS_SPLIT", "").strip().lower() not in _TRUE_VALUES
+        and not os.environ.get("PCC_DIRECT_INDEXED_SIDECAR")
+        and not os.environ.get("PCC_DIRECT_INDEXED_KERNEL_VALIDATE")
+        and not os.environ.get("PCC_TEXT_INDEXED_KERNEL_EMIT")
+    )
     if native_backend_emit_broker_enabled():
         emit_arg = "--pcc-self-backend-emit-batch-worker"
         if any(emit_arg in shlex.split(command) for command in commands):
@@ -1235,4 +1248,8 @@ def resource_tasks_for_commands(commands):
                 # 2960 MB on average against 290 MB peaks; this model's
                 # worst padded peak was 1.24x, absorbed by completed samples.
                 tasks[-1]["startup_prior_model"] = "host-codegen-module-v1"
+                if (guarded_direct and ast_dir and 0 < source_sizes[0] <= 128 * 1024
+                        and 0 < ast_sizes[0] <= 1024 ** 2 and 1024 ** 2 < export_bytes <= 4 * 1024 ** 2):
+                    tasks[-1]["startup_prior_model"] = "host-direct-module-v1"
+                    tasks[-1]["class"] += "|host-direct-module-v1"
     return tasks

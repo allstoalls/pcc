@@ -42,6 +42,11 @@ PYTHON_IR_PASS_PRESETS = {
 }
 
 
+def indexed_slot_passes(names: list[str]) -> bool:
+    """The direct builder combines field splitting and scalar promotion."""
+    return names == ["mem2reg"] or names == ["sroa"] or names == ["mem2reg", "sroa"]
+
+
 def resolve_python_ir_pass_names(
     raw: Optional[str] = None,
     *,

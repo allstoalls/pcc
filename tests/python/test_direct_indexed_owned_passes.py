@@ -94,13 +94,13 @@ print(choose(True), choose(False))
             ir_scaffold_mode="on", verbose=False,
         )
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
-        assert len(captures) == (1 if mode == "off" else 0)
-        if mode == "off":
-            assert (output / "module_0.ll").read_text() == ""
+        assert len(captures) == 1
+        assert (output / "module_0.ll").read_text() == ""
         pco = output / "module_0.direct.pco"
         if mode == "observed":
             assert pco.read_bytes() == (tmp_path / "default" / pco.name).read_bytes()
             rows = [json.loads(line) for line in telemetry.read_text().splitlines()]
+            assert rows[1]["representation"] == "indexed"
             assert any(row["event"] == "decision" and row["module"] == "probe"
                        and row["pass"] == "mem2reg" and row["decision"] == "promoted"
                        for row in rows)

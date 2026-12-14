@@ -1850,8 +1850,11 @@ class Module:
         self._name_counters: dict[str, int] = {}
         self._direct_indexed_supported_records = 0
         self._direct_indexed_fallback_records = 0
-        # Owned IR passes currently consume the canonical text representation.
-        # Keep that input only when the direct object worker selected passes.
+        # The direct worker selects its pass owner before building any function.
+        self._direct_indexed_passes = ()
+        self._direct_indexed_decisions = None
+        self._direct_indexed_promotions = 0
+        self._direct_indexed_pass_seconds = 0.0
         self._direct_indexed_retain_text = False
 
     def get_unique_name(self, base: str) -> str:

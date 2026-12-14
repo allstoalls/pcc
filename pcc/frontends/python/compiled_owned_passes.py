@@ -68,6 +68,29 @@ def _single_scalar_pass(text: str, name: str) -> str:
     return "".join(out)
 
 
+def record_indexed_passes(path, module, module_name, names):
+    """Report the observed plan without serializing an IR module for telemetry."""
+    import json
+
+    records = [{"event": "start", "module": module_name, "passes": names,
+                "owner": "pcc", "representation": "indexed"}]
+    event = {"event": "pass" if len(names) == 1 else "pipeline", "module": module_name,
+             "passes": names, "owner": "pcc", "representation": "indexed",
+             "status": "run" if module._direct_indexed_passes else "skipped",
+             "changed": module._direct_indexed_promotions > 0,
+             "seconds": module._direct_indexed_pass_seconds}
+    if len(names) == 1:
+        event["pass"] = names[0]
+    records.append(event)
+    for decision in module._direct_indexed_decisions:
+        decision["module"] = module_name
+        records.append(decision)
+    records.append({"event": "end", "module": module_name, "owner": "pcc",
+                    "representation": "indexed"})
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write("".join(json.dumps(record) + "\n" for record in records))
+
+
 def run_module_passes(current: str, names: list[str], module_name: str) -> str:
     """Share one observed route between the IR driver and direct workers.
 

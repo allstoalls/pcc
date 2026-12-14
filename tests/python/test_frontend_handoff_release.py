@@ -194,7 +194,7 @@ def test_handoff_collects_once_after_final_owners_before_publication(monkeypatch
         native_worker_executable=lambda: "",
         read_native_exports_wire=unexpected,
         read_native_exports_wire_for_module=lambda *_args: ({"consumer": {}}, {}, None, False),
-        read_ast_wire=lambda _path: owned(),
+        read_ast_wire=lambda _path: owned(body=[]),
         build_closed_world_context=unexpected,
         module_imports_native_extension=lambda *_args, **_kwargs: False,
         contextual_host_params_for_module=lambda *_args: {},

@@ -34,13 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-After #203 at `795f231cd`, cold macOS arm64 Stage1/Stage2 took 864/1,238 s.
-Sharing repeated GC guards (#200) took 758/966 s with [direct indexed bootstrap](development-tools.md#choosing-a-compiler-measurement).
-Each version rebuilt 784 modules with identical pcc1/pcc2 images and zero direct
-fallbacks. Five alternating pairs on ten fixed modules reduced native backend
-CPU by 11.7%. Stage2 link peak fell from 5.69 to 5.02 GiB in the cold runs.
-Both stages exceed 500 s. Stage3 remains deferred. Recheck Linux and Windows separately.
-The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py) timed out. A 250 s diagnostic spent 219 s on 77 serial tasks.
+On macOS arm64, [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
+reduced native frontend CPU by 9–39% on three fixed inputs versus the text tier.
+Cold Stage1/Stage2 took 910/1,177 s with promotion and 915/1,086 s without it. Filtering zero-test
+candidates then took 825/1,137 s with promotion. Each pair rebuilt 785 modules with byte-identical
+pcc1/pcc2 and zero direct fallbacks. Both stages exceed 500 s. Defer Stage3 and recheck Linux and Windows.
+The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
+timed out. A 227 s diagnostic ran up to two workers. The eight slowest tasks used 111 cumulative seconds.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

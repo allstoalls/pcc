@@ -151,12 +151,13 @@ def select_direct_indexed_route(
     )
     if gpu != "none":
         return []
-    # Python IR passes still run on LLVM text; with them on, a direct
-    # worker would render and reparse its own text without the split emit
-    # lanes. Until the passes read the indexed kernel, keep that case on text.
-    from pcc.frontends.python.pipeline_pass_config import resolve_python_ir_pass_names
+    # Keep explicit pipelines outside the indexed tier on their text owner.
+    from pcc.frontends.python.pipeline_pass_config import (
+        indexed_slot_passes, resolve_python_ir_pass_names,
+    )
 
-    if resolve_python_ir_pass_names():
+    names = resolve_python_ir_pass_names()
+    if names and not indexed_slot_passes(names):
         return []
     selected = [name for name in DIRECT_INDEXED_ROUTE_ENV if name not in os.environ]
     for name in selected:

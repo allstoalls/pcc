@@ -203,6 +203,17 @@ def task_startup_prior_bytes(task) -> int:
         working_bytes = 160 * mib + 160 * source_bytes
     elif model == "host-summary-v1":
         working_bytes = 192 * mib + 5 * (ast_bytes + export_bytes)
+    elif model == "host-direct-module-v1":
+        # In a cold 77-module Darwin linker build the 256 MiB intercept
+        # serialized even 70 MiB workers. With an 80 MiB intercept and
+        # the existing export charge, the largest measured residual was
+        # 404 bytes per source + AST byte. Keep the full 5/4 margin,
+        # per-worker headroom and upward-only completed-sample adjustment.
+        if (inputs[5] != 1 or source_bytes != inputs[1] or ast_bytes != inputs[3]
+                or not 0 < source_bytes <= 128 * 1024 or not 0 < ast_bytes <= mib
+                or not mib < export_bytes <= 4 * mib):
+            raise WorkerMemoryError("direct module prior outside measured input envelope")
+        working_bytes = 80 * mib + 448 * (source_bytes + ast_bytes) + 4 * export_bytes
     elif model == "host-codegen-module-v1":
         # One module on a CPython or native pcc worker. Its export view is the root's
         # dependency closure, not the whole graph that v1 charges at 43 B

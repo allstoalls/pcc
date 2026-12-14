@@ -126,21 +126,37 @@ parts of the compiler.
 
 | Entry point | Python IR policy without overrides | What it measures |
 | --- | --- | --- |
-| Ordinary Python compilation | `default` (`mem2reg,sroa`) | Optimized application compilation |
+| Ordinary Python compilation | `default` (`mem2reg,sroa`) | Optimized application compilation, including the direct host executable route |
 | `scripts/run_self_backend_bootstrap_gate.py` | `default` | Self-hosting with the application tier requested. The gate prints `bootstrap_python_ir_passes`. |
-| `scripts/bootstrap.py` | `off` | Direct indexed self-hosting without a whole-module text round trip |
+| `scripts/bootstrap.py` | `off` | Direct indexed self-hosting without slot promotion |
 | `scripts/bootstrap_platform.py` | Fixed `off` in the build identity and stage environment | Controlled cross-platform qualification with frontend and object caches disabled |
 
 The first two bootstrap scripts honor `PCC_BOOTSTRAP_PYTHON_IR_PASSES`
 before `PCC_PYTHON_IR_PASSES`. The gate's explicit `--python-ir-passes`
-takes precedence over both. For a matched direct comparison use
-`--python-ir-passes off` on the gate. The owned runtime build selects its
+takes precedence over both. For a matched comparison select the same pass
+list at both entry points. The owned runtime build selects its
 own sequence from `PCC_RUNTIME_IR_PASSES` in the runtime Makefile.
 
-On the [direct worker](../pcc/frontends/python/pipeline_frontend_worker_execution.py),
-selecting passes retains textual IR, runs the owned transforms, and parses
-the result into the indexed module. In-memory transport can still carry
-text. Check `pcc direct owned passes` with `PCC_PY_FRONTEND_WORKER_TIMING=1`.
+The [direct worker](../pcc/frontends/python/pipeline_frontend_worker_execution.py)
+runs `mem2reg`, `sroa` and the ordered pair `mem2reg,sroa` on
+[indexed operands](../pcc/ir/optimization/indexed_slots.py). The builder
+publishes the transformed instructions before freezing use facts. Function
+bodies avoid text serialization and parsing. Global initializers and named
+type declarations still use the module prelude parser. Other pass sequences,
+text output and explicit text comparisons retain their text owners.
+
+The two paths share SSA renaming, pruned dominance frontiers and the PHI
+cost limit. Indexed SROA groups constant field addresses of a two-to-four
+scalar literal struct. It keeps the aggregate if a field address escapes.
+Inline error handlers can run before the end of the source block. Slots
+accessed by a handler or its successors stay in memory. Decisions can differ
+from those on a text graph that uses explicit error blocks.
+
+Check `pcc direct owned passes` for `representation=indexed` with
+`PCC_PY_FRONTEND_WORKER_TIMING=1`. The reported pass time is included in
+frontend generation. The count includes promoted fields. With
+`PCC_PYTHON_IR_PASS_TELEMETRY_PATH`, the indexed events report their
+representation without rendering an IR string to count its bytes.
 Debug information and the [module exclusions](../pcc/frontends/python/pipeline_pass_config.py)
 can skip the tier. Missing decision rows alone cannot establish rejection.
 

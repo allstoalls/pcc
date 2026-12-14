@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 """Direct owned IR builder records -> final self-backend kernel adapter.
 
@@ -151,6 +152,8 @@ class DirectIndexedFunctionBuilder:
         self.fuse_uses = str(
             os.environ.get("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "") or ""
         ).strip().lower() in ("1", "true", "yes", "on")
+        if function is not None and function.module._direct_indexed_passes:
+            self.fuse_uses = True
         self.terminator_scalars = CompilerIntArena()
         self.terminator_case_scalars = CompilerIntArena()
         self.phi_scalars = CompilerIntArena()
@@ -1604,10 +1607,21 @@ def _finalize_structured_seed(
     for new_id, old_id in enumerate(reachable_old_ids):
         old_to_new[old_id] = new_id
 
+    rewritten = None
+    if function.module._direct_indexed_passes:
+        from .optimization.indexed_slots import promote_indexed_slots
+
+        started = time.monotonic()
+        rewritten = promote_indexed_slots(
+            function, builder, reachable_old_ids, terminator_indexes, name_to_old,
+        )
+        function.module._direct_indexed_pass_seconds += time.monotonic() - started
+
     block_phi_counts = [0] * len(block_names)
     block_instruction_counts = [0] * len(block_names)
     for old_block_id in reachable_old_ids:
-        records = function.blocks[old_block_id]._instrs
+        records = (function.blocks[old_block_id]._instrs if rewritten is None
+                   else rewritten[old_block_id])
         terminator_index = terminator_indexes[old_block_id]
         phi_count = 0
         while (
@@ -1638,7 +1652,8 @@ def _finalize_structured_seed(
                 + str(function.blocks[old_block_id].name)
                 + "\n"
             )
-        records = function.blocks[old_block_id]._instrs
+        records = (function.blocks[old_block_id]._instrs if rewritten is None
+                   else rewritten[old_block_id])
         terminator_index = terminator_indexes[old_block_id]
         instruction_start = len(seed.instruction_metadata) // 4
         instruction_count = 0
@@ -2227,6 +2242,11 @@ def build_direct_indexed_module(module: _ir.Module) -> ParsedModule:
     parsed_skeleton = parse_self_backend_module(skeleton)
 
     functions: list[ParsedFunction] = []
+    if module._direct_indexed_passes:
+        for function in module._functions:
+            if function._direct_first_libpython_callee:
+                module._direct_indexed_passes = ()
+                break
     module._direct_indexed_supported_records = 0
     module._direct_indexed_fallback_records = 0
     index = 0

@@ -297,7 +297,7 @@ def _native_sparse_window_ready(p, mode: int, retained_start: int) -> bool:
     # verification-each run, custom observer, lost proof or host projection
     # retains the ordinary matcher and all its reads.
     mask = p.window_mask
-    return (((mode in (1, 2, 3, 4, 5, 6, 7, 8, 10, 12) and retained_start >= 0)
+    return (((mode in (1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12) and retained_start >= 0)
              or (mode == 9 and retained_start == -1))
             and mask is not None and mask.valid and mask.ready
             and type(p.fragments) is AArch64EmissionFragments
@@ -324,7 +324,8 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
     n: int = ids._length
     header_words: int = headers._length
     if ((mode != 1 and mode != 2 and mode != 3 and mode != 4 and mode != 5
-         and mode != 6 and mode != 7 and mode != 8 and mode != 10 and mode != 12) or start < 0 or start > n
+         and mode != 6 and mode != 7 and mode != 8 and mode != 10
+         and mode != 11 and mode != 12) or start < 0 or start > n
             or n < 0 or n > ids._capacity or header_words < 0
             or header_words > headers._capacity or header_words % 4
             or ids._closed or headers._closed
@@ -344,7 +345,9 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
         possible: bool = False
         if mode == 1 or mode == 2:
             possible = first == _NATIVE_STUR or first == _NATIVE_STURB
-        elif mode == 3 or mode == 5:
+        elif mode == 3 or mode == 5 or mode == 11:
+            # A promoted constant can expose a zero test in an otherwise
+            # large module. Leave the immediate and register checks to _run.
             possible = first == _NATIVE_MOVZ
         elif mode == 4 or mode == 6 or mode == 7 or mode == 8 or mode == 10:
             possible = first == _NATIVE_MOV
@@ -365,7 +368,7 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
                     return index
             elif (mode == 5 or mode == 6) and second == _NATIVE_CMP:
                 return index
-            elif mode == 7 and (second == _NATIVE_CBZ or second == _NATIVE_CBNZ):
+            elif (mode == 7 or mode == 11) and (second == _NATIVE_CBZ or second == _NATIVE_CBNZ):
                 return index
             elif mode == 8 and (second == _NATIVE_ADD or second == _NATIVE_SUB):
                 return index

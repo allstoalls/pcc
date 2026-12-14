@@ -34,10 +34,22 @@ def test_text_outputs_and_other_modes_keep_the_text_route(change):
     assert not any(name in os.environ for name in NAMES)
 
 
-def test_python_ir_passes_keep_the_text_route(monkeypatch):
-    monkeypatch.delenv("PCC_PYTHON_IR_PASSES")
-    assert modes.select_direct_indexed_route(**BASE) == []
-    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "mem2reg")
+@pytest.mark.parametrize("passes", [None, "mem2reg", "sroa", "on", "mem2reg,sroa"])
+def test_indexed_slot_passes_select_the_direct_route(monkeypatch, passes):
+    if passes is None:
+        monkeypatch.delenv("PCC_PYTHON_IR_PASSES")
+    else:
+        monkeypatch.setenv("PCC_PYTHON_IR_PASSES", passes)
+    chosen = modes.select_direct_indexed_route(**BASE)
+    try:
+        assert chosen == list(NAMES)
+    finally:
+        modes.restore_direct_indexed_route(chosen)
+
+
+@pytest.mark.parametrize("passes", ["sroa,mem2reg", "dce", "quick"])
+def test_other_pass_sequences_keep_the_text_route(monkeypatch, passes):
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", passes)
     assert modes.select_direct_indexed_route(**BASE) == []
 
 
