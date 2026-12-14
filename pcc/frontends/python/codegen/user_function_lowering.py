@@ -63,7 +63,13 @@ from pcc.frontends.python.codegen.generator_lowering import (
 )
 from pcc.frontends.python.codegen.literal_lowering import emit_static_aggregate_descriptor
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_ref
-from pcc.frontends.python.codegen.exact_int_lowering import allocate_forced_exact_int_locals, bind_forced_exact_int_parameter, forced_exact_int_local_names, mixed_scalar_object_local_names
+from pcc.frontends.python.codegen.exact_int_lowering import (
+    allocate_forced_exact_int_locals,
+    bind_forced_exact_int_parameter,
+    collect_function_bindings,
+    forced_exact_int_local_names,
+    mixed_scalar_object_local_names,
+)
 from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floordiv_i64_unchecked
 from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
@@ -1415,11 +1421,13 @@ class UserFunctionLoweringMixin:
                 return
 
             self._current_global_names = self._collect_explicit_global_names(fd.body)
+            binding_plan = collect_function_bindings(self, fd)
             forced_exact_int_names = forced_exact_int_local_names(
                 self,
                 fd,
                 self._current_global_names,
                 box_int_abi,
+                binding_plan[1],
             )
             forced_exact_int_name_set = set(forced_exact_int_names)
             planned_object_name_set = set(
@@ -1427,6 +1435,7 @@ class UserFunctionLoweringMixin:
                     self,
                     fd,
                     self._current_global_names,
+                    binding_plan[1],
                 )
             )
 
@@ -1634,7 +1643,8 @@ class UserFunctionLoweringMixin:
                 forced_exact_int_names,
                 self._current_global_names,
             )
-            prepare_local_boundness(self, fd)
+            prepare_local_boundness(self, fd, binding_plan)
+            binding_plan = None
             # A runtime port's function polls at its loop back-edges and its
             # explicit pcc_thread_safepoint calls, not at every entry: the
             # entry poll was a fixed cost on each of the thousands of runtime

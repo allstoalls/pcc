@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation
 
 
@@ -284,7 +285,30 @@ def _collect_exact_int_assignment_target(
         index += 1
 
 
-def mixed_scalar_object_local_names(host, fd: FuncDef, global_names) -> tuple[str, ...]:
+def collect_function_bindings(host, fd: FuncDef):
+    """Collect one ordered inventory per function or method emission.
+
+    Both representation planners include parameters. Entry slot planning
+    starts at the first body write. Never retain a plan across AST rewrites
+    or share one between modules with different builtin bindings.
+    """
+    if getattr(host, "_freestanding_module", False):
+        return (), (), 0
+    local_names = ()
+    if not (getattr(host, "_runtime_port_module", False)
+            or getattr(host, "_module_has_c_abi_export", False)):
+        local_names = function_local_bindings(fd)
+    hidden = function_hidden_builtin_names(host, fd, local_names)
+    bindings = []
+    for arg in fd.args:
+        if arg.name != "":
+            bindings.append((arg.name, arg.annotation or DynType(name="dyn")))
+    first_write = len(bindings)
+    _collect_local_binding_types(fd.body, bindings, hidden)
+    return local_names, bindings, first_write
+
+
+def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_types=None) -> tuple[str, ...]:
     """Locals written through both an unboxed float and an object.
 
     ``forced_exact_int_local_names`` already does this for ``int``, because a
@@ -312,15 +336,8 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names) -> tuple[st
         # Same boundary as the exact-int planner: the freestanding subset
         # cannot allocate objects or register GC roots.
         return ()
-    binding_types = []
-    for arg in fd.args:
-        if arg.name != "":
-            binding_types.append(
-                (arg.name, arg.annotation or DynType(name="dyn"))
-            )
-    _collect_local_binding_types(
-        fd.body, binding_types, function_hidden_builtin_names(host, fd),
-    )
+    if binding_types is None:
+        binding_types = collect_function_bindings(host, fd)[1]
 
     scalar_bindings = set()
     object_bindings = set()
@@ -348,7 +365,9 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names) -> tuple[st
     return tuple(out)
 
 
-def forced_exact_int_local_names(host, fd: FuncDef, global_names, box_int_abi: bool) -> tuple[str, ...]:
+def forced_exact_int_local_names(
+    host, fd: FuncDef, global_names, box_int_abi: bool, binding_types=None,
+) -> tuple[str, ...]:
     """Return locals that need one exact-object representation on every edge.
 
     Seeds are writes whose RHS already requires the exact-int object boundary.
@@ -372,15 +391,8 @@ def forced_exact_int_local_names(host, fd: FuncDef, global_names, box_int_abi: b
         for arg in fd.args:
             if arg.name != "" and isinstance(arg.annotation, IntType) and arg.annotation.name == "int":
                 boxed_int_parameters.add(arg.name)
-    binding_types = []
-    for arg in fd.args:
-        if arg.name != "":
-            binding_types.append(
-                (arg.name, arg.annotation or DynType(name="dyn"))
-            )
-    _collect_local_binding_types(
-        fd.body, binding_types, function_hidden_builtin_names(host, fd),
-    )
+    if binding_types is None:
+        binding_types = collect_function_bindings(host, fd)[1]
 
     int_bindings = set()
     object_bindings = set()

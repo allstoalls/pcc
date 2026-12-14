@@ -1861,7 +1861,7 @@ def _native_export_from_wire(value):
 def _native_export_from_owned_wire(value):
     """Consume a private JSON tree without rebuilding its dictionaries.
 
-    Only plain ``json.loads`` boundaries in the wire readers supply this tree.
+    Only private JSON decoder boundaries in the wire readers supply this tree.
     Its containers have no external aliases or user-defined callbacks. Shared
     caller inputs must continue to use ``_native_export_from_wire``.
     """
@@ -1870,7 +1870,8 @@ def _native_export_from_owned_wire(value):
         if _EXPORT_DEFAULT_WIRE_KEY in value:
             return _export_default_from_wire(value)
         for key, item in value.items():
-            value[key] = _native_export_from_owned_wire(item)
+            if isinstance(item, dict) or isinstance(item, list):
+                value[key] = _native_export_from_owned_wire(item)
         return value
     if isinstance(value, list):
         return tuple(_native_export_from_owned_wire(item) for item in value)
@@ -1880,7 +1881,7 @@ def _native_export_from_owned_wire(value):
 def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out):
     """Consume a plain JSON shard and find its conservative module references.
 
-    Only private tree nodes from json.loads enter this path. The final closure
+    Only private tree nodes from the JSON reader enter this path. The final closure
     is published in module_order, independent of the order in which its work
     list discovers references. Default markers become opaque AST nodes, as in
     the compatibility conversion followed by the reference scan.
@@ -1893,15 +1894,25 @@ def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out)
             if key in known_modules and key not in seen:
                 seen.add(key)
                 out.append(key)
-            value[key] = _native_export_from_owned_wire_collect_refs(
-                item, known_modules, seen, out,
-            )
+            if isinstance(item, str):
+                if item in known_modules and item not in seen:
+                    seen.add(item)
+                    out.append(item)
+            elif isinstance(item, dict) or isinstance(item, list):
+                value[key] = _native_export_from_owned_wire_collect_refs(
+                    item, known_modules, seen, out,
+                )
         return value
     if isinstance(value, list):
-        for index in range(len(value)):
-            value[index] = _native_export_from_owned_wire_collect_refs(
-                value[index], known_modules, seen, out,
-            )
+        for index, item in enumerate(value):
+            if isinstance(item, str):
+                if item in known_modules and item not in seen:
+                    seen.add(item)
+                    out.append(item)
+            elif isinstance(item, dict) or isinstance(item, list):
+                value[index] = _native_export_from_owned_wire_collect_refs(
+                    item, known_modules, seen, out,
+                )
         return tuple(value)
     if isinstance(value, str) and value in known_modules and value not in seen:
         seen.add(value)
@@ -2236,9 +2247,18 @@ def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
     return metadata, preload_payloads, module_payloads, tuple(module_order)
 
 
+def _load_export_json(text: str):
+    # The bounded parser accepts complete private objects only. Keep the
+    # original text for arrays, floats, large integers and syntax errors.
+    payload = _pipeline_ast_wire._try_owned_json_object(text)
+    if payload is None:
+        return json.loads(text)
+    return payload
+
+
 def _indexed_native_export_metadata(metadata, tag: str):
     try:
-        return _native_export_from_owned_wire(json.loads(metadata[tag]))
+        return _native_export_from_owned_wire(_load_export_json(metadata[tag]))
     except Exception as exc:
         raise ValueError(
             "invalid indexed frontend native export metadata"
@@ -2261,7 +2281,7 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
     module_dependencies = _indexed_native_export_metadata(metadata, "P")
     if _indexed_native_export_schema(text) == _NATIVE_EXPORT_INDEXED_DAG_SCHEMA:
         try:
-            preload_types = _decode_preload_tuple_dag(json.loads(metadata["T"]))
+            preload_types = _decode_preload_tuple_dag(_load_export_json(metadata["T"]))
         except Exception as exc:
             raise ValueError("invalid indexed frontend native export metadata") from exc
     else:
@@ -2320,7 +2340,7 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
         referenced = []
         try:
             module_exports = _native_export_from_owned_wire_collect_refs(
-                json.loads(_indexed_module_row_payload(row)), known_modules,
+                _load_export_json(_indexed_module_row_payload(row)), known_modules,
                 set(), referenced,
             )
         except Exception as exc:
@@ -2376,7 +2396,7 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
             try:
                 row = module_payloads[module_name]
                 module_exports = _native_export_from_owned_wire(
-                    json.loads(_indexed_module_row_payload(row))
+                    _load_export_json(_indexed_module_row_payload(row))
                 )
             except Exception as exc:
                 raise ValueError(

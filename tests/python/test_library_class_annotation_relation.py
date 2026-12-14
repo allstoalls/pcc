@@ -55,6 +55,27 @@ def test_a_library_assigns_another_modules_subclass_to_its_base(tmp_path):
     assert "user_uses_shapes_returned" in text
 
 
+@pytest.mark.parametrize("imports,qualifier", [
+    ("import graphics as g", "g.shapes"),
+    ("from graphics import shapes as sh", "sh"),
+    ("import graphics.shapes", "graphics.shapes"),
+])
+def test_unavailable_imported_submodule_preserves_unknown_inheritance(imports, qualifier):
+    source = USES_SHAPES.replace("import shapes as sh", imports).replace("sh.", qualifier + ".")
+    type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
+
+
+@pytest.mark.parametrize("prefix", ["", "import shared as sh\n", "import shapes\nshapes = None\n"])
+def test_unbound_qualifier_cannot_claim_a_similar_import_path(prefix):
+    source = prefix + """class Leaf:
+    pass
+def chosen() -> shapes.Base:
+    return Leaf()
+"""
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
+
+
 def test_unrelated_classes_of_the_compiled_module_stay_rejected():
     source = textwrap.dedent("""\
         class Marker:

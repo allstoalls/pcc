@@ -222,8 +222,7 @@ class IntType(Type):
         self.width = width
 
     def __str__(self) -> str:
-        width_text = str(self.width)
-        return _join_text(["i", width_text], "")
+        return "i" + str(self.width)
 
     def __call__(self, value: int) -> "Constant":
         """``IntType(32)(0)`` shorthand for ``Constant(IntType(32), 0)``."""
@@ -320,7 +319,7 @@ class ArrayType(Type):
             raise TypeError("ArrayType.__str__ NULL count_text")
         if not element_text and element_text != "":
             raise TypeError("ArrayType.__str__ NULL element_text")
-        result = _join_text(["[", count_text, " x ", element_text, "]"], "")
+        result = "".join(("[", count_text, " x ", element_text, "]"))
         if not result and result != "":
             raise TypeError("ArrayType.__str__ NULL join result")
         return result

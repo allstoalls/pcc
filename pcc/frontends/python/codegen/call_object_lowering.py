@@ -794,12 +794,34 @@ class CallObjectLoweringMixin:
     def _slot_call_cleanup_block(self, roots, target, leases=()):
         # A token-0 lease (every lease under the one collector) needs no
         # release on the error edge.
-        leases = tuple(lease for lease in leases if not _is_no_lease(lease[1]))
-        borrowed = getattr(self, "_slot_call_borrowed_operands", {})
-        roots = tuple(slot for slot in roots
-                      if not self._value_is_never_gc_object(slot)
-                      and borrowed.get(id(slot)) is not slot)
-        if not roots and not leases:
+        lease_owners = ()
+        lease_keys = ()
+        if leases:
+            lease_owners = tuple(lease for lease in leases if not _is_no_lease(lease[1]))
+            if lease_owners:
+                lease_keys = tuple((id(slot), id(token)) for slot, token in lease_owners)
+        if not roots and not lease_owners:
+            return target
+        # Snapshot the registration once. The key, helper choice and inline
+        # releases must all describe the same ordered owners, even if a
+        # diagnostic later changes a mutable ledger entry.
+        borrowed = getattr(self, "_slot_call_borrowed_operands", None)
+        root_owners = []
+        root_keys = []
+        plain_lifo = True
+        for slot in roots:
+            if self._value_is_never_gc_object(slot):
+                continue
+            if borrowed is not None and borrowed.get(id(slot)) is slot:
+                continue
+            record = self._slot_call_root_record(slot)
+            flag = record[1]
+            lifo = bool(record[2])
+            root_owners.append((slot, flag, lifo))
+            root_keys.append((id(slot), id(flag), lifo))
+            if flag is not None or not lifo:
+                plain_lifo = False
+        if not root_owners and not lease_owners:
             return target
         # Share only this function's identical cleanup program. Keep all
         # identity-key owners alive in the value: IR Values do not define a
@@ -810,14 +832,6 @@ class CallObjectLoweringMixin:
         if self._slot_call_cleanup_function is not self.current_function:
             self._slot_call_cleanup_function = self.current_function
             self._slot_call_cleanup_blocks = {}
-        root_owners = []
-        root_keys = []
-        for slot in roots:
-            record = self._slot_call_root_record(slot)
-            root_owners.append((slot, record[1], bool(record[2])))
-            root_keys.append((id(slot), id(record[1]), bool(record[2])))
-        lease_owners = tuple(leases)
-        lease_keys = tuple((id(slot), id(token)) for slot, token in lease_owners)
         entry = getattr(self, "_current_entry_block", None)
         key = (tuple(root_keys), id(target), lease_keys, id(entry))
         prior = self._slot_call_cleanup_blocks.get(key)
@@ -833,8 +847,7 @@ class CallObjectLoweringMixin:
         # spans every release; chaining single-root helpers would hide the
         # first callback's error from the next). It releases the last owner
         # first, as the inline program below does.
-        helper_roots = (not lease_owners and 1 <= len(root_owners) <= 5
-                        and all(flag is None and lifo for _slot, flag, lifo in root_owners))
+        helper_roots = not lease_owners and 1 <= len(root_owners) <= 5 and plain_lifo
         one_lease = not root_owners and len(lease_owners) == 1
         if helper_roots or one_lease:
             if helper_roots:
@@ -858,7 +871,7 @@ class CallObjectLoweringMixin:
             return cleanup
         exception_slot = None
         swap_exception = None
-        if roots or leases:
+        if root_owners or lease_owners:
             # Register an empty cleanup-local owner before touching TLS. The
             # swap transfers its owned reference under the graph lock; no
             # borrowed exception pointer crosses registration or disposal.
@@ -876,7 +889,7 @@ class CallObjectLoweringMixin:
                     name="py_tls_exc_swap_slot",
                 )
             self.builder.call(swap_exception, [self._as_gc_ptr(exception_slot)])
-        for slot, token in reversed(leases):
+        for slot, token in reversed(lease_owners):
             # Cleanup must preserve the exception which selected this edge.
             self.builder.call(
                 self.runtime["pcc_gc_foreign_lease_release"],
@@ -886,8 +899,7 @@ class CallObjectLoweringMixin:
         # now, but retain every frame until the exception frame has left.
         # Reentrant disposal sees only registered, authoritative slots, and a
         # generator's function-owned flag is cleared before its value drops.
-        for slot in reversed(roots):
-            _slot, flag, _lifo = self._slot_call_root_record(slot)
+        for slot, flag, _lifo in reversed(root_owners):
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
             self.builder.call(
@@ -904,8 +916,7 @@ class CallObjectLoweringMixin:
             self._emit_gc_frame_leave_lifo_for_slot(exception_slot)
         # All operand slots are empty, so these strict reverse-order frame
         # leaves cannot invoke another finalizer or clobber restored TLS.
-        for slot in reversed(roots):
-            _slot, _flag, lifo = self._slot_call_root_record(slot)
+        for slot, _flag, lifo in reversed(root_owners):
             if lifo:
                 self._emit_gc_frame_leave_lifo_for_slot(slot)
         self.builder.branch(target)

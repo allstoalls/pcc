@@ -153,7 +153,13 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.exact_int_lowering import allocate_forced_exact_int_locals, bind_forced_exact_int_parameter, forced_exact_int_local_names, mixed_scalar_object_local_names
+from pcc.frontends.python.codegen.exact_int_lowering import (
+    allocate_forced_exact_int_locals,
+    bind_forced_exact_int_parameter,
+    collect_function_bindings,
+    forced_exact_int_local_names,
+    mixed_scalar_object_local_names,
+)
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
@@ -712,8 +718,9 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
     """
     pending = [info]
     seen = []
-    native_table = classgen.parent._native_module_exports or {}
+    native_table = classgen.parent._native_module_exports
     module_name = classgen.parent.ast_module.name
+    metaclass_names = getattr(classgen, "_metaclass_declarations", None)
     while pending:
         current = pending.pop()
         if current is None or current in seen:
@@ -723,16 +730,21 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
             return True
         owner = current.owning_module or module_name
         name = current.export_class_name or current.name
-        export = native_table.get(owner, {}).get(name, {})
-        if export.get("dynamic_field_layout", False):
+        owner_exports = native_table.get(owner) if native_table else None
+        export = owner_exports.get(name) if owner_exports else None
+        if export and export.get("dynamic_field_layout", False):
             return True
         if owner == module_name:
-            for cd in classgen._class_defs:
-                if cd.name != current.name:
-                    continue
-                for key, value in cd.keywords:
-                    if key == "metaclass":
-                        return True
+            if metaclass_names is not None:
+                if current.name in metaclass_names:
+                    return True
+            else:
+                # A partial lowering context can still supply raw declarations.
+                for cd in classgen._class_defs:
+                    if cd.name == current.name:
+                        for key, value in cd.keywords:
+                            if key == "metaclass":
+                                return True
         for base in current.bases_ast:
             if _is_ast_node(base, Name):
                 pending.append(classgen.classes.get(base.ident))
@@ -2280,7 +2292,7 @@ class ClassLowering:
         # Pool for bases pointer arrays keyed by the tuple of global
         # variable names.
         self._base_arr_pool: dict[tuple[str, ...], ir.GlobalVariable] = {}
-        self._class_defs: list[ClassDef] = []
+        self._metaclass_declarations: set[str] = set()
         self._class_init_outline_sites: list[tuple[str, str, int, int, int, int, int]] = []
         self._dataclass_init_args = {}
         self._dataclass_generated_init = {}
@@ -3167,7 +3179,13 @@ class ClassLowering:
             info.expanded_cd = cd
         self.classes[cd.name] = info
         self._dispatch_descendants = None
-        self._class_defs.append(cd)
+        # A later declaration of the same name cannot undo an earlier
+        # explicit metaclass. Keep the conservative union, even when the
+        # expression could not be resolved to a known metaclass name.
+        for keyword, _value in cd.keywords:
+            if keyword == "metaclass":
+                self._metaclass_declarations.add(cd.name)
+                break
 
         # Expanded dataclasses own declaration-order constructor fields.
         # Publishing the initializer after the body must not let earlier
@@ -5366,11 +5384,13 @@ class ClassLowering:
                     fd, c_abi_sym=parent._func_c_abi_export_symbol(fd)
                 )
             )
+            binding_plan = collect_function_bindings(parent, fd)
             forced_exact_int_names = forced_exact_int_local_names(
                 parent,
                 fd,
                 parent._current_global_names,
                 box_int_abi,
+                binding_plan[1],
             )
             parent.env = {}
             parent.env_class_hint = {}
@@ -5398,6 +5418,7 @@ class ClassLowering:
                     parent,
                     fd,
                     parent._current_global_names,
+                    binding_plan[1],
                 )
             )
             parent._async_body_depth = saved_async_body_depth + (
@@ -5597,7 +5618,8 @@ class ClassLowering:
                 binding_end = time.monotonic()
                 if detail:
                     gc_stamps[2] = pipeline_memory.worker_gc_detail_stamp()
-            prepare_local_boundness(parent, fd)
+            prepare_local_boundness(parent, fd, binding_plan)
+            binding_plan = None
             parent._emit_application_safepoint()
             if timed:
                 boundness_end = time.monotonic()

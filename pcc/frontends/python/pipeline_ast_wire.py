@@ -1574,12 +1574,21 @@ def _decode_py_ast_wire(text: str, path: str = ""):
     return _decode_py_ast_wire_legacy(text, path)
 
 
+def _try_owned_json_object(text: str):
+    """Decode a private compiler object, or decline outside the native subset.
+
+    A successful parse transfers a fresh dictionary. Unsupported syntax
+    goes to the caller's usual JSON provider. Allocation errors propagate.
+    """
+    if sys.implementation.name == "pcc" and type(text) is str:
+        return _try_owned_ast_json(text)
+    return None
+
+
 def _decode_py_ast_wire_legacy(text: str, path: str = ""):
     """Original owned JSON reader and public-provider fallback."""
 
-    payload = None
-    if sys.implementation.name == "pcc" and type(text) is str:
-        payload = _try_owned_ast_json(text)
+    payload = _try_owned_json_object(text)
     private = payload is not None
     if not private:
         payload = json.loads(text)

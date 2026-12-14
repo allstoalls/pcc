@@ -111,10 +111,12 @@ def exported(value: int) -> int:
         # retaining that explicit diagnostic is part of its machine contract.
         with pytest.raises(RuntimeError, match="freestanding module functions require @c_abi_export: private_helper"):
             compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                           backend="self", ir_scaffold_mode="on")
+                           backend="self", ir_scaffold_mode="on",
+                           target_triple="x86_64-unknown-linux-gnu")
         return
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
     for symbol in ("user_manual_abi_private_helper", "manual_probe"):
         signature = re.search(r"^define [^\n]*@" + symbol + r"\([^\n]*", text, re.M)
@@ -200,7 +202,7 @@ print(sum_ints([1, 2, 3, 4]))
     assert restored["bounded"]["sum_ints"]["box_int_abi"] is False
     output = source.with_suffix(".ll")
     compile_python(str(source), str(output), emit_llvm_only=True, backend="self",
-                   ir_scaffold_mode="on")
+                   ir_scaffold_mode="on", target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
     body = re.search(r"(?ms)^define [^\n]*@user_bounded_sum_ints\(.*?\n\}", text).group(0)
     assert re.search(r"define (?:external )?i64 @user_bounded_sum_ints\(ptr", body)

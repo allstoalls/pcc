@@ -55,6 +55,51 @@ class PublicationProbe(L1CodeGen):
         return super()._slot_call_name_source(expr)
 
 
+@pytest.mark.parametrize("count", (4, 16, 64))
+def test_function_and_method_share_one_binding_inventory_per_emission(monkeypatch, count):
+    from pcc.frontends.python.codegen import builtin_exceptions, exact_int_lowering
+
+    writes = "".join(f"    item_{i} = arg\n" for i in range(count))
+    source = (
+        "def exercise(arg):\n" + writes + "    return item_0\n"
+        "class Sample:\n"
+        "    def compute(self, arg):\n" +
+        "".join("    " + line for line in writes.splitlines(True)) +
+        "        return item_0\n"
+    )
+    module = infer_module(parse_and_lift(source, "bindings.py", "bindings"))
+    original = exact_int_lowering.function_local_bindings
+    counts = {}
+
+    def observe(fd):
+        counts[fd.name] = counts.get(fd.name, 0) + 1
+        return original(fd)
+
+    monkeypatch.setattr(exact_int_lowering, "function_local_bindings", observe)
+    monkeypatch.setattr(builtin_exceptions, "function_local_bindings", observe)
+    codegen = L1CodeGen(module, ir_scaffold_mode="on")
+    codegen.generate(module)
+    assert counts["exercise"] == counts["compute"] == 1
+
+
+def test_binding_inventory_keeps_shadowed_enumerate_out_of_integer_plan():
+    from types import SimpleNamespace
+    from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
+    from pcc.frontends.python.py_ast import IntType
+
+    source = "def scan(values):\n    for i, item in enumerate(values):\n        pass\n"
+    fd = parse_and_lift(source, "bindings.py", "bindings").body[0]
+    host = SimpleNamespace(_module_bound_builtin_names=frozenset())
+    names, bindings, first_write = collect_function_bindings(host, fd)
+    assert names == ("values", "i", "item")
+    assert first_write == 1 and bindings[0][0] == "values"
+    assert isinstance(bindings[first_write][1], IntType)
+    host._module_bound_builtin_names = frozenset({"enumerate"})
+    _, shadowed, start = collect_function_bindings(host, fd)
+    assert shadowed[start][1] is fd.body[0].target.elems[0].ty
+    assert not isinstance(shadowed[start][1], IntType)
+
+
 @pytest.mark.parametrize('module_name', ('scalar_locals', 'pcc.frontends.c.codegen.c_codegen'))
 def test_class_method_mixed_scalars_publish_into_owning_roots(module_name):
     module = infer_module(parse_and_lift(_BODY, 'scalar_locals.py', module_name))

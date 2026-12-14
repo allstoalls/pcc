@@ -6454,6 +6454,7 @@ def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=No
                 return TYPE_SET
             if ty.name == "frozenset":
                 return TYPE_FROZENSET
+        qualifier_bound = False
         if ty_module:
             key = f"{ty_module}.{ty.name}"
             found = _preload_class_get(self, key, sparse_state)
@@ -6464,6 +6465,19 @@ def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=No
                 or ty_module.split(".", 1)[0] in self.annotation_module_bindings
             ):
                 return found
+            # Mirror resolve_type_refs. A negative alias lookup and its
+            # canonical lookup are separate dependencies of a replay step.
+            if self.annotation_module_bindings:
+                bound_module = self.annotation_bound_module(ty_module)
+                if bound_module != ty_module:
+                    key = f"{bound_module}.{ty.name}"
+                    found = _preload_class_get(self, key, sparse_state)
+                    if replay_step is not None:
+                        replay_step.read_class(key, found)
+                    if found is not None and _class_type_module(found) == bound_module:
+                        return found
+                    ty_module = bound_module
+                    qualifier_bound = True
         else:
             # A qualified annotation identifies its owner. A missing
             # module alias cannot be repaired by an unrelated local or
@@ -6485,7 +6499,7 @@ def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=No
             (name, _resolve_preload_type_refs(self, field_ty, replay_step, sparse_state)) for name, field_ty in ty_fields
         )
         bases = tuple(_resolve_preload_type_refs(self, base, replay_step, sparse_state) for base in ty_bases)
-        if fields == ty_fields and bases == ty_bases:
+        if fields == ty_fields and bases == ty_bases and not qualifier_bound:
             return ty
         return _make_class_type(ty.name, ty_module, fields, bases)
     if isinstance(ty, ListType):
@@ -7710,9 +7724,17 @@ def _class_schema_unavailable(ctx, ty) -> bool:
     if _class_type_fields(ty) or _class_type_bases(ty):
         return False
     module = _class_type_module(ty)
-    if not module or module == ctx.module_name:
+    if not module or module == ctx.module_name or module in (ctx.external_exports or {}):
         return False
-    return module not in (ctx.external_exports or {})
+    # A missing schema is evidence of an unknown relation only for an
+    # actual import. An unbound or shadowed qualifier must not erase a
+    # different class's identity. Use the resolved paths, never an alias
+    # from the consuming module to reinterpret a provider's spelling.
+    qualified = module + "." + ty.name
+    for imported in ctx.annotation_module_bindings.values():
+        if imported == module or imported == qualified or module.startswith(imported + "."):
+            return True
+    return False
 
 
 def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:

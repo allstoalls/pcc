@@ -134,6 +134,42 @@ def test_sparse_worker_plan_requires_exact_export_owner():
     assert ti._sparse_preload_root_delta(dict(graph), "alpha", plan) is None
 
 
+@pytest.mark.parametrize("lookup", ["direct", "canonical", "absent", "wrong_owner"])
+@pytest.mark.parametrize("sparse", [False, True])
+def test_preload_tracks_annotation_alias_lookups_in_order(lookup, sparse):
+    ctx = ti._InferCtx(ti.Module(name="consumer", body=()), external_exports={})
+    ctx.annotation_module_bindings["m"] = "pkg"
+    ty = ti._make_class_type("Item", "m.data", (), ())
+    canonical = ti._make_class_type("Item", "pkg.data", (("value", ti.TYPE_STR),), ())
+    unrelated = ti._make_class_type("Item", "other", (), ())
+    ctx.class_types["Item"] = unrelated
+    if lookup == "direct":
+        ctx.class_types["m.data.Item"] = canonical
+    elif lookup == "canonical":
+        ctx.class_types["pkg.data.Item"] = canonical
+    elif lookup == "wrong_owner":
+        ctx.class_types["pkg.data.Item"] = unrelated
+
+    reads = []
+
+    class Probe:
+        def get_class(self, key):
+            reads.append(key)
+            return ctx.class_types.get(key)
+
+    step = ti._PreloadReplayStep("consumer", {})
+    expected = ctx.resolve_type_refs(ty)
+    result = ti._resolve_preload_type_refs(ctx, ty, step, Probe() if sparse else None)
+    assert result == expected
+    assert ti._class_type_module(result) == "pkg.data"
+    assert (result is canonical) == (lookup in ("direct", "canonical"))
+    keys = ["m.data.Item"] if lookup == "direct" else ["m.data.Item", "pkg.data.Item"]
+    assert list(step.class_reads) == keys
+    for key in keys:
+        assert step.class_reads[key] is ctx.class_types.get(key)
+    assert reads == (keys if sparse else [])
+
+
 def test_sparse_worker_ordinary_context_override_remains_owned(monkeypatch):
     calls = []
 
@@ -203,8 +239,9 @@ _SPARSE_RESOLVER_SOURCE_OWNERS = {
     "_class_type_from_export": "be24fc9dfc56edb721dddd765c222c9f2dcb7463df9a7c5189d8ba3b8605640f",
     "_preload_unique_external_classes": "1a57aaae9d12e6657a95322b1bfd8e096fc45243d37eded017aed201c327cb02",
     "_resolve_export_type_refs": "94191b0c9b82e998fa210952f6011ac64bdec646ad01e41d3a420810cbcc28e0",
-    "resolve_type_refs": "c718e52550204636ec0dd9ca67c678e7c82ceb5749c4ca42e6d77394914c7514",
-    "_resolve_preload_type_refs": "90b7d16e68bb89a20679b71d266993550e1bd01b82d753e2864451ad04445f9c",
+    "annotation_bound_module": "b0faa5bb878bc92bd5daca3cd4165d2dad4be1b1c74416a5056c18744f16afa8",
+    "resolve_type_refs": "b71b826857450bd10dd2902be4c98629ffe04000ced2ee387a684cf715078207",
+    "_resolve_preload_type_refs": "17cd51a59355a19b999c23d098951e5d98d3e4636b020bea77682f4b97607862",
     "_preload_resolve_base_export": "3e12581d68e6716620f53a3081951d48e323c129f0cdc7242c4264f26a5d9f2c",
     "_preload_class_type_from_export": "85cf0a51376ca4d90b37bce2afcf5d428b820116b3aa4df720376a00929f5793",
     "_preload_resolve_export_type_refs": "c2cd1176a9f5095e0a997e8eb0a9bb37c8a7157a7f4ed73c863df217c824a444",

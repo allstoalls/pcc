@@ -429,12 +429,13 @@ def test_compact_ast_scanner_lexical_and_ownership(monkeypatch):
 
 
 def test_compact_ast_scanner_fallback_and_allocation_faults(monkeypatch):
-    def doc(value):
-        return json.dumps({"schema": "pcc.frontends.python.py_ast.v3",
+    def doc(value, schema="pcc.frontends.python.py_ast.v3"):
+        return json.dumps({"schema": schema,
                            "files": [], "module": value})
     bad = [doc({"b": [1]}), doc({"d": {"x": 1}}), doc(1.5), doc(2**62), doc(-2**62-1),
            doc("\ud800"), doc(1)+" trailing", doc(1)[:-1],
-           doc(1).replace("1}", "01}"), doc(1).replace("v2", "v1"),
+           doc(1).replace("1}", "01}"), doc(1, schema="pcc.frontends.python.py_ast.v1"),
+           doc(1, schema="pcc.frontends.python.py_ast.v2"),
            doc(1).replace('"module"', '"module":0,"module"')]
     for text in bad:
         runtime, heap = _tape_heap(monkeypatch, text)
@@ -468,8 +469,8 @@ def test_compact_reader_full_preflight_and_constructor_parity(monkeypatch):
         heap.release(result)
         assert not heap.allocations and not heap.roots
         return value
-    def doc(value, files=()):
-        return json.dumps({"schema": wire._PY_AST_WIRE_SCHEMA_V2,
+    def doc(value, files=(), schema=wire._PY_AST_WIRE_SCHEMA_V2):
+        return json.dumps({"schema": schema,
                            "files": list(files), "module": value})
     original = wire._decode_py_ast_wire_legacy
     def signature(fn, text):
@@ -509,7 +510,8 @@ def test_compact_reader_full_preflight_and_constructor_parity(monkeypatch):
         doc({"s": [0, True, 2, 3, 4]}, ["x"]), doc(1, ["x", "x"]),
         doc({"d": {"x": 1}}), doc({"b": [1, 2]}), doc(1.5), doc(2**62), doc(-2**62-1),
         doc("\ud800"), doc(1)+" trailing", doc(1)[:-1],
-        doc({"n": ["Unknown"]})+" trailing", doc(1).replace("v2", "v1"),
+        doc({"n": ["Unknown"]})+" trailing", doc(1, schema=wire._PY_AST_WIRE_SCHEMA),
+        doc(1, schema="pcc.frontends.python.py_ast.v2"),
         json.dumps({"module": 1, "files": [], "schema": wire._PY_AST_WIRE_SCHEMA_V2}),
         doc(1).replace('"module"', '"module":0,"module"'),
     ]

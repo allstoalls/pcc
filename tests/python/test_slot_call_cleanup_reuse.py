@@ -73,6 +73,26 @@ def setup_roots():
     return model, first, second, target
 
 
+def test_inline_cleanup_reads_each_registration_once_and_releases_in_reverse():
+    for count in (6, 24, 96):
+        model = Recorder()
+        roots = [IdentityOnly() for _ in range(count)]
+        model._slot_call_root_records = [(slot, None, True) for slot in roots]
+        lookup = model._slot_call_root_record
+        visits = []
+
+        def record(slot):
+            visits.append(id(slot))
+            return lookup(slot)
+
+        model._slot_call_root_record = record
+        model._slot_call_cleanup_block(roots, IdentityOnly())
+        assert visits == [id(slot) for slot in roots]
+        cleared = [id(args[0]) for name, args in model.events if name == "pcc_gc_store_root"]
+        left = [id(slot) for name, slot in model.events if name == "leave"]
+        assert cleared == left[-count:] == visits[::-1]
+
+
 def test_identical_cleanup_is_shared_without_reemission():
     model, first, second, target = setup_roots()
     block = model._slot_call_cleanup_block((first, second), target)

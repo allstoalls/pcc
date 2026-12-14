@@ -34,13 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-AArch64 range capture and sparse pairing (#200) cut native backend CPU by 10.4%
-on ten fixed modules across five pairs. Local macOS arm64 cold Stage1 and Stage2
-matched byte for byte in 794 s and 1,097 s including execution checks (6 and 10
-workers, 3.95 and 5.46 GiB peak tree RSS). Both rebuilt 784 modules without
-action cache hits. Stage2 captured 25,121,086 records with zero fallbacks.
-Both exceeded 500 s. Stage3 was deferred with 702 s left. The 90 s, 1 GiB
-[packed-link test](../tests/python/test_native_object_fastpath.py) timed out. A 278 s diagnostic spent 245 s on 77 serial codegen tasks.
+Shared binding analysis and export decoding (#200) cut native frontend CPU by
+9.7% and measured allocations by 10.0% on ten fixed modules over five pairs.
+Cold macOS arm64 Stage1/Stage2 took 906/1,244 s after a historical 794/1,097 s.
+A consecutive rerun took 1,062/1,280 s on `1d80b3c61` and 853/1,123 s with the
+changes. Both rebuilt 784 modules with byte-identical outputs across stages and
+zero direct fallbacks. Both stages exceed 500 s. Stage3 remains deferred.
+The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py) timed out. A 301 s diagnostic spent 267 s on 77 serial tasks.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
@@ -51,8 +51,8 @@ object receipt. A local Windows-target IR check cannot qualify Windows execution
 
 Rerun Windows collection and the [two-root ownership test](../tests/python/test_slot_call_exception_cleanup.py)
 after the checkpoint import, directory address and indexed traceback fixes.
-Local macOS compilation and execution now succeed, but the four object
-files exceed the 2 MiB capture limit. The missing link receipt still blocks
+Local macOS compilation and execution succeed, but the four object files
+exceed the 2 MiB capture limit by 15,786 bytes. The missing link receipt blocks
 qualification. Require package, bootstrap, frontend and both pytest
 selections at one release SHA.
 

@@ -43,6 +43,57 @@ def _document(rows):
     )
 
 
+@pytest.mark.parametrize("count", (4, 16, 64))
+def test_scalar_exports_preserve_reference_order_without_recursive_dispatch(monkeypatch, count):
+    # References can be keys, string values or list elements. A decoded
+    # default is opaque even if the literal spells a module name.
+    value = {
+        "key": {"ref": "by_value", "numbers": list(range(count))},
+        "items": ["by_item", "key", {"another": "by_value"}, None, False],
+        "default": {exports._EXPORT_DEFAULT_WIRE_KEY: "str", "value": "hidden"},
+    }
+    known = {"hidden", "key", "by_value", "by_item", "another"}
+    expected = exports._native_export_from_wire(value)
+    visits = []
+    convert = exports._native_export_from_owned_wire_collect_refs
+
+    def observe(node, *args):
+        visits.append(type(node))
+        return convert(node, *args)
+
+    monkeypatch.setattr(exports, "_native_export_from_owned_wire_collect_refs", observe)
+    refs = []
+    result = observe(value, known, set(), refs)
+    assert result is value and result == expected
+    assert refs == ["key", "by_value", "by_item", "another"]
+    assert visits == [dict, dict, list, list, dict, dict]
+
+
+def test_private_export_json_decline_and_operational_error(monkeypatch):
+    fallback = []
+    loads = json.loads
+    wire = exports._pipeline_ast_wire
+    monkeypatch.setattr(exports.json, "loads", lambda text: fallback.append(text) or loads(text))
+    owned = {"v": [False, None]}
+    monkeypatch.setattr(wire, "_try_owned_json_object", lambda text: owned)
+    assert exports._load_export_json('{"v":[false,null]}') is owned
+    assert not fallback
+    monkeypatch.setattr(wire, "_try_owned_json_object", lambda text: None)
+    for text in ('{"i":12345678901234567890123}', '{"f":1.25}', '[1,2]', '{"x":"雪"}'):
+        assert exports._load_export_json(text) == loads(text)
+        assert fallback[-1] is text
+    with pytest.raises(json.JSONDecodeError):
+        exports._load_export_json('{"bad":}')
+
+    def fail(text):
+        raise MemoryError("private parser")
+
+    monkeypatch.setattr(wire, "_try_owned_json_object", fail)
+    with pytest.raises(MemoryError, match="private parser"):
+        exports._load_export_json('{}')
+    assert fallback[-1] == '{"bad":}'
+
+
 @pytest.mark.parametrize("root", ["", "root", "contextual"])
 def test_indexed_reader_reuses_each_selected_json_dictionary(monkeypatch, root):
     rows = _rows()
@@ -171,12 +222,16 @@ _NATIVE_PROGRAM = '''import json
 import sys
 import gc
 from pcc.frontends.python.pipeline_exports import (
+    _load_export_json,
     _native_export_from_owned_wire, _native_export_from_wire,
     _read_native_exports_wire, _read_native_exports_wire_for_module,
     _write_native_exports_wire,
 )
 
 def main():
+    for text in ('{"float":1.25}', '{"big":4611686018427387905}',
+                 '{"list":[true,null,"abc",{"v":-123}]}', '[false,42]'):
+        assert _load_export_json(text) == json.loads(text)
     private = json.loads('{"nested": {"items": [1, {"value": 23}]}}')
     nested = private["nested"]
     leaf = nested["items"][1]

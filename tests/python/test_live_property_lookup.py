@@ -90,6 +90,33 @@ def _lookup_branch(source, route):
     return namespace["probe"]
 
 
+def test_metaclass_index_tracks_unresolved_and_inherited_layouts():
+    from pcc.frontends.python.codegen.class_gen import _classgen_has_dynamic_field_layout
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = """class Plain:
+    pass
+class Base(metaclass=select_meta()):
+    pass
+class Child(Base):
+    pass
+"""
+    module = infer_module(parse_and_lift(source, "classes.py", "classes"))
+    host = L1CodeGen(module, ir_scaffold_mode="on")
+    lower = host.class_lowering
+    plain, base, child = [lower.declare_class(cd) for cd in module.body]
+    assert base.metaclass_name is None
+    assert lower._metaclass_declarations == {"Base"}
+    assert _classgen_has_dynamic_field_layout(lower, base)
+    assert _classgen_has_dynamic_field_layout(lower, child)
+    assert not _classgen_has_dynamic_field_layout(lower, plain)
+    # Export metadata stays live. Only explicit source declarations are indexed.
+    host._native_module_exports = {"classes": {"Plain": {"dynamic_field_layout": True}}}
+    assert _classgen_has_dynamic_field_layout(lower, plain)
+
+
 def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     events = []
     # The getter stands in for the declared accessor's function: property

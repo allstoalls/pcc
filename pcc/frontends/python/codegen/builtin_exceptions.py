@@ -200,7 +200,7 @@ def builtin_call_is_rebound(host, call) -> bool:
     )
 
 
-def function_hidden_builtin_names(host, fd) -> frozenset:
+def function_hidden_builtin_names(host, fd, local_names=None) -> frozenset:
     """The builtins' names a binding hides throughout ``fd``'s body.
 
     These are its own locals and the module's bindings: the names for which
@@ -210,7 +210,9 @@ def function_hidden_builtin_names(host, fd) -> frozenset:
     if _module_has_no_builtins(host):
         return frozenset()
     names: set = set(host._module_bound_builtin_names)
-    for name in function_local_bindings(fd):
+    if local_names is None:
+        local_names = function_local_bindings(fd)
+    for name in local_names:
         if name in _BUILTIN_NAMES:
             names.add(name)
     return frozenset(names)

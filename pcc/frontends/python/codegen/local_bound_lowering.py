@@ -32,9 +32,7 @@ from pcc.frontends.python.py_ast import (
     ListExpr,
 )
 from pcc.frontends.python.codegen.definite_assignment import definitely_bound_loads, load_key
-from pcc.frontends.python.codegen.builtin_exceptions import function_hidden_builtin_names
-from pcc.frontends.python.codegen.exact_int_lowering import _collect_local_binding_types
-from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
+from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 
 _I1 = ir.IntType(1)
@@ -159,10 +157,12 @@ def _collect_local_metadata_names(host, fd):
     return metadata_names
 
 
-def prepare_local_boundness(host, fd) -> None:
+def prepare_local_boundness(host, fd, binding_plan=None) -> None:
     if host._freestanding_module or host._runtime_port_module or host._module_has_c_abi_export:
         return
-    names = function_local_bindings(fd)
+    if binding_plan is None:
+        binding_plan = collect_function_bindings(host, fd)
+    names, bindings, first_write = binding_plan
     params = tuple(arg.name for arg in fd.args if arg.name)
     # Keys are source positions, so one module-wide set serves every function.
     host._definitely_bound_loads |= definitely_bound_loads(fd)
@@ -175,11 +175,8 @@ def prepare_local_boundness(host, fd) -> None:
     # Compile-time imports/aliases own metadata, so a placeholder env entry
     # must never displace those bindings.
     metadata_names = _collect_local_metadata_names(host, fd)
-    bindings = []
-    _collect_local_binding_types(
-        fd.body, bindings, function_hidden_builtin_names(host, fd),
-    )
-    for name, ty in bindings:
+    for index in range(first_write, len(bindings)):
+        name, ty = bindings[index]
         if name not in names or name in host.env or name in metadata_names:
             continue
         if ty is None:
